@@ -1,0 +1,10403 @@
+{
+ "about": "Cases of the graph statements (docs/adr/0165, D2), written by an independent model (tests/forge/conformance/graph_model.py) from recorded seeds, each a graph's tables in the order their entries were put and the answers of every statement over them, results in the ascending order of their keys.",
+ "bound": {
+  "vertices": 8,
+  "entries": 12
+ },
+ "cases": [
+  {
+   "keys": "integer",
+   "shape": "directed",
+   "seed": 165401,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    0,
+    21,
+    1,
+    8,
+    4294967296,
+    2,
+    18446744073709551615,
+    5
+   ],
+   "edges": [
+    {
+     "key": 7,
+     "tail": 2,
+     "head": 1,
+     "weight": 2
+    },
+    {
+     "key": 20,
+     "tail": 1,
+     "head": 2,
+     "weight": 4
+    },
+    {
+     "key": 37,
+     "tail": 2,
+     "head": 21,
+     "weight": 3
+    },
+    {
+     "key": 0,
+     "tail": 1,
+     "head": 21,
+     "weight": 2
+    },
+    {
+     "key": 28,
+     "tail": 2,
+     "head": 4294967296,
+     "weight": 3
+    },
+    {
+     "key": 26,
+     "tail": 1,
+     "head": 2,
+     "weight": 0
+    },
+    {
+     "key": 59,
+     "tail": 2,
+     "head": 4294967296,
+     "weight": 3
+    }
+   ],
+   "roots": [
+    2,
+    4294967296
+   ],
+   "answers": {
+    "reach": [
+     1,
+     2,
+     21,
+     4294967296
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       1,
+       1
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       21,
+       1
+      ],
+      [
+       4294967296,
+       0
+      ]
+     ],
+     "parent": [
+      [
+       1,
+       2
+      ],
+      [
+       21,
+       2
+      ]
+     ],
+     "first": [
+      [
+       1,
+       1
+      ],
+      [
+       21,
+       21
+      ]
+     ],
+     "via": [
+      [
+       1,
+       7
+      ],
+      [
+       21,
+       37
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       1,
+       2
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       21,
+       3
+      ],
+      [
+       4294967296,
+       0
+      ]
+     ],
+     "parent": [
+      [
+       1,
+       2
+      ],
+      [
+       21,
+       2
+      ]
+     ],
+     "first": [
+      [
+       1,
+       1
+      ],
+      [
+       21,
+       21
+      ]
+     ],
+     "via": [
+      [
+       1,
+       7
+      ],
+      [
+       21,
+       37
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [
+      [
+       0,
+       0
+      ],
+      [
+       5,
+       1
+      ],
+      [
+       8,
+       2
+      ],
+      [
+       18446744073709551615,
+       3
+      ]
+     ],
+     "cycle": [
+      1,
+      2
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [
+      1,
+      2
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      21,
+      1,
+      4294967296,
+      2
+     ],
+     "edges": [
+      7,
+      20,
+      37,
+      0,
+      28,
+      26,
+      59
+     ],
+     "removed": 4
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "symmetric",
+   "seed": 165402,
+   "symmetric": true,
+   "one_table": false,
+   "nodes": [
+    4294967296,
+    1,
+    9223372036854775808,
+    13,
+    8,
+    18446744073709551615
+   ],
+   "edges": [
+    {
+     "key": 1,
+     "tail": 1,
+     "head": 18446744073709551615,
+     "weight": 0
+    },
+    {
+     "key": 38,
+     "tail": 18446744073709551615,
+     "head": 4294967296,
+     "weight": 1
+    },
+    {
+     "key": 33,
+     "tail": 13,
+     "head": 1,
+     "weight": 2
+    }
+   ],
+   "roots": [
+    13,
+    0
+   ],
+   "answers": {
+    "reach": [
+     1,
+     13,
+     4294967296,
+     18446744073709551615
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       1,
+       1
+      ],
+      [
+       13,
+       0
+      ],
+      [
+       4294967296,
+       3
+      ],
+      [
+       18446744073709551615,
+       2
+      ]
+     ],
+     "parent": [
+      [
+       1,
+       13
+      ],
+      [
+       4294967296,
+       18446744073709551615
+      ],
+      [
+       18446744073709551615,
+       1
+      ]
+     ],
+     "first": [
+      [
+       1,
+       1
+      ],
+      [
+       4294967296,
+       1
+      ],
+      [
+       18446744073709551615,
+       1
+      ]
+     ],
+     "via": [
+      [
+       1,
+       33
+      ],
+      [
+       4294967296,
+       38
+      ],
+      [
+       18446744073709551615,
+       1
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       1,
+       2
+      ],
+      [
+       13,
+       0
+      ],
+      [
+       4294967296,
+       3
+      ],
+      [
+       18446744073709551615,
+       2
+      ]
+     ],
+     "parent": [
+      [
+       1,
+       13
+      ],
+      [
+       4294967296,
+       18446744073709551615
+      ],
+      [
+       18446744073709551615,
+       1
+      ]
+     ],
+     "first": [
+      [
+       1,
+       1
+      ],
+      [
+       4294967296,
+       1
+      ],
+      [
+       18446744073709551615,
+       1
+      ]
+     ],
+     "via": [
+      [
+       1,
+       33
+      ],
+      [
+       4294967296,
+       38
+      ],
+      [
+       18446744073709551615,
+       1
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [
+      [
+       8,
+       0
+      ],
+      [
+       9223372036854775808,
+       1
+      ]
+     ],
+     "cycle": [
+      1,
+      13
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [
+      1,
+      13
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      4294967296,
+      1,
+      13,
+      18446744073709551615
+     ],
+     "edges": [
+      1,
+      38,
+      33
+     ],
+     "removed": 2
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "one-table",
+   "seed": 165403,
+   "symmetric": false,
+   "one_table": true,
+   "nodes": [
+    8,
+    1,
+    13,
+    34,
+    3,
+    9223372036854775808,
+    0
+   ],
+   "edges": [
+    {
+     "key": 8,
+     "tail": 8,
+     "head": 13,
+     "weight": 3
+    },
+    {
+     "key": 1,
+     "tail": 1,
+     "head": 1,
+     "weight": 0
+    },
+    {
+     "key": 13,
+     "tail": 13,
+     "head": 8,
+     "weight": 0
+    },
+    {
+     "key": 34,
+     "tail": 34,
+     "head": 18446744073709551615,
+     "weight": 4
+    },
+    {
+     "key": 3,
+     "tail": 3,
+     "head": 13,
+     "weight": 0
+    },
+    {
+     "key": 9223372036854775808,
+     "tail": 9223372036854775808,
+     "head": 8,
+     "weight": 4
+    },
+    {
+     "key": 0,
+     "tail": 0,
+     "head": 8,
+     "weight": 4
+    }
+   ],
+   "roots": [
+    34
+   ],
+   "answers": {
+    "reach": [
+     34
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       34,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       34,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       0,
+       0
+      ],
+      [
+       3,
+       1
+      ],
+      [
+       34,
+       2
+      ],
+      [
+       9223372036854775808,
+       3
+      ]
+     ],
+     "cycle": [
+      1
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       34,
+       0
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      34
+     ],
+     "edges": [
+      34
+     ],
+     "removed": 6
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "zero-weights",
+   "seed": 165404,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    5,
+    0,
+    3,
+    8
+   ],
+   "edges": [
+    {
+     "key": 2,
+     "tail": 5,
+     "head": 0,
+     "weight": 0
+    },
+    {
+     "key": 8,
+     "tail": 5,
+     "head": 0,
+     "weight": 0
+    },
+    {
+     "key": 10,
+     "tail": 0,
+     "head": 8,
+     "weight": 0
+    },
+    {
+     "key": 35,
+     "tail": 3,
+     "head": 3,
+     "weight": 0
+    },
+    {
+     "key": 11,
+     "tail": 3,
+     "head": 8,
+     "weight": 0
+    },
+    {
+     "key": 23,
+     "tail": 5,
+     "head": 0,
+     "weight": 0
+    },
+    {
+     "key": 40,
+     "tail": 3,
+     "head": 3,
+     "weight": 0
+    },
+    {
+     "key": 14,
+     "tail": 5,
+     "head": 8,
+     "weight": 0
+    },
+    {
+     "key": 12,
+     "tail": 0,
+     "head": 8,
+     "weight": 0
+    },
+    {
+     "key": 13,
+     "tail": 3,
+     "head": 8,
+     "weight": 0
+    },
+    {
+     "key": 58,
+     "tail": 0,
+     "head": 8,
+     "weight": 0
+    }
+   ],
+   "roots": [
+    0
+   ],
+   "answers": {
+    "reach": [
+     0,
+     8
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       0,
+       0
+      ],
+      [
+       8,
+       1
+      ]
+     ],
+     "parent": [
+      [
+       8,
+       0
+      ]
+     ],
+     "first": [
+      [
+       8,
+       8
+      ]
+     ],
+     "via": [
+      [
+       8,
+       10
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       0,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ],
+     "parent": [
+      [
+       8,
+       0
+      ]
+     ],
+     "first": [
+      [
+       8,
+       8
+      ]
+     ],
+     "via": [
+      [
+       8,
+       10
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [
+      [
+       0,
+       1
+      ],
+      [
+       5,
+       0
+      ]
+     ],
+     "cycle": [
+      3
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       0,
+       0
+      ],
+      [
+       8,
+       1
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      0,
+      8
+     ],
+     "edges": [
+      10,
+      12,
+      58
+     ],
+     "removed": 2
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "ties",
+   "seed": 165405,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    13,
+    2,
+    4294967296
+   ],
+   "edges": [
+    {
+     "key": 3,
+     "tail": 13,
+     "head": 4294967296,
+     "weight": 0
+    },
+    {
+     "key": 25,
+     "tail": 13,
+     "head": 4294967296,
+     "weight": 0
+    },
+    {
+     "key": 15,
+     "tail": 4294967296,
+     "head": 13,
+     "weight": 0
+    },
+    {
+     "key": 8,
+     "tail": 2,
+     "head": 2,
+     "weight": 0
+    },
+    {
+     "key": 7,
+     "tail": 4294967296,
+     "head": 2,
+     "weight": 1
+    },
+    {
+     "key": 37,
+     "tail": 4294967296,
+     "head": 13,
+     "weight": 0
+    },
+    {
+     "key": 28,
+     "tail": 2,
+     "head": 13,
+     "weight": 0
+    },
+    {
+     "key": 44,
+     "tail": 13,
+     "head": 4294967296,
+     "weight": 0
+    }
+   ],
+   "roots": [
+    8,
+    34,
+    21
+   ],
+   "answers": {
+    "reach": [],
+    "breadth_first": {
+     "hops": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [],
+     "cycle": [
+      2
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [],
+     "edges": [],
+     "removed": 3
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "no-root",
+   "seed": 165406,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    18446744073709551615,
+    8,
+    1,
+    0,
+    5
+   ],
+   "edges": [
+    {
+     "key": 18,
+     "tail": 5,
+     "head": 1,
+     "weight": 1
+    },
+    {
+     "key": 28,
+     "tail": 5,
+     "head": 21,
+     "weight": 3
+    },
+    {
+     "key": 37,
+     "tail": 1,
+     "head": 5,
+     "weight": 0
+    },
+    {
+     "key": 25,
+     "tail": 18446744073709551615,
+     "head": 8,
+     "weight": 4
+    },
+    {
+     "key": 1,
+     "tail": 0,
+     "head": 5,
+     "weight": 2
+    },
+    {
+     "key": 30,
+     "tail": 8,
+     "head": 18446744073709551615,
+     "weight": 0
+    },
+    {
+     "key": 43,
+     "tail": 0,
+     "head": 5,
+     "weight": 2
+    }
+   ],
+   "roots": [
+    21
+   ],
+   "answers": {
+    "reach": [],
+    "breadth_first": {
+     "hops": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       0,
+       0
+      ]
+     ],
+     "cycle": [
+      1,
+      5
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [],
+     "edges": [],
+     "removed": 5
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "acyclic",
+   "seed": 165407,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    3
+   ],
+   "edges": [
+    {
+     "key": 28,
+     "tail": 1,
+     "head": 3,
+     "weight": 1
+    }
+   ],
+   "roots": [
+    3
+   ],
+   "answers": {
+    "reach": [
+     3
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       3,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       3,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       3,
+       0
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       3,
+       0
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      3
+     ],
+     "edges": [],
+     "removed": 0
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "dangling",
+   "seed": 165408,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    8,
+    4294967296,
+    2,
+    34
+   ],
+   "edges": [
+    {
+     "key": 0,
+     "tail": 1,
+     "head": 9223372036854775808,
+     "weight": 0
+    },
+    {
+     "key": 25,
+     "tail": 8,
+     "head": 2,
+     "weight": 2
+    },
+    {
+     "key": 12,
+     "tail": 8,
+     "head": 8,
+     "weight": 3
+    }
+   ],
+   "roots": [
+    34
+   ],
+   "answers": {
+    "reach": [
+     34
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       34,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       34,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       34,
+       0
+      ],
+      [
+       4294967296,
+       1
+      ]
+     ],
+     "cycle": [
+      8
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       34,
+       0
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      34
+     ],
+     "edges": [],
+     "removed": 3
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "directed",
+   "seed": 165409,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    2,
+    8,
+    13,
+    9223372036854775808,
+    0
+   ],
+   "edges": [
+    {
+     "key": 16,
+     "tail": 13,
+     "head": 0,
+     "weight": 1
+    },
+    {
+     "key": 11,
+     "tail": 8,
+     "head": 0,
+     "weight": 0
+    },
+    {
+     "key": 15,
+     "tail": 8,
+     "head": 2,
+     "weight": 4
+    },
+    {
+     "key": 32,
+     "tail": 8,
+     "head": 2,
+     "weight": 4
+    },
+    {
+     "key": 37,
+     "tail": 8,
+     "head": 8,
+     "weight": 0
+    },
+    {
+     "key": 24,
+     "tail": 2,
+     "head": 2,
+     "weight": 4
+    },
+    {
+     "key": 13,
+     "tail": 0,
+     "head": 0,
+     "weight": 0
+    },
+    {
+     "key": 5,
+     "tail": 8,
+     "head": 0,
+     "weight": 1
+    },
+    {
+     "key": 3,
+     "tail": 13,
+     "head": 2,
+     "weight": 3
+    },
+    {
+     "key": 29,
+     "tail": 13,
+     "head": 8,
+     "weight": 2
+    }
+   ],
+   "roots": [
+    9223372036854775808,
+    8
+   ],
+   "answers": {
+    "reach": [
+     0,
+     2,
+     8,
+     9223372036854775808
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       0,
+       1
+      ],
+      [
+       2,
+       1
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       9223372036854775808,
+       0
+      ]
+     ],
+     "parent": [
+      [
+       0,
+       8
+      ],
+      [
+       2,
+       8
+      ]
+     ],
+     "first": [
+      [
+       0,
+       0
+      ],
+      [
+       2,
+       2
+      ]
+     ],
+     "via": [
+      [
+       0,
+       5
+      ],
+      [
+       2,
+       15
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       0,
+       0
+      ],
+      [
+       2,
+       4
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       9223372036854775808,
+       0
+      ]
+     ],
+     "parent": [
+      [
+       0,
+       8
+      ],
+      [
+       2,
+       8
+      ]
+     ],
+     "first": [
+      [
+       0,
+       0
+      ],
+      [
+       2,
+       2
+      ]
+     ],
+     "via": [
+      [
+       0,
+       11
+      ],
+      [
+       2,
+       15
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [
+      [
+       13,
+       0
+      ],
+      [
+       9223372036854775808,
+       1
+      ]
+     ],
+     "cycle": [
+      0
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       9223372036854775808,
+       0
+      ]
+     ],
+     "cycle": [
+      0
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      2,
+      8,
+      9223372036854775808,
+      0
+     ],
+     "edges": [
+      11,
+      15,
+      32,
+      37,
+      24,
+      13,
+      5
+     ],
+     "removed": 1
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "symmetric",
+   "seed": 165410,
+   "symmetric": true,
+   "one_table": false,
+   "nodes": [
+    2,
+    34,
+    21,
+    1,
+    18446744073709551615,
+    9223372036854775808,
+    0
+   ],
+   "edges": [
+    {
+     "key": 36,
+     "tail": 2,
+     "head": 21,
+     "weight": 3
+    },
+    {
+     "key": 17,
+     "tail": 1,
+     "head": 0,
+     "weight": 3
+    },
+    {
+     "key": 6,
+     "tail": 9223372036854775808,
+     "head": 9223372036854775808,
+     "weight": 2
+    },
+    {
+     "key": 10,
+     "tail": 34,
+     "head": 21,
+     "weight": 4
+    },
+    {
+     "key": 1,
+     "tail": 34,
+     "head": 2,
+     "weight": 4
+    },
+    {
+     "key": 5,
+     "tail": 1,
+     "head": 1,
+     "weight": 0
+    },
+    {
+     "key": 38,
+     "tail": 2,
+     "head": 2,
+     "weight": 2
+    }
+   ],
+   "roots": [
+    1,
+    9223372036854775808
+   ],
+   "answers": {
+    "reach": [
+     0,
+     1,
+     9223372036854775808
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       0,
+       1
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       9223372036854775808,
+       0
+      ]
+     ],
+     "parent": [
+      [
+       0,
+       1
+      ]
+     ],
+     "first": [
+      [
+       0,
+       0
+      ]
+     ],
+     "via": [
+      [
+       0,
+       17
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       0,
+       3
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       9223372036854775808,
+       0
+      ]
+     ],
+     "parent": [
+      [
+       0,
+       1
+      ]
+     ],
+     "first": [
+      [
+       0,
+       0
+      ]
+     ],
+     "via": [
+      [
+       0,
+       17
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [
+      [
+       18446744073709551615,
+       0
+      ]
+     ],
+     "cycle": [
+      0,
+      1
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [
+      0,
+      1
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      1,
+      9223372036854775808,
+      0
+     ],
+     "edges": [
+      17,
+      6,
+      5
+     ],
+     "removed": 4
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "one-table",
+   "seed": 165411,
+   "symmetric": false,
+   "one_table": true,
+   "nodes": [
+    9223372036854775808,
+    2,
+    1,
+    21,
+    5,
+    34,
+    18446744073709551615
+   ],
+   "edges": [
+    {
+     "key": 9223372036854775808,
+     "tail": 9223372036854775808,
+     "head": 34,
+     "weight": 0
+    },
+    {
+     "key": 2,
+     "tail": 2,
+     "head": 2,
+     "weight": 4
+    },
+    {
+     "key": 1,
+     "tail": 1,
+     "head": 34,
+     "weight": 4
+    },
+    {
+     "key": 21,
+     "tail": 21,
+     "head": 5,
+     "weight": 3
+    },
+    {
+     "key": 5,
+     "tail": 5,
+     "head": 13,
+     "weight": 4
+    },
+    {
+     "key": 34,
+     "tail": 34,
+     "head": 18446744073709551615,
+     "weight": 1
+    },
+    {
+     "key": 18446744073709551615,
+     "tail": 18446744073709551615,
+     "head": 18446744073709551615,
+     "weight": 0
+    }
+   ],
+   "roots": [
+    3,
+    18446744073709551615
+   ],
+   "answers": {
+    "reach": [
+     18446744073709551615
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       18446744073709551615,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       18446744073709551615,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       1,
+       0
+      ],
+      [
+       5,
+       2
+      ],
+      [
+       21,
+       1
+      ],
+      [
+       34,
+       4
+      ],
+      [
+       9223372036854775808,
+       3
+      ]
+     ],
+     "cycle": [
+      2
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [
+      18446744073709551615
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      18446744073709551615
+     ],
+     "edges": [
+      18446744073709551615
+     ],
+     "removed": 6
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "zero-weights",
+   "seed": 165412,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    34,
+    3,
+    4294967296,
+    2,
+    5
+   ],
+   "edges": [
+    {
+     "key": 7,
+     "tail": 2,
+     "head": 2,
+     "weight": 0
+    },
+    {
+     "key": 38,
+     "tail": 3,
+     "head": 3,
+     "weight": 0
+    },
+    {
+     "key": 11,
+     "tail": 4294967296,
+     "head": 5,
+     "weight": 0
+    },
+    {
+     "key": 46,
+     "tail": 4294967296,
+     "head": 5,
+     "weight": 0
+    }
+   ],
+   "roots": [
+    21,
+    34
+   ],
+   "answers": {
+    "reach": [
+     34
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       34,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       34,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       5,
+       2
+      ],
+      [
+       34,
+       0
+      ],
+      [
+       4294967296,
+       1
+      ]
+     ],
+     "cycle": [
+      2
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       34,
+       0
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      34
+     ],
+     "edges": [],
+     "removed": 4
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "ties",
+   "seed": 165413,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    21,
+    8,
+    34
+   ],
+   "edges": [],
+   "roots": [
+    8
+   ],
+   "answers": {
+    "reach": [
+     8
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       8,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       8,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       8,
+       0
+      ],
+      [
+       21,
+       1
+      ],
+      [
+       34,
+       2
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       8,
+       0
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      8
+     ],
+     "edges": [],
+     "removed": 2
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "no-root",
+   "seed": 165414,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    1,
+    0,
+    3,
+    13,
+    4294967296,
+    5,
+    2
+   ],
+   "edges": [
+    {
+     "key": 32,
+     "tail": 0,
+     "head": 13,
+     "weight": 0
+    },
+    {
+     "key": 18,
+     "tail": 2,
+     "head": 2,
+     "weight": 3
+    },
+    {
+     "key": 27,
+     "tail": 13,
+     "head": 1,
+     "weight": 4
+    },
+    {
+     "key": 21,
+     "tail": 18446744073709551615,
+     "head": 3,
+     "weight": 1
+    },
+    {
+     "key": 37,
+     "tail": 2,
+     "head": 5,
+     "weight": 4
+    },
+    {
+     "key": 39,
+     "tail": 13,
+     "head": 4294967296,
+     "weight": 3
+    },
+    {
+     "key": 10,
+     "tail": 2,
+     "head": 1,
+     "weight": 4
+    },
+    {
+     "key": 25,
+     "tail": 4294967296,
+     "head": 1,
+     "weight": 2
+    },
+    {
+     "key": 3,
+     "tail": 4294967296,
+     "head": 13,
+     "weight": 2
+    },
+    {
+     "key": 7,
+     "tail": 2,
+     "head": 5,
+     "weight": 3
+    },
+    {
+     "key": 57,
+     "tail": 0,
+     "head": 13,
+     "weight": 0
+    }
+   ],
+   "roots": [
+    8
+   ],
+   "answers": {
+    "reach": [],
+    "breadth_first": {
+     "hops": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       0,
+       0
+      ],
+      [
+       3,
+       1
+      ]
+     ],
+     "cycle": [
+      2
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [],
+     "edges": [],
+     "removed": 7
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "acyclic",
+   "seed": 165415,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    13,
+    18446744073709551615,
+    21
+   ],
+   "edges": [
+    {
+     "key": 27,
+     "tail": 21,
+     "head": 18446744073709551615,
+     "weight": 1
+    },
+    {
+     "key": 19,
+     "tail": 13,
+     "head": 21,
+     "weight": 4
+    }
+   ],
+   "roots": [
+    13,
+    18446744073709551615
+   ],
+   "answers": {
+    "reach": [
+     13,
+     21,
+     18446744073709551615
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       13,
+       0
+      ],
+      [
+       21,
+       1
+      ],
+      [
+       18446744073709551615,
+       0
+      ]
+     ],
+     "parent": [
+      [
+       21,
+       13
+      ]
+     ],
+     "first": [
+      [
+       21,
+       21
+      ]
+     ],
+     "via": [
+      [
+       21,
+       19
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       13,
+       0
+      ],
+      [
+       21,
+       4
+      ],
+      [
+       18446744073709551615,
+       0
+      ]
+     ],
+     "parent": [
+      [
+       21,
+       13
+      ]
+     ],
+     "first": [
+      [
+       21,
+       21
+      ]
+     ],
+     "via": [
+      [
+       21,
+       19
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [
+      [
+       13,
+       0
+      ],
+      [
+       21,
+       1
+      ],
+      [
+       18446744073709551615,
+       2
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       13,
+       0
+      ],
+      [
+       21,
+       1
+      ],
+      [
+       18446744073709551615,
+       2
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      13,
+      18446744073709551615,
+      21
+     ],
+     "edges": [
+      27,
+      19
+     ],
+     "removed": 0
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "dangling",
+   "seed": 165416,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    1,
+    3
+   ],
+   "edges": [
+    {
+     "key": 12,
+     "tail": 1,
+     "head": 1,
+     "weight": 4
+    },
+    {
+     "key": 32,
+     "tail": 1,
+     "head": 3,
+     "weight": 2
+    },
+    {
+     "key": 7,
+     "tail": 3,
+     "head": 1,
+     "weight": 4
+    },
+    {
+     "key": 35,
+     "tail": 8,
+     "head": 13,
+     "weight": 0
+    },
+    {
+     "key": 13,
+     "tail": 3,
+     "head": 8,
+     "weight": 4
+    },
+    {
+     "key": 4,
+     "tail": 3,
+     "head": 34,
+     "weight": 0
+    },
+    {
+     "key": 6,
+     "tail": 5,
+     "head": 1,
+     "weight": 0
+    },
+    {
+     "key": 34,
+     "tail": 3,
+     "head": 1,
+     "weight": 1
+    },
+    {
+     "key": 9,
+     "tail": 3,
+     "head": 1,
+     "weight": 1
+    }
+   ],
+   "roots": [
+    1
+   ],
+   "answers": {
+    "reach": [
+     1,
+     3
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       1,
+       0
+      ],
+      [
+       3,
+       1
+      ]
+     ],
+     "parent": [
+      [
+       3,
+       1
+      ]
+     ],
+     "first": [
+      [
+       3,
+       3
+      ]
+     ],
+     "via": [
+      [
+       3,
+       32
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       1,
+       0
+      ],
+      [
+       3,
+       2
+      ]
+     ],
+     "parent": [
+      [
+       3,
+       1
+      ]
+     ],
+     "first": [
+      [
+       3,
+       3
+      ]
+     ],
+     "via": [
+      [
+       3,
+       32
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [],
+     "cycle": [
+      1
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [
+      1
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      1,
+      3
+     ],
+     "edges": [
+      12,
+      32,
+      7,
+      34,
+      9
+     ],
+     "removed": 0
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "directed",
+   "seed": 165417,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    1,
+    0,
+    8,
+    13,
+    4294967296,
+    18446744073709551615,
+    34,
+    3
+   ],
+   "edges": [
+    {
+     "key": 31,
+     "tail": 13,
+     "head": 4294967296,
+     "weight": 1
+    },
+    {
+     "key": 57,
+     "tail": 13,
+     "head": 4294967296,
+     "weight": 1
+    }
+   ],
+   "roots": [
+    0,
+    34,
+    8
+   ],
+   "answers": {
+    "reach": [
+     0,
+     8,
+     34
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       0,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       34,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       0,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       34,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       0,
+       0
+      ],
+      [
+       1,
+       1
+      ],
+      [
+       3,
+       2
+      ],
+      [
+       8,
+       3
+      ],
+      [
+       13,
+       4
+      ],
+      [
+       34,
+       5
+      ],
+      [
+       4294967296,
+       6
+      ],
+      [
+       18446744073709551615,
+       7
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       0,
+       0
+      ],
+      [
+       8,
+       1
+      ],
+      [
+       34,
+       2
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      0,
+      8,
+      34
+     ],
+     "edges": [],
+     "removed": 5
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "symmetric",
+   "seed": 165418,
+   "symmetric": true,
+   "one_table": false,
+   "nodes": [
+    9223372036854775808
+   ],
+   "edges": [
+    {
+     "key": 37,
+     "tail": 9223372036854775808,
+     "head": 9223372036854775808,
+     "weight": 2
+    },
+    {
+     "key": 26,
+     "tail": 9223372036854775808,
+     "head": 9223372036854775808,
+     "weight": 4
+    },
+    {
+     "key": 10,
+     "tail": 9223372036854775808,
+     "head": 9223372036854775808,
+     "weight": 0
+    },
+    {
+     "key": 34,
+     "tail": 9223372036854775808,
+     "head": 9223372036854775808,
+     "weight": 2
+    },
+    {
+     "key": 17,
+     "tail": 9223372036854775808,
+     "head": 9223372036854775808,
+     "weight": 3
+    },
+    {
+     "key": 18,
+     "tail": 9223372036854775808,
+     "head": 9223372036854775808,
+     "weight": 0
+    },
+    {
+     "key": 9,
+     "tail": 9223372036854775808,
+     "head": 2,
+     "weight": 3
+    },
+    {
+     "key": 8,
+     "tail": 9223372036854775808,
+     "head": 9223372036854775808,
+     "weight": 1
+    },
+    {
+     "key": 3,
+     "tail": 9223372036854775808,
+     "head": 9223372036854775808,
+     "weight": 4
+    }
+   ],
+   "roots": [
+    9223372036854775808
+   ],
+   "answers": {
+    "reach": [
+     9223372036854775808
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       9223372036854775808,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       9223372036854775808,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [],
+     "cycle": [
+      9223372036854775808
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [
+      9223372036854775808
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      9223372036854775808
+     ],
+     "edges": [
+      37,
+      26,
+      10,
+      34,
+      17,
+      18,
+      8,
+      3
+     ],
+     "removed": 0
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "one-table",
+   "seed": 165419,
+   "symmetric": false,
+   "one_table": true,
+   "nodes": [
+    3,
+    1,
+    0,
+    8,
+    2,
+    13
+   ],
+   "edges": [
+    {
+     "key": 3,
+     "tail": 3,
+     "head": 3,
+     "weight": 1
+    },
+    {
+     "key": 1,
+     "tail": 1,
+     "head": 8,
+     "weight": 3
+    },
+    {
+     "key": 0,
+     "tail": 0,
+     "head": 0,
+     "weight": 3
+    },
+    {
+     "key": 8,
+     "tail": 8,
+     "head": 18446744073709551615,
+     "weight": 4
+    },
+    {
+     "key": 2,
+     "tail": 2,
+     "head": 2,
+     "weight": 3
+    },
+    {
+     "key": 13,
+     "tail": 13,
+     "head": 13,
+     "weight": 1
+    }
+   ],
+   "roots": [
+    13
+   ],
+   "answers": {
+    "reach": [
+     13
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       13,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       13,
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       1,
+       0
+      ],
+      [
+       8,
+       1
+      ]
+     ],
+     "cycle": [
+      0
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [
+      13
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      13
+     ],
+     "edges": [
+      13
+     ],
+     "removed": 5
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "zero-weights",
+   "seed": 165420,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    8,
+    5,
+    34,
+    21
+   ],
+   "edges": [
+    {
+     "key": 34,
+     "tail": 5,
+     "head": 21,
+     "weight": 0
+    },
+    {
+     "key": 35,
+     "tail": 21,
+     "head": 21,
+     "weight": 0
+    },
+    {
+     "key": 32,
+     "tail": 5,
+     "head": 34,
+     "weight": 0
+    },
+    {
+     "key": 22,
+     "tail": 21,
+     "head": 9223372036854775808,
+     "weight": 0
+    },
+    {
+     "key": 21,
+     "tail": 34,
+     "head": 34,
+     "weight": 0
+    },
+    {
+     "key": 39,
+     "tail": 34,
+     "head": 5,
+     "weight": 0
+    },
+    {
+     "key": 12,
+     "tail": 34,
+     "head": 5,
+     "weight": 0
+    },
+    {
+     "key": 23,
+     "tail": 21,
+     "head": 21,
+     "weight": 0
+    },
+    {
+     "key": 31,
+     "tail": 8,
+     "head": 5,
+     "weight": 0
+    },
+    {
+     "key": 19,
+     "tail": 4294967296,
+     "head": 34,
+     "weight": 0
+    },
+    {
+     "key": 58,
+     "tail": 5,
+     "head": 21,
+     "weight": 0
+    }
+   ],
+   "roots": [
+    8
+   ],
+   "answers": {
+    "reach": [
+     5,
+     8,
+     21,
+     34
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       5,
+       1
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       21,
+       2
+      ],
+      [
+       34,
+       2
+      ]
+     ],
+     "parent": [
+      [
+       5,
+       8
+      ],
+      [
+       21,
+       5
+      ],
+      [
+       34,
+       5
+      ]
+     ],
+     "first": [
+      [
+       5,
+       5
+      ],
+      [
+       21,
+       5
+      ],
+      [
+       34,
+       5
+      ]
+     ],
+     "via": [
+      [
+       5,
+       31
+      ],
+      [
+       21,
+       34
+      ],
+      [
+       34,
+       32
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       5,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       21,
+       0
+      ],
+      [
+       34,
+       0
+      ]
+     ],
+     "parent": [
+      [
+       5,
+       8
+      ],
+      [
+       21,
+       5
+      ],
+      [
+       34,
+       5
+      ]
+     ],
+     "first": [
+      [
+       5,
+       5
+      ],
+      [
+       21,
+       5
+      ],
+      [
+       34,
+       5
+      ]
+     ],
+     "via": [
+      [
+       5,
+       31
+      ],
+      [
+       21,
+       34
+      ],
+      [
+       34,
+       32
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [
+      [
+       8,
+       0
+      ]
+     ],
+     "cycle": [
+      5,
+      34
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       8,
+       0
+      ]
+     ],
+     "cycle": [
+      5,
+      34
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      8,
+      5,
+      34,
+      21
+     ],
+     "edges": [
+      34,
+      35,
+      32,
+      21,
+      39,
+      12,
+      23,
+      31,
+      58
+     ],
+     "removed": 0
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "ties",
+   "seed": 165421,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    34,
+    0,
+    4294967296,
+    2,
+    9223372036854775808,
+    21
+   ],
+   "edges": [
+    {
+     "key": 35,
+     "tail": 13,
+     "head": 21,
+     "weight": 1
+    },
+    {
+     "key": 8,
+     "tail": 34,
+     "head": 2,
+     "weight": 1
+    },
+    {
+     "key": 30,
+     "tail": 21,
+     "head": 5,
+     "weight": 1
+    },
+    {
+     "key": 29,
+     "tail": 4294967296,
+     "head": 2,
+     "weight": 0
+    },
+    {
+     "key": 32,
+     "tail": 34,
+     "head": 4294967296,
+     "weight": 0
+    },
+    {
+     "key": 33,
+     "tail": 0,
+     "head": 9223372036854775808,
+     "weight": 0
+    },
+    {
+     "key": 20,
+     "tail": 2,
+     "head": 21,
+     "weight": 0
+    },
+    {
+     "key": 60,
+     "tail": 34,
+     "head": 4294967296,
+     "weight": 0
+    }
+   ],
+   "roots": [
+    13,
+    34
+   ],
+   "answers": {
+    "reach": [
+     2,
+     21,
+     34,
+     4294967296
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       2,
+       1
+      ],
+      [
+       21,
+       2
+      ],
+      [
+       34,
+       0
+      ],
+      [
+       4294967296,
+       1
+      ]
+     ],
+     "parent": [
+      [
+       2,
+       34
+      ],
+      [
+       21,
+       2
+      ],
+      [
+       4294967296,
+       34
+      ]
+     ],
+     "first": [
+      [
+       2,
+       2
+      ],
+      [
+       21,
+       2
+      ],
+      [
+       4294967296,
+       4294967296
+      ]
+     ],
+     "via": [
+      [
+       2,
+       8
+      ],
+      [
+       21,
+       20
+      ],
+      [
+       4294967296,
+       32
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       2,
+       0
+      ],
+      [
+       21,
+       0
+      ],
+      [
+       34,
+       0
+      ],
+      [
+       4294967296,
+       0
+      ]
+     ],
+     "parent": [
+      [
+       2,
+       4294967296
+      ],
+      [
+       21,
+       2
+      ],
+      [
+       4294967296,
+       34
+      ]
+     ],
+     "first": [
+      [
+       2,
+       4294967296
+      ],
+      [
+       21,
+       4294967296
+      ],
+      [
+       4294967296,
+       4294967296
+      ]
+     ],
+     "via": [
+      [
+       2,
+       29
+      ],
+      [
+       21,
+       20
+      ],
+      [
+       4294967296,
+       32
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [
+      [
+       0,
+       0
+      ],
+      [
+       2,
+       3
+      ],
+      [
+       21,
+       4
+      ],
+      [
+       34,
+       1
+      ],
+      [
+       4294967296,
+       2
+      ],
+      [
+       9223372036854775808,
+       5
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       2,
+       2
+      ],
+      [
+       21,
+       3
+      ],
+      [
+       34,
+       0
+      ],
+      [
+       4294967296,
+       1
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      34,
+      4294967296,
+      2,
+      21
+     ],
+     "edges": [
+      8,
+      29,
+      32,
+      20,
+      60
+     ],
+     "removed": 2
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "no-root",
+   "seed": 165422,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    5,
+    3,
+    9223372036854775808,
+    4294967296
+   ],
+   "edges": [
+    {
+     "key": 17,
+     "tail": 9223372036854775808,
+     "head": 9223372036854775808,
+     "weight": 3
+    },
+    {
+     "key": 40,
+     "tail": 9223372036854775808,
+     "head": 4294967296,
+     "weight": 2
+    }
+   ],
+   "roots": [
+    13
+   ],
+   "answers": {
+    "reach": [],
+    "breadth_first": {
+     "hops": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       3,
+       0
+      ],
+      [
+       5,
+       1
+      ]
+     ],
+     "cycle": [
+      9223372036854775808
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [],
+     "edges": [],
+     "removed": 4
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "acyclic",
+   "seed": 165423,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    34,
+    3,
+    1,
+    2
+   ],
+   "edges": [
+    {
+     "key": 2,
+     "tail": 1,
+     "head": 2,
+     "weight": 2
+    },
+    {
+     "key": 42,
+     "tail": 1,
+     "head": 2,
+     "weight": 2
+    }
+   ],
+   "roots": [
+    21
+   ],
+   "answers": {
+    "reach": [],
+    "breadth_first": {
+     "hops": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       1
+      ],
+      [
+       3,
+       2
+      ],
+      [
+       34,
+       3
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [],
+     "edges": [],
+     "removed": 4
+    }
+   }
+  },
+  {
+   "keys": "integer",
+   "shape": "dangling",
+   "seed": 165424,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    4294967296,
+    13,
+    1,
+    34,
+    21,
+    2,
+    18446744073709551615,
+    9223372036854775808
+   ],
+   "edges": [
+    {
+     "key": 35,
+     "tail": 4294967296,
+     "head": 2,
+     "weight": 1
+    },
+    {
+     "key": 19,
+     "tail": 8,
+     "head": 2,
+     "weight": 3
+    },
+    {
+     "key": 11,
+     "tail": 1,
+     "head": 18446744073709551615,
+     "weight": 1
+    },
+    {
+     "key": 3,
+     "tail": 5,
+     "head": 34,
+     "weight": 4
+    },
+    {
+     "key": 56,
+     "tail": 1,
+     "head": 18446744073709551615,
+     "weight": 1
+    }
+   ],
+   "roots": [
+    8
+   ],
+   "answers": {
+    "reach": [],
+    "breadth_first": {
+     "hops": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       5
+      ],
+      [
+       13,
+       1
+      ],
+      [
+       21,
+       2
+      ],
+      [
+       34,
+       3
+      ],
+      [
+       4294967296,
+       4
+      ],
+      [
+       9223372036854775808,
+       6
+      ],
+      [
+       18446744073709551615,
+       7
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [],
+     "edges": [],
+     "removed": 8
+    }
+   }
+  },
+  {
+   "keys": "record",
+   "shape": "directed",
+   "seed": 165501,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "edges": [
+    {
+     "key": 32,
+     "tail": [
+      0,
+      1
+     ],
+     "head": [
+      0,
+      1
+     ],
+     "weight": 4
+    },
+    {
+     "key": 4,
+     "tail": [
+      1,
+      1
+     ],
+     "head": [
+      1,
+      1
+     ],
+     "weight": 1
+    },
+    {
+     "key": 3,
+     "tail": [
+      1,
+      1
+     ],
+     "head": [
+      1,
+      1
+     ],
+     "weight": 1
+    },
+    {
+     "key": 60,
+     "tail": [
+      1,
+      1
+     ],
+     "head": [
+      1,
+      1
+     ],
+     "weight": 1
+    }
+   ],
+   "roots": [
+    [
+     1,
+     1
+    ],
+    [
+     0,
+     1
+    ]
+   ],
+   "answers": {
+    "reach": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      1
+     ]
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       [
+        0,
+        1
+       ],
+       0
+      ],
+      [
+       [
+        1,
+        1
+       ],
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       [
+        0,
+        1
+       ],
+       0
+      ],
+      [
+       [
+        1,
+        1
+       ],
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [],
+     "cycle": [
+      [
+       0,
+       1
+      ]
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [
+      [
+       0,
+       1
+      ]
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      [
+       0,
+       1
+      ],
+      [
+       1,
+       1
+      ]
+     ],
+     "edges": [
+      32,
+      4,
+      3,
+      60
+     ],
+     "removed": 0
+    }
+   }
+  },
+  {
+   "keys": "record",
+   "shape": "symmetric",
+   "seed": 165502,
+   "symmetric": true,
+   "one_table": false,
+   "nodes": [
+    [
+     2,
+     3
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     3
+    ]
+   ],
+   "edges": [
+    {
+     "key": 22,
+     "tail": [
+      1,
+      3
+     ],
+     "head": [
+      0,
+      3
+     ],
+     "weight": 0
+    },
+    {
+     "key": 15,
+     "tail": [
+      0,
+      0
+     ],
+     "head": [
+      0,
+      1
+     ],
+     "weight": 4
+    },
+    {
+     "key": 39,
+     "tail": [
+      1,
+      3
+     ],
+     "head": [
+      0,
+      3
+     ],
+     "weight": 1
+    },
+    {
+     "key": 29,
+     "tail": [
+      0,
+      0
+     ],
+     "head": [
+      0,
+      1
+     ],
+     "weight": 2
+    },
+    {
+     "key": 21,
+     "tail": [
+      1,
+      0
+     ],
+     "head": [
+      2,
+      3
+     ],
+     "weight": 2
+    },
+    {
+     "key": 18,
+     "tail": [
+      1,
+      3
+     ],
+     "head": [
+      0,
+      0
+     ],
+     "weight": 3
+    },
+    {
+     "key": 25,
+     "tail": [
+      1,
+      0
+     ],
+     "head": [
+      0,
+      0
+     ],
+     "weight": 0
+    },
+    {
+     "key": 2,
+     "tail": [
+      0,
+      3
+     ],
+     "head": [
+      1,
+      0
+     ],
+     "weight": 4
+    },
+    {
+     "key": 7,
+     "tail": [
+      2,
+      3
+     ],
+     "head": [
+      0,
+      1
+     ],
+     "weight": 1
+    }
+   ],
+   "roots": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     0
+    ]
+   ],
+   "answers": {
+    "reach": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      1
+     ],
+     [
+      0,
+      3
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      1,
+      3
+     ],
+     [
+      2,
+      3
+     ]
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       [
+        0,
+        0
+       ],
+       0
+      ],
+      [
+       [
+        0,
+        1
+       ],
+       1
+      ],
+      [
+       [
+        0,
+        3
+       ],
+       0
+      ],
+      [
+       [
+        1,
+        0
+       ],
+       0
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       1
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       1
+      ]
+     ],
+     "parent": [
+      [
+       [
+        0,
+        1
+       ],
+       [
+        0,
+        0
+       ]
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       [
+        0,
+        0
+       ]
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       [
+        1,
+        0
+       ]
+      ]
+     ],
+     "first": [
+      [
+       [
+        0,
+        1
+       ],
+       [
+        0,
+        1
+       ]
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       [
+        1,
+        3
+       ]
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       [
+        2,
+        3
+       ]
+      ]
+     ],
+     "via": [
+      [
+       [
+        0,
+        1
+       ],
+       15
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       18
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       21
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       [
+        0,
+        0
+       ],
+       0
+      ],
+      [
+       [
+        0,
+        1
+       ],
+       2
+      ],
+      [
+       [
+        0,
+        3
+       ],
+       0
+      ],
+      [
+       [
+        1,
+        0
+       ],
+       0
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       0
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       2
+      ]
+     ],
+     "parent": [
+      [
+       [
+        0,
+        1
+       ],
+       [
+        0,
+        0
+       ]
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       [
+        0,
+        3
+       ]
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       [
+        1,
+        0
+       ]
+      ]
+     ],
+     "first": [
+      [
+       [
+        0,
+        1
+       ],
+       [
+        0,
+        1
+       ]
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       [
+        1,
+        3
+       ]
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       [
+        2,
+        3
+       ]
+      ]
+     ],
+     "via": [
+      [
+       [
+        0,
+        1
+       ],
+       29
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       22
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       21
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [],
+     "cycle": [
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       1
+      ]
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       1
+      ]
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      [
+       2,
+       3
+      ],
+      [
+       0,
+       1
+      ],
+      [
+       1,
+       3
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       3
+      ]
+     ],
+     "edges": [
+      22,
+      15,
+      39,
+      29,
+      21,
+      18,
+      25,
+      2,
+      7
+     ],
+     "removed": 0
+    }
+   }
+  },
+  {
+   "keys": "record",
+   "shape": "one-table",
+   "seed": 165503,
+   "symmetric": false,
+   "one_table": true,
+   "nodes": [
+    [
+     2,
+     2
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     2,
+     0
+    ]
+   ],
+   "edges": [
+    {
+     "key": [
+      2,
+      2
+     ],
+     "tail": [
+      2,
+      2
+     ],
+     "head": [
+      2,
+      2
+     ],
+     "weight": 0
+    },
+    {
+     "key": [
+      1,
+      1
+     ],
+     "tail": [
+      1,
+      1
+     ],
+     "head": [
+      2,
+      2
+     ],
+     "weight": 0
+    },
+    {
+     "key": [
+      2,
+      0
+     ],
+     "tail": [
+      2,
+      0
+     ],
+     "head": [
+      0,
+      0
+     ],
+     "weight": 0
+    }
+   ],
+   "roots": [
+    [
+     2,
+     2
+    ]
+   ],
+   "answers": {
+    "reach": [
+     [
+      2,
+      2
+     ]
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       [
+        2,
+        2
+       ],
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       [
+        2,
+        2
+       ],
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       [
+        1,
+        1
+       ],
+       0
+      ],
+      [
+       [
+        2,
+        0
+       ],
+       1
+      ]
+     ],
+     "cycle": [
+      [
+       2,
+       2
+      ]
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [
+      [
+       2,
+       2
+      ]
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      [
+       2,
+       2
+      ]
+     ],
+     "edges": [
+      [
+       2,
+       2
+      ]
+     ],
+     "removed": 2
+    }
+   }
+  },
+  {
+   "keys": "record",
+   "shape": "zero-weights",
+   "seed": 165504,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    [
+     2,
+     1
+    ],
+    [
+     1,
+     3
+    ]
+   ],
+   "edges": [
+    {
+     "key": 36,
+     "tail": [
+      2,
+      1
+     ],
+     "head": [
+      1,
+      3
+     ],
+     "weight": 0
+    },
+    {
+     "key": 12,
+     "tail": [
+      2,
+      1
+     ],
+     "head": [
+      1,
+      3
+     ],
+     "weight": 0
+    },
+    {
+     "key": 21,
+     "tail": [
+      2,
+      1
+     ],
+     "head": [
+      1,
+      3
+     ],
+     "weight": 0
+    },
+    {
+     "key": 9,
+     "tail": [
+      2,
+      1
+     ],
+     "head": [
+      1,
+      3
+     ],
+     "weight": 0
+    },
+    {
+     "key": 24,
+     "tail": [
+      2,
+      1
+     ],
+     "head": [
+      1,
+      3
+     ],
+     "weight": 0
+    },
+    {
+     "key": 38,
+     "tail": [
+      1,
+      3
+     ],
+     "head": [
+      2,
+      1
+     ],
+     "weight": 0
+    },
+    {
+     "key": 37,
+     "tail": [
+      2,
+      1
+     ],
+     "head": [
+      1,
+      3
+     ],
+     "weight": 0
+    }
+   ],
+   "roots": [
+    [
+     1,
+     3
+    ]
+   ],
+   "answers": {
+    "reach": [
+     [
+      1,
+      3
+     ],
+     [
+      2,
+      1
+     ]
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       [
+        1,
+        3
+       ],
+       0
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       1
+      ]
+     ],
+     "parent": [
+      [
+       [
+        2,
+        1
+       ],
+       [
+        1,
+        3
+       ]
+      ]
+     ],
+     "first": [
+      [
+       [
+        2,
+        1
+       ],
+       [
+        2,
+        1
+       ]
+      ]
+     ],
+     "via": [
+      [
+       [
+        2,
+        1
+       ],
+       38
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       [
+        1,
+        3
+       ],
+       0
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       0
+      ]
+     ],
+     "parent": [
+      [
+       [
+        2,
+        1
+       ],
+       [
+        1,
+        3
+       ]
+      ]
+     ],
+     "first": [
+      [
+       [
+        2,
+        1
+       ],
+       [
+        2,
+        1
+       ]
+      ]
+     ],
+     "via": [
+      [
+       [
+        2,
+        1
+       ],
+       38
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [],
+     "cycle": [
+      [
+       1,
+       3
+      ],
+      [
+       2,
+       1
+      ]
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [
+      [
+       1,
+       3
+      ],
+      [
+       2,
+       1
+      ]
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      [
+       2,
+       1
+      ],
+      [
+       1,
+       3
+      ]
+     ],
+     "edges": [
+      36,
+      12,
+      21,
+      9,
+      24,
+      38,
+      37
+     ],
+     "removed": 0
+    }
+   }
+  },
+  {
+   "keys": "record",
+   "shape": "ties",
+   "seed": 165505,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    [
+     1,
+     0
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     2
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     2,
+     1
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     1,
+     2
+    ]
+   ],
+   "edges": [
+    {
+     "key": 40,
+     "tail": [
+      2,
+      2
+     ],
+     "head": [
+      0,
+      3
+     ],
+     "weight": 1
+    },
+    {
+     "key": 22,
+     "tail": [
+      0,
+      2
+     ],
+     "head": [
+      2,
+      2
+     ],
+     "weight": 1
+    },
+    {
+     "key": 10,
+     "tail": [
+      1,
+      3
+     ],
+     "head": [
+      0,
+      3
+     ],
+     "weight": 1
+    },
+    {
+     "key": 26,
+     "tail": [
+      0,
+      2
+     ],
+     "head": [
+      1,
+      2
+     ],
+     "weight": 1
+    },
+    {
+     "key": 9,
+     "tail": [
+      1,
+      3
+     ],
+     "head": [
+      2,
+      2
+     ],
+     "weight": 0
+    },
+    {
+     "key": 14,
+     "tail": [
+      2,
+      0
+     ],
+     "head": [
+      2,
+      1
+     ],
+     "weight": 1
+    },
+    {
+     "key": 29,
+     "tail": [
+      1,
+      0
+     ],
+     "head": [
+      0,
+      2
+     ],
+     "weight": 0
+    },
+    {
+     "key": 3,
+     "tail": [
+      2,
+      2
+     ],
+     "head": [
+      1,
+      2
+     ],
+     "weight": 0
+    },
+    {
+     "key": 56,
+     "tail": [
+      0,
+      2
+     ],
+     "head": [
+      1,
+      2
+     ],
+     "weight": 1
+    }
+   ],
+   "roots": [
+    [
+     1,
+     1
+    ]
+   ],
+   "answers": {
+    "reach": [],
+    "breadth_first": {
+     "hops": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       [
+        0,
+        2
+       ],
+       1
+      ],
+      [
+       [
+        0,
+        3
+       ],
+       6
+      ],
+      [
+       [
+        1,
+        0
+       ],
+       0
+      ],
+      [
+       [
+        1,
+        2
+       ],
+       7
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       2
+      ],
+      [
+       [
+        2,
+        0
+       ],
+       3
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       4
+      ],
+      [
+       [
+        2,
+        2
+       ],
+       5
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [],
+     "edges": [],
+     "removed": 8
+    }
+   }
+  },
+  {
+   "keys": "record",
+   "shape": "no-root",
+   "seed": 165506,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    [
+     2,
+     3
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     2,
+     1
+    ],
+    [
+     0,
+     3
+    ]
+   ],
+   "edges": [
+    {
+     "key": 24,
+     "tail": [
+      1,
+      1
+     ],
+     "head": [
+      2,
+      3
+     ],
+     "weight": 3
+    },
+    {
+     "key": 7,
+     "tail": [
+      2,
+      0
+     ],
+     "head": [
+      2,
+      3
+     ],
+     "weight": 1
+    },
+    {
+     "key": 28,
+     "tail": [
+      1,
+      0
+     ],
+     "head": [
+      1,
+      0
+     ],
+     "weight": 1
+    },
+    {
+     "key": 38,
+     "tail": [
+      1,
+      1
+     ],
+     "head": [
+      2,
+      3
+     ],
+     "weight": 3
+    },
+    {
+     "key": 11,
+     "tail": [
+      1,
+      1
+     ],
+     "head": [
+      2,
+      3
+     ],
+     "weight": 2
+    },
+    {
+     "key": 14,
+     "tail": [
+      2,
+      0
+     ],
+     "head": [
+      1,
+      0
+     ],
+     "weight": 1
+    },
+    {
+     "key": 37,
+     "tail": [
+      2,
+      3
+     ],
+     "head": [
+      2,
+      3
+     ],
+     "weight": 0
+    },
+    {
+     "key": 25,
+     "tail": [
+      1,
+      1
+     ],
+     "head": [
+      1,
+      1
+     ],
+     "weight": 0
+    },
+    {
+     "key": 4,
+     "tail": [
+      0,
+      2
+     ],
+     "head": [
+      0,
+      3
+     ],
+     "weight": 0
+    }
+   ],
+   "roots": [
+    [
+     0,
+     0
+    ]
+   ],
+   "answers": {
+    "reach": [],
+    "breadth_first": {
+     "hops": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       [
+        0,
+        2
+       ],
+       0
+      ],
+      [
+       [
+        0,
+        3
+       ],
+       1
+      ],
+      [
+       [
+        2,
+        0
+       ],
+       2
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       3
+      ]
+     ],
+     "cycle": [
+      [
+       1,
+       0
+      ]
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [],
+     "edges": [],
+     "removed": 7
+    }
+   }
+  },
+  {
+   "keys": "record",
+   "shape": "acyclic",
+   "seed": 165507,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    [
+     2,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     0,
+     3
+    ]
+   ],
+   "edges": [
+    {
+     "key": 26,
+     "tail": [
+      2,
+      0
+     ],
+     "head": [
+      2,
+      1
+     ],
+     "weight": 3
+    },
+    {
+     "key": 34,
+     "tail": [
+      1,
+      2
+     ],
+     "head": [
+      2,
+      1
+     ],
+     "weight": 4
+    },
+    {
+     "key": 43,
+     "tail": [
+      2,
+      0
+     ],
+     "head": [
+      2,
+      1
+     ],
+     "weight": 3
+    }
+   ],
+   "roots": [
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     2
+    ]
+   ],
+   "answers": {
+    "reach": [],
+    "breadth_first": {
+     "hops": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       [
+        0,
+        3
+       ],
+       0
+      ],
+      [
+       [
+        1,
+        1
+       ],
+       1
+      ],
+      [
+       [
+        1,
+        2
+       ],
+       2
+      ],
+      [
+       [
+        2,
+        0
+       ],
+       3
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       4
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [],
+     "edges": [],
+     "removed": 5
+    }
+   }
+  },
+  {
+   "keys": "record",
+   "shape": "dangling",
+   "seed": 165508,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    [
+     0,
+     3
+    ]
+   ],
+   "edges": [
+    {
+     "key": 13,
+     "tail": [
+      0,
+      3
+     ],
+     "head": [
+      1,
+      0
+     ],
+     "weight": 4
+    },
+    {
+     "key": 33,
+     "tail": [
+      1,
+      2
+     ],
+     "head": [
+      0,
+      3
+     ],
+     "weight": 2
+    },
+    {
+     "key": 55,
+     "tail": [
+      1,
+      2
+     ],
+     "head": [
+      0,
+      3
+     ],
+     "weight": 2
+    }
+   ],
+   "roots": [
+    [
+     0,
+     3
+    ]
+   ],
+   "answers": {
+    "reach": [
+     [
+      0,
+      3
+     ]
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       [
+        0,
+        3
+       ],
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       [
+        0,
+        3
+       ],
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       [
+        0,
+        3
+       ],
+       0
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       [
+        0,
+        3
+       ],
+       0
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      [
+       0,
+       3
+      ]
+     ],
+     "edges": [],
+     "removed": 0
+    }
+   }
+  },
+  {
+   "keys": "record",
+   "shape": "directed",
+   "seed": 165509,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    [
+     2,
+     3
+    ],
+    [
+     0,
+     2
+    ]
+   ],
+   "edges": [
+    {
+     "key": 17,
+     "tail": [
+      2,
+      3
+     ],
+     "head": [
+      0,
+      2
+     ],
+     "weight": 4
+    },
+    {
+     "key": 3,
+     "tail": [
+      0,
+      2
+     ],
+     "head": [
+      2,
+      3
+     ],
+     "weight": 4
+    },
+    {
+     "key": 0,
+     "tail": [
+      0,
+      2
+     ],
+     "head": [
+      2,
+      3
+     ],
+     "weight": 3
+    },
+    {
+     "key": 4,
+     "tail": [
+      0,
+      2
+     ],
+     "head": [
+      2,
+      3
+     ],
+     "weight": 2
+    },
+    {
+     "key": 54,
+     "tail": [
+      2,
+      3
+     ],
+     "head": [
+      0,
+      2
+     ],
+     "weight": 4
+    }
+   ],
+   "roots": [
+    [
+     1,
+     1
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "answers": {
+    "reach": [
+     [
+      0,
+      2
+     ],
+     [
+      2,
+      3
+     ]
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       [
+        0,
+        2
+       ],
+       1
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       0
+      ]
+     ],
+     "parent": [
+      [
+       [
+        0,
+        2
+       ],
+       [
+        2,
+        3
+       ]
+      ]
+     ],
+     "first": [
+      [
+       [
+        0,
+        2
+       ],
+       [
+        0,
+        2
+       ]
+      ]
+     ],
+     "via": [
+      [
+       [
+        0,
+        2
+       ],
+       17
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       [
+        0,
+        2
+       ],
+       4
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       0
+      ]
+     ],
+     "parent": [
+      [
+       [
+        0,
+        2
+       ],
+       [
+        2,
+        3
+       ]
+      ]
+     ],
+     "first": [
+      [
+       [
+        0,
+        2
+       ],
+       [
+        0,
+        2
+       ]
+      ]
+     ],
+     "via": [
+      [
+       [
+        0,
+        2
+       ],
+       17
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [],
+     "cycle": [
+      [
+       0,
+       2
+      ],
+      [
+       2,
+       3
+      ]
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [
+      [
+       0,
+       2
+      ],
+      [
+       2,
+       3
+      ]
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      [
+       2,
+       3
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "edges": [
+      17,
+      3,
+      0,
+      4,
+      54
+     ],
+     "removed": 0
+    }
+   }
+  },
+  {
+   "keys": "record",
+   "shape": "symmetric",
+   "seed": 165510,
+   "symmetric": true,
+   "one_table": false,
+   "nodes": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     2,
+     1
+    ]
+   ],
+   "edges": [
+    {
+     "key": 35,
+     "tail": [
+      0,
+      2
+     ],
+     "head": [
+      2,
+      1
+     ],
+     "weight": 4
+    },
+    {
+     "key": 40,
+     "tail": [
+      0,
+      1
+     ],
+     "head": [
+      0,
+      0
+     ],
+     "weight": 0
+    },
+    {
+     "key": 25,
+     "tail": [
+      2,
+      0
+     ],
+     "head": [
+      0,
+      1
+     ],
+     "weight": 0
+    },
+    {
+     "key": 24,
+     "tail": [
+      1,
+      3
+     ],
+     "head": [
+      0,
+      2
+     ],
+     "weight": 2
+    }
+   ],
+   "roots": [
+    [
+     1,
+     2
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     2
+    ]
+   ],
+   "answers": {
+    "reach": [
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      3
+     ],
+     [
+      2,
+      0
+     ],
+     [
+      2,
+      1
+     ]
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       [
+        0,
+        0
+       ],
+       0
+      ],
+      [
+       [
+        0,
+        1
+       ],
+       1
+      ],
+      [
+       [
+        0,
+        2
+       ],
+       0
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       1
+      ],
+      [
+       [
+        2,
+        0
+       ],
+       2
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       1
+      ]
+     ],
+     "parent": [
+      [
+       [
+        0,
+        1
+       ],
+       [
+        0,
+        0
+       ]
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       [
+        0,
+        2
+       ]
+      ],
+      [
+       [
+        2,
+        0
+       ],
+       [
+        0,
+        1
+       ]
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       [
+        0,
+        2
+       ]
+      ]
+     ],
+     "first": [
+      [
+       [
+        0,
+        1
+       ],
+       [
+        0,
+        1
+       ]
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       [
+        1,
+        3
+       ]
+      ],
+      [
+       [
+        2,
+        0
+       ],
+       [
+        0,
+        1
+       ]
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       [
+        2,
+        1
+       ]
+      ]
+     ],
+     "via": [
+      [
+       [
+        0,
+        1
+       ],
+       40
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       24
+      ],
+      [
+       [
+        2,
+        0
+       ],
+       25
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       35
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       [
+        0,
+        0
+       ],
+       0
+      ],
+      [
+       [
+        0,
+        1
+       ],
+       0
+      ],
+      [
+       [
+        0,
+        2
+       ],
+       0
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       2
+      ],
+      [
+       [
+        2,
+        0
+       ],
+       0
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       4
+      ]
+     ],
+     "parent": [
+      [
+       [
+        0,
+        1
+       ],
+       [
+        0,
+        0
+       ]
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       [
+        0,
+        2
+       ]
+      ],
+      [
+       [
+        2,
+        0
+       ],
+       [
+        0,
+        1
+       ]
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       [
+        0,
+        2
+       ]
+      ]
+     ],
+     "first": [
+      [
+       [
+        0,
+        1
+       ],
+       [
+        0,
+        1
+       ]
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       [
+        1,
+        3
+       ]
+      ],
+      [
+       [
+        2,
+        0
+       ],
+       [
+        0,
+        1
+       ]
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       [
+        2,
+        1
+       ]
+      ]
+     ],
+     "via": [
+      [
+       [
+        0,
+        1
+       ],
+       40
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       24
+      ],
+      [
+       [
+        2,
+        0
+       ],
+       25
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       35
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [],
+     "cycle": [
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       1
+      ]
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       1
+      ]
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       1,
+       3
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       2,
+       1
+      ]
+     ],
+     "edges": [
+      35,
+      40,
+      25,
+      24
+     ],
+     "removed": 0
+    }
+   }
+  },
+  {
+   "keys": "record",
+   "shape": "one-table",
+   "seed": 165511,
+   "symmetric": false,
+   "one_table": true,
+   "nodes": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     0,
+     2
+    ]
+   ],
+   "edges": [
+    {
+     "key": [
+      1,
+      2
+     ],
+     "tail": [
+      1,
+      2
+     ],
+     "head": [
+      0,
+      2
+     ],
+     "weight": 4
+    },
+    {
+     "key": [
+      1,
+      0
+     ],
+     "tail": [
+      1,
+      0
+     ],
+     "head": [
+      0,
+      0
+     ],
+     "weight": 1
+    },
+    {
+     "key": [
+      0,
+      0
+     ],
+     "tail": [
+      0,
+      0
+     ],
+     "head": [
+      0,
+      0
+     ],
+     "weight": 0
+    },
+    {
+     "key": [
+      1,
+      1
+     ],
+     "tail": [
+      1,
+      1
+     ],
+     "head": [
+      0,
+      2
+     ],
+     "weight": 2
+    },
+    {
+     "key": [
+      0,
+      2
+     ],
+     "tail": [
+      0,
+      2
+     ],
+     "head": [
+      2,
+      3
+     ],
+     "weight": 0
+    }
+   ],
+   "roots": [
+    [
+     2,
+     2
+    ],
+    [
+     1,
+     2
+    ]
+   ],
+   "answers": {
+    "reach": [
+     [
+      0,
+      2
+     ],
+     [
+      1,
+      2
+     ]
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       [
+        0,
+        2
+       ],
+       1
+      ],
+      [
+       [
+        1,
+        2
+       ],
+       0
+      ]
+     ],
+     "parent": [
+      [
+       [
+        0,
+        2
+       ],
+       [
+        1,
+        2
+       ]
+      ]
+     ],
+     "first": [
+      [
+       [
+        0,
+        2
+       ],
+       [
+        0,
+        2
+       ]
+      ]
+     ],
+     "via": [
+      [
+       [
+        0,
+        2
+       ],
+       [
+        1,
+        2
+       ]
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       [
+        0,
+        2
+       ],
+       4
+      ],
+      [
+       [
+        1,
+        2
+       ],
+       0
+      ]
+     ],
+     "parent": [
+      [
+       [
+        0,
+        2
+       ],
+       [
+        1,
+        2
+       ]
+      ]
+     ],
+     "first": [
+      [
+       [
+        0,
+        2
+       ],
+       [
+        0,
+        2
+       ]
+      ]
+     ],
+     "via": [
+      [
+       [
+        0,
+        2
+       ],
+       [
+        1,
+        2
+       ]
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [
+      [
+       [
+        0,
+        2
+       ],
+       3
+      ],
+      [
+       [
+        1,
+        0
+       ],
+       0
+      ],
+      [
+       [
+        1,
+        1
+       ],
+       1
+      ],
+      [
+       [
+        1,
+        2
+       ],
+       2
+      ]
+     ],
+     "cycle": [
+      [
+       0,
+       0
+      ]
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       [
+        0,
+        2
+       ],
+       1
+      ],
+      [
+       [
+        1,
+        2
+       ],
+       0
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      [
+       1,
+       2
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "edges": [
+      [
+       1,
+       2
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "removed": 3
+    }
+   }
+  },
+  {
+   "keys": "record",
+   "shape": "zero-weights",
+   "seed": 165512,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     1,
+     3
+    ]
+   ],
+   "edges": [
+    {
+     "key": 38,
+     "tail": [
+      1,
+      1
+     ],
+     "head": [
+      1,
+      0
+     ],
+     "weight": 0
+    },
+    {
+     "key": 23,
+     "tail": [
+      1,
+      1
+     ],
+     "head": [
+      2,
+      3
+     ],
+     "weight": 0
+    },
+    {
+     "key": 13,
+     "tail": [
+      2,
+      3
+     ],
+     "head": [
+      0,
+      3
+     ],
+     "weight": 0
+    },
+    {
+     "key": 32,
+     "tail": [
+      1,
+      0
+     ],
+     "head": [
+      0,
+      1
+     ],
+     "weight": 0
+    },
+    {
+     "key": 12,
+     "tail": [
+      2,
+      3
+     ],
+     "head": [
+      0,
+      3
+     ],
+     "weight": 0
+    },
+    {
+     "key": 9,
+     "tail": [
+      2,
+      3
+     ],
+     "head": [
+      0,
+      3
+     ],
+     "weight": 0
+    },
+    {
+     "key": 1,
+     "tail": [
+      0,
+      1
+     ],
+     "head": [
+      1,
+      1
+     ],
+     "weight": 0
+    },
+    {
+     "key": 29,
+     "tail": [
+      2,
+      3
+     ],
+     "head": [
+      1,
+      0
+     ],
+     "weight": 0
+    },
+    {
+     "key": 39,
+     "tail": [
+      0,
+      1
+     ],
+     "head": [
+      1,
+      0
+     ],
+     "weight": 0
+    },
+    {
+     "key": 8,
+     "tail": [
+      0,
+      3
+     ],
+     "head": [
+      1,
+      3
+     ],
+     "weight": 0
+    },
+    {
+     "key": 37,
+     "tail": [
+      0,
+      1
+     ],
+     "head": [
+      1,
+      3
+     ],
+     "weight": 0
+    }
+   ],
+   "roots": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     3
+    ]
+   ],
+   "answers": {
+    "reach": [
+     [
+      0,
+      1
+     ],
+     [
+      0,
+      3
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      1,
+      1
+     ],
+     [
+      1,
+      3
+     ],
+     [
+      2,
+      3
+     ]
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       [
+        0,
+        1
+       ],
+       0
+      ],
+      [
+       [
+        0,
+        3
+       ],
+       3
+      ],
+      [
+       [
+        1,
+        0
+       ],
+       1
+      ],
+      [
+       [
+        1,
+        1
+       ],
+       1
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       0
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       2
+      ]
+     ],
+     "parent": [
+      [
+       [
+        0,
+        3
+       ],
+       [
+        2,
+        3
+       ]
+      ],
+      [
+       [
+        1,
+        0
+       ],
+       [
+        0,
+        1
+       ]
+      ],
+      [
+       [
+        1,
+        1
+       ],
+       [
+        0,
+        1
+       ]
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       [
+        1,
+        1
+       ]
+      ]
+     ],
+     "first": [
+      [
+       [
+        0,
+        3
+       ],
+       [
+        1,
+        1
+       ]
+      ],
+      [
+       [
+        1,
+        0
+       ],
+       [
+        1,
+        0
+       ]
+      ],
+      [
+       [
+        1,
+        1
+       ],
+       [
+        1,
+        1
+       ]
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       [
+        1,
+        1
+       ]
+      ]
+     ],
+     "via": [
+      [
+       [
+        0,
+        3
+       ],
+       9
+      ],
+      [
+       [
+        1,
+        0
+       ],
+       39
+      ],
+      [
+       [
+        1,
+        1
+       ],
+       1
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       23
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       [
+        0,
+        1
+       ],
+       0
+      ],
+      [
+       [
+        0,
+        3
+       ],
+       0
+      ],
+      [
+       [
+        1,
+        0
+       ],
+       0
+      ],
+      [
+       [
+        1,
+        1
+       ],
+       0
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       0
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       0
+      ]
+     ],
+     "parent": [
+      [
+       [
+        0,
+        3
+       ],
+       [
+        2,
+        3
+       ]
+      ],
+      [
+       [
+        1,
+        0
+       ],
+       [
+        0,
+        1
+       ]
+      ],
+      [
+       [
+        1,
+        1
+       ],
+       [
+        0,
+        1
+       ]
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       [
+        1,
+        1
+       ]
+      ]
+     ],
+     "first": [
+      [
+       [
+        0,
+        3
+       ],
+       [
+        1,
+        1
+       ]
+      ],
+      [
+       [
+        1,
+        0
+       ],
+       [
+        1,
+        0
+       ]
+      ],
+      [
+       [
+        1,
+        1
+       ],
+       [
+        1,
+        1
+       ]
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       [
+        1,
+        1
+       ]
+      ]
+     ],
+     "via": [
+      [
+       [
+        0,
+        3
+       ],
+       9
+      ],
+      [
+       [
+        1,
+        0
+       ],
+       39
+      ],
+      [
+       [
+        1,
+        1
+       ],
+       1
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       23
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [],
+     "cycle": [
+      [
+       0,
+       1
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [
+      [
+       0,
+       1
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      [
+       1,
+       0
+      ],
+      [
+       0,
+       3
+      ],
+      [
+       0,
+       1
+      ],
+      [
+       1,
+       1
+      ],
+      [
+       2,
+       3
+      ],
+      [
+       1,
+       3
+      ]
+     ],
+     "edges": [
+      38,
+      23,
+      13,
+      32,
+      12,
+      9,
+      1,
+      29,
+      39,
+      8,
+      37
+     ],
+     "removed": 0
+    }
+   }
+  },
+  {
+   "keys": "record",
+   "shape": "ties",
+   "seed": 165513,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     2,
+     1
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     2,
+     2
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ]
+   ],
+   "edges": [],
+   "roots": [
+    [
+     0,
+     1
+    ]
+   ],
+   "answers": {
+    "reach": [],
+    "breadth_first": {
+     "hops": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       [
+        0,
+        0
+       ],
+       0
+      ],
+      [
+       [
+        0,
+        2
+       ],
+       1
+      ],
+      [
+       [
+        1,
+        0
+       ],
+       2
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       3
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       4
+      ],
+      [
+       [
+        2,
+        2
+       ],
+       5
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       6
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [],
+     "edges": [],
+     "removed": 7
+    }
+   }
+  },
+  {
+   "keys": "record",
+   "shape": "no-root",
+   "seed": 165514,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    [
+     2,
+     2
+    ],
+    [
+     2,
+     1
+    ],
+    [
+     1,
+     0
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "edges": [
+    {
+     "key": 6,
+     "tail": [
+      2,
+      3
+     ],
+     "head": [
+      2,
+      1
+     ],
+     "weight": 4
+    },
+    {
+     "key": 33,
+     "tail": [
+      2,
+      1
+     ],
+     "head": [
+      1,
+      0
+     ],
+     "weight": 2
+    },
+    {
+     "key": 30,
+     "tail": [
+      2,
+      3
+     ],
+     "head": [
+      1,
+      3
+     ],
+     "weight": 4
+    },
+    {
+     "key": 3,
+     "tail": [
+      1,
+      2
+     ],
+     "head": [
+      1,
+      3
+     ],
+     "weight": 1
+    },
+    {
+     "key": 27,
+     "tail": [
+      2,
+      2
+     ],
+     "head": [
+      2,
+      3
+     ],
+     "weight": 4
+    },
+    {
+     "key": 35,
+     "tail": [
+      1,
+      2
+     ],
+     "head": [
+      2,
+      1
+     ],
+     "weight": 4
+    },
+    {
+     "key": 55,
+     "tail": [
+      2,
+      2
+     ],
+     "head": [
+      2,
+      3
+     ],
+     "weight": 4
+    }
+   ],
+   "roots": [
+    [
+     1,
+     1
+    ]
+   ],
+   "answers": {
+    "reach": [],
+    "breadth_first": {
+     "hops": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       [
+        1,
+        0
+       ],
+       5
+      ],
+      [
+       [
+        1,
+        2
+       ],
+       0
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       3
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       4
+      ],
+      [
+       [
+        2,
+        2
+       ],
+       1
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       2
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [],
+     "edges": [],
+     "removed": 6
+    }
+   }
+  },
+  {
+   "keys": "record",
+   "shape": "acyclic",
+   "seed": 165515,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    [
+     2,
+     3
+    ],
+    [
+     2,
+     1
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     0
+    ]
+   ],
+   "edges": [
+    {
+     "key": 11,
+     "tail": [
+      1,
+      3
+     ],
+     "head": [
+      2,
+      0
+     ],
+     "weight": 4
+    },
+    {
+     "key": 27,
+     "tail": [
+      0,
+      3
+     ],
+     "head": [
+      1,
+      3
+     ],
+     "weight": 1
+    },
+    {
+     "key": 2,
+     "tail": [
+      1,
+      0
+     ],
+     "head": [
+      2,
+      1
+     ],
+     "weight": 0
+    },
+    {
+     "key": 28,
+     "tail": [
+      2,
+      1
+     ],
+     "head": [
+      2,
+      3
+     ],
+     "weight": 2
+    },
+    {
+     "key": 29,
+     "tail": [
+      1,
+      3
+     ],
+     "head": [
+      2,
+      3
+     ],
+     "weight": 4
+    },
+    {
+     "key": 3,
+     "tail": [
+      2,
+      1
+     ],
+     "head": [
+      2,
+      3
+     ],
+     "weight": 4
+    },
+    {
+     "key": 36,
+     "tail": [
+      1,
+      3
+     ],
+     "head": [
+      2,
+      1
+     ],
+     "weight": 2
+    },
+    {
+     "key": 14,
+     "tail": [
+      2,
+      1
+     ],
+     "head": [
+      2,
+      3
+     ],
+     "weight": 0
+    },
+    {
+     "key": 30,
+     "tail": [
+      1,
+      3
+     ],
+     "head": [
+      2,
+      1
+     ],
+     "weight": 2
+    }
+   ],
+   "roots": [
+    [
+     1,
+     3
+    ]
+   ],
+   "answers": {
+    "reach": [
+     [
+      1,
+      3
+     ],
+     [
+      2,
+      0
+     ],
+     [
+      2,
+      1
+     ],
+     [
+      2,
+      3
+     ]
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       [
+        1,
+        3
+       ],
+       0
+      ],
+      [
+       [
+        2,
+        0
+       ],
+       1
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       1
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       1
+      ]
+     ],
+     "parent": [
+      [
+       [
+        2,
+        0
+       ],
+       [
+        1,
+        3
+       ]
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       [
+        1,
+        3
+       ]
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       [
+        1,
+        3
+       ]
+      ]
+     ],
+     "first": [
+      [
+       [
+        2,
+        0
+       ],
+       [
+        2,
+        0
+       ]
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       [
+        2,
+        1
+       ]
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       [
+        2,
+        3
+       ]
+      ]
+     ],
+     "via": [
+      [
+       [
+        2,
+        0
+       ],
+       11
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       30
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       29
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       [
+        1,
+        3
+       ],
+       0
+      ],
+      [
+       [
+        2,
+        0
+       ],
+       4
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       2
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       2
+      ]
+     ],
+     "parent": [
+      [
+       [
+        2,
+        0
+       ],
+       [
+        1,
+        3
+       ]
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       [
+        1,
+        3
+       ]
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       [
+        2,
+        1
+       ]
+      ]
+     ],
+     "first": [
+      [
+       [
+        2,
+        0
+       ],
+       [
+        2,
+        0
+       ]
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       [
+        2,
+        1
+       ]
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       [
+        2,
+        1
+       ]
+      ]
+     ],
+     "via": [
+      [
+       [
+        2,
+        0
+       ],
+       11
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       30
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       14
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [
+      [
+       [
+        0,
+        3
+       ],
+       0
+      ],
+      [
+       [
+        1,
+        3
+       ],
+       1
+      ],
+      [
+       [
+        2,
+        0
+       ],
+       2
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       3
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       4
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       [
+        1,
+        3
+       ],
+       0
+      ],
+      [
+       [
+        2,
+        0
+       ],
+       1
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       2
+      ],
+      [
+       [
+        2,
+        3
+       ],
+       3
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      [
+       2,
+       3
+      ],
+      [
+       2,
+       1
+      ],
+      [
+       1,
+       3
+      ],
+      [
+       2,
+       0
+      ]
+     ],
+     "edges": [
+      11,
+      28,
+      29,
+      3,
+      36,
+      14,
+      30
+     ],
+     "removed": 1
+    }
+   }
+  },
+  {
+   "keys": "record",
+   "shape": "dangling",
+   "seed": 165516,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     2,
+     1
+    ]
+   ],
+   "edges": [
+    {
+     "key": 35,
+     "tail": [
+      1,
+      2
+     ],
+     "head": [
+      2,
+      2
+     ],
+     "weight": 0
+    },
+    {
+     "key": 0,
+     "tail": [
+      0,
+      0
+     ],
+     "head": [
+      0,
+      0
+     ],
+     "weight": 4
+    },
+    {
+     "key": 55,
+     "tail": [
+      0,
+      0
+     ],
+     "head": [
+      0,
+      0
+     ],
+     "weight": 4
+    }
+   ],
+   "roots": [
+    [
+     1,
+     1
+    ]
+   ],
+   "answers": {
+    "reach": [],
+    "breadth_first": {
+     "hops": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       [
+        0,
+        3
+       ],
+       0
+      ],
+      [
+       [
+        1,
+        2
+       ],
+       1
+      ],
+      [
+       [
+        2,
+        1
+       ],
+       2
+      ]
+     ],
+     "cycle": [
+      [
+       0,
+       0
+      ]
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [],
+     "edges": [],
+     "removed": 4
+    }
+   }
+  },
+  {
+   "keys": "text",
+   "shape": "directed",
+   "seed": 165601,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    "ab",
+    "",
+    "a",
+    "Ā"
+   ],
+   "edges": [
+    {
+     "key": 28,
+     "tail": "a",
+     "head": "Ā",
+     "weight": 1
+    },
+    {
+     "key": 25,
+     "tail": "ab",
+     "head": "",
+     "weight": 2
+    }
+   ],
+   "roots": [
+    ""
+   ],
+   "answers": {
+    "reach": [
+     ""
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       "",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       "",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       "",
+       2
+      ],
+      [
+       "a",
+       0
+      ],
+      [
+       "ab",
+       1
+      ],
+      [
+       "Ā",
+       3
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       "",
+       0
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      ""
+     ],
+     "edges": [],
+     "removed": 3
+    }
+   }
+  },
+  {
+   "keys": "text",
+   "shape": "symmetric",
+   "seed": 165602,
+   "symmetric": true,
+   "one_table": false,
+   "nodes": [
+    "Ā",
+    "b",
+    "ba",
+    "ab",
+    "abc",
+    "ḁ"
+   ],
+   "edges": [
+    {
+     "key": 28,
+     "tail": "abc",
+     "head": "abc",
+     "weight": 3
+    },
+    {
+     "key": 32,
+     "tail": "ab",
+     "head": "ḁ",
+     "weight": 0
+    },
+    {
+     "key": 3,
+     "tail": "ba",
+     "head": "Ā",
+     "weight": 0
+    },
+    {
+     "key": 60,
+     "tail": "ba",
+     "head": "Ā",
+     "weight": 0
+    }
+   ],
+   "roots": [
+    "b"
+   ],
+   "answers": {
+    "reach": [
+     "b"
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       "b",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       "b",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       "b",
+       0
+      ]
+     ],
+     "cycle": [
+      "ab",
+      "ḁ"
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       "b",
+       0
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      "b"
+     ],
+     "edges": [],
+     "removed": 5
+    }
+   }
+  },
+  {
+   "keys": "text",
+   "shape": "one-table",
+   "seed": 165603,
+   "symmetric": false,
+   "one_table": true,
+   "nodes": [
+    "B",
+    "Ā"
+   ],
+   "edges": [
+    {
+     "key": "B",
+     "tail": "B",
+     "head": "B",
+     "weight": 2
+    },
+    {
+     "key": "Ā",
+     "tail": "Ā",
+     "head": "B",
+     "weight": 0
+    }
+   ],
+   "roots": [
+    "",
+    "Ā",
+    "B"
+   ],
+   "answers": {
+    "reach": [
+     "B",
+     "Ā"
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       "B",
+       0
+      ],
+      [
+       "Ā",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       "B",
+       0
+      ],
+      [
+       "Ā",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       "Ā",
+       0
+      ]
+     ],
+     "cycle": [
+      "B"
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       "Ā",
+       0
+      ]
+     ],
+     "cycle": [
+      "B"
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      "B",
+      "Ā"
+     ],
+     "edges": [
+      "B",
+      "Ā"
+     ],
+     "removed": 0
+    }
+   }
+  },
+  {
+   "keys": "text",
+   "shape": "zero-weights",
+   "seed": 165604,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    "é",
+    "ab",
+    "ḁ",
+    "Z9",
+    "B",
+    "ba",
+    "abc",
+    "z"
+   ],
+   "edges": [
+    {
+     "key": 8,
+     "tail": "abc",
+     "head": "ab",
+     "weight": 0
+    },
+    {
+     "key": 27,
+     "tail": "abc",
+     "head": "B",
+     "weight": 0
+    },
+    {
+     "key": 37,
+     "tail": "Z9",
+     "head": "abc",
+     "weight": 0
+    }
+   ],
+   "roots": [
+    "Z9"
+   ],
+   "answers": {
+    "reach": [
+     "B",
+     "Z9",
+     "ab",
+     "abc"
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       "B",
+       2
+      ],
+      [
+       "Z9",
+       0
+      ],
+      [
+       "ab",
+       2
+      ],
+      [
+       "abc",
+       1
+      ]
+     ],
+     "parent": [
+      [
+       "B",
+       "abc"
+      ],
+      [
+       "ab",
+       "abc"
+      ],
+      [
+       "abc",
+       "Z9"
+      ]
+     ],
+     "first": [
+      [
+       "B",
+       "abc"
+      ],
+      [
+       "ab",
+       "abc"
+      ],
+      [
+       "abc",
+       "abc"
+      ]
+     ],
+     "via": [
+      [
+       "B",
+       27
+      ],
+      [
+       "ab",
+       8
+      ],
+      [
+       "abc",
+       37
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       "B",
+       0
+      ],
+      [
+       "Z9",
+       0
+      ],
+      [
+       "ab",
+       0
+      ],
+      [
+       "abc",
+       0
+      ]
+     ],
+     "parent": [
+      [
+       "B",
+       "abc"
+      ],
+      [
+       "ab",
+       "abc"
+      ],
+      [
+       "abc",
+       "Z9"
+      ]
+     ],
+     "first": [
+      [
+       "B",
+       "abc"
+      ],
+      [
+       "ab",
+       "abc"
+      ],
+      [
+       "abc",
+       "abc"
+      ]
+     ],
+     "via": [
+      [
+       "B",
+       27
+      ],
+      [
+       "ab",
+       8
+      ],
+      [
+       "abc",
+       37
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [
+      [
+       "B",
+       2
+      ],
+      [
+       "Z9",
+       0
+      ],
+      [
+       "ab",
+       3
+      ],
+      [
+       "abc",
+       1
+      ],
+      [
+       "ba",
+       4
+      ],
+      [
+       "z",
+       5
+      ],
+      [
+       "é",
+       6
+      ],
+      [
+       "ḁ",
+       7
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       "B",
+       2
+      ],
+      [
+       "Z9",
+       0
+      ],
+      [
+       "ab",
+       3
+      ],
+      [
+       "abc",
+       1
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      "ab",
+      "Z9",
+      "B",
+      "abc"
+     ],
+     "edges": [
+      8,
+      27,
+      37
+     ],
+     "removed": 4
+    }
+   }
+  },
+  {
+   "keys": "text",
+   "shape": "ties",
+   "seed": 165605,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    "B",
+    "ḁ",
+    "abc",
+    "é",
+    "z"
+   ],
+   "edges": [
+    {
+     "key": 22,
+     "tail": "Z9",
+     "head": "é",
+     "weight": 1
+    },
+    {
+     "key": 20,
+     "tail": "é",
+     "head": "ḁ",
+     "weight": 0
+    },
+    {
+     "key": 32,
+     "tail": "abc",
+     "head": "B",
+     "weight": 1
+    },
+    {
+     "key": 55,
+     "tail": "abc",
+     "head": "B",
+     "weight": 1
+    }
+   ],
+   "roots": [
+    "ba",
+    "z",
+    "abc"
+   ],
+   "answers": {
+    "reach": [
+     "B",
+     "abc",
+     "z"
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       "B",
+       1
+      ],
+      [
+       "abc",
+       0
+      ],
+      [
+       "z",
+       0
+      ]
+     ],
+     "parent": [
+      [
+       "B",
+       "abc"
+      ]
+     ],
+     "first": [
+      [
+       "B",
+       "B"
+      ]
+     ],
+     "via": [
+      [
+       "B",
+       32
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       "B",
+       1
+      ],
+      [
+       "abc",
+       0
+      ],
+      [
+       "z",
+       0
+      ]
+     ],
+     "parent": [
+      [
+       "B",
+       "abc"
+      ]
+     ],
+     "first": [
+      [
+       "B",
+       "B"
+      ]
+     ],
+     "via": [
+      [
+       "B",
+       32
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [
+      [
+       "B",
+       1
+      ],
+      [
+       "abc",
+       0
+      ],
+      [
+       "z",
+       2
+      ],
+      [
+       "é",
+       3
+      ],
+      [
+       "ḁ",
+       4
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       "B",
+       1
+      ],
+      [
+       "abc",
+       0
+      ],
+      [
+       "z",
+       2
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      "B",
+      "abc",
+      "z"
+     ],
+     "edges": [
+      32,
+      55
+     ],
+     "removed": 2
+    }
+   }
+  },
+  {
+   "keys": "text",
+   "shape": "no-root",
+   "seed": 165606,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    "z",
+    "Z9"
+   ],
+   "edges": [
+    {
+     "key": 37,
+     "tail": "Z9",
+     "head": "z",
+     "weight": 4
+    },
+    {
+     "key": 25,
+     "tail": "Z9",
+     "head": "z",
+     "weight": 3
+    },
+    {
+     "key": 1,
+     "tail": "z",
+     "head": "z",
+     "weight": 4
+    },
+    {
+     "key": 50,
+     "tail": "Z9",
+     "head": "z",
+     "weight": 4
+    }
+   ],
+   "roots": [
+    "ba"
+   ],
+   "answers": {
+    "reach": [],
+    "breadth_first": {
+     "hops": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       "Z9",
+       0
+      ]
+     ],
+     "cycle": [
+      "z"
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [],
+     "edges": [],
+     "removed": 2
+    }
+   }
+  },
+  {
+   "keys": "text",
+   "shape": "acyclic",
+   "seed": 165607,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    "",
+    "Z9",
+    "ḁ"
+   ],
+   "edges": [],
+   "roots": [
+    "Z9"
+   ],
+   "answers": {
+    "reach": [
+     "Z9"
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       "Z9",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       "Z9",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       "",
+       0
+      ],
+      [
+       "Z9",
+       1
+      ],
+      [
+       "ḁ",
+       2
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       "Z9",
+       0
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      "Z9"
+     ],
+     "edges": [],
+     "removed": 2
+    }
+   }
+  },
+  {
+   "keys": "text",
+   "shape": "dangling",
+   "seed": 165608,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    "Z9",
+    "é",
+    "ab",
+    "",
+    "z",
+    "ḁ"
+   ],
+   "edges": [
+    {
+     "key": 34,
+     "tail": "",
+     "head": "é",
+     "weight": 2
+    },
+    {
+     "key": 13,
+     "tail": "é",
+     "head": "z",
+     "weight": 0
+    },
+    {
+     "key": 4,
+     "tail": "ba",
+     "head": "ab",
+     "weight": 4
+    },
+    {
+     "key": 5,
+     "tail": "ḁ",
+     "head": "Ā",
+     "weight": 2
+    },
+    {
+     "key": 26,
+     "tail": "ḁ",
+     "head": "ba",
+     "weight": 0
+    },
+    {
+     "key": 20,
+     "tail": "é",
+     "head": "a",
+     "weight": 2
+    },
+    {
+     "key": 9,
+     "tail": "Ā",
+     "head": "Ā",
+     "weight": 0
+    },
+    {
+     "key": 35,
+     "tail": "z",
+     "head": "",
+     "weight": 4
+    },
+    {
+     "key": 28,
+     "tail": "z",
+     "head": "Ā",
+     "weight": 2
+    },
+    {
+     "key": 54,
+     "tail": "ba",
+     "head": "ab",
+     "weight": 4
+    }
+   ],
+   "roots": [
+    "",
+    "é"
+   ],
+   "answers": {
+    "reach": [
+     "",
+     "z",
+     "é"
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       "",
+       0
+      ],
+      [
+       "z",
+       1
+      ],
+      [
+       "é",
+       0
+      ]
+     ],
+     "parent": [
+      [
+       "z",
+       "é"
+      ]
+     ],
+     "first": [
+      [
+       "z",
+       "z"
+      ]
+     ],
+     "via": [
+      [
+       "z",
+       13
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       "",
+       0
+      ],
+      [
+       "z",
+       0
+      ],
+      [
+       "é",
+       0
+      ]
+     ],
+     "parent": [
+      [
+       "z",
+       "é"
+      ]
+     ],
+     "first": [
+      [
+       "z",
+       "z"
+      ]
+     ],
+     "via": [
+      [
+       "z",
+       13
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [
+      [
+       "Z9",
+       0
+      ],
+      [
+       "ab",
+       1
+      ],
+      [
+       "ḁ",
+       2
+      ]
+     ],
+     "cycle": [
+      "",
+      "é",
+      "z"
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [
+      "",
+      "é",
+      "z"
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      "é",
+      "",
+      "z"
+     ],
+     "edges": [
+      34,
+      13,
+      35
+     ],
+     "removed": 3
+    }
+   }
+  },
+  {
+   "keys": "text",
+   "shape": "directed",
+   "seed": 165609,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    "abc"
+   ],
+   "edges": [
+    {
+     "key": 6,
+     "tail": "abc",
+     "head": "abc",
+     "weight": 0
+    },
+    {
+     "key": 24,
+     "tail": "abc",
+     "head": "abc",
+     "weight": 3
+    },
+    {
+     "key": 12,
+     "tail": "abc",
+     "head": "abc",
+     "weight": 1
+    },
+    {
+     "key": 20,
+     "tail": "abc",
+     "head": "abc",
+     "weight": 1
+    },
+    {
+     "key": 5,
+     "tail": "abc",
+     "head": "abc",
+     "weight": 0
+    },
+    {
+     "key": 29,
+     "tail": "abc",
+     "head": "abc",
+     "weight": 3
+    },
+    {
+     "key": 0,
+     "tail": "abc",
+     "head": "abc",
+     "weight": 4
+    },
+    {
+     "key": 39,
+     "tail": "abc",
+     "head": "abc",
+     "weight": 4
+    },
+    {
+     "key": 17,
+     "tail": "abc",
+     "head": "abc",
+     "weight": 0
+    },
+    {
+     "key": 11,
+     "tail": "abc",
+     "head": "abc",
+     "weight": 3
+    },
+    {
+     "key": 16,
+     "tail": "abc",
+     "head": "abc",
+     "weight": 1
+    },
+    {
+     "key": 31,
+     "tail": "abc",
+     "head": "abc",
+     "weight": 2
+    }
+   ],
+   "roots": [
+    "abc"
+   ],
+   "answers": {
+    "reach": [
+     "abc"
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       "abc",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       "abc",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [],
+     "cycle": [
+      "abc"
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [
+      "abc"
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      "abc"
+     ],
+     "edges": [
+      6,
+      24,
+      12,
+      20,
+      5,
+      29,
+      0,
+      39,
+      17,
+      11,
+      16,
+      31
+     ],
+     "removed": 0
+    }
+   }
+  },
+  {
+   "keys": "text",
+   "shape": "symmetric",
+   "seed": 165610,
+   "symmetric": true,
+   "one_table": false,
+   "nodes": [
+    "é",
+    "Z9",
+    "Ā",
+    "a",
+    "ab",
+    "abc"
+   ],
+   "edges": [
+    {
+     "key": 7,
+     "tail": "ab",
+     "head": "a",
+     "weight": 2
+    },
+    {
+     "key": 34,
+     "tail": "abc",
+     "head": "a",
+     "weight": 3
+    },
+    {
+     "key": 13,
+     "tail": "ab",
+     "head": "Ā",
+     "weight": 2
+    },
+    {
+     "key": 38,
+     "tail": "é",
+     "head": "Ā",
+     "weight": 4
+    },
+    {
+     "key": 33,
+     "tail": "Ā",
+     "head": "b",
+     "weight": 3
+    },
+    {
+     "key": 35,
+     "tail": "ab",
+     "head": "é",
+     "weight": 2
+    },
+    {
+     "key": 0,
+     "tail": "b",
+     "head": "Z9",
+     "weight": 0
+    },
+    {
+     "key": 12,
+     "tail": "Z9",
+     "head": "é",
+     "weight": 2
+    },
+    {
+     "key": 24,
+     "tail": "Ā",
+     "head": "ab",
+     "weight": 4
+    },
+    {
+     "key": 56,
+     "tail": "ab",
+     "head": "Ā",
+     "weight": 2
+    }
+   ],
+   "roots": [
+    "b",
+    "Ā"
+   ],
+   "answers": {
+    "reach": [
+     "Z9",
+     "a",
+     "ab",
+     "abc",
+     "é",
+     "Ā"
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       "Z9",
+       2
+      ],
+      [
+       "a",
+       2
+      ],
+      [
+       "ab",
+       1
+      ],
+      [
+       "abc",
+       3
+      ],
+      [
+       "é",
+       1
+      ],
+      [
+       "Ā",
+       0
+      ]
+     ],
+     "parent": [
+      [
+       "Z9",
+       "é"
+      ],
+      [
+       "a",
+       "ab"
+      ],
+      [
+       "ab",
+       "Ā"
+      ],
+      [
+       "abc",
+       "a"
+      ],
+      [
+       "é",
+       "Ā"
+      ]
+     ],
+     "first": [
+      [
+       "Z9",
+       "é"
+      ],
+      [
+       "a",
+       "ab"
+      ],
+      [
+       "ab",
+       "ab"
+      ],
+      [
+       "abc",
+       "ab"
+      ],
+      [
+       "é",
+       "é"
+      ]
+     ],
+     "via": [
+      [
+       "Z9",
+       12
+      ],
+      [
+       "a",
+       7
+      ],
+      [
+       "ab",
+       13
+      ],
+      [
+       "abc",
+       34
+      ],
+      [
+       "é",
+       38
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       "Z9",
+       6
+      ],
+      [
+       "a",
+       4
+      ],
+      [
+       "ab",
+       2
+      ],
+      [
+       "abc",
+       7
+      ],
+      [
+       "é",
+       4
+      ],
+      [
+       "Ā",
+       0
+      ]
+     ],
+     "parent": [
+      [
+       "Z9",
+       "é"
+      ],
+      [
+       "a",
+       "ab"
+      ],
+      [
+       "ab",
+       "Ā"
+      ],
+      [
+       "abc",
+       "a"
+      ],
+      [
+       "é",
+       "Ā"
+      ]
+     ],
+     "first": [
+      [
+       "Z9",
+       "é"
+      ],
+      [
+       "a",
+       "ab"
+      ],
+      [
+       "ab",
+       "ab"
+      ],
+      [
+       "abc",
+       "ab"
+      ],
+      [
+       "é",
+       "é"
+      ]
+     ],
+     "via": [
+      [
+       "Z9",
+       12
+      ],
+      [
+       "a",
+       7
+      ],
+      [
+       "ab",
+       13
+      ],
+      [
+       "abc",
+       34
+      ],
+      [
+       "é",
+       38
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [],
+     "cycle": [
+      "Z9",
+      "é"
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [
+      "Z9",
+      "é"
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      "é",
+      "Z9",
+      "Ā",
+      "a",
+      "ab",
+      "abc"
+     ],
+     "edges": [
+      7,
+      34,
+      13,
+      38,
+      35,
+      12,
+      24,
+      56
+     ],
+     "removed": 0
+    }
+   }
+  },
+  {
+   "keys": "text",
+   "shape": "one-table",
+   "seed": 165611,
+   "symmetric": false,
+   "one_table": true,
+   "nodes": [
+    "",
+    "a",
+    "ab",
+    "Ā",
+    "B",
+    "é",
+    "ḁ",
+    "b"
+   ],
+   "edges": [
+    {
+     "key": "",
+     "tail": "",
+     "head": "ab",
+     "weight": 0
+    },
+    {
+     "key": "a",
+     "tail": "a",
+     "head": "ab",
+     "weight": 3
+    },
+    {
+     "key": "ab",
+     "tail": "ab",
+     "head": "b",
+     "weight": 3
+    },
+    {
+     "key": "Ā",
+     "tail": "Ā",
+     "head": "a",
+     "weight": 2
+    },
+    {
+     "key": "B",
+     "tail": "B",
+     "head": "ab",
+     "weight": 2
+    },
+    {
+     "key": "é",
+     "tail": "é",
+     "head": "Ā",
+     "weight": 0
+    },
+    {
+     "key": "ḁ",
+     "tail": "ḁ",
+     "head": "b",
+     "weight": 2
+    },
+    {
+     "key": "b",
+     "tail": "b",
+     "head": "a",
+     "weight": 1
+    }
+   ],
+   "roots": [
+    "B",
+    "Ā",
+    "é"
+   ],
+   "answers": {
+    "reach": [
+     "B",
+     "a",
+     "ab",
+     "b",
+     "é",
+     "Ā"
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       "B",
+       0
+      ],
+      [
+       "a",
+       1
+      ],
+      [
+       "ab",
+       1
+      ],
+      [
+       "b",
+       2
+      ],
+      [
+       "é",
+       0
+      ],
+      [
+       "Ā",
+       0
+      ]
+     ],
+     "parent": [
+      [
+       "a",
+       "Ā"
+      ],
+      [
+       "ab",
+       "B"
+      ],
+      [
+       "b",
+       "ab"
+      ]
+     ],
+     "first": [
+      [
+       "a",
+       "a"
+      ],
+      [
+       "ab",
+       "ab"
+      ],
+      [
+       "b",
+       "ab"
+      ]
+     ],
+     "via": [
+      [
+       "a",
+       "Ā"
+      ],
+      [
+       "ab",
+       "B"
+      ],
+      [
+       "b",
+       "ab"
+      ]
+     ]
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       "B",
+       0
+      ],
+      [
+       "a",
+       2
+      ],
+      [
+       "ab",
+       2
+      ],
+      [
+       "b",
+       5
+      ],
+      [
+       "é",
+       0
+      ],
+      [
+       "Ā",
+       0
+      ]
+     ],
+     "parent": [
+      [
+       "a",
+       "Ā"
+      ],
+      [
+       "ab",
+       "B"
+      ],
+      [
+       "b",
+       "ab"
+      ]
+     ],
+     "first": [
+      [
+       "a",
+       "a"
+      ],
+      [
+       "ab",
+       "ab"
+      ],
+      [
+       "b",
+       "ab"
+      ]
+     ],
+     "via": [
+      [
+       "a",
+       "Ā"
+      ],
+      [
+       "ab",
+       "B"
+      ],
+      [
+       "b",
+       "ab"
+      ]
+     ]
+    },
+    "topological_order": {
+     "rank": [
+      [
+       "",
+       0
+      ],
+      [
+       "B",
+       1
+      ],
+      [
+       "é",
+       2
+      ],
+      [
+       "Ā",
+       3
+      ],
+      [
+       "ḁ",
+       4
+      ]
+     ],
+     "cycle": [
+      "a",
+      "ab",
+      "b"
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       "B",
+       0
+      ],
+      [
+       "é",
+       1
+      ],
+      [
+       "Ā",
+       2
+      ]
+     ],
+     "cycle": [
+      "a",
+      "ab",
+      "b"
+     ],
+     "acyclic": false
+    },
+    "prune": {
+     "nodes": [
+      "a",
+      "ab",
+      "Ā",
+      "B",
+      "é",
+      "b"
+     ],
+     "edges": [
+      "a",
+      "ab",
+      "Ā",
+      "B",
+      "é",
+      "b"
+     ],
+     "removed": 2
+    }
+   }
+  },
+  {
+   "keys": "text",
+   "shape": "zero-weights",
+   "seed": 165612,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    "z",
+    "Z9",
+    "abc",
+    "Ā",
+    "a",
+    "b",
+    "é",
+    "ba"
+   ],
+   "edges": [
+    {
+     "key": 29,
+     "tail": "abc",
+     "head": "Z9",
+     "weight": 0
+    },
+    {
+     "key": 12,
+     "tail": "z",
+     "head": "z",
+     "weight": 0
+    },
+    {
+     "key": 18,
+     "tail": "a",
+     "head": "Ā",
+     "weight": 0
+    },
+    {
+     "key": 8,
+     "tail": "abc",
+     "head": "z",
+     "weight": 0
+    },
+    {
+     "key": 5,
+     "tail": "a",
+     "head": "a",
+     "weight": 0
+    },
+    {
+     "key": 23,
+     "tail": "z",
+     "head": "é",
+     "weight": 0
+    },
+    {
+     "key": 37,
+     "tail": "é",
+     "head": "b",
+     "weight": 0
+    },
+    {
+     "key": 55,
+     "tail": "abc",
+     "head": "z",
+     "weight": 0
+    }
+   ],
+   "roots": [
+    "Ā",
+    "Z9"
+   ],
+   "answers": {
+    "reach": [
+     "Z9",
+     "Ā"
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       "Z9",
+       0
+      ],
+      [
+       "Ā",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       "Z9",
+       0
+      ],
+      [
+       "Ā",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       "Z9",
+       1
+      ],
+      [
+       "abc",
+       0
+      ],
+      [
+       "ba",
+       2
+      ]
+     ],
+     "cycle": [
+      "a"
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       "Z9",
+       0
+      ],
+      [
+       "Ā",
+       1
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      "Z9",
+      "Ā"
+     ],
+     "edges": [],
+     "removed": 6
+    }
+   }
+  },
+  {
+   "keys": "text",
+   "shape": "ties",
+   "seed": 165613,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    "a",
+    "Z9",
+    "Ā",
+    "ḁ",
+    "z"
+   ],
+   "edges": [],
+   "roots": [
+    "b",
+    "z"
+   ],
+   "answers": {
+    "reach": [
+     "z"
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       "z",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       "z",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       "Z9",
+       0
+      ],
+      [
+       "a",
+       1
+      ],
+      [
+       "z",
+       2
+      ],
+      [
+       "Ā",
+       3
+      ],
+      [
+       "ḁ",
+       4
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       "z",
+       0
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      "z"
+     ],
+     "edges": [],
+     "removed": 4
+    }
+   }
+  },
+  {
+   "keys": "text",
+   "shape": "no-root",
+   "seed": 165614,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    "z",
+    "ba",
+    "ḁ",
+    "B",
+    "a"
+   ],
+   "edges": [
+    {
+     "key": 7,
+     "tail": "z",
+     "head": "z",
+     "weight": 0
+    },
+    {
+     "key": 8,
+     "tail": "B",
+     "head": "ba",
+     "weight": 1
+    },
+    {
+     "key": 32,
+     "tail": "ba",
+     "head": "ḁ",
+     "weight": 3
+    },
+    {
+     "key": 21,
+     "tail": "z",
+     "head": "z",
+     "weight": 2
+    },
+    {
+     "key": 27,
+     "tail": "B",
+     "head": "z",
+     "weight": 2
+    },
+    {
+     "key": 13,
+     "tail": "ḁ",
+     "head": "a",
+     "weight": 2
+    },
+    {
+     "key": 0,
+     "tail": "a",
+     "head": "ba",
+     "weight": 1
+    },
+    {
+     "key": 4,
+     "tail": "B",
+     "head": "B",
+     "weight": 2
+    },
+    {
+     "key": 58,
+     "tail": "a",
+     "head": "ba",
+     "weight": 1
+    }
+   ],
+   "roots": [
+    "b"
+   ],
+   "answers": {
+    "reach": [],
+    "breadth_first": {
+     "hops": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [],
+     "cycle": [
+      "B"
+     ],
+     "acyclic": false
+    },
+    "topological_order_from": {
+     "rank": [],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [],
+     "edges": [],
+     "removed": 5
+    }
+   }
+  },
+  {
+   "keys": "text",
+   "shape": "acyclic",
+   "seed": 165615,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    "B",
+    "b",
+    "é",
+    "abc",
+    "Z9",
+    "Ā",
+    "ḁ"
+   ],
+   "edges": [
+    {
+     "key": 9,
+     "tail": "Z9",
+     "head": "abc",
+     "weight": 2
+    },
+    {
+     "key": 7,
+     "tail": "Z9",
+     "head": "Ā",
+     "weight": 2
+    },
+    {
+     "key": 5,
+     "tail": "b",
+     "head": "é",
+     "weight": 0
+    },
+    {
+     "key": 33,
+     "tail": "B",
+     "head": "Z9",
+     "weight": 0
+    },
+    {
+     "key": 16,
+     "tail": "b",
+     "head": "Ā",
+     "weight": 4
+    },
+    {
+     "key": 19,
+     "tail": "",
+     "head": "ḁ",
+     "weight": 2
+    }
+   ],
+   "roots": [
+    "é"
+   ],
+   "answers": {
+    "reach": [
+     "é"
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       "é",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       "é",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       "B",
+       0
+      ],
+      [
+       "Z9",
+       1
+      ],
+      [
+       "abc",
+       2
+      ],
+      [
+       "b",
+       3
+      ],
+      [
+       "é",
+       4
+      ],
+      [
+       "Ā",
+       5
+      ],
+      [
+       "ḁ",
+       6
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       "é",
+       0
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      "é"
+     ],
+     "edges": [],
+     "removed": 6
+    }
+   }
+  },
+  {
+   "keys": "text",
+   "shape": "dangling",
+   "seed": 165616,
+   "symmetric": false,
+   "one_table": false,
+   "nodes": [
+    "ḁ",
+    "B",
+    "Z9",
+    "ab",
+    "b",
+    "z",
+    "",
+    "Ā"
+   ],
+   "edges": [],
+   "roots": [
+    "é",
+    "b",
+    "Z9"
+   ],
+   "answers": {
+    "reach": [
+     "Z9",
+     "b"
+    ],
+    "breadth_first": {
+     "hops": [
+      [
+       "Z9",
+       0
+      ],
+      [
+       "b",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "shortest_paths": {
+     "distance": [
+      [
+       "Z9",
+       0
+      ],
+      [
+       "b",
+       0
+      ]
+     ],
+     "parent": [],
+     "first": [],
+     "via": []
+    },
+    "topological_order": {
+     "rank": [
+      [
+       "",
+       0
+      ],
+      [
+       "B",
+       1
+      ],
+      [
+       "Z9",
+       2
+      ],
+      [
+       "ab",
+       3
+      ],
+      [
+       "b",
+       4
+      ],
+      [
+       "z",
+       5
+      ],
+      [
+       "Ā",
+       6
+      ],
+      [
+       "ḁ",
+       7
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "topological_order_from": {
+     "rank": [
+      [
+       "Z9",
+       0
+      ],
+      [
+       "b",
+       1
+      ]
+     ],
+     "cycle": [],
+     "acyclic": true
+    },
+    "prune": {
+     "nodes": [
+      "Z9",
+      "b"
+     ],
+     "edges": [],
+     "removed": 6
+    }
+   }
+  }
+ ]
+}
