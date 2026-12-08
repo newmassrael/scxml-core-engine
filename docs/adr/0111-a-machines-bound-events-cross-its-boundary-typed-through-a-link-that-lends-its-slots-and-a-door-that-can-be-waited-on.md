@@ -2580,3 +2580,43 @@ code.
 - **What remains**: every hold of a Rust pool as a value, the delivery's among them, after which the pool has no
   release by index for a caller to misuse; and a list or a nested record that views the frame, which the borrowed
   form does not hold yet (the amendment "the receive coupling, in Rust").
+
+## Amendment, 2026-12-09: the Rust record views its frame as far as its borrowed form reaches
+
+The amendment "in Rust a view of the frame holds its slot" ordered the coupling "with the machine
+`link_events_holder` held in the Rust lane to what the C11 lane holds it to". Writing the coupling met that the Rust
+lane writes no such machine, and had not before any pool. What that decides:
+
+- **What was met.** The message of `link_events_gathered` is decoded behind its framer, so its record holds
+  `header`, the framer's view (D2), and `stream_header_frame` says a `payload`: the view is a record that holds a
+  byte string. The borrowed form of a row's record holds a text and a byte string as members of the record itself,
+  and no record that holds one (the amendment "the receive coupling, in Rust", "What remains"), so the Rust coupling
+  refuses the machine by name where it is generated, as it refuses every machine over a link whose framer says a
+  byte string and one of whose rows decodes behind it. `link_events_reader` is refused the same way, and both are
+  held by the C11 lane alone.
+- **The record that views is defined over the borrowed form.** An event holds its frame's slot where its record has
+  a borrowed form and the other three conditions of "Which link holds" stand, and its views are exactly the members
+  that form borrows: a text and a byte string of the record itself, present or optional. So the two forms cannot
+  come apart, the record reads itself as the form by dereferencing, and a record the borrowed form does not hold is
+  refused once, where it was, by one sentence. When the borrowed form holds a record within a record, the view
+  follows it there by the same rule.
+- **`Unfit` is said of a row that holds.** A row whose record views nothing is posted as the record it owns and
+  reads nothing of the pool or of the index, so it is posted whatever the index names, as C11 posts it
+  (`SCE_LINK_POST_UNFIT`, "for a row that holds"). The hold a row's views are made of is taken in the arm of that
+  row.
+- **A row that carries the framer's own value holds too, in Rust.** A Rust decode borrows every text and byte string
+  of its value from the frame, the framer's among them, so such a row's record views the slot where the framer says
+  a byte string. A C11 framer's value is not lent (the amendment "a C11 decode lends the byte string it reads"), and
+  the C11 post of such a row copies. The lanes say the same data to the machine and differ in what they copy, until
+  the C11 framer's value is lent.
+- **The machine the Rust lane is held on.** `link_events_keeper` imports `link_events_gathered_notes` as `kept`: the
+  datagram link of `link_events_noted`, three bytes of `link_events_frame` and a note of `link_events_note` behind
+  them, with `<sce:rx-pool ref="link_events_rx_pool"/>`. Its framer says no byte string, so the header its row's
+  record holds is plain data, and the note's name and tag are a text and a byte string of the record itself: the
+  shape the Rust lane writes, and one the C11 lane writes too, since the note's codec ends in a byte string. The
+  Rust lane holds it to what the C11 lane holds `link_events_holder` to: a posted note read in its slot with no
+  byte copied, the slot the pool's again once the engine is done with the event, an event queued behind another
+  keeping its slot meanwhile, a post that cannot hold answering `Unfit` and holding nothing, and an engine dropped
+  returning what its inbox held. Step (d) holds the two lanes to one another on one machine.
+- **What remains**, beside what the amendment before this one lists: a record within a record in the borrowed form
+  and in the record that views, after which the Rust lane writes `link_events_holder` and `link_events_reader`.
