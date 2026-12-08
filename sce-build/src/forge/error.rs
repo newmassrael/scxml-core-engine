@@ -1150,6 +1150,10 @@ pub enum ValidationError {
     /// a compiler error in generated code for one of them. A statechart's
     /// `<data id>` is not held to this — it names a W3C data-model location,
     /// and its reader is escaped instead (`reader_names`).
+    ///
+    /// The Interpreter is asked with the backends, of the ECMAScript document
+    /// it runs (`reader_names::ECMASCRIPT`): `language` is then that name and
+    /// no backend's.
     #[error(
         "{}",
         reserved_code_identifier_message(element, attr, value, spelled, language, *reason)
@@ -7429,6 +7433,14 @@ fn reserved_code_identifier_message(
     } else {
         format!("{language} spells '{value}' as '{spelled}', a word it reserves")
     };
+    // The Interpreter generates nothing: what cannot declare the name is the
+    // ECMAScript document it runs.
+    if language == crate::reader_names::ECMASCRIPT {
+        return format!(
+            "<{element} {attr}=\"{value}\">: {word}, so the document the Interpreter runs \
+             cannot declare it — rename it"
+        );
+    }
     format!(
         "<{element} {attr}=\"{value}\">: {word}, so the generated {language} code \
          cannot declare it — rename it"

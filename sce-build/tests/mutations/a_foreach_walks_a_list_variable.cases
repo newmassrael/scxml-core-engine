@@ -50,6 +50,14 @@ edit("sce-build/src/forge/static_datamodel.rs",
      "                .any(|l| false && crate::reader_names::is_reserved_word(*l, name))\n")
 PY
 
+# A word ECMAScript reserves is a loop variable, and the document the
+# Interpreter runs cannot declare it.
+mutation_case "a loop variable is a word ECMAScript reserves" <<'PY'
+edit("sce-build/src/forge/static_datamodel.rs",
+     "            } else if crate::reader_names::is_ecmascript_reserved_word(name) {\n",
+     "            } else if false && crate::reader_names::is_ecmascript_reserved_word(name) {\n")
+PY
+
 # A name that is no code identifier is emitted verbatim.
 mutation_case "a loop variable is no code identifier" <<'PY'
 edit("sce-build/src/forge/static_datamodel.rs",

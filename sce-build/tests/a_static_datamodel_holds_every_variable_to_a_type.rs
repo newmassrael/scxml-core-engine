@@ -7012,8 +7012,9 @@ fn machine_of_variables(ids: &[String]) -> String {
 /// document may declare. Left out are a spelling the grammar of a variable's
 /// id refuses (a member that begins with `_` among them, a name SCXML keeps
 /// for the system variables) and a reserved word of a language that spells
-/// the name bare
-/// (refused for every backend where the document is read). Which of them one
+/// the name bare, the ECMAScript of the document the Interpreter runs among
+/// them (`new`; refused for every backend where the document is read). Which
+/// of them one
 /// document may declare together is the rule of docs/adr/0213, D9
 /// ([`documents_of_variables`], [`variables_the_folds_refuse`]).
 fn generator_names_a_document_may_declare(language: Language) -> Vec<String> {
@@ -7330,6 +7331,59 @@ fn a_variable_named_as_the_system_names_is_refused_the_same_for_every_backend() 
     );
 }
 
+/// docs/adr/0213, D11: the Interpreter is a lane a document runs on, and the
+/// ECMAScript document it runs holds a variable under its id as written, so
+/// a word ECMAScript reserves is a name no variable takes, as a word a
+/// backend reserves is none. The answer is the document's: `check` alone,
+/// `check` for every backend and the Interpreter's lowering refuse it under
+/// one code on the variable's own line, naming the language. Turns red where
+/// the reserved words are asked of the seven backends alone.
+#[test]
+fn a_variable_named_as_a_word_ecmascript_reserves_is_refused_the_same_for_every_backend() {
+    for id in [
+        "function",
+        "instanceof",
+        "new",
+        "debugger",
+        "arguments",
+        "undefined",
+        "NaN",
+        "Infinity",
+    ] {
+        let document = machine_of_variables(&[id.to_string()]);
+        let mut outputs = vec![
+            ("check".to_string(), run(&["check"], &document)),
+            ("lower".to_string(), run(&["lower"], &document)),
+        ];
+        for lang in emitting(ForgeKind::Statechart).map(|language| language.canonical_name()) {
+            outputs.push((format!("check -l {lang}"), check_in(lang, &document, &[])));
+        }
+        for (asked, (ok, out)) in &outputs {
+            assert!(!ok, "{asked} takes a variable named `{id}`:\n{out}");
+            assert_refused_at(out, "validation/reserved-code-identifier", 5);
+            assert!(
+                out.contains(&format!("'{id}' is a reserved word in ecmascript")),
+                "{asked}: the language that reserves it is the one said:\n{out}"
+            );
+        }
+    }
+    // An object of the language a script can write over is no reserved word.
+    let (_, out) = run(&["check"], &machine_of_variables(&["Math".to_string()]));
+    assert!(
+        !out.contains("validation/reserved-code-identifier"),
+        "`Math` is a name a variable may take:\n{out}"
+    );
+    // Under a script data model the id is the script engine's own matter.
+    let (_, out) = run(
+        &["check"],
+        &doc("ecmascript", r#"<data id="function" expr="0"/>"#),
+    );
+    assert!(
+        !out.contains("validation/reserved-code-identifier"),
+        "a script data model's id is not this rule's:\n{out}"
+    );
+}
+
 /// The rule is the static data model's: under a script data model a
 /// `<data id>` is a name of the script engine's, which tells `countMax` from
 /// `count_max`. Turns red where the rule is asked of every `<data id>`.
@@ -7430,7 +7484,7 @@ fn a_rust_policy_declares_each_member_once_whatever_the_variables_are_named() {
     use std::collections::BTreeMap;
 
     let documents = documents_of_variables(generator_names_a_document_may_declare(Language::Rust));
-    for wanted in ["session_id", "actions", "new", "initial_state"] {
+    for wanted in ["session_id", "actions", "build", "initial_state"] {
         assert!(
             documents.iter().flatten().any(|id| id == wanted),
             "`{wanted}` is a member the generator gives a Rust policy: {documents:?}"

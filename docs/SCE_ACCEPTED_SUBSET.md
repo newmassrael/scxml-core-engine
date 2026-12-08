@@ -4125,7 +4125,8 @@ violation is refused at parse, on the attribute's own line, as
 `validation/malformed-code-identifier`.
 
 A code identifier of that shape is also refused when it is a word one of
-the six languages reserves, as that language spells that kind of name:
+the languages a document is generated in or run in reserves, as that
+language spells that kind of name:
 `override` (Rust), `pass` (Python), `object` (Kotlin), `auto` (C++) for a
 `<data id>`, and `self` for a variant, which Rust spells `Self`. For C
 and C++ a reserved word includes what the preprocessor takes first: a
@@ -4140,7 +4141,16 @@ accepted — and a name that never becomes an identifier (a reference, a
 every backend at once, as `validation/reserved-code-identifier` naming the
 language and the spelling, rather than escaped per backend: these names
 are spelled at many sites per kind, and an escape at some of them is a
-mismatch at the rest. A statechart's
+mismatch at the rest. The Interpreter is asked as a backend is, of the
+ECMAScript document it runs (`ecmascript`, the eighth language of the rule;
+docs/adr/0213, D11): that document holds a variable of a
+`datamodel="sce-static"` statechart (§2.15), and a parameter, a local and a
+constant of an algorithm, under the name written, so none of them is a word
+ECMAScript reserves (`function`, `instanceof`, `new`, `debugger`; `eval`,
+`arguments` and the words strict code reserves, since the script engine
+writes a variable in a strict function) or one of the three values no script
+can write (`undefined`, `NaN`, `Infinity`). No other kind of name reaches
+that document as an identifier, and no other is asked. A statechart's
 `<data id>` is not held to this; where it becomes a typed reader, the
 reader is escaped or withheld instead (`unreadable_variables`,
 `SCE_ERROR_CONTRACT.md` §10.1).
@@ -7450,9 +7460,10 @@ operation like any other. Each is a name nothing in scope already means (a
 variable, an enum, an imported algorithm, an enclosing loop's variable — a loop
 in a loop takes names of its own), a name a declared variable's id may be (a
 code identifier, §2.14, that does not begin with `_`) that no backend
-reserves as a keyword and that does not begin `sce_`, which the generated code
-keeps for its own; anything else is `scxml/static-datamodel-rule` on the
-attribute. An `array` that names no list is the same. Over a list of records the
+reserves as a keyword, that ECMAScript does not reserve (the Interpreter holds
+a loop's variable under the name written, §2.14) and that does not begin
+`sce_`, which the generated code keeps for its own; anything else is
+`scxml/static-datamodel-rule` on the attribute. An `array` that names no list is the same. Over a list of records the
 item is a closed record of that schema: its fields are read typed as `d.dayOfMonth`
 (any other member is `expression/unknown-member`), and it is appended whole to a
 list of the same schema. What a loop binds is read and not written: an
@@ -10418,11 +10429,11 @@ hidden for being named as one of them; the `<data>` that installs the library
 takes an id the document writes nowhere, `SceStaticInstalled` unless the
 document writes that (docs/adr/0213, D11). What the SCXML processor binds
 there for itself begins with `_` (`_event`, `_sessionid`, `_name`,
-`_ioprocessors`, `_x`), which no variable's id does (§2.15). The names
-ECMAScript puts in the scope (`Math`, `String`, the words it reserves) and
-`In` are not yet apart from a variable's: a document that names a variable as
-one of them is lowered, and is not held to what the generated backends do with
-it. An
+`_ioprocessors`, `_x`), which no variable's id does (§2.15), and a word
+ECMAScript reserves is no variable's id on any lane (§2.14). The objects
+ECMAScript puts in the scope (`Math`, `String`) and `In` are not yet apart
+from a variable's: a document that names a variable as one of them is
+lowered, and is not held to what the generated backends do with it. An
 integer is an ECMAScript Number where a Number holds it
 exactly, up to ±2^53, and a BigInt where it does not, so one value is always one
 JavaScript value and `===` between two integers is the comparison the document

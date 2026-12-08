@@ -8224,6 +8224,13 @@ impl<'a> Judge<'a> {
                 .any(|l| crate::reader_names::is_reserved_word(*l, name))
             {
                 Some("a name no backend reserves as a keyword")
+            } else if crate::reader_names::is_ecmascript_reserved_word(name) {
+                // The Interpreter holds a loop's variable under the name
+                // written, as it does a declared one (docs/adr/0213, D11).
+                Some(
+                    "a name ECMAScript does not reserve: the Interpreter holds a loop's \
+                     variable under the name written",
+                )
             } else if ctx.declares(name) {
                 Some(
                     "a name nothing in scope already means: a variable, an enum, an imported \

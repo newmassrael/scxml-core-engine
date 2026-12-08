@@ -917,6 +917,8 @@ fn variant_member(
 /// the variable on every backend, and Go's field of the values a parent hands.
 /// A backend whose reader is the author's spelling gives a reserved word no
 /// reader (`crate::reader_names::reader_is_taken`) and refuses nothing here.
+/// The Interpreter holds the variable under its id as written, a global of
+/// the script's scope (docs/adr/0213, D11), so its column is the id itself.
 pub const STATIC_DATA: crate::reader_names::Spellings = [
     &[crate::reader_names::Case::Snake],
     &[],
@@ -925,12 +927,17 @@ pub const STATIC_DATA: crate::reader_names::Spellings = [
     &[],
     &[],
     &[],
+    &[crate::reader_names::Case::Verbatim],
 ];
 
 /// How each backend spells the name `node`'s attribute `attr` declares, for
 /// the reserved-word check — the folds a keyword could equal, in
 /// [`crate::generator::Language::ALL`] order (Rust, C++, Kotlin, Go,
-/// Python, C11, Swift). Swift has no emitter yet, so its column states the
+/// Python, C11, Swift), and last the ECMAScript document the Interpreter
+/// runs, which writes an identifier from a variable of a static statechart
+/// ([`STATIC_DATA`]) and from a parameter, a local and a constant of an
+/// algorithm (`forge::static_js_algorithm`, each as written) and from
+/// nothing else a document names. Swift has no emitter yet, so its column states the
 /// spelling its templates will give each declaration (the API Design
 /// Guidelines: lowerCamelCase for values and cases), which is what a name is
 /// refused against now so that a document accepted today is not refused the
@@ -959,6 +966,7 @@ fn spellings_of(
         &[Verbatim, Snake, Pascal],
         &[Verbatim, Snake, Pascal],
         &[Verbatim, Camel, Pascal],
+        &[],
     ];
     const IMPORT_AS: Spellings = [
         &[Verbatim],
@@ -968,8 +976,9 @@ fn spellings_of(
         &[Verbatim],
         &[],
         &[Verbatim],
+        &[],
     ];
-    const CONTEXT_ID: Spellings = [&[], &[Verbatim], &[Camel], &[], &[], &[], &[Camel]];
+    const CONTEXT_ID: Spellings = [&[], &[Verbatim], &[Camel], &[], &[], &[], &[Camel], &[]];
     // Go names a codec member's method Pascal and, where the value is printed
     // from its plan, holds the member in an unexported field of the Pascal
     // name with its first letter lowered (`go_source::member`), where a
@@ -982,6 +991,7 @@ fn spellings_of(
         &[Snake],
         &[Snake],
         &[Verbatim, Camel],
+        &[],
     ];
     const FLAG: Spellings = [
         &[Snake],
@@ -991,6 +1001,7 @@ fn spellings_of(
         &[Snake],
         &[],
         &[Camel],
+        &[],
     ];
     const FLAG_INPUT: Spellings = [
         &[Snake],
@@ -1000,6 +1011,7 @@ fn spellings_of(
         &[Snake],
         &[Snake],
         &[Camel],
+        &[],
     ];
     // Swift names an enum case in lowerCamelCase, so `internal` and `init` are
     // refused where they are declared (the reserved-word rule, not an escape).
@@ -1011,6 +1023,7 @@ fn spellings_of(
         &[UpperSnake],
         &[],
         &[Camel],
+        &[],
     ];
     const VAR: Spellings = [
         &[Snake],
@@ -1019,6 +1032,20 @@ fn spellings_of(
         &[Verbatim],
         &[Snake],
         &[Snake],
+        &[Verbatim],
+        &[],
+    ];
+    // An algorithm is the one forge kind the Interpreter runs: a statechart
+    // that imports it calls the function `forge::static_js_algorithm` lowers
+    // it to, whose parameters and locals are the document's names as written.
+    const ALGORITHM_VAR: Spellings = [
+        &[Snake],
+        &[Verbatim],
+        &[Verbatim],
+        &[Verbatim],
+        &[Snake],
+        &[Snake],
+        &[Verbatim],
         &[Verbatim],
     ];
     // Swift writes a constant in lowerCamelCase, not in capitals.
@@ -1030,6 +1057,18 @@ fn spellings_of(
         &[UpperSnake],
         &[UpperSnake],
         &[Camel],
+        &[],
+    ];
+    // The lowered function declares an algorithm's constant as written.
+    const ALGORITHM_CONST: Spellings = [
+        &[UpperSnake],
+        &[UpperSnake],
+        &[UpperSnake],
+        &[UpperSnake],
+        &[UpperSnake],
+        &[UpperSnake],
+        &[Camel],
+        &[Verbatim],
     ];
     // Python writes a helper where it is called (`compute_key(seed)`), so the
     // name reaches source there as it does in the rest, even though a procedure
@@ -1042,6 +1081,7 @@ fn spellings_of(
         &[Snake],
         &[Snake],
         &[Verbatim],
+        &[],
     ];
     // A procedure's states are the members of one enum, spelled Pascal in Rust,
     // C++, Kotlin and Python (`procedure-state` in `forge::declared_names`); Go
@@ -1057,9 +1097,19 @@ fn spellings_of(
         &[Pascal],
         &[],
         &[Camel],
+        &[],
     ];
     // Go, Kotlin, Python and Swift refuse `<sce:extern>`.
-    const EXTERN: Spellings = [&[Verbatim], &[Verbatim], &[], &[], &[], &[Verbatim], &[]];
+    const EXTERN: Spellings = [
+        &[Verbatim],
+        &[Verbatim],
+        &[],
+        &[],
+        &[],
+        &[Verbatim],
+        &[],
+        &[],
+    ];
     const ACTION: Spellings = [
         &[Snake],
         &[Camel],
@@ -1068,6 +1118,7 @@ fn spellings_of(
         &[Snake],
         &[Snake],
         &[Camel],
+        &[],
     ];
     const ARG: Spellings = [
         &[Snake],
@@ -1077,6 +1128,7 @@ fn spellings_of(
         &[Snake],
         &[Snake],
         &[Camel],
+        &[],
     ];
 
     let element = node.tag_name().name();
@@ -1119,7 +1171,9 @@ fn spellings_of(
             ("param", "name") if in_a_seam(node) => &NOT_DECLARED,
             // A parameter and a variable are names of one function, spelled by
             // one rule in every backend (`LangCtx::place_param`, `forge_local_id`).
+            ("var" | "param", "name") if in_an_algorithm(node) => &ALGORITHM_VAR,
             ("var" | "param", "name") => &VAR,
+            ("const", "name") if in_an_algorithm(node) => &ALGORITHM_CONST,
             ("const", "name") => &CONST,
             ("helper", "name") => &HELPER,
             ("extern", "name") => &EXTERN,
@@ -1129,6 +1183,15 @@ fn spellings_of(
         },
         _ => &NOT_DECLARED,
     }
+}
+
+/// Whether `node` is in an algorithm document, the one forge kind the
+/// Interpreter runs (`forge::static_js_algorithm`).
+fn in_an_algorithm(node: &roxmltree::Node) -> bool {
+    node.document()
+        .root_element()
+        .attribute((crate::forge::model::SCE_NAMESPACE, "kind"))
+        == Some(crate::forge::model::ForgeKind::Algorithm.as_attr())
 }
 
 /// Whether `node` is in a seam document (docs/adr/0170), whose names its
@@ -1253,15 +1316,19 @@ pub fn reject_malformed(
                         let kind = python_declaration(&node, attribute.name())?;
                         let spelled = crate::reader_names::Case::Snake.spell(attribute.value());
                         crate::reader_names::python_name_clash(kind, &spelled)?;
-                        Some((crate::generator::Language::Python, spelled, None))
+                        Some((
+                            crate::generator::Language::Python.canonical_name(),
+                            spelled,
+                            None,
+                        ))
                     })
                     .or_else(|| {
                         let (language, spelled) = line_record_member(&node, attribute.name())?;
-                        Some((language, spelled, Some(LINE_RECORD_MEMBER)))
+                        Some((language.canonical_name(), spelled, Some(LINE_RECORD_MEMBER)))
                     })
                     .or_else(|| {
                         let (language, spelled, reason) = variant_member(&node, attribute.name())?;
-                        Some((language, spelled, Some(reason)))
+                        Some((language.canonical_name(), spelled, Some(reason)))
                     });
                     if let Some((language, spelled, reason)) = reserved {
                         return Err(Located::new(
@@ -1270,7 +1337,7 @@ pub fn reject_malformed(
                                 attr,
                                 value,
                                 spelled,
-                                language: language.canonical_name(),
+                                language,
                                 reason,
                             }
                             .into(),
@@ -1501,6 +1568,85 @@ mod tests {
             Some(Some(5))
         );
         assert_eq!(refusal(&child("ecmascript")), None);
+    }
+
+    /// The Interpreter is the eighth lane `validation/reserved-code-identifier`
+    /// asks (docs/adr/0213, D11): the ECMAScript document it runs holds a
+    /// variable of a static statechart, and a parameter, a local and a constant
+    /// of an algorithm, under the name written. No other kind of name reaches
+    /// that document as an identifier, and a script data model's id is its
+    /// engine's matter. Turns red where a table's eighth column is not read, and
+    /// where an algorithm's names are asked as every forge kind's are.
+    #[test]
+    fn a_name_the_interpreter_holds_as_written_is_no_word_ecmascript_reserves() {
+        const ROOT: &str = r#"xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0""#;
+        let refusal = |document: &str| -> Option<(String, Option<u32>)> {
+            let parsed = roxmltree::Document::parse(document).expect("a well-formed document");
+            let root = parsed.root_element();
+            reject_malformed(&root, "t", Dialect::of(&root))
+                .err()
+                .map(|refused| (refused.error.to_string(), refused.location.line))
+        };
+        let machine = |datamodel: &str, id: &str| {
+            format!(
+                "<scxml {ROOT} initial=\"s\" datamodel=\"{datamodel}\">\n<datamodel>\n\
+                 <data id=\"{id}\" sce:type=\"uint32\" expr=\"0\"/>\n</datamodel>\n\
+                 <state id=\"s\"/>\n</scxml>"
+            )
+        };
+        assert_eq!(
+            refusal(&machine("sce-static", "function")),
+            Some((
+                "<data id=\"function\">: 'function' is a reserved word in ecmascript, so the \
+                 document the Interpreter runs cannot declare it — rename it"
+                    .to_string(),
+                Some(3)
+            ))
+        );
+        for id in ["instanceof", "new", "eval", "arguments", "undefined", "NaN"] {
+            let (message, _) = refusal(&machine("sce-static", id)).expect("a reserved word");
+            assert!(
+                message.contains(&format!("'{id}' is a reserved word in ecmascript")),
+                "{message}"
+            );
+        }
+        // A backend that reserves the word is asked first, and named.
+        let (message, _) = refusal(&machine("sce-static", "let")).expect("a reserved word");
+        assert!(
+            message.contains("'let' is a reserved word in rust"),
+            "{message}"
+        );
+        for id in ["Math", "String", "functions", "New"] {
+            assert_eq!(refusal(&machine("sce-static", id)), None, "{id}");
+        }
+        assert_eq!(refusal(&machine("ecmascript", "function")), None);
+
+        let forge = |kind: &str, declared: &str| {
+            format!("<scxml {ROOT} sce:kind=\"{kind}\" name=\"t\">\n{declared}\n</scxml>")
+        };
+        for (declared, word) in [
+            (r#"<sce:param name="debugger" type="uint8"/>"#, "debugger"),
+            (
+                r#"<sce:var name="function" type="uint8" init="0"/>"#,
+                "function",
+            ),
+            (
+                r#"<sce:const name="arguments" type="uint8" init="0"/>"#,
+                "arguments",
+            ),
+        ] {
+            let (message, line) = refusal(&forge("algorithm", declared)).expect("a reserved word");
+            assert!(
+                message.contains(&format!(
+                    "'{word}' is a reserved word in ecmascript, so the document the \
+                     Interpreter runs cannot declare it"
+                )),
+                "{message}"
+            );
+            assert_eq!(line, Some(2));
+            // The Interpreter runs no other forge kind.
+            assert_eq!(refusal(&forge("procedure", declared)), None, "{declared}");
+        }
     }
 
     /// A forge procedure's `<state id>` is `xs:ID` and still the member of an enum
