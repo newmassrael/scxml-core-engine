@@ -5133,6 +5133,66 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0111, D2 and D3, order step 5: a machine that talks to itself.
+    # It sends a turn over an instance of the link it imports and answers each
+    # turn a row of that link raises, over wires that bring back what it sends,
+    # under the drive and off it, so the deployment declares an inbox
+    # (SCE_MAX_INBOX), on the host's atomics. Its trace port is on
+    # (SCE_TRACE_PORT): each run is held to the run recorded beside the
+    # document (SCE_LINK_EVENTS_DIR), which sce-build's
+    # a_machine_talks_to_itself_the_same_in_every_lane holds to the Rust arm's
+    # (backends/rust/forge-conformance/tests/forge_link_loopback.rs). The link
+    # and its codecs are generated as one set into a directory of their own.
+    sce_generate_static_integration_c_test(link_events_talker "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${_ROW_LINKS_FIXTURES}/link_events_talker.scxml"
+        STAGE_ALSO link_events_talked.scxml link_events_frame.scxml link_events_turn.scxml
+                   link_events_turn_frame.scxml
+    )
+    set(_TALKED_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_talked_links")
+    file(MAKE_DIRECTORY "${_TALKED_LINKS_DIR}")
+    set(_TALKED_LINKS_DOCUMENTS "")
+    foreach(_document link_events_frame link_events_turn link_events_turn_frame link_events_talked)
+        list(APPEND _TALKED_LINKS_DOCUMENTS "${_ROW_LINKS_FIXTURES}/${_document}.scxml")
+    endforeach()
+    sce_codegen_generation(_TALKED_LINKS
+        DOCUMENTS ${_TALKED_LINKS_DOCUMENTS}
+        OUTPUT_DIR "${_TALKED_LINKS_DIR}"
+        LANGUAGE c11
+        COMMENT "Generating the C11 link a machine talks to itself over, with its codecs")
+    add_executable(sce_c_integration_a_machine_talks_to_itself_over_a_loopback_link
+        integration/test_a_machine_talks_to_itself_over_a_loopback_link.c
+        ${INTEGRATION_C_TEST_link_events_talker_SOURCES}
+        ${_TALKED_LINKS_SOURCES}
+        ${_TALKED_LINKS_HEADERS}
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/tests/conformance/sce_atomic_host.c"
+    )
+    # No script engine: the link excludes `lua` and `dom`, so the configure
+    # refuses the target the day the generator states either.
+    sce_c_link_runtime(sce_c_integration_a_machine_talks_to_itself_over_a_loopback_link EXCLUDES lua dom)
+    target_include_directories(sce_c_integration_a_machine_talks_to_itself_over_a_loopback_link PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${_TALKED_LINKS_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    target_compile_definitions(sce_c_integration_a_machine_talks_to_itself_over_a_loopback_link PRIVATE
+        SCE_MAX_INBOX=16
+        SCE_INBOX_ATOMIC_RMW_WIDTH=64
+        SCE_TRACE_PORT=1
+        SCE_LINK_EVENTS_DIR="${_ROW_LINKS_FIXTURES}"
+    )
+    set_target_properties(sce_c_integration_a_machine_talks_to_itself_over_a_loopback_link PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_machine_talks_to_itself_over_a_loopback_link
+        COMMAND sce_c_integration_a_machine_talks_to_itself_over_a_loopback_link
+    )
+    set_tests_properties(c11_integration_a_machine_talks_to_itself_over_a_loopback_link PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # SCE Accepted Subset §2.15: a delayed `<send>` the host serves, in a
     # `datamodel="sce-static"` machine — typed `<param>`s read from the machine's
     # own fields when the send is made, and carried by the wait. The document the

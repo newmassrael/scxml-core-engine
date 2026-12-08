@@ -823,6 +823,8 @@ The supported way for a build outside this repository to generate code is the `s
 5. The receive coupling (D2): one event at a time under the drive, typed posts otherwise, rx slots lent to events,
    the refusal record and its latch; `<send type="sce:link">`; held end to end by a machine that talks to itself over
    a loopback link in Rust and C11, with the same scenario's trace compared between them.
+   Written (2026-12-07 and 2026-12-08): the decisions it made are the amendments of those dates at the end of this
+   record, the last of which names what remains.
 6. Typed carriage inside the C11 core (D2's last item): `wire.h` and `event_payload.h` into the `payload-text`
    unit; the c11-mcu gate gains the all-typed fixture.
 7. The drive and the ask (D5): Rust and C11, then the other runtimes; ARCHITECTURE.md.
@@ -2210,3 +2212,62 @@ item 7). What it says of the coupling:
   (`a_statechart_receives_a_link_s_rows`, `a_c11_slot_is_sized_by_the_inputs_its_build_writes`).
 - **What remains**: a queue that holds a posted row in a typed form, so that a build with an inbox holds no JSON of
   it either (docs/adr/0086, section 8); and the machine talking to itself over a loopback link, in both lanes.
+
+## Amendment, 2026-12-08: a machine talks to itself, and the two lanes' runs are held to one another
+
+The receive coupling and the send were each held by a host that stood on one side of them: a test that handed the
+pump frames it wrote, and a test that read the frames a send left on a wire. Order step 5 ends with the two holding
+each other: a machine whose own sends are the frames its own rows raise events for, run in Rust and in C11, with the
+run of one lane held to the run of the other. What that left to decide:
+
+- **A machine and a link of their own.** The amendment of 2026-12-07 named `link_events_sessions` for this. It
+  sends nothing, and it is the document the receive coupling's generated text is held on, so it stays as it is. The
+  link `link_events_speaker` sends over encodes a query of two bytes, which its framer refuses when it comes back.
+  A conversation needs a link whose outbound row encodes a frame its inbound row decodes, so
+  `link_events_talked` declares one of each: `talked.turn.send` encodes `link_events_turn_frame`, the framer's
+  three bytes and one byte behind them, and `talked.turn` decodes `link_events_turn`, that byte, behind a frame of
+  message id 7. `link_events_talker` imports it, sends a turn with three left when it is told to begin, and answers
+  each turn it hears with one fewer, under the header the turn came behind, until none is left.
+- **The conversation ends by itself.** A pump reads until its driver has no frame (D2), in both lanes. Where the
+  answer to a frame reaches the wire inside the pump's call, the pump reads it before it returns, so a conversation
+  that never ended would never hand the call back. The turns count down, and the turn with none left is answered by
+  nothing.
+- **Two runs, by where a row's event is processed.** Off the drive, one instance stands on a wire that loops back:
+  each pump posts the events of the frame the step before sent, and the machine takes them at its next step. Under
+  the drive, a pair of instances stands on wires that cross: the machine speaks over the first its host opened and
+  the host pumps the second, so the whole conversation runs within one call of that pump. A pair, and not the one
+  instance, because the pump of an instance holds it for its call: a Rust host cannot hand it a frame then, and
+  answers a send over it as backpressure, and the C host answers the same so that the lanes are held to one scenario
+  (the amendment "the C11 machine sends over a link"). A driven machine that answers over the instance it hears on
+  is told each answer failed, which `forge_link_sends` and its C twin hold; it is no conversation.
+- **The run is what the trace port tells, recorded beside the document.** Each lane's host turns the machine's
+  trace port on and holds the run, byte for byte, to `link_events_talker.<run>.<lane>.json` in
+  `tests/forge/conformance/link_events/`, `<run>` being `posted` or `driven`, and records it again when
+  `UPDATE_EXPECT` is set, as the lanes' recorded runs of `docs/formal/traces` are kept. They are not kept there:
+  that directory holds the runs `sce-codegen formal traces` judges against a model its manifest names, and no model
+  gives the rows of a link to this machine. `docs/formal/LinkChannel.tla` states the table and the stages of a
+  link, not what its rows hand a machine.
+- **The lanes are held to one another, and each to what the document describes.** With no model to give the run, a
+  scenario of `sce_build::formal::replay` has nothing to be the run of. Its comparison is the one wanted, though:
+  two runs are the same when they take the same steps, through the same rows, exiting and entering the same states,
+  each step leaving the same configuration and saying the same data. So
+  `a_machine_talks_to_itself_the_same_in_every_lane` reads the two lanes' recorded runs of each conversation and
+  holds them to `parting`, the Rust lane's standing where a scenario's would. Agreement alone would pass two lanes
+  that are wrong alike, so the steps the document describes are written out by hand three times, in each lane's
+  test and in the judge, with the frames on the wire and what the machine counted.
+- **What a step says.** The control of the step; the machine's variables once it is over, in the saved form, the
+  handle the machine keeps among them; and the data of a row's event where the document's model gives that data a
+  type (docs/adr/0156, D17), which both lanes ask of one list: the count of each turn is read there, of the record
+  its row decoded. The door's own steps, which version 3 of the format
+  reads (`handles`), are written by no C11 port, so neither host writes them and the judge reads none: an instance
+  opened is seen as the step that takes its event.
+- **The steps are the same under the drive as off it.** From `begin` on, each lane takes the same steps in the two
+  runs, which the judge holds: a row's event lent to its step and one posted and taken from the inbox are one
+  external step of the run.
+- **What is written**: the four documents; the Rust host (`forge_link_loopback`); the C11 host
+  (`c11_integration_a_machine_talks_to_itself_over_a_loopback_link`), the first C11 machine that imports a link
+  built with its trace port on; and the judge (`a_machine_talks_to_itself_the_same_in_every_lane`).
+- **What remains**: a queue that holds a posted row in a typed form (docs/adr/0086, section 8). An outbound row
+  encodes its frame whole (D3), so the frame a machine sends and the body its row decodes are two codecs that say
+  the same bytes, kept in step by this conversation and by no rule: a row that encodes a body behind the link's
+  framer is not designed. The other lanes couple no link, and record no run of this machine.

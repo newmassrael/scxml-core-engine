@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine that talks to itself (docs/adr/0111, D2 and D3, order step 5): it
+  imports link_events_talked.scxml as `talked`, speaks over the first
+  instance its host opens, which it keeps in `mouth`, and hears on every
+  instance. Over a wire that brings back what it sends, the receive coupling
+  and the send hold each other end to end:
+
+    * the first talked.opened is kept in `mouth` and opens the conversation;
+      each instance opened is counted in `ends`;
+    * `begin` sends a turn with three turns left, and counts it in `said`;
+    * a turn the machine hears is counted in `heard` and its count kept in
+      `left`; while turns are left it is answered with one fewer, under the
+      header the turn came in, read from the event, and the answer counted in
+      `said`; the turn with none left is answered by nothing, and the machine
+      is quiet;
+    * every frame is counted in `frames`, talking or quiet;
+    * a send that fails ends its block, so its count is not made, and is
+      counted in `failed`.
+
+  The run is the same whether the turns are processed under the drive, within
+  the pump's call, or posted and taken at the next step, and the same in
+  every lane: each lane's test records it beside this document, and
+  sce-build/tests/a_machine_talks_to_itself_the_same_in_every_lane.rs holds
+  the recorded runs to one another.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_talker" initial="waiting">
+  <sce:import kind="link" src="link_events_talked.scxml" as="talked"/>
+  <datamodel>
+    <data id="mouth" sce:type="link:talked"/>
+    <data id="ends" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="said" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="heard" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="left" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="frames" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="failed" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="waiting">
+    <transition event="talked.opened" target="joined">
+      <assign location="mouth" expr="_event.data.link"/>
+      <assign location="ends" expr="1"/>
+    </transition>
+  </state>
+  <state id="joined" initial="talking">
+    <transition event="talked.opened">
+      <assign location="ends" expr="ends + 1"/>
+    </transition>
+    <transition event="talked.frame">
+      <assign location="frames" expr="frames + 1"/>
+    </transition>
+    <transition event="error.communication">
+      <assign location="failed" expr="failed + 1"/>
+    </transition>
+    <transition event="error.execution">
+      <assign location="failed" expr="failed + 1"/>
+    </transition>
+    <transition event="stop" target="stopped"/>
+    <state id="talking">
+      <transition event="begin">
+        <send type="sce:link" targetexpr="mouth" event="talked.turn.send">
+          <param name="msg_id" expr="7"/>
+          <param name="payload_len" expr="1"/>
+          <param name="left" expr="3"/>
+        </send>
+        <assign location="said" expr="said + 1"/>
+      </transition>
+      <!-- A transition's _event.data is the record of the one event it is on:
+           the answer is made of the turn it answers and the header it came
+           behind. -->
+      <transition event="talked.turn" cond="_event.data.left !== 0">
+        <assign location="heard" expr="heard + 1"/>
+        <assign location="left" expr="_event.data.left"/>
+        <send type="sce:link" targetexpr="mouth" event="talked.turn.send">
+          <param name="msg_id" expr="_event.data.header.msg_id"/>
+          <param name="payload_len" expr="_event.data.header.payload_len"/>
+          <param name="left" expr="_event.data.left - 1"/>
+        </send>
+        <assign location="said" expr="said + 1"/>
+      </transition>
+      <transition event="talked.turn" target="quiet">
+        <assign location="heard" expr="heard + 1"/>
+        <assign location="left" expr="_event.data.left"/>
+      </transition>
+    </state>
+    <state id="quiet"/>
+  </state>
+  <final id="stopped"/>
+</scxml>

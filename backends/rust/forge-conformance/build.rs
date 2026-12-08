@@ -656,7 +656,8 @@ fn main() {
     // `link_events_signalling` declares `signal-event`, whose event the
     // machine of Step 17 holds. `link_events_spoken` and
     // `link_events_spoken_pooled` are the links the machine of Step 19 sends
-    // over. The documents are shared with the C11 arm, in
+    // over, and `link_events_talked` the one the machine of Step 20 both hears
+    // and speaks over. The documents are shared with the C11 arm, in
     // `tests/forge/conformance/link_events/`.
     let link_fixtures = Path::new(&manifest_dir)
         .join("../../../tests/forge/conformance/link_events")
@@ -691,6 +692,9 @@ fn main() {
             "link_events_stream_blocking",
             "link_events_spoken",
             "link_events_spoken_pooled",
+            "link_events_turn",
+            "link_events_turn_frame",
+            "link_events_talked",
         ],
         &link_fixtures,
         &out_dir,
@@ -859,6 +863,22 @@ fn main() {
     // and reads what a send that fails raises.
     generate_statechart_module(
         "link_events_speaker",
+        &link_fixtures,
+        &rust_templates,
+        &out_dir,
+    );
+
+    // Step 20: a machine that talks to itself (docs/adr/0111, D2 and D3, order
+    // step 5). `link_events_talker` imports `link_events_talked` of Step 9,
+    // sends a turn over an instance of it and answers each turn it hears;
+    // `forge_link_loopback.rs` stands the instances on a wire that brings
+    // back what they send, so the receive coupling and the send hold each
+    // other end to end, and records the run its trace port tells, which the
+    // C11 machine of the same document is held to
+    // (backends/c/tests/integration/test_a_machine_talks_to_itself_over_a_loopback_link.c,
+    // sce-build/tests/a_machine_talks_to_itself_the_same_in_every_lane.rs).
+    generate_statechart_module(
+        "link_events_talker",
         &link_fixtures,
         &rust_templates,
         &out_dir,
