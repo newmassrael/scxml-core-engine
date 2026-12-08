@@ -1521,6 +1521,13 @@ fn the_go_backend_prints_each_codec_of_the_resources_whose_forms_it_lowers() {
         "codec_zenoh_value_zbuf",
         "codec_zenoh_value_entry",
         "codec_chain_flag_entry",
+        // A value the document fixes, in a flag and in a whole field
+        // (docs/adr/0100 §3).
+        "codec_fixed",
+        "codec_fixed_other",
+        "codec_fixed_parent",
+        "codec_fixed_sync",
+        "codec_fixed_tagged",
     ] {
         assert!(
             printed.iter().any(|stem| stem == name),

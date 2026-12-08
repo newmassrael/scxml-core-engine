@@ -131,7 +131,7 @@ PY
 
 # A codec whose plan the printer does not lower generates on the template's
 # encode, which writes a fixed flag as the value holds it. Killed by
-# `a_c11_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name`.
+# `a_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name`.
 mutation_case "a C11 codec on the template's encode keeps its fixed value" <<'PY'
 edit("sce-build/src/forge/generator.rs",
      r'''        .or_else(|| fixed_value_unprinted(lang, m, imports))

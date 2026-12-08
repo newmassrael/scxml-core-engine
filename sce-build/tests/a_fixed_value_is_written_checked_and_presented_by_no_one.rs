@@ -12,9 +12,9 @@
 //! derives takes no fixed value, a field a gate decides takes none, and a chain
 //! tells its entries apart by nothing its entry fixes. The Rust and the C++
 //! printer write the value, hold a frame to it and give no form a member of
-//! it, and so does the C11 printer for a codec it prints from its plan,
-//! refusing by name one whose plan it does not lower; every other backend
-//! refuses a codec that fixes a value by name until it prints one.
+//! it, and so do the C11 and the Go printer for a codec each prints from its
+//! plan, refusing by name one whose plan it does not lower; every other
+//! backend refuses a codec that fixes a value by name until it prints one.
 
 use sce_build::forge::codec_roles::{self, Derivation, ElementId};
 use sce_build::forge::codec_totality;
@@ -532,10 +532,14 @@ fn a_backend_that_prints_no_fixed_value_refuses_it_by_name() {
     for &lang in Language::ALL {
         // Rust and C++ print a fixed value
         // (`a_rust_decode_holds_a_frame_to_each_fixed_value`,
-        // `a_cpp_decode_holds_a_frame_to_each_fixed_value`), and C11 one of a
-        // codec it prints from its plan, which both of these are
-        // (`a_c11_decode_holds_a_frame_to_each_fixed_value`).
-        if matches!(lang, Language::Rust | Language::C11 | Language::Cpp) {
+        // `a_cpp_decode_holds_a_frame_to_each_fixed_value`), and C11 and Go
+        // one of a codec each prints from its plan, which both of these are
+        // (`a_c11_decode_holds_a_frame_to_each_fixed_value`,
+        // `a_go_decode_holds_a_frame_to_each_fixed_value`).
+        if matches!(
+            lang,
+            Language::Rust | Language::C11 | Language::Cpp | Language::Go
+        ) {
             continue;
         }
         // The first fixed element in wire order names the refusal: here the
@@ -1362,7 +1366,7 @@ fn a_rust_default_holds_the_bits_the_document_fixes() {
 }
 
 /// Turns red where `fixed_field_as_read` reads a fixed field of an enum as the
-/// enum, `rust_enum_import_unnamed` keeps the import the unit no longer names,
+/// enum, `enum_import_unnamed` keeps the import the unit no longer names,
 /// or `write_body` leaves the source of a codec that reads none unnamed.
 #[test]
 fn a_rust_codec_of_fixed_elements_alone_reads_no_source_and_names_no_enum() {
@@ -1564,13 +1568,14 @@ fn a_c11_codec_of_fixed_elements_alone_holds_a_placeholder_and_names_no_enum_val
 }
 
 /// Turns red where `codec_construct_refusal` stops asking
-/// `fixed_value_unprinted`: a C11 codec whose plan the printer does not lower
-/// keeps the template's encode, which reads every field off a member of the
-/// value, and would write a fixed flag as the value holds it.
+/// `fixed_value_unprinted`, or it answers nothing for C11 or for Go: a codec
+/// of either whose plan the printer does not lower keeps the template's
+/// encode, which reads every field off a member of the value, and would write
+/// a fixed flag as the value holds it.
 #[test]
-fn a_c11_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name() {
-    // A fixture the C11 printer does not lower (a group of a chain's
-    // memberships), one flag of its header fixed.
+fn a_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name() {
+    // A fixture neither the C11 nor the Go printer lowers (a group of a
+    // chain's memberships), one flag of its header fixed.
     let name = "codec_chain_has_marker";
     let path = resources().join(format!("{name}.scxml"));
     let xml = std::fs::read_to_string(&path)
@@ -1584,24 +1589,31 @@ fn a_c11_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name() {
         flag,
         r#"<sce:flag name="kind" bit="0" width="5" fixed="3"/>"#,
     );
-    let error = sce_build::compile_forge_with_imports(
-        &fixed,
-        sce_build::DocumentLabel::symmetric(name),
-        Language::C11,
-        &resources(),
-        &c11_options(),
-    )
-    .err()
-    .unwrap_or_else(|| panic!("C11 generated a codec it refuses"))
-    .error;
-    let detail = unsupported(error);
-    let named = "codec 'codec_chain_has_marker': the flag 'header.kind' holds a fixed value \
-                 (fixed), which has no C11 lowering yet: the C11 printer prints it only from \
-                 the codec's plan, which uses ";
-    assert!(
-        detail.starts_with(named) && detail.len() > named.len(),
-        "{detail}"
-    );
+    for (lang, options) in [
+        (Language::C11, c11_options()),
+        (Language::Go, options(Language::Go)),
+    ] {
+        let error = sce_build::compile_forge_with_imports(
+            &fixed,
+            sce_build::DocumentLabel::symmetric(name),
+            lang,
+            &resources(),
+            &options,
+        )
+        .err()
+        .unwrap_or_else(|| panic!("{lang:?} generated a codec it refuses"))
+        .error;
+        let detail = unsupported(error);
+        let named = format!(
+            "codec 'codec_chain_has_marker': the flag 'header.kind' holds a fixed value \
+             (fixed), which has no {lang:?} lowering yet: the {lang:?} printer prints it only \
+             from the codec's plan, which uses "
+        );
+        assert!(
+            detail.starts_with(&named) && detail.len() > named.len(),
+            "{lang:?}: {detail}"
+        );
+    }
 }
 
 /// A C11 program over the printed headers of the fixed-value fixtures: what
@@ -2190,4 +2202,475 @@ fn a_cpp_program_reads_and_writes_frames_of_fixed_values() {
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr)
     );
+}
+
+/// The Go file a document named `name` generates as its own, its imports read
+/// from the resources.
+fn go_of_document(name: &str, xml: &str) -> String {
+    sce_build::compile_forge_with_imports(
+        xml,
+        sce_build::DocumentLabel::symmetric(name),
+        Language::Go,
+        &resources(),
+        &options(Language::Go),
+    )
+    .unwrap_or_else(|e| panic!("{name} generates for Go: {:?}", e.error))
+    .files
+    .into_iter()
+    .find(|(file, _)| *file == sce_build::go_file_name::go_file_name(name, ""))
+    .map(|(_, text)| text)
+    .unwrap_or_else(|| panic!("{name} generates a Go file of its own"))
+}
+
+/// The Go file the codec fixture `name` generates.
+fn go_file(name: &str) -> String {
+    let path = resources().join(format!("{name}.scxml"));
+    let xml = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{} is readable: {e}", path.display()));
+    go_of_document(name, &xml)
+}
+
+/// The statement a Go decode holds a frame to a fixed value by: it refuses
+/// one in which `differs` holds.
+fn go_held(differs: &str) -> String {
+    format!("\tif {differs} {{\n\t\treturn nil, codec.ErrFixedValueMismatch\n\t}}\n")
+}
+
+/// Turns red where `derived_fields` of the Go printer leaves a fixed field an
+/// element the value presents, or `build_flag_ctx` gives a fixed flag an
+/// accessor.
+#[test]
+fn no_element_of_a_go_value_holds_a_fixed_element() {
+    let text = go_file("codec_fixed");
+    for absent in [
+        "\tversion uint16\n",
+        "\tVersion() uint16\n",
+        "func (s *CodecFixed) Kind()",
+        "func (s *CodecFixed) Magic()",
+        "SetKind(",
+        "SetMagic(",
+        "WireVersion(",
+    ] {
+        assert!(!text.contains(absent), "{absent:?} is in:\n{text}");
+    }
+    // What the value states keeps its elements: the carrier, the flag that is
+    // its own, and the field after the fixed one.
+    for present in [
+        "func MakeCodecFixed(header uint8, payload uint8) CodecFixed {\n",
+        "\tHeader() uint8\n\tPayload() uint8\n}",
+        "func (s *CodecFixed) Ack() bool {\n",
+        "func (s *CodecFixed) SetAck(v bool) {\n",
+    ] {
+        assert!(text.contains(present), "{present:?} is not in:\n{text}");
+    }
+
+    let other = go_file("codec_fixed_other");
+    for absent in [
+        "\tmarker uint16\n",
+        "\tMarker() uint16\n",
+        "func (s *CodecFixedOther) Kind()",
+        "SetKind(",
+    ] {
+        assert!(!other.contains(absent), "{absent:?} is in:\n{other}");
+    }
+    assert!(
+        other.contains("func MakeCodecFixedOther(header uint8, code uint8) CodecFixedOther {\n"),
+        "{other}"
+    );
+}
+
+/// Turns red where the Go template drops `fixed_check` after a read, the
+/// generator binds the check to another local than the read binds, or
+/// `fixed_check_stmt` compares another mask or value. The three shapes of a
+/// decode each hold one: a streamed layout, a layout at declared bytes and the
+/// fields ahead of a variant.
+#[test]
+fn a_go_decode_holds_a_frame_to_each_fixed_value() {
+    // A streamed layout: the carrier's fixed flags in one comparison, kind 0
+    // at bit 0 and magic 0xA at bits 1 to 4, and the VLE by its value.
+    let text = go_file("codec_fixed");
+    for held in [
+        go_held("(Header & 0x1F) != 0x14"),
+        go_held("Version != 0x12C"),
+    ] {
+        assert!(text.contains(&held), "{held:?} is not in:\n{text}");
+    }
+    // A layout whose fields lie at their declared bytes.
+    let other = go_file("codec_fixed_other");
+    for held in [
+        go_held("(Header & 0x1) != 0x1"),
+        go_held("Marker != 0xCAFE"),
+    ] {
+        assert!(other.contains(&held), "{held:?} is not in:\n{other}");
+    }
+    // The fields ahead of a variant, read before its tag.
+    let tagged = go_file("codec_fixed_tagged");
+    let held = go_held("Epoch != 0x12C");
+    assert!(tagged.contains(&held), "{held:?} is not in:\n{tagged}");
+    assert!(!tagged.contains("\tEpoch() uint16\n"), "{tagged}");
+}
+
+/// Turns red where the Go encode stops deriving a fixed field from its
+/// declaration (the `Derive::Fixed` arm of a field in `encode_source`), or
+/// stops folding a fixed flag into its carrier over the bits the source
+/// presents (the arm of a flag).
+#[test]
+fn a_go_encode_writes_each_fixed_value_whatever_its_source_presents() {
+    let text = go_file("codec_fixed");
+    for written in [
+        "\t_dVersion := uint16(0x12C)\n",
+        // kind 0 at bit 0, then magic 0xA at bits 1 to 4.
+        "\t_cHeader = (_cHeader &^ 0x1) | (uint8(0x0 & 0x1) << 0)\n",
+        "\t_cHeader = (_cHeader &^ 0x1E) | (uint8(0xA & 0xF) << 1)\n",
+    ] {
+        assert!(text.contains(written), "{written:?} is not in:\n{text}");
+    }
+    let other = go_file("codec_fixed_other");
+    for written in [
+        "\t_dMarker := uint16(0xCAFE)\n",
+        "\t_cHeader = (_cHeader &^ 0x1) | (uint8(0x1 & 0x1) << 0)\n",
+    ] {
+        assert!(other.contains(written), "{written:?} is not in:\n{other}");
+    }
+    let tagged = go_file("codec_fixed_tagged");
+    assert!(tagged.contains("\t_dEpoch := uint16(0x12C)\n"), "{tagged}");
+}
+
+/// Turns red where a Go value made by its constructor of defaults leaves a
+/// carrier's fixed bits clear (`flag_default_carrier_value`, which asks a
+/// flag's constant), where the codec that fixes a flag prints no such
+/// constructor (`has_flag_default`), or where a parent makes the arm it holds
+/// by default without it (`codec_emits_default_ctor`).
+#[test]
+fn a_go_default_holds_the_bits_the_document_fixes() {
+    let text = go_file("codec_fixed");
+    assert!(
+        text.contains(
+            "func NewCodecFixed() *CodecFixed {\n\treturn &CodecFixed{\n\t\theader: uint8(0x14),\n"
+        ),
+        "{text}"
+    );
+    let other = go_file("codec_fixed_other");
+    assert!(
+        other.contains(
+            "func NewCodecFixedOther() *CodecFixedOther {\n\treturn &CodecFixedOther{\n\t\theader: uint8(0x01),\n"
+        ),
+        "{other}"
+    );
+    let parent = go_file("codec_fixed_parent");
+    for made in [
+        "codec_fixed.NewCodecFixed()",
+        "codec_fixed_other.NewCodecFixedOther()",
+    ] {
+        assert!(parent.contains(made), "{made:?} is not in:\n{parent}");
+    }
+}
+
+/// Turns red where a fixed field of an enum is read through the enum's
+/// conversion and not as its carrier (`fixed_field_as_read`), where the file
+/// imports the enum it names nowhere (`enum_import_unnamed`), which Go
+/// refuses to compile, or where a Go value of fixed elements alone presents
+/// one.
+#[test]
+fn a_go_codec_of_fixed_elements_alone_presents_no_element_and_names_no_enum() {
+    let text = go_file("codec_fixed_sync");
+    for present in [
+        "type CodecFixedSyncSource interface {\n}",
+        "func MakeCodecFixedSync() CodecFixedSync {\n\treturn CodecFixedSync{}\n}\n",
+        "\t_dSync := uint16(0xA55A)\n",
+        "\t_dMode := uint8(0x2)\n",
+    ] {
+        assert!(text.contains(present), "{present:?} is not in:\n{text}");
+    }
+    for held in [go_held("Sync != 0xA55A"), go_held("Mode != 0x2")] {
+        assert!(text.contains(&held), "{held:?} is not in:\n{text}");
+    }
+    for absent in [
+        "enum_session_state",
+        "ToUnderlying(",
+        "ErrUndeclaredEnumValue",
+    ] {
+        assert!(!text.contains(absent), "{absent:?} is in:\n{text}");
+    }
+    // A codec that holds a value of the enum still names it.
+    let named = go_file("codec_group_enum");
+    assert!(named.contains("enum_session_state"), "{named}");
+}
+
+/// A flag the document fixes in a carrier a counted body is handed a flag of
+/// is folded into the carrier the value answers as the frame carries it, as
+/// the encode folds it, so the body's length is counted of the frame's bits.
+///
+/// Turns red where `wire_carrier` of the Go printer stops folding a
+/// `Derive::Fixed` flag, or `folded_carriers` stops naming its carrier.
+#[test]
+fn a_go_value_answers_a_carrier_with_its_fixed_flag_as_the_frame_carries_it() {
+    let name = "go_counted_body_beside_a_fixed_flag";
+    let document = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="big" name="{name}">
+  <sce:import src="codec_chain_handed_entry.scxml" kind="codec" as="codec_chain_handed_entry">
+    <sce:flag-bind input="after_marker" source="flags.marked"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="flags" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="marked" bit="0"/>
+      <sce:flag name="ver" bit="4" width="2" fixed="2"/>
+    </sce:flags>
+    <sce:field id="size" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+    <sce:embed id="entry" type="codec_chain_handed_entry" sce:byte="2"
+               sce:length-from="size"/>
+  </datamodel>
+</scxml>
+"#
+    );
+    let text = go_of_document(name, &document);
+    for present in [
+        // The encode folds the fixed flag before it counts the body.
+        "\t_cFlags = (_cFlags &^ 0x30) | (uint8(0x2 & 0x3) << 4)\n",
+        // The value's own answer of the carrier folds it too.
+        "func (s *GoCountedBodyBesideAFixedFlag) WireFlags() uint8 {\n",
+        "\t_c = (_c &^ 0x30) | (uint8(0x2 & 0x3) << 4)\n\treturn _c\n}\n",
+        "byte((s.WireFlags() >> 0) & 0x1))",
+    ] {
+        assert!(text.contains(present), "{present:?} is not in:\n{text}");
+    }
+    let held = go_held("(Flags & 0x30) != 0x20");
+    assert!(text.contains(&held), "{held:?} is not in:\n{text}");
+    assert!(
+        !text.contains("func (s *GoCountedBodyBesideAFixedFlag) Ver()"),
+        "{text}"
+    );
+}
+
+/// A Go program over the generated packages of the fixed-value fixtures:
+/// what each value's encode writes and what each decode answers.
+const GO_DRIVER: &str = r#"// What each value's encode writes and what each decode answers, over the
+// generated packages of the fixed-value fixtures.
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+
+	"github.com/newmassrael/sce-forge-runtime/codec"
+
+	"example.com/generated/codec_fixed"
+	"example.com/generated/codec_fixed_other"
+	"example.com/generated/codec_fixed_parent"
+	"example.com/generated/codec_fixed_sync"
+	"example.com/generated/codec_fixed_tagged"
+)
+
+var failed bool
+
+func check(held bool, what string) {
+	if !held {
+		fmt.Println("FAIL: " + what)
+		failed = true
+	}
+}
+
+// value is what every generated codec's value is: it encodes itself.
+type value interface {
+	Encode(w codec.SceSink) error
+}
+
+// written is the bytes the encode of v writes.
+func written(v value) []byte {
+	var out []byte
+	check(v.Encode(codec.NewBytesSink(&out)) == nil, "a value of the codec encodes")
+	return out
+}
+
+// mismatches says whether read refuses frame for a fixed value it does not
+// hold.
+func mismatches[V value](read func(*codec.SceCursor) (V, error), frame []byte) bool {
+	cursor := codec.NewSceCursor(frame)
+	_, err := read(&cursor)
+	return errors.Is(err, codec.ErrFixedValueMismatch)
+}
+
+// roundTrips says whether read reads frame whole and its value encodes to it.
+func roundTrips[V value](read func(*codec.SceCursor) (V, error), frame []byte) bool {
+	cursor := codec.NewSceCursor(frame)
+	v, err := read(&cursor)
+	if err != nil {
+		return false
+	}
+	return cursor.Remaining() == 0 && bytes.Equal(written(v), frame)
+}
+
+func main() {
+	// A streamed layout. Whatever the carrier holds in the bits the document
+	// fixes, the encode writes kind 0 and magic 0xA there, and keeps the
+	// value's own flag; the fixed VLE follows, of which the value presents no
+	// element.
+	for _, header := range []uint8{0x00, 0x3F, 0x20, 0x1F} {
+		made := codec_fixed.MakeCodecFixed(header, 0x05)
+		frame := []byte{(header & 0x20) | 0x14, 0xAC, 0x02, 0x05}
+		check(bytes.Equal(written(&made), frame),
+			"codec_fixed writes its fixed flags and its fixed field whatever the value holds")
+		cursor := codec.NewSceCursor(frame)
+		back, err := codec_fixed.DecodeCodecFixed(&cursor)
+		check(err == nil && back.Header() == frame[0] && back.Payload() == 0x05,
+			"codec_fixed reads the frame it wrote")
+	}
+	check(codec_fixed.NewCodecFixed().Header() == 0x14,
+		"a codec_fixed made by default presents the fixed bits")
+	check(bytes.Equal(written(codec_fixed.NewCodecFixed()), []byte{0x14, 0xAC, 0x02, 0x00}),
+		"a codec_fixed made by default writes the fixed bits")
+	var zero codec_fixed.CodecFixed
+	check(bytes.Equal(written(&zero), []byte{0x14, 0xAC, 0x02, 0x00}),
+		"the zero value of codec_fixed writes the fixed bits")
+	check(mismatches(codec_fixed.DecodeCodecFixed, []byte{0x16, 0xAC, 0x02, 0x05}), "magic 0xB is refused")
+	check(mismatches(codec_fixed.DecodeCodecFixed, []byte{0x04, 0xAC, 0x02, 0x05}), "magic 0x2 is refused")
+	check(mismatches(codec_fixed.DecodeCodecFixed, []byte{0x15, 0xAC, 0x02, 0x05}), "kind 1 is refused")
+	check(mismatches(codec_fixed.DecodeCodecFixed, []byte{0x14, 0xAD, 0x02, 0x05}), "version 301 is refused")
+
+	// A layout whose fields lie at their declared bytes.
+	for _, header := range []uint8{0x00, 0x03, 0x02} {
+		made := codec_fixed_other.MakeCodecFixedOther(header, 0x09)
+		frame := []byte{(header & 0x02) | 0x01, 0xCA, 0xFE, 0x09}
+		check(bytes.Equal(written(&made), frame),
+			"codec_fixed_other writes its fixed flag and its marker whatever the value holds")
+		check(roundTrips(codec_fixed_other.DecodeCodecFixedOther, frame),
+			"codec_fixed_other reads the frame it wrote")
+	}
+	check(mismatches(codec_fixed_other.DecodeCodecFixedOther, []byte{0x01, 0xCA, 0xFF, 0x09}),
+		"marker 0xCAFF is refused")
+	check(mismatches(codec_fixed_other.DecodeCodecFixedOther, []byte{0x01, 0x4A, 0xFE, 0x09}),
+		"marker 0x4AFE is refused")
+	check(mismatches(codec_fixed_other.DecodeCodecFixedOther, []byte{0x00, 0xCA, 0xFE, 0x09}),
+		"kind 0 is refused")
+
+	// Every element fixed, one a field of an enum: the value presents no
+	// element, and its frame is the document's.
+	sync := codec_fixed_sync.MakeCodecFixedSync()
+	check(bytes.Equal(written(&sync), []byte{0xA5, 0x5A, 0x02}),
+		"codec_fixed_sync writes the frame its document states")
+	check(roundTrips(codec_fixed_sync.DecodeCodecFixedSync, []byte{0xA5, 0x5A, 0x02}),
+		"codec_fixed_sync reads its one frame")
+	check(mismatches(codec_fixed_sync.DecodeCodecFixedSync, []byte{0xA5, 0x5B, 0x02}),
+		"sync 0xA55B is refused")
+	check(mismatches(codec_fixed_sync.DecodeCodecFixedSync, []byte{0xA5, 0x5A, 0x03}),
+		"another variant is refused")
+	check(mismatches(codec_fixed_sync.DecodeCodecFixedSync, []byte{0xA5, 0x5A, 0x10}),
+		"a number no variant declares is held to the fixed value")
+
+	// A fixed field ahead of a variant: the frame is held to it before the
+	// tag is read, and it is written before the arm's tag.
+	check(roundTrips(codec_fixed_tagged.DecodeCodecFixedTagged, []byte{0xAC, 0x02, 0x01, 0x01, 0x02}),
+		"codec_fixed_tagged reads and writes its epoch before a named arm")
+	check(roundTrips(codec_fixed_tagged.DecodeCodecFixedTagged, []byte{0xAC, 0x02, 0x7F, 0x09}),
+		"codec_fixed_tagged reads and writes its epoch before the catch-all")
+	check(mismatches(codec_fixed_tagged.DecodeCodecFixedTagged, []byte{0xAD, 0x02, 0x01, 0x01, 0x02}),
+		"epoch 301 is refused")
+	check(mismatches(codec_fixed_tagged.DecodeCodecFixedTagged, []byte{0x2C, 0x02, 0x03}),
+		"epoch 44 is refused")
+
+	// A peek-byte parent: the arm its first byte names is held to that arm's
+	// fixed elements, and the arm's own encode writes the tag.
+	check(roundTrips(codec_fixed_parent.DecodeCodecFixedParent, []byte{0x14, 0xAC, 0x02, 0x05}),
+		"codec_fixed_parent reads and writes the arm kind 0 names")
+	check(roundTrips(codec_fixed_parent.DecodeCodecFixedParent, []byte{0x01, 0xCA, 0xFE, 0x09}),
+		"codec_fixed_parent reads and writes the arm kind 1 names")
+	check(mismatches(codec_fixed_parent.DecodeCodecFixedParent, []byte{0x16, 0xAC, 0x02, 0x05}),
+		"the arm kind 0 names refuses another magic")
+	check(mismatches(codec_fixed_parent.DecodeCodecFixedParent, []byte{0x01, 0xCA, 0xFF, 0x09}),
+		"the arm kind 1 names refuses another marker")
+
+	if failed {
+		os.Exit(1)
+	}
+}
+"#;
+
+/// A program over the generated packages passes `go vet` and runs: each
+/// value's encode writes the fixed values whatever the value holds, the zero
+/// value's among them, and each decode refuses a frame that holds another.
+///
+/// Turns red where a file of a fixed-value fixture stops compiling (a local
+/// the decode binds and nothing reads, an import of an enum the file no
+/// longer names, a fixed field read off an element the value lacks), where
+/// the Go template drops a decode's check, or where the Go encode writes what
+/// its source presents in place of a fixed value.
+#[test]
+fn a_go_program_reads_and_writes_frames_of_fixed_values() {
+    let Some(go) = sce_build::toolchain::require_or_skip(
+        "go",
+        "build and run a Go program over the codecs of fixed values",
+    ) else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    for name in [
+        "codec_variant_session_open",
+        "codec_variant_session_close",
+        "codec_fixed",
+        "codec_fixed_other",
+        "codec_fixed_parent",
+        "codec_fixed_sync",
+        "codec_fixed_tagged",
+    ] {
+        let path = resources().join(format!("{name}.scxml"));
+        let output =
+            sce_build::compile_forge_file(&path, Language::Go, &[], &options(Language::Go))
+                .unwrap_or_else(|e| panic!("{name} generates for Go: {:?}", e.error));
+        // A Go file is in a directory of its own, named by its package.
+        for (file, text) in output.files {
+            let path = std::path::Path::new(&file);
+            if path.extension().and_then(|e| e.to_str()) != Some("go") {
+                continue;
+            }
+            let package = dir
+                .path()
+                .join(path.file_stem().expect("a Go file has a stem"));
+            std::fs::create_dir_all(&package).expect("make a package directory");
+            std::fs::write(
+                package.join(path.file_name().expect("a generated file has a name")),
+                text,
+            )
+            .expect("write a generated file");
+        }
+    }
+    let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../backends/go/forge-runtime")
+        .canonicalize()
+        .expect("the Go runtime is in the tree");
+    std::fs::write(
+        dir.path().join("go.mod"),
+        format!(
+            "module example.com/generated\n\n\
+             go 1.23.0\n\n\
+             require github.com/newmassrael/sce-forge-runtime v0.0.0\n\n\
+             replace github.com/newmassrael/sce-forge-runtime => {}\n",
+            runtime.display()
+        ),
+    )
+    .expect("write go.mod");
+    std::fs::write(dir.path().join("main.go"), GO_DRIVER).expect("write the driver");
+    for (arguments, what) in [
+        (
+            ["vet", "./..."],
+            "go vet passes the generated packages and the driver",
+        ),
+        (["run", "."], "the driver's checks hold"),
+    ] {
+        let ran = std::process::Command::new(&go)
+            .args(arguments)
+            .current_dir(dir.path())
+            .output()
+            .expect("the go tool runs");
+        assert!(
+            ran.status.success(),
+            "{what}:\n{}{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
 }

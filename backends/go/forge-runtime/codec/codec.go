@@ -103,6 +103,15 @@ var ErrCapacityExceeded = errors.New("sce/codec: capacity exceeded")
 // ErrCapacityExceeded is.
 var ErrVariantArmNotBuilt = errors.New("sce/codec: variant arm not built")
 
+// ErrFixedValueMismatch is returned by a decode whose frame holds another
+// value than the one its codec's document fixes, whole in a field (sce:fixed)
+// or in a flag of a carrier (fixed): it is not a frame of the codec
+// (docs/adr/0100 §3). The encode writes the value from the declaration
+// whatever its source presents, so no value of the codec encodes to such a
+// frame, and the value holds no field of a field fixed whole. Mirrors the
+// typed CodecError::FixedValueMismatch of Rust.
+var ErrFixedValueMismatch = errors.New("sce/codec: fixed value mismatch")
+
 // SceCursor is a read-only cursor over a borrowed input slice. Decode
 // bodies use PeekSlice to bounds-check + read fixed-offset bytes
 // positionally, then Advance after the construction succeeds.

@@ -28,6 +28,12 @@
 {%- else %}
 	{{ field.id }} := {{ field.decode_expr }}
 {%- endif %}
+{#- docs/adr/0100 §3: a field the document fixes, or a carrier of a flag it
+    fixes, is held to that value where it is read. #}
+{%- if field.fixed_check is defined %}
+
+	{{ field.fixed_check }}
+{%- endif %}
 {% endmacro %}
 {{ sce_map.source_marker(source_location, "go", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
 
@@ -185,6 +191,10 @@ func Decode{{ struct_name }}(cursor *codec.SceCursor{{ params_after_first_arg }}
 	{{ field.embed_decode_stmt }}
 {% else %}
 	{{ field.present_if_decode_stmt }}
+{# docs/adr/0100 §3: held to what the document fixes of it, where it is read. #}
+{% if field.fixed_check is defined %}
+	{{ field.fixed_check }}
+{% endif %}
 {% endif %}
 {% endfor %}
 {% if variant.has_peek_byte %}
@@ -286,6 +296,10 @@ func Decode{{ struct_name }}(cursor *codec.SceCursor{{ params_after_first_arg }}
 	{{ field.embed_decode_stmt }}
 {% else %}
 	{{ field.present_if_decode_stmt }}
+{# docs/adr/0100 §3: held to what the document fixes of it, where it is read. #}
+{% if field.fixed_check is defined %}
+	{{ field.fixed_check }}
+{% endif %}
 {% endif %}
 {% endfor %}
 {% if go_source and go_source.decoded %}
