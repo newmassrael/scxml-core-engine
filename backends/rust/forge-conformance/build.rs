@@ -661,9 +661,12 @@ fn main() {
     // receive into the pool `link_events_rx_pool`, a slot for each frame, which
     // is lent to the frame's events (docs/adr/0111, D2 and D4, amendment of
     // 2026-12-08), and so do `link_events_gathered_notes`, whose notes the
-    // machine of Step 22 views in their slots, and `link_events_talked`, whose
-    // frames the machine of Step 20 is handed in theirs. The documents are
-    // shared with the C11 arm, in `tests/forge/conformance/link_events/`.
+    // machine of Step 22 views in their slots, `link_events_talked`, whose
+    // frames the machine of Step 20 is handed in theirs, and
+    // `link_events_carried`, which frames by a header of four numbers alone and
+    // whose byte strings the machine of Step 23 hands its host where they lie.
+    // The documents are shared with the C11 arm, in
+    // `tests/forge/conformance/link_events/`.
     let link_fixtures = Path::new(&manifest_dir)
         .join("../../../tests/forge/conformance/link_events")
         .canonicalize()
@@ -704,6 +707,10 @@ fn main() {
             "link_events_turn",
             "link_events_turn_frame",
             "link_events_talked",
+            "link_events_carried_head",
+            "link_events_carried_can",
+            "link_events_carried_data",
+            "link_events_carried",
         ],
         &link_fixtures,
         &out_dir,
@@ -936,6 +943,22 @@ fn main() {
     // those views.
     generate_statechart_module(
         "link_events_keeper",
+        &link_fixtures,
+        &rust_templates,
+        &out_dir,
+    );
+
+    // Step 23: a machine whose duties are lent the byte strings its posted
+    // events view in their slots (docs/adr/0111, D4, as amended 2026-12-09;
+    // docs/adr/0124, amendment of 2026-12-08). `link_events_carrier` imports
+    // `link_events_carried` of Step 9, which frames by a header of four
+    // numbers alone and receives into the shared pool `link_events_rx_pool`;
+    // two of its rows decode a payload that ends in a byte string, one bounded
+    // at 262140 bytes, and the machine hands each to a duty of its host.
+    // `forge_link_events.rs` holds the duty's bytes to the slot the wire wrote
+    // them in.
+    generate_statechart_module(
+        "link_events_carrier",
         &link_fixtures,
         &rust_templates,
         &out_dir,

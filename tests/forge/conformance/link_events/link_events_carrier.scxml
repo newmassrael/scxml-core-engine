@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine that hands its host the byte strings a stream link carries where
+  the link read them (docs/adr/0111, D2 and D4, amendment of 2026-12-09; with
+  docs/adr/0124, amendment of 2026-12-08): it imports link_events_carried.scxml
+  as `carried`. The byte string of a frame's payload reaches the host's duty
+  as the bytes the wire wrote in the slot of the receive pool: an event posted
+  to the machine views them there and holds the slot until the machine is done
+  with it, and the duty is lent them for its call. No byte of a payload is
+  copied on the way, whatever its length. The two rows that carry the header
+  alone are counted, and the length the header stated is kept of the last one
+  asked.
+
+  The duty that forwards user data names its third argument `payload`: a
+  C11 host's operation takes its own state first, as `user_data`, which an
+  argument of that name would declare twice.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_carrier" initial="carrying">
+  <sce:import kind="link" src="link_events_carried.scxml" as="carried"/>
+  <datamodel>
+    <data id="alive" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="asked" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="stated" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="carrying">
+    <transition event="carried.alive">
+      <assign location="alive" expr="alive + 1"/>
+    </transition>
+    <transition event="carried.asked">
+      <assign location="asked" expr="asked + 1"/>
+      <assign location="stated" expr="_event.data.payload_length"/>
+    </transition>
+    <transition event="carried.can">
+      <sce:action name="put_can" effect="duty">
+        <sce:arg name="can_id" expr="_event.data.can_id"/>
+        <sce:arg name="frame" expr="_event.data.frame"/>
+      </sce:action>
+    </transition>
+    <transition event="carried.data">
+      <sce:action name="forward" effect="duty">
+        <sce:arg name="source" expr="_event.data.source"/>
+        <sce:arg name="target" expr="_event.data.target"/>
+        <sce:arg name="payload" expr="_event.data.user_data"/>
+      </sce:action>
+    </transition>
+    <transition event="stop" target="stopped"/>
+  </state>
+  <final id="stopped"/>
+</scxml>

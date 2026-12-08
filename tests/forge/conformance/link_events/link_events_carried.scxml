@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A stream link that frames by a header of four numbers and receives into its
+  receive pool (docs/adr/0111, D2 and D4, amendment of 2026-12-09):
+  link_events_carried_head.scxml, whose length counts the payload after it.
+  Its rows are told apart by the header's payload type. Two carry the header
+  alone, the numbers it says. Two read the payload behind it by a codec of
+  their own, each of which ends in a byte string:
+  link_events_carried_can.scxml, a short frame, and
+  link_events_carried_data.scxml, user data of at most 262140 bytes.
+
+  No header can be refused: the framer's decode of one refuses none, and the
+  length counts what follows the header, so the link has no path for a lost
+  boundary. Pumped over a pool of link_events_rx_pool.scxml's lending type,
+  each frame is read into a slot and handed on where it was written, with the
+  index of its slot. An event that outlives the pump's call views its byte
+  string in the slot and holds it. A frame whose header states a length past
+  a slot of the pool is read past and refused as oversize, and the frames
+  after it are read as any other: the connection stays.
+  link_events_carrier.scxml imports the link.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_carried" version="1.0">
+  <sce:import as="link_events_carried_head" src="link_events_carried_head.scxml" kind="codec"/>
+  <sce:import as="link_events_carried_can" src="link_events_carried_can.scxml" kind="codec"/>
+  <sce:import as="link_events_carried_data" src="link_events_carried_data.scxml" kind="codec"/>
+  <sce:import as="link_events_rx_pool" src="link_events_rx_pool.scxml" kind="buffer-pool"/>
+  <sce:link-class>tcp</sce:link-class>
+  <sce:framer ref="link_events_carried_head" length-field="payload_length"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="4"/>
+  <sce:rx-pool ref="link_events_rx_pool"/>
+  <sce:events>
+    <sce:inbound event="carried.alive" when="decoded.payload_type === 1"/>
+    <sce:inbound event="carried.asked" when="decoded.payload_type === 2"/>
+    <sce:inbound event="carried.can" when="decoded.payload_type === 3"
+                 decode="link_events_carried_can"/>
+    <sce:inbound event="carried.data" when="decoded.payload_type === 4"
+                 decode="link_events_carried_data"/>
+  </sce:events>
+</scxml>
