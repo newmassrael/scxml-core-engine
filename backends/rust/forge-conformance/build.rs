@@ -897,6 +897,22 @@ fn main() {
         .canonicalize()
         .expect("canonicalize tests/forge/conformance/graph_machines");
     println!("cargo:rerun-if-changed={}", graph_fixtures.display());
+    // The records the machines' tables hold are held in the types their units
+    // declare (docs/adr/0108, D6 item 4), which a machine names as sibling
+    // modules through `super::`: each link and each entry of the one table
+    // that is vertices and arcs at once. The membership `graph_acl` holds is
+    // the catalog's `acl_edge`, which Steps 1-2 wrote.
+    generate_stripped_fixtures(
+        &[
+            "graph_cases_integer_link",
+            "graph_cases_integer_up",
+            "graph_cases_text_link",
+            "graph_cases_text_up",
+        ],
+        &graph_fixtures,
+        &out_dir,
+        &ForgeCompileOptions::default(),
+    );
     for machine in ["graph_cases_integer", "graph_cases_text", "graph_acl"] {
         generate_statechart_module(machine, &graph_fixtures, &rust_templates, &out_dir);
     }
