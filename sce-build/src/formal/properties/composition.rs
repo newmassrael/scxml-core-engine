@@ -603,11 +603,17 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
             "the discharge of `{}` of `{}` by `{}` of `{}`",
             named.assume, named.of, named.by, named.from
         );
-        let (Some(of), Some(from)) = (position(&named.of), position(&named.from)) else {
-            problems.push(format!(
-                "{place}: each machine a discharge names is a member the exploration names"
-            ));
-            continue;
+        // The sender is only to be a member here: each member's sends to the
+        // receiver are bound to the discharge that names it, by its name, where
+        // they are read below.
+        let of = match position(&named.of) {
+            Some(of) if position(&named.from).is_some() => of,
+            _ => {
+                problems.push(format!(
+                    "{place}: each machine a discharge names is a member the exploration names"
+                ));
+                continue;
+            }
         };
         if assumptions
             .iter()
