@@ -5102,6 +5102,70 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0111, amendment of 2026-12-09, "the stack one event takes,
+    # measured": the stack a machine takes to process one event, each row of
+    # the link it imports under the drive and posted, measured by painting the
+    # stack of a thread that runs the call alone and held to a bound of the
+    # machine's. The machines are link_events_carrier above, whose generation
+    # and links this executable shares, and stream_peer_server, the shape of a
+    # deployment's server over a TCP stream, whose link receives into no pool
+    # and whose bulk row's body is bounded at 262140 bytes. The documents are
+    # shared with the Rust arm
+    # (backends/rust/forge-conformance/tests/one_event_stays_within_its_stack_bound.rs).
+    sce_generate_static_integration_c_test(stream_peer_server "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${_ROW_LINKS_FIXTURES}/stream_peer_server.scxml"
+        STAGE_ALSO stream_peer_link.scxml stream_peer_header.scxml stream_peer_short.scxml stream_peer_bulk.scxml
+    )
+    set(_STREAM_PEER_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_stream_peer_links")
+    file(MAKE_DIRECTORY "${_STREAM_PEER_LINKS_DIR}")
+    set(_STREAM_PEER_LINKS_DOCUMENTS "")
+    foreach(_document stream_peer_header stream_peer_short stream_peer_bulk stream_peer_link)
+        list(APPEND _STREAM_PEER_LINKS_DOCUMENTS "${_ROW_LINKS_FIXTURES}/${_document}.scxml")
+    endforeach()
+    sce_codegen_generation(_STREAM_PEER_LINKS
+        DOCUMENTS ${_STREAM_PEER_LINKS_DOCUMENTS}
+        OUTPUT_DIR "${_STREAM_PEER_LINKS_DIR}"
+        LANGUAGE c11
+        COMMENT "Generating the C11 link a server reads a TCP stream through, with its codecs")
+    find_package(Threads REQUIRED)
+    add_executable(sce_c_integration_one_event_stays_within_its_stack_bound
+        integration/test_one_event_stays_within_its_stack_bound.c
+        ${INTEGRATION_C_TEST_link_events_carrier_SOURCES}
+        ${_CARRIED_LINKS_SOURCES}
+        ${_CARRIED_LINKS_HEADERS}
+        ${INTEGRATION_C_TEST_stream_peer_server_SOURCES}
+        ${_STREAM_PEER_LINKS_SOURCES}
+        ${_STREAM_PEER_LINKS_HEADERS}
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/tests/conformance/sce_atomic_host.c"
+    )
+    # No script engine: the links exclude `lua` and `dom`, so the configure
+    # refuses the target the day the generator states either.
+    sce_c_link_runtime(sce_c_integration_one_event_stays_within_its_stack_bound EXCLUDES lua dom)
+    target_include_directories(sce_c_integration_one_event_stays_within_its_stack_bound PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${_CARRIED_LINKS_DIR}"
+        "${_STREAM_PEER_LINKS_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    target_compile_definitions(sce_c_integration_one_event_stays_within_its_stack_bound PRIVATE
+        SCE_MAX_INBOX=8
+        SCE_INBOX_ATOMIC_RMW_WIDTH=64
+    )
+    # The measured calls run on a thread whose stack is a room the test paints.
+    target_link_libraries(sce_c_integration_one_event_stays_within_its_stack_bound PRIVATE Threads::Threads)
+    set_target_properties(sce_c_integration_one_event_stays_within_its_stack_bound PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_one_event_stays_within_its_stack_bound
+        COMMAND sce_c_integration_one_event_stays_within_its_stack_bound
+    )
+    set_tests_properties(c11_integration_one_event_stays_within_its_stack_bound PROPERTIES
+        TIMEOUT 60
+        LABELS "integration;c11;aot"
+    )
+
     # docs/adr/0111, D2, as amended 2026-12-08: a machine that is told what the
     # link it imports refused, under the drive (`_refused_<link>`) and off it
     # (`_post_refused_<link>`), so the deployment declares an inbox
