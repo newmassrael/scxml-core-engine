@@ -26,17 +26,23 @@ record names for it, which is what its tree is made from (docs/adr/0176, D3).
 A dependency's tree is no file of the repository, and its record entry pins it
 alone, so a change to another entry, or to an entry's URLs, moves no input
 here. `check` compares the
-inputs at a snapshot, the index or a commit, with the stamp at that snapshot,
-which costs no clang and under a second, so a commit that changes an input
-without emitting the manifest again is refused at the commit that does it. The
-CI lane `embed-vendor` stays the check of the content.
+inputs at a snapshot, the working tree, the index or a commit, with the stamp
+at that snapshot, which costs no clang and under a second, so a commit that
+changes an input without emitting the manifest again is refused at the commit
+that does it. The CI lane `embed-vendor` stays the check of the content.
+
+The gate asks it of the working tree, which is the tree a gate judges: its
+verdict is then a function of the files `reads` names and of nothing a commit
+holds, so it can be kept for as long as those files stand
+(tools/git-hooks/gates/embed-manifest-stamp.py).
 
 Subcommands:
   include-dirs           the SCE_BASE_INCLUDE_DIRS, one per line (package_embed.sh)
   include-roots          the dependency trees the emitter adds (-I)
   stamp                  the stamp of the working tree, on stdout
   check --staged         the index against its stamp (pre-commit)
-  check --rev REV        a commit against its stamp (pre-push, CI)
+  check --tree           the working tree against its stamp (the gate, CI)
+  check --rev REV        a commit against its stamp
   canon FILE             the manifest without its label fields, as JSON
 """
 
@@ -158,6 +164,26 @@ PUBLIC_HEADERS = "sce/include"
 FORGE_HEADERS = "backends/cpp/forge-runtime/include/sce/forge"
 
 
+def pathspecs() -> list[str]:
+    """What `inputs` asks git for: literal prefixes, which `ls-files` and
+    `ls-tree` both read alike. The rule itself is `is_input`, which names
+    nothing outside them."""
+    return [PUBLIC_HEADERS, FORGE_HEADERS, *TOOLS]
+
+
+def reads() -> list[str]:
+    """Every path a `check` or a `stamp` of a tree can read of it, as the
+    paths this module names: what is under a prefix `inputs` asks git for
+    (`pathspecs`), the stamp, and the record of the dependencies. A directory
+    stands for every file under it.
+
+    The gate registry keys the gate's kept verdict on these
+    (`reads_declared_by` in the gate's entry, "What a gate's program says it
+    reads" in tools/git-hooks/trigger_globs.py), so a path this module starts
+    to read joins the list in the same edit."""
+    return [*pathspecs(), STAMP, sce_third_party.RECORD]
+
+
 def is_input(path: str, dirs: list[str]) -> bool:
     """Whether `path` is an input of the manifest, as package_embed.sh copies
     headers: `*.h` at the root of sce/include/ and of the Forge runtime's
@@ -192,10 +218,7 @@ def inputs(snapshot: Snapshot) -> list[tuple[str, str]]:
     an index is not trusted for that, since a copy of the tree (a build
     machine's) need not record it as the checkout's does."""
     dirs = include_dirs(snapshot)
-    # Literal prefixes, which `ls-files` and `ls-tree` both read alike; the
-    # rule itself is `is_input`.
-    prefixes = [PUBLIC_HEADERS, FORGE_HEADERS, *TOOLS]
-    entries = [e for e in snapshot.entries(prefixes) if is_input(e[0], dirs)]
+    entries = [e for e in snapshot.entries(pathspecs()) if is_input(e[0], dirs)]
     if snapshot.rev is None and not snapshot.staged:
         files = [path for path, _, _ in entries]
         hashed = dict(zip(files, git("hash-object", "--", *files).split())) if files else {}
@@ -271,6 +294,7 @@ def main() -> int:
     checking = sub.add_parser("check")
     which = checking.add_mutually_exclusive_group(required=True)
     which.add_argument("--staged", action="store_true")
+    which.add_argument("--tree", action="store_true")
     which.add_argument("--rev")
     canonical = sub.add_parser("canon")
     canonical.add_argument("file")
@@ -285,6 +309,8 @@ def main() -> int:
     elif args.command == "check":
         if args.staged:
             return check(Snapshot(staged=True), "the staged commit")
+        if args.tree:
+            return check(Snapshot(), "the working tree")
         return check(Snapshot(rev=args.rev), args.rev)
     elif args.command == "canon":
         sys.stdout.write(canon(args.file))
