@@ -50,7 +50,7 @@
 //! so nothing is written for one.
 
 use super::*;
-use crate::forge::static_js::RUNTIME_GLOBAL;
+use crate::forge::static_js::{HELD_ERROR, HELD_STRING, RUNTIME_GLOBAL};
 
 /// The Interpreter's spellings of the walks (section 7.1, the Interpreter
 /// row). One spelling serves a read and a send alike: with no seam a host
@@ -199,7 +199,7 @@ impl ComposedSpelling for JsComposed {
     // the text of its digits, every other number and a truth value as held.
     fn write_scalar(&self, ty: &SceType, held: &Held) -> String {
         if matches!(ty, SceType::Uint64 | SceType::Int64) {
-            format!("String({})", held.text)
+            format!("{HELD_STRING}({})", held.text)
         } else {
             held.text.clone()
         }
@@ -394,7 +394,7 @@ impl ComposedSpelling for JsComposed {
             .collect();
         format!(
             "(function ({JS_ELEMENT_BINDING}) {{ switch ({JS_ELEMENT_BINDING}[{key}]) {{ {cases}}} \
-             throw new Error({}); }})({})",
+             throw new {HELD_ERROR}({}); }})({})",
             js_string(JS_UNION_IN_NO_CASE),
             held.text
         )
@@ -645,8 +645,11 @@ mod tests {
         let write =
             |text: &str, at: Held| writer(&ty(text), None, &held, &JsComposed, &at).expect("write");
         assert_eq!(write("uint8", Held::place("x.n")), "x.n");
-        assert_eq!(write("int64", Held::place("x.n")), "String(x.n)");
-        assert_eq!(write("uint64", Held::place("x.n")), "String(x.n)");
+        assert_eq!(write("int64", Held::place("x.n")), "$SceStatic.String(x.n)");
+        assert_eq!(
+            write("uint64", Held::place("x.n")),
+            "$SceStatic.String(x.n)"
+        );
         assert_eq!(write("enum:Level", Held::place("x.level")), "x.level");
         assert_eq!(write("bytes[4]", Held::place("x.blob")), "x.blob");
         assert_eq!(
@@ -660,14 +663,14 @@ mod tests {
         assert_eq!(
             write("list<optional<int64>>[2]", Held::place("x.maybe")),
             "x.maybe.map(function ($sceElement) { return $SceStatic.mapPresent($sceElement, \
-             function ($sceElement) { return String($sceElement); }); })"
+             function ($sceElement) { return $SceStatic.String($sceElement); }); })"
         );
         assert_eq!(
             write("list<record:Item>[3]", Held::place("x.items")),
             "x.items.map(function ($sceElement) { return ({'id': $sceElement.id, 'level': \
              $sceElement.level, 'due': $SceStatic.mapPresent($sceElement.due, function \
-             ($sceElement) { return String($sceElement); }), 'blob': $sceElement.blob, 'tags': \
-             $sceElement.tags}); })"
+             ($sceElement) { return $SceStatic.String($sceElement); }), 'blob': \
+             $sceElement.blob, 'tags': $sceElement.tags}); })"
         );
         assert_eq!(JsComposed.send_param("x".to_string()), "x");
         // A list sent where its field asks a lower count it does not prove is
@@ -788,7 +791,7 @@ mod tests {
                 variant: "stamp".to_string(),
                 fields: Some(vec![(
                     "at".to_string(),
-                    "String($sceElement.at)".to_string(),
+                    "$SceStatic.String($sceElement.at)".to_string(),
                 )]),
             },
         ];
@@ -796,8 +799,8 @@ mod tests {
             JsComposed.write_union(&at, "union:u", "kind", &arms),
             "(function ($sceElement) { switch ($sceElement['kind']) { case 'dot': return \
              ({'kind': 'dot'}); case 'stamp': return ({'kind': 'stamp', 'at': \
-             String($sceElement.at)}); } throw new Error('a value of a union whose tag names \
-             none of its cases'); })(x.s)"
+             $SceStatic.String($sceElement.at)}); } throw new $SceStatic.Error('a value of a \
+             union whose tag names none of its cases'); })(x.s)"
         );
     }
 

@@ -269,3 +269,20 @@ edit("sce-build/src/forge/static_js.rs",
      "    if set.len() > 1 {\n",
      "    if set.len() > 1 && false {\n")
 PY
+
+# docs/adr/0213, D11: a variable is a global of the script's scope under its id,
+# and an id may be the name of an object of the language, so the lowered text
+# reads each object, and the predicate `In`, as the library holds it. The two
+# cases put a read by the bare name back: the predicate of a guard, and the
+# digits of a 64-bit integer a `<param>` carries.
+mutation_case "a guard reads the predicate by a name a variable can have" <<'PY'
+edit("sce-build/src/forge/static_js.rs",
+     "    fn in_function(&self) -> &'static str {\n        HELD_IN\n    }\n",
+     "    fn in_function(&self) -> &'static str {\n        let _ = HELD_IN;\n        \"In\"\n    }\n")
+PY
+
+mutation_case "a 64-bit param is written by a name a variable can have" <<'PY'
+edit("sce-build/src/forge/static_js.rs",
+     "format!(\"{HELD_STRING}({})\", without_out(value))",
+     "format!(\"String({})\", without_out(value))")
+PY

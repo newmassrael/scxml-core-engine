@@ -71,8 +71,8 @@ fn an_interpreter_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested
     // Every case returned before the end of the body, which no path reaches.
     holds(
         &text,
-        "throw new Error('algorithm_shape_extent: every case of its union returned before the \
-         end of its body'); };",
+        "throw new $SceStatic.Error('algorithm_shape_extent: every case of its union returned \
+         before the end of its body'); };",
     );
 }
 
@@ -108,7 +108,7 @@ fn an_interpreter_algorithm_returns_a_union_it_was_given_or_built() {
     holds(&text, "var grown = {'kind': 'circle', 'radius': radius};");
     holds(&text, "return grown;");
     // Its last statement returns, so the body needs nothing after it.
-    assert!(!text.contains("throw new Error("), "{text}");
+    assert!(!text.contains("throw new $SceStatic.Error("), "{text}");
 }
 
 /// The shape fixtures copied into a scratch directory, beside an algorithm

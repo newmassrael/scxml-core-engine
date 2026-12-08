@@ -106,18 +106,10 @@ use crate::forge::model::{
 use crate::forge::narrowing::{
     after_algorithm_statement, loop_entry, present_record_of, proves_written, Chain, Facts,
 };
-use crate::forge::static_js::{LOWERED_DATAMODEL, RUNTIME_GLOBAL};
+use crate::forge::static_js::{HELD_ERROR, LOWERED_DATAMODEL, RUNTIME_GLOBAL};
 use crate::forge::types::{InferredType, OptionalElem, TypeCtx};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-
-/// The object of the language this lowering itself reads from the scope a
-/// function body runs in, which a parameter or a local of that name would
-/// hide. The words ECMAScript reserves are the document language's to ask
-/// (`crate::reader_names::is_ecmascript_reserved_word`), and the library is
-/// read under a name no parameter or local can take ([`RUNTIME_GLOBAL`],
-/// docs/adr/0213, D11).
-const READ_FROM_SCOPE: &[&str] = &["Math"];
 
 /// The language the imports are read in. An import is read once, for every
 /// fact the typing needs — a record's fields, a callee's parameters and whether
@@ -255,12 +247,18 @@ fn consts(m: &AlgorithmModel) -> Result<String, GenerateError> {
     Ok(out)
 }
 
-/// A parameter, a local and a constant are asked where the document is read
-/// (`validation/reserved-code-identifier`, the Interpreter's column of
+/// A name of the function an algorithm becomes is no word ECMAScript
+/// reserves. A parameter, a local and a constant are asked where the document
+/// is read (`validation/reserved-code-identifier`, the Interpreter's column of
 /// `scxml_identifier::spellings_of`); what a loop binds is asked by no rule
 /// of the document, so this is the answer for it, and the guard for the rest.
+///
+/// No other name is kept: the function reads the library, and through it each
+/// object of the language it needs, under a name no parameter or local can
+/// take ([`RUNTIME_GLOBAL`], docs/adr/0213, D11), so a local `Math` hides
+/// nothing the function reads.
 fn check_name(algorithm: &str, name: &str) -> Result<(), GenerateError> {
-    if crate::reader_names::is_ecmascript_reserved_word(name) || READ_FROM_SCOPE.contains(&name) {
+    if crate::reader_names::is_ecmascript_reserved_word(name) {
         return Err(GenerateError::unsupported(format!(
             "the algorithm `{algorithm}`: the name `{name}` is one ECMAScript keeps, so it \
              cannot be a variable of the function it becomes; rename it"
@@ -1703,7 +1701,7 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
     // by a throw that says it is not reached, as every backend closes it.
     if ends_unreached(m) {
         statements.push(format!(
-            "throw new Error({});",
+            "throw new {HELD_ERROR}({});",
             quoted(&unreached_end_reason(&m.name))
         ));
     }
@@ -1806,10 +1804,12 @@ mod tests {
     }
 
     /// docs/adr/0213, D11: a local may take the name the library had, which the
-    /// lowering refused before the library was given a `$`; a name the
-    /// language keeps is still refused by name.
+    /// lowering refused before the library was given a `$`, and the name of an
+    /// object of the language, which the function reads as the library holds
+    /// it and never by its own name. Turns red where the lowering keeps either
+    /// name from a local.
     #[test]
-    fn a_local_may_be_named_as_the_library_was_and_not_as_the_language_names() {
+    fn a_local_may_be_named_as_the_library_was_and_as_an_object_of_the_language() {
         let named = |name: &str| {
             lowered(
                 false,
@@ -1826,10 +1826,9 @@ mod tests {
             "function (kind) { var SceStatic = 31; if (kind === 2) { SceStatic = 28; } return \
              SceStatic; }"
         );
-        let refused = named("Math").expect_err("a name the language keeps");
-        assert!(
-            refused.contains("`Math` is one ECMAScript keeps"),
-            "{refused}"
+        assert_eq!(
+            named("Math").expect("lowers"),
+            "function (kind) { var Math = 31; if (kind === 2) { Math = 28; } return Math; }"
         );
     }
 
@@ -2205,10 +2204,12 @@ mod tests {
             keyword.contains("the name `debugger` is one ECMAScript keeps"),
             "{keyword}"
         );
-        for kept in ["debugger", "function", "undefined", "Math"] {
+        for kept in ["debugger", "function", "undefined"] {
             assert!(check_name("probe", kept).is_err(), "{kept}");
         }
-        assert!(check_name("probe", "total").is_ok());
+        for free in ["total", "Math", "String"] {
+            assert!(check_name("probe", free).is_ok(), "{free}");
+        }
     }
 
     #[test]

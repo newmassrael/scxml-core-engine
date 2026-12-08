@@ -57,6 +57,6 @@ PY
 # reader past 2^53 - 1 cannot read back exactly (section 5.3).
 mutation_case "an Interpreter send writes a 64-bit integer as a number" <<'PY'
 edit("sce-build/src/forge/composed_lowering/ecmascript.rs",
-     r'''            format!("String({})", held.text)''',
+     r'''            format!("{HELD_STRING}({})", held.text)''',
      r'''            held.text.clone()''')
 PY

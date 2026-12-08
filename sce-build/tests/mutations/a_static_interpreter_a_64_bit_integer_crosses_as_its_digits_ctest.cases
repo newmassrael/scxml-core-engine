@@ -2,7 +2,7 @@
 # read back from it" under the Interpreter (docs/SCE_ACCEPTED_SUBSET.md §2.15, "A 64-bit
 # integer").
 #
-# A lowered document sends a 64-bit value as `String(...)` of the integer its expression
+# A lowered document sends a 64-bit value as `$SceStatic.String(...)` of the integer its expression
 # computed exactly, and reads a 64-bit field from that text through `$SceStatic.field`, whose
 # value is a `BigInt` while the expressions run. `static_wire_wide` is replayed by
 # `static_datamodel_lowered`, which also asserts that it is replayed and not left to a
@@ -21,7 +21,7 @@ mutation_oracles tests/integration/AStaticDatamodelRunsLoweredUnderTheInterprete
 
 mutation_case "a 64-bit param leaves as the integer and not as its text" <<'PY'
 edit("sce-build/src/forge/static_js.rs",
-     "format!(\"String({})\", without_out(value))",
+     "format!(\"{HELD_STRING}({})\", without_out(value))",
      "value.to_string()")
 PY
 

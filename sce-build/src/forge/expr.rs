@@ -11056,9 +11056,12 @@ fn is_rust_delay_text(expr: &TypedExpr) -> bool {
 /// (`expected`): a literal, a 64-bit real or an integer is rounded to the single
 /// it becomes there.
 fn round_to_single(expr: &mut TypedExpr, target: ExprTarget, expected: InferredType) {
+    // The Interpreter's is the language's own, read as the library holds it
+    // (`static_js::HELD_MATH`): a variable of the document may be named `Math`.
+    let fround = format!("{}.fround", crate::forge::static_js::HELD_MATH);
     let callee = match target {
         ExprTarget::Python => "sce_algorithm.to_f32",
-        ExprTarget::Js => "Math.fround",
+        ExprTarget::Js => fround.as_str(),
         _ => return,
     };
     round_singles_in(expr, expected, callee);
@@ -16076,7 +16079,9 @@ fn js_integer_namespace(ty: InferredType, what: &str) -> Result<String, ExprErro
 
 /// The ECMAScript expression `expr` is where a value of `expected` is wanted.
 fn emit_js(expr: &TypedExpr, expected: InferredType) -> Result<JsExpr, ExprError> {
-    use crate::forge::static_js::{INTEGER_WIDTHS, PAYLOAD_ACCESSOR, RUNTIME_GLOBAL};
+    use crate::forge::static_js::{
+        HELD_BIGINT, HELD_MATH, HELD_NUMBER, INTEGER_WIDTHS, PAYLOAD_ACCESSOR, RUNTIME_GLOBAL,
+    };
     // An optional value (docs/adr/0055) is `null` where it is absent and the
     // value itself where it is present, so `null` is the literal, a value of `T`
     // lifted into `optional<T>` is the value, and a test, an equality and
@@ -16206,11 +16211,11 @@ fn emit_js(expr: &TypedExpr, expected: InferredType) -> Result<JsExpr, ExprError
             let operand = |child: &TypedExpr| -> Result<JsExpr, ExprError> {
                 let value = emit_js(child, operand_ty)?;
                 Ok(if ordered_as_big {
-                    JsExpr::path_call("BigInt", vec![value])
+                    JsExpr::path_call(HELD_BIGINT, vec![value])
                 } else if matches!(operand_ty, InferredType::Float { .. })
                     && matches!(child.ty, InferredType::Int { bits: 64, .. })
                 {
-                    JsExpr::path_call("Number", vec![value])
+                    JsExpr::path_call(HELD_NUMBER, vec![value])
                 } else {
                     value
                 })
@@ -16222,7 +16227,10 @@ fn emit_js(expr: &TypedExpr, expected: InferredType) -> Result<JsExpr, ExprError
                 InferredType::Int { .. } | InferredType::UntypedInt
             );
             if *op == BinOp::Div && integer_operands {
-                JsExpr::path_call("Math.trunc", vec![JsExpr::binary(JsBinOp::Div, l, r)])
+                JsExpr::path_call(
+                    format!("{HELD_MATH}.trunc"),
+                    vec![JsExpr::binary(JsBinOp::Div, l, r)],
+                )
             } else {
                 JsExpr::binary(js_binop(*op), l, r)
             }
@@ -16314,7 +16322,7 @@ fn emit_js(expr: &TypedExpr, expected: InferredType) -> Result<JsExpr, ExprError
                     }
                     RealToInt::Floor => JsExpr::path_call(
                         format!("{RUNTIME_GLOBAL}.fromReal"),
-                        vec![JsExpr::path_call("Math.floor", vec![inner])],
+                        vec![JsExpr::path_call(format!("{HELD_MATH}.floor"), vec![inner])],
                     ),
                 });
             }
@@ -18183,7 +18191,7 @@ mod tests {
         );
         assert_eq!(
             tp_with("tenth + 0.2", ExprTarget::Js, &ctx),
-            "Math.fround(tenth + Math.fround(0.2))"
+            "$SceStatic.Math.fround(tenth + $SceStatic.Math.fround(0.2))"
         );
         // A comparison compares singles: its operands are rounded, and its
         // result is a truth value.
@@ -18200,7 +18208,10 @@ mod tests {
             single_slot("wide", ExprTarget::Python, &ctx),
             "sce_algorithm.to_f32(wide)"
         );
-        assert_eq!(single_slot("0.1", ExprTarget::Js, &ctx), "Math.fround(0.1)");
+        assert_eq!(
+            single_slot("0.1", ExprTarget::Js, &ctx),
+            "$SceStatic.Math.fround(0.1)"
+        );
         assert_eq!(
             single_slot("n", ExprTarget::Python, &ctx),
             "sce_algorithm.to_f32(n)"
@@ -18275,7 +18286,7 @@ mod tests {
         );
         assert_eq!(
             tp_with("tenth + 0.2", ExprTarget::Js, &ctx),
-            "Math.fround(tenth + Math.fround(0.2))"
+            "$SceStatic.Math.fround(tenth + $SceStatic.Math.fround(0.2))"
         );
     }
 
@@ -22199,7 +22210,7 @@ mod tests {
         let (text, fails) = statechart("level / 2 + 1", ExprTarget::Js, int(false, 8));
         assert!(!fails, "{text}");
         assert!(
-            text.contains("Math.trunc(level / 2)") && !text.contains("$SceStatic.U8."),
+            text.contains("$SceStatic.Math.trunc(level / 2)") && !text.contains("$SceStatic.U8."),
             "{text}"
         );
         let (text, fails) = statechart("level / 2 + 1", ExprTarget::C, int(false, 8));
@@ -22321,7 +22332,10 @@ mod tests {
     #[test]
     fn js_rounds_half_away_from_zero_through_the_library() {
         assert_eq!(js("round(ratio)"), "$SceStatic.round(ratio)");
-        assert_eq!(js("floor(ratio)"), "$SceStatic.fromReal(Math.floor(ratio))");
+        assert_eq!(
+            js("floor(ratio)"),
+            "$SceStatic.fromReal($SceStatic.Math.floor(ratio))"
+        );
     }
 
     /// The length of a list or a string is `.length`.
@@ -22472,10 +22486,13 @@ mod tests {
     /// values), and one that meets a real is converted to it.
     #[test]
     fn js_orders_a_possible_bigint_as_a_bigint_and_converts_it_for_a_real() {
-        assert_eq!(js("wide < delta"), "BigInt(wide) < BigInt(delta)");
+        assert_eq!(
+            js("wide < delta"),
+            "$SceStatic.BigInt(wide) < $SceStatic.BigInt(delta)"
+        );
         assert_eq!(js("level < 3"), "level < 3");
         assert_eq!(js("wide === 3"), "wide === 3");
-        assert_eq!(js("wide * ratio"), "Number(wide) * ratio");
+        assert_eq!(js("wide * ratio"), "$SceStatic.Number(wide) * ratio");
     }
 
     /// An enum variant reference has no ECMAScript declaration to be spelled
@@ -23230,7 +23247,7 @@ mod tests {
         );
         assert_eq!(
             js_optional("due !== null && due.value > 10"),
-            "due !== null && BigInt(due) > BigInt(10)"
+            "due !== null && $SceStatic.BigInt(due) > $SceStatic.BigInt(10)"
         );
         assert_eq!(
             js_optional("title === null || title.value === 'soon'"),
