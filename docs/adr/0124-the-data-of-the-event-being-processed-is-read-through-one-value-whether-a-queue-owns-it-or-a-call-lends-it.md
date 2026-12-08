@@ -345,3 +345,78 @@ with them.
   runs them: a lent byte string read in place by the guard, on a match and a miss; one past its capacity refused and
   counted; an event queued ahead handed its own payload; a lent event its call's budget did not reach taken later
   without data and refused; a stopped machine refusing and counting the call; and nothing held once the call returns.
+
+## Amendment, 2026-12-08: a host action's argument reads the record its event carries
+
+Measured on 2026-12-08: a machine that imports a link and hands its host two fields of a row was refused,
+`<sce:action name="heard">: argument '_event.data.seq' has no type a host method could declare`, while the same reads
+in the transition's `cond` and in an `<assign>` were taken. D1 says `_event.data` is read through one value; it was
+typed by two answers. Each decision is recorded here.
+
+- **One function answers what `_event.data` is on a transition.** `StaticScope::event_data(trigger)` answers the
+  record of the schema the transition's event carries, whole, whatever its fields hold: an EventSchema the document
+  imports, the record of a row of a link it imports, the end of a host handle; and nothing where no event is in
+  scope or the event carries no schema. The judge of a `cond` and of content, the check of a host action's
+  arguments, the call rendered from them, each backend's lowering and the document's formal model ask it. The check
+  and the rendered call had asked the schema's view of one entry per field instead, which a schema that holds a
+  composition has none of, and a row's record holds two: the handle and the framer's view. They asked that view
+  because a host action is older than a composed payload (ADR 0086): under any other data model an argument is a
+  bare `_event.data.<field>` of a schema of entries, and the `sce-static` branch kept that schema as its key. The
+  view stays what a target reads a field it reads by a read of its own through (C11's byte string of a schema of
+  entries, an array and its length), and types nothing.
+- **What an argument reads.** A number, a `bool`, a text, a byte string, or an optional one of them, at any depth
+  of the record: a field of the row's value, a field of the framer's view (`_event.data.header.<field>`), a field
+  of a record the value holds, and alike a field of an EventSchema that holds a list or a record beside it. The
+  record itself is no argument, and neither is a record it holds, a list, a union or a value of an enum: a host
+  method takes the values of a record's fields (ADR 0167, D3). Each is refused as
+  `validation/native-action-argument` by what it is, naming the read that would pass. No diagnostic code is added.
+- **A refusal says what would type the argument.** An argument that reads `_event.data` where the event carries no
+  schema is told so, and both sources of one are named: an EventSchema the document imports, and the record of a
+  row of a link it imports. One that reads a value of a typed record that no host method takes is refused for the
+  value, and is not told the event carries no schema.
+- **The handle of a row crosses as its two values.** ADR 0111, D4 holds a handle as the record `slot_index`
+  (`sce:std/collection/slot_index.scxml`), field for field the runtime's `SlotIndex` and `sce_slot_index_t`. A host
+  method takes no record, so the instance a row came in on is handed as `_event.data.link.slot`, a `uint32`, and
+  `_event.data.link.generation`, a `uint64`, and the host makes its own index of the two (`SlotIndex::new`,
+  `sce_slot_index`). `_event.data.link` whole is refused in words that name those two reads. No type is added: the
+  two are the record's own fields. Rejected: a host parameter whose type is the handle. A parameter is the type of
+  an event schema's field today, a scalar or an optional scalar, and one more kind would have to be spelled on every
+  surface that carries a signature (each backend's interface, its recording host, the act a run trace says of a
+  call (ADR 0156, D17), a scenario's argument values, a seam's operation (ADR 0170)) for a record of two numbers
+  whose type the host holds already.
+- **In Rust a text and a byte string are lent for the call.** The method declares `&str` and `&[u8]`, and the
+  machine hands it `&ev.<field>[..]`: the slice the borrowed form of the row's record holds (the amendment of
+  2026-12-07), under the drive a slice of the slot the pump decoded the frame in, and off it of the owned record
+  the engine took. Nothing is copied, and the machine needs no variable. The parameter's lifetime is the call's,
+  so a host that keeps the slice past its return does not compile; what a host keeps, it copies.
+- **In C11 they are pointers into the record the machine was lent.** The member declares `const char *` for a text
+  and `const uint8_t *` with a `size_t` for a byte string, and the call hands it the buffer of the record
+  `sm->event_data` points at: the text's buffer, and the two parts of the view of the byte string's. The call
+  copies nothing and the machine needs no variable. C has no type that ends a pointer's life, so the bound is the
+  contract: each pointer is the caller's until the member returns and no longer, since the record is the member
+  `received` of the machine, written again for the next event, or a slot of the inbox. What a host keeps, it
+  copies before it returns.
+- **The C11 coupling still copies once.** ADR 0111's receive coupling in C11 makes the row's record in the
+  machine's own storage and copies a text and a byte string into buffers of their bound there, so a byte string of
+  a large bound is copied once for each event, before any reader, a host action among them, reads it. This
+  amendment adds no copy to that and removes none. A byte string held in the C11 record as a view of the slot it
+  was decoded in is what would remove it, and remains.
+- **A payload only a host action reads rides the typed channel.** A generated backend renders the call ahead of
+  its walk of the transition, so the walk read no payload for it. An event whose payload holds a composition and
+  is read by a host action's argument alone is counted among the events whose payload is read, and the records its
+  payload names are declared, once.
+- **Which lowering takes it.** The judgement is language-neutral and made once. `ComposedLowering::host_arguments`
+  is the position: Rust and C11 render the call by the record their typed channel binds for the event, and the
+  Interpreter's walk lowers the argument as the expression it is. Kotlin, C++, Go, Python and Swift refuse an
+  argument that reads a payload holding a composition by name (`generate/unsupported-feature`, "a host action's
+  argument that reads `_event.data` has no <backend> lowering of its <constructor> yet"), where the action is
+  written. A document that imports a link is refused by those lanes at the import, as before.
+- **The fixtures**: `tests/forge/conformance/link_events/link_events_relay.scxml`, the document the request came
+  with, which hands its host an item's sequence number and the message id of its frame, and
+  `link_events_teller.scxml`, which hands its host a note's name and tag and the two values of the handle.
+- **Verification.** `sce-build/tests/a_host_action_is_handed_what_a_link_s_row_carries.rs` holds the one answer, the
+  text each lane writes for each kind of argument, each refusal, and each backend to its row. The Rust machines are
+  compiled and driven by `backends/rust/forge-conformance/tests/forge_link_events.rs`, under the drive and off it,
+  and the C11 machines by `backends/c/tests/integration/test_a_host_is_handed_what_a_link_s_row_carries.c`.
+- **What remains**: a byte string of a row lent to a C11 machine as a view of the slot; the lowering in Kotlin,
+  C++, Go, Python and Swift, each a row of the table.
