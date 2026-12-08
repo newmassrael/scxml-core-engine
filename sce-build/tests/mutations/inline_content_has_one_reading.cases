@@ -65,13 +65,13 @@ PY
 # restores is the same one, in the new site.
 mutation_case "c11 searches for the reading at run time again" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     '''                    "return JSON.stringify(({{ action.content | to_lua_data_content | escape_c }}))") != 0) {''',
+     '''                    "return _sce_engine.JSON.stringify(({{ action.content | to_lua_data_content | escape_c }}))") != 0) {''',
      '''                    "local _c = [[{{ action.content | escape_c }}]]; "
                     "local _fn = load('return (' .. _c .. ')'); "
                     "local _ok, _val = false, nil; "
                     "if _fn then _ok, _val = pcall(_fn) end; "
                     "if not _ok then _val = _c end; "
-                    "return JSON.stringify(_val)") != 0) {''')
+                    "return _sce_engine.JSON.stringify(_val)") != 0) {''')
 PY
 
 # The two backends that evaluate the authored spelling. The unread form

@@ -33,7 +33,7 @@ mutation_oracles backends/c/tests/integration/test_event_data_arrives_as_sent.c 
 
 mutation_case "the c11 receiver evaluates the payload as Lua again" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     '''                                      "local _val, _ok = JSON._parse_document(_c)\\n"
+     '''                                      "local _val, _ok = _sce_engine.JSON._parse_document(_c)\\n"
                                       "if _ok then return _val, true end\\n"
                                       "return _scxml_normalize_ws(_c), false");''',
      '''                                      "local _try = _c:gsub('\\"([^\\"]*)\\"%s*:', '[\\"%1\\"]=')\\n"
@@ -52,7 +52,7 @@ PY
 # the same one — Lua source on the wire where JSON belongs — at that site.
 mutation_case "the c11 sender ships Lua source as the wire again" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     '''                    "return JSON.stringify(_scxml_params(table.unpack(_p)))") != 0) {''',
+     '''                    "return _sce_engine.JSON.stringify(_scxml_params(_sce_engine.table.unpack(_p)))") != 0) {''',
      '''                    "local _t = {}; for _, p in ipairs(_p) do _t[#_t + 1] = string.format('[%q] = %q', p[1], tostring(p[2])) end; "
                     "return '{' .. table.concat(_t, ', ') .. '}'") != 0) {''')
 PY
