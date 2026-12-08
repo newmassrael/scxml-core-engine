@@ -19,11 +19,19 @@
     1970-01-01T00:00:00Z, the form of `utc_ms` of sce-host-clock-now;
   - `multi_factor`: whether the token records an authentication by more
     than one factor, read from the methods it names by the two tables of
-    docs/adr/0212, D4, and false wherever they do not decide it.
+    docs/adr/0212, D4, and false wherever they do not decide it;
+  - `auth_time_ms`: when the provider authenticated the person (`auth_time`,
+    the AuthnInstant of a SAML assertion), in the form of `issued_ms`,
+    absent when the token does not say. A flow whose begin asked a maximum
+    age is verified only with it present;
+  - `acr`: the authentication context class the token names (`acr`, the
+    AuthnContextClassRef of a SAML assertion), as the provider wrote it,
+    absent when the token names none. A flow whose begin asked for classes
+    is verified only with one of them here.
 
-  When the outcome is any refusal every claim is empty, false or zero: a
-  refused sign-in gives no claim. The subject, the email and the name are
-  marked personal.
+  When the outcome is any refusal every claim is empty, false, zero or
+  absent: a refused sign-in gives no claim. The subject, the email and the
+  name are marked personal.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -41,5 +49,7 @@
     <data id="name" sce:type="string[256]" sce:direction="in" sce:sensitivity="personal"/>
     <data id="issued_ms" sce:type="int64" sce:direction="in"/>
     <data id="multi_factor" sce:type="bool" sce:direction="in"/>
+    <data id="auth_time_ms" sce:type="optional&lt;int64&gt;" sce:direction="in"/>
+    <data id="acr" sce:type="optional&lt;string[256]&gt;" sce:direction="in"/>
   </datamodel>
 </scxml>

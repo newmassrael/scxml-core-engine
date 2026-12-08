@@ -5786,13 +5786,25 @@ added. A `sce-static` statechart generated for Rust signs a person in through a 
   `sce:std/auth/identity_begin_outcome.scxml` and `sce:std/auth/identity_finish_outcome.scxml`.
 - **Begin.** `<invoke type="sce:seam" id="begin" sce:operation="identity.begin">` with the `<param>`s `provider` (the
   id the host's configuration names the provider by, at most 64 bytes), `redirect` (the address the provider sends the
-  person back to, at most 2048) and `lifetime_s` (how long the flow may live, a `uint32` of seconds from 1 to 3600:
-  the document's rule, with no default, and the host keeps the flow no longer). `done.invoke.begin` carries
+  person back to, at most 2048), `lifetime_s` (how long the flow may live, a `uint32` of seconds from 1 to 3600:
+  the document's rule, with no default, and the host keeps the flow no longer), and the two that say what the
+  document asks of the authentication, next. `done.invoke.begin` carries
   `_event.data.outcome`, and on `begun` `_event.data.address` (where to send the person, at most 8192 bytes) and
   `_event.data.flow_id` (at most 64). The statechart keeps the flow id and sends the person to the address. It never
   holds the state, the nonce or the PKCE verifier: the host drew them and keeps them under the flow id. The refusals
   are `invalid_argument` (an empty provider or redirect, a redirect the provider's configuration does not admit, a
-  lifetime of 0 or above 3600), `unknown_provider`, `busy` and `provider_unreachable`.
+  lifetime of 0 or above 3600, a context class that is an empty text), `unknown_provider`, `busy` and
+  `provider_unreachable`.
+- **What the document asks of the authentication** is given at `begin`, by two more `<param>`s every call writes.
+  `max_age_s` is an `optional<uint32>`: the oldest authentication the document takes, in seconds; `expr="null"`
+  where any age will do, a number or a `uint32` variable where one is asked (`0` asks the provider to authenticate
+  the person anew). `acr` is a `list<string[256]>[8]`: the authentication context classes the document takes, any
+  one of which will do, in its order of preference; the argument is the name of a list variable of texts
+  (`<param name="acr" expr="classes"/>`, a `list<string[64]>[2]` fits), and a list left empty asks for no class.
+  The host sends both to the provider and keeps them with the flow; `finish` holds the token to them and answers
+  `authentication_unmet` where it fails either. Which class an account counts as a second factor, and how recent a
+  sign-in it wants, are rules of its documents; a host's configuration of a provider holds none (ADR 0212, D2 and
+  D8), and a flow that asked nothing is refused for nothing of its authentication.
 - **Finish.** When the provider sends the person back, `<invoke type="sce:seam" id="finish"
   sce:operation="identity.finish">` with `flow_id` and `callback`, the query or the posted form exactly as it
   arrived at the redirect (bounded by the named bound `identity_callback`, 16384 unless the build gives
@@ -5802,11 +5814,18 @@ added. A `sce-static` statechart generated for Rust signs a person in through a 
   1970-01-01T00:00:00Z, the form of `utc_ms` of `sce-host-clock-now`) and `_event.data.multi_factor`, whether the
   token records more than one factor: `true` when its `amr` holds `mfa` or methods of two classes of factor, or its
   SAML context class is one of the four ADR 0212, D4 lists, and `false` wherever those tables do not decide it. A
-  document that requires a second factor tests it. On any refusal every claim is empty, false or zero.
+  document that requires a second factor tests it. Two more say what the token records of the authentication, each
+  as the token says it and `null` where it does not: `_event.data.auth_time_ms`, an `optional<int64>` in the form
+  of `issued_ms`, and `_event.data.acr`, an `optional<string[256]>`, the context class as the provider wrote it. A
+  flow that asked a maximum age is verified only with the time present and within that age, and one that asked for
+  classes only with one of them in `acr`, so a document that asked reads a present value; one that did not tests
+  `!== null` before it reads `.value`. On any refusal every claim is empty, false, zero or absent.
 - **The refusals of finish** are fourteen: of the flow (`unknown_flow`, `flow_spent`, `flow_expired`,
   `state_mismatch`), which leave the flow as it was; of the provider's answer (`declined`, `provider_refused`,
   `provider_unreachable`, `malformed`) and of the token (`signature_invalid`, `issuer_mismatch`,
-  `audience_mismatch`, `expired`, `nonce_mismatch`, `authentication_unmet`), which spend it. The ten the claim
+  `audience_mismatch`, `expired`, `nonce_mismatch`, `authentication_unmet`), which spend it.
+  `authentication_unmet` is answered only of a flow whose `begin` asked a maximum age or a context class. The ten
+  the claim
   named keep their names; `declined`, `provider_refused`, `malformed` and `authentication_unmet` are added (ADR
   0212, D5). A statechart that matches over the outcome matches all fifteen variants; the first, and the value zero,
   is a refusal, and `verified` is the last.
@@ -5815,21 +5834,31 @@ added. A `sce-static` statechart generated for Rust signs a person in through a 
   `consent_required`, `interaction_required`, `account_selection_required`; in SAML `AuthnFailed`, `RequestDenied`,
   `NoPassive`). `provider_refused` is the provider refusing what the host asked: the request, or the exchange of the
   code (`invalid_grant`, which a PKCE verifier that does not match answers, `invalid_client`, and every code the
-  tables of ADR 0212, D5 do not name). A document shows the sign-in again for the first and raises the second.
+  tables of ADR 0212, D5 do not name), and a provider's word that an authentication requirement was not met
+  (`unmet_authentication_requirements`, `NoAuthnContext`) of a flow that asked none. A document shows the sign-in
+  again for the first and raises the second.
 - **What a document decides, and what it does not.** Which provider an account uses, which issuer it trusts, what a
-  verified email is worth and whether a person is made on first sign-in are the document's rules over the record. That
+  verified email is worth, what authentication it takes and whether a person is made on first sign-in are the
+  document's rules, over the record and over what it gives `begin`. That
   the answer is the provider's, is addressed to this client, is in time and answers this flow is the host's check,
   and the client secret is a host secret no document reads.
 - **The host.** The machine's `<Machine>Seams` trait gains `fn identity(&mut self) -> &mut dyn IdentityCalls`,
-  answered with `IdentityCaller::new(body, world, clock)`. The world implements `IdentityWorld`, twelve calls over the
-  host's flow store, its provider client and its clock: `may_begin`, `open` and `address` for `begin`; `claim`
+  answered with `IdentityCaller::new(body, world, clock)`. The world implements `IdentityWorld`, fourteen calls over
+  the host's flow store, its provider client and its clock: `may_begin`, `open` and `address` for `begin`; `claim`
   (find the flow, check its age against the lifetime it was opened with and the callback's state, and spend it, in
   one step) and `verify` (redeem the code, judge the token) for `finish`; and `issuer`, `subject`, `email`,
-  `email_verified`, `display_name`, `issued_ms` and `multi_factor`, which the body calls only after `verify`
-  answered `verified`. The body implements `Identity<W>` by asking the world and decides nothing. The store keeps
-  each flow's lifetime with the flow, as `open` was given it. The contract's other ceilings are 65536 flows held and
-  five minutes of clock skew; the host configures less. A host maps each refusal of its provider by the tables of ADR
-  0212, D5, and reads `multi_factor` by the tables of D4.
+  `email_verified`, `display_name`, `issued_ms`, `multi_factor`, `auth_time_ms` and `context_class`, which the
+  body calls only after `verify` answered `verified`. `may_begin` and `open` take the maximum age as an
+  `Option<u32>` and the classes as a `&BoundedList<IdentityText256, 8, Inline>`; `may_begin` answers
+  `invalid_argument` for a class that is an empty text; `open` keeps both with the flow; `address` writes them into
+  the request (`max_age`, `acr_values`); and `verify` holds the token to them: `auth_time` present and no older
+  than the age by the host's clock, within the skew, and `acr` one of the classes, byte for byte. `auth_time_ms`
+  and `context_class` answer what the token says, `None` where it says nothing. The body implements `Identity<W>`
+  by asking the world and decides nothing. The store keeps each flow's lifetime, and what it asked, with the flow,
+  as `open` was given them. The contract's other ceilings are 65536 flows held and five minutes of clock skew; the
+  host configures less. A host maps each refusal of its provider by the tables of ADR 0212, D5, and reads
+  `multi_factor` by the tables of D4. It holds no rule of what an authentication must be: a host that configured a
+  required context class or a maximum age for a provider drops it, and the documents ask at `begin`.
 - **The claims in a log.** The record's schema marks `subject`, `email` and `name` personal, but the completion of
   a call of a seam carries its fields without their marks today, so a log of `_event.data.subject` writes it in
   clear and not as its keyed digest: keep the three out of logs by hand until the marks reach the completion (ADR
@@ -5839,9 +5868,13 @@ added. A `sce-static` statechart generated for Rust signs a person in through a 
   `tests/a_person_signs_in_through_the_standard_identity_seam.rs`. The double stands in for the signature and the
   challenge, so it is a model of what a host's adapter must answer and no test of one.
 - **Lanes, and what is not judged yet.** As every statechart that imports a seam, one that calls `identity` is
-  generated for Rust alone today; the interface of the seam is generated for Rust and C11. The formal judge's model
-  of a machine refuses a call that answers a record until it reads one (ADR 0170, the amendment of 2026-12-07, item
-  8), and a flow store several sessions share is a premise of the deployment (ADR 0212, D6).
+  generated for Rust, for C11 and for C++ over a C11 body, and the interface of the seam for Rust and C11; the
+  worked example below runs on Rust, and no test of this tree generates a C11 or a C++ statechart that calls it.
+  The formal judge's model of a machine refuses, by name, a call that takes or answers a value that may be absent
+  and one that takes a list (ADR 0170, "Amended 2026-12-08: the model of a call holds what a call carries", item 5,
+  and "Amended 2026-12-08: a seam takes a value that may be absent and a list of a count", item 7), so a statechart
+  that calls `begin` or `finish` has no model yet, and a flow store several sessions share is a premise of the
+  deployment (ADR 0212, D6).
 - **SAML 2.0** is a later step under the same two operations, the same records and the same enumerations (ADR 0212,
   order step 4): a statechart written against this section does not change when an account's provider does.
 

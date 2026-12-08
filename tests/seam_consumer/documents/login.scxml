@@ -11,6 +11,18 @@
   provider sent back, and reads the record the operation finish answers field
   by field.
 
+  What authentication it takes is this document's rule too, and it gives it
+  to begin: one no older than an hour, max_age_s, and of either of the two
+  context classes it lists, acr, the one it prefers first. The host sends
+  both to the provider and judges the token against them at finish; an
+  authentication that meets neither is authentication_unmet, one of the
+  refusals. The maximum age is a number this document holds, given where a
+  number that may be absent is taken, and the classes are a list it fills as
+  it enters its first state: a list parameter is given the list variable by
+  its name. Of a verified answer it keeps which class the provider named and
+  when it authenticated the person, each of which may be absent in the
+  record and is present here because this document asked for it.
+
   Which answer admits a person is this document's rule, and no rule of the
   seam: it admits a person whose answer is verified and whose email the
   provider says they control, and ends in unproven for a verified answer
@@ -43,12 +55,22 @@
     <data id="returned" sce:type="string[256]" expr="'code=code-1&amp;state=state-1'"/>
     <data id="flow" sce:type="string[64]" expr="''"/>
     <data id="who" sce:type="string[256]" expr="''"/>
+    <data id="fresh" sce:type="uint32" expr="3600"/>
+    <data id="classes" sce:type="list&lt;string[64]&gt;[2]"/>
+    <data id="by_class" sce:type="optional&lt;string[256]&gt;" expr="null"/>
+    <data id="since_ms" sce:type="optional&lt;int64&gt;" expr="null"/>
   </datamodel>
   <state id="beginning">
+    <onentry>
+      <sce:append target="classes" expr="'hardware-key'"/>
+      <sce:append target="classes" expr="'two-factor'"/>
+    </onentry>
     <invoke type="sce:seam" id="begin" sce:operation="identity.begin">
       <param name="provider" expr="idp"/>
       <param name="redirect" expr="back"/>
       <param name="lifetime_s" expr="patience"/>
+      <param name="max_age_s" expr="fresh"/>
+      <param name="acr" expr="classes"/>
     </invoke>
     <transition event="done.invoke.begin" cond="_event.data.outcome === begin_outcome.begun" target="finishing">
       <assign location="flow" expr="_event.data.flow_id"/>
@@ -64,6 +86,8 @@
     </invoke>
     <transition event="done.invoke.finish" cond="_event.data.outcome === finish_outcome.verified &amp;&amp; _event.data.email_verified" target="admitted">
       <assign location="who" expr="_event.data.subject"/>
+      <assign location="by_class" expr="_event.data.acr"/>
+      <assign location="since_ms" expr="_event.data.auth_time_ms"/>
     </transition>
     <transition event="done.invoke.finish" cond="_event.data.outcome === finish_outcome.verified" target="unproven"/>
     <transition event="done.invoke.finish" cond="_event.data.outcome === finish_outcome.provider_refused" target="alarmed"/>

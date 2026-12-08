@@ -3644,13 +3644,18 @@ any other element are `validation/seam-call`.
 Amended by: ADR 0212: a sign-in through an identity provider is the standard
 seam `sce:std/auth/identity.scxml`. A statechart imports it and the two
 enumerations of its outcomes and calls `begin` (`provider`, `redirect`,
-`lifetime_s`, the seconds the flow may live, from 1 to 3600) and
+`lifetime_s`, the seconds the flow may live, from 1 to 3600, and what it
+asks of the authentication: `max_age_s`, an `optional<uint32>` of seconds,
+`null` where any age will do, and `acr`, a `list<string[256]>[8]` of the
+context classes it takes, given by the name of a list variable, empty where
+any class will do) and
 `finish` (`flow_id`, `callback`, the callback bounded by the named bound
 `identity_callback`). `done.invoke.<id>` of `begin` holds `outcome`,
 `address` and `flow_id`; that of `finish` holds `outcome`, `issuer`,
-`subject`, `email`, `email_verified`, `name`, `issued_ms` and
-`multi_factor`, every claim empty, false or zero unless the outcome is
-`verified`. No grammar, diagnostic
+`subject`, `email`, `email_verified`, `name`, `issued_ms`,
+`multi_factor`, `auth_time_ms` (an `optional<int64>`) and `acr` (an
+`optional<string[256]>`), every claim empty, false, zero or absent unless
+the outcome is `verified`. No grammar, diagnostic
 or lane is added: the call is a call of a seam as above.
 
 An `<invoke>` whose `type` names no processor this platform

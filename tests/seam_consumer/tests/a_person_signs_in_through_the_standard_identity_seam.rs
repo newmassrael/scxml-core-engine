@@ -29,6 +29,13 @@
 //!   `provider_refused`, each by the code the provider answered.
 //! - A flow lives as long as its `begin` said, and a `begin` that asks for
 //!   no second or for more than an hour opens none.
+//! - What a `begin` asks of the authentication, a maximum age and a list of
+//!   context classes, is sent to the provider and kept with the flow, and
+//!   `finish` judges the token against it and against nothing else: the
+//!   host's configuration holds no such rule, and a flow that asked nothing
+//!   is refused for nothing of its authentication.
+//! - A verified answer carries when and in which class the person was
+//!   authenticated, each absent where the token does not say.
 //! - `multi_factor` is read from the methods the token names, by the table
 //!   of docs/adr/0212, D4.
 //! - A flow is finished at most once; a refusal of the flow spends nothing,
@@ -40,7 +47,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use sce_portable_bytes::{Inline, SceString};
+use sce_portable_bytes::{BoundedList, Inline, SceString};
 use sce_seam_consumer::generated::identity::{
     Identity, IdentityCaller, IdentityCalls, IdentityFault, IdentityText1024, IdentityText2048,
     IdentityText254, IdentityText256, IdentityText64, IdentityText8192,
@@ -85,6 +92,16 @@ fn text<const N: usize>(value: &str) -> SceString<N, Inline> {
     SceString::from_text(value).expect("a text within its bound")
 }
 
+/// The authentication context classes a `begin` asks for, as the seam holds
+/// them: at most eight, each a text of at most 256 bytes.
+type Classes = BoundedList<IdentityText256, 8, Inline>;
+
+/// The classes `asked`, in their order, as `begin` is given them.
+fn classes(asked: &[&str]) -> Classes {
+    Classes::try_from_iter(asked.iter().copied().map(text))
+        .expect("no more classes than the seam holds")
+}
+
 /// The value of the parameter `name` in the query `text` carries, after its
 /// `?` where it has one. Nothing the double writes needs an escape.
 fn query_value<'a>(text: &'a str, name: &str) -> Option<&'a str> {
@@ -123,9 +140,12 @@ fn records_several_factors(methods: &[&str]) -> bool {
 
 /// The outcome of `finish` for the `error` an authentication response
 /// carries, by the table of docs/adr/0212, D5: the person did not complete
-/// the sign-in, the provider cannot serve now, the authentication asked for
-/// was not met, or, for every other code, the provider refused the request.
-fn outcome_of_error(error: &str) -> IdentityFinishOutcome {
+/// the sign-in, the provider cannot serve now, the authentication the flow
+/// asked for was not met, or, for every other code, the provider refused the
+/// request. `asked` says whether the flow's `begin` asked anything of the
+/// authentication: a provider's word that a requirement was not met, of a
+/// flow that asked none, answers nothing the host sent, and is the alarm.
+fn outcome_of_error(error: &str, asked: bool) -> IdentityFinishOutcome {
     match error {
         "access_denied"
         | "login_required"
@@ -133,7 +153,7 @@ fn outcome_of_error(error: &str) -> IdentityFinishOutcome {
         | "interaction_required"
         | "account_selection_required" => IdentityFinishOutcome::Declined,
         "server_error" | "temporarily_unavailable" => IdentityFinishOutcome::ProviderUnreachable,
-        "unmet_authentication_requirements" => IdentityFinishOutcome::AuthenticationUnmet,
+        "unmet_authentication_requirements" if asked => IdentityFinishOutcome::AuthenticationUnmet,
         _ => IdentityFinishOutcome::ProviderRefused,
     }
 }
@@ -184,7 +204,10 @@ struct Token {
     nonce: String,
     issued_ms: i64,
     expires_ms: i64,
-    class: &'static str,
+    /// When the person was authenticated, where the token says.
+    auth_ms: Option<i64>,
+    /// The context class of that authentication, where the token names one.
+    class: Option<&'static str>,
     methods: Vec<&'static str>,
 }
 
@@ -208,8 +231,14 @@ struct Provider {
     token_life_ms: i64,
     /// Whether a token carries the nonce of its request.
     echoes_nonce: bool,
-    /// The class of the authentication it records.
-    class: &'static str,
+    /// The class of the authentication it records, if it names one. It
+    /// records the authentication it made, whatever the request asked for:
+    /// whether that meets the request is the host's to judge.
+    class: Option<&'static str>,
+    /// How long before it issues a token it authenticated the person.
+    authenticated_ago_ms: i64,
+    /// Whether a token says when the person was authenticated.
+    dates_authentication: bool,
     /// The methods of the authentication it records.
     methods: Vec<&'static str>,
     /// Whether it answers a token nobody can read.
@@ -230,7 +259,9 @@ impl Provider {
             ahead_ms: 0,
             token_life_ms: 300_000,
             echoes_nonce: true,
-            class: "password",
+            class: Some("password"),
+            authenticated_ago_ms: 0,
+            dates_authentication: true,
             methods: vec!["pwd"],
             garbles: false,
             grants: Vec::new(),
@@ -287,6 +318,9 @@ impl Provider {
             },
             issued_ms,
             expires_ms: issued_ms + self.token_life_ms,
+            auth_ms: self
+                .dates_authentication
+                .then_some(issued_ms - self.authenticated_ago_ms),
             class: self.class,
             methods: self.methods.clone(),
         };
@@ -303,7 +337,8 @@ fn sent_back_with(address: &str, error: &str) -> String {
 }
 
 /// A flow the host's store holds: its id, what the host drew for it, when it
-/// was opened, and how long its `begin` said it may live.
+/// was opened, how long its `begin` said it may live, and what its `begin`
+/// asked of the authentication.
 #[derive(Debug, Clone)]
 struct Flow {
     id: String,
@@ -313,21 +348,53 @@ struct Flow {
     redirect: String,
     opened_ms: i64,
     lifetime_ms: i64,
+    /// The oldest authentication the flow takes, in seconds, if it asked.
+    max_age_s: Option<u32>,
+    /// The context classes the flow takes, none where any will do.
+    classes: Vec<String>,
     spent: bool,
+}
+
+impl Flow {
+    /// Whether the flow's `begin` asked anything of the authentication.
+    fn asked(&self) -> bool {
+        self.max_age_s.is_some() || !self.classes.is_empty()
+    }
+
+    /// Whether the authentication `token` records is what the flow's `begin`
+    /// asked, read at the host's clock `now` (OpenID Connect Core 1.0, section
+    /// 3.1.3.7, steps 12 and 13): no older than the maximum age, within the
+    /// skew, and dated at all, where an age was asked; and of one of the
+    /// classes, where classes were.
+    fn is_met_by(&self, token: &Token, now: i64) -> bool {
+        let young_enough = self.max_age_s.is_none_or(|max_age_s| {
+            token
+                .auth_ms
+                .is_some_and(|auth_ms| now - auth_ms <= i64::from(max_age_s) * 1000 + SKEW_MS)
+        });
+        let of_a_class_asked = self.classes.is_empty()
+            || token
+                .class
+                .is_some_and(|class| self.classes.iter().any(|one| one == class));
+        young_enough && of_a_class_asked
+    }
 }
 
 /// The world below the seam, the host's side: its configuration of one
 /// provider, its flow store, and its hold on the provider and the clock. It
 /// remembers a flow it spent and one that grew too old, so that it answers
-/// each by its own refusal.
+/// each by its own refusal. Its configuration holds no rule of what an
+/// authentication must be: that is each flow's, as its `begin` asked.
 #[derive(Debug, Clone)]
 struct Desk {
     /// The id its configuration holds the provider under.
     provider_id: &'static str,
     /// The most flows the store holds.
     capacity: usize,
-    /// The class of authentication the configuration asks for, if any.
-    requires_class: Option<&'static str>,
+    /// Whether it refuses a `begin` that names a class by no name, as the
+    /// world's contract has it do. A test clears it for a host that does
+    /// not, which the checked caller then catches.
+    refuses_a_nameless_class: bool,
     /// The keys the provider publishes.
     published: Vec<&'static str>,
     flows: Vec<Flow>,
@@ -355,7 +422,7 @@ impl Desk {
         Self {
             provider_id: PROVIDER,
             capacity: 8,
-            requires_class: None,
+            refuses_a_nameless_class: true,
             published: vec![KEY],
             flows: Vec::new(),
             drawn: 0,
@@ -392,10 +459,15 @@ impl IdentityWorld for Desk {
         provider: &IdentityText64,
         redirect: &IdentityText2048,
         lifetime_s: u32,
+        _max_age_s: Option<u32>,
+        acr: &Classes,
     ) -> IdentityBeginOutcome {
+        let nameless = self.refuses_a_nameless_class
+            && acr.as_slice().iter().any(|class| class.as_str().is_empty());
         if provider.as_str().is_empty()
             || redirect.as_str().is_empty()
             || !(1..=3600).contains(&lifetime_s)
+            || nameless
         {
             IdentityBeginOutcome::InvalidArgument
         } else if provider.as_str() != self.provider_id {
@@ -416,6 +488,8 @@ impl IdentityWorld for Desk {
         _provider: &IdentityText64,
         redirect: &IdentityText2048,
         lifetime_s: u32,
+        max_age_s: Option<u32>,
+        acr: &Classes,
     ) -> IdentityText64 {
         self.drawn += 1;
         let drawn = self.drawn;
@@ -428,6 +502,12 @@ impl IdentityWorld for Desk {
             redirect: redirect.as_str().to_string(),
             opened_ms: self.clock.get(),
             lifetime_ms: i64::from(lifetime_s) * 1000,
+            max_age_s,
+            classes: acr
+                .as_slice()
+                .iter()
+                .map(|class| class.as_str().to_string())
+                .collect(),
             spent: false,
         });
         text(&id)
@@ -439,7 +519,7 @@ impl IdentityWorld for Desk {
             .iter()
             .find(|flow| flow.id == flow_id.as_str())
             .expect("the flow the body just opened");
-        let address = format!(
+        let mut address = format!(
             "{ISSUER}/authorize?response_type=code&client_id={CLIENT}&redirect_uri={}\
              &scope=openid+email+profile&state={}&nonce={}&code_challenge={}\
              &code_challenge_method=S256",
@@ -448,6 +528,15 @@ impl IdentityWorld for Desk {
             flow.nonce,
             toy_s256(&flow.verifier)
         );
+        // What the flow asks of the authentication goes to the provider with
+        // the request (OpenID Connect Core 1.0, section 3.1.2.1), the classes
+        // in the order of preference they were given in.
+        if let Some(max_age_s) = flow.max_age_s {
+            address.push_str(&format!("&max_age={max_age_s}"));
+        }
+        if !flow.classes.is_empty() {
+            address.push_str(&format!("&acr_values={}", flow.classes.join("+")));
+        }
         if let Some(person) = self.at_the_browser.take() {
             self.returned = Some(self.provider.borrow_mut().authorize(&address, &person));
         }
@@ -500,7 +589,7 @@ impl IdentityWorld for Desk {
             .expect("a claimed flow is in the store")
             .clone();
         if let Some(error) = query_value(callback.as_str(), "error") {
-            return outcome_of_error(error);
+            return outcome_of_error(error, flow.asked());
         }
         let Some(code) = query_value(callback.as_str(), "code") else {
             return IdentityFinishOutcome::Malformed;
@@ -526,10 +615,7 @@ impl IdentityWorld for Desk {
             IdentityFinishOutcome::Expired
         } else if token.nonce != flow.nonce {
             IdentityFinishOutcome::NonceMismatch
-        } else if self
-            .requires_class
-            .is_some_and(|class| class != token.class)
-        {
+        } else if !flow.is_met_by(&token, now) {
             IdentityFinishOutcome::AuthenticationUnmet
         } else {
             IdentityFinishOutcome::Verified
@@ -567,6 +653,14 @@ impl IdentityWorld for Desk {
     fn multi_factor(&mut self, _flow_id: &IdentityText64) -> bool {
         records_several_factors(&self.verified().methods)
     }
+
+    fn auth_time_ms(&mut self, _flow_id: &IdentityText64) -> Option<i64> {
+        self.verified().auth_ms
+    }
+
+    fn context_class(&mut self, _flow_id: &IdentityText64) -> Option<IdentityText256> {
+        self.verified().class.map(text)
+    }
 }
 
 /// A body that answers as the crate's does and then writes a subject into
@@ -582,8 +676,18 @@ impl<W: IdentityWorld> Identity<W> for Leaking {
         provider: &IdentityText64,
         redirect: &IdentityText2048,
         lifetime_s: u32,
+        max_age_s: Option<u32>,
+        acr: &Classes,
     ) -> IdentityBegunPayload<Inline> {
-        Identity::begin(&mut HostIdentity, world, provider, redirect, lifetime_s)
+        Identity::begin(
+            &mut HostIdentity,
+            world,
+            provider,
+            redirect,
+            lifetime_s,
+            max_age_s,
+            acr,
+        )
     }
 
     fn finish(
@@ -594,6 +698,45 @@ impl<W: IdentityWorld> Identity<W> for Leaking {
     ) -> IdentityFinishedPayload<Inline> {
         let mut answer = Identity::finish(&mut HostIdentity, world, flow_id, callback);
         answer.subject = text("someone");
+        answer
+    }
+}
+
+/// A body that answers as the crate's does and then writes a context class
+/// into the record whatever the outcome: of a refusal, a claim the seam's
+/// postcondition refuses as it refuses a subject.
+#[derive(Debug)]
+struct Classing;
+
+impl<W: IdentityWorld> Identity<W> for Classing {
+    fn begin(
+        &mut self,
+        world: &mut W,
+        provider: &IdentityText64,
+        redirect: &IdentityText2048,
+        lifetime_s: u32,
+        max_age_s: Option<u32>,
+        acr: &Classes,
+    ) -> IdentityBegunPayload<Inline> {
+        Identity::begin(
+            &mut HostIdentity,
+            world,
+            provider,
+            redirect,
+            lifetime_s,
+            max_age_s,
+            acr,
+        )
+    }
+
+    fn finish(
+        &mut self,
+        world: &mut W,
+        flow_id: &IdentityText64,
+        callback: &IdentityTextIdentityCallback,
+    ) -> IdentityFinishedPayload<Inline> {
+        let mut answer = Identity::finish(&mut HostIdentity, world, flow_id, callback);
+        answer.acr = Some(text("two-factor"));
         answer
     }
 }
@@ -627,7 +770,8 @@ fn bench() -> Bench {
 
 impl Bench {
     /// `begin` for `provider` and `redirect`, of a flow to live `lifetime_s`
-    /// seconds, which keeps its contract.
+    /// seconds that asks nothing of the authentication, which keeps its
+    /// contract.
     fn begin_with(
         &mut self,
         provider: &str,
@@ -635,7 +779,33 @@ impl Bench {
         lifetime_s: u32,
     ) -> IdentityBegunPayload<Inline> {
         self.host
-            .begin(&text(provider), &text(redirect), lifetime_s)
+            .begin(
+                &text(provider),
+                &text(redirect),
+                lifetime_s,
+                None,
+                &classes(&[]),
+            )
+            .expect("begin keeps its contract")
+    }
+
+    /// `begin` for the provider and the redirect the host configures, of a
+    /// flow of the usual lifetime that asks an authentication no older than
+    /// `max_age_s` seconds, where it is given, and of one of the classes
+    /// `asked`, where any are.
+    fn begin_asking(
+        &mut self,
+        max_age_s: Option<u32>,
+        asked: &[&str],
+    ) -> IdentityBegunPayload<Inline> {
+        self.host
+            .begin(
+                &text(PROVIDER),
+                &text(REDIRECT),
+                LIFETIME_S,
+                max_age_s,
+                &classes(asked),
+            )
             .expect("begin keeps its contract")
     }
 
@@ -679,6 +849,19 @@ impl Bench {
         self.finish(begun.flow_id.as_str(), &callback)
     }
 
+    /// A flow that was begun asking `max_age_s` and `asked` of the
+    /// authentication, Ada signed in for, and was finished.
+    fn signed_in_asking(
+        &mut self,
+        max_age_s: Option<u32>,
+        asked: &[&str],
+    ) -> IdentityFinishedPayload<Inline> {
+        let begun = self.begin_asking(max_age_s, asked);
+        assert_eq!(begun.outcome, IdentityBeginOutcome::Begun);
+        let callback = self.signs_in(&begun);
+        self.finish(begun.flow_id.as_str(), &callback)
+    }
+
     /// The host's side as the run left it.
     fn desk(&self) -> &Desk {
         self.host.world()
@@ -704,7 +887,9 @@ fn refused(answer: &IdentityFinishedPayload<Inline>, by: IdentityFinishOutcome) 
             && !answer.email_verified
             && answer.name.as_str().is_empty()
             && answer.issued_ms == 0
-            && !answer.multi_factor,
+            && !answer.multi_factor
+            && answer.auth_time_ms.is_none()
+            && answer.acr.is_none(),
         "a refusal carries a claim: {answer:?}"
     );
 }
@@ -934,9 +1119,11 @@ fn a_person_who_declines_is_declined_and_the_flow_is_spent() {
 /// docs/adr/0212, D5 gives its code: the five that say the person did not
 /// complete the sign-in are `declined`; the two that say the provider cannot
 /// serve are `provider_unreachable`; and every other, a code no
-/// specification defines among them, is `provider_refused`. Red if a code
-/// moves between the quiet outcome and the alarm, or if a code the table does
-/// not name is read as anything but the alarm.
+/// specification defines among them, is `provider_refused`, as is the
+/// provider's word that an authentication requirement was not met, of a flow
+/// that asked none. Red if a code moves between the quiet outcome and the
+/// alarm, or if a code the table does not name is read as anything but the
+/// alarm.
 #[test]
 fn an_error_of_the_provider_is_the_outcome_its_code_names() {
     for (error, outcome) in [
@@ -968,6 +1155,10 @@ fn an_error_of_the_provider_is_the_outcome_its_code_names() {
             IdentityFinishOutcome::ProviderRefused,
         ),
         ("a_code_of_tomorrow", IdentityFinishOutcome::ProviderRefused),
+        (
+            "unmet_authentication_requirements",
+            IdentityFinishOutcome::ProviderRefused,
+        ),
     ] {
         let mut bench = bench();
         let begun = bench.begun();
@@ -1091,20 +1282,211 @@ fn a_token_of_another_nonce_is_a_nonce_mismatch() {
     refused(&bench.signed_in(), IdentityFinishOutcome::NonceMismatch);
 }
 
-/// A genuine token whose authentication is below what the provider's
-/// configuration asks for is unmet, and one that meets it is verified. Red
-/// if the world asks for no class where its configuration names one.
+/// A genuine token whose authentication is of none of the context classes
+/// the flow's `begin` asked for is unmet, one that names no class is too, and
+/// one of any class asked is verified and answers that class. Red if the
+/// world keeps no class with the flow, takes the first class asked alone, or
+/// reads a token that names no class as one that meets any.
 #[test]
-fn an_authentication_below_what_is_asked_for_is_unmet() {
-    let mut below = bench_with(|desk| desk.requires_class = Some("two-factor"));
+fn an_authentication_of_no_class_asked_for_is_unmet() {
+    let mut below = bench();
     refused(
-        &below.signed_in(),
+        &below.signed_in_asking(None, &["two-factor"]),
+        IdentityFinishOutcome::AuthenticationUnmet,
+    );
+    assert_eq!(below.desk().held(), 0, "the flow was spent");
+
+    let mut silent = bench();
+    silent.provider.borrow_mut().class = None;
+    refused(
+        &silent.signed_in_asking(None, &["two-factor"]),
         IdentityFinishOutcome::AuthenticationUnmet,
     );
 
-    let mut met = bench_with(|desk| desk.requires_class = Some("two-factor"));
-    met.provider.borrow_mut().class = "two-factor";
-    assert_eq!(met.signed_in().outcome, IdentityFinishOutcome::Verified);
+    let mut met = bench();
+    met.provider.borrow_mut().class = Some("two-factor");
+    let answer = met.signed_in_asking(None, &["two-factor"]);
+    assert_eq!(answer.outcome, IdentityFinishOutcome::Verified);
+    assert_eq!(
+        answer.acr.as_ref().map(|class| class.as_str()),
+        Some("two-factor")
+    );
+
+    let mut second = bench();
+    second.provider.borrow_mut().class = Some("two-factor");
+    let answer = second.signed_in_asking(None, &["hardware-key", "two-factor"]);
+    assert_eq!(answer.outcome, IdentityFinishOutcome::Verified);
+    assert_eq!(
+        answer.acr.as_ref().map(|class| class.as_str()),
+        Some("two-factor"),
+        "any one of the classes asked for will do"
+    );
+}
+
+/// A genuine token whose authentication is older than the maximum age the
+/// flow's `begin` asked is unmet, one that does not say when it was is too,
+/// and one within the age, by the host's clock and the skew it admits, is
+/// verified and answers the time. An age of no second asks for an
+/// authentication made anew, which one made as the token was issued is. Red
+/// if the world keeps no age with the flow, measures the age from anything
+/// but the token's own time of authentication, or admits no skew.
+#[test]
+fn an_authentication_older_than_the_age_asked_for_is_unmet() {
+    let mut stale = bench();
+    stale.provider.borrow_mut().authenticated_ago_ms = 300_000 + SKEW_MS + 1;
+    refused(
+        &stale.signed_in_asking(Some(300), &[]),
+        IdentityFinishOutcome::AuthenticationUnmet,
+    );
+
+    let mut undated = bench();
+    undated.provider.borrow_mut().dates_authentication = false;
+    refused(
+        &undated.signed_in_asking(Some(300), &[]),
+        IdentityFinishOutcome::AuthenticationUnmet,
+    );
+
+    let mut near = bench();
+    near.provider.borrow_mut().authenticated_ago_ms = 300_000 + SKEW_MS;
+    let answer = near.signed_in_asking(Some(300), &[]);
+    assert_eq!(answer.outcome, IdentityFinishOutcome::Verified);
+    assert_eq!(
+        answer.auth_time_ms,
+        Some(T0 - 300_000 - SKEW_MS),
+        "the provider's time of the authentication"
+    );
+
+    let mut anew = bench();
+    assert_eq!(
+        anew.signed_in_asking(Some(0), &[]).outcome,
+        IdentityFinishOutcome::Verified
+    );
+    let mut earlier = bench();
+    earlier.provider.borrow_mut().authenticated_ago_ms = SKEW_MS + 1;
+    refused(
+        &earlier.signed_in_asking(Some(0), &[]),
+        IdentityFinishOutcome::AuthenticationUnmet,
+    );
+}
+
+/// A flow that asked nothing of the authentication is refused for nothing of
+/// it: whatever class the token names, or none, and however long ago the
+/// person was authenticated, or at no time the token says, the answer is
+/// verified, and it carries what the token says and nothing where it says
+/// nothing. Red if the host judges an authentication by a rule no `begin`
+/// gave it, or answers a class or a time the token does not carry.
+#[test]
+fn a_flow_that_asked_nothing_is_refused_for_nothing_of_its_authentication() {
+    let mut usual = bench();
+    usual.provider.borrow_mut().authenticated_ago_ms = 86_400_000;
+    let answer = usual.signed_in();
+    assert_eq!(answer.outcome, IdentityFinishOutcome::Verified);
+    assert_eq!(answer.auth_time_ms, Some(T0 - 86_400_000));
+    assert_eq!(
+        answer.acr.as_ref().map(|class| class.as_str()),
+        Some("password")
+    );
+
+    let mut silent = bench();
+    silent.provider.borrow_mut().class = None;
+    silent.provider.borrow_mut().dates_authentication = false;
+    let answer = silent.signed_in();
+    assert_eq!(answer.outcome, IdentityFinishOutcome::Verified);
+    assert_eq!(answer.auth_time_ms, None, "the token says no time");
+    assert!(answer.acr.is_none(), "the token names no class");
+}
+
+/// What a `begin` asks of the authentication goes to the provider with the
+/// request and stays with the flow: the address carries the maximum age and
+/// the classes, in the order they were given, and an address of a flow that
+/// asked nothing carries neither. Red if the host drops either on the way to
+/// the provider, or sends a requirement nobody asked.
+#[test]
+fn what_a_begin_asks_of_the_authentication_is_sent_to_the_provider() {
+    let mut bench = bench();
+    let asking = bench.begin_asking(Some(300), &["hardware-key", "two-factor"]);
+    assert_eq!(asking.outcome, IdentityBeginOutcome::Begun);
+    let address = asking.address.as_str();
+    assert_eq!(query_value(address, "max_age"), Some("300"));
+    assert_eq!(
+        query_value(address, "acr_values"),
+        Some("hardware-key+two-factor")
+    );
+
+    let plain = bench.begun();
+    let address = plain.address.as_str();
+    assert_eq!(query_value(address, "max_age"), None, "{address}");
+    assert_eq!(query_value(address, "acr_values"), None, "{address}");
+}
+
+/// A `begin` that names a context class by no name is an invalid argument,
+/// and no flow is opened. Red if the world opens a flow that asks for a class
+/// no provider can name, or if the body opens one before it asks.
+#[test]
+fn a_class_named_by_no_name_is_an_invalid_argument() {
+    let mut bench = bench();
+    not_begun(
+        &bench.begin_asking(None, &["two-factor", ""]),
+        IdentityBeginOutcome::InvalidArgument,
+    );
+    assert_eq!(bench.desk().drawn, 0, "no flow was opened");
+}
+
+/// A host that opens a flow for a class named by no name breaks the
+/// postcondition of `begin` that such a `begin` is an invalid argument, which
+/// the caller checks after the body ran. Red if the clause over the classes
+/// is dropped from `begin`, or if the caller reads no element of a list it
+/// was given.
+#[test]
+fn a_flow_opened_for_a_class_of_no_name_breaks_the_contract() {
+    let mut bench = bench_with(|desk| desk.refuses_a_nameless_class = false);
+    let fault = bench
+        .host
+        .begin(
+            &text(PROVIDER),
+            &text(REDIRECT),
+            LIFETIME_S,
+            None,
+            &classes(&["two-factor", ""]),
+        )
+        .expect_err("a flow begun for a class of no name breaks the contract");
+    assert!(
+        matches!(
+            fault,
+            IdentityFault::Contract {
+                operation: "begin",
+                ..
+            }
+        ),
+        "{fault:?}"
+    );
+}
+
+/// The provider's own word that it could not meet what was asked of the
+/// authentication is `authentication_unmet` of a flow that asked a class or
+/// an age, and the flow is spent. Of a flow that asked neither it answers
+/// nothing the host sent, and is `provider_refused`
+/// (`an_error_of_the_provider_is_the_outcome_its_code_names`). Red if the
+/// world reads the code alike whatever the flow asked.
+#[test]
+fn a_requirement_the_provider_says_is_unmet_is_unmet_where_one_was_asked() {
+    let cases: [(Option<u32>, &[&str]); 3] = [
+        (None, &["two-factor"]),
+        (Some(300), &[]),
+        (Some(300), &["two-factor"]),
+    ];
+    for (max_age_s, asked) in cases {
+        let mut bench = bench();
+        let begun = bench.begin_asking(max_age_s, asked);
+        assert_eq!(begun.outcome, IdentityBeginOutcome::Begun);
+        let callback = sent_back_with(begun.address.as_str(), "unmet_authentication_requirements");
+        refused(
+            &bench.finish(begun.flow_id.as_str(), &callback),
+            IdentityFinishOutcome::AuthenticationUnmet,
+        );
+        assert_eq!(bench.desk().held(), 0, "the flow was spent");
+        assert_eq!(bench.desk().asked, 0, "no token was asked for");
+    }
 }
 
 /// A flow lives as long as its `begin` said and no longer: one begun for a
@@ -1212,6 +1594,30 @@ fn a_claim_handed_back_with_a_refusal_breaks_the_contract() {
     );
 }
 
+/// A context class handed back with a refusal breaks the same postcondition:
+/// a refusal carries no claim, and what the token says of the authentication
+/// is one. Red if the clause that empties the claims of a refusal stops
+/// reading `acr`.
+#[test]
+fn a_class_handed_back_with_a_refusal_breaks_the_contract() {
+    let provider = Rc::new(RefCell::new(Provider::new()));
+    let clock = Rc::new(Cell::new(T0));
+    let mut host = IdentityCaller::new(Classing, Desk::new(&provider, &clock), still());
+    let fault = host
+        .finish(&text("flow-1"), &text("code=code-1&state=state-1"))
+        .expect_err("a refusal with a class breaks the contract");
+    assert!(
+        matches!(
+            fault,
+            IdentityFault::Contract {
+                operation: "finish",
+                ..
+            }
+        ),
+        "{fault:?}"
+    );
+}
+
 /// The machine's host: the checked caller of the seam it imports as
 /// `identity`.
 struct Host<T: Identity<Desk>> {
@@ -1268,16 +1674,31 @@ fn the_machine_is_refused_without_alarm_by_another_refusal() {
     assert_eq!(desk.asked, 1, "the provider was asked");
 }
 
-/// The machine begins a flow, the person at the browser signs in, and the
-/// machine finishes the flow with the callback she was sent back with and
-/// admits her by its own rule over the record. Red if the start site of
-/// either call does not carry its record field by field, if the flow id the
-/// machine kept is not the one `begin` answered, or if the machine's callback
-/// does not reach the world as it was written.
+/// The machine begins a flow, the person at the browser signs in by a class
+/// the machine asked for, and the machine finishes the flow with the callback
+/// she was sent back with and admits her by its own rule over the record. Red
+/// if the start site of either call does not carry its record field by
+/// field, if the flow id the machine kept is not the one `begin` answered, if
+/// the machine's callback does not reach the world as it was written, or if
+/// the maximum age and the list of classes the machine holds do not reach the
+/// world as the machine holds them.
 #[test]
 fn the_machine_admits_a_person_the_provider_verified() {
-    let (ended, desk) = run(HostIdentity, |desk| desk.at_the_browser = Some(ada()));
+    let (ended, desk) = run(HostIdentity, |desk| {
+        desk.at_the_browser = Some(ada());
+        desk.provider.borrow_mut().class = Some("two-factor");
+    });
     assert_eq!(ended, Some(LoginState::Admitted));
+    assert_eq!(
+        desk.flows[0].max_age_s,
+        Some(3600),
+        "the age the machine asks"
+    );
+    assert_eq!(
+        desk.flows[0].classes,
+        ["hardware-key", "two-factor"],
+        "the classes the machine asks for, in its order"
+    );
     assert_eq!(
         desk.returned.as_deref(),
         Some("code=code-1&state=state-1"),
@@ -1298,8 +1719,22 @@ fn the_machine_holds_back_a_person_whose_email_is_not_verified() {
             email_verified: false,
             ..ada()
         });
+        desk.provider.borrow_mut().class = Some("two-factor");
     });
     assert_eq!(ended, Some(LoginState::Unproven));
+}
+
+/// The machine asks for an authentication of one of two classes, and a person
+/// the provider signed in by another is not admitted: the token is genuine,
+/// the answer is `authentication_unmet`, and the machine ends in `refused`.
+/// Red if the list the machine holds reaches the world empty, which would
+/// admit her, or if the machine takes the refusal for the alarm.
+#[test]
+fn the_machine_is_refused_by_an_authentication_of_no_class_it_asked_for() {
+    let (ended, desk) = run(HostIdentity, |desk| desk.at_the_browser = Some(ada()));
+    assert_eq!(ended, Some(LoginState::Refused));
+    assert_eq!(desk.asked, 1, "the token was asked for and judged");
+    assert_eq!(desk.held(), 0, "the flow was spent");
 }
 
 /// Nobody signed in, so the code the machine's callback carries is one the

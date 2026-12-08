@@ -642,8 +642,13 @@ holds, and `finish` answers the claims of the token the host verified or one ref
 (`sce:std/auth/identity_finish_outcome.scxml`); the state, the nonce and the verifier of a flow, the provider's keys
 and its client secret stay below the seam. It is the first standard seam whose contract spans two calls, so it
 states its promises over a world state (section 2.4): a flow is spent at most once, a flow id no begin answered is
-`unknown_flow`, and an answer is whole or empty. The host gives the world over its flow store, its HTTP and signature
-libraries and its clock; SCE ships none of them.
+`unknown_flow`, and an answer is whole or empty. It is also the first that takes a value that may be absent and a
+list of a count: `begin` is given what the document asks of the authentication, a maximum age
+(`optional<uint32>`) and the context classes it takes (`list<string[256]>[8]`), the world keeps both with the flow,
+and `finish` holds the token to them and answers the time and the class of the authentication, each of which may be
+absent (`optional<int64>`, `optional<string[256]>`). "One of the classes asked for" is written as a term for each
+place of the list, each behind a test of its count (section 2.7). The host gives the world over its flow store,
+its HTTP and signature libraries and its clock; SCE ships none of them.
 
 ## 4. What is generated
 
