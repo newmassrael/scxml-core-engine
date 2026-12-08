@@ -38,6 +38,13 @@
 # the runtime with the feature `grammar-text` and without `alloc`, so a binder
 # or an entry point that reaches the heap, or names `std`, does not compile.
 #
+# And it compiles a machine that declares graphs over its tables
+# (docs/adr/0165, step 6 of its order of work), generated with `--no-std` as a
+# bare-metal crate takes it: a statement over a graph is lent the working
+# storage the machine keeps, writes its results into the machine's own bounded
+# tables, and calls the library of the forge runtime
+# (`sce_forge_runtime::graph`), none of which reaches an allocator.
+#
 # Usage (from repo root):  scripts/check_noalloc_codec.sh
 
 set -euo pipefail
@@ -244,3 +251,62 @@ echo "==> Compiling the committed codec views with --no-default-features (no_std
 
 echo "OK: the codec views compile no_std without alloc."
 rm -rf "$VIEW_WORK"
+
+# A machine that declares graphs over its tables (docs/adr/0165): the router's
+# table of `sce-build/tests/fixtures/graph_machine/`, generated with `--no-std`
+# and with every document it imports, each a module beside it that the machine
+# names through `super::` (the record its map of links holds is held in the
+# type that record's unit declares, docs/adr/0108, D6 item 4). The engine is
+# built as a bare-metal crate builds it, with no feature (docs/adr/0053), and
+# the forge runtime and the portable bytes crate without `alloc`, so a
+# statement over a graph that reached the heap, in what the generator prints
+# or in the library it calls, does not compile here.
+GRAPH_MACHINE="sce-build/tests/fixtures/graph_machine/router_table.scxml"
+GRAPH_WORK="$REPO_ROOT/target/noalloc_graph_machine_check"
+rm -rf "$GRAPH_WORK"
+mkdir -p "$GRAPH_WORK/src"
+"$CODEGEN" --workspace-root "$REPO_ROOT" generate --with-imports "$GRAPH_MACHINE" \
+    -l rust --no-std -o "$GRAPH_WORK/src"
+[[ -f "$GRAPH_WORK/src/router_table_sm.rs" ]] || {
+    echo "FAIL: generating $GRAPH_MACHINE wrote no router_table_sm.rs" >&2
+    exit 1
+}
+# `#![no_std]` is an attribute of a crate, which the machine is when a
+# bare-metal crate takes its file as its root. Here it is a module among the
+# units it names, and the crate's root says it.
+sed -i '/^#!\[no_std\]$/d' "$GRAPH_WORK/src/router_table_sm.rs"
+GRAPH_MODULES=()
+for f in "$GRAPH_WORK"/src/*.rs; do
+    GRAPH_MODULES+=("$(basename "$f" .rs)")
+done
+cat > "$GRAPH_WORK/Cargo.toml" <<EOF
+[package]
+name = "sce_noalloc_graph_machine_check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+sce-rust-runtime = { path = "$REPO_ROOT/backends/rust/runtime", default-features = false }
+sce-forge-runtime = { path = "$RUNTIME", default-features = false }
+sce-portable-bytes = { path = "$PORTABLE", default-features = false }
+
+[features]
+alloc = ["sce-forge-runtime/alloc", "sce-portable-bytes/alloc"]
+
+[workspace]
+EOF
+{
+    echo '#![no_std]'
+    echo '#![allow(dead_code)]'
+    for m in "${GRAPH_MODULES[@]}"; do
+        echo "#[path = \"${m}.rs\"]"
+        echo "pub mod ${m};"
+    done
+} > "$GRAPH_WORK/src/lib.rs"
+
+echo "==> Compiling the ${#GRAPH_MODULES[@]} modules generated from $GRAPH_MACHINE with --no-default-features (no_std, no alloc)"
+( cd "$GRAPH_WORK" && cargo build --no-default-features )
+
+echo "OK: a machine that declares graphs over its tables compiles no_std without alloc."
+rm -rf "$GRAPH_WORK"

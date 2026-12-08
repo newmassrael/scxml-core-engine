@@ -140,6 +140,23 @@ arguments = [
 place = "backends/rust/tests/src/integration/static_datamodel"
 keep = ["*.rs"]
 
+# docs/adr/0165, D1 to D3: a machine that keeps a router's table and declares
+# graphs over it, each statement over one lowered to the library of the forge
+# runtime, a lane only Rust serves (every other lane refuses a graph and its
+# statements by name), so a generation of its own apart from the
+# static_datamodel fixtures every backend generates;
+# backends/rust/scenarios/src/graph.rs holds what it answers, which
+# backends/rust/scenarios/tests/graph.rs runs natively and the wasm32 module
+# runs under its hosts.
+[[generation]]
+arguments = [
+    "generate", "--with-imports",
+    "sce-build/tests/fixtures/graph_machine/router_table.scxml",
+    "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/tests/src/integration/static_datamodel"
+keep = ["*.rs"]
+
 # docs/adr/0188, D5 and D8: the machines that normalise a text by the pinned
 # Unicode data, a lane only Rust serves (every other lane refuses the five
 # operations by name), so their own directory, apart from the static_datamodel

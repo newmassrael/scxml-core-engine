@@ -19,6 +19,10 @@ name: sce-forge codec no_std no-alloc build
 # bounded text (sce:std/text), whose string field is the fixed-capacity
 # `SceString<N>` of sce-portable-bytes.
 #
+# And it compiles a machine that declares graphs over its tables
+# (docs/adr/0165), generated with `--no-std`, against the engine built with no
+# feature, so the engine and what it is built from select the gate too.
+#
 # Trigger: changes to the codec generator/template, the committed codec
 # goldens the gate compiles, what the text algorithms are generated from (the
 # generator, its templates, the standard library and the tree
@@ -31,6 +35,8 @@ on:
     branches: [ main ]
     paths:
       - 'backends/*/forge-runtime/**'
+      - 'backends/rust/runtime/**'
+      - 'backends/rust/contract-observer/**'
       - 'backends/rust/portable-bytes/**'
       - 'backends/rust/decimal/**'
       - 'backends/rust/json-text/**'
@@ -68,6 +74,8 @@ on:
     branches: [ main ]
     paths:
       - 'backends/*/forge-runtime/**'
+      - 'backends/rust/runtime/**'
+      - 'backends/rust/contract-observer/**'
       - 'backends/rust/portable-bytes/**'
       - 'backends/rust/decimal/**'
       - 'backends/rust/json-text/**'
