@@ -92,8 +92,7 @@ pub(crate) use python::{
 pub(crate) use rust::{
     rust_bounded_list, rust_bytes_type, rust_case_ident, rust_case_view, rust_decimal_type,
     rust_machine_keeps_inline, rust_machine_storage, rust_text_type, rust_union_member,
-    rust_union_place_of, rust_union_tag_method, rust_unit_union_read, RUST_EMPTY_LIST,
-    RUST_PORTABLE, RUST_STORAGE,
+    rust_union_tag_method, rust_unit_union_read, RUST_EMPTY_LIST, RUST_PORTABLE, RUST_STORAGE,
 };
 pub(crate) use swift::{
     swift_case_ident, swift_case_read, swift_raise_checks, swift_union_member,
@@ -2082,8 +2081,9 @@ fn unmade(what: &str) -> String {
 /// ([`ComposedSpelling::unit_made_by_parts`]). `documents` is the
 /// name of the document of each enum, by the alias the machine holds it by,
 /// which the enum's unit is named by. `Err` names a part the backend makes no
-/// value of.
-fn from_unit(
+/// value of. A `<sce:lift codec>` makes the machine's value of the text read
+/// by it, as the codec's unit declares it (docs/adr/0208).
+pub fn from_unit(
     ty: &ValueType,
     within: Option<&str>,
     records: &dyn RecordEnv,

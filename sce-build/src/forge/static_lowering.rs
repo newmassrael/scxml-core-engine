@@ -2549,14 +2549,15 @@ impl<'a> LiftStatement<'a> {
     }
 }
 
-/// A `<sce:lift codec>` as the walk hands it to a target (docs/adr/0163, D12):
-/// the text read by the plan of the codec's grammar, which the codec's unit
-/// declares, into a value of the location's type that a binder of the
-/// machine's writes site by site (D6). A text the grammar reads replaces
-/// `location` whole (present, where it is optional) and makes the refusal
-/// absent; any other makes the refusal present, holding the code, the pointer
-/// to the place refused, the bound it broke and the offset of the byte it is
-/// at, and leaves `location` as it was. It raises nothing.
+/// A `<sce:lift codec>` as the walk hands it to a target (docs/adr/0163, D12;
+/// docs/adr/0208): the text read by the entry point of the codec's unit, `read`,
+/// which the unit prints with the one binder of the codec's type, into the
+/// value the unit's types hold, and that value made the machine's
+/// ([`Self::value`]). A text the grammar reads replaces `location` whole
+/// (present, where it is optional) and makes the refusal absent; any other
+/// makes the refusal present, holding the code, the pointer to the place
+/// refused, the bound it broke and the offset of the byte it is at, and leaves
+/// `location` as it was. It raises nothing.
 pub struct TextLiftStatement<'a> {
     /// The machine the statement is in.
     pub machine: &'a str,
@@ -2564,19 +2565,17 @@ pub struct TextLiftStatement<'a> {
     /// workspace of the scanners' tables is sized by.
     pub text: &'a str,
     pub text_bound: u32,
-    /// The codec document's name, which its unit, and the plan (`PLAN`) it
+    /// The codec document's name, which its unit, and the entry point it
     /// declares, are named by.
     pub unit: &'a str,
-    /// The type the machine holds the value read in, in the statechart's
-    /// scope, and every site of the unit's plan, by its number, with the place
-    /// it writes in it.
-    pub value: &'a crate::forge::value_type::ValueType,
-    pub sites: Vec<TextSite<'a>>,
-    /// Where the records and the unions the value holds are found, and the
-    /// enums the machine holds, by the name it holds each by.
-    pub records: &'a dyn crate::forge::composed_lowering::RecordEnv,
-    pub machine_enums:
-        &'a std::collections::BTreeMap<String, crate::forge::composed_lowering::MachineEnum>,
+    /// The codec's type, read in the codec's own scope: the type of the value
+    /// the unit's `read` returns.
+    pub codec_type: &'a crate::forge::value_type::ValueType,
+    pub codec_scope: &'a crate::forge::value_type::TypeScope,
+    /// The machine's value of the location's type, made from the unit's value
+    /// read, bound to [`TEXT_LIFT_VALUE`]
+    /// ([`crate::forge::composed_lowering::from_unit`]).
+    pub value: String,
     /// The variable the value replaces, as the target names it, and whether
     /// it holds an optional value.
     pub location: &'a str,
@@ -2585,85 +2584,9 @@ pub struct TextLiftStatement<'a> {
     pub refusal: RefusalPlace<'a>,
 }
 
-/// A site of a text codec's plan as the machine holds the place it writes: the
-/// steps to it from the value read, the type of the place, written in the scope
-/// `within` names ([`crate::forge::composed_lowering::RecordEnv::record`]),
-/// and what is written there.
-pub struct TextSite<'a> {
-    pub path: &'a [crate::forge::grammar::PathStep],
-    pub ty: crate::forge::value_type::ValueType,
-    pub within: Option<String>,
-    pub action: &'a crate::forge::grammar::SiteAction,
-}
-
-/// Every site of `plan`, its place typed by walking `value`, the type the
-/// machine holds the value read in, through `records`. `Err` names a step the
-/// type does not have, which the checks of the grammar against the codec's
-/// type (docs/adr/0163, D3) and of the location against the codec's type
-/// (D12) rule out.
-fn text_sites<'p>(
-    plan: &'p crate::forge::grammar::TextPlan,
-    value: &crate::forge::value_type::ValueType,
-    records: &dyn crate::forge::composed_lowering::RecordEnv,
-) -> Result<Vec<TextSite<'p>>, String> {
-    use crate::forge::grammar::PathStep;
-    use crate::forge::value_type::ValueType;
-    plan.sites
-        .iter()
-        .map(|site| {
-            let mut ty = value.clone();
-            let mut within: Option<String> = None;
-            for step in &site.path {
-                let (next, next_within) = match (step, &ty) {
-                    (PathStep::Field(field), ValueType::Record { alias }) => {
-                        let held = records.record(within.as_deref(), alias)?;
-                        let declared = held
-                            .schema
-                            .fields
-                            .iter()
-                            .find(|declared| &declared.id == field)
-                            .ok_or_else(|| {
-                                format!("`record:{alias}` declares no field `{field}`")
-                            })?;
-                        (declared.sce_type.clone(), Some(held.alias.to_string()))
-                    }
-                    (PathStep::Present, ValueType::Optional { elem })
-                    | (PathStep::Last, ValueType::List { elem, .. }) => {
-                        (elem.as_ref().clone(), within.clone())
-                    }
-                    (PathStep::Case(variant), ValueType::Union { alias }) => {
-                        let held = records.union(within.as_deref(), alias)?;
-                        let record = held
-                            .union
-                            .cases
-                            .iter()
-                            .find(|case| &case.variant.name == variant)
-                            .and_then(|case| case.record.clone())
-                            .ok_or_else(|| {
-                                format!(
-                                    "`union:{alias}` has no case `{variant}` that holds a record"
-                                )
-                            })?;
-                        (ValueType::Record { alias: record }, Some(held.key))
-                    }
-                    (step, ty) => {
-                        return Err(format!(
-                            "the step {step:?} has no place in a value of `{ty}`"
-                        ))
-                    }
-                };
-                ty = next;
-                within = next_within;
-            }
-            Ok(TextSite {
-                path: &site.path,
-                ty,
-                within,
-                action: &site.action,
-            })
-        })
-        .collect()
-}
+/// The name a `<sce:lift codec>` binds the value the codec's unit read to,
+/// which [`TextLiftStatement::value`] makes the machine's value from.
+pub const TEXT_LIFT_VALUE: &str = "sce_value";
 
 /// docs/SCE_TEST_PROFILE.md §12.3: the message a receive branch takes, where
 /// the branch's content reads it, as the statement taking the branch holds it
@@ -3946,10 +3869,11 @@ pub trait StaticTarget {
     fn print(&self, _print: &PrintStatement<'_>) -> Option<Printed> {
         None
     }
-    /// What a `<sce:lift codec>` lowers to (docs/adr/0163, D12),
-    /// [`TextLiftStatement`] saying what it reads and writes: the statement,
-    /// which raises nothing and cannot fail, and the binder of the codec's
-    /// plan it names beside the machine's statements. `None` for a target with
+    /// What a `<sce:lift codec>` lowers to (docs/adr/0163, D12;
+    /// docs/adr/0208), [`TextLiftStatement`] saying what it reads and writes:
+    /// the statement, which calls the entry point of the codec's unit, raises
+    /// nothing and cannot fail, and anything it names beside the machine's
+    /// statements. `None` for a target with
     /// no spelling of it, which refuses the statement by name; every lane but
     /// those of [`crate::forge::print::TEXT_CODEC_LANES`] refuses the machine
     /// before the walk ([`crate::forge::print::refuse_unserved`]).
@@ -6504,147 +6428,9 @@ impl RustTarget {
 const RUST_JSON: &str = "::sce_forge_runtime::grammar::json";
 
 /// The forge runtime's reader of a text by the plan of a codec's grammar
-/// (docs/adr/0163, D6 and D12), which a Rust machine's `<sce:lift codec>`
-/// calls and whose `Bind` its binders implement.
+/// (docs/adr/0163, D6 and D12), whose refusal a Rust machine's
+/// `<sce:lift codec>` keeps.
 const RUST_TEXT: &str = "::sce_forge_runtime::grammar::text";
-
-/// Where an arm of a Rust binder of a text codec stands as it walks a site's
-/// steps: the value read itself, through the binder's reference (`self.0`); a
-/// local a step bound a mutable reference to; or a place spelled as a path
-/// from either.
-enum RustTextPlace {
-    Root,
-    Bound(String),
-    Path(String),
-}
-
-impl RustTextPlace {
-    /// The place, as a field or a method of it is reached, through any
-    /// reference.
-    fn reached(&self) -> String {
-        match self {
-            Self::Root => "self.0".to_string(),
-            Self::Bound(spelled) | Self::Path(spelled) => spelled.clone(),
-        }
-    }
-
-    /// A mutable reference to the place.
-    fn borrowed(&self) -> String {
-        match self {
-            Self::Root => "&mut *self.0".to_string(),
-            Self::Bound(local) => local.clone(),
-            Self::Path(path) => format!("&mut {path}"),
-        }
-    }
-
-    /// The place, as an assignment writes it.
-    fn written(&self) -> String {
-        match self {
-            Self::Root => "*self.0".to_string(),
-            Self::Bound(local) => format!("*{local}"),
-            Self::Path(path) => path.clone(),
-        }
-    }
-}
-
-/// The value of `ty`, written in the scope `within` names, that a Rust binder of
-/// a text codec writes over (docs/adr/0163, D6): a number zero, `false`, the
-/// first variant of an enum, the empty text, byte string and list, an absent
-/// optional, a record of such values, and a union in its first case. A text
-/// the grammar reads writes every place its type holds a value at that the
-/// grammar names, and the value is the statement's only where the read
-/// succeeds, so none of these is ever read as a value of the text. `Err`
-/// names a type no machine holds.
-fn rust_text_blank(
-    ty: &crate::forge::value_type::ValueType,
-    within: Option<&str>,
-    records: &dyn crate::forge::composed_lowering::RecordEnv,
-    enums: &BTreeMap<String, crate::forge::composed_lowering::MachineEnum>,
-    spelling: &dyn crate::forge::composed_lowering::ComposedSpelling,
-) -> Result<String, String> {
-    use crate::forge::composed_lowering::{RUST_EMPTY_LIST, RUST_PORTABLE};
-    use crate::forge::value_type::ValueType;
-    Ok(match ty {
-        ValueType::Scalar(SceType::Enum(reference)) => {
-            let held = enums.get(&reference.alias).ok_or_else(|| {
-                format!(
-                    "`enum:{}` names an enum the machine holds no type for",
-                    reference.alias
-                )
-            })?;
-            let (_, first) = held
-                .variants
-                .first()
-                .ok_or_else(|| format!("`enum:{}` declares no variant", reference.alias))?;
-            format!("{}::{first}", held.ty)
-        }
-        ValueType::Scalar(SceType::Bool) => "false".to_string(),
-        ValueType::Scalar(SceType::Float32 | SceType::Float64) => "0.0".to_string(),
-        ValueType::Scalar(
-            SceType::Uint8
-            | SceType::Uint16
-            | SceType::Uint32
-            | SceType::Uint64
-            | SceType::Int8
-            | SceType::Int16
-            | SceType::Int32
-            | SceType::Int64,
-        ) => "0".to_string(),
-        ValueType::Scalar(SceType::String) | ValueType::Text { .. } => {
-            format!("{RUST_PORTABLE}::SceString::new()")
-        }
-        ValueType::Scalar(SceType::Bytes) | ValueType::Bytes { .. } => {
-            format!("{RUST_PORTABLE}::SceBytes::new()")
-        }
-        ValueType::Optional { .. } => "None".to_string(),
-        ValueType::List { .. } => RUST_EMPTY_LIST.to_string(),
-        ValueType::Record { alias } => {
-            let held = records.record(within, alias)?;
-            let fields = held
-                .schema
-                .fields
-                .iter()
-                .map(|field| {
-                    rust_text_blank(&field.sce_type, Some(held.alias), records, enums, spelling)
-                        .map(|value| (field.id.clone(), value))
-                })
-                .collect::<Result<Vec<_>, String>>()?;
-            spelling
-                .record_of(&spelling.record_type(held.alias), &fields)
-                .ok_or_else(|| format!("`record:{alias}` has no Rust value spelled whole"))?
-        }
-        ValueType::Union { alias } => {
-            let held = records.union(within, alias)?;
-            let case = held
-                .union
-                .cases
-                .first()
-                .ok_or_else(|| format!("`union:{alias}` declares no case"))?;
-            let record = case
-                .record
-                .as_ref()
-                .map(|record| {
-                    rust_text_blank(
-                        &ValueType::Record {
-                            alias: record.clone(),
-                        },
-                        Some(held.key.as_str()),
-                        records,
-                        enums,
-                        spelling,
-                    )
-                })
-                .transpose()?;
-            spelling.union_value(
-                &spelling.union_type(&held.union.name),
-                &held.union.tag,
-                &spelling.union_case_ident(&case.variant.name),
-                record.as_deref(),
-            )
-        }
-        other => return Err(format!("a value of `{other}` is held by no Rust binder")),
-    })
-}
 
 /// The forge runtime's table of a site of a JSON binding plan (docs/adr/0185,
 /// D3), a constant expression a `static` holds.
@@ -8087,205 +7873,28 @@ impl StaticTarget for RustTarget {
             refused = self.assign(lift.refusal, &refusal_present),
         ))
     }
-    // docs/adr/0163, D6 and D12: the text read by the plan the codec's unit
-    // declares (`PLAN`) into a value of the machine's type, through a binder of
-    // the machine's that writes each site of the plan where its steps lead,
-    // declared once beside the machine's statements. The workspace of the
-    // scanners' tables and the steps of a refusal's place are arrays of the
-    // statement, sized from the text's bound and the plan's own numbers, so the
-    // read takes no heap. A refusal is matched code by code onto the machine's
-    // enum of the standard refusal document, an exhaustive match the compiler
-    // holds to the runtime's codes; the pointer fits the record's path, the
-    // judge having held its bound to the longest pointer of the type.
+    // docs/adr/0163, D12 and docs/adr/0208: the text read by the entry point
+    // of the codec's unit, `read`, which walks the plan the unit declares with
+    // the one binder of the codec's type, in a workspace of the statement that
+    // the unit sizes from the text's bound, so the read takes no heap. The
+    // value read, in the types of the unit, is made the machine's by the walk
+    // ([`TextLiftStatement::value`]), in the storage the machine holds its own
+    // in. A refusal is matched code by code onto the machine's enum of the
+    // standard refusal document, an exhaustive match the compiler holds to the
+    // runtime's codes; the pointer fits the record's path, the judge having
+    // held its bound to the longest pointer of the type.
     fn lift_text(&self, lift: &TextLiftStatement<'_>) -> Option<Printed> {
-        use crate::forge::composed_lowering::{
-            rust_union_place_of, ComposedSpelling, RustCarrier, RustComposed, RUST_STORAGE,
-        };
-        use crate::forge::grammar::{PathStep, SiteAction};
-        use crate::forge::model::GrammarTokenValue;
-        use crate::forge::value_type::ValueType;
-        let spelling = RustComposed {
-            machine: lift.machine,
-            carrier: RustCarrier::Json,
-        };
-        let blank = |ty: &ValueType, within: Option<&str>| {
-            rust_text_blank(ty, within, lift.records, lift.machine_enums, &spelling).ok()
-        };
-        let ty = crate::forge::composed_lowering::machine_type(
-            lift.value,
-            None,
-            lift.records,
-            lift.machine_enums,
-            &spelling,
-        )
-        .ok()?;
-        let identity = crate::forge::generator::forge_import_identity(
+        use crate::forge::composed_lowering::RUST_STORAGE;
+        let unit = crate::forge::generator::forge_import_identity(
             lift.unit,
             &Language::Rust,
             false,
             &crate::ForgeCompileOptions::default(),
+        )
+        .module;
+        let storage = crate::forge::schema_unit_type::rust_storage_arguments(
+            crate::forge::schema_unit_type::rust_holds_storage(lift.codec_type, lift.codec_scope),
         );
-        let plan = format!("{}::PLAN", identity.module);
-        let binder = format!(
-            "{}{}TextBind",
-            lift.machine,
-            filters::to_pascal_case(lift.unit.to_string())
-        );
-
-        // Each site an arm: the steps to its place, each a local where it
-        // passes through a reference, and what is written there.
-        let mut tokens = String::new();
-        let mut begins = String::new();
-        for (index, site) in lift.sites.iter().enumerate() {
-            let mut arm = String::new();
-            let mut place = RustTextPlace::Root;
-            for (depth, step) in site.path.iter().enumerate() {
-                let local = format!("sce_p{depth}");
-                place = match step {
-                    PathStep::Field(field) => {
-                        RustTextPlace::Path(format!("{}.{field}", place.reached()))
-                    }
-                    PathStep::Present => {
-                        arm.push_str(&format!(
-                            "let {local} = match {} {{ Some(v) => v, None => {RUST_TEXT}::disagrees() }}; ",
-                            place.borrowed()
-                        ));
-                        RustTextPlace::Bound(local)
-                    }
-                    PathStep::Last => {
-                        arm.push_str(&format!(
-                            "let {local} = match {}.as_mut_slice().last_mut() {{ Some(v) => v, \
-                             None => {RUST_TEXT}::disagrees() }}; ",
-                            place.reached()
-                        ));
-                        RustTextPlace::Bound(local)
-                    }
-                    PathStep::Case(variant) => {
-                        arm.push_str(&format!(
-                            "let {local} = {}.{}(); ",
-                            place.reached(),
-                            rust_union_place_of(&spelling.union_case_read(variant))
-                        ));
-                        RustTextPlace::Bound(local)
-                    }
-                };
-            }
-            let within = site.within.as_deref();
-            let (written, into) = match site.action {
-                SiteAction::Token { value, lower, .. } => {
-                    let read = match (value, &site.ty) {
-                        (GrammarTokenValue::Text, ValueType::Text { .. }) => {
-                            format!("{RUST_TEXT}::text(lexeme, {lower})?")
-                        }
-                        (GrammarTokenValue::Decimal, ValueType::Scalar(_)) => {
-                            format!("{RUST_TEXT}::decimal(lexeme)?")
-                        }
-                        (GrammarTokenValue::Hex, ValueType::Scalar(_)) => {
-                            format!("{RUST_TEXT}::hex(lexeme)?")
-                        }
-                        _ => return None,
-                    };
-                    (format!("{} = {read};", place.written()), &mut tokens)
-                }
-                SiteAction::Present => {
-                    let ValueType::Optional { elem } = &site.ty else {
-                        return None;
-                    };
-                    (
-                        format!("{} = Some({});", place.written(), blank(elem, within)?),
-                        &mut begins,
-                    )
-                }
-                SiteAction::Push => {
-                    let ValueType::List { elem, .. } = &site.ty else {
-                        return None;
-                    };
-                    (
-                        format!(
-                            "if {}.push({}).is_err() {{ {RUST_TEXT}::disagrees() }}",
-                            place.reached(),
-                            blank(elem, within)?
-                        ),
-                        &mut begins,
-                    )
-                }
-                SiteAction::Case(variant) => {
-                    let ValueType::Union { alias } = &site.ty else {
-                        return None;
-                    };
-                    let held = lift.records.union(within, alias).ok()?;
-                    let case = held
-                        .union
-                        .cases
-                        .iter()
-                        .find(|case| &case.variant.name == variant)?;
-                    let record = match &case.record {
-                        Some(record) => Some(blank(
-                            &ValueType::Record {
-                                alias: record.clone(),
-                            },
-                            Some(held.key.as_str()),
-                        )?),
-                        None => None,
-                    };
-                    let value = spelling.union_value(
-                        &spelling.union_type(&held.union.name),
-                        &held.union.tag,
-                        &spelling.union_case_ident(variant),
-                        record.as_deref(),
-                    );
-                    (format!("{} = {value};", place.written()), &mut begins)
-                }
-                SiteAction::Variant(variant) => {
-                    let ValueType::Scalar(SceType::Enum(reference)) = &site.ty else {
-                        return None;
-                    };
-                    let held = lift.machine_enums.get(&reference.alias)?;
-                    let (_, ident) = held
-                        .variants
-                        .iter()
-                        .find(|(declared, _)| declared == variant)?;
-                    (
-                        format!("{} = {}::{ident};", place.written(), held.ty),
-                        &mut begins,
-                    )
-                }
-            };
-            into.push_str(&format!("            {index} => {{ {arm}{written} }}\n"));
-        }
-        // A binder of no token, or of no value begun, answers every site as
-        // one its plan does not hold.
-        let method = |name: &str, parameter: &str, arms: &str| {
-            let signature = |site: &str, parameter: &str| {
-                format!(
-                    "    fn {name}(&mut self, {site}: u32{parameter}) -> ::core::result::Result<(), \
-                     {RUST_TEXT}::Fault> {{\n"
-                )
-            };
-            if arms.is_empty() {
-                let unused = parameter.replace(", ", ", _");
-                format!(
-                    "{}        {RUST_TEXT}::disagrees()\n    }}\n",
-                    signature("_site", &unused)
-                )
-            } else {
-                format!(
-                    "{}        match site {{\n{arms}            _ => {RUST_TEXT}::disagrees(),\n        \
-                     }}\n        ::core::result::Result::Ok(())\n    }}\n",
-                    signature("site", parameter)
-                )
-            }
-        };
-        let def = format!(
-            "/// The binder of the text codec `{unit}` (docs/adr/0163, D6): each site of its plan\n\
-             /// written into the machine's value where the site's steps lead.\n\
-             struct {binder}<'v>(&'v mut {ty});\n\n\
-             impl {RUST_TEXT}::Bind for {binder}<'_> {{\n{token}\n{begin}}}\n",
-            unit = lift.unit,
-            token = method("token", ", lexeme: &str", &tokens),
-            begin = method("begin", "", &begins),
-        );
-
         // The refusal, as a record of the standard refusal document.
         let (code_alias, code_model) = lift.refusal.code()?;
         let code_ty = self.enum_type(lift.machine, code_alias)?;
@@ -8327,26 +7936,23 @@ impl StaticTarget for RustTarget {
             &members,
         );
         let read = if lift.location_optional {
-            self.optional_some("", "sce_value")?
+            self.optional_some("", &lift.value)?
         } else {
-            "sce_value".to_string()
+            lift.value.clone()
         };
         Some(Printed {
             statement: format!(
-                "{{ let mut sce_value: {ty} = {start}; let mut sce_workspace = \
-                 [0u8; {RUST_TEXT}::workspace_bytes({len}, {plan}.tabulated_states, \
-                 {plan}.tabulated)]; let mut sce_steps = [{RUST_TEXT}::Step::Index(0); \
-                 {plan}.depth]; let sce_read = {RUST_TEXT}::read(&{plan}, &{text}, &mut \
-                 sce_workspace, &mut sce_steps, &mut {binder}(&mut sce_value)); match sce_read \
-                 {{ Ok(()) => {{ {write} {absent} }} Err(sce_refusal) => {{ {refused} }} }} }}",
-                start = blank(lift.value, None)?,
+                "{{ let mut sce_workspace = {unit}::Workspace::<{{ {unit}::workspace_bytes({len}) }}>::new(); \
+                 let sce_read: ::core::result::Result<{unit}::Value{storage}, _> = \
+                 {unit}::read(&{text}, &mut sce_workspace); match sce_read {{ \
+                 Ok({TEXT_LIFT_VALUE}) => {{ {write} {absent} }} Err(sce_refusal) => {{ {refused} }} }} }}",
                 len = lift.text_bound,
                 text = lift.text,
                 write = self.assign(lift.location, &read),
                 absent = self.assign(lift.refusal.variable, &self.optional_none("")?),
                 refused = self.assign(lift.refusal.variable, &self.optional_some("", &record)?),
             ),
-            defs: vec![(binder, def)],
+            defs: Vec::new(),
         })
     }
     // docs/adr/0185, D3: the plan of the schema's type as a `static` of the
@@ -12190,7 +11796,7 @@ pub fn lower(
         lifts: std::cell::Cell::new(false),
         composed_defs: Default::default(),
         printed_defs: Default::default(),
-        received_imports: Default::default(),
+        crossed_imports: Default::default(),
         logs_a_value: std::cell::Cell::new(false),
         wires_bytes: std::cell::Cell::new(false),
         marks: crate::forge::sensitivity::Marks::of_statechart(model),
@@ -13668,10 +13274,11 @@ pub fn lower(
     // argument crosses into, and the unit of each template a branch matches
     // with or a send sends, whose `match` and `value` the machine calls.
     imports.extend(test_template_enum_imports(model, &rewrites));
-    // ... and the unit of each enum and union a composed message a receive
-    // branch takes holds, whose values the copy into the machine's types
+    // ... and the unit of each enum and union a value the machine makes from a
+    // unit's holds (a composed message a receive branch takes, a value a
+    // `<sce:lift codec>` read), whose values the copy into the machine's types
     // matches by.
-    imports.extend(rewrites.received_imports.take());
+    imports.extend(rewrites.crossed_imports.take());
     for unit in test_template_units(model) {
         let line = target.test_template_import(&unit).ok_or_else(|| {
             GenerateError::unsupported(format!(
@@ -16245,12 +15852,13 @@ struct Rewrites<'m> {
     /// [`Self::composed_defs`] (docs/adr/0185, D3): a plan's tables and a
     /// type's presenter are declared once, however many prints name them.
     printed_defs: std::cell::RefCell<std::collections::BTreeSet<String>>,
-    /// The line of the unit of each enum and union a composed message a
-    /// receive branch takes holds, whose values the machine's value of the
-    /// message is made from (docs/SCE_TEST_PROFILE.md §12.3,
-    /// [`received_composed`]), which the machine's unit imports. Set by the
-    /// walk where it meets one, read once it is done.
-    received_imports: std::cell::RefCell<BTreeSet<String>>,
+    /// The line of the unit of each enum and union a value the machine makes
+    /// from a unit's holds ([`crossed_from_unit`]): a composed message a
+    /// receive branch takes (docs/SCE_TEST_PROFILE.md §12.3,
+    /// [`received_composed`]) and a value a `<sce:lift codec>` read
+    /// (docs/adr/0208), which the machine's unit imports. Set by the walk where
+    /// it meets one, read once it is done.
+    crossed_imports: std::cell::RefCell<BTreeSet<String>>,
     /// Whether the walk has lowered a `<log>` that writes a value
     /// ([`StaticLowering::logs_a_value`]). Set by the walk where it meets
     /// one, read once it is done.
@@ -28854,8 +28462,7 @@ fn lower_snapshot_branch(
 /// record, enum and union the machine declares apart from its unit at any
 /// depth and copies every other value whole. The unit of each enum and union
 /// the message holds at any depth is imported, those the walk names among them
-/// ([`Rewrites::received_imports`]). `Err` says why the target makes no such
-/// value.
+/// ([`crossed_from_unit`]). `Err` says why the target makes no such value.
 fn received_composed(
     ctx: &crate::forge::types::TypeCtx<'_>,
     rewrites: &Rewrites<'_>,
@@ -28883,35 +28490,57 @@ fn received_composed(
             place.ty
         ));
     };
-    // The document of each enum, by the alias the machine holds it by, which
-    // the enum's unit is named by.
-    let documents: BTreeMap<String, String> = rewrites
-        .held_enums
-        .iter()
-        .map(|(held_as, model)| (held_as.clone(), model.name.clone()))
-        .collect();
     let members = composed::fields_from_unit(
         names.records.record(None, alias)?,
         &names.records,
         &names.enums,
-        &documents,
+        &held_enum_documents(rewrites),
         &*spelling,
         &composed::Held::reference(binding),
     )?;
-    // A target that makes a part by a function of the machine, as C has no
-    // closure to make it by where it is read (C11), declares the functions the
-    // walk reached beside the machine's statements, each once under the guard
-    // of its name, as a lift's readers are ([`Rewrites::composed_defs`]).
+    crossed_from_unit(&place.ty, names, &*spelling, rewrites)?;
+    Ok(members)
+}
+
+/// The document of each enum the machine holds, by the alias it holds it by,
+/// which the enum's unit is named by: what the walk that makes a machine's
+/// value from a unit's names the unit's enum by
+/// ([`crate::forge::composed_lowering::from_unit`]).
+fn held_enum_documents(rewrites: &Rewrites<'_>) -> BTreeMap<String, String> {
+    rewrites
+        .held_enums
+        .iter()
+        .map(|(held_as, model)| (held_as.clone(), model.name.clone()))
+        .collect()
+}
+
+/// What the machine names once the walk has made its value of `ty` from the
+/// value of the same type as the units of its types declare it
+/// ([`crate::forge::composed_lowering::from_unit`]): the functions the walk
+/// reached, which a target that makes a part by a function of the machine
+/// declares beside the machine's statements, as C has no closure to make it by
+/// where it is read (C11), each once under the guard of its name
+/// ([`Rewrites::composed_defs`]); and the unit of each enum and union `ty`
+/// holds at any depth, imported where the spelling names those units' types
+/// ([`Rewrites::crossed_imports`]).
+fn crossed_from_unit(
+    ty: &crate::forge::value_type::ValueType,
+    names: &ComposedNames,
+    spelling: &dyn crate::forge::composed_lowering::ComposedSpelling,
+    rewrites: &Rewrites<'_>,
+) -> Result<(), String> {
+    use crate::forge::composed_lowering::{self as composed, RecordEnv};
+    let target = rewrites.target;
     rewrites
         .composed_defs
         .borrow_mut()
         .extend(spelling.take_functions());
     if !spelling.unit_values_name_their_units() {
-        return Ok(members);
+        return Ok(());
     }
     let mut reached = composed::Reached::default();
-    composed::held_records(&place.ty, None, &names.records, &mut reached)?;
-    let mut imports = rewrites.received_imports.borrow_mut();
+    composed::held_records(ty, None, &names.records, &mut reached)?;
+    let mut imports = rewrites.crossed_imports.borrow_mut();
     for held_as in &reached.enums {
         if let Some(line) = rewrites
             .held_enums
@@ -28926,7 +28555,7 @@ fn received_composed(
             imports.insert(line);
         }
     }
-    Ok(members)
+    Ok(())
 }
 
 /// The variables `args` names, bound in order to a test template's formal
@@ -30527,17 +30156,34 @@ fn lower_action(
                     "reading the text can fail, and a lift is a statement that cannot",
                 ));
             }
-            let sites = text_sites(&imported.plan, &value, &names.records)
+            // docs/adr/0208: the value the codec's unit read, in the unit's
+            // types, made the machine's at any depth, the unit of each enum
+            // and union it holds imported.
+            let spelling = target.composed_spelling(rewrites.machine).ok_or_else(|| {
+                unlowered(&format!(
+                    "{lang} spells no composed value (docs/adr/0086, section 7.3)"
+                ))
+            })?;
+            let made = crate::forge::composed_lowering::from_unit(
+                &value,
+                None,
+                &names.records,
+                &names.enums,
+                &held_enum_documents(rewrites),
+                &*spelling,
+                &crate::forge::composed_lowering::Held::place(TEXT_LIFT_VALUE),
+            )
+            .map_err(|why| unlowered(&why))?;
+            crossed_from_unit(&value, names, &*spelling, rewrites)
                 .map_err(|why| unlowered(&why))?;
             let statement = TextLiftStatement {
                 machine: rewrites.machine,
                 text: &text.text,
                 text_bound,
                 unit: &imported.model.name,
-                value: &value,
-                sites,
-                records: &names.records,
-                machine_enums: &names.enums,
+                codec_type: &imported.value_type,
+                codec_scope: &imported.scope,
+                value: made,
                 location: renames.get(location).copied().unwrap_or(location),
                 location_optional,
                 refusal: RefusalPlace {
@@ -30550,8 +30196,8 @@ fn lower_action(
             let printed = target
                 .lift_text(&statement)
                 .ok_or_else(|| unlowered(&format!("{lang} has no lowering of it yet")))?;
-            // The binder of a codec once in the machine, however many lifts
-            // read by it.
+            // What the statement names beside the machine's statements, once
+            // however many lifts name it.
             {
                 let mut declared = rewrites.printed_defs.borrow_mut();
                 let mut defs = rewrites.composed_defs.borrow_mut();

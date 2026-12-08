@@ -5979,7 +5979,12 @@ type and replaces `location` whole only when the read succeeds. Rust alone holds
 reader (`sce_forge_runtime::grammar::text`, its `grammar-text` feature, Rust 1.87);
 every other lane and the Interpreter refuse the machine by name on the statement
 (`codegen/text-codec-not-served`). `scenarios/static_lift_version.json` replays it on
-Rust.
+Rust. The statement reads by `read`, the entry point the codec's Rust unit prints with
+the one binder of its type (docs/adr/0208), which a function of the host calls for the
+same text with a workspace of its own: `<codec>::read(text, &mut workspace)`, the
+workspace a `<codec>::Workspace::<{ <codec>::workspace_bytes(N) }>` for a text of up to
+`N` bytes, the value a `<codec>::Value` in the types the units of the codec's imports
+declare. It takes no heap, and a text longer than the workspace serves is `tooLong`.
 
 **A text rendered from a template: `<sce:render>`** (docs/adr/0087, section 3.1,
 item 6). `<sce:render template="AskDate" location="prompt">` with one `<sce:set
