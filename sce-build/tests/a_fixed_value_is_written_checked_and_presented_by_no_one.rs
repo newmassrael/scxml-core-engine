@@ -409,18 +409,22 @@ fn a_field_of_an_enum_is_fixed_to_one_of_its_variants() {
         other => panic!("expected attribute-rule-violated, got {other:?}"),
     }
     // A declared number passes that judgement and reaches the backend, which
-    // prints no fixed value yet.
-    let detail = unsupported(refused(
-        &of_enum("2"),
-        "fixed_frame",
-        Language::Python,
-        &resources(),
-    ));
-    assert_eq!(
-        detail,
-        "codec 'fixed_frame': the field 'state' holds a fixed value (sce:fixed), which has no \
-         Python lowering yet"
-    );
+    // writes it.
+    written(&of_enum("2"), "fixed_frame", Language::Python, &resources());
+}
+
+/// Holds that generating `xml`, named `name`, on `lang` with its imports read
+/// from `base` writes it.
+fn written(xml: &str, name: &str, lang: Language, base: &std::path::Path) {
+    if let Err(located) = sce_build::compile_forge_with_imports(
+        xml,
+        sce_build::DocumentLabel::symmetric(name),
+        lang,
+        base,
+        &options(lang),
+    ) {
+        panic!("{name} is refused on {lang:?}: {:?}", located.error);
+    }
 }
 
 /// A peek-byte parent `peek_parent` and the two bodies its arms name, written
@@ -471,16 +475,9 @@ fn peek_tree(arm_b: &str) -> (std::path::PathBuf, String) {
 #[test]
 fn a_peek_byte_arm_is_held_to_the_flag_its_body_fixes() {
     // The body fixes the peeked flag to its arm's tag: the constant the arm
-    // asks for is declared, and the tree reaches the backend, which prints no
-    // fixed value yet and names the body it refuses.
+    // asks for is declared, and the tree reaches the backend, which writes it.
     let (dir, parent) = peek_tree(r#"fixed="1""#);
-    let detail = unsupported(refused(&parent, "peek_parent", Language::Python, &dir));
-    assert_eq!(
-        detail,
-        "codec 'peek_parent': the codec `arm_a` it imports is one the Python backend refuses \
-         (codec 'arm_a': the flag 'header.kind' holds a fixed value (fixed), which has no \
-         Python lowering yet)"
-    );
+    written(&parent, "peek_parent", Language::Python, &dir);
     let _ = std::fs::remove_dir_all(&dir);
 
     // Fixed to another value than the arm's tag: the mismatch value= gets.
