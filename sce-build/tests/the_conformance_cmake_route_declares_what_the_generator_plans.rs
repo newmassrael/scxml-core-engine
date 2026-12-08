@@ -102,6 +102,8 @@
 //! and the rules that run a plan's generations declare the files it names and
 //! spell no generated name
 //! ([`the_bazel_rules_declare_what_a_plan_names_and_spell_no_generated_name`]).
+//! The C runtimes that generated C11 is compiled against are no cc target
+//! there ([`a_c_runtime_is_no_cc_target_of_the_bazel_channel`]).
 
 mod common;
 
@@ -2926,6 +2928,65 @@ fn the_bazel_rules_declare_what_a_plan_names_and_spell_no_generated_name() {
              arguments its plan was asked with, which scripts/sce_repo.bzl spells once"
         );
     }
+}
+
+/// A C runtime is no cc target of the Bazel channel (docs/adr/0111, the
+/// amendment of 2026-12-08 on one forge runtime to a target): the library that
+/// holds a runtime's headers is seen inside the repository alone, the target a
+/// consumer names is one of the rule that carries them as a provider of its
+/// own, and the one rule that hands them on as a `CcInfo` is private to the
+/// file that declares it beside a library, as an implementation dependency.
+/// An include root a cc target gives reaches every target that depends on it,
+/// and ten headers of the C forge runtime have the names of the C++ runtime's.
+#[test]
+fn a_c_runtime_is_no_cc_target_of_the_bazel_channel() {
+    for (template, runtime) in [
+        ("_C_RUNTIME_BUILD", "sce_c_runtime"),
+        ("_FORGE_RUNTIME_C_BUILD", "sce_forge_runtime_c"),
+        ("_SEAM_RUNTIME_C_BUILD", "sce_seam_runtime_c"),
+    ] {
+        let build = BAZEL_REPOSITORY_RULES
+            .split_once(&format!("{template} = '''"))
+            .and_then(|(_, after)| after.split_once("'''"))
+            .unwrap_or_else(|| panic!("scripts/sce_repo.bzl writes the BUILD file `{template}`"))
+            .0;
+        assert!(
+            build.contains("cc_library(") && !build.contains("//visibility:public"),
+            "`{template}` of scripts/sce_repo.bzl gives every target the headers of {runtime} \
+             as a cc_library: {build}"
+        );
+        assert!(
+            BAZEL_REPOSITORY_RULES.contains(&format!(
+                "sce_c_runtime_headers(\n    name = \"{runtime}\","
+            )),
+            "scripts/sce_repo.bzl no longer declares @sce//:{runtime} with `sce_c_runtime_headers`"
+        );
+        assert!(
+            !BAZEL_REPOSITORY_RULES.contains(&format!("alias(\n    name = \"{runtime}\",")),
+            "scripts/sce_repo.bzl names the cc_library of {runtime} to a consumer through an alias"
+        );
+    }
+    let carried = BAZEL_BUILD_RULES
+        .split_once("def _sce_c_runtime_headers_impl(ctx):\n")
+        .and_then(|(_, after)| after.split_once("\n\n"))
+        .expect("scripts/sce_codegen.bzl implements `sce_c_runtime_headers`")
+        .0;
+    assert_eq!(
+        carried.trim(),
+        "return [SceCRuntimeInfo(cc_info = ctx.attr.library[CcInfo])]",
+        "`sce_c_runtime_headers` of scripts/sce_codegen.bzl returns more than the provider a cc \
+         rule's `deps` refuse"
+    );
+    assert!(
+        BAZEL_BUILD_RULES.contains("\n_c_runtime_of_one_library = rule("),
+        "the rule of scripts/sce_codegen.bzl that hands a C runtime's headers on as a `CcInfo` \
+         is no longer private to that file"
+    );
+    assert_eq!(
+        written(BAZEL_BUILD_RULES, "[SceCRuntimeInfo].cc_info"),
+        1,
+        "scripts/sce_codegen.bzl hands a C runtime's `CcInfo` on in more than one place"
+    );
 }
 
 // The scanner, held to what it must see and what it must not.

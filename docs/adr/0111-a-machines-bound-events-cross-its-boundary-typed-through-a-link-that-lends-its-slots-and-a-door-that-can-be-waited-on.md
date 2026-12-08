@@ -2070,3 +2070,56 @@ What the entry does not do yet, in order:
    `sce_c_text`, the POSIX tier) are no Bazel target. A seam, a codec and every other forge kind state none.
 3. The packaged tree. `scripts/package_embed.sh` packages the C++ tiers alone, so the module it writes has neither the C
    runtimes nor these rules; a consumer that generates C11 takes the checkout's channel.
+
+## Amendment, 2026-12-08: one forge runtime to a target, in Bazel
+
+The amendment of 2026-12-07 refuses a CMake target that links both forge runtimes, by the compatible interface property
+`SCE_FORGE_RUNTIME`. Bazel has no such property, and its include paths travel further: a path a `cc_library` gives
+through `includes` or `strip_include_prefix` reaches every target that depends on it, however far. A C seam library that
+took the C forge runtime among its `deps` would put that runtime's root on the include path of the C++ program that
+links it, beside the C++ runtime's, and the order of the two would choose which `sce/forge/optional.h` the program
+reads, with no word from the build. Each decision is recorded here.
+
+- **A C runtime is no cc target.** `@sce//:sce_c_runtime`, `@sce//:sce_forge_runtime_c` and `@sce//:sce_seam_runtime_c`
+  are targets of the rule `sce_c_runtime_headers`, which carries a runtime's headers as the provider `SceCRuntimeInfo`
+  and no `CcInfo`. The `deps` of a `cc_library`, a `cc_binary` or a `cc_test` take targets that carry a `CcInfo`, so
+  Bazel refuses one of the three there when it analyses the target, naming the provider it lacks. The `cc_library`
+  behind each, which holds the headers, is seen by the runtime above it and by the repository's root package alone.
+- **A library is handed a C runtime's headers as an implementation dependency, by one file.** `sce_c11_library` of
+  `@sce//:sce_codegen.bzl` is a `cc_library` of C written against the runtimes (a seam's body), and
+  `sce_generated_library` compiles a C11 plan through it. Each declares, in the caller's package and private to it, a
+  target of a rule that file does not export, which turns one runtime's `SceCRuntimeInfo` into the `CcInfo` the library
+  takes among its `implementation_deps`. A dependent of the library is given the headers the library names as its own
+  and no include root of a C runtime, so a C++ target links a C seam library and goes on reading the C++ forge runtime.
+- **A library that is handed the C runtime brings no C++ runtime.** The same target reads what the library itself
+  depends on (`deps` and `implementation_deps`) and refuses one that brings a header of `@sce//forge_runtime`, naming
+  the library, the runtime and the dependency: CMake's refusal, for the one target that could still read both.
+- **What the structure does not hold.** A BUILD file that names the private target a macro declared beside a library, in
+  the same package, takes a C runtime's `CcInfo` among its `deps`; no rule of Bazel's tells that from the use it was
+  declared for. It takes writing the name of a target no document mentions. Bazel 7 reads `implementation_deps` under
+  `--experimental_cc_implementation_deps` and refuses the attribute without it, so a consumer on Bazel 7 states the flag
+  once in its `.bazelrc`.
+
+Both builds hold the two runtimes apart by structure because ten of the C forge runtime's 26 headers have the names of
+ten of the C++ forge runtime's 24: `algorithm.h`, `broadcast_log.h`, `broadcast_log_narrow.h`, `cbor.h`, `codec.h`,
+`content_line.h`, `optional.h`, `queue.h`, `queue_segmented.h` and `text_template.h`, each under `sce/forge/`. Giving
+one runtime a prefix of its own would end the collision where it starts, and the refusals of both builds with it: the C
+runtimes would be ordinary targets, and a target could link both. What it costs was measured on this tree:
+
+- the 26 headers of `backends/c/forge-runtime/include/sce/forge` move, and with them the directory an install lays out
+  under `include/sce-c/forge-runtime`;
+- 51 include lines in the 26 C templates under `tools/codegen/templates` name the prefix, and 4 more in the generator's
+  own sources, so every generated C11 file changes, and every committed expectation of one;
+- 79 include lines in 59 files of `backends/c` name it: the runtime's own headers, the standard seams and their bodies,
+  the compiled tiers and the C lane's tests.
+
+A consumer that generates when it builds sees none of that in generated code, which follows the generator. What it sees
+is every include line of C it wrote by hand against the runtime (a seam body that builds a byte string includes
+`sce/forge/bytes.h`) and the include directory an installed SCE gives it. So the change is mechanical and wide, it is a
+break of the C lane's source interface, and it grows with every C body written against the present names. It is not made
+here: it is order step 4 below, to be taken before the C runtime's layout is declared stable, and the structure above
+holds until then.
+
+The order of what the Bazel entry leaves, continued from the amendment before this one:
+
+4. A prefix of its own for one forge runtime's headers, which ends the collision and both builds' refusals.
