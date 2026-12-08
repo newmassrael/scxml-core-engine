@@ -12,8 +12,9 @@
     reader's verdict once (docs/adr/0128). Same branch order as the decode body
     below. #}
 {%- set decode_in_place = (not has_no_fields) and (has_variant or needs_streaming) %}
-{#- The heap facade reserves the largest frame where a target can state it, and
-    otherwise grows to what is written: a frame past `u32` (a field at its
+{#- The heap facade reserves the largest frame where the codec has one a target
+    can state, and otherwise grows to what is written: a codec with no largest
+    frame has nothing to reserve, and a frame past `u32` (a field at its
     length's whole width, docs/adr/0077 §7) is no buffer to reserve. #}
 {%- set encode_vec = "Vec::with_capacity(Self::MAX_ENCODED_BYTES)" if max_bytes_fit else "Vec::new()" %}
 {#- The variant enum by its own name, which a path built at any profile names:
@@ -726,10 +727,9 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
 {{ flags.accessors(fields, true) }}
 {% endif %}
 {% if max_bytes_fit %}
-    /// Worst-case encoded byte count for this codec — the upper bound
-    /// against which `VecSink::new` reserves capacity in the
-    /// `encode_to_vec` facade, and the natural reserve hint for
-    /// caller-owned `SliceSink` allocations.
+    /// The largest frame of this codec: no value encodes to more bytes.
+    /// What `encode_to_vec` reserves, and the size of a caller-owned
+    /// `SliceSink` that holds every frame.
     pub const MAX_ENCODED_BYTES: usize = {{ max_bytes }};
 {% endif %}
 
@@ -751,8 +751,8 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
         /// most one allocation, then delegates to `encode` over a
 {% else %}
         /// Heap-backed convenience facade. It reserves nothing, since the
-        /// largest frame passes `u32` (docs/adr/0077 §7), and delegates to
-        /// `encode` over a
+        /// codec has no largest frame or one past `u32` (docs/adr/0077 §7), and
+        /// delegates to `encode` over a
 {% endif %}
         /// `VecSink`. Returns the freshly-encoded byte vector, or the error
         /// `encode` refuses a value with: one the encoding cannot carry (a
@@ -789,8 +789,8 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
         /// most one allocation, then delegates to `encode` over a
 {% else %}
         /// Heap-backed convenience facade. It reserves nothing, since the
-        /// largest frame passes `u32` (docs/adr/0077 §7), and delegates to
-        /// `encode` over a
+        /// codec has no largest frame or one past `u32` (docs/adr/0077 §7), and
+        /// delegates to `encode` over a
 {% endif %}
         /// `VecSink`, and returns the freshly-encoded bytes: the encode refuses
         /// no value and the vector cannot run out of room. Callers targeting
