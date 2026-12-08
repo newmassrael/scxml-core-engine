@@ -3786,6 +3786,20 @@
   </xs:element>
 
   <!--
+    `<sce:refused event="E"/>` (docs/adr/0111, D2): the event each frame, or
+    value of one, an instance of the link received and its framer, a row's
+    codec or every row refused is posted as, carrying
+    sce:std/link/refusal.scxml. A link that declares no `<sce:inbound>` row
+    declares none, and the event is no row's, nor the one `<sce:opened>` or
+    `<sce:closed>` names.
+  -->
+  <xs:element name="refused">
+    <xs:complexType>
+      <xs:attribute name="event" type="xs:string" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!--
     SCE Protocol-Synthesis RFC §synth-5-E sample-callback surface: link-side `<sce:stage-pool>`
     references a `<scxml sce:kind="buffer-pool">` sibling document by
     name. Single source of truth for `Sample::take()`'s stage-copy

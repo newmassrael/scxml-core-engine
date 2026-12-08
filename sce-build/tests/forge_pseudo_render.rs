@@ -1598,6 +1598,7 @@ fn a_batching_link_renders_its_transmit_side_and_reads_back() {
             capacity: Some(2),
             opened: Some("link.opened".to_string()),
             closed: Some("link.closed".to_string()),
+            refused: None,
         },
         source_location: None,
     });
@@ -1608,6 +1609,51 @@ fn a_batching_link_renders_its_transmit_side_and_reads_back() {
          tx-pool tp\n  headroom 4\n  stages 2\n  tx-room link.room\n  \
          tx-idle link.idle\n  instances 2\n  opened link.opened\n  \
          closed link.closed\n  outbound send encode enc\n"
+    );
+    let back = unpseudo::parse(&page).expect("the page reads back");
+    assert_eq!(
+        unpseudo::ir_for_comparison(&back).expect("serializes"),
+        unpseudo::ir_for_comparison(&lk).expect("serializes"),
+    );
+}
+
+/// The event a link's refusals are posted as (docs/adr/0111, D2) is on its
+/// page, a line after its table's, and reads back to the same model.
+#[test]
+fn a_link_renders_the_event_its_refusals_are_posted_as_and_reads_back() {
+    let lk = ForgeDocument::Link(LinkModel {
+        name: "heard".to_string(),
+        class: LinkClass::Tcp,
+        framer: "frame".to_string(),
+        framer_length: None,
+        backpressure: BackpressurePolicy::Drop,
+        inbound: vec![LinkInboundEvent {
+            event: "heard.frame".to_string(),
+            when: None,
+            when_spelling: None,
+            decode: None,
+            each: None,
+            inputs: Vec::new(),
+        }],
+        outbound: vec![],
+        rx_pool: None,
+        tx_pool: None,
+        stage_pool: None,
+        accept_stage_copy_rate: false,
+        tx: Default::default(),
+        instances: LinkInstances {
+            capacity: Some(1),
+            opened: None,
+            closed: None,
+            refused: Some("heard.refused".to_string()),
+        },
+        source_location: None,
+    });
+    let page = render(&lk).unwrap();
+    assert_eq!(
+        page,
+        "link heard class tcp framer frame backpressure drop\n  \
+         instances 1\n  refused heard.refused\n  inbound heard.frame\n"
     );
     let back = unpseudo::parse(&page).expect("the page reads back");
     assert_eq!(
