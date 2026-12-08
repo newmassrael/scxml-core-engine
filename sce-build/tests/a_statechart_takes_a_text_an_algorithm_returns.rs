@@ -574,10 +574,12 @@ fn a_byte_string_call_through_an_adapter_is_refused_by_name() {
 /// removed: the `std::vector<std::uint8_t>` `BytesOf` answers is held to the
 /// variable's bound by the runtime's checked holding, which records a byte string
 /// past the bound in the statement's failure record; the byte string `SizeOf` is
-/// handed is lent as the span of the variable that holds it.
+/// handed is lent as the span of the variable that holds it, `v_frame`, the
+/// member a C++ machine keeps `frame` in. The calls are written where the
+/// machine's transitions are, in the `.inl` beside its header.
 const CPP_SPELLINGS: [&[&str]; 2] = [
     &["::SCE::Forge::Checked::held<::SCE::Forge::OwnedBytes<16>>(sce_failure_,"],
-    &["SCE::Forge::Span<conststd::uint8_t>(frame)"],
+    &["SCE::Forge::Span<conststd::uint8_t>(v_frame)"],
 ];
 
 /// C++ lowers each byte string call of the plain path (docs/adr/0187, D3 as
@@ -591,7 +593,7 @@ fn cpp_takes_each_byte_string_returned_and_lends_each_byte_string() {
         "C++ lowers a byte string's call and no text's"
     );
     for (case, spellings) in CASES[1..].iter().zip(CPP_SPELLINGS) {
-        let code = case.generated(Language::Cpp, &["h", "hpp", "cpp"]);
+        let code = case.generated(Language::Cpp, &["h", "inl"]);
         for held in spellings {
             assert!(
                 code.contains(held),
@@ -600,7 +602,7 @@ fn cpp_takes_each_byte_string_returned_and_lends_each_byte_string() {
             );
         }
     }
-    let code = CASES[1].generated(Language::Cpp, &["h", "hpp", "cpp"]);
+    let code = CASES[1].generated(Language::Cpp, &["h", "inl"]);
     assert!(
         !code.contains("SCE::Forge::Checked::take(sce_failure_,"),
         "an algorithm that declares no `may-fail` answers no result to take:\n{code}"
@@ -615,7 +617,7 @@ fn cpp_takes_a_may_fail_algorithm_s_bytes_out_of_its_result() {
         algorithm: BYTES_OF_CHECKED,
         ..CASES[1]
     };
-    let code = case.generated(Language::Cpp, &["h", "hpp", "cpp"]);
+    let code = case.generated(Language::Cpp, &["h", "inl"]);
     assert!(
         code.contains("SCE::Forge::Checked::take(sce_failure_,"),
         "the result is taken by the failure record:\n{code}"
