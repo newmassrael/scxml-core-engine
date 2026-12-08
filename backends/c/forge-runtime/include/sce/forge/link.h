@@ -94,6 +94,19 @@ typedef sce_forge_link_status_t (*sce_forge_link_tx_fn)(void *self, sce_forge_li
  * to a function that returns immediately. */
 typedef void (*sce_forge_link_poll_fn)(void *self, uint32_t deadline_us);
 
+/* The receive side of a world that writes where it is told (docs/adr/0111,
+ * amendment of 2026-12-08), beside the table below until a seam `link_rx`
+ * declares both: what a link pumped over its receive pool asks its world.
+ * Write what is pending at the front of `room`, `room_len` bytes, and answer
+ * true with how many bytes were taken off the wire in `*len`; false when
+ * nothing is pending. Never waits.
+ *
+ * Of a stream they are its next bytes, at least one and no more than the room
+ * holds: what the room has no place for stays with the world. Of datagrams
+ * they are the next one, whole: one longer than the room is answered by its
+ * own length, the room holding its front, and the rest of it is gone. */
+typedef bool (*sce_forge_link_fill_fn)(void *self, uint8_t *room, size_t room_len, size_t *len);
+
 /* Shared, const-qualifiable vtable. Per RFC §synth-5-J-1 + the watching-
  * zenoh MCU consumer, this lives in `.rodata` (flash/ROM on MCU)
  * so per-instance RAM cost is just `sizeof(void *) + sizeof(void *)`. */
