@@ -2188,3 +2188,25 @@ header says a value of a row is.
   (`backends/c/tests/integration/test_a_machine_sends_over_the_links_it_imports.c`).
 - **What remains**: the slot of `_event.data` sized by what can enter the queue (docs/adr/0086, section 8.1); and
   the machine talking to itself over a loopback link, in both lanes.
+
+## Amendment, 2026-12-08: the slot holds a row's text in the builds that write it
+
+The amendment of the lend left the slot of `_event.data` sized for the JSON of every row's record in every build. It
+is now sized by what a build writes into it, which is a decision of docs/adr/0086 and is recorded there (section 8,
+item 7). What it says of the coupling:
+
+- **A row's event is the coupling's input of the slot, whether or not a transition takes it.** The coupling is the
+  event's one producer, so the event is sized as the coupling writes it, and so are the event a link's refusals are
+  posted as and the one it signals its backpressure by.
+- **A machine that is only driven holds no text of a row.** Built with no inbox and no trace port, the machine lends
+  each record to the call that processes its event and writes no JSON of it, and its slot counts none: a byte
+  string of 262140 bytes no longer costs 1.5 MB an entry there.
+- **A build with an inbox holds the text of a row it is lent**, which `<machine>_post_<link>` keeps in the inbox's
+  slot. A row whose record holds no byte string lent is kept there as its record, and its text is no input.
+- **A build with the trace port holds every row's text**, which its run trace says the event's data in.
+- **Data another producer hands the machine under a row's event** is held to the slot as any data is, and refused
+  whole past it. A row's event has no inject seam, so no host is told to hand one.
+- **What is written**: the three sizes and the header's choice among them
+  (`a_statechart_receives_a_link_s_rows`, `a_c11_slot_is_sized_by_the_inputs_its_build_writes`).
+- **What remains**: a queue that holds a posted row in a typed form, so that a build with an inbox holds no JSON of
+  it either (docs/adr/0086, section 8); and the machine talking to itself over a loopback link, in both lanes.

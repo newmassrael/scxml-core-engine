@@ -9234,8 +9234,9 @@ pub enum C11DataArrival {
     HostHandleEnd,
     /// The event is a row's of a link the statechart imports, which the
     /// machine's coupling hands it with the row's record (docs/adr/0111, D2)
-    /// whether or not a transition takes it: the record's JSON is written
-    /// beside it where the machine's own readers or its run trace read it.
+    /// whether or not a transition takes it. The coupling is the event's one
+    /// producer, so the record's JSON reaches the slot in the builds that
+    /// write it and in no other ([`C11DataWritten`]).
     LinkRow,
     /// The event is the one the refusals of a link the statechart imports are
     /// posted as, which the machine's coupling hands it with the record of a
@@ -9245,7 +9246,7 @@ pub enum C11DataArrival {
     /// The event is the one a link the statechart imports signals its
     /// backpressure by, which the machine posts into its own inbox with the
     /// record that says how many events were lost (docs/adr/0111, D2) whether
-    /// or not a transition takes it.
+    /// or not a transition takes it, as its coupling hands it a row's.
     LinkBackpressure,
     /// The event is the one the open of an instance of a link that names its
     /// listeners is posted as, which the machine's table posts with the
@@ -9253,6 +9254,36 @@ pub enum C11DataArrival {
     /// (docs/adr/0111, D1, as amended 2026-12-08) whether or not a transition
     /// takes it.
     LinkAccepted,
+}
+
+/// The builds of a C11 machine that write the text of an input into its slot
+/// of `_event.data` ([`C11DataInput`]; docs/adr/0086, section 8.1, as amended
+/// 2026-12-08). The slot holds what can enter it, and a build is what its
+/// deployment declares when it compiles the machine: whether the machine has
+/// an inbox (`SCE_MAX_INBOX`, docs/adr/0084) and whether it has its trace
+/// port (`<MACHINE>_TRACE_PORT`, docs/adr/0115), so the machine's header
+/// chooses among the sizes the generator wrote for each.
+///
+/// An event a link's coupling raises reaches the machine as its typed record
+/// (docs/adr/0111, D2), and the coupling is its one producer: under the drive
+/// the record is lent and the queue's entry holds no data of it, and a post
+/// keeps the record in the inbox's slot. Its text is written only for a reader
+/// of the text, so it is an input of the builds that have one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum C11DataWritten {
+    /// Every build: the event's data is handed the machine as text by a host,
+    /// a send or a table, or the machine's own readers read the text of every
+    /// event, a script engine's or an autoforwarded child's.
+    Always,
+    /// A build with an inbox, and one with the trace port: a row of a link
+    /// whose record holds a byte string lent (docs/adr/0111, D2, as amended
+    /// 2026-12-08), which a post keeps as the record's JSON, the one copy it
+    /// makes of the bytes.
+    Posted,
+    /// A build with the trace port alone, whose run trace says an event's data
+    /// in its text: any other event a link's coupling raises.
+    Traced,
 }
 
 /// One input of a C11 machine's slot of `_event.data` that the build sizes
@@ -9267,6 +9298,8 @@ pub struct C11DataInput {
     pub schema: String,
     /// How the event reaches the machine.
     pub arrival: C11DataArrival,
+    /// The builds that write the event's text into the slot.
+    pub written: C11DataWritten,
     /// `J` of the payload as a record of the schema's fields, in bytes.
     pub data_max_len: u64,
 }
@@ -9311,12 +9344,21 @@ pub struct C11DataSlot {
     /// text (docs/adr/0086, section 8.6 (c)); empty for a machine whose
     /// invocations carry no deadline.
     pub deadline_quotes: Vec<u64>,
-    /// One more than the largest of [`Self::inputs`]' `data_max_len`,
+    /// One more than the largest of the `data_max_len` of the
+    /// [`Self::inputs`] every build writes ([`C11DataWritten::Always`]),
     /// [`Self::reasons`], [`Self::sent`], [`Self::untyped`] and
     /// [`Self::seam_breaches`], for the NUL a
     /// slot holds a text with; 1 for a machine with none, whose slot holds the
-    /// empty text.
+    /// empty text. The slot of a build with no inbox and no trace port.
     pub declared: u64,
+    /// [`Self::declared`] with the inputs a build with an inbox writes too
+    /// ([`C11DataWritten::Posted`]): the slot of such a build with no trace
+    /// port.
+    pub posted: u64,
+    /// [`Self::posted`] with the inputs a build with the trace port writes
+    /// too ([`C11DataWritten::Traced`]), every input there is: the slot of a
+    /// build with the trace port.
+    pub traced: u64,
     /// The rows of slots the machine's scratch holds for the pairs one element
     /// hands a host (docs/adr/0086, section 8.5 (d)): the most `<param>`s and
     /// namelist names of any `<send>` or `<invoke>` of the document, at least
@@ -9361,18 +9403,33 @@ impl C11DataSlot {
         self.declare();
     }
 
-    /// [`Self::declared`], from every input held so far.
+    /// [`Self::declared`], [`Self::posted`] and [`Self::traced`], from every
+    /// input held so far.
     fn declare(&mut self) {
-        let largest = self
-            .inputs
-            .iter()
-            .map(|input| input.data_max_len)
-            .chain([self.reasons, self.sent])
-            .chain([self.untyped])
-            .chain([self.seam_breaches])
-            .max()
-            .unwrap_or(0);
-        self.declared = largest.saturating_add(1);
+        use C11DataWritten::{Always, Posted, Traced};
+        // What every build writes whatever its events are: a reason, a send's
+        // data, the data of an event no schema declares, the data of a
+        // breach of a call of a seam.
+        let floor = self
+            .reasons
+            .max(self.sent)
+            .max(self.untyped)
+            .max(self.seam_breaches);
+        let inputs = &self.inputs;
+        let slot_of = |written: &[C11DataWritten]| {
+            inputs
+                .iter()
+                .filter(|input| written.contains(&input.written))
+                .map(|input| input.data_max_len)
+                .fold(floor, u64::max)
+                .saturating_add(1)
+        };
+        let declared = slot_of(&[Always]);
+        let posted = slot_of(&[Always, Posted]);
+        let traced = slot_of(&[Always, Posted, Traced]);
+        self.declared = declared;
+        self.posted = posted;
+        self.traced = traced;
     }
 }
 
@@ -9383,7 +9440,10 @@ impl C11DataSlot {
 /// signals its backpressure by or the open of an instance of a link that
 /// names its listeners is posted as, or whose record a host-run invocation
 /// completes with, is an input, at its `DATA_MAX_LEN`, in the order of the
-/// aliases the schemas are imported by. A
+/// aliases the schemas are imported by. An event a link's coupling raises, for
+/// a row, for a refusal or for its backpressure, is the coupling's input
+/// whether or not a transition takes it, and an input of the builds that
+/// write its text alone ([`C11DataWritten`]). A
 /// schema whose largest payload has no size is refused, in the words the
 /// schema's own unit refuses it in.
 pub fn c11_data_slot(
@@ -9402,6 +9462,20 @@ pub fn c11_data_slot(
             _ => None,
         })
         .collect();
+    // docs/adr/0086, section 8.1, as amended 2026-12-08: the builds that write
+    // the text of an event a link's coupling raises, of a record that holds a
+    // byte string lent (`lends`) or of any other. A machine whose own readers
+    // read the text of every event has it written in every build.
+    let wire_read = c11_reads_event_wire(model);
+    let coupled = |lends: bool| {
+        if wire_read {
+            C11DataWritten::Always
+        } else if lends {
+            C11DataWritten::Posted
+        } else {
+            C11DataWritten::Traced
+        }
+    };
     let mut inputs = Vec::new();
     for (alias, schema) in &model.imported_records {
         // A schema that declares no field (`sce:payload="none"` or an open
@@ -9417,18 +9491,23 @@ pub fn c11_data_slot(
                 crate::event_descriptor::attribute_matches(&transition.event, &schema.event_name)
             })
         });
-        let arrival = if taken {
-            C11DataArrival::Transition
-        } else if host_results.contains(alias.as_str()) {
-            C11DataArrival::HostResult
-        } else if model.is_link_row(&schema.event_name) {
-            C11DataArrival::LinkRow
+        // An event a link's coupling raises has that one producer, so it is
+        // the coupling's input before it is a transition's: what writes its
+        // text is the coupling, in the builds that read it.
+        let (arrival, written) = if model.is_link_row(&schema.event_name) {
+            let lends =
+                !crate::forge::link_coupling::c11_lent_bytes(model, &schema.event_name).is_empty();
+            (C11DataArrival::LinkRow, coupled(lends))
         } else if model.link_refused_by(&schema.event_name).is_some() {
-            C11DataArrival::LinkRefusal
+            (C11DataArrival::LinkRefusal, coupled(false))
         } else if model.link_signalled_by(&schema.event_name).is_some() {
-            C11DataArrival::LinkBackpressure
+            (C11DataArrival::LinkBackpressure, coupled(false))
+        } else if taken {
+            (C11DataArrival::Transition, C11DataWritten::Always)
+        } else if host_results.contains(alias.as_str()) {
+            (C11DataArrival::HostResult, C11DataWritten::Always)
         } else if model.link_accepted_by(&schema.event_name).is_some() {
-            C11DataArrival::LinkAccepted
+            (C11DataArrival::LinkAccepted, C11DataWritten::Always)
         } else {
             continue;
         };
@@ -9449,6 +9528,7 @@ pub fn c11_data_slot(
             event: schema.event_name.clone(),
             schema: schema.name.clone(),
             arrival,
+            written,
             data_max_len,
         });
     }
@@ -9481,6 +9561,7 @@ pub fn c11_data_slot(
                 event: event.to_string(),
                 schema: schema.name.clone(),
                 arrival: C11DataArrival::HostHandleEnd,
+                written: C11DataWritten::Always,
                 data_max_len,
             });
         }
@@ -9508,6 +9589,8 @@ pub fn c11_data_slot(
         seam_breaches: 0,
         deadline_quotes: Vec::new(),
         declared: 1,
+        posted: 1,
+        traced: 1,
         pairs: c11_scratch_pairs(model),
         scratch: crate::forge::c11_scratch::layout(holder),
         grown: crate::forge::c11_scratch::grown_roles(holder),
@@ -59002,6 +59085,66 @@ mod tests {
         assert!(
             refusal.contains("`v + 1`") && refusal.contains("8.6 (c)"),
             "the refusal names the value and why: {refusal}"
+        );
+    }
+
+    /// docs/adr/0086, section 8.1, as amended 2026-12-08: the slot of a build
+    /// holds the inputs that build writes and no other. A build with no inbox
+    /// and no trace port holds what every build writes; one with an inbox the
+    /// rows a post keeps as text too; one with the trace port every input.
+    /// What a machine writes whatever its events are, here its longest reason,
+    /// is the floor of each.
+    #[test]
+    fn a_c11_slot_is_sized_by_the_inputs_its_build_writes() {
+        use C11DataWritten::{Always, Posted, Traced};
+        let input = |written: C11DataWritten, data_max_len: u64| C11DataInput {
+            event: "probe.row".to_string(),
+            schema: "probe".to_string(),
+            arrival: C11DataArrival::LinkRow,
+            written,
+            data_max_len,
+        };
+        let slots = |inputs: Vec<C11DataInput>| {
+            let mut slot = C11DataSlot {
+                name: "PROBE_DATA_LEN".to_string(),
+                inputs,
+                reasons: 0,
+                sent: 0,
+                to_parent: 0,
+                untyped: 0,
+                seam_breaches: 0,
+                deadline_quotes: Vec::new(),
+                declared: 1,
+                posted: 1,
+                traced: 1,
+                pairs: 1,
+                scratch: Vec::new(),
+                grown: Vec::new(),
+            };
+            slot.hold_sent(30, 0);
+            slot.hold_reasons(40);
+            (slot.declared, slot.posted, slot.traced)
+        };
+        assert_eq!(slots(Vec::new()), (41, 41, 41));
+        assert_eq!(slots(vec![input(Always, 100)]), (101, 101, 101));
+        assert_eq!(
+            slots(vec![
+                input(Always, 100),
+                input(Posted, 900),
+                input(Traced, 500)
+            ]),
+            (101, 901, 901),
+            "a row a post keeps as text is an input of a build with the trace port too"
+        );
+        assert_eq!(
+            slots(vec![input(Posted, 300), input(Traced, 500)]),
+            (41, 301, 501),
+            "a row a post keeps as its record is an input of the trace port's build alone"
+        );
+        assert_eq!(
+            slots(vec![input(Posted, 20), input(Traced, 10)]),
+            (41, 41, 41),
+            "an input below what the machine writes anyway sizes nothing"
         );
     }
 

@@ -21,9 +21,11 @@
   data whole, judged as one value against the event's schema, and crosses as the pairs every reader of a send
   reads (section 5, item 2). Amended again on 2026-12-06, under the owner's standing rule: deploy judges the schemas
   of an event two machines exchange by section 10 over the whole type grammar, each in the scope of its own document
-  (section 10, the amendment after item 4).
-- Date: 2026-11-03; amended 2026-11-04, 2026-11-06, 2026-11-08, 2026-11-28, 2026-12-03 and 2026-12-06; section 16
-  accepted 2026-11-29
+  (section 10, the amendment after item 4). Amended again on 2026-12-08, under the owner's standing rule, at a
+  downstream consumer's request: a C11 machine's slot holds an input in the builds that write its text, so a row
+  of a link a machine is only driven with is no input of its slot (section 8, item 7).
+- Date: 2026-11-03; amended 2026-11-04, 2026-11-06, 2026-11-08, 2026-11-28, 2026-12-03, 2026-12-06 and 2026-12-08;
+  section 16 accepted 2026-11-29
 - Amended by: ADR 0108 D1 and D7 (2026-11-19): section 1's grammar gains `map<K, T>[B]` and `set<K>[B]`, whose
   key is a fixed-width integer, `bool`, an enum, a bounded text or byte string, or a record whose every field is
   a key (`validation/map-key-type`), whose bracket states no lower count, and which no event schema's field holds
@@ -1150,6 +1152,63 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    They land in the order (b), (c), (d), (a), (e). Each new behaviour comes with a test and a mutant, and the
    containment check and the stack scanner of item 5 stay green; a new activity mark or containment pair is
    added only where the code really has the activity, with the reason in the pair's own comment.
+
+7. **The slot holds what a build writes into it (amended 2026-12-08, the owner's standing rule).** Item 1 made
+   every event "the machine can receive" an input of the slot, at its schema's `J`. That is right for an event
+   whose data reaches the machine as text: a host, a send or a table hands it the text, and the queue keeps it. It
+   is wrong for an event a link's coupling raises (ADR 0111, D2). The machine takes such an event as its typed
+   record: under the drive the record is lent to the call that processes the event and the queue's entry holds no
+   data of it, and a post keeps the record in the inbox's slot. The record's text is written only where something
+   reads the text. Counted in every build, it sized every queue entry, every inbox slot and the scratch by a text no
+   build without a reader ever writes: a row that carries a byte string of 262140 bytes has a `J` of about 1.5 MB,
+   six bytes of text for each byte, in a machine that is only driven and holds the bytes as a view.
+
+   **The rule.** An input is an input of the builds that write it, and the slot of a build is one more than the
+   largest input that build writes. A build is what its deployment declares when it compiles the machine: whether
+   the machine has an inbox (`SCE_MAX_INBOX`, ADR 0084) and whether it has its trace port
+   (`<MACHINE>_TRACE_PORT`, ADR 0115). Both are read by the preprocessor, so the generator writes the slot of each
+   build and the machine's header chooses among them (`<SM>_DATA_LEN_DECLARED`, under `#if` where they differ and
+   one number where they do not). The number is still computed: no document and no build states one.
+
+   | Input | What writes its text | Builds |
+   |---|---|---|
+   | an event a transition takes, a host-run invocation's result, an end of a host handle, the open of a link's instance, a reason, a send's data, the data of an event no schema declares | a host, a send, a table, the machine | every build |
+   | a row of a link whose record holds a byte string lent | a post, which cannot keep a view of the pump's bytes and keeps the record's JSON (ADR 0111, D2); the run trace | one with an inbox, one with the trace port |
+   | any other row of a link, the event a link's refusals are posted as, the event a link signals its backpressure by | the run trace, which says an event's data in that text | one with the trace port |
+   | any of the three, in a machine whose own readers read the text of every event (a script engine, an autoforwarded child) | the coupling, beside the record | every build |
+
+   **The coupling is the event's one producer.** A row's event has no inject seam and no lend a host calls (ADR
+   0111, D2): the link's pump raises it, and so with a refusal and a signal. So such an event is the coupling's
+   input whether or not a transition takes it, and is sized as the coupling writes it, where it was sized as an
+   event any host hands the machine once a transition took it. Data another producer hands the machine under the
+   event's name, a host through `_raise_external` or a parent's send, is held to the slot as any data is: kept
+   where it fits and refused whole past it, counted, and raised as `error.execution` where the document names it
+   (item 5 (b)). This is a narrowing, and the one this amendment makes: such data up to the row's `J` was kept in
+   every build.
+
+   **Why the document states nothing.** Whether a row can be posted is decided statically, and by the deployment.
+   Who holds the drive when a link is pumped is a fact of the deployment's threads (ADR 0111, D2, "who applies the
+   events"; ADR 0084), and the deployment, never the document, chooses storage (section 16.1, item 2). A C11
+   deployment already declares it: `<machine>_post_<link>` exists where `SCE_MAX_INBOX` is past zero, and a machine
+   built with no inbox has only the drive. A statement in the document that a link is only driven would say the
+   same thing a second time, in the place that does not know it. A switch for a build that has an inbox and still
+   only drives one of its links was weighed and not added: no consumer has that build, and a queue that holds a
+   posted row typed (below) removes its reason.
+
+   **What this leaves.** A build with an inbox still holds the JSON of a row it is lent in every slot, and a build
+   with the trace port holds every row's. The buffer a delivery's byte string is lifted into
+   (`lifted_<event>_<field>`, one of the field's bound) is a member of the machine in every build. What removes
+   the first is a queue that holds a posted row in a typed form and writes its text where the trace port reads it,
+   the next amendment of this section. The second goes with a door that refuses a row's event from any producer
+   but its coupling, a step of that amendment.
+
+   **Other lanes.** The slot is the C11 lane's: no other lane's machine declares a buffer of `_event.data` sized
+   by `J`. What each lane's queue holds of a posted row is read lane by lane in the next amendment.
+
+   Tests: `a_c11_slot_is_sized_by_the_inputs_its_build_writes` (the three sizes from inputs of each kind);
+   `a_statechart_receives_a_link_s_rows.rs` (a row lent a byte string of 4096 and of 8192 bytes, whose driven
+   slot does not grow; a row that copies a text of 250 bytes, which an inbox does not make an input; which builds
+   write a row's text, read off the machine's readers); and the refusal's and the signal's tests of their inputs.
 
 ### 9. Signed values are deterministic CBOR
 
