@@ -2044,12 +2044,14 @@ impl<'a> Flat<'a> {
         );
         text.push_str(&format!(
             "\\* A send pending: an event of the document, the id it was made under or\n\
-             \\* none, and its mark.\n\
+             \\* none, its mark, and the output it tells when due, a call of the\n\
+             \\* document's, or none.\n\
              \\* @type: $pending => Bool;\n\
              PendingTyped(p) ==\n    \
              /\\ {DOCUMENT_PREFIX}EventOK(p.event)\n    \
              /\\ VariantTag(p.id) \\in {{\"Absent\", \"Present\"}}\n    \
-             /\\ p.mark \\in Nat\n\n\
+             /\\ p.mark \\in Nat\n    \
+             /\\ \\A k \\in DOMAIN p.out : {DOCUMENT_PREFIX}CallOK(p.out[k])\n\n\
              \\* A queue of events: the count it holds, whether it was ever given more\n\
              \\* than its capacity, and an event of the document in each slot.\n\
              \\* @type: ${} => Bool;\nQueueTyped(q) ==\n    \
@@ -2450,12 +2452,14 @@ impl QueueKind {
     }
 
     /// What a slot past the count holds: the event of no name, or a send
-    /// pending of it, of no id, of the mark no send pending holds and due
-    /// onto the external queue.
+    /// pending of it, of no id, of the mark no send pending holds, due onto
+    /// the external queue and telling no output.
     fn none(&self) -> String {
         let event = format!("{DOCUMENT_PREFIX}NoEvent");
         if self.element == PENDING {
-            format!("[event |-> {event}, id |-> Absent, mark |-> 0, internal |-> FALSE]")
+            format!(
+                "[event |-> {event}, id |-> Absent, mark |-> 0, internal |-> FALSE, out |-> <<>>]"
+            )
         } else {
             event
         }
@@ -2933,19 +2937,20 @@ DueReady(i) ==
     /\ DelayedAt(delayed, i).internal => (MacrostepDone(Machine) /\ invoking = {})
 
 \* AppendixD.tla's Due, of a place i the delayed sends hold: its event onto
-\* the internal queue where the send was made to it, else onto the external
-\* queue.
+\* the internal queue where the send was made to it, onto the external queue
+\* where it was made to the session itself, and one made out of the session
+\* told as the output it is.
 \* @type: Int => Bool;
 Due(i) ==
     LET du_send == DelayedAt(delayed, i)
     IN  /\ DueReady(i)
         /\ internalQueue' = IF du_send.internal THEN QueueCat(internalQueue, <<du_send.event>>)
                             ELSE internalQueue
-        /\ externalQueue' = IF du_send.internal THEN externalQueue
+        /\ externalQueue' = IF du_send.internal \/ du_send.out # <<>> THEN externalQueue
                             ELSE QueueCat(externalQueue, <<du_send.event>>)
         /\ delayed' = DelayedRemove(delayed, i)
-        /\ datamodel' \in TurnOpened
-        /\ told' = NoTold
+        /\ datamodel' \in IF du_send.out = <<>> THEN TurnOpened ELSE {datamodel}
+        /\ told' = [NoTold EXCEPT !.called = du_send.out]
         /\ UNCHANGED <<active, recorded, currentEvent, phase, arrived, outcome, invoking,
                        services>>
 
@@ -3573,7 +3578,7 @@ mod tests {
                  [len |-> Len(s),\n     \
                  over |-> q.over \\/ peak > DelayedCapacity,\n     \
                  s1 |-> IF 1 <= Len(s) THEN s[1] ELSE [event |-> DocNoEvent, id |-> Absent, \
-                 mark |-> 0, internal |-> FALSE]]"
+                 mark |-> 0, internal |-> FALSE, out |-> <<>>]]"
             ),
             "{flat}"
         );
@@ -3642,6 +3647,15 @@ mod tests {
                  <<du_send.event>>)",
             ),
             ("Due(i)", "ELSE QueueCat(externalQueue, <<du_send.event>>)"),
+            (
+                "Due(i)",
+                "externalQueue' = IF du_send.internal \\/ du_send.out # <<>> THEN externalQueue",
+            ),
+            (
+                "Due(i)",
+                "datamodel' \\in IF du_send.out = <<>> THEN TurnOpened ELSE {datamodel}",
+            ),
+            ("Due(i)", "told' = [NoTold EXCEPT !.called = du_send.out]"),
         ] {
             assert!(definition(&flat, step).contains(put), "{put} in\n{flat}");
         }
@@ -4070,6 +4084,11 @@ mod tests {
         );
         assert!(
             definition(&flat, "PendingTyped(p)").contains("/\\ DocEventOK(p.event)\n"),
+            "{flat}"
+        );
+        assert!(
+            definition(&flat, "PendingTyped(p)")
+                .contains("/\\ \\A k \\in DOMAIN p.out : DocCallOK(p.out[k])"),
             "{flat}"
         );
         assert_eq!(

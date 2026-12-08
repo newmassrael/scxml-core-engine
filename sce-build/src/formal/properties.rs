@@ -1584,6 +1584,18 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
         .chain(parts.sends.then_some("sending"))
         .collect();
     let unchanged = unchanged.join(", ");
+    // docs/adr/0214, D4: where the machine sends out of its session, a
+    // delayed send that comes due may be such a send, which the observation
+    // says (ObserveDue), and the prophecies are chosen again where it
+    // observes; elsewhere a send coming due leaves every history as it is.
+    let (due_observed, due_unchanged) = match (parts.sends, prophecies.is_empty()) {
+        (false, _) => ("", unchanged.clone()),
+        (true, true) => (" /\\ ObserveDue", "taking".to_string()),
+        (true, false) => (
+            " /\\ ObserveDue /\\ Prophesy(DueObserved)",
+            "taking".to_string(),
+        ),
+    };
     let (no_sent, sent_at_rest, sent_reset, sent_kept, sending_at_start) = if parts.sends {
         (
             ", sent |-> {}",
@@ -1658,7 +1670,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     let prophesy = if prophecies.is_empty() {
         ""
     } else {
-        " /\\ Prophesy"
+        " /\\ Prophesy(AtRest')"
     };
     let meet = if parts.met.is_empty() {
         ""
@@ -1680,6 +1692,31 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     } else {
         String::new()
     };
+    // docs/adr/0214, D4: a delayed send out of the session that comes due
+    // while the machine is at rest is observed then, as the step it is; one
+    // that comes due inside a macrostep is said by the observation at its
+    // end, as a send the macrostep made is.
+    let due_observation = if parts.sends {
+        format!(
+            "\\* A delayed send comes due. One out of the session that comes due while the\n\
+             \\* machine is at rest is an observation of its own: the states and the data\n\
+             \\* as they are, no event taken, and the sends it tells. One that comes due\n\
+             \\* while a macrostep is under way joins the sends the observation at its end\n\
+             \\* holds. A send to a queue of the session's tells nothing, and the\n\
+             \\* macrostep that takes its event is observed (docs/adr/0214, D4).\n\
+             DueObserved == StepSends # {{}} /\\ AtRest'\n\n\
+             ObserveDue ==\n    \
+             IF DueObserved\n    \
+             THEN /\\ before' = [observation |-> obs, observers |-> observers]\n         \
+             /\\ obs' = [obs EXCEPT !.event = {DOCUMENT_PREFIX}NoEvent, !.sent = sending \\cup StepSends]\n         \
+             /\\ sending' = {{}}\n         \
+             /\\ UNCHANGED observers\n    \
+             ELSE /\\ UNCHANGED <<obs, before, observers>>\n         \
+             /\\ sending' = sending \\cup StepSends\n\n"
+        )
+    } else {
+        String::new()
+    };
     text.push_str(&format!(
         "\\* The interpreter is at rest: about to leave, or with no eventless\n\
          \\* transition enabled and nothing on its internal queue. A step that brings\n\
@@ -1696,7 +1733,8 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          /\\ obs' = [made |-> TRUE, event |-> taking', conf |-> configuration',\n                    \
          data |-> datamodel'{sent_at_rest}]\n         \
          /\\ observers' = ObserversTaking(observers, taking'){sent_reset}\n    \
-         ELSE {sent_kept}\n\n",
+         ELSE {sent_kept}\n\n\
+         {due_observation}",
     ));
     text.push_str(&meeting);
     if let Some(written) = parts.refinement {
@@ -1742,7 +1780,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
         "\\* What the assumptions let come from outside.\n\
          Assumed(e) == {assumed}\n\n\
          PArrive(e) == Arrive(e) /\\ Assumed(e){meet} /\\ UNCHANGED <<{arrival_unchanged}>>\n\n\
-         PDue(i) == Due(i){on_clock}{meet} /\\ UNCHANGED <<{unchanged}>>\n\n\
+         PDue(i) == Due(i){on_clock}{meet}{due_observed} /\\ UNCHANGED <<{due_unchanged}>>\n\n\
          \\* A delayed send comes due: one action, whose name TLC reports, since the\n\
          \\* sends it chooses among are a variable's.\n\
          PDueAny == \\E i \\in 1..DelayedCapacity : PDue(i)\n\n\
@@ -4156,11 +4194,14 @@ mod tests {
     /// tells each send as an output of the step that makes it, the history
     /// variable `sending` gathers those the steps of a macrostep tell, the
     /// observation at its end holds them (`sent`), and `sent()` reads one by
-    /// where it goes, its event and a field of its data. Turns red if the
-    /// desk's sends are refused or put on its own queue, an arrival or a
-    /// delayed send coming due moves what was gathered, a macrostep's sends
-    /// are carried into the next, or `sent()` reads a send by less than its
-    /// destination, its event and the field written.
+    /// where it goes, its event and a field of its data. A delayed send out
+    /// of the session that comes due is observed where the machine is at
+    /// rest, and gathered with the macrostep's where it is not. Turns red if
+    /// the desk's sends are refused or put on its own queue, an arrival
+    /// moves what was gathered, a delayed send coming due is not observed or
+    /// observes an event taken, a macrostep's sends are carried into the
+    /// next, or `sent()` reads a send by less than its destination, its
+    /// event and the field written.
     #[test]
     fn an_observation_holds_the_sends_its_macrostep_told() {
         let desk = written_of("sends_properties.scxml", "sends_exploration.scxml");
@@ -4205,7 +4246,13 @@ mod tests {
             "    /\\ sending = {}\n",
             "PArrive(e) == Arrive(e) /\\ Assumed(e) /\\ UNCHANGED <<taking, obs, before, \
              observers, sending>>\n",
-            "PDue(i) == Due(i) /\\ UNCHANGED <<taking, obs, before, observers, sending>>\n",
+            "PDue(i) == Due(i) /\\ ObserveDue /\\ UNCHANGED <<taking>>\n",
+            "DueObserved == StepSends # {} /\\ AtRest'\n",
+            "ObserveDue ==\n    IF DueObserved\n    THEN /\\ before' = [observation |-> obs, \
+             observers |-> observers]\n         /\\ obs' = [obs EXCEPT !.event = DocNoEvent, \
+             !.sent = sending \\cup StepSends]\n         /\\ sending' = {}\n         /\\ \
+             UNCHANGED observers\n    ELSE /\\ UNCHANGED <<obs, before, observers>>\n         \
+             /\\ sending' = sending \\cup StepSends\n",
             "(\\E sentOut1 \\in obs.sent : <<sentOut1.to, sentOut1.via>> \\in {<<\"#ledger\", \
              \"\">>} /\\ VariantTag(sentOut1.event) = \"Ev_ledger_2ereserve\" /\\ \
              VariantGetUnsafe(\"Ev_ledger_2ereserve\", sentOut1.event).seat = (obs.data.seat))",

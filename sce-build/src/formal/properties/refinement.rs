@@ -309,7 +309,9 @@ pub(super) struct Written {
     /// The variables of the prophecies, each `prophecy_<id>`.
     pub(super) variables: Vec<String>,
     /// The definitions that choose the prophecies, which every step of the
-    /// interpreter takes (`Prophesy`); empty where there is none.
+    /// interpreter takes, and a delayed send out of the session that comes
+    /// due where it is observed (`Prophesy`, of whether the step observes);
+    /// empty where there is none.
     pub(super) prophecies: String,
     /// The maps, the instance of the promise, the refinement and what judges
     /// it, written after every guarantee.
@@ -610,7 +612,7 @@ pub(super) fn write(
             predicts.alone()
         ));
         chosen.push(format!(
-            "    /\\ IF AtRest' /\\ ProphecyWhen_{id}'\n       \
+            "    /\\ IF p_observes /\\ ProphecyWhen_{id}'\n       \
              THEN prophecy_{id} = ProphecyPredicts_{id}' /\\ prophecy_{id}' \\in BOOLEAN\n       \
              ELSE UNCHANGED <<prophecy_{id}>>\n"
         ));
@@ -626,8 +628,9 @@ pub(super) fn write(
         format!(
             "\\* The prophecies the maps of the refinement read (docs/adr/0156, D6;\n\
              \\* Lamport and Merz 2022): each a boolean chosen at the start and again at\n\
-             \\* each observation it predicts, where it must equal what it predicts.\n\
-             {definitions}Prophesy ==\n{}\n",
+             \\* each observation it predicts, where it must equal what it predicts;\n\
+             \\* p_observes, whether the step makes an observation.\n\
+             {definitions}Prophesy(p_observes) ==\n{}\n",
             chosen.concat()
         )
     };
@@ -1077,9 +1080,9 @@ mod tests {
             "    /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]\n    /\\ prophecy_opening \\in BOOLEAN\n\n",
             "ProphecyWhen_opening == Variant(VariantTag(obs.event), UNIT) = Variant(\"Ev_coin\", UNIT)\n\n",
             "ProphecyPredicts_opening == \"unlocked\" \\in obs.conf\n\n",
-            "Prophesy ==\n    /\\ IF AtRest' /\\ ProphecyWhen_opening'\n       THEN prophecy_opening = ProphecyPredicts_opening' /\\ prophecy_opening' \\in BOOLEAN\n       ELSE UNCHANGED <<prophecy_opening>>\n\n",
-            "PStart == Start /\\ taking' = Taking /\\ Observe /\\ Prophesy\n\n",
-            "PExternal == External /\\ taking' = Taking /\\ Observe /\\ Prophesy\n\n",
+            "Prophesy(p_observes) ==\n    /\\ IF p_observes /\\ ProphecyWhen_opening'\n       THEN prophecy_opening = ProphecyPredicts_opening' /\\ prophecy_opening' \\in BOOLEAN\n       ELSE UNCHANGED <<prophecy_opening>>\n\n",
+            "PStart == Start /\\ taking' = Taking /\\ Observe /\\ Prophesy(AtRest')\n\n",
+            "PExternal == External /\\ taking' = Taking /\\ Observe /\\ Prophesy(AtRest')\n\n",
             "PArrive(e) == Arrive(e) /\\ Assumed(e) /\\ UNCHANGED <<taking, obs, before, observers, prophecy_opening>>\n\n",
             "PDue(i) == Due(i) /\\ UNCHANGED <<taking, obs, before, observers, prophecy_opening>>\n\n",
             "    ELSE prophecy_opening\n\n",
@@ -1087,7 +1090,7 @@ mod tests {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
         assert!(
-            text.find("Prophesy ==") < text.find("PInit =="),
+            text.find("Prophesy(p_observes) ==") < text.find("PInit =="),
             "Prophesy is defined before the steps that take it:\n{text}"
         );
     }

@@ -1871,11 +1871,6 @@ const UNHELD_DATA: &str =
 /// expression that computes one value.
 const NO_RECORD_CONTENT: &str = "a <content> that is no record a place holds";
 
-/// Why a `sce-static` document's `<send>` out of its session is refused
-/// where it waits (docs/adr/0214, D2): the pending sends of the semantics
-/// are the session's own.
-const OUTPUT_DELAY: &str = "a delay on a send out of the session";
-
 /// Why a `sce-static` document's `<send>` is refused whose target names a
 /// session by its id or its location (docs/adr/0214, D2): whether it is the
 /// session itself is not known where the document is read.
@@ -2051,9 +2046,9 @@ pub struct ModelTables {
     /// a property reads by where it goes and its event, and a product of
     /// machines wires to the machine it names.
     pub sends: BTreeSet<Sent>,
-    /// Whether a `sce-static` document makes a send with a delay to a queue
-    /// of its session's, which waits among the delayed sends until it comes
-    /// due.
+    /// Whether a `sce-static` document makes a send with a delay, to a
+    /// queue of its session's or out of it, which waits among the delayed
+    /// sends until it comes due.
     pub delays: bool,
     /// The last moment the exploration names for the turn's instant, where
     /// the model holds it under [`INSTANT_DATA`]: where time ends in the
@@ -2955,6 +2950,16 @@ fn send_output(to: &str, via: &str, event: &str) -> String {
 /// changes nothing of the machine (Effects.tla's `Called`).
 fn told_send(d: &str, to: &str, via: &str, event: &str) -> String {
     format!("Called({d}, {})", send_output(to, via, event))
+}
+
+/// The statement that makes the send of `event` out of the session over the
+/// datamodel `d` with the delay `delay`, a text, under the id `id`
+/// (docs/adr/0214, D2): pending among the session's delayed sends, it tells
+/// `output` among the calls of the step it comes due in, and a `<cancel>`
+/// of its id removes it as it removes any send pending (Effects.tla's
+/// `CalledLater`).
+fn told_send_later(d: &str, event: &str, output: &str, (id, delay): (&str, &str)) -> String {
+    format!("CalledLater({d}, {event}, {output}, {id}, {delay})")
 }
 
 /// The statement that says the fact `event` into the session's journal over
@@ -7773,8 +7778,8 @@ impl<'m> Writer<'m> {
             here && !action.eventexpr.trim().is_empty() && !delivered_here(self.model, name);
         let sent = match destination {
             _ if dropped => format!("Unchanged({d})"),
-            Destination::Out(target) => self.output(place, d, (target, ""), name, &event),
-            Destination::Served { to, via } => self.output(place, d, (to, via), name, &event),
+            Destination::Out(target) => self.output(place, making, (target, ""), name, &event),
+            Destination::Served { to, via } => self.output(place, making, (to, via), name, &event),
             Destination::Journal => {
                 self.values.sends.insert(Sent {
                     to: String::new(),
@@ -7793,13 +7798,15 @@ impl<'m> Writer<'m> {
     }
 
     /// The statement that tells the send of the event `name`, written
-    /// `event`, out of the session over the datamodel `d`
-    /// (docs/adr/0214, D1): to the target `to` by the processor `via`, each
-    /// as the document writes it, the send named among the document's.
+    /// `event`, out of the session, that `making` reads (docs/adr/0214, D1):
+    /// to the target `to` by the processor `via`, each as the document
+    /// writes it, the send named among the document's. A send that waits is
+    /// pending under its id among the session's delayed sends, and tells the
+    /// output when it comes due (D2; Effects.tla's `CalledLater`).
     fn output(
         &mut self,
         place: &str,
-        d: &str,
+        making: &Making<'_>,
         (to, via): (&str, &str),
         name: &str,
         event: &str,
@@ -7811,7 +7818,17 @@ impl<'m> Writer<'m> {
             via: via.to_string(),
             event: name.to_string(),
         });
-        told_send(d, &told_to, &told_via, event)
+        if making.delayed {
+            self.values.delays = true;
+            told_send_later(
+                making.d,
+                event,
+                &send_output(&told_to, &told_via, event),
+                (making.id, making.delay),
+            )
+        } else {
+            told_send(making.d, &told_to, &told_via, event)
+        }
     }
 
     /// The delay of a send over the datamodel `d` (docs/adr/0156, D17): none
@@ -8536,9 +8553,10 @@ fn cancel_timer(id: &str) -> String {
 /// `sce-static` document's `<send>` (`typed`) may also carry data, its
 /// `<param>`s and its `namelist`, go to the internal queue, compute its
 /// delay (`delayexpr`) and have the machine generate its id
-/// (`idlocation`) (docs/adr/0156, D17); it may leave the session, at once,
-/// by the SCXML Event I/O Processor or by one the build declares its host
-/// serves, and carry the record its `<content>` names (docs/adr/0214, D2);
+/// (`idlocation`) (docs/adr/0156, D17); it may leave the session, at once
+/// or after a delay, by the SCXML Event I/O Processor or by one the build
+/// declares its host serves, and carry the record its `<content>` names
+/// (docs/adr/0214, D2);
 /// it may compute its event (`eventexpr`), and its target among the values
 /// its `sce:targets` declare (`targetexpr`), each of which is judged as the
 /// target it would be written as; and it may say a fact into the session's
@@ -8575,17 +8593,9 @@ fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<Construct> {
             unrouted.push(part);
         }
     }
-    let output = peer.is_some()
-        || served
-        || routes.iter().any(|route| {
-            matches!(
-                route,
-                Route::To(Destination::Out(_) | Destination::Served { .. })
-            )
-        });
     let delayed = !action.delay.trim().is_empty() || !action.delayexpr.trim().is_empty();
     let content = !action.content.trim().is_empty() || !action.contentexpr.is_empty();
-    let parts: [(bool, &'static str); 15] = [
+    let parts: [(bool, &'static str); 14] = [
         (
             action.event.is_empty() && action.eventexpr.is_empty(),
             "no event",
@@ -8621,7 +8631,6 @@ fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<Construct> {
         ),
         (!typed && !action.delayexpr.is_empty(), "a delayexpr"),
         (action.delay_invalid, "a delay that is no time"),
-        (output && delayed, OUTPUT_DELAY),
         (!typed && !action.idlocation.is_empty(), "an idlocation"),
         (!typed && !action.namelist.is_empty(), "a namelist"),
         (!typed && !action.params.is_empty(), "a <param>"),
@@ -12092,10 +12101,9 @@ topology:
     /// so they are made here on a parsed document. Turns red if a
     /// `targetexpr` that may compute a peer, the instances of a machine, a
     /// session by its id or a value the processor cannot address, a target
-    /// that names a session by its id, a delay on a send out of the session,
-    /// written or computed, a `<content>` body or a `<content>` that names
-    /// no record is written as an output, or refused under another part's
-    /// name.
+    /// that names a session by its id, a `<content>` body or a `<content>`
+    /// that names no record is written as an output, or refused under
+    /// another part's name.
     #[test]
     fn a_part_of_a_send_out_of_the_session_with_no_output_is_refused_by_name() {
         fn computed(send: &mut Action, targets: &[&str]) {
@@ -12117,7 +12125,7 @@ topology:
         };
         let named =
             |part: &'static str| format!("transition 0 of state `idle`: {}", Construct::Send(part));
-        let cases: [(&dyn Fn(&mut Action), &'static str); 10] = [
+        let cases: [(&dyn Fn(&mut Action), &'static str); 8] = [
             (
                 &|send: &mut Action| computed(send, &["#_parent", "#ledger"]),
                 COMPUTED_PEER,
@@ -12135,23 +12143,12 @@ topology:
                 UNADDRESSED_TARGET,
             ),
             (
-                &|send: &mut Action| {
-                    computed(send, &["#_internal", "#_parent"]);
-                    send.delay = "1s".to_string();
-                },
-                OUTPUT_DELAY,
-            ),
-            (
                 &|send: &mut Action| send.target = "#_scxml_other".to_string(),
                 SESSION_TARGET,
             ),
             (
                 &|send: &mut Action| send.target = "sce://scxml/other".to_string(),
                 SESSION_TARGET,
-            ),
-            (
-                &|send: &mut Action| send.delay = "1s".to_string(),
-                OUTPUT_DELAY,
             ),
             (
                 &|send: &mut Action| send.content = "seat".to_string(),
@@ -12234,6 +12231,72 @@ topology:
             "Sent(data, Variant(\"Ev_ledger_2ereserve\"".to_string(),
         ] {
             assert!(!text.contains(&absent), "{absent:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0214, D2: a `sce-static` document's `<send>` out of its
+    /// session that waits is pending under its id among the session's
+    /// delayed sends, in the one list a send to its own queues waits in, and
+    /// tells the output when it comes due; a `<cancel>` of its id removes
+    /// it as it removes any send pending. Turns red if a delay on a send out
+    /// of the session is refused again, such a send is told at once, is
+    /// made under another id or delay, is put on a queue of the session's,
+    /// the model does not count it among its delayed sends, or the cancel of
+    /// its id is not written.
+    #[test]
+    fn a_send_out_of_the_session_that_waits_is_pending_until_it_comes_due() {
+        let mut model = fixture_text("formal_properties", DESK);
+        {
+            let send = &mut model
+                .states
+                .get_mut("idle")
+                .expect("the state idle")
+                .transitions[0]
+                .actions[0];
+            send.delay = "2s".to_string();
+            send.id = "ask".to_string();
+        }
+        model
+            .states
+            .get_mut("reserving")
+            .expect("the state reserving")
+            .transitions[0]
+            .actions
+            .insert(
+                0,
+                Action {
+                    action_type: "cancel".to_string(),
+                    sendid: "ask".to_string(),
+                    ..Action::default()
+                },
+            );
+        let written = write(&model, "doc.scxml", Options::default()).expect("a model");
+        assert!(written.tables.delays);
+        assert!(
+            written.tables.sends.contains(&Sent {
+                to: "#ledger".to_string(),
+                via: String::new(),
+                event: "ledger.reserve".to_string(),
+            }),
+            "{:?}",
+            written.tables.sends
+        );
+        let text = format!("{}{}", written.text, written.flat);
+        let ask = static_terms::code_points("ask");
+        for expected in [
+            "CalledLater(data, ".to_string(),
+            "Variant(\"Send\", [to |-> \"#ledger\", via |-> \"\", event |-> ".to_string(),
+            format!(", Present({ask}), {})", static_terms::code_points("2s")),
+            format!("Cancelled(data, {ask})"),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        for absent in [
+            "Called(data, Variant(\"Send\", [to |-> \"#ledger\"",
+            "SentLater(data, Variant(\"Ev_ledger_2ereserve\"",
+            "Sent(data, Variant(\"Ev_ledger_2ereserve\"",
+        ] {
+            assert!(!text.contains(absent), "{absent:?} in\n{text}");
         }
     }
 
@@ -12490,12 +12553,14 @@ topology:
 
     /// docs/adr/0214, D2's table, of a send by a processor the host serves:
     /// its target is the host's to read, so one that would name a session to
-    /// the SCXML Event I/O Processor is told as written, and a delay on it is
-    /// refused as the delay on any send out of the session is. Turns red if
-    /// the target of such a send is refused as naming a session, or a send
-    /// that waits is told as one made at once.
+    /// the SCXML Event I/O Processor is told as written, and one that waits
+    /// is pending among the session's delayed sends as any send out of the
+    /// session that waits is, the output it tells when due by that
+    /// processor. Turns red if the target of such a send is refused as
+    /// naming a session, a send that waits is refused or told as one made at
+    /// once, or its output loses its processor.
     #[test]
-    fn a_send_by_a_processor_the_host_serves_keeps_its_target_and_no_delay() {
+    fn a_send_by_a_processor_the_host_serves_keeps_its_target_and_its_delay() {
         let altered = |alter: &dyn Fn(&mut Action)| {
             let mut model = console_served_by(&["x-desk-console"]);
             alter(
@@ -12519,15 +12584,25 @@ topology:
             }),
             "{named:?}"
         );
-        assert_eq!(
-            refused(
-                &altered(&|send: &mut Action| send.delay = "1s".to_string()),
-                Options::default()
-            ),
-            [format!(
-                "transition 0 of state `answered`: {}",
-                Construct::Send(OUTPUT_DELAY)
-            )]
+        let waits = write(
+            &altered(&|send: &mut Action| send.delay = "1s".to_string()),
+            "doc.scxml",
+            Options::default(),
+        )
+        .expect("a model");
+        assert!(waits.tables.delays);
+        let text = format!("{}{}", waits.text, waits.flat);
+        for expected in [
+            "CalledLater(data, ".to_string(),
+            "Variant(\"Send\", [to |-> \"board\", via |-> \"x-desk-console\", event |-> "
+                .to_string(),
+            format!(", Absent, {})", static_terms::code_points("1s")),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        assert!(
+            !text.contains("Called(data, Variant(\"Send\", [to |-> \"board\""),
+            "a send that waits is told at once in\n{text}"
         );
     }
 
