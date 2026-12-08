@@ -7356,10 +7356,11 @@ fn rust_entry_data_field(l: &LangCtx, f: &EntryField) -> (String, String) {
 /// ([`crate::forge::link_coupling::lent_row`]), each text and byte string a
 /// slice of what lends the record and every other value a copy. The drive lends
 /// the form made of the slot the instance decoded the frame in; the payload
-/// `struct_name` a post queues reads itself as it, whether it owns each text
-/// and byte string or holds it as a view of the frame in the slot of a receive
-/// pool ([`crate::forge::link_coupling::rust_frame_held`]): each dereferences
-/// to the slice.
+/// `struct_name` a post queues reads itself as it, whether it holds each text
+/// and byte string as a view of the frame in the slot of a receive pool
+/// ([`crate::forge::link_coupling::rust_frame_held`]) or as a copy on the heap
+/// ([`crate::forge::link_coupling::rust_heap_copies`]): each dereferences to
+/// the slice.
 fn rust_lent_row_read(
     event: &str,
     name: &str,
@@ -7457,15 +7458,17 @@ fn rust_composed_payload(
         &spelling,
         &composed::Held::place("event_data"),
     ));
-    // docs/adr/0111, amendment of 2026-12-09: the record of a link's row whose
-    // posted event holds its frame's slot holds each text and byte string as a
-    // view of the frame, which holds the slot and dereferences to the slice
-    // the borrowed form reads, and no array of the member's bound.
-    let views = crate::forge::link_coupling::rust_frame_views(model, machine_name, event);
+    // docs/adr/0111, amendment of 2026-12-09: the record of a link's row holds
+    // each text and byte string as a view of the frame where its posted event
+    // holds the frame's slot, and as a copy on the heap where the post copies
+    // it, each of which dereferences to the slice the borrowed form reads. No
+    // record holds an array of the member's bound, so the machine's payload is
+    // not the size of its largest row on every stack that holds an event.
+    let held = crate::forge::link_coupling::rust_row_held(model, machine_name, event);
     RustPayloadParts {
         field_lines: members
             .iter()
-            .map(|(id, ty)| format!("    pub {id}: {},\n", views.get(id).unwrap_or(ty)))
+            .map(|(id, ty)| format!("    pub {id}: {},\n", held.get(id).unwrap_or(ty)))
             .collect(),
         lift_fields: readers
             .iter()

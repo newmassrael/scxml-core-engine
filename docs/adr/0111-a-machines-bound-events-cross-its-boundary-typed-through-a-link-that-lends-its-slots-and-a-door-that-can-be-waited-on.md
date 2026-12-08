@@ -2714,3 +2714,53 @@ reason, the ten shared names, and is retired with it:
 A consumer's C written by hand against the runtime includes the new names, and a Bazel consumer of
 `sce_c11_library` writes a `cc_library` (docs/SCE_CODEC_CONSUMER_MIGRATION.md, "The C forge runtime's headers are
 `sce/c/forge/*.h`").
+
+## Amendment, 2026-12-09: a copy holds the bytes it has
+
+A Rust machine that imports a stream link whose row decodes user data of at most 262140 bytes overflowed a stack
+of 2 MiB in a debug build, at the first row of the header alone. D2 says "a link without an rx-pool copies each
+event's value into the inbox entry, whose size is then the largest payload", and the Rust lane wrote that copy as
+the record's own text and byte string at the bound, in place (`SceBytes<262140, Inline>` where the machine keeps
+its collections in place). The record is a variant of the machine's payload, so the payload of every event was
+the size of that bound: the drive's maker of a row with no byte string (the `_` arm of `receive_<alias>`), an
+inbox entry, and each step of the engine, which holds an event with its payload by value, each held a copy of it on
+the stack, more than one in a debug build. A host on threads with small stacks cannot run such a machine at all.
+
+- **The copy holds the bytes it has, on the heap.** Where a Rust machine's post copies a row's value, the record
+  holds each text and byte string, present or optional, as the portable type of its bound held on the heap:
+  `SceString<N, ::sce_rust_runtime::portable::Heap>` and `SceBytes<N, ::sce_rust_runtime::portable::Heap>`. The
+  bound stays on the type and holds the copy as before; what the record holds is the bytes the value has. So a
+  record is a few words whatever its row's bound, and so is the machine's payload. `link_coupling::rust_row_held`
+  names the types, and the typed channel declares the record by it.
+- **Where it applies.** A row whose record has a borrowed form (`lent_row`, the amendment "the receive coupling, in
+  Rust"), in a machine whose own readers read typed data, whose post holds no slot of its frame: a link pumped into
+  a room its caller holds, and one pumped over an `owner`'s pool, which no inbox takes a value of (the amendment
+  "in Rust a view of the frame holds its slot", "Which link holds").
+- **Why not a view of the slot.** A view needs a slot that outlives the pump's call. A link with no rx-pool reads
+  each frame into the room its caller hands `pump`, which the next frame writes over, and an `owner`'s pool lends
+  its slots to the holder of the drive alone. The record a post queues outlives the call, so it holds a copy, and
+  the copy is what this amendment sizes. A link over a `shared` pool keeps its views and copies nothing.
+- **What is not changed.** Under the drive the machine is lent the borrowed form made of the room or the slot, as
+  before, and nothing is allocated: a row with a text or a byte string is lent, and the maker of a row with none
+  makes a record that holds no buffer. Every reader reads the record through its borrowed form, as a slice, so no
+  reader reads the storage, and an `<assign>` copies the slice into the machine's own variable, in the storage the
+  machine keeps its own collections in. The heap is the `std` profile's, which every Rust machine that imports a
+  link has: a `no_std` Rust machine keeps no link table and is refused such an import (D1).
+- **The other lanes.** The C11 lane decodes a row by the codec's borrowing decode and lends the machine the record
+  by pointer; its entry holds a view of the slot, or the text it writes, never a payload of the bound by value. The
+  C++, Go, Kotlin, Swift and Python lanes write no coupling of a link.
+- **Alternatives rejected.** A boxed record: the box is made of a value built first on the stack, at the bound,
+  and allocates the bound whatever the frame held. Requiring an rx-pool of every link whose row carries a byte
+  string: a deployment's choice of where frames land is not the machine's, and an `owner`'s pool still leaves the
+  post nothing to view. Refusing the post of such a row: the post is how a host on another thread hands the machine
+  its events (D2).
+- **What holds it.** `a_rust_post_that_copies_a_row_holds_its_text_and_byte_string_on_the_heap` and the unit
+  tests of `link_coupling` hold the types. `link_events_copied` is `link_events_carried` with no rx-pool, and
+  `link_events_copier` imports it; `a_machine_receives_a_row_far_larger_than_its_stack` runs that machine on a
+  thread whose stack is 128 KiB, half the bound, under the drive and off it, with user data of the whole bound and
+  rows of the header alone, and holds the machine's payload to a few words.
+- **What remains**: a machine whose own readers read the text of every event lifts a row's record out of that text
+  into the storage it keeps in place, so its payload is still the size of its largest row; and an `<assign>` of a
+  text or a byte string into a variable builds the value at the variable's bound and moves it, a temporary of that
+  bound on the stack, which writing the variable where it stands removes (docs/adr/0175) for every statement, not
+  for a link's rows alone.
