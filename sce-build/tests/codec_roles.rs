@@ -67,6 +67,7 @@ fn the_resources_hold_codecs_of_every_shape_that_derives() {
         "variant-tag",
         "parent-tag(",
         "chain-continuation(",
+        "fixed(",
     ] {
         assert!(
             table.contains(shape),
@@ -117,8 +118,8 @@ fn flag_of_simple_gate(gate: &str) -> Option<ElementId> {
 
 /// The fields the document derives whole: those a `sce:length-field`, a
 /// `sce:length-from`, a `count=` or the tag of a variant of its own names without
-/// a dot, read out of the XML. A field derived whole is gated by a flag and says
-/// nothing back to it.
+/// a dot, and those it fixes (`sce:fixed`, docs/adr/0100 §3), read out of the
+/// XML. A field derived whole is gated by a flag and says nothing back to it.
 fn fields_derived_whole(doc: &roxmltree::Document) -> BTreeSet<String> {
     let peeks: BTreeSet<String> = doc
         .descendants()
@@ -137,6 +138,9 @@ fn fields_derived_whole(doc: &roxmltree::Document) -> BTreeSet<String> {
         }
         if let Some(value) = node.attribute((SCE_NS, "length-from")) {
             take(value);
+        }
+        if node.attribute((SCE_NS, "fixed")).is_some() {
+            take(node.attribute("id").expect("a fixed field has an id"));
         }
         if is_sce(&node, "repeat") {
             if let Some(value) = node.attribute("count") {
@@ -170,8 +174,10 @@ fn fields_with_a_gate_that_is_checked(path: &Path) -> BTreeSet<String> {
 /// What the document's XML declares as derived, read without the model: the
 /// elements named by `sce:length-field`, by `count=` on a `<sce:repeat>`, by
 /// `sce:length-from`, by the tag of a `<sce:variant>` that has a tag of its
-/// own (the flags it covers where it leaves flags out, docs/adr/0100 §1.1), the flag a `<sce:tlv-chain terminate-on="entry-flag">` ends on, and the
-/// flag a field is gated on in the plain `sce:present-if` form.
+/// own (the flags it covers where it leaves flags out, docs/adr/0100 §1.1), the flag a `<sce:tlv-chain terminate-on="entry-flag">` ends on, the
+/// flag a field is gated on in the plain `sce:present-if` form, and each
+/// element the document fixes, a field by `sce:fixed` and a flag of a carrier
+/// by `fixed` (docs/adr/0100 §3).
 fn declared_in_xml(path: &Path) -> BTreeSet<ElementId> {
     let text = std::fs::read_to_string(path).expect("the document");
     let doc = roxmltree::Document::parse(&text).expect("well-formed XML");
@@ -208,6 +214,26 @@ fn declared_in_xml(path: &Path) -> BTreeSet<ElementId> {
             if let Some(count) = node.attribute("count") {
                 declared.insert(reference(count));
             }
+        }
+        // An element the document fixes is derived from the declaration alone.
+        if node.attribute((SCE_NS, "fixed")).is_some() {
+            declared.insert(ElementId::Field(
+                node.attribute("id")
+                    .expect("a fixed field has an id")
+                    .to_string(),
+            ));
+        }
+        if is_sce(&node, "flags") {
+            let carrier = node.attribute("id").expect("a carrier has an id");
+            declared.extend(
+                node.children()
+                    .filter(|f| is_sce(f, "flag") && f.attribute("fixed").is_some())
+                    .filter_map(|f| f.attribute("name"))
+                    .map(|flag| ElementId::Flag {
+                        field: carrier.to_string(),
+                        flag: flag.to_string(),
+                    }),
+            );
         }
         if is_sce(&node, "variant") {
             if let Some(tag) = node.attribute("tag") {
@@ -926,6 +952,44 @@ fn a_peek_byte_variant_has_no_tag_of_its_own() {
         roles.table()
     );
     assert!(roles.derived().next().is_none(), "{}", roles.table());
+}
+
+/// A fixed flag and a fixed field are derived from the document alone, and
+/// the carrier and the flags it does not fix stay the value's (docs/adr/0100
+/// §3). A peek-byte parent whose arms' bodies fix the peeked flag derives
+/// nothing of its own.
+#[test]
+fn a_fixed_flag_and_a_fixed_field_are_derived_from_the_document_alone() {
+    let roles = roles_of("codec_fixed");
+    let table = roles.table();
+    for row in [
+        "header.kind   derived  fixed(0x0)",
+        "header.magic  derived  fixed(0xa)",
+        "header.ack    presented",
+        "version       derived  fixed(0x12c)",
+        "payload       presented",
+    ] {
+        assert!(table.contains(row), "{row:?} is a row of:\n{table}");
+    }
+    assert_eq!(
+        roles.role_of(&ElementId::Field("header".into())),
+        Some(&Role::Presented),
+        "the carrier is the value's, but for the bits the document fixes\n{table}"
+    );
+
+    let other = roles_of("codec_fixed_other");
+    let table = other.table();
+    for row in [
+        "header.kind    derived  fixed(0x1)",
+        "header.urgent  presented",
+        "marker         derived  fixed(0xcafe)",
+        "code           presented",
+    ] {
+        assert!(table.contains(row), "{row:?} is a row of:\n{table}");
+    }
+
+    let parent = roles_of("codec_fixed_parent");
+    assert!(parent.derived().next().is_none(), "{}", parent.table());
 }
 
 #[test]

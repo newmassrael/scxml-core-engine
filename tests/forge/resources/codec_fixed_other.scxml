@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0100 §3): a fixed flag and a fixed field
+     of a number of bits, in a layout whose fields lie at their declared
+     bytes. Every frame holds header.kind = 1 and marker = 0xCAFE; neither is
+     a member of the value, and header is presented whole, with urgent the
+     value's own.
+
+     Wire shape:
+       header  uint8: kind bit 0 (fixed 1), urgent bit 1
+       marker  uint16 BE, fixed 0xCAFE
+       code    uint8
+
+     The arm 0x01 of codec_fixed_parent. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_fixed_other">
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="1" fixed="1"/>
+      <sce:flag name="urgent" bit="1" width="1"/>
+    </sce:flags>
+    <sce:field id="marker" sce:type="uint16" sce:byte="1" sce:bit-size="16" sce:fixed="0xCAFE"/>
+    <sce:field id="code" sce:type="uint8" sce:byte="3" sce:bit-size="8"/>
+  </datamodel>
+</scxml>
