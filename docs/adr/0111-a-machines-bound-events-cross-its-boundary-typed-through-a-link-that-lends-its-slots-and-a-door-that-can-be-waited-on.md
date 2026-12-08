@@ -2305,32 +2305,48 @@ for both lanes alike, and the order it is built in.
 - **The pool is the deployment's, in the form that lends.** Only that form has a book, a generation, an index and
   holds (D4), so the receive path over a pool is over a `Pool<St: SlotStore>` in Rust and a `<pool>_over_t` in
   C11. A link that names an rx-pool gains a second pump beside the one it has: `pump_over` in Rust,
-  `<link>_pump_over` in C11's `<link>_over.h`, by the rule D4 gave the send. It is handed the pool and the length
-  each slot is lent at, at most the pool's slot length, where the first pump of a stream is handed a room. The pump
-  it had stays: a host that only drives and keeps one room needs no pool.
+  `<link>_pump_over` in C11's `<link>_over.h`, by the rule D4 gave the send. It is handed the pool where the first
+  pump of a stream is handed a room, and each slot is lent at the pool's slot length. The pump it had stays: a
+  host that only drives and keeps one room needs no pool. The link reads the pool's cache policy as it reads its
+  codecs, through its own `<sce:import kind="buffer-pool">`, so a link that names an rx-pool it does not import
+  has the first pump alone.
+- **The world fills the slot it is handed.** `Link::rx` hands a piece the world holds until it is asked for the
+  next, as many frames as the stream had. Over a pool that is the wrong shape twice: every byte is copied out of
+  the piece into its slot, and a pool with no free slot leaves the rest of a piece nowhere, since the piece is
+  the world's only until the next is asked for. So over a pool the pump asks the world for what it has room for,
+  and the world writes it where it is told: `LinkFill::fill(room)` in Rust, a `sce_forge_link_fill_fn` in C11,
+  each answering how many bytes it took off the wire, or that nothing is pending. Of a stream the pump asks for
+  the rest of a header, then for the rest of the frame the header states, so no fill passes a frame's end and the
+  bytes not asked for stay with the world; of datagrams it asks for one whole, and one longer than the room is
+  answered by its length, cut to the room, and refused as oversize. No byte is copied between the world and the
+  machine. Both stand beside `sce_link_runtime::Link` and `sce_forge_link_ops_t`, which stay as they are, until
+  a seam `link_rx` declares the receive side (docs/adr/0170).
 - **A frame is gathered in a slot the instance holds armed.** The pump arms a slot (`link_arm_rx`, `free →
-  dma-armed-rx`), writes the frame into it, the pieces of a stream as its deframer reads them or the frame of a
-  datagram, and runs the two edges RFC §synth-5-E gives the context that writes a receive slot: `dma_start_rx`
-  before its first byte and `rx_complete` when the frame is whole. The transmit side runs its two the same way
-  (`take` and `complete` of `TxLend`). The ownership machine is unchanged: no state and no edge is added.
-- **The copy into the slot is the receive path's own, and one.** `Link::rx` hands a piece or a frame the driver
-  holds until it is asked for the next, so the pump copies it into the slot: the copy a stream's deframer already
-  makes into its caller's room, and one more for a datagram than the pump that decodes in the driver's frame. A
-  world that fills the slot it is handed is the seam `link_rx`, which `sce_link_runtime::Link` stands in for and
-  no record has declared. When it is, the driver runs the same two edges, the pump copies nothing, and nothing
-  above the slot changes: what this amendment decides is everything from the slot to the machine.
-- **A pool that maintains a cache is not gathered into by copy.** `rx_complete` of a pool whose `cache-policy` is
+  dma-armed-rx`) and hands the world its room; when the frame is whole it runs the two edges RFC §synth-5-E gives
+  the context that writes a receive slot, `dma_start_rx` and `rx_complete`, and lends the slot. The transmit side
+  runs its two the same way (`take` and `complete` of `TxLend`). The ownership machine is unchanged: no state
+  and no edge is added. Between two pumps an instance holds a slot only while a frame of a stream is partly read;
+  one that ends there returns it (`close_over`, `<link>_close_over`), as does a stream that lost where its
+  frames start.
+- **The gathering is the runtime's.** What reads a stream's frames by their header is one reader, whichever way
+  its bytes come: `Deframe` and `sce_link_deframe_t` say what they ask for next and what the bytes they were
+  given ended, and the reader of pieces is that over a copy. The gathering over a pool is
+  `sce_link_runtime::gather` and `sce/forge/link_gather.h`, written once for each lane over the pool's
+  operations (`RxLend`, `sce_link_rx_pool_ops_t`), which a generated link supplies over its rx-pool's lending
+  form as it supplies `TxLend` over its tx-pool's.
+- **A pool that maintains a cache is not filled by a call.** `rx_complete` of a pool whose `cache-policy` is
   `maintain` invalidates the lines of the slot, which is right after a bus master wrote it and loses what the
-  processor copied in. A link whose rx-pool maintains a cache is generated with no `pump_over`: its driver is to
-  fill the slot (`link_rx`), and until one does it receives as a link that names no pool.
+  processor wrote, and a stream's header is read before its frame is complete. A link whose rx-pool maintains a
+  cache is generated with no `pump_over`: its slots are a bus master's to fill, armed and completed by its
+  interrupts and not by a call, and until a world does that it receives as a link that names no pool.
 - **The slot is lent to the delivery of its frame, and each event posted holds it.** A whole frame is lent with one
   hold, the delivery's (`lend(pool, 1)`). The pump hands `inject` each event of the frame with the index of the
   slot, and releases the delivery's hold when the frame's last event or refusal was handed on. A frame whose event
   the consumer did not take (`block`) keeps the delivery's hold until the pump that delivers it to its end; the
   slot is where the frame waits, in place of the caller's room or the driver's frame. The slot returns to the pool
   at the release that leaves no hold, and the pump arms the next.
-- **A pump that finds no free slot stops.** It reads nothing more, as a pump stopped by `block` reads nothing:
-  the bytes stay with the driver, and the next pump arms again. This is the pool's backpressure, and it holds
+- **A pump that finds no free slot stops.** It asks the world for nothing more, as a pump stopped by `block` asks
+  for nothing: the bytes stay with the world, and the next pump arms again. This is the pool's backpressure, and it holds
   whatever the link declares for its inbox: a deployment that sizes the pool at `c` slots holds at most `c` frames
   between the wire and the end of their events' macrosteps. The instance answers whether its last pump stopped so
   (`is_starved`).
@@ -2366,11 +2382,13 @@ for both lanes alike, and the order it is built in.
 - **A saved state.** A save leaves out an entry that holds a coupled record (docs/adr/0086, section 8, item 8), and
   the machine that saved still holds the entry and its slot. A restore empties the queue it replaces, releasing
   what it held.
-- **Order.** (a) `pump_over` and `<link>_pump_over`, with a pool and a link of the conformance documents that
-  receive into it, held by each lane's host. (b) The C11 coupling: the registration, the post that holds, each
+- **Order.** (a) The reader that says what it asks for, and the gathering over a pool, in each lane's runtime;
+  then `pump_over` and `<link>_pump_over`, with a pool and a link of the conformance documents that receive into
+  it, held by each lane's host. (b) The C11 coupling: the registration, the post that holds, each
   release, and the slot. (c) The Rust coupling: `FrameHold`, the record that holds one, and the post. (d) The
   machine that talks to itself receives into a pool, so the two lanes' runs are held to one another with the slot
   lent. Each step lands with its tests.
-- **What remains**: the seam `link_rx`, whose world fills the slot it is handed; an output that borrows from the
-  frame (D4, D5), which no send makes yet, since a send encodes its value; and a length each instance negotiates,
-  which the pump is handed and no document states.
+- **What remains**: the seam `link_rx`, which declares what `Link` and `LinkFill` stand in for; a world whose
+  bus master fills the slot; an output that borrows from the frame (D4, D5), which no send makes yet, since a
+  send encodes its value; and a length an instance lends its slots at that is shorter than the pool's, which no
+  document states.
