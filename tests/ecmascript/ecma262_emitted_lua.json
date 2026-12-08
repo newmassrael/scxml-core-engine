@@ -551,6 +551,76 @@
       "expression": "_sce_engine.JSON.stringify((1 / 0))",
       "setup": "",
       "source": "JSON.stringify(1 / 0)"
+    },
+    {
+      "expression": "_sce_engine.math.fmod(7, 3)",
+      "setup": "string = 1\ntable = 2\nmath = 3\ntype = 4\ntostring = 5\ntonumber = 6\npairs = 7\nipairs = 8\nselect = 9\nerror = 10\nsetmetatable = 11\ngetmetatable = 12\nrawequal = 13\nrawget = 14\nnext = 15\npcall = 16\nrawset = 17\nxs = {1.5, 2}\no = {[\"b\"] = 1, [\"a\"] = 2}",
+      "source": "7 % 3"
+    },
+    {
+      "expression": "_sce_engine.math.floor(3.7)",
+      "setup": "string = 1\ntable = 2\nmath = 3\ntype = 4\ntostring = 5\ntonumber = 6\npairs = 7\nipairs = 8\nselect = 9\nerror = 10\nsetmetatable = 11\ngetmetatable = 12\nrawequal = 13\nrawget = 14\nnext = 15\npcall = 16\nrawset = 17\nxs = {1.5, 2}\no = {[\"b\"] = 1, [\"a\"] = 2}",
+      "source": "Math.floor(3.7)"
+    },
+    {
+      "expression": "(_sce_engine.math.pi > 3)",
+      "setup": "string = 1\ntable = 2\nmath = 3\ntype = 4\ntostring = 5\ntonumber = 6\npairs = 7\nipairs = 8\nselect = 9\nerror = 10\nsetmetatable = 11\ngetmetatable = 12\nrawequal = 13\nrawget = 14\nnext = 15\npcall = 16\nrawset = 17\nxs = {1.5, 2}\no = {[\"b\"] = 1, [\"a\"] = 2}",
+      "source": "Math.PI > 3"
+    },
+    {
+      "expression": "_sce_engine.table.concat(xs, \"-\")",
+      "setup": "string = 1\ntable = 2\nmath = 3\ntype = 4\ntostring = 5\ntonumber = 6\npairs = 7\nipairs = 8\nselect = 9\nerror = 10\nsetmetatable = 11\ngetmetatable = 12\nrawequal = 13\nrawget = 14\nnext = 15\npcall = 16\nrawset = 17\nxs = {1.5, 2}\no = {[\"b\"] = 1, [\"a\"] = 2}",
+      "source": "xs.join('-')"
+    },
+    {
+      "expression": "(function() local __t = xs _sce_engine.table.insert(__t, 3) return #__t end)()",
+      "setup": "string = 1\ntable = 2\nmath = 3\ntype = 4\ntostring = 5\ntonumber = 6\npairs = 7\nipairs = 8\nselect = 9\nerror = 10\nsetmetatable = 11\ngetmetatable = 12\nrawequal = 13\nrawget = 14\nnext = 15\npcall = 16\nrawset = 17\nxs = {1.5, 2}\no = {[\"b\"] = 1, [\"a\"] = 2}",
+      "source": "xs.push(3)"
+    },
+    {
+      "expression": "_sce_engine.JSON.stringify(xs)",
+      "setup": "string = 1\ntable = 2\nmath = 3\ntype = 4\ntostring = 5\ntonumber = 6\npairs = 7\nipairs = 8\nselect = 9\nerror = 10\nsetmetatable = 11\ngetmetatable = 12\nrawequal = 13\nrawget = 14\nnext = 15\npcall = 16\nrawset = 17\nxs = {1.5, 2}\no = {[\"b\"] = 1, [\"a\"] = 2}",
+      "source": "JSON.stringify(xs)"
+    },
+    {
+      "expression": "#_sce_engine.JSON.parse(\"{\\\"k\\\":[1,2]}\").k",
+      "setup": "string = 1\ntable = 2\nmath = 3\ntype = 4\ntostring = 5\ntonumber = 6\npairs = 7\nipairs = 8\nselect = 9\nerror = 10\nsetmetatable = 11\ngetmetatable = 12\nrawequal = 13\nrawget = 14\nnext = 15\npcall = 16\nrawset = 17\nxs = {1.5, 2}\no = {[\"b\"] = 1, [\"a\"] = 2}",
+      "source": "JSON.parse('{\"k\":[1,2]}').k.length"
+    },
+    {
+      "expression": "(\"n\" .. _scxml_tostring(2))",
+      "setup": "string = 1\ntable = 2\nmath = 3\ntype = 4\ntostring = 5\ntonumber = 6\npairs = 7\nipairs = 8\nselect = 9\nerror = 10\nsetmetatable = 11\ngetmetatable = 12\nrawequal = 13\nrawget = 14\nnext = 15\npcall = 16\nrawset = 17\nxs = {1.5, 2}\no = {[\"b\"] = 1, [\"a\"] = 2}",
+      "source": "'n' + 2"
+    },
+    {
+      "expression": "_scxml_eq(1, \"1\")",
+      "setup": "string = 1\ntable = 2\nmath = 3\ntype = 4\ntostring = 5\ntonumber = 6\npairs = 7\nipairs = 8\nselect = 9\nerror = 10\nsetmetatable = 11\ngetmetatable = 12\nrawequal = 13\nrawget = 14\nnext = 15\npcall = 16\nrawset = 17\nxs = {1.5, 2}\no = {[\"b\"] = 1, [\"a\"] = 2}",
+      "source": "1 == '1'"
+    },
+    {
+      "expression": "_typeof(xs)",
+      "setup": "string = 1\ntable = 2\nmath = 3\ntype = 4\ntostring = 5\ntonumber = 6\npairs = 7\nipairs = 8\nselect = 9\nerror = 10\nsetmetatable = 11\ngetmetatable = 12\nrawequal = 13\nrawget = 14\nnext = 15\npcall = 16\nrawset = 17\nxs = {1.5, 2}\no = {[\"b\"] = 1, [\"a\"] = 2}",
+      "source": "typeof xs"
+    },
+    {
+      "expression": "#_sce_engine.Object.keys(o)",
+      "setup": "string = 1\ntable = 2\nmath = 3\ntype = 4\ntostring = 5\ntonumber = 6\npairs = 7\nipairs = 8\nselect = 9\nerror = 10\nsetmetatable = 11\ngetmetatable = 12\nrawequal = 13\nrawget = 14\nnext = 15\npcall = 16\nrawset = 17\nxs = {1.5, 2}\no = {[\"b\"] = 1, [\"a\"] = 2}",
+      "source": "Object.keys(o).length"
+    },
+    {
+      "expression": "#_concat(_concat({}, xs), {4})",
+      "setup": "string = 1\ntable = 2\nmath = 3\ntype = 4\ntostring = 5\ntonumber = 6\npairs = 7\nipairs = 8\nselect = 9\nerror = 10\nsetmetatable = 11\ngetmetatable = 12\nrawequal = 13\nrawget = 14\nnext = 15\npcall = 16\nrawset = 17\nxs = {1.5, 2}\no = {[\"b\"] = 1, [\"a\"] = 2}",
+      "source": "[].concat(xs, [4]).length"
+    },
+    {
+      "expression": "_scxml_truthy(xs)",
+      "setup": "string = 1\ntable = 2\nmath = 3\ntype = 4\ntostring = 5\ntonumber = 6\npairs = 7\nipairs = 8\nselect = 9\nerror = 10\nsetmetatable = 11\ngetmetatable = 12\nrawequal = 13\nrawget = 14\nnext = 15\npcall = 16\nrawset = 17\nxs = {1.5, 2}\no = {[\"b\"] = 1, [\"a\"] = 2}",
+      "source": "xs"
+    },
+    {
+      "expression": "parseInt(\"42\")",
+      "setup": "string = 1\ntable = 2\nmath = 3\ntype = 4\ntostring = 5\ntonumber = 6\npairs = 7\nipairs = 8\nselect = 9\nerror = 10\nsetmetatable = 11\ngetmetatable = 12\nrawequal = 13\nrawget = 14\nnext = 15\npcall = 16\nrawset = 17\nxs = {1.5, 2}\no = {[\"b\"] = 1, [\"a\"] = 2}",
+      "source": "parseInt('42')"
     }
   ]
 }

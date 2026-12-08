@@ -939,6 +939,119 @@
       "form": "value",
       "expect": {"string": "null"},
       "clause": "15.12.3 JSON.stringify of a non-finite Number is null"
+    },
+    {
+      "group": "library-names",
+      "note": "A document's variable is a Lua global under its id, in the table Lua's library is read from, and every name below is an id. The runtime and the emitted Lua read the library from `_sce_engine`, which no id can spell (docs/adr/0213, step 5c), so each answer is the one it is without the variables.",
+      "setup": "var string = 1; var table = 2; var math = 3; var type = 4; var tostring = 5; var tonumber = 6; var pairs = 7; var ipairs = 8; var select = 9; var error = 10; var setmetatable = 11; var getmetatable = 12; var rawequal = 13; var rawget = 14; var next = 15; var pcall = 16; var rawset = 17; var xs = [1.5, 2]; var o = {b: 1, a: 2};",
+      "source": "7 % 3",
+      "form": "value",
+      "expect": {"number": 1},
+      "clause": "11.5.3 the % operator, with Lua's library names taken by variables"
+    },
+    {
+      "group": "library-names",
+      "setup": "var string = 1; var table = 2; var math = 3; var type = 4; var tostring = 5; var tonumber = 6; var pairs = 7; var ipairs = 8; var select = 9; var error = 10; var setmetatable = 11; var getmetatable = 12; var rawequal = 13; var rawget = 14; var next = 15; var pcall = 16; var rawset = 17; var xs = [1.5, 2]; var o = {b: 1, a: 2};",
+      "source": "Math.floor(3.7)",
+      "form": "value",
+      "expect": {"number": 3},
+      "clause": "15.8.2.9 Math.floor, with Lua's library names taken by variables"
+    },
+    {
+      "group": "library-names",
+      "setup": "var string = 1; var table = 2; var math = 3; var type = 4; var tostring = 5; var tonumber = 6; var pairs = 7; var ipairs = 8; var select = 9; var error = 10; var setmetatable = 11; var getmetatable = 12; var rawequal = 13; var rawget = 14; var next = 15; var pcall = 16; var rawset = 17; var xs = [1.5, 2]; var o = {b: 1, a: 2};",
+      "source": "Math.PI > 3",
+      "form": "value",
+      "expect": {"bool": true},
+      "clause": "15.8.1.6 Math.PI, with Lua's library names taken by variables"
+    },
+    {
+      "group": "library-names",
+      "setup": "var string = 1; var table = 2; var math = 3; var type = 4; var tostring = 5; var tonumber = 6; var pairs = 7; var ipairs = 8; var select = 9; var error = 10; var setmetatable = 11; var getmetatable = 12; var rawequal = 13; var rawget = 14; var next = 15; var pcall = 16; var rawset = 17; var xs = [1.5, 2]; var o = {b: 1, a: 2};",
+      "source": "xs.join('-')",
+      "form": "value",
+      "expect": {"string": "1.5-2"},
+      "clause": "15.4.4.5 Array.prototype.join, with Lua's library names taken by variables"
+    },
+    {
+      "group": "library-names",
+      "setup": "var string = 1; var table = 2; var math = 3; var type = 4; var tostring = 5; var tonumber = 6; var pairs = 7; var ipairs = 8; var select = 9; var error = 10; var setmetatable = 11; var getmetatable = 12; var rawequal = 13; var rawget = 14; var next = 15; var pcall = 16; var rawset = 17; var xs = [1.5, 2]; var o = {b: 1, a: 2};",
+      "source": "xs.push(3)",
+      "form": "value",
+      "expect": {"number": 3},
+      "clause": "15.4.4.7 Array.prototype.push, with Lua's library names taken by variables"
+    },
+    {
+      "group": "library-names",
+      "setup": "var string = 1; var table = 2; var math = 3; var type = 4; var tostring = 5; var tonumber = 6; var pairs = 7; var ipairs = 8; var select = 9; var error = 10; var setmetatable = 11; var getmetatable = 12; var rawequal = 13; var rawget = 14; var next = 15; var pcall = 16; var rawset = 17; var xs = [1.5, 2]; var o = {b: 1, a: 2};",
+      "source": "JSON.stringify(xs)",
+      "form": "value",
+      "expect": {"string": "[1.5,2]"},
+      "clause": "15.12.3 JSON.stringify, with Lua's library names taken by variables"
+    },
+    {
+      "group": "library-names",
+      "setup": "var string = 1; var table = 2; var math = 3; var type = 4; var tostring = 5; var tonumber = 6; var pairs = 7; var ipairs = 8; var select = 9; var error = 10; var setmetatable = 11; var getmetatable = 12; var rawequal = 13; var rawget = 14; var next = 15; var pcall = 16; var rawset = 17; var xs = [1.5, 2]; var o = {b: 1, a: 2};",
+      "source": "JSON.parse('{\"k\":[1,2]}').k.length",
+      "form": "value",
+      "expect": {"number": 2},
+      "clause": "15.12.2 JSON.parse, with Lua's library names taken by variables"
+    },
+    {
+      "group": "library-names",
+      "setup": "var string = 1; var table = 2; var math = 3; var type = 4; var tostring = 5; var tonumber = 6; var pairs = 7; var ipairs = 8; var select = 9; var error = 10; var setmetatable = 11; var getmetatable = 12; var rawequal = 13; var rawget = 14; var next = 15; var pcall = 16; var rawset = 17; var xs = [1.5, 2]; var o = {b: 1, a: 2};",
+      "source": "'n' + 2",
+      "form": "value",
+      "expect": {"string": "n2"},
+      "clause": "11.6.1 the + operator on a String, with Lua's library names taken by variables"
+    },
+    {
+      "group": "library-names",
+      "setup": "var string = 1; var table = 2; var math = 3; var type = 4; var tostring = 5; var tonumber = 6; var pairs = 7; var ipairs = 8; var select = 9; var error = 10; var setmetatable = 11; var getmetatable = 12; var rawequal = 13; var rawget = 14; var next = 15; var pcall = 16; var rawset = 17; var xs = [1.5, 2]; var o = {b: 1, a: 2};",
+      "source": "1 == '1'",
+      "form": "condition",
+      "expect": {"bool": true},
+      "clause": "11.9.3 abstract equality, with Lua's library names taken by variables"
+    },
+    {
+      "group": "library-names",
+      "setup": "var string = 1; var table = 2; var math = 3; var type = 4; var tostring = 5; var tonumber = 6; var pairs = 7; var ipairs = 8; var select = 9; var error = 10; var setmetatable = 11; var getmetatable = 12; var rawequal = 13; var rawget = 14; var next = 15; var pcall = 16; var rawset = 17; var xs = [1.5, 2]; var o = {b: 1, a: 2};",
+      "source": "typeof xs",
+      "form": "value",
+      "expect": {"string": "object"},
+      "clause": "11.4.3 typeof, with Lua's library names taken by variables"
+    },
+    {
+      "group": "library-names",
+      "setup": "var string = 1; var table = 2; var math = 3; var type = 4; var tostring = 5; var tonumber = 6; var pairs = 7; var ipairs = 8; var select = 9; var error = 10; var setmetatable = 11; var getmetatable = 12; var rawequal = 13; var rawget = 14; var next = 15; var pcall = 16; var rawset = 17; var xs = [1.5, 2]; var o = {b: 1, a: 2};",
+      "source": "Object.keys(o).length",
+      "form": "value",
+      "expect": {"number": 2},
+      "clause": "15.2.3.14 Object.keys, with Lua's library names taken by variables"
+    },
+    {
+      "group": "library-names",
+      "setup": "var string = 1; var table = 2; var math = 3; var type = 4; var tostring = 5; var tonumber = 6; var pairs = 7; var ipairs = 8; var select = 9; var error = 10; var setmetatable = 11; var getmetatable = 12; var rawequal = 13; var rawget = 14; var next = 15; var pcall = 16; var rawset = 17; var xs = [1.5, 2]; var o = {b: 1, a: 2};",
+      "source": "[].concat(xs, [4]).length",
+      "form": "value",
+      "expect": {"number": 3},
+      "clause": "15.4.4.4 Array.prototype.concat, with Lua's library names taken by variables"
+    },
+    {
+      "group": "library-names",
+      "setup": "var string = 1; var table = 2; var math = 3; var type = 4; var tostring = 5; var tonumber = 6; var pairs = 7; var ipairs = 8; var select = 9; var error = 10; var setmetatable = 11; var getmetatable = 12; var rawequal = 13; var rawget = 14; var next = 15; var pcall = 16; var rawset = 17; var xs = [1.5, 2]; var o = {b: 1, a: 2};",
+      "source": "xs",
+      "form": "condition",
+      "expect": {"bool": true},
+      "clause": "9.2 ToBoolean of an Object, with Lua's library names taken by variables"
+    },
+    {
+      "group": "library-names",
+      "setup": "var string = 1; var table = 2; var math = 3; var type = 4; var tostring = 5; var tonumber = 6; var pairs = 7; var ipairs = 8; var select = 9; var error = 10; var setmetatable = 11; var getmetatable = 12; var rawequal = 13; var rawget = 14; var next = 15; var pcall = 16; var rawset = 17; var xs = [1.5, 2]; var o = {b: 1, a: 2};",
+      "source": "parseInt('42')",
+      "form": "value",
+      "expect": {"number": 42},
+      "clause": "15.1.2.2 parseInt, with Lua's library names taken by variables"
     }
   ]
 }
