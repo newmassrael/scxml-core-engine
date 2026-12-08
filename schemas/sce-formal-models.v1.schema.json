@@ -58,14 +58,15 @@
         },
         "promise": {
           "$ref": "#/definitions/name",
-          "description": "The temporal property that states the refinement of the abstract module `refines` names."
+          "description": "The temporal property that states the refinement of the module `refines` names. Every holding run checks it, and each run that takes a part out says whether it is broken."
         },
         "refines": {
-          "$ref": "#/definitions/name"
+          "$ref": "#/definitions/name",
+          "description": "The module this one refines: another module of the manifest, abstract or with runs of its own, which may refine a third. No module refines itself, in one step or through others, and a holding run gives no part of a module it refines another value than the one that keeps the part in (docs/adr/0211, D14)."
         },
         "abstract": {
           "type": "boolean",
-          "description": "A promise, run only by what refines it."
+          "description": "A promise with no run of its own: read whole by a person, run only by what refines it, and refining nothing."
         },
         "progress": {
           "type": "array",

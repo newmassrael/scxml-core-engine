@@ -23,8 +23,11 @@
 //!   with no value (docs/adr/0170, the amendment that states the frame, item
 //!   6): a contract module's `UNCHANGED` of a field its frame does not list,
 //!   taken out, shows that the module holds every such field.
-//! - A module with a PROMISE refines an abstract module (ADR 0115, D1 and D2).
-//!   Its holding configurations check the refinement, and each run that takes a
+//! - A module with a PROMISE refines another the manifest declares (ADR 0115,
+//!   D1 and D2; docs/adr/0211, D14): an ABSTRACT module, which has no run and
+//!   is read whole by a person, or a model with runs of its own, which may
+//!   refine a third. Its holding configurations check the refinement, of the
+//!   refined model with no part of it taken out, and each run that takes a
 //!   part out says whether the promise is broken without it: where it is, TLC
 //!   must find a violation of it too, and where it is not, the run says why the
 //!   part is there.
@@ -627,6 +630,28 @@ pub(crate) fn listed(names: &BTreeSet<String>) -> String {
     format!("[{}]", quoted.join(", "))
 }
 
+/// The models `model` refines, nearest first: the one it names, the one that
+/// one names, and so on, to a model that refines nothing or names a module the
+/// manifest does not declare (docs/adr/0211, D14). It stops before a model it
+/// has passed, `model` among them, so a circle of refinements ends; the last
+/// model of a circle through `model` is the one that names it.
+fn refined_by<'a>(manifest: &'a Manifest, model: &'a Model) -> Vec<&'a Model> {
+    let mut chain: Vec<&Model> = Vec::new();
+    let mut at = model;
+    while let Some(next) = at
+        .refines
+        .as_deref()
+        .and_then(|refines| manifest.models.iter().find(|m| m.module == refines))
+    {
+        if next.module == model.module || chain.iter().any(|m| m.module == next.module) {
+            break;
+        }
+        chain.push(next);
+        at = next;
+    }
+    chain
+}
+
 /// What is wrong with the declaration itself, each as one line.
 pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
     let mut problems = Vec::new();
@@ -694,6 +719,13 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
                     "{name}: an abstract module has no step to prove an invariant of; what refines it has"
                 ));
             }
+            // A refinement is shown by a run that checks it, and an abstract
+            // module has none: one that refines another is a model with runs.
+            if model.refines.is_some() {
+                problems.push(format!(
+                    "{name}: an abstract module has no run that checks what it refines"
+                ));
+            }
         } else if !model.runs.iter().any(RunDecl::holds) {
             problems.push(format!("{name}: no run says the whole protocol holds"));
         }
@@ -708,14 +740,26 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
                 "{name}: a promise and what it refines are declared together"
             ));
         }
+        // docs/adr/0211, D14: what a model refines is a module the manifest
+        // declares, abstract or with runs of its own, and never the model
+        // itself, in one step or through others.
+        let refined = refined_by(manifest, model);
         if let Some(refines) = &model.refines {
-            if !manifest
-                .models
-                .iter()
-                .any(|m| &m.module == refines && m.is_abstract)
-            {
+            if !manifest.models.iter().any(|m| &m.module == refines) {
                 problems.push(format!(
-                    "{name}: refines {refines}, which is no abstract module"
+                    "{name}: refines {refines}, which the manifest does not declare"
+                ));
+            }
+            let last = refined.last().copied().unwrap_or(model);
+            if last.refines.as_deref() == Some(name.as_str()) {
+                let through: Vec<&str> = refined
+                    .iter()
+                    .map(|m| m.module.as_str())
+                    .chain(std::iter::once(name.as_str()))
+                    .collect();
+                problems.push(format!(
+                    "{name}: refines {}: a module is not what it refines",
+                    through.join(", which refines ")
                 ));
             }
         }
@@ -767,6 +811,29 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
             if run.holds() {
                 if !off.is_empty() {
                     problems.push(format!("{config}: holds, with {} taken out", listed(&off)));
+                }
+                // The promise a holding run checks is of the refined model
+                // whole. A constant named as a part of that model is the
+                // part, as it is to a module that extends the model or
+                // instantiates it with no substitution for the constant.
+                let given = constants_of(&text);
+                for target in &refined {
+                    let less: BTreeSet<String> = target
+                        .parts
+                        .iter()
+                        .filter(|(part, whole)| {
+                            !off.contains(*part)
+                                && given.get(*part).is_some_and(|value| value != *whole)
+                        })
+                        .map(|(part, _)| part.clone())
+                        .collect();
+                    if !less.is_empty() {
+                        problems.push(format!(
+                            "{config}: holds, with {} taken out of {}, which {name} refines",
+                            listed(&less),
+                            target.module
+                        ));
+                    }
                 }
                 if run.recorded_states().is_none() {
                     problems.push(format!(
@@ -2085,6 +2152,47 @@ mod tests {
             manifest
         }
 
+        /// A model of one part and two runs, as M is, its files written
+        /// beside the manifest.
+        fn model(&self, module: &str) -> Value {
+            self.put(&format!("{module}.tla"), "");
+            self.write(&format!("{module}.cfg"), &[("Gate", "TRUE")]);
+            self.write(&format!("{module}_without_gate.cfg"), &[("Gate", "FALSE")]);
+            json!({
+                "module": module, "parts": {"Gate": "TRUE"}, "no_progress": "a model of one step",
+                "runs": [
+                    {"config": format!("{module}.cfg"), "expect": "holds", "states": 7},
+                    {
+                        "config": format!("{module}_without_gate.cfg"), "expect": "violates",
+                        "invariant": "Safe", "without": "Gate",
+                    },
+                ],
+            })
+        }
+
+        /// The promising manifest with S a model with runs of its own, as
+        /// [`Fixture::model`] writes one, in place of the abstract module.
+        fn refining_a_model(&self) -> Value {
+            let mut manifest = self.promising();
+            manifest["models"][1] = self.model("S");
+            manifest
+        }
+
+        /// The model at `index` of `manifest`, as [`Fixture::model`] wrote
+        /// it, made to refine `refines`: its holding run checks the promise
+        /// and its other run breaks it.
+        fn refine(&self, manifest: &mut Value, index: usize, refines: &str) {
+            let model = &mut manifest["models"][index];
+            let config = model["runs"][0]["config"]
+                .as_str()
+                .expect("a configuration")
+                .to_string();
+            model["promise"] = json!("Refines");
+            model["refines"] = json!(refines);
+            model["runs"][1]["promise"] = json!("broken");
+            self.append(&config, "PROPERTIES\n    Refines\n");
+        }
+
         fn progressing(&self) -> Value {
             let mut manifest = self.manifest();
             manifest["models"][0]["progress"] = json!(["Ends"]);
@@ -2653,12 +2761,161 @@ mod tests {
         assert!(f.finds(&manifest, "nothing refines"));
     }
 
+    /// Turns red if what a model refines need not be a module of the manifest.
     #[test]
-    fn a_promise_that_refines_no_abstract_module_is_found() {
+    fn a_promise_that_refines_no_declared_module_is_found() {
         let f = Fixture::new();
         let mut manifest = f.promising();
         manifest["models"][0]["refines"] = json!("Nobody");
-        assert!(f.finds(&manifest, "no abstract module"));
+        assert!(f.finds(
+            &manifest,
+            "M: refines Nobody, which the manifest does not declare"
+        ));
+    }
+
+    /// docs/adr/0211, D14: what is refined may be a model with runs of its
+    /// own. Turns red if the judge asks that it be abstract.
+    #[test]
+    fn a_promise_that_refines_a_model_with_runs_of_its_own_is_clean() {
+        let f = Fixture::new();
+        let manifest = f.refining_a_model();
+        assert_eq!(f.declared(&manifest), Vec::<String>::new());
+    }
+
+    /// M refines S, which has runs of its own and refines the abstract T.
+    /// Turns red if a model that is refined may not refine.
+    #[test]
+    fn a_chain_of_refinements_is_clean() {
+        let f = Fixture::new();
+        let mut manifest = f.refining_a_model();
+        f.refine(&mut manifest, 1, "T");
+        f.put("T.tla", "");
+        manifest["models"]
+            .as_array_mut()
+            .expect("models")
+            .push(json!({"module": "T", "abstract": true, "runs": []}));
+        assert_eq!(f.declared(&manifest), Vec::<String>::new());
+    }
+
+    /// Turns red if the walk along what a model refines does not end at a
+    /// circle, or a circle is not named from each model on it.
+    #[test]
+    fn a_circle_of_refinements_is_found_from_each_model_on_it() {
+        let f = Fixture::new();
+        let mut manifest = f.refining_a_model();
+        f.refine(&mut manifest, 1, "M");
+        let found = f.declared(&manifest);
+        for circle in [
+            "M: refines S, which refines M: a module is not what it refines",
+            "S: refines M, which refines S: a module is not what it refines",
+        ] {
+            assert!(found.iter().any(|problem| problem == circle), "{found:?}");
+        }
+    }
+
+    #[test]
+    fn a_model_that_refines_itself_is_found() {
+        let f = Fixture::new();
+        let mut manifest = f.promising();
+        manifest["models"][0]["refines"] = json!("M");
+        assert!(f.finds(&manifest, "M: refines M: a module is not what it refines"));
+    }
+
+    /// A model that only leads into a circle is not on it: the models of the
+    /// circle say so, once each. Turns red if the walk does not end there.
+    #[test]
+    fn a_model_that_leads_into_a_circle_is_not_on_it() {
+        let f = Fixture::new();
+        let mut manifest = f.refining_a_model();
+        f.refine(&mut manifest, 1, "T");
+        manifest["models"]
+            .as_array_mut()
+            .expect("models")
+            .push(f.model("T"));
+        f.refine(&mut manifest, 2, "S");
+        let found = f.declared(&manifest);
+        let circles: Vec<&String> = found
+            .iter()
+            .filter(|problem| problem.contains("is not what it refines"))
+            .collect();
+        assert_eq!(
+            circles,
+            [
+                "S: refines T, which refines S: a module is not what it refines",
+                "T: refines S, which refines T: a module is not what it refines",
+            ]
+        );
+    }
+
+    /// Turns red if an abstract module may have a run now that what is
+    /// refined may.
+    #[test]
+    fn an_abstract_module_with_a_run_is_found() {
+        let f = Fixture::new();
+        let mut manifest = f.promising();
+        f.write("S.cfg", &[("Part", "TRUE")]);
+        manifest["models"][1]["runs"] =
+            json!([{"config": "S.cfg", "expect": "holds", "states": 7}]);
+        assert!(f.finds(
+            &manifest,
+            "S: an abstract module is run by what refines it, not by itself"
+        ));
+    }
+
+    /// Turns red if a refinement no run checks is taken as declared.
+    #[test]
+    fn an_abstract_module_that_refines_is_found() {
+        let f = Fixture::new();
+        let mut manifest = f.promising();
+        manifest["models"][1]["promise"] = json!("Refines");
+        manifest["models"][1]["refines"] = json!("T");
+        f.put("T.tla", "");
+        manifest["models"]
+            .as_array_mut()
+            .expect("models")
+            .push(json!({"module": "T", "abstract": true, "runs": []}));
+        assert!(f.finds(
+            &manifest,
+            "S: an abstract module has no run that checks what it refines"
+        ));
+    }
+
+    /// A holding run checks the promise of the refined model whole: one that
+    /// gives a part of that model another value refines less than it says,
+    /// next to it or further along the chain. Turns red if the parts of what
+    /// is refined are not read.
+    #[test]
+    fn a_holding_run_that_takes_a_part_out_of_what_it_refines_is_found() {
+        let f = Fixture::new();
+        let manifest = f.refining_a_model();
+        f.write("M.cfg", &[("Part", "TRUE"), ("Gate", "TRUE")]);
+        f.append("M.cfg", "PROPERTIES\n    Refines\n");
+        assert_eq!(f.declared(&manifest), Vec::<String>::new());
+        f.write("M.cfg", &[("Part", "TRUE"), ("Gate", "FALSE")]);
+        f.append("M.cfg", "PROPERTIES\n    Refines\n");
+        assert_eq!(
+            f.declared(&manifest),
+            ["M.cfg: holds, with ['Gate'] taken out of S, which M refines"]
+        );
+
+        let mut chain = f.refining_a_model();
+        f.refine(&mut chain, 1, "T");
+        chain["models"]
+            .as_array_mut()
+            .expect("models")
+            .push(f.model("T"));
+        chain["models"][2]["parts"] = json!({"Latch": "TRUE"});
+        chain["models"][2]["runs"][1]["without"] = json!("Latch");
+        f.write("T.cfg", &[("Latch", "TRUE")]);
+        f.write("T_without_gate.cfg", &[("Latch", "FALSE")]);
+        f.write("S.cfg", &[("Gate", "TRUE"), ("Latch", "TRUE")]);
+        f.append("S.cfg", "PROPERTIES\n    Refines\n");
+        f.write("M.cfg", &[("Part", "TRUE"), ("Latch", "FALSE")]);
+        f.append("M.cfg", "PROPERTIES\n    Refines\n");
+        assert_eq!(
+            f.declared(&chain),
+            ["M.cfg: holds, with ['Latch'] taken out of T, which M refines"]
+        );
     }
 
     #[test]

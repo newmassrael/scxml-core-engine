@@ -5,9 +5,9 @@
 - Date: 2026-12-08
 - Amends ADR 0146 (it gains the line "Amended by: ADR 0211"): D1 (what a judge's exit says of TLC's own statuses, a
   property a run violates among several, a module SANY refuses), D5 (the traces manifest gains `events`, and the
-  event run format is a wire surface) and D7 (a consumer with several manifests). Amends ADR 0115 (the same line): D4
-  (a run of code that is no document's, read against a model a person wrote) and D5 (a generated module beside a
-  manifest names the semantics it was written against).
+  event run format is a wire surface) and D7 (a consumer with several manifests). Amends ADR 0115 (the same line): D1
+  and D2 (what a module refines need not be abstract), D4 (a run of code that is no document's, read against a model
+  a person wrote) and D5 (a generated module beside a manifest names the semantics it was written against).
 - Also amends `docs/formal/README.md` (a consumer's section), `SCE_WIRE_CONTRACTS.md` (one surface added, two
   amended) and the two formal manifests' schemas.
 - Scope: `sce-build` (the module `formal`: `models`, `traces`, the generator's module heads), `schemas/`,
@@ -20,6 +20,7 @@
   directories under it, and a gate of its own that runs their configurations until this judge reads them; and it
   keeps a checker of its own for the recorded runs of a C interface, read against a model it wrote by hand as the
   composition of two services. It asks for the judge to take both, so that the gate and the checker are deleted.
+  The same day it asked that a module with runs of its own may be what another refines (D14).
 
 ## Context
 
@@ -52,6 +53,13 @@ Read side by side, the three trace modules the judge writes and the one the cons
 four maps: a sequence of rows, a cursor, a next-state relation that takes the action the row at the cursor maps to
 and moves the cursor, perhaps steps the run does not record that leave it, and the invariant that the cursor has
 not passed the last row.
+
+**What is refined.** ADR 0115 D1 called the module a protocol refines its abstract module, and the models judge read
+one mark, `abstract`, for two facts: that a module is what another refines, and that it has no run of its own. The
+consumer's promise for one of its presets is a model with four holding runs and six that break it, each taking out one
+part it assumes; a second module adds a clause to it and refines it, and a third refines the second. The judge refused
+the two declarations (`refines .., which is no abstract module`), and marking the first module abstract would have
+refused its ten runs.
 
 ## The textbook structure
 
@@ -294,7 +302,54 @@ The declarations of an event run are those of every other kind of run.
 `schemas/sce-event-run.v1.schema.json` is added, `pre-release`, with its status constant beside its reader
 (`sce-build/src/event_run.rs`) and a row of `SCE_WIRE_CONTRACTS.md`. The traces manifest's `events` is an addition
 the `pre-release` surface takes without a `v` bump, as `observed`, `doors` and `links` were. The models
-manifest's shape does not change; what a `property` beside others means does (D4), and its schema says so.
+manifest's shape does not change; what a `property` beside others means does (D4), and what `refines` may name
+(D14), and its schema says both.
+
+### D14. What a model refines is any other module of the manifest, and `abstract` says only that a module has no run
+
+Refinement is a relation between two specifications, and it is transitive (Abadi and Lamport 1991): in a chain where A
+implements B and B implements C, B is refined and refines. That a module has no run of its own is another fact. The
+two are told apart.
+
+- **`refines` names any module the manifest declares**, abstract or with runs of its own, and that module may refine a
+  third. Refused by name: a module the manifest does not declare (`M: refines N, which the manifest does not
+  declare`), and a module that refines itself, in one step or through others, said of each module on the circle (`M:
+  refines S, which refines M: a module is not what it refines`). A model names one module, so what a manifest can
+  write is chains that meet, never a module with two promises: a module that is a behaviour of two declares one as its
+  promise and checks the other as a property, which ADR 0115 D5 gives a run that breaks it.
+- **`abstract` says that a module has no run of its own**, and everything that followed from that stays: nothing
+  judges it from above, so it is short and read whole by a person (ADR 0115 D1), the isolation judge holds it whole
+  (ADR 0115 D11), it has no invariant to prove, and something refines it. It refines nothing: a refinement is shown by
+  a run that checks it, and a module with such a run is a model (`S: an abstract module has no run that checks what it
+  refines`). Before this record the judge took an abstract module that named another, and no run checked what it said.
+- **What the requirement guarded, and what guards it for a model with runs.** Read from the judge and from ADR 0115,
+  asking that the refined module be abstract gave three things. *It is declared*: now a rule of its own. *It is a text
+  held whole*, against a promise weakened in the commit that changes the code: a model with runs is held from both
+  sides and not by its text. Narrowed, it is refused by the run of what refines it; widened, by its own holding runs,
+  which check its properties at recorded counts of states, each property with a run that breaks it and each part with
+  a run without it (ADR 0115 D5; a model with no holding run is refused). What a user relies on at the top of a chain
+  is an abstract module, whole, or the properties a model's holding runs check, and the isolation judge holds both as
+  it did. The specification of a model in the middle is mechanism. *It has no part*: an abstract module has no run, so
+  no constant of it can be a part, and a model with runs has parts. A holding run of a refining model whose
+  configuration gives a part of a refined model another value than the one that keeps it in checks the promise of less
+  than that model, and is refused (`M.cfg: holds, with ['Gate'] taken out of S, which M refines`), for every model
+  along the chain. The judge reads the configuration: a constant named as a part of a refined model is that part, as
+  it is in TLA+ for a module that extends the model, or instantiates it with no substitution for the constant; a
+  substitution written in an `INSTANCE` is text of the module, read with the mapping. A run that takes a part out is
+  not held to this. It says whether the promise is broken or kept, as before, and where the refined model has the part
+  too, "kept" with its reason is how a run says that the two weaken together.
+- **What a `refines` makes the judge run does not depend on what is refined.** The judge builds no run from `refines`.
+  The module states the refinement as a temporal property, the `promise`, by extending the refined module or
+  instantiating it under the mapping; every holding run checks it; a run that takes a part out is checked again with
+  the promise alone where it says broken or kept. No step of that reads whether the refined module is abstract, and
+  none is changed.
+- **Not judged, as before**: that the property `promise` names states the specification of the module `refines` names.
+  It is a definition of the module, read by a person and held by the isolation judge as a property a holding run
+  checks.
+
+In this repository nothing is declared again. Every module refined in `docs/formal/models.json` is abstract and has no
+part. The three timed modules extend their untimed modules, and what `TimedRefines` states is Appendix D's
+specification with its fairness earned from the clock, so `AppendixD` is the module they name.
 
 ## Consequences
 
@@ -308,6 +363,8 @@ manifest's shape does not change; what a `property` beside others means does (D4
 - The traces judge still admits Apalache before it reads which kinds of run a manifest declares, so a manifest of
   event runs alone needs it installed though no run of it is asked. That is as it was for a manifest of doors'
   runs alone, and is not changed here.
+- A promise may be a model with runs of its own, and a chain of refinements is declared as it is. A manifest this
+  judge took is taken still, but for one shape: an abstract module that names what it refines, which no run checked.
 
 ## Alternatives rejected
 
@@ -339,6 +396,16 @@ manifest's shape does not change; what a `property` beside others means does (D4
   format through a lowering the judge does in Rust (rows numbered, values typed), and a module of this repository's
   `docs/formal` that no manifest's run declares would be refused by the models judge. They are the same module
   through the same writer (D7); the map is where its lowering is.
+- **A mark on the refined module that lets it have runs** (the consumer's other form). The manifest says which module
+  is refined in one place, the `refines` of the model that refines it, and the judge reads it there for an abstract
+  module already (`an abstract module nothing refines`). A mark on the refined module would say it a second time, with
+  a rule to hold the two equal: a marked module nothing refines, an unmarked one something does. `abstract` stays a
+  mark because nothing else says it: that a person reads the module whole and no run is its own.
+- **Read `abstract` off a module with no run.** A model whose runs were taken out would become a promise held by
+  reading alone, with nobody having said so.
+- **Hold a refined model whole, as an abstract module is held.** A model with runs holds the actions its violating
+  runs put in place of its own, and its bounds; a change of any of them beside the configuration that uses it would be
+  refused. What a user relies on is held already (D14).
 
 ## Order of work
 
@@ -349,11 +416,12 @@ Each step lands with a test that fails without it.
 3. D6: the line in the generator's four heads and the judge's refusal. The committed models are regenerated by the
    landing (`regen-formal-models`), not by this change.
 4. D7: `traces::cursor`, with the door's and the link's modules written through it, their text unchanged.
-5. D8: `event_run.rs`, its schema and its registry row.
-6. D9 to D12: `traces::events`, the manifest's schema, the fixture `sce-build/tests/fixtures/formal_events` (two
+5. D14: the rules of `refines` and `abstract` in `models.rs`.
+6. D8: `event_run.rs`, its schema and its registry row.
+7. D9 to D12: `traces::events`, the manifest's schema, the fixture `sce-build/tests/fixtures/formal_events` (two
    services composed, a map module, an accepted run of two sessions with its altered runs, and two controls), and
    the gate.
-7. `docs/formal/README.md`: what a consumer writes.
+8. `docs/formal/README.md`: what a consumer writes.
 
 ## Sources
 
