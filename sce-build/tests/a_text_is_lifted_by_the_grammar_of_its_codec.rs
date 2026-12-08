@@ -304,27 +304,32 @@ fn generate_rust(body: &str) -> (bool, String, String) {
 /// The reader's module in the runtime the Rust machine calls.
 const TEXT: &str = "::sce_forge_runtime::grammar::text";
 
-/// D6 and D12: Rust writes the lift as a read of the text by the plan the
-/// codec's unit prints, into a value its binder builds site by site, the
-/// number of a numeric identifier written where its case is proven and an
-/// identifier pushed onto its list; the value replaces the location whole, and
+/// D6 and D12, docs/adr/0208: Rust writes the lift as a call of the entry
+/// point the codec's unit prints, `read`, in a workspace of the statement the
+/// unit sizes from the text's bound of 64 bytes, its value named in the
+/// machine's storage; the value read is made the machine's at any depth, a list
+/// of identifiers element by element and each identifier case by case from the
+/// union the unit's types declare; the value replaces the location whole, and
 /// a refusal is kept by each code of the reader, with the bound it broke and
-/// the offset of the byte it refused. Turns red if the lowering names another
-/// plan, leaves a site or a code without an arm, or drops the offset.
+/// the offset of the byte it refused. The machine prints no binder of its own:
+/// the unit's is the only one. Turns red if the lowering calls another entry
+/// point, sizes the workspace by another bound, prints a binder, leaves a code
+/// without an arm, or drops the offset.
 #[test]
 fn rust_writes_a_lift_by_a_codec_as_a_read_by_its_plan() {
     let (ok, said, written) = generate_rust(&by_codec());
     assert!(ok, "Rust serves a lift by a codec:\n{said}");
     for needle in [
         "// docs/adr/0163: <sce:lift text=\"_event.data.text\" codec=\"VersionText\">".to_string(),
-        format!("{TEXT}::read(&super::codec_semver_text::PLAN, "),
-        format!("{TEXT}::workspace_bytes(64, super::codec_semver_text::PLAN.tabulated_states, "),
-        format!("[{TEXT}::Step::Index(0); super::codec_semver_text::PLAN.depth]"),
-        format!("impl {TEXT}::Bind for ProbeCodecSemverTextTextBind<'_> {{"),
-        format!("{TEXT}::decimal(lexeme)?"),
-        format!("{TEXT}::text(lexeme, "),
-        "proven_numeric_mut()".to_string(),
-        ".push(".to_string(),
+        "let mut sce_workspace = super::codec_semver_text::Workspace::<{ \
+         super::codec_semver_text::workspace_bytes(64) }>::new();"
+            .to_string(),
+        "let sce_read: ::core::result::Result<super::codec_semver_text::Value::<SceStorage>, _> = \
+         super::codec_semver_text::read(&"
+            .to_string(),
+        "Ok(sce_value) => ".to_string(),
+        "::BoundedList::widened_map(&sce_value.pre, |v| ".to_string(),
+        "union_semver_identifier::UnionSemverIdentifier::Numeric(v) => ".to_string(),
         format!("{TEXT}::Code::Unexpected => "),
         format!("{TEXT}::Code::NulInText => "),
         "sce_refusal.bound().and_then(|bound| u32::try_from(bound).ok())".to_string(),
@@ -339,4 +344,14 @@ fn rust_writes_a_lift_by_a_codec_as_a_read_by_its_plan() {
         !written.contains("::sce_forge_runtime::grammar::json"),
         "a lift by a codec reads no JSON:\n{written}"
     );
+    for printed_by_the_unit in [
+        format!("{TEXT}::Bind for"),
+        format!("{TEXT}::decimal(lexeme)"),
+        "codec_semver_text::PLAN".to_string(),
+    ] {
+        assert!(
+            !written.contains(&printed_by_the_unit),
+            "the machine names `{printed_by_the_unit}`, which only the codec's unit prints:\n{written}"
+        );
+    }
 }
