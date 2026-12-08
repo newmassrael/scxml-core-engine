@@ -1473,6 +1473,7 @@ constructs that had no translation. Four of D17's items are built for it, and on
   `<sce:call>` statement, a constant, a text appended as its bytes, a return of no value; an algorithm that calls
   itself; and a callee that is no algorithm (a codec, a host operation). A byte string or a text parameter that states
   no bound takes an argument of any bound until ADR 0169 D2.4 bounds every parameter. Observers call no algorithm.
+  A record local and a walk over a list a parameter takes are written since 2026-12-08 (the amendment below).
 - **What the lanes do not yet do.** No lane fails a pass past `max-iter`: the lanes run the loop on, so a model whose
   algorithm reaches `loop-passes` and a lane's run of it part there, which the replay reports. No lane's harness gives
   a deployed value or an input from a scenario (ADR 0115 D15's amendment).
@@ -1481,6 +1482,72 @@ constructs that had no translation. Four of D17's items are built for it, and on
   exploration's bounds, and the variant built with `relay-every-request` breaks CANTP-1. The algorithms it calls
   (`cantp_pci_type.scxml`, `cantp_tester_present.scxml`, `cantp_flow_control.scxml`) hold a byte read, a walk over a
   byte string and a loop of a stated `max-iter`.
+
+## Amended: D17's lists, maps and sets, a limit as a cutoff and an algorithm's records and lists as built (2026-12-08)
+
+A consumer's machines (one holder per key, and a license with its seats, users and entitlements) were refused whole:
+every table they keep is a map, a set or a list, they bound each by a name, and they ask algorithms that build a
+record or walk a list. D17's forms for the three kinds are built for them, a named bound is cut by the build's limit,
+and two items are built otherwise than D17 wrote them.
+
+- **A list, a map and a set** are the sequences D17's table of kinds gives: a list its elements, a map its pairs
+  `<<k, v>>` in the order their keys were first put, a set its keys in that order (`Held::List`, `Held::Map`,
+  `Held::Set`). A `<data>` of one starts empty. Its predicate is `Values.tla`'s `IsList` and `Map.tla`'s `IsMap` and
+  `IsSet` over its bound and its element's, key's and value's predicates, composed at every depth, and its type
+  `Seq(T)`, `Seq(<<K, V>>)` or `Seq(K)`.
+- **Read** by `len` (how many it holds), `has(c, k)` (`MapHas`, `SetHas`), `m[k]` (`MapGet`, which fails where the key
+  is absent) and `xs[i]` (`Checked.tla`'s `ElementAt`, `out-of-range` outside the list). A list, a map or a set, and a
+  value that holds one, is no operand of a comparison (ADR 0108 D2), which is named.
+- **Written** by `<sce:append>` (`Checked.tla`'s `ListAppended`, `capacity-exceeded` where the list is full),
+  `<sce:clear>`, `<sce:put>` (`MapPut`, `SetPut`) and `<sce:remove>` (`MapRemove`, `SetRemove`). A put with no
+  `outcome` that finds its map full fails and ends the block; with an `outcome` it writes what it did to that
+  `<data>`, a value of the standard enum, and raises nothing (ADR 0108 D4), as a remove does. A put with no `expr`
+  into a map of lists, maps or sets puts the empty one (ADR 0108 D12, item 4). A list, a map or a set is assigned
+  whole only from a place of exactly its kind.
+- **A `<foreach>`** is `Effects.tla`'s `ForEach` over the sequence the loop began with: a `<data>`, a field of a
+  record or of the event's data. The item (a map's value), the key (`sce:key`) and the index, a `uint32`, are names
+  of the body alone, typed as every lane's judge types them (`forge::static_datamodel::loop_walk`).
+- **A key is of the map's kind as it stands**, or a literal of it. A key that would have to be held to the kind where
+  it is read (an integer of another width, a text of a longer bound) is refused by name: a key is compared with the
+  keys held, and no lane's rule says what a key outside the kind compares as.
+- **A bound a name carries is cut by the build's limit.** `sce-codegen --limit NAME=N model ...` builds the document
+  with `N` where an element writes `[NAME=...]` (ADR 0050), in the document and in what it imports, and
+  `_x.limits.NAME` reads the same number, so the model is of the machine as built with it. Each name an element took
+  is written with its number among the bounds of the model's tables (`crate::limits::applied`), so a verdict that
+  holds, holds within it and names it, as `--queue-slots` is named. D5's conditions for every size are not built.
+- **The values an exploration names** for a list, a map and a set are their saved form (ADR 0108 D8): an array of
+  the elements, an array of `[key, value]` pairs and an array of the keys, in order; a run's trace writes them so too
+  (`behaviour::saved`).
+- **An algorithm's record local** is the record its `<sce:set>` children build, each field in the schema's order and
+  held to its kind, or the record a call answers; an assignment to a field of it keeps every other field. **A list a
+  parameter takes** is the sequence of its argument's elements, of the bound it states or of any, and a
+  `<sce:foreach>` over it is a fold over the list itself (`ApaFoldSeqLeft`), which needs no bound of its own since no
+  statement of a body writes a parameter. This amends the list of 2026-12-07 above, which refused both.
+- **Built otherwise than D17 wrote it.** D17 writes a statement at a nested target (ADR 0108 D12); as built, a
+  statement that writes a list, a map or a set held inside another value is refused by name, and only a `<data>` is
+  written. D17's second encoding holds none of the three: `--jani` refuses each by its kind.
+- **Refused by name**, each lifted by its own step: a list of a lower count (ADR 0086, section 15); an append with
+  `on-full`, `limit` or `outcome` (ADR 0157 D4); a put with no key, of a value into a set, or with no `expr` into a
+  map of values that are no list, map or set; an `outcome` that names no `<data>` of the standard enum; a host
+  action's argument and a seam's parameter or result that holds a list, a map or a set; a send whose id the machine
+  generates inside a `<foreach>`; a `<sce:lift>` (`Construct::TextLift`, ADR 0163 D15); and, in an algorithm's body,
+  a list, a map or a set a local holds or the body returns, a walk's key, a union local and a `<sce:call>` statement.
+- **What a consumer's machine still waits for**: a `<send>` to another machine or to a journal (D3's second item and
+  D8), which this amendment does not lift.
+- **Tests**, in `sce-build/src/formal/document_model.rs` unless named:
+  `a_list_is_its_elements_appended_within_its_bound`, `a_map_is_its_entries_put_read_and_removed_by_key`,
+  `a_put_says_what_it_did_where_an_outcome_names_a_variable`, `a_set_is_its_keys_and_a_foreach_walks_them`,
+  `a_foreach_folds_its_body_over_the_list_it_began_with`,
+  `a_list_and_a_map_are_read_by_index_and_by_a_walk_of_entries`,
+  `a_statement_over_a_collection_with_no_form_is_refused_by_name`,
+  `an_event_from_outside_carries_a_list_a_loop_walks`,
+  `a_collection_the_exploration_names_is_its_saved_form_in_order`,
+  `a_limit_the_build_gives_is_a_cutoff_a_verdict_names` and
+  `a_document_hands_an_algorithm_a_record_and_a_list_it_keeps`; in `static_terms.rs`,
+  `a_value_that_holds_a_list_a_map_or_a_set_is_not_compared` and `a_key_is_one_of_the_kind_as_it_stands_or_is_named`;
+  and in `algorithm_terms.rs`, `a_record_local_is_built_whole_and_written_by_field`,
+  `a_list_a_parameter_takes_is_walked_by_a_fold_over_it` and
+  `a_list_a_body_returns_is_refused_by_name_beside_the_ones_written`.
 
 ## Sources
 
