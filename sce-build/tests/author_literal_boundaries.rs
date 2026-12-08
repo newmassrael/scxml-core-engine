@@ -493,7 +493,12 @@ fn extract_wire_payloads(source: &str, marker: &str) -> (Vec<(String, String)>, 
     // loading the shared semantics file and RUNNING what the sender wrote;
     // the receiving engines did the same, which is how an event payload
     // became executable. Using the production reader rather than a
-    // reimplementation is what keeps this gate measuring what ships.
+    // reimplementation is what keeps this gate measuring what ships. The
+    // JSON file reads Lua's library through the table `ecma_semantics.lua`
+    // holds it in, so that file is loaded first, as every engine loads it.
+    lua.load(sce_build::filters::ECMA_SEMANTICS_LUA)
+        .exec()
+        .expect("the shared semantics file loads");
     lua.load(sce_build::filters::JSON_BUILTINS_LUA)
         .exec()
         .expect("the shared JSON file loads");

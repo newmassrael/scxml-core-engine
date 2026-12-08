@@ -27,14 +27,14 @@ mutation_oracles tests/common/JsonTextTest.cpp
 
 mutation_case "the decimal one unit above the rounded one is never tried" <<'PY'
 edit("sce/include/scripting/json_builtins.lua",
-     "        if tonumber(JSON._decimal_text(above, above_exponent)) == v then",
+     "        if _sce_engine.tonumber(_sce_engine.JSON._decimal_text(above, above_exponent)) == v then",
      "        if false then")
 PY
 
 mutation_case "a number is written the way tostring writes it" <<'PY'
 edit("sce/include/scripting/json_builtins.lua",
-     "        return JSON._number_text(v)",
-     "        return tostring(v)")
+     "        return _sce_engine.JSON._number_text(v)",
+     "        return _sce_engine.tostring(v)")
 PY
 
 # ── The layout ─────────────────────────────────────────────────────

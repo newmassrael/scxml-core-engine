@@ -26,9 +26,14 @@
 
 use sce_build::filters::{c11_lua_chunks, ECMA_SEMANTICS_LUA, JSON_BUILTINS_LUA};
 
-/// The shared file in a bare Lua state — no engine, no overrides.
+/// The shared file in a bare Lua state — no engine, no overrides — after
+/// `ecma_semantics.lua`, which every engine loads first: the reader reads
+/// Lua's library through the `_sce_engine` that file makes.
 fn shared_reader() -> mlua::Lua {
     let lua = mlua::Lua::new();
+    lua.load(ECMA_SEMANTICS_LUA)
+        .exec()
+        .expect("the shared semantics file loads");
     lua.load(JSON_BUILTINS_LUA)
         .exec()
         .expect("the shared JSON file loads");
@@ -408,7 +413,10 @@ fn the_chunker_tracks_function_depth_in_both_shared_assets() {
 #[test]
 fn the_reader_works_after_being_loaded_in_c11_chunks() {
     let lua = mlua::Lua::new();
-    for chunk in c11_lua_chunks(JSON_BUILTINS_LUA) {
+    for chunk in c11_lua_chunks(ECMA_SEMANTICS_LUA)
+        .into_iter()
+        .chain(c11_lua_chunks(JSON_BUILTINS_LUA))
+    {
         lua.load(chunk.as_str()).exec().expect("chunk executes");
     }
     lua.globals().set("_probe", r#"{"a":1}"#).expect("bind");

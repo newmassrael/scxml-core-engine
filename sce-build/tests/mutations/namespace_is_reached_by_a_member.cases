@@ -45,7 +45,7 @@ edit("sce-build/src/ecmascript/lua.rs",
             if let Some(refusal) = builtins::unknown_member(namespace, key) {
                 return Err(at(&node.span, refusal));
             }
-            return Ok(format!("{name}.{key}"));
+            return Ok(format!("{ENGINE_OBJECTS}.{name}.{key}"));
         }
     }""",
      """    }""")
@@ -57,7 +57,7 @@ edit("sce-build/src/ecmascript/lua.rs",
             if let Some(refusal) = builtins::unknown_member(namespace, key) {
                 return Err(at(&node.span, refusal));
             }
-            return Ok(format!("{name}.{key}"));
+            return Ok(format!("{ENGINE_OBJECTS}.{name}.{key}"));
         }""",
      """        if let Some(refusal) = builtins::namespace_not_a_value(name) {
             return Err(at(&node.span, refusal));
