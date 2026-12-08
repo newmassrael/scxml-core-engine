@@ -574,8 +574,8 @@ fn a_body_that_can_refuse_is_counted_before_the_first_byte() {
              const codec_encoded_length_checked_source_t *src, const void *ctx, \
              sce_forge_writer_t *w) {\n",
             "    if (!sce_forge_length_within_bound((size_t)(sce_forge_writer_position(&_k_inner)), \
-             65535)) {\n        return SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE;\n    }\n    \
-             const uint16_t _d_inner_size = (uint16_t)(sce_forge_writer_position(&_k_inner));\n",
+             255)) {\n        return SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE;\n    }\n    \
+             const uint8_t _d_inner_size = (uint8_t)(sce_forge_writer_position(&_k_inner));\n",
             "        sce_forge_writer_t _count = sce_forge_writer_init_counting();\n        \
              SCE_FORGE_TRY_WRITE(codec_encoded_length_checked_write_source(src, ctx, &_count));\n    \
              }\n    return codec_encoded_length_checked_write_source(src, ctx, w);\n",

@@ -506,13 +506,14 @@ fn a_body_is_presented_as_its_source_and_its_encoded_length_is_counted() {
              \tif err := codec_length_shared.EncodeSource(src.Inner(), &_kInner); err != nil {\n\
              \t\treturn err\n\
              \t}\n",
-            "uint16(_kInner.Position())",
+            "\tif _kInner.Position() > 0xFF {\n",
+            "uint8(_kInner.Position())",
             "\tif err := codec_length_shared.EncodeSource(src.Inner(), w); err != nil {\n",
             "\t\tinner: &Inner,\n",
-            "func (s *CodecEncodedLengthChecked) WireInnerSize() uint16 {\n\
+            "func (s *CodecEncodedLengthChecked) WireInnerSize() uint8 {\n\
              \tvar _k codec.CountingSink\n\
              \t_ = codec_length_shared.EncodeSource(s.Inner(), &_k)\n\
-             \treturn uint16(_k.Position())\n\
+             \treturn uint8(_k.Position())\n\
              }\n",
             "the refusal of a body it holds",
         ],
@@ -520,7 +521,7 @@ fn a_body_is_presented_as_its_source_and_its_encoded_length_is_counted() {
     holds_none(
         "codec_encoded_length_checked",
         &text,
-        &["src.InnerSize()", "\tinnerSize uint16\n"],
+        &["src.InnerSize()", "\tinnerSize uint8\n"],
     );
 }
 

@@ -6314,7 +6314,7 @@ mod tests {
     }
 
     /// The encoded length of a body that can refuse passes the refusal on, and
-    /// a 16-bit field refuses a length past what it holds.
+    /// a one-byte field refuses a length past what it holds.
     #[test]
     fn an_encoded_length_passes_the_body_s_refusal_on_and_is_held_to_its_field() {
         let stem = "codec_encoded_length_checked";
@@ -6327,9 +6327,9 @@ mod tests {
         holds(
             stem,
             &code,
-            "        if (static_cast<std::uint64_t>(_k_inner.position()) > 0xFFFFull) return \
+            "        if (static_cast<std::uint64_t>(_k_inner.position()) > 0xFFull) return \
              ::SCE::Forge::CodecError::LengthOutOfRange;\n\
-             \x20       const uint16_t _d_inner_size = static_cast<uint16_t>(_k_inner.position());\n",
+             \x20       const uint8_t _d_inner_size = static_cast<uint8_t>(_k_inner.position());\n",
         );
     }
 

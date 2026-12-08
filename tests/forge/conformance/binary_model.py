@@ -4348,17 +4348,18 @@ FIXTURES = {
              "the body of two empty byte strings is one byte long"),
             ({"inner": {"alpha": [0x0A], "beta": [0x0B]}},
              "the length is the count of the bytes the body encodes to"),
-            ({"inner": {"alpha": [0xA5] * 128, "beta": [0x5A] * 128}},
-             "a body of 257 bytes: the length's high byte is set"),
+            ({"inner": {"alpha": [0xA5] * 127, "beta": [0x5A] * 127}},
+             "a body of 255 bytes, the most the length's byte says"),
         ],
-        "the encoded length of a body whose own encode can refuse, in a 16-bit field. The "
+        "the encoded length of a body whose own encode can refuse, in a one-byte field. The "
         "body's refusal is passed on before the parent writes its first byte (docs/adr/0065 "
-        "§2). The language bounds no encoded length, so the encode can refuse one past the "
-        "field; no value of this body reaches it, its two byte strings being of at most 255 "
-        "bytes each, so no case is refused as out of range.",
+        "§2). The body's two byte strings are of at most 255 bytes each, so its frame may be "
+        "past the 255 bytes the field says, and the encode refuses one that is.",
         [
             ({"inner": {"alpha": [1, 2], "beta": [3]}}, INCONSISTENT_SOURCE,
              "the body's two byte strings differ, which the body refuses"),
+            ({"inner": {"alpha": [0xA5] * 128, "beta": [0x5A] * 128}}, LENGTH_OUT_OF_RANGE,
+             "a body of 257 bytes, past the 255 the length's byte says"),
         ],
     ),
     "codec_group_enum": Fixture(

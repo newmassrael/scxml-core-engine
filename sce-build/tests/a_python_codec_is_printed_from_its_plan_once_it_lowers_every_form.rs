@@ -426,7 +426,7 @@ fn a_frame_that_holds_a_codec_that_can_refuse_is_written_whole_first() {
         &[
             "    _b_inner = bytearray()\n    \
              sce_codec_length_shared.encode_source(src.inner, BytearraySink(_b_inner))\n",
-            "    if len(_b_inner) > 0xFFFF:\n        raise LengthOutOfRange(\"inner_size\")\n",
+            "    if len(_b_inner) > 0xFF:\n        raise LengthOutOfRange(\"inner_size\")\n",
             "    _w = w\n    _frame = bytearray()\n    w = BytearraySink(_frame)\n",
             "    _w.write_bytes(_frame)\n",
         ],

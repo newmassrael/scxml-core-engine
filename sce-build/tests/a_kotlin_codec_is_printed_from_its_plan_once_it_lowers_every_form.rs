@@ -610,7 +610,7 @@ fn a_frame_that_holds_a_codec_that_can_refuse_is_written_whole_first() {
              \x20           CodecLengthShared.encodeSource(_e_inner, MutableListSink(_l_inner))\
              ?.let { return it }\n\
              \x20           val _b_inner = _l_inner.toByteArray()\n",
-            "            if (_b_inner.size > 0xFFFF) {\n\
+            "            if (_b_inner.size > 0xFF) {\n\
              \x20               return CodecError.LengthOutOfRange\n",
             "            val _f = mutableListOf<Byte>()\n            val _s = MutableListSink(_f)\n",
             "            _s.writeBytes(_b_inner)?.let { return it }\n",
