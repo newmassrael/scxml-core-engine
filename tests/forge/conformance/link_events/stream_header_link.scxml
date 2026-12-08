@@ -3,8 +3,10 @@
   A server link for the stream_header protocol (items 13 and 14).
   The server listens on two TCP ports. Both ports carry this same row table, but the machine
   accepts a different version byte per port, and that per-port value is deployment data.
-  The machine therefore has to know which listener accepted each instance (item 14).
-  Checked on its own, this document is refused for declaring <sce:closed> with no <sce:stages> (item 13).
+  The machine therefore has to know which listener accepted each instance (item 14): the link
+  names its listeners, a deployment binds each name to its port, and peer.opened carries the
+  one an instance came in on as `listener` (docs/adr/0111, D1, as amended 2026-12-08).
+  Its <sce:closed> is an event of every instance, read with no <sce:stages> (item 13).
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -16,6 +18,10 @@
   <sce:instances capacity="4"/>
   <sce:opened event="peer.opened"/>
   <sce:closed event="peer.closed"/>
+  <sce:listeners>
+    <sce:listener name="primary"/>
+    <sce:listener name="secondary"/>
+  </sce:listeners>
   <sce:events>
     <sce:inbound event="peer.keepalive" when="decoded.payload_type === 1"/>
     <sce:inbound event="peer.message" when="decoded.payload_type !== 1"/>

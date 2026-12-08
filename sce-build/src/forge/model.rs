@@ -7564,7 +7564,9 @@ pub struct LinkInstances {
     pub capacity: Option<u32>,
     /// `<sce:opened event="E"/>`: posted for an instance the host opened on its
     /// own, with the record `sce:std/link/opened.scxml`, before any other event of
-    /// the instance.
+    /// the instance. A link that names its listeners ([`Self::listeners`])
+    /// posts it with the one the instance came in on beside that record's
+    /// fields.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened: Option<String>,
     /// `<sce:closed event="E"/>`: posted when the instance is closed by either
@@ -7584,6 +7586,15 @@ pub struct LinkInstances {
     /// `sce:std/link/backpressure.scxml`, which says how many were lost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backpressure_event: Option<String>,
+    /// `<sce:listeners><sce:listener name="N"/></sce:listeners>`: the name of
+    /// each endpoint the host accepts instances of the link on, in the order
+    /// the link declares them (docs/adr/0111, D1, as amended 2026-12-08). The
+    /// host's accept of an instance names the one it came in on, and
+    /// `<sce:opened>`'s event carries it as `listener`, a value of the enum of
+    /// these names. Empty for a link that names none, whose `<sce:opened>`
+    /// carries the record `sce:std/link/opened.scxml` alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub listeners: Vec<String>,
 }
 
 impl LinkInstances {

@@ -33,6 +33,12 @@
 //! rows its inbox had no room for by the event it names, with the record
 //! `sce:std/link/backpressure.scxml` and, before its fields, the handle of the
 //! instance as `link`.
+//!
+//! A link that names its listeners (`<sce:listeners>`, docs/adr/0111, D1, as
+//! amended 2026-12-08) posts the event `<sce:opened>` names with the fields of
+//! `sce:std/link/opened.scxml` and, after them, `listener`: the one the
+//! instance came in on, a value of an enum of the link's own with a variant
+//! for each name ([`listener_enum`]).
 
 use std::path::{Path, PathBuf};
 
@@ -45,8 +51,8 @@ use crate::forge::model::{
 };
 use crate::forge::value_type::{Bound, ScopedRecord, TypeScope, ValueType};
 use crate::model::{
-    LinkSendRow, LinkSendSide, LinkSendValue, SCXMLModel, LINK_BACKPRESSURE_SRC, LINK_REFUSAL_SRC,
-    SLOT_INDEX_SRC,
+    LinkSendRow, LinkSendSide, LinkSendValue, SCXMLModel, LINK_BACKPRESSURE_SRC, LINK_OPENED_SRC,
+    LINK_REFUSAL_SRC, SLOT_INDEX_SRC,
 };
 
 /// The field of a row's event data that holds the handle of the instance the
@@ -83,6 +89,15 @@ pub const UNTOLD_FIELD: &str = "untold";
 /// holds how many events of the instance's rows the inbox had no room for
 /// (docs/adr/0111, D2), a field of `sce:std/link/backpressure.scxml`.
 pub const LOST_FIELD: &str = "lost";
+
+/// The field of the data of the event a link that names its listeners posts
+/// for an instance its host accepted (docs/adr/0111, D1, as amended
+/// 2026-12-08) that holds the listener the instance came in on, a value of the
+/// link's own enum ([`listener_enum`]).
+pub const LISTENER_FIELD: &str = "listener";
+
+/// The most listeners a link names: a listener is a value of a `uint8`.
+pub const LISTENERS_MAX: usize = 256;
 
 /// The variant of a link's refusal path that names a frame no row's `when`
 /// holds for, spelled as the standard library spells a variant.
@@ -150,6 +165,20 @@ impl RefusalCodecs {
     }
 }
 
+/// How the backends a coupling is written for, Rust and C11, spell the variant
+/// `variant` of an enum of a link's own, each as it declares a variant
+/// ([`crate::forge::enum_naming::variant_ident`]).
+fn spelled(variant: &str) -> [String; 2] {
+    use crate::generator::Language;
+    [Language::Rust, Language::C11]
+        .map(|lang| crate::forge::enum_naming::variant_ident(lang, "", variant))
+}
+
+/// Whether one of the backends spells two variants alike ([`spelled`]).
+fn alike(a: &[String; 2], b: &[String; 2]) -> bool {
+    a.iter().zip(b).any(|(a, b)| a == b)
+}
+
 /// Hold `codecs`, the codecs a refusal of a link names ([`RefusalCodecs`]), to
 /// the enum its path is a value of ([`refusal_path_enum`]): no codec is
 /// imported under a name a machine spells as it spells a frame no row holds
@@ -160,12 +189,6 @@ impl RefusalCodecs {
 /// for Rust and for C11. The refusal is the clause a reader places after the
 /// link it names.
 pub fn judge_refusal_codecs(codecs: &[String]) -> Result<(), String> {
-    use crate::generator::Language;
-    let spelled = |variant: &str| {
-        [Language::Rust, Language::C11]
-            .map(|lang| crate::forge::enum_naming::variant_ident(lang, "", variant))
-    };
-    let alike = |a: &[String; 2], b: &[String; 2]| a.iter().zip(b).any(|(a, b)| a == b);
     let no_row = spelled(NO_ROW_VARIANT);
     let mut named: Vec<(&str, [String; 2])> = Vec::with_capacity(codecs.len());
     for codec in codecs {
@@ -216,16 +239,26 @@ pub fn refusal_path_alias(link: &str) -> String {
 /// with an enumerator `<LINK>_REFUSAL_PATH_<CODEC>` for each codec. An enum
 /// named `<link>_refusal_path` would declare those enumerators a second time.
 pub fn refusal_path_enum(link: &str, codecs: &[String]) -> EnumModel {
-    EnumModel {
-        name: format!(
+    own_enum(
+        format!(
             "refusal_path_of_{}",
             crate::filters::to_snake_case(link.to_string())
         ),
-        underlying_type: SceType::Uint8,
-        variants: codecs
+        codecs
             .iter()
             .map(String::as_str)
-            .chain(std::iter::once(NO_ROW_VARIANT))
+            .chain(std::iter::once(NO_ROW_VARIANT)),
+    )
+}
+
+/// An enum of a link's own, as a machine that imports the link holds it:
+/// `name`, a `uint8` with a variant for each of `variants`, numbered from 0 in
+/// their order, and no value past them.
+fn own_enum<'v>(name: String, variants: impl Iterator<Item = &'v str>) -> EnumModel {
+    EnumModel {
+        name,
+        underlying_type: SceType::Uint8,
+        variants: variants
             .zip(0i128..)
             .map(|(name, value)| EnumVariant {
                 name: name.to_string(),
@@ -240,6 +273,89 @@ pub fn refusal_path_enum(link: &str, codecs: &[String]) -> EnumModel {
         revision: None,
         source_location: None,
     }
+}
+
+/// Why the names a link gives its listeners are no enum a machine holds
+/// ([`judge_listeners`]). `at` is the position of the name it is said of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListenersRefused {
+    /// `<sce:listeners>` names none.
+    Empty,
+    /// The name is none a statechart's expression writes as a variant and a
+    /// deployment as a key ([`is_listener_name`]).
+    NotAName { at: usize },
+    /// The name is given twice.
+    Twice { at: usize },
+    /// Generated code spells the name as it spells the one at `first`.
+    Alike { first: usize, at: usize },
+    /// More names than a listener, a `uint8`, has values ([`LISTENERS_MAX`]).
+    TooMany,
+}
+
+/// Whether `name` is one a link gives a listener: an ASCII letter, then
+/// letters, digits and underscores. A statechart's expression writes it as a
+/// variant of the link's enum, a deployment as the key of its endpoint, and
+/// each backend spells a variant of its own from it.
+pub fn is_listener_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Hold `names`, the names a link gives its listeners in the order it declares
+/// them (docs/adr/0111, D1, as amended 2026-12-08), to the enum a listener is
+/// a value of ([`listener_enum`]): there is one at least, each is a name
+/// ([`is_listener_name`]) given once, no two are spelled alike by a backend a
+/// coupling is written for ([`spelled`]), and the enum, a `uint8`, has a value
+/// for each. The first name that breaks a rule is the one refused.
+pub fn judge_listeners(names: &[String]) -> Result<(), ListenersRefused> {
+    if names.is_empty() {
+        return Err(ListenersRefused::Empty);
+    }
+    let mut named: Vec<[String; 2]> = Vec::with_capacity(names.len());
+    for (at, name) in names.iter().enumerate() {
+        if !is_listener_name(name) {
+            return Err(ListenersRefused::NotAName { at });
+        }
+        if names[..at].contains(name) {
+            return Err(ListenersRefused::Twice { at });
+        }
+        let spelling = spelled(name);
+        if let Some(first) = named.iter().position(|given| alike(given, &spelling)) {
+            return Err(ListenersRefused::Alike { first, at });
+        }
+        named.push(spelling);
+    }
+    if names.len() > LISTENERS_MAX {
+        return Err(ListenersRefused::TooMany);
+    }
+    Ok(())
+}
+
+/// The alias a machine holds the enum of the listeners of the link it imports
+/// as `link` under, which its text names a listener by: `<Link>Listener`.
+pub fn listener_alias(link: &str) -> String {
+    format!(
+        "{}Listener",
+        crate::filters::to_pascal_case(link.to_string())
+    )
+}
+
+/// The enum of the listeners of the link document named `link`, which names
+/// them `names`: a variant for each, numbered from 0 in the order the link
+/// declares them, which is the number the host's accept names one by.
+///
+/// It is named `listener_of_<link>`, the link's name last, as the enum of a
+/// refusal's path is ([`refusal_path_enum`]): a C11 machine declares each enum
+/// it holds by the enum's name, in the one scope C has.
+pub fn listener_enum(link: &str, names: &[String]) -> EnumModel {
+    own_enum(
+        format!(
+            "listener_of_{}",
+            crate::filters::to_snake_case(link.to_string())
+        ),
+        names.iter().map(String::as_str),
+    )
 }
 
 /// The codec a row's value is decoded by, as a reader of the link holds it:
@@ -708,6 +824,23 @@ struct LinkRows {
     /// `<sce:backpressure event>`, with the record it carries
     /// ([`link_signal`]).
     signal: Option<(String, Derived)>,
+    /// What the host's open of an instance posts, where the link names its
+    /// listeners ([`link_opened`]).
+    opened: Option<LinkOpened>,
+}
+
+/// The open of an instance of a link that names its listeners, as the data of
+/// the event `<sce:opened>` names holds it (docs/adr/0111, D1, as amended
+/// 2026-12-08).
+struct LinkOpened {
+    /// The event the open is posted as.
+    event: String,
+    /// The record the event carries: the fields of
+    /// `sce:std/link/opened.scxml` and the listener the instance came in on.
+    record: Derived,
+    /// The alias the machine holds the enum of the listeners under
+    /// ([`listener_alias`]), with the enum.
+    listener: (String, EnumModel),
 }
 
 /// The refusals of a link a machine imports, as its event's data holds them
@@ -728,11 +861,12 @@ struct LinkRefusal {
 
 /// What a machine's own imports give the typing of a link it imports: the
 /// record a handle is, under the alias it holds it by, and the records
-/// `sce:std/link/refusal.scxml` and `sce:std/link/backpressure.scxml`, each
-/// where it imports it.
+/// `sce:std/link/opened.scxml`, `sce:std/link/refusal.scxml` and
+/// `sce:std/link/backpressure.scxml`, each where it imports it.
 struct Standard<'m> {
     slot: &'m str,
     slot_scoped: &'m ScopedRecord,
+    opened: Option<&'m ScopedRecord>,
     refusal: Option<&'m ScopedRecord>,
     backpressure: Option<&'m ScopedRecord>,
 }
@@ -740,8 +874,10 @@ struct Standard<'m> {
 /// Read the rows of `link`, the document of the import `alias` read from
 /// `dir` against `imports`, into the records their events carry (docs/adr/0111,
 /// D1), and its refusals and the signal of its backpressure into theirs (D2),
-/// each view of a codec made in `views`. `standard` holds the records the
-/// machine's own imports give.
+/// each view of a codec made in `views`; and, where the link names its
+/// listeners, the open of an instance into its own ([`link_opened`]), whether
+/// the link declares a row or none. `standard` holds the records the machine's
+/// own imports give.
 fn link_rows(
     link: &LinkModel,
     alias: &str,
@@ -757,7 +893,16 @@ fn link_rows(
         framer: String::new(),
         refusal: None,
         signal: None,
+        opened: None,
     };
+    let listened = link
+        .instances
+        .opened
+        .as_deref()
+        .filter(|_| !link.instances.listeners.is_empty());
+    if let Some(event) = listened {
+        out.opened = Some(link_opened(link, alias, event, standard)?);
+    }
     if link.inbound.is_empty() {
         return Ok(out);
     }
@@ -901,6 +1046,64 @@ fn link_rows(
     Ok(out)
 }
 
+/// The open of an instance of `link`, imported as `alias` and posted as
+/// `event`, as a machine holds it where the link names its listeners
+/// (docs/adr/0111, D1, as amended 2026-12-08): the fields of the record
+/// `sce:std/link/opened.scxml`, the handle of the instance among them, and
+/// after them the listener the instance came in on, a value of the link's own
+/// enum. A dial's completion carries the standard record alone, so an instance
+/// the machine dialed names no listener by its type.
+fn link_opened(
+    link: &LinkModel,
+    alias: &str,
+    event: &str,
+    standard: &Standard<'_>,
+) -> Result<LinkOpened, Untyped> {
+    let opened = standard.opened.ok_or_else(|| {
+        Untyped::Link(format!(
+            "it names its listeners, and the record {LINK_OPENED_SRC} the event {event} carries \
+             could not be read"
+        ))
+    })?;
+    if opened.fields.iter().any(|(id, _)| id == LISTENER_FIELD) {
+        return Err(Untyped::Taken {
+            what: format!(
+                "field of the data of the event {event}, which holds the listener the instance \
+                 came in on as '{LISTENER_FIELD}', of the record {LINK_OPENED_SRC}"
+            ),
+            id: LISTENER_FIELD.to_string(),
+        });
+    }
+    let held_as = listener_alias(alias);
+    let listeners = listener_enum(&link.name, &link.instances.listeners);
+    let mut scope = opened.scope.clone();
+    scope.enums.insert(
+        held_as.clone(),
+        crate::forge::import_source::scoped_enum(&listeners),
+    );
+    let mut fields = opened.fields.clone();
+    fields.push((
+        LISTENER_FIELD.to_string(),
+        ValueType::Scalar(SceType::Enum(EnumRef {
+            alias: held_as.clone(),
+        })),
+    ));
+    let record_alias = row_alias(event);
+    let record = crate::forge::seam_call::record(
+        &record_alias,
+        crate::filters::to_snake_case(record_alias.clone()),
+        event.to_string(),
+        format!("sce:link-opened#{}#{event}", link.name),
+        fields,
+        scope,
+    );
+    Ok(LinkOpened {
+        event: event.to_string(),
+        record,
+        listener: (held_as, listeners),
+    })
+}
+
 /// The record of the event `event` the link `link` signals its backpressure
 /// by, as a machine holds it (docs/adr/0111, D2): the handle of the instance,
 /// as a row's record holds it, and the fields of the record
@@ -1031,15 +1234,19 @@ fn link_refusal(
 /// kind ([`crate::model::LinkKind::refusal_codecs`]); the enum of its path is
 /// named in the document's type scope here and held by the machine once its
 /// enums are read ([`hold_refusal_enums`]). So is the event a link signals its
-/// backpressure by, by the record of [`link_signal`].
+/// backpressure by, by the record of [`link_signal`]; and the event the open
+/// of an instance of a link that names its listeners is posted as, by the
+/// record of [`link_opened`], whose enum of the listeners is named and held as
+/// the enum of a path is ([`hold_listener_enums`]).
 ///
 /// Refused at the import: a row the link's own generation refuses, in its
 /// words (`generate/invalid-config`); a value whose record view the build does
 /// not hold yet (`generate/unsupported-feature`); an event another link, a
 /// link's table or a host handle's end posts, or a record or an enum the
 /// derived names of which the document already holds
-/// (`validation/duplicate-id`); and an event an imported schema types too
-/// (`validation/link-row-typed-twice`).
+/// (`validation/duplicate-id`); an event an imported schema types too
+/// (`validation/link-row-typed-twice`); and the event of a listened link's
+/// open that an imported schema types (`validation/duplicate-id`).
 pub fn type_rows(
     model: &mut SCXMLModel,
     base_dir: &Path,
@@ -1057,6 +1264,9 @@ pub fn type_rows(
     let standard = Standard {
         slot: &slot,
         slot_scoped: &slot_scoped,
+        opened: model
+            .host_handle_record(LINK_OPENED_SRC)
+            .and_then(|alias| model.imported_type_scope.records.get(alias)),
         refusal: model
             .host_handle_record(LINK_REFUSAL_SRC)
             .and_then(|alias| model.imported_type_scope.records.get(alias)),
@@ -1100,7 +1310,7 @@ pub fn type_rows(
     }
     // Each event is posted by one producer and typed by one record.
     let mut seen: Vec<&str> = Vec::new();
-    let mut paths: Vec<&str> = Vec::new();
+    let mut enums: Vec<&str> = Vec::new();
     for (index, read) in &typed {
         let kind = &model.link_kinds[*index];
         let at_the_import = |error: ForgeError| Located::new(error, diag_label, kind.line, None);
@@ -1169,31 +1379,70 @@ pub fn type_rows(
                 )));
             }
         }
-        // The enum of a link's path is held under a name the document's text
-        // writes, which no import of its own and no other link's path takes.
-        if let Some(LinkRefusal {
-            path: (path, _), ..
-        }) = &read.refusal
-        {
-            let taken = paths.contains(&path.as_str())
-                || model.imported_type_scope.enums.contains_key(path)
+        // The event of a listened link's open is the table's own, judged
+        // among the events of every table where the kinds are read
+        // ([`crate::forge::link_dial::read_kinds`]); here it is held to the one
+        // record it carries.
+        if let Some(opened) = &read.opened {
+            let (alias, ..) = &opened.record;
+            let taken = if let Some(schema) = model.imported_event_schemas.get(&opened.event) {
+                Some(Untyped::Taken {
+                    what: format!(
+                        "typing of the event the open of an instance of a link that names its \
+                         listeners is posted as, already of the imported schema {}, and \
+                         carrying the record {LINK_OPENED_SRC} and the listener \
+                         (docs/adr/0111, D1)",
+                        schema.name
+                    ),
+                    id: opened.event.clone(),
+                })
+            } else if model.imported_records.contains_key(alias) {
+                Some(Untyped::Taken {
+                    what: "alias of the record the open of an instance of a link that names \
+                           its listeners carries, which the document imports another record \
+                           under"
+                        .to_string(),
+                    id: alias.clone(),
+                })
+            } else {
+                None
+            };
+            if let Some(taken) = taken {
+                return Err(at_the_import(refusal(&kind.link, &kind.alias, taken)));
+            }
+        }
+        // The enum of a link's path and the enum of its listeners are each
+        // held under a name the document's text writes, which no import of its
+        // own and no other enum of a link takes.
+        let path = read
+            .refusal
+            .as_ref()
+            .map(|held| (&held.path.0, "refusal path"));
+        let listener = read
+            .opened
+            .as_ref()
+            .map(|opened| (&opened.listener.0, "listeners"));
+        for (held_as, of) in path.into_iter().chain(listener) {
+            let taken = enums.contains(&held_as.as_str())
+                || model.imported_type_scope.enums.contains_key(held_as)
                 || model
                     .forge_imports
                     .iter()
-                    .any(|import| import.alias == *path);
+                    .any(|import| import.alias == *held_as);
             if taken {
                 return Err(at_the_import(refusal(
                     &kind.link,
                     &kind.alias,
                     Untyped::Taken {
-                        what: "alias of the enum of a link's refusal path, which the document \
-                               holds another name under"
-                            .to_string(),
-                        id: path.clone(),
+                        what: format!(
+                            "alias of the enum of a link's {of}, which the document holds \
+                             another name under"
+                        ),
+                        id: held_as.clone(),
                     },
                 )));
             }
-            paths.push(path);
+            enums.push(held_as);
         }
     }
     if let Some((alias, ..)) = views
@@ -1228,8 +1477,16 @@ pub fn type_rows(
             ),
             None => (None, None),
         };
-        for (event, (alias, schema, scoped)) in
-            read.rows.into_iter().chain(refused).chain(read.signal)
+        let (opened, listeners) = match read.opened {
+            Some(opened) => (Some((opened.event, opened.record)), Some(opened.listener)),
+            None => (None, None),
+        };
+        for (event, (alias, schema, scoped)) in read
+            .rows
+            .into_iter()
+            .chain(refused)
+            .chain(read.signal)
+            .chain(opened)
         {
             model
                 .imported_event_schemas
@@ -1246,6 +1503,12 @@ pub fn type_rows(
                 .enums
                 .insert(path, crate::forge::import_source::scoped_enum(&held));
             model.link_kinds[index].refusal_codecs = codecs;
+        }
+        if let Some((held_as, held)) = listeners {
+            model
+                .imported_type_scope
+                .enums
+                .insert(held_as, crate::forge::import_source::scoped_enum(&held));
         }
     }
     Ok(())
@@ -1288,6 +1551,24 @@ pub fn hold_refusal_enums(model: &mut SCXMLModel) {
                 .entry(event.clone())
                 .or_insert_with(|| fields.clone());
         }
+    }
+}
+
+/// Hold the enum of the listeners of each link `model` imports that names
+/// them (docs/adr/0111, D1, as amended 2026-12-08), once the enums it imports
+/// are read: under the alias its text names a listener by
+/// ([`listener_alias`]), with the enums the document imports, since its text
+/// names a listener as it names a variant of one of those. Nothing for a link
+/// whose open [`type_rows`] did not type.
+pub fn hold_listener_enums(model: &mut SCXMLModel) {
+    for kind in &model.link_kinds {
+        let held_as = listener_alias(&kind.alias);
+        if kind.listeners.is_empty() || !model.imported_type_scope.enums.contains_key(&held_as) {
+            continue;
+        }
+        model
+            .imported_enums
+            .insert(held_as, listener_enum(&kind.link, &kind.listeners));
     }
 }
 

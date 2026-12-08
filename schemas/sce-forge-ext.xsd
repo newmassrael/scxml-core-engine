@@ -3782,7 +3782,8 @@
     most N of its instances open at once, the entries of its table, whose
     handles are of the type link:<alias>. `<sce:opened event="E"/>`: the event
     the host's own open of an instance posts, carrying
-    sce:std/link/opened.scxml before any other event of the instance.
+    sce:std/link/opened.scxml before any other event of the instance, and the
+    listener the instance came in on where the link names its listeners.
   -->
   <xs:element name="instances">
     <xs:complexType>
@@ -3794,6 +3795,32 @@
   <xs:element name="opened">
     <xs:complexType>
       <xs:attribute name="event" type="xs:string" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!--
+    `<sce:listeners>` (docs/adr/0111, D1, as amended 2026-12-08): the name of
+    each endpoint the host accepts instances of the link on, a
+    `<sce:listener name="N"/>` each. A deployment binds each name to its
+    endpoint, the host's accept of an instance names the one it came in on,
+    and the event `<sce:opened>` names carries it as `listener`, a value of
+    the enum of these names in the order they are declared. The parser refuses
+    a list of no name, a name that is no ASCII letter followed by letters,
+    digits and underscores, a name given twice or spelled by generated code as
+    another is, more than 256 names, and a list on a link that names no
+    `<sce:opened>`, and names the rule each breaks.
+  -->
+  <xs:element name="listeners">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="sce:listener" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="listener">
+    <xs:complexType>
+      <xs:attribute name="name" type="xs:NCName" use="required"/>
     </xs:complexType>
   </xs:element>
 

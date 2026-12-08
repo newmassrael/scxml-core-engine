@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine whose host accepts instances of one link on two endpoints
+  (docs/adr/0111, D1, as amended 2026-12-08): link_events_served.scxml, as
+  `served`, names its listeners `current` and `legacy`. Both endpoints carry
+  the same link, and the machine accepts another version of the protocol on
+  each, so it reads which one an instance came in on:
+
+    * served.opened carries `listener`, a value of the link's own enum, which
+      the text names `ServedListener` after the alias it imports the link
+      under; the machine counts the opens of each listener apart and keeps in
+      `accepted` the version it accepts of the instance just opened;
+    * `reach` dials one instance of the link; its completion carries the
+      record sce:std/link/opened.scxml alone, with no listener, and counts in
+      `dialed`;
+    * a close counts in `closes`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_server" initial="serving">
+  <sce:import kind="link" src="link_events_served.scxml" as="served"/>
+  <datamodel>
+    <data id="peer" sce:type="link:served"/>
+    <data id="current_version" sce:type="uint8" expr="3"/>
+    <data id="legacy_version" sce:type="uint8" expr="2"/>
+    <data id="accepted" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="current_opens" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="legacy_opens" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="dialed" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="closes" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="serving" initial="idle">
+    <!-- A transition's _event.data is the record of the one event it is on:
+         the open of an instance the host accepted names its listener. -->
+    <transition event="served.opened" cond="_event.data.listener === ServedListener.current" type="internal">
+      <assign location="peer" expr="_event.data.link"/>
+      <assign location="current_opens" expr="current_opens + 1"/>
+      <assign location="accepted" expr="current_version"/>
+    </transition>
+    <transition event="served.opened" cond="_event.data.listener === ServedListener.legacy" type="internal">
+      <assign location="peer" expr="_event.data.link"/>
+      <assign location="legacy_opens" expr="legacy_opens + 1"/>
+      <assign location="accepted" expr="legacy_version"/>
+    </transition>
+    <transition event="served.closed" type="internal">
+      <assign location="closes" expr="closes + 1"/>
+    </transition>
+    <transition event="stop" target="stopped"/>
+    <state id="idle">
+      <transition event="reach" target="reaching"/>
+    </state>
+    <state id="reaching">
+      <invoke type="sce:link-dial" id="reach" sce:link="served">
+        <param name="locator" expr="'tcp/127.0.0.1:7450'"/>
+      </invoke>
+      <transition event="done.invoke.reach" target="idle">
+        <assign location="peer" expr="_event.data.link"/>
+        <assign location="dialed" expr="dialed + 1"/>
+      </transition>
+      <transition event="error.invoke.reach" target="idle"/>
+    </state>
+  </state>
+  <final id="stopped"/>
+</scxml>

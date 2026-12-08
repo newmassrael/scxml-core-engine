@@ -5126,6 +5126,7 @@ fn render_rust(
     // docs/adr/0111, D1: the table of the links the document imports, each
     // named by the type a host registers its dialer and hands its instances
     // under; none for a document that imports no link.
+    crate::forge::link_dial::refuse_unnamed_listeners(model, "Rust")?;
     let links = crate::forge::link_dial::table_context(model, "Rust", |alias| {
         format!(
             "{machine_name}Link{}",
@@ -6243,6 +6244,7 @@ fn render_c11(
     // named in the functions a host registers its dialer and hands its
     // instances through by its alias as a C identifier; none for a document
     // that imports no link.
+    crate::forge::link_dial::refuse_unnamed_listeners(model, "C11")?;
     let links = crate::forge::link_dial::table_context(model, "C11", |alias| {
         crate::filters::to_c11_lower_ident(alias.into())
     })?;

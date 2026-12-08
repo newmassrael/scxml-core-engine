@@ -3956,8 +3956,10 @@ impl HostHandleKind {
 /// each named by a handle of the datamodel type `link:<alias>`. An instance
 /// enters it by a dial the machine asks for (`<invoke type="sce:link-dial">`),
 /// whose completion carries the record `sce:std/link/opened.scxml`, or by the
-/// host's own open, which posts `opened` with the same record; it leaves it by
-/// its close, which posts `closed` with the record `sce:std/link/closed.scxml`.
+/// host's own open, which posts `opened` with the same record, and with the
+/// listener the instance came in on where the link names its listeners; it
+/// leaves it by its close, which posts `closed` with the record
+/// `sce:std/link/closed.scxml`.
 #[derive(Debug, Clone, Serialize, Default)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct LinkKind {
@@ -3977,6 +3979,15 @@ pub struct LinkKind {
     /// it declares one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<String>,
+    /// The names the link gives the endpoints its host accepts instances on
+    /// (the link's `<sce:listeners>`, docs/adr/0111, D1, as amended
+    /// 2026-12-08), in the order it declares them. Where it names any,
+    /// `opened` carries the one an instance came in on as `listener`, a value
+    /// of the enum of these names
+    /// (`crate::forge::link_rows::listener_enum`), and the host's open names
+    /// it. Empty for a link that names none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub listeners: Vec<String>,
     /// The event each frame, or value of one, an instance refuses is posted as
     /// (the link's `<sce:refused event>`, docs/adr/0111, D2), if it declares one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
