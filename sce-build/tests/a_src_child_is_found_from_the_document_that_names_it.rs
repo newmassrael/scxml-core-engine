@@ -32,6 +32,18 @@
 //! * the parent's run, then each planned generation in the plan's order, run
 //!   with the arguments the plan states, adds exactly the files planned for
 //!   it, the grandchild's machine among them.
+//!
+//! # A child that sends to its parent
+//!
+//! Whether a child addresses `#_parent` decides how its parent starts it: the
+//! C11 parent names `<child>_init_with_parent`, which hands the child the door
+//! its sends go through, or `<child>_init_invoked`, which hands it none. The
+//! parse read that from the file named `<stem>.scxml` beside the document and
+//! nowhere else, so a parent staged away from its child (a build copies it into
+//! its output tree and names where it came from as `--input-root`), and one
+//! whose `src` names a directory, each started the child with no door: what
+//! the child sent its parent reached nobody. Both are held here, for C11, where
+//! the parent's text names the start.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -64,6 +76,50 @@ const GRANDCHILD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 "#;
 
 const LANGUAGES: &[&str] = &["cpp", "c11"];
+
+/// A child that tells its parent it started.
+const TELLER: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="telling"
+       name="teller">
+    <state id="telling">
+        <onentry>
+            <send target="#_parent" event="told"/>
+        </onentry>
+    </state>
+</scxml>
+"##;
+
+/// The parent of [`TELLER`], which names it by `src`.
+fn told_by(src: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="listening"
+       name="told">
+    <state id="listening">
+        <invoke type="http://www.w3.org/TR/scxml/" src="{src}"/>
+        <transition event="told" target="heard"/>
+    </state>
+    <final id="heard"/>
+</scxml>
+"#
+    )
+}
+
+/// The C11 machine the run of `parent` wrote into `out` starts [`TELLER`] with
+/// the door its sends to its parent go through.
+fn starts_the_teller_with_its_parent(out: &Path, parent: &Path, root: &Path) {
+    let generated = run(&[], parent, &[], "c11", out, root);
+    succeeded(&generated, "the run of the parent");
+    let machine = std::fs::read_to_string(out.join("told_sm.c")).expect("the parent's machine");
+    assert!(
+        machine.contains("teller_init_with_parent("),
+        "the parent does not start its child with a parent to send to:\n{machine}"
+    );
+    assert!(
+        !machine.contains("teller_init_invoked("),
+        "the parent starts its child as one that sends its parent nothing:\n{machine}"
+    );
+}
 
 /// The three documents written where their author keeps them; the directory
 /// (kept alive) and the parent's path.
@@ -363,4 +419,43 @@ fn each_planned_generation_writes_what_its_plan_names() {
             "[{language}] no generation wrote the machine of the src child's src child"
         );
     }
+}
+
+#[test]
+fn a_parent_staged_away_from_its_child_starts_it_with_a_parent_to_send_to() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let authored = dir.path().join("authored");
+    let staged = dir.path().join("staged");
+    std::fs::create_dir_all(&authored).expect("make the documents' directory");
+    std::fs::create_dir_all(&staged).expect("make the output directory");
+    std::fs::write(authored.join("told.scxml"), told_by("file:teller.scxml"))
+        .expect("write the parent");
+    std::fs::write(authored.join("teller.scxml"), TELLER).expect("write the child");
+    // As a build stages a fixture: the parent alone, into the directory its
+    // run writes, with the directory it came from as the input root.
+    std::fs::copy(authored.join("told.scxml"), staged.join("told.scxml"))
+        .expect("stage the parent");
+    assert!(
+        !staged.join("teller.scxml").exists(),
+        "the child is not beside the staged parent when its run reads it"
+    );
+    starts_the_teller_with_its_parent(&staged, &staged.join("told.scxml"), &authored);
+}
+
+#[test]
+fn a_parent_whose_src_names_a_directory_starts_its_child_with_a_parent_to_send_to() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let authored = dir.path().join("authored");
+    std::fs::create_dir_all(authored.join("sub")).expect("make the documents' directories");
+    std::fs::write(
+        authored.join("told.scxml"),
+        told_by("file:sub/teller.scxml"),
+    )
+    .expect("write the parent");
+    std::fs::write(authored.join("sub/teller.scxml"), TELLER).expect("write the child");
+    starts_the_teller_with_its_parent(
+        &dir.path().join("out"),
+        &authored.join("told.scxml"),
+        &authored,
+    );
 }

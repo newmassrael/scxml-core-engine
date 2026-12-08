@@ -8126,9 +8126,15 @@ impl SCXMLParser {
     ///
     /// Inline `<content>` children are walked in-memory from
     /// [`ScxmlInvokeInfo::inline_child`]; external `src="…"` children are
-    /// re-parsed from disk under `base_dir`. WASM (`base_dir == None`) still
-    /// resolves inline children fully — only external `src=` invokes are
-    /// silently skipped there.
+    /// re-parsed from disk, found where the parse that read their metadata found
+    /// them ([`locate_child_document`]): in an input root first, then under
+    /// `base_dir`, at the path `src` writes, and failing both as the copy a run
+    /// staged beside the document. So a document staged away from
+    /// its children (a build copies it into its output tree and names the
+    /// directory it came from as the input root) starts a child that addresses
+    /// its parent as one that does, as the document read in place starts it.
+    /// WASM (`base_dir == None`, no input root) still resolves inline children
+    /// fully — only external `src=` invokes are silently skipped there.
     fn collect_child_to_parent_events(&self, model: &mut SCXMLModel, base_dir: Option<&Path>) {
         if !model.has_scxml_invoke() {
             return;
@@ -8154,23 +8160,32 @@ impl SCXMLParser {
             parsed_children.insert(si.child_name.clone());
 
             // Inline children carry their parsed model on the invoke; external
-            // children load from `base_dir` on demand. `owned_external` keeps
+            // children load from disk on demand. `owned_external` keeps
             // the disk-parsed model alive long enough for the `&SCXMLModel`
             // borrow used by the walker below.
             let owned_external;
             let child_model_ref: &SCXMLModel = if let Some(inline) = si.inline_child.as_deref() {
                 inline
             } else {
-                let Some(scxml_dir) = base_dir else { continue };
-                // The file as `src` writes its stem, which the machine name
-                // (`child_name`) spells as an identifier.
-                let Some(child_file) = si.child_file_name() else {
+                // The document as `src` writes it, directory and all, with the
+                // stem it writes: the machine name (`child_name`) spells that
+                // stem as an identifier and names no file.
+                let Some(written) = si.child_document_path() else {
                     continue;
                 };
-                let child_scxml_path = scxml_dir.join(child_file);
-                if !crate::confine::exists(&child_scxml_path) {
+                // Else the copy a run staged beside this document, which lies
+                // there under its file name alone whatever directory `src`
+                // names (`sce-codegen generate` stages each child so).
+                let staged = || {
+                    let beside = base_dir?.join(written.file_name()?);
+                    crate::confine::exists(&beside).then_some(beside)
+                };
+                let Some(child_scxml_path) =
+                    locate_child_document(&self.candidate_roots, base_dir, &written)
+                        .or_else(staged)
+                else {
                     continue;
-                }
+                };
                 match SCXMLParser::new().parse_file(&child_scxml_path.to_string_lossy()) {
                     Ok(m) => {
                         owned_external = m;
