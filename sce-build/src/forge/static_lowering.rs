@@ -13462,6 +13462,16 @@ pub fn lower(
     // item 1), whether or not a variable of the machine holds it.
     let seam_enums = crate::forge::seam_call::carried_enums(model);
     named_enums.extend(seam_enums.iter().cloned());
+    // The enum of the listeners of a link that names them is the type its
+    // host's open of an instance names one by (docs/adr/0111, D1, as amended
+    // 2026-12-08), whether or not a transition reads the listener.
+    named_enums.extend(
+        model
+            .link_kinds
+            .iter()
+            .filter(|kind| !kind.listeners.is_empty())
+            .map(|kind| crate::forge::link_rows::listener_alias(&kind.alias)),
+    );
     for alias in named_enums {
         // A target that declares no type for an enum, and an enum the document holds
         // under no name, declare none here: what they lower is said where they do.

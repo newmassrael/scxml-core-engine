@@ -6364,8 +6364,33 @@ names a listener. A link that declares no `<sce:listeners>` is read, typed and g
   A dial's `done.invoke.<id>` carries the standard record, as before. A document that already holds a record or an
   enum under a derived name, or whose imported event schema types the event, is refused (`validation/duplicate-id`).
 - **Every lane refuses a document that imports such a link**, as `generate/unsupported-feature`, by the link's name,
-  until the Rust and C11 lanes take the listener at the host's open.
+  until the Rust and C11 lanes take the listener at the host's open (the next section).
 - **A Rust crate that builds `sce_build`'s `LinkInstances` or `LinkKind` field by field names one more field** each,
   `listeners`; one that builds either from `Default::default()` is unchanged. `apis/forge-ast.v1.schema.json` has the
   property on both, and the page of a link (`pseudo`) a line `listener <name>` for each.
 - **`schemas/sce-forge-ext.xsd` declares `<sce:listeners>` and `<sce:listener>`.**
+
+## The host's open of an instance names the listener it came in on (ADR 0111, D1)
+
+Landing: the commit that adds this section. Every committed Rust tree whose machine imports a link is regenerated:
+each link type gains one `impl`. No committed C11 tree changes: no committed machine imports a link that names its
+listeners.
+
+- **A Rust link type is `Unlistened` or `Listened`** (`sce_rust_runtime::link_table`), and the generated machine
+  declares which. `Engine::open_link::<K>` now asks `K: Unlistened`, so a host of a link that names no listener
+  compiles as before against a regenerated machine, and a machine generated before this commit does not compile
+  against the new runtime until it is regenerated.
+- **A Rust host of a link that names its listeners calls `Engine::accept_link::<K>(instance, listener)`**, where
+  `listener` is a value of `K::Listener`, the machine's own enum `<Machine><Alias>ListenerEnum`, which a transition
+  reads `_event.data.listener` in. `open_link::<K>` does not compile for such a link.
+- **A C11 host of such a link passes the listener to `<machine>_open_link_<alias>`**, between `opened` and `handle`,
+  as a value of `listener_of_<link>_enum_t`, which the machine's header declares with a constant for each name
+  (`LISTENER_OF_<LINK>_<NAME>`). A value the link names no listener by answers `SCE_LINK_STALE` and mints nothing.
+  The open of a link that names none is declared as before.
+- **The record the open posts** is the record `opened` and, after its fields, `"listener":"<name>"`, the name the
+  link declares. `sce/link_table.h` gains `sce_link_accepted_json`, `sce_link_put_opened` and
+  `SCE_LINK_LISTENER_ROOM`, and `sce_rust_runtime::link_table` gains `accepted_json`; `sce_link_opened_json` and
+  `opened_json` write what they wrote.
+- **The slot of a C11 machine's `_event.data` holds that record** whether or not a transition takes the event, so
+  `<MACHINE>_DATA_LEN_DECLARED` of a machine that imports such a link counts it.
+- **Every other lane refuses the import of a link**, as before.

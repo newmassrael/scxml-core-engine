@@ -7392,25 +7392,43 @@ SCE_SM_FN sce_link_answer_t {{ csym_prefix }}{{ model.name }}_complete_link_dial
 }
 {% endif %}
 
+{% if k.listener %}
+SCE_SM_FN sce_link_answer_t {{ csym_prefix }}{{ model.name }}_open_link_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, const sce_link_opened_t *opened,
+                                  {{ k.listener.ty }} listener, sce_slot_index_t *handle) {
+    /* The name the link declares for the listener, which the event of the open
+       carries it as; none for a value the link names no listener by. */
+    const char *const came_in_on = {{ k.listener.name }};
+    sce_slot_index_t minted;
+    if (sm == NULL || opened == NULL || came_in_on == NULL) {
+        return SCE_LINK_STALE;
+    }
+{% else %}
 SCE_SM_FN sce_link_answer_t {{ csym_prefix }}{{ model.name }}_open_link_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, const sce_link_opened_t *opened,
                                   sce_slot_index_t *handle) {
     sce_slot_index_t minted;
     if (sm == NULL || opened == NULL) {
         return SCE_LINK_STALE;
     }
+{% endif %}
     if (!link_mint_{{ k.name }}(sm, &minted)) {
         return SCE_LINK_FULL;
     }
 {% if k.opened %}
     {
+{% if k.listener %}
+        /* The record of the open and, after its fields, the longest name the
+           link gives a listener. */
+        char data[SCE_LINK_RECORD_CAP + SCE_LINK_LISTENER_ROOM + {{ k.listener.longest }}u];
+{% else %}
         char data[SCE_LINK_RECORD_CAP];
+{% endif %}
         {{ csym_prefix }}{{ model.name }}_event_with_meta_t raised;
         {{ csym_prefix }}{{ model.name }}_link_claim_t claim;
         memset(&raised, 0, sizeof(raised));
         claim.token = link_next_token(sm);
         claim.kind = {{ k.index }}u;
         claim.handle = minted;
-        if (sce_link_opened_json(minted, opened, data, sizeof(data)) &&
+        if ({% if k.listener %}sce_link_accepted_json(minted, opened, came_in_on, data, sizeof(data)){% else %}sce_link_opened_json(minted, opened, data, sizeof(data)){% endif %} &&
             {{ csym_prefix }}{{ model.name }}_arrive("{{ k.opened | escape_c }}", sizeof("{{ k.opened | escape_c }}") - 1u, &raised.event, raised.name)) {
             raised.data = data;
             raised.has_host_invoke_token = true;

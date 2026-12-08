@@ -25,7 +25,10 @@
 //   closes what it opened with its driver. A failure is the record
 //   sce:std/link/dial_failed.scxml, and so is the dial's deadline.
 // - The host opens it on its own (`<machine>_open_link_<alias>`), and the
-//   link's `<sce:opened event>` is queued with the same record.
+//   link's `<sce:opened event>` is queued with the same record. The open of a
+//   link that names its listeners (`<sce:listeners>`, as amended 2026-12-08)
+//   names the one the instance came in on, and its event carries that listener
+//   after the record's fields.
 //
 // The handle event is the instance's first event. If the macrostep that takes
 // it selects no transition, the only copy of the handle is discarded with it:
@@ -301,26 +304,55 @@ static inline bool sce_link_close(sce_link_entry_t *entries, uint32_t count, sce
     return true;
 }
 
+// The fields of the record sce:std/link/opened.scxml of the instance at
+// `handle` with the facts `opened`, in its order and past its opening brace,
+// into `w`: the handle as the record sce:std/collection/slot_index.scxml, its
+// 64-bit generation as the text of its digits.
+static inline void sce_link_put_opened(sce_text_writer_t *w, sce_slot_index_t handle, const sce_link_opened_t *opened) {
+    SCE_TEXT_PUT_LITERAL(w, "{\"link\":{\"slot\":");
+    sce_text_put_u64(w, handle.slot);
+    SCE_TEXT_PUT_LITERAL(w, ",\"generation\":\"");
+    sce_text_put_u64(w, handle.generation);
+    SCE_TEXT_PUT_LITERAL(w, "\"},\"slot_length\":");
+    sce_text_put_u64(w, opened->slot_length);
+    SCE_TEXT_PUT_LITERAL(w, ",\"frame_limit\":");
+    sce_text_put_u64(w, opened->frame_limit);
+    SCE_TEXT_PUT_LITERAL(w, ",\"streamed\":");
+    sce_text_put_text(w, opened->streamed ? "true" : "false");
+    SCE_TEXT_PUT_LITERAL(w, ",\"reliable\":");
+    sce_text_put_text(w, opened->reliable ? "true" : "false");
+}
+
 // The record sce:std/link/opened.scxml of the instance at `handle` with the
 // facts `opened`, as the `_event.data` of its handle event, into `buf` of
-// `cap` bytes: the handle as the record sce:std/collection/slot_index.scxml,
-// its 64-bit generation as the text of its digits. False when it does not fit.
+// `cap` bytes. False when it does not fit.
 static inline bool sce_link_opened_json(sce_slot_index_t handle, const sce_link_opened_t *opened, char *buf,
                                         size_t cap) {
     sce_text_writer_t w = sce_text_writer(buf, cap);
-    SCE_TEXT_PUT_LITERAL(&w, "{\"link\":{\"slot\":");
-    sce_text_put_u64(&w, handle.slot);
-    SCE_TEXT_PUT_LITERAL(&w, ",\"generation\":\"");
-    sce_text_put_u64(&w, handle.generation);
-    SCE_TEXT_PUT_LITERAL(&w, "\"},\"slot_length\":");
-    sce_text_put_u64(&w, opened->slot_length);
-    SCE_TEXT_PUT_LITERAL(&w, ",\"frame_limit\":");
-    sce_text_put_u64(&w, opened->frame_limit);
-    SCE_TEXT_PUT_LITERAL(&w, ",\"streamed\":");
-    sce_text_put_text(&w, opened->streamed ? "true" : "false");
-    SCE_TEXT_PUT_LITERAL(&w, ",\"reliable\":");
-    sce_text_put_text(&w, opened->reliable ? "true" : "false");
+    sce_link_put_opened(&w, handle, opened);
     sce_text_put_char(&w, '}');
+    return !w.cut;
+}
+
+// The bytes the record of an open grows by where it carries the listener the
+// instance came in on, beside the listener's name: the member's name and its
+// punctuation.
+#define SCE_LINK_LISTENER_ROOM (sizeof(",\"listener\":\"\"") - 1u)
+
+// The record a link that names its listeners posts for the instance at
+// `handle` its host accepted on the listener the link names `listener`
+// (docs/adr/0111, D1, as amended 2026-12-08), into `buf` of `cap` bytes: the
+// fields of sce_link_opened_json and, after them, the listener by the name the
+// link declares, as a value of an enum is written. A buffer of
+// SCE_LINK_RECORD_CAP + SCE_LINK_LISTENER_ROOM bytes and the name's holds it.
+// False when it does not fit.
+static inline bool sce_link_accepted_json(sce_slot_index_t handle, const sce_link_opened_t *opened,
+                                          const char *listener, char *buf, size_t cap) {
+    sce_text_writer_t w = sce_text_writer(buf, cap);
+    sce_link_put_opened(&w, handle, opened);
+    SCE_TEXT_PUT_LITERAL(&w, ",\"listener\":\"");
+    sce_text_put_text(&w, listener);
+    SCE_TEXT_PUT_LITERAL(&w, "\"}");
     return !w.cut;
 }
 

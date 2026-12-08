@@ -576,22 +576,118 @@ fn c11_of(mut m: SCXMLModel) -> Result<String, GenerateError> {
         .join("\n"))
 }
 
-/// A lane whose host opens an instance without naming its listener refuses
-/// the committed machine by the link's name: the event of that open would
-/// carry no listener, which the machine's own type of it refuses. Red if a
-/// lane writes a machine whose open posts the standard record alone.
+/// The committed machine none of whose links names a listener.
+fn dialer() -> SCXMLModel {
+    committed("link_events_dialer.scxml")
+}
+
+/// A Rust machine declares each link it imports as one whose open names a
+/// listener or as one whose open names none, never both: the host of the
+/// committed server accepts an instance by the machine's own enum of the
+/// link's listeners, and the name the record carries is the enum's own. Red
+/// if the template declares a listened link `Unlistened` (its host could open
+/// an instance naming none), names another type than the one a transition
+/// reads the listener in, or the lowering declares no type for an enum only
+/// the host's open names.
 #[test]
-fn a_lane_whose_open_names_no_listener_refuses_the_link_by_name() {
-    for (lane, written) in [("Rust", rust_of(server())), ("C11", c11_of(server()))] {
-        match written {
-            Err(GenerateError::UnsupportedFeature { detail, .. }) => assert!(
-                detail.contains("the link 'link_events_served' names its listeners")
-                    && detail.contains(&format!("a {lane} machine's host"))
-                    && detail.contains(OPENED),
-                "{lane}: {detail}"
-            ),
-            Err(other) => panic!("{lane}: refused, but not for the listeners: {other:?}"),
-            Ok(_) => panic!("{lane}: a machine whose open names no listener is refused"),
-        }
+fn a_rust_host_names_the_listener_by_the_machine_s_own_enum() {
+    let server = rust_of(server()).unwrap_or_else(|e| panic!("the server is written: {e:?}"));
+    assert!(
+        server.contains("pub enum LinkEventsServerServedListenerEnum {"),
+        "the machine declares the enum of the listeners"
+    );
+    assert!(
+        server.contains(
+            "impl ::sce_rust_runtime::link_table::Listened for LinkEventsServerLinkServed {\n    \
+             type Listener = LinkEventsServerServedListenerEnum;\n"
+        ),
+        "the link's open names a listener of the machine's own enum"
+    );
+    assert!(server.contains("        listener.sce_name()\n"));
+    assert!(
+        !server.contains("link_table::Unlistened for"),
+        "no link of the server is opened naming none"
+    );
+
+    let dialer = rust_of(dialer()).unwrap_or_else(|e| panic!("the dialer is written: {e:?}"));
+    for link in ["LinkEventsDialerLinkDialed", "LinkEventsDialerLinkDatagram"] {
+        assert!(
+            dialer.contains(&format!(
+                "impl ::sce_rust_runtime::link_table::Unlistened for {link} {{}}"
+            )),
+            "{link} is opened naming no listener"
+        );
     }
+    assert!(!dialer.contains("link_table::Listened for"));
+
+    // A machine no transition of which reads the listener still declares the
+    // type its host names one by.
+    let unread = read_beside(&document("", &counting(OPENED, "count !== 9")), &[])
+        .unwrap_or_else(|e| panic!("the document parses: {e:?}"));
+    let unread = rust_of(unread).unwrap_or_else(|e| panic!("the machine is written: {e:?}"));
+    assert!(
+        unread.contains("pub enum ServerServedListenerEnum {")
+            && unread.contains("type Listener = ServerServedListenerEnum;"),
+        "the enum is declared for the host's open alone"
+    );
+}
+
+/// A C11 machine's open of an instance of a link that names its listeners
+/// takes the listener, a value of the enum the machine's header declares, and
+/// answers stale for a value the link names none by; the record it writes has
+/// room for the longest name; and the slot of the event's data holds that
+/// record whether or not a transition takes the event. An open of a link that
+/// names none is declared as it was. Red if the parameter is dropped, the
+/// name is not the enum's own declared name, the buffer is the standard
+/// record's, or the event of the open sizes no input of the slot.
+#[test]
+fn a_c11_host_names_the_listener_by_the_machine_s_own_enum() {
+    // The text with each run of white space as one space, so a declaration
+    // is found however its lines are broken.
+    let flat = |text: String| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let server = flat(c11_of(server()).unwrap_or_else(|e| panic!("the server is written: {e:?}")));
+    assert!(
+        server.contains(
+            "sce_link_answer_t link_events_server_open_link_served(link_events_server_t *sm, \
+             const sce_link_opened_t *opened, listener_of_link_events_served_enum_t listener, \
+             sce_slot_index_t *handle);"
+        ),
+        "the open is declared with the listener"
+    );
+    assert!(
+        server.contains(
+            "const char *const came_in_on = listener_of_link_events_served_declared_name(listener);"
+        ),
+        "the name is the one the enum's declaration answers"
+    );
+    assert!(server.contains("opened == NULL || came_in_on == NULL"));
+    assert!(
+        server.contains("char data[SCE_LINK_RECORD_CAP + SCE_LINK_LISTENER_ROOM + 7u];"),
+        "the buffer has room for `current`, the longest name"
+    );
+    assert!(
+        server.contains("sce_link_accepted_json(minted, opened, came_in_on, data, sizeof(data))")
+    );
+
+    let dialer = flat(c11_of(dialer()).unwrap_or_else(|e| panic!("the dialer is written: {e:?}")));
+    assert!(
+        dialer.contains(
+            "sce_link_answer_t link_events_dialer_open_link_dialed(link_events_dialer_t *sm, \
+             const sce_link_opened_t *opened, sce_slot_index_t *handle);"
+        ),
+        "an open of a link that names no listener takes none"
+    );
+    assert!(!dialer.contains("came_in_on") && !dialer.contains("sce_link_accepted_json"));
+
+    // The event of the open is an input of the slot though no transition
+    // takes it.
+    let untaken = read_beside(&document("", ""), &[])
+        .unwrap_or_else(|e| panic!("the document parses: {e:?}"));
+    let untaken = flat(c11_of(untaken).unwrap_or_else(|e| panic!("the machine is written: {e:?}")));
+    assert!(
+        untaken.contains(
+            "which the open of an instance of a link that names its listeners is posted as:"
+        ),
+        "the open's record sizes the slot of _event.data"
+    );
 }

@@ -1823,6 +1823,15 @@ left the rest to the coupling. It is decided here.
   the listener as a value of the machine's own enum, so a host cannot name one the link does not declare, and
   cannot open an instance of such a link naming none. The record the table posts carries the listener's name as the
   link declares it, which is how an enum crosses the machine's typed channel.
+  - Rust: a link type is `link_table::Unlistened` or `link_table::Listened`, and the generated machine declares
+    which. `Engine::open_link::<K>(instance)` asks `K: Unlistened`; `Engine::accept_link::<K>(instance, listener)`
+    asks `K: Listened` and takes `K::Listener`, the machine's enum. Both are refused by the compiler for a link of
+    the other kind.
+  - C11: `<machine>_open_link_<alias>(sm, opened, listener, &handle)`, one more argument for a link that names its
+    listeners, of the enum the machine's header declares. C does not hold an enum to its constants, so a value the
+    link names no listener by answers `SCE_LINK_STALE` and mints nothing.
+  - The C11 record of the open is written into a buffer with room for the longest name, and the event is an input
+    of the machine's slot of `_event.data` whether or not a transition takes it, so no name is too long to post.
 - **The deployment binds each name to its endpoint.** `machines.<machine>.links.<link>.listeners` maps each name to
   an endpoint, written as `bind` writes one. A link is bound at one endpoint (`bind`) or at one for each listener
   (`listeners`), not both. A name the link declares with no endpoint, and an endpoint for a name the link does not
@@ -1838,8 +1847,8 @@ left the rest to the coupling. It is decided here.
   accepts of the instance just opened, and dials one instance, whose completion names no listener.
   `stream_header_link.scxml`, the link the request came with, names its two listeners.
 - **What is written**: the grammar, its refusals, the type of `opened` and the enum the machine holds
-  (`a_link_names_the_listeners_its_host_accepts_on`). Until a lane takes the listener at its open it refuses a
-  document that imports such a link, by the link's name.
-- **What remains**: the open that names a listener, in Rust and in C11; the listener in `LinkChannel.tla` and in
-  the run trace; the deployment's `listeners`; then, as before, the send's lowering and the machine talking to
-  itself over a loopback link.
+  (`a_link_names_the_listeners_its_host_accepts_on`); and the open that names a listener, in Rust
+  (`forge_link_dials`) and in C11 (`c11_integration_a_machine_reads_the_listener_an_instance_came_in_on`), over
+  the one document `link_events_server.scxml`.
+- **What remains**: the listener in `LinkChannel.tla` and in the run trace; the deployment's `listeners`; then, as
+  before, the send's lowering and the machine talking to itself over a loopback link.

@@ -9231,6 +9231,12 @@ pub enum C11DataArrival {
     /// record that says how many events were lost (docs/adr/0111, D2) whether
     /// or not a transition takes it.
     LinkBackpressure,
+    /// The event is the one the open of an instance of a link that names its
+    /// listeners is posted as, which the machine's table posts with the
+    /// record of the open and the listener the instance came in on
+    /// (docs/adr/0111, D1, as amended 2026-12-08) whether or not a transition
+    /// takes it.
+    LinkAccepted,
 }
 
 /// One input of a C11 machine's slot of `_event.data` that the build sizes
@@ -9339,8 +9345,9 @@ impl C11DataSlot {
 /// The slot of `_event.data` of the C11 machine `model` (docs/adr/0086,
 /// section 8.1), its symbols prefixed by `csym_prefix`: every schema the
 /// statechart imports that declares a field, whose event a transition takes,
-/// a row of a link raises, the refusals of a link are posted as or a link
-/// signals its backpressure by, or whose record a host-run invocation
+/// a row of a link raises, the refusals of a link are posted as, a link
+/// signals its backpressure by or the open of an instance of a link that
+/// names its listeners is posted as, or whose record a host-run invocation
 /// completes with, is an input, at its `DATA_MAX_LEN`, in the order of the
 /// aliases the schemas are imported by. A
 /// schema whose largest payload has no size is refused, in the words the
@@ -9386,6 +9393,8 @@ pub fn c11_data_slot(
             C11DataArrival::LinkRefusal
         } else if model.link_signalled_by(&schema.event_name).is_some() {
             C11DataArrival::LinkBackpressure
+        } else if model.link_accepted_by(&schema.event_name).is_some() {
+            C11DataArrival::LinkAccepted
         } else {
             continue;
         };

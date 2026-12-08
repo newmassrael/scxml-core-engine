@@ -269,12 +269,24 @@ fn each_event_of_the_table_carries_its_record() {
     }
 }
 
+/// The name of a listener, as a lane is asked it of a document none of whose
+/// links names one: it is never asked.
+fn no_listener(document: &str) -> String {
+    panic!("no link here names a listener, and the name of one of {document} was asked for")
+}
+
 #[test]
 fn a_lane_writes_each_link_by_its_name_and_each_dial_by_its_link() {
     let m = dialer();
-    let table = table_context(&m, "Rust", |alias| format!("Link{}", alias.len()))
-        .expect("two links named apart")
-        .expect("the document imports links");
+    let table = table_context(
+        &m,
+        "Rust",
+        &[],
+        |alias| format!("Link{}", alias.len()),
+        no_listener,
+    )
+    .expect("two links named apart")
+    .expect("the document imports links");
     let kinds: Vec<KindWritten<'_>> = table
         .kinds
         .iter()
@@ -317,7 +329,7 @@ fn a_lane_writes_each_link_by_its_name_and_each_dial_by_its_link() {
 #[test]
 fn two_links_a_lane_names_alike_are_refused() {
     let m = dialer();
-    match table_context(&m, "Rust", |_| "Same".to_string()) {
+    match table_context(&m, "Rust", &[], |_| "Same".to_string(), no_listener) {
         Err(GenerateError::UnsupportedFeature { detail, .. }) => {
             assert!(
                 detail.contains("as=\"dialed\"") && detail.contains("as=\"datagram\""),
@@ -339,9 +351,11 @@ fn a_document_that_imports_no_link_imports_none_of_its_records() {
     let m = read_beside(text, &[]).unwrap_or_else(|e| panic!("the document parses: {e:?}"));
     assert!(m.link_kinds.is_empty());
     assert_eq!(m.host_handle_record(LINK_OPENED_SRC), None);
-    assert!(table_context(&m, "Rust", |alias| alias.to_string())
-        .expect("no link to name")
-        .is_none());
+    assert!(
+        table_context(&m, "Rust", &[], |alias| alias.to_string(), no_listener)
+            .expect("no link to name")
+            .is_none()
+    );
 }
 
 #[test]

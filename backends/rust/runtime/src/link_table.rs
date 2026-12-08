@@ -25,7 +25,11 @@
 //!   record `sce:std/link/dial_failed.scxml` ([`EngineState::fail_link_dial`]),
 //!   and so is the dial's deadline and a table with no free entry.
 //! - **The host opens it on its own** ([`EngineState::open_link`]), and the
-//!   link's `<sce:opened event>` is posted with the same record.
+//!   link's `<sce:opened event>` is posted with the same record. A link that
+//!   names its listeners (`<sce:listeners>`, as amended 2026-12-08) is opened
+//!   by [`EngineState::accept_link`], which names the listener the instance
+//!   came in on, and its event carries that listener after the record's
+//!   fields.
 //!
 //! The handle event is the instance's first event. If the macrostep that takes
 //! it selects no transition, the only copy of the handle is discarded with it:
@@ -100,6 +104,24 @@ pub trait LinkKind: 'static {
     type Policy: StatePolicy;
     /// Its position in the machine's [`StatePolicy::LINK_KINDS`].
     const AT: usize;
+}
+
+/// A link that names no listener: its host opens an instance of it naming
+/// none ([`EngineState::open_link`]). The generated machine declares it for
+/// each such link it imports.
+pub trait Unlistened: LinkKind {}
+
+/// A link that names its listeners (`<sce:listeners>`, docs/adr/0111, D1, as
+/// amended 2026-12-08): its host opens an instance of it naming the one the
+/// instance came in on ([`EngineState::accept_link`]). The generated machine
+/// declares it for each such link it imports.
+pub trait Listened: LinkKind {
+    /// The machine's own enum of the link's listeners, a variant for each
+    /// name the link declares, so a host names no listener the link does not.
+    type Listener: Copy;
+    /// The name the link declares for `listener`, which the event of the open
+    /// carries it as.
+    fn listener_name(listener: Self::Listener) -> &'static str;
 }
 
 /// The facts of an instance the host opened, as the record
@@ -301,7 +323,23 @@ impl From<HostCause> for CloseReason {
 /// record `sce:std/collection/slot_index.scxml`, its 64-bit generation as the
 /// text of its digits.
 pub fn opened_json(handle: SlotIndex, opened: Opened) -> String {
-    crate::json::write(&Value::Object(vec![
+    crate::json::write(&Value::Object(opened_fields(handle, opened)))
+}
+
+/// The record a link that names its listeners posts for the instance at
+/// `handle` its host accepted on the listener the link names `listener`
+/// (docs/adr/0111, D1, as amended 2026-12-08): the fields of
+/// [`opened_json`] and, after them, the listener by the name the link
+/// declares, as a value of an enum is written.
+pub fn accepted_json(handle: SlotIndex, opened: Opened, listener: &str) -> String {
+    let mut fields = opened_fields(handle, opened);
+    fields.push(("listener".to_string(), Value::Text(listener.to_string())));
+    crate::json::write(&Value::Object(fields))
+}
+
+/// The fields of the record `sce:std/link/opened.scxml`, in its order.
+fn opened_fields(handle: SlotIndex, opened: Opened) -> Vec<(String, Value)> {
+    vec![
         (
             "link".to_string(),
             Value::Object(vec![
@@ -322,7 +360,7 @@ pub fn opened_json(handle: SlotIndex, opened: Opened) -> String {
         ),
         ("streamed".to_string(), Value::Bool(opened.streamed)),
         ("reliable".to_string(), Value::Bool(opened.reliable)),
-    ]))
+    ]
 }
 
 /// What the engine tells the dialer of one link.
@@ -681,9 +719,38 @@ impl<P: StatePolicy> EngineState<P> {
     /// link that declares no such event makes the handle known first as the
     /// origin of the instance's first event. `Err` hands the instance back
     /// when the table holds no free entry.
-    pub fn open_link<K: LinkKind<Policy = P>>(
+    ///
+    /// `K` names no listener ([`Unlistened`]); an instance of a link that
+    /// names its listeners enters by [`Self::accept_link`].
+    pub fn open_link<K: Unlistened<Policy = P>>(
         &mut self,
         instance: LinkInstance<K>,
+    ) -> Result<SlotIndex, Refused<LinkInstance<K>>> {
+        self.enter_link(instance, None)
+    }
+
+    /// The host accepted an instance of `K`, a link that names its listeners,
+    /// on `listener` (docs/adr/0111, D1, as amended 2026-12-08): it enters the
+    /// link's table as an instance [`Self::open_link`] hands it does, and the
+    /// link's `<sce:opened event>` is queued with the record `opened` over it
+    /// and, after its fields, the listener by the name the link declares. The
+    /// handle is returned; `Err` hands the instance back when the table holds
+    /// no free entry.
+    pub fn accept_link<K: Listened<Policy = P>>(
+        &mut self,
+        instance: LinkInstance<K>,
+        listener: K::Listener,
+    ) -> Result<SlotIndex, Refused<LinkInstance<K>>> {
+        self.enter_link(instance, Some(K::listener_name(listener)))
+    }
+
+    /// Take `instance`, which the host opened on its own, into the table of
+    /// `K`, and queue the link's `<sce:opened event>` for it, with the
+    /// listener it came in on where the link names its listeners.
+    fn enter_link<K: LinkKind<Policy = P>>(
+        &mut self,
+        instance: LinkInstance<K>,
+        listener: Option<&'static str>,
     ) -> Result<SlotIndex, Refused<LinkInstance<K>>> {
         let Some(handle) = self.links.table.mint(P::LINK_KINDS, K::AT) else {
             return Err(Refused(instance));
@@ -698,7 +765,11 @@ impl<P: StatePolicy> EngineState<P> {
         if let Some(event) = P::LINK_KINDS[K::AT].opened {
             let token = self.issue_engine_token();
             let mut metadata = EventMetadata::external("");
-            metadata.data = crate::sce_string_from_str(&opened_json(handle, instance.opened()));
+            let data = match listener {
+                Some(listener) => accepted_json(handle, instance.opened(), listener),
+                None => opened_json(handle, instance.opened()),
+            };
+            metadata.data = crate::sce_string_from_str(&data);
             metadata.host_invoke_token = Some(token);
             let queued = match Self::arriving_event(event, metadata) {
                 Some(meta) => {
@@ -1116,6 +1187,19 @@ mod tests {
                 }
             ),
             r#"{"link":{"slot":1,"generation":"4294967296"},"slot_length":1500,"frame_limit":1400,"streamed":true,"reliable":false}"#
+        );
+        assert_eq!(
+            accepted_json(
+                SlotIndex::new(0, 2),
+                Opened {
+                    slot_length: 64,
+                    frame_limit: 32,
+                    streamed: false,
+                    reliable: true,
+                },
+                "legacy"
+            ),
+            r#"{"link":{"slot":0,"generation":"2"},"slot_length":64,"frame_limit":32,"streamed":false,"reliable":true,"listener":"legacy"}"#
         );
         assert_eq!(
             DialFailed::deadline().json(),

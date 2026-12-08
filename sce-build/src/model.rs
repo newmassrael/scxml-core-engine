@@ -6785,6 +6785,16 @@ impl SCXMLModel {
             .and_then(|(_, dial)| self.link_kind(&dial.link))
     }
 
+    /// The position in [`Self::link_kinds`] of the kind that names its
+    /// listeners and whose host's open of an instance is posted as `event`,
+    /// with the listener the instance came in on beside the record `opened`
+    /// (docs/adr/0111, D1, as amended 2026-12-08).
+    pub fn link_accepted_by(&self, event: &str) -> Option<usize> {
+        self.link_kinds
+            .iter()
+            .position(|kind| !kind.listeners.is_empty() && kind.opened.as_deref() == Some(event))
+    }
+
     /// The position in [`Self::link_kinds`] of the kind whose handle `event`
     /// carries in its data as `link`: a kind whose handle event it is
     /// ([`Self::link_opened_by`]), or one whose coupling raises it, for a row,
