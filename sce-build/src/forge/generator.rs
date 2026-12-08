@@ -1120,9 +1120,12 @@ pub struct ImportContext {
     #[serde(skip)]
     pub transform_state_read: Option<crate::forge::previous_value::FirstRead>,
     /// For an imported `sce:kind="event-schema"` each of whose fields is one
-    /// entry: the record type an algorithm's `record:<alias>` names. `None` for
-    /// every other import, and for a schema whose field is a composition
-    /// ([`Self::record_composed`]).
+    /// entry: the record type an algorithm's `record:<alias>` names. For an
+    /// imported codec whose value the backend holds in an algorithm
+    /// ([`crate::forge::codec_call::held_value`]): that value, in the type the
+    /// codec's own unit declares (docs/adr/0205, D1). `None` for every other
+    /// import, for a schema whose field is a composition and for a codec whose
+    /// value the backend does not hold ([`Self::record_composed`]).
     #[serde(skip)]
     pub record: Option<RecordImport>,
     /// For an imported `sce:kind="event-schema"`: the record as the one type
@@ -1137,9 +1140,10 @@ pub struct ImportContext {
     /// a record yet (docs/adr/0086, section 7.3). For an imported codec, whose
     /// value an algorithm names as `record:<alias>` (docs/adr/0205, D1), the
     /// sentence a backend that does not hold that value refuses it by
-    /// ([`crate::forge::codec_call::record_unheld`]). `None` for every other
-    /// import, and for a schema whose lists are of numbers or `bool`s on a
-    /// backend that holds one ([`RecordImport::lists`]).
+    /// ([`crate::forge::codec_call::held_value`]). `None` for every other
+    /// import, for a schema whose lists are of numbers or `bool`s on a
+    /// backend that holds one ([`RecordImport::lists`]), and for a codec whose
+    /// value the backend holds ([`Self::record`]).
     #[serde(skip)]
     pub record_composed: Option<String>,
 
@@ -1278,7 +1282,9 @@ pub struct CalleeEnum {
 /// An imported event-schema as a record type (SCE_FORGE.md §4.12): the
 /// payload struct's name on this backend and the schema's fields, UNCONVERTED
 /// — each backend spells a field through [`event_schema_field_ident`], the
-/// rule the struct itself was emitted by.
+/// rule the struct itself was emitted by. The value of an imported codec is
+/// one too, where the backend holds it ([`Self::codec_value`]): the struct
+/// its own unit declares, whose fields that rule spells as the unit does.
 #[derive(Debug, Clone)]
 pub struct RecordImport {
     /// e.g. Rust `hlc::HlcPayload`, C11 `HlcPayload_t`.
@@ -1296,6 +1302,12 @@ pub struct RecordImport {
     /// and then only as a parameter, which the algorithm reads and does not
     /// write ([`resolve_record_param`]).
     pub lists: Vec<RecordListField>,
+    /// Whether this is the value of a codec and not the payload of an event
+    /// schema (docs/adr/0205, D1): the type the codec's own unit declares,
+    /// which is no plain data the backend copies. A parameter of it is lent
+    /// by reference ([`record_param_type`]), and a copy of it is a clone
+    /// ([`Self::held_by_clone`]).
+    pub codec_value: bool,
 }
 
 /// A field of an imported event-schema that holds a list of numbers, `bool`s or
@@ -1373,6 +1385,14 @@ impl RecordImport {
         self.fields
             .iter()
             .any(|f| matches!(f.ty.present_type(), SceType::String))
+    }
+
+    /// Whether a backend that copies plain data by assignment makes a copy of
+    /// this record by a clone: a record that holds text, and the value of a
+    /// codec, whose unit declares a type that is not plain data
+    /// ([`Self::codec_value`]).
+    pub fn held_by_clone(&self) -> bool {
+        self.holds_text() || self.codec_value
     }
 
     /// The first field that may be absent and is of an element `spelled` says the
@@ -46843,9 +46863,14 @@ fn statement_terminator(lang: crate::generator::Language) -> &'static str {
 /// ([`RecordImport::lists`]), a shared reference to it on Rust, the one backend
 /// that holds such a record
 /// ([`crate::forge::codegen_matrix::ALGORITHM_LISTED_RECORD_BACKENDS`]): the
-/// list is the caller's, read and not copied (docs/adr/0086, section 7.3).
+/// list is the caller's, read and not copied (docs/adr/0086, section 7.3). The
+/// value of a codec ([`RecordImport::codec_value`]) is lent by a shared
+/// reference on Rust too: a parameter is read and never written, and the
+/// type its unit declares is not copied by assignment (docs/adr/0205, D1).
 fn record_param_type(lang: crate::generator::Language, record: &RecordImport) -> String {
-    if matches!(lang, crate::generator::Language::Rust) && !record.lists.is_empty() {
+    if matches!(lang, crate::generator::Language::Rust)
+        && (!record.lists.is_empty() || record.codec_value)
+    {
         format!("&{}", record.qualified_type)
     } else {
         record.qualified_type.clone()
@@ -50119,6 +50144,43 @@ fn lower_algorithm_stmt(
             let element = format!("<sce:var name=\"{name}\">");
             let record = resolve_record(imports, alias, type_spelling.as_ref(), &element)?;
             let site = ExpressionSite::new(init, init_spelling.as_ref());
+            // docs/adr/0205, D2 and D4: the decode of the codec whose value the
+            // local holds, the whole of `init`. The byte string is read whole
+            // into the type the codec's own unit declares, and the decode's
+            // failure, octets left unread among them, is the algorithm's
+            // `codec`, passed on by `?` as a failed call's is.
+            if let Some(crate::forge::codec_call::WholeCall::Decode { bytes }) =
+                crate::forge::codec_call::whole_call(init, imports)
+            {
+                if lang != Language::Rust {
+                    return Err(GenerateError::InvalidConfig(format!(
+                        "algorithm local '{name}' is decoded by a codec on {}, which lowers no \
+                         call of a codec — the judge refuses this before codegen",
+                        lang.canonical_name()
+                    ))
+                    .into());
+                }
+                let read = expr::transpile_into(
+                    bytes.text,
+                    l.expr_target(),
+                    type_ctx,
+                    renames,
+                    InferredType::Bytes,
+                )
+                .map_err(|refusal| site.place(bytes.within(refusal)))?;
+                let decoded = crate::forge::rust_codec_call::decoded(&record.qualified_type, &read);
+                let rust_mut = if assigned.contains(name.as_str()) {
+                    "mut "
+                } else {
+                    ""
+                };
+                out.push_str(&format!(
+                    "{pad}let {rust_mut}{}: {} = {decoded};\n",
+                    l.local_id(name),
+                    record.qualified_type
+                ));
+                return Ok(());
+            }
             let value = expr::transpile_into(
                 init,
                 l.expr_target(),
@@ -50752,6 +50814,40 @@ fn lower_algorithm_stmt(
                 out.push_str(
                     &ListSpelling::new(l, elem, imports)?.push(pad, &local, &e, cap_n, &channel),
                 );
+                return Ok(());
+            }
+            // docs/adr/0205, D3 and D4: the encode of a codec, the whole value
+            // appended to a byte buffer. The frame is written after what the
+            // buffer holds, through the buffer as the encode's sink, so no
+            // second copy of it is made; a write past the buffer's bound is
+            // the failure every append past it is, and a value the codec
+            // refuses is the algorithm's `codec`.
+            if let Some(crate::forge::codec_call::WholeCall::Encode {
+                codec,
+                value,
+                may_fail,
+            }) = crate::forge::codec_call::whole_call(rhs, imports)
+            {
+                let written = value.text;
+                let holds_value = codec.record.as_ref().is_some_and(|record| {
+                    type_ctx.lookup_var(written) == InferredType::Record(record.id)
+                });
+                if lang != Language::Rust
+                    || !holds_value
+                    || !matches!(buffer.ty, AlgorithmValueType::Bytes { .. })
+                {
+                    return Err(GenerateError::InvalidConfig(format!(
+                        "the append of `{}` to '{target_key}' on {} is no encode of a value of \
+                         its codec into a byte buffer — the judge refuses this before codegen",
+                        rhs.trim(),
+                        lang.canonical_name()
+                    ))
+                    .into());
+                }
+                out.push_str(&format!(
+                    "{pad}{};\n",
+                    crate::forge::rust_codec_call::encoded(&l.local_id(written), &local, may_fail)
+                ));
                 return Ok(());
             }
             // The value appended is read whole and kept by none: a record's text
@@ -51734,11 +51830,13 @@ fn lower_algorithm_stmt(
                     }
                     // A foreach item is a borrow of the caller's element, so a
                     // Rust record that holds text is cloned out of it; a
-                    // parameter or a local is the body's own and moves.
-                    let holds_text =
-                        resolve_record(imports, alias, None, "<sce:return>")?.holds_text();
+                    // parameter or a local is the body's own and moves. The
+                    // value of a codec is lent to a parameter by reference
+                    // (docs/adr/0205, D1), and is cloned out of it too.
+                    let cloned =
+                        resolve_record(imports, alias, None, "<sce:return>")?.held_by_clone();
                     let returned = if borrowed_records.contains(name) {
-                        owned_record(lang, &l.local_id(name), holds_text)
+                        owned_record(lang, &l.local_id(name), cloned)
                     } else {
                         l.local_id(name)
                     };
@@ -53960,8 +54058,15 @@ pub(crate) struct AlgorithmTypes<'a> {
     /// The foreach items over a list of records: a record the body reads
     /// through a borrow of the caller's element and does not own, which a
     /// backend that holds a text-bearing record by clone rather than by copy
-    /// must clone before it stores or returns one.
+    /// must clone before it stores or returns one. A parameter that holds the
+    /// value of a codec is one too: it is lent by reference
+    /// ([`record_param_type`]), and returned as a clone of what it lends.
     pub(crate) borrowed_records: std::collections::HashSet<String>,
+    /// The decode and the encode of each codec the algorithm imports whose
+    /// value the backend holds, as the functions [`AlgorithmTypes::type_ctx`]
+    /// registers under `<alias>.decode` and `<alias>.encode`
+    /// ([`crate::forge::codec_call::signatures`], docs/adr/0205).
+    codec_calls: Vec<(String, crate::forge::types::FuncSig)>,
     /// `"<name>.<field>"` for a collection element's fields.
     members: Vec<(String, SceType)>,
     /// Each field of a collection element the backend prints from its plan,
@@ -54493,7 +54598,7 @@ impl<'a> AlgorithmTypes<'a> {
         // local is a closed record whose members are the schema's fields,
         // typed as the schema types them — registered the way a collection
         // element's are.
-        let borrowed_records: std::collections::HashSet<String> = record_list_items
+        let mut borrowed_records: std::collections::HashSet<String> = record_list_items
             .iter()
             .map(|(name, _, _)| (*name).to_string())
             .collect();
@@ -54590,6 +54695,12 @@ impl<'a> AlgorithmTypes<'a> {
                     text_members.push(path.clone());
                 }
                 record_members.push((path, field.ty.clone()));
+            }
+            // The value of a codec is lent to a parameter by reference
+            // ([`record_param_type`], docs/adr/0205, D1), so the body does not
+            // own what the parameter names.
+            if *param && record.codec_value {
+                borrowed_records.insert((*name).to_string());
             }
             records.push((*name, *alias, record));
         }
@@ -54689,6 +54800,7 @@ impl<'a> AlgorithmTypes<'a> {
             optional_records,
             optional_record_values,
             borrowed_records,
+            codec_calls: crate::forge::codec_call::signatures(imports),
             members,
             member_accessors,
             record_members,
@@ -55174,6 +55286,12 @@ impl<'a> AlgorithmTypes<'a> {
                 );
             }
         }
+        // docs/adr/0205: the decode and the encode of a codec whose value the
+        // backend holds, each a function of the alias the codec is imported
+        // under, so every judge of the body types the call by one signature.
+        for (name, signature) in &self.codec_calls {
+            type_ctx.insert_func(name.as_str(), signature.clone());
+        }
         type_ctx
     }
 }
@@ -55306,9 +55424,11 @@ fn render_algorithm(
         // shadows one.)
         // A record that holds a list is lent by reference already
         // ([`record_param_type`]), and is handed on as the reference it is.
+        // The value of a codec is named whole only where its codec's encode
+        // writes it (docs/adr/0205, D4), which reads it where it is held.
         record_renames.push((
             name.to_string(),
-            if record.lists.is_empty() {
+            if record.lists.is_empty() && !record.codec_value {
                 owned_record(lang, &local, record.holds_text())
             } else {
                 local.clone()
@@ -56335,15 +56455,16 @@ fn render_algorithm(
     ctx.insert("primary_symbol".into(), primary_symbol.into());
     // A leaf, a function that calls no algorithm or other function a document
     // generates, is hinted inline in Rust (SCE_FORGE.md §4.12). A body whose
-    // expression does not parse (`None`) was refused where it was lowered.
+    // expression does not parse (`None`) was refused where it was lowered. The
+    // decode and the encode of a codec are functions its document generates,
+    // reached through the codec's alias and not as a function of their own
+    // (docs/adr/0205), so a body that calls one is no leaf either.
     ctx.insert(
         "inline_hint".into(),
-        body_reads
-            .as_ref()
-            .is_some_and(|reads| {
-                calls_no_generated_function(reads.iter().map(String::as_str), imports)
-            })
-            .into(),
+        (body_reads.as_ref().is_some_and(|reads| {
+            calls_no_generated_function(reads.iter().map(String::as_str), imports)
+        }) && !crate::forge::codec_call::calls_a_codec(m, imports))
+        .into(),
     );
     // The bound of each map a Rust algorithm is lent, which its caller's
     // variable states (docs/adr/0108, D5); nothing for any other algorithm.

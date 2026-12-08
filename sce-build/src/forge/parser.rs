@@ -19699,7 +19699,7 @@ fn import_aliases_of(node: &roxmltree::Node, kind: ForgeKind) -> Vec<String> {
 /// every codec it imports, whose value is the codec's fields read as a record
 /// (docs/adr/0205, D1). Whether a backend holds the value of a codec in an
 /// algorithm is asked where the backend renders it
-/// ([`crate::forge::codec_call::record_unheld`]).
+/// ([`crate::forge::codec_call::held_value`]).
 fn record_import_aliases(node: &roxmltree::Node) -> Vec<String> {
     let mut records = import_aliases_of(node, ForgeKind::EventSchema);
     let root = node.document().root_element();

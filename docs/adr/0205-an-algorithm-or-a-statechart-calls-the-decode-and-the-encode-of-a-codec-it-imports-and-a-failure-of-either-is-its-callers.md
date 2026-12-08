@@ -1,7 +1,8 @@
 # ADR 0205 — An algorithm or a statechart calls the decode and the encode of a codec it imports, and a failure of either is its caller's
 
 - Status: Accepted (2026-12-08), under the owner's standing rule: the most long-term correct, textbook structure,
-  cost ignored, decided and not asked. "Landing order" (D7) lists the steps; step 1 lands with this record.
+  cost ignored, decided and not asked. "Landing order" (D7) lists the steps; step 1 lands with this record, and
+  step 2 has landed for the value of a codec of numbers.
 - Requested by: a downstream consumer's census of what its protocol cannot state, gap U4: eleven rows wait on it,
   among them a handshake action whose body encodes a frame, the encode of an extension chain, and the envelopes of
   authentication and of a session over several links.
@@ -47,8 +48,10 @@ an algorithm yet refuses the algorithm by name where it renders the record (`gen
 **D2. Two calls.** `Frame.decode(b)` takes a byte string the caller holds and answers a `record:Frame`; it reads
 the whole of `b`, and octets it leaves unread are a failure of the codec (ADR 0102, section 2.3).
 `Frame.encode(v)` takes a `record:Frame` and answers its bytes, at most the codec's most encoded bytes. Each takes
-one argument (`algorithm/call-arg-count-mismatch`). A codec answers no third call: `Frame.size(b)` is refused as
-`expression/unsupported-construct`, naming the two it answers.
+one argument (`algorithm/call-arg-count-mismatch`). In an algorithm the argument of an encode is the name of a
+parameter or a local of `record:Frame`: a record is no value of an expression, and what holds one is a name
+(`expression/unsupported-construct` at any other argument). A codec answers no third call: `Frame.size(b)` is
+refused as `expression/unsupported-construct`, naming the two it answers.
 
 **D3. Failures.** A decode can always fail. An encode can fail exactly where its codec declares
 `sce:encode-may-fail`. A call that can fail stands only in an algorithm that declares
@@ -100,6 +103,27 @@ that type the body. A statechart's call is refused by name where its expression 
    decode of the whole byte string, octets left unread a failure of the codec; the record held in the codec's own
    type and lent by reference, since it is not `Copy`; the body's judges (the record's fields typed from the
    codec's) taught the call. Rust joins `CODEC_CALL_BACKENDS` in that change and in no other.
+
+   Landed, and what it holds is narrower than D1 (`codec_call::held_value`, the one place that says it):
+
+   - the value of a codec whose unit type is its fields and nothing else: a positional codec whose every field is
+     a number or a `bool`, of a fixed size, a `vle` or a `quic-varint`, with no variant, no flag input and no
+     field under `sce:present-if`. The unit of any other codec declares a type that is generic over a storage
+     profile, or borrows its byte strings from the frame (ADR 0077), and an algorithm that holds such a value has
+     to say which profile, and for how long the frame is lent. That is a decision of its own and is not taken
+     here: an algorithm that names the value of such a codec is refused on Rust by name, with the field that
+     keeps it out. The rows of gap U4 that write a chain or an envelope name such a codec, and wait on it;
+   - the value whole, as a parameter, a local or what the algorithm returns. As a part of another value (the
+     element of a list, an optional value, a key or a value of a map) it is refused by name where the type is
+     written;
+   - `CodecError::UnreadBytes`, a kind the Rust runtime adds for the octets a decode of a whole byte string leaves
+     unread (D2). A unit's own `decode` reads one frame off the front of its cursor, as before; the runtime's
+     `decode_whole` holds it to the whole byte string;
+   - an encode written through the byte buffer as the encode's sink. An encode that fails has written the octets
+     it wrote before it failed, after what the buffer held; the call has failed, and the algorithm answers no
+     byte string;
+   - a machine that calls such an algorithm, which needs nothing of step 4: the failure of the codec's call is
+     the algorithm's, and reaches the machine as any failure of an algorithm it calls does.
 3. C11, then C++, Go, Kotlin, Python and Swift, each in the change that gives it the lowering of step 2 in its
    failure family (ADR 0099), and the Interpreter.
 4. Statecharts: the typing of D4's two places in the statechart's scope, `error.execution` on a failure, and a
@@ -110,8 +134,9 @@ that type the body. A statechart's call is refused by name where its expression 
 
 - A body that builds a frame names the codec that writes it, and the frame cannot drift from the codec: the
   encoder is the codec's.
-- The census rows of gap U4 are writable as documents and judged today, and generate once step 2 lands; until
-  then each route says by name that it does not lower the call, at the call.
+- The census rows of gap U4 are writable as documents and judged today. On Rust one generates where its codec's
+  value is numbers alone (D7, step 2); every other row, and every other route, is told by name what does not
+  lower it: the call, at the call, or the value, where the algorithm names it.
 - One code is added, `algorithm/codec-call-without-may-fail`; a `match` over `DiagnosticCode` names
   `AlgorithmCodecCallWithoutMayFail`.
 - A procedure's codec, held as an instance and called by the methods of the instance, is unchanged: it holds state,

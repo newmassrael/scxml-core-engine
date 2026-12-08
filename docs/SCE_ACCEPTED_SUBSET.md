@@ -5454,8 +5454,9 @@ call of an algorithm does. No backend lowers either in a statechart yet: every
 call of a codec the document imports, `Frame.decode(b)` or `Frame.encode(f)`,
 is refused by name where its expression is judged
 (`expression/unsupported-construct`, docs/adr/0205, D7). An algorithm the
-statechart calls may call one (SCE_FORGE.md §4.12, "A call of a codec"); it
-then declares `may-fail`, and its failure reaches the statechart as the
+statechart calls may call one where its backend lowers the call, which Rust
+does (SCE_FORGE.md §4.12, "A call of a codec"); where the call can fail the
+algorithm declares `may-fail`, and its failure reaches the statechart as the
 algorithm's.
 
 **A 32-bit real.** `sce:type="float32"` holds a variable in the single-precision

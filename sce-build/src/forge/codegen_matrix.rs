@@ -648,8 +648,15 @@ pub const ALGORITHM_BYTES_CALL_BACKENDS: &[Language] = &[Language::Rust, Languag
 /// A backend joins this list in the change that gives it the lowering of D7:
 /// the codec's value held in the type the codec's own unit declares, its bytes
 /// read from and written into the algorithm's byte strings, and the codec's
-/// failure carried as the algorithm's. None has it yet.
-pub const CODEC_CALL_BACKENDS: &[Language] = &[];
+/// failure carried as the algorithm's.
+///
+/// Rust has it (`crate::forge::rust_codec_call`): the value lent to a parameter
+/// by reference, the decode held to the whole byte string, the encode written
+/// through the algorithm's byte buffer as its sink, and either failure the
+/// `AlgorithmError::Codec` of its runtime. The value a backend listed here
+/// holds is said in one place (`crate::forge::codec_call::held_value`): today
+/// that of a positional codec whose every field is a number or a `bool`.
+pub const CODEC_CALL_BACKENDS: &[Language] = &[Language::Rust];
 
 /// The backends that lower an algorithm that builds the text it returns in a
 /// text buffer, a `string[N]` local that states no `init` (docs/adr/0184, D3):

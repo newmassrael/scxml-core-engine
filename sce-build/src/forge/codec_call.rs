@@ -19,7 +19,10 @@
 //!   (`algorithm/codec-call-without-may-fail`, D3);
 //! * a decode is the whole `init` of a record local of the codec's own
 //!   `record:<alias>`, and an encode the whole value appended to a byte buffer
-//!   (D4): the two places a record and a byte string are received whole.
+//!   (D4): the two places a record and a byte string are received whole;
+//! * an encode writes a parameter or a local of the codec's own
+//!   `record:<alias>`, named by its name (D2, D7): a record is no value of an
+//!   expression, and what holds one is a name.
 //!
 //! A backend lowers the call only when it is listed in
 //! [`crate::forge::codegen_matrix::CODEC_CALL_BACKENDS`]; every other, and the
@@ -27,16 +30,27 @@
 //! (`generate/unsupported-feature`) after this judgment and before the judges
 //! that type the body. A statechart's call is refused by name where its
 //! expression is judged ([`refuse_in_statechart`]) until its lowering lands (D7).
+//!
+//! A backend that lowers the call holds the value of a codec, `record:<alias>`,
+//! in the type the codec's own unit declares (D1). What it holds so is said
+//! here too ([`held_value`]), with the functions a body calls of it
+//! ([`signatures`]) and the call as the backend's lowering reads it
+//! ([`whole_call`]), so the judges that type the body and the backend that
+//! renders it read one account of the call.
 
 use std::collections::BTreeSet;
 
 use crate::attribute_spelling::AttributeSpelling;
 use crate::forge::codegen_matrix::CODEC_CALL_BACKENDS;
-use crate::forge::error::{ExprError, ForgeError, GenerateError, ValidationError};
+use crate::forge::error::{ExprError, ForgeError, GenerateError, Spanned, ValidationError};
 use crate::forge::expr::{parse_to_ast, ExprKind, Refusal, TypedExpr};
 use crate::forge::expression_site::{ExpressionSite, WrittenAt};
-use crate::forge::generator::ImportContext;
-use crate::forge::model::{AlgorithmModel, AlgorithmStmt, AlgorithmValueType};
+use crate::forge::generator::{ImportContext, RecordField};
+use crate::forge::model::{
+    AlgorithmBinding, AlgorithmModel, AlgorithmStmt, AlgorithmValueType, BitSize, CodecModel,
+    EntryType, SceType,
+};
+use crate::forge::types::{FuncSig, InferredType};
 use crate::generator::Language;
 
 /// The two calls a codec answers (D2).
@@ -109,6 +123,7 @@ fn calls<'m>(
         algorithm: m,
         imports,
         byte_buffers: buffers,
+        records: records(m),
         calls: Vec::new(),
     };
     walk.block(&m.body)?;
@@ -127,7 +142,8 @@ pub(crate) fn check_algorithm(
 
 /// The algorithm `m`, judged ([`calls`]) and refused by name on `lang` when
 /// its body calls a codec and `lang` does not lower such a call (D6), before
-/// any judge that types the body reads it.
+/// any judge that types the body reads it. A backend that lowers one holds
+/// the value of a codec whole, and refuses it as a part ([`held_whole`]).
 pub(crate) fn reject_in_unsupported_lang(
     m: &AlgorithmModel,
     imports: &[ImportContext],
@@ -135,7 +151,7 @@ pub(crate) fn reject_in_unsupported_lang(
 ) -> Result<(), ForgeError> {
     let found = calls(m, imports)?;
     if CODEC_CALL_BACKENDS.contains(&lang) {
-        return Ok(());
+        return held_whole(m, imports);
     }
     unlowered(
         m,
@@ -153,6 +169,14 @@ pub(crate) fn reject_in_interpreter(
 ) -> Result<(), ForgeError> {
     let found = calls(m, imports)?;
     unlowered(m, found.first(), "the Interpreter")
+}
+
+/// Whether the body of `m` calls a codec it imports: a function another
+/// document generates, which a backend that hints its leaf functions inline
+/// does not count the algorithm a leaf for. A body whose call breaks a rule
+/// was refused before it is asked ([`check_algorithm`]).
+pub(crate) fn calls_a_codec(m: &AlgorithmModel, imports: &[ImportContext]) -> bool {
+    calls(m, imports).is_ok_and(|found| !found.is_empty())
 }
 
 /// The refusal of `m` by `lane`, which lowers no call of a codec, placed at
@@ -202,6 +226,322 @@ pub(crate) fn record_unheld(codec: &str, alias: &str) -> String {
          hold in an algorithm yet (docs/adr/0205, D7; held by: {})",
         served()
     )
+}
+
+/// The fields `record:<alias>` holds on `lang` (D1, D7), `codec` the codec an
+/// algorithm imports under `alias`: each field of the codec, in the order its
+/// unit declares them, typed as the codec types it. `Err` is the sentence the
+/// backend refuses an algorithm that names the record by
+/// ([`ImportContext::record_composed`]), where it renders the record, whether
+/// or not the body calls the codec: a backend that holds the value of no codec
+/// ([`record_unheld`]), or a codec whose value the backend does not hold yet.
+///
+/// A backend holds the value in the type the codec's own unit declares, and
+/// builds, reads and writes it by its fields, so it holds a codec whose unit
+/// type is its fields and nothing else: a positional codec whose every field
+/// is a number or a `bool` of a size the field states itself, with no variant,
+/// no flag input and no field a `sce:present-if` gates.
+pub(crate) fn held_value(
+    codec: &CodecModel,
+    alias: &str,
+    lang: Language,
+) -> Result<Vec<RecordField>, String> {
+    if !CODEC_CALL_BACKENDS.contains(&lang) {
+        return Err(record_unheld(&codec.name, alias));
+    }
+    if let Some(why) = first_unheld(codec) {
+        return Err(format!(
+            "`record:{alias}` is the value of the codec `{}`, which {why}; an algorithm holds the \
+             value of a codec whose every field is a number or a `bool` of a fixed size, a `vle` \
+             or a `quic-varint`, and of no other codec yet (docs/adr/0205, D7)",
+            codec.name
+        ));
+    }
+    Ok(codec
+        .fields
+        .iter()
+        .map(|field| RecordField {
+            id: field.id.clone(),
+            ty: EntryType::Scalar(field.sce_type.clone()),
+            max_size: None,
+            limit: None,
+            swift_enum_unlowered: None,
+        })
+        .collect())
+}
+
+/// The first thing of `codec` that keeps its unit type from being its fields
+/// and nothing else, each a number or a `bool` ([`held_value`]), as a refusal
+/// says it of the codec; `None` for a codec whose value is held.
+fn first_unheld(codec: &CodecModel) -> Option<String> {
+    if !codec.encoding.is_positional() {
+        return Some("is not laid out by position".to_string());
+    }
+    if codec.variant.is_some() {
+        return Some("holds a variant".to_string());
+    }
+    if let Some(input) = codec.flag_inputs.first() {
+        return Some(format!(
+            "takes the flag input `{}` from the codec that holds it",
+            input.name
+        ));
+    }
+    if codec.fields.is_empty() {
+        return Some("declares no field".to_string());
+    }
+    codec.fields.iter().find_map(|field| {
+        let part = match &field.bit_size {
+            BitSize::Repeat { .. } => Some("a list".to_string()),
+            BitSize::TlvChain { .. } => Some("a chain".to_string()),
+            BitSize::Embed => Some("an embedded codec".to_string()),
+            BitSize::Tail | BitSize::LengthRef { .. } => Some(field.sce_type.as_attr()),
+            BitSize::Fixed { .. } | BitSize::Vle { .. } | BitSize::QuicVarint { .. } => {
+                let scalar = field.sce_type.is_numeric() || field.sce_type == SceType::Bool;
+                (!scalar).then(|| field.sce_type.as_attr())
+            }
+        };
+        if let Some(part) = part {
+            return Some(format!("declares the field `{}` as {part}", field.id));
+        }
+        field.present_if.as_ref().map(|_| {
+            format!(
+                "holds the field `{}` only where its `sce:present-if` says",
+                field.id
+            )
+        })
+    })
+}
+
+/// The decode and the encode of each codec of `imports` whose value the
+/// backend at hand holds ([`held_value`]), as the functions a body calls:
+/// `<alias>.decode`, a byte string to the codec's value, which can always
+/// fail, and `<alias>.encode`, the value to its bytes, at most the codec's
+/// most encoded bytes, which can fail where the codec says (D2, D3). What the
+/// judges that type a body are taught the call by. A codec whose value the
+/// backend does not hold has neither: an algorithm that names its value is
+/// refused by name before any call of it is typed.
+pub(crate) fn signatures(imports: &[ImportContext]) -> Vec<(String, FuncSig)> {
+    let mut functions = Vec::new();
+    for codec in imports.iter().filter(|import| is_codec(import)) {
+        let Some(record) = codec.record.as_ref().filter(|record| record.codec_value) else {
+            continue;
+        };
+        let value = InferredType::Record(record.id);
+        functions.push((
+            format!("{}.{}", codec.alias, method_name(Method::Decode)),
+            FuncSig {
+                may_fail: Method::Decode.may_fail(codec),
+                ..FuncSig::new(vec![InferredType::Bytes], value)
+            },
+        ));
+        functions.push((
+            format!("{}.{}", codec.alias, method_name(Method::Encode)),
+            FuncSig {
+                may_fail: Method::Encode.may_fail(codec),
+                ret_bound: codec.codec_max_bytes,
+                ..FuncSig::new(vec![value], InferredType::Bytes)
+            },
+        ));
+    }
+    functions
+}
+
+/// A parameter, a local or the return of an algorithm, as [`held_whole`]
+/// reads it: how a refusal names it, its type, and where the type is written.
+struct Slot<'m> {
+    what: String,
+    ty: &'m AlgorithmValueType,
+    spelling: Option<&'m AttributeSpelling>,
+}
+
+/// The value of a codec a backend holds in an algorithm ([`held_value`])
+/// stands whole: a parameter, a local or what the algorithm returns is of
+/// `record:<alias>` itself. As a part of another value, the element of a
+/// list, the present value of an optional one, a key or a value of a map, it
+/// is refused by name where the type is written, since no backend holds a
+/// value of a codec's own unit type inside another yet (D7).
+fn held_whole(m: &AlgorithmModel, imports: &[ImportContext]) -> Result<(), ForgeError> {
+    let held: Vec<&ImportContext> = imports
+        .iter()
+        .filter(|import| {
+            is_codec(import)
+                && import
+                    .record
+                    .as_ref()
+                    .is_some_and(|record| record.codec_value)
+        })
+        .collect();
+    if held.is_empty() {
+        return Ok(());
+    }
+    let mut slots: Vec<Slot<'_>> = m
+        .signature
+        .params
+        .iter()
+        .map(|param| Slot {
+            what: format!("the parameter `{}`", param.name),
+            ty: &param.sce_type,
+            spelling: param.type_spelling.as_ref(),
+        })
+        .collect();
+    typed_locals(&m.body, &mut slots);
+    if let Some(ty) = &m.signature.return_type {
+        slots.push(Slot {
+            what: "the return".to_string(),
+            ty,
+            spelling: None,
+        });
+    }
+    for slot in slots {
+        let Some(codec) = part_of(slot.ty, &held) else {
+            continue;
+        };
+        let refusal = GenerateError::unsupported_at(
+            format!(
+                "algorithm '{}': {} is of type {}, which holds `record:{}`, the value of a \
+                 codec, as a part of another value; an algorithm holds the value of a codec \
+                 whole, as a parameter, a local or what it returns (docs/adr/0205, D7)",
+                m.name,
+                slot.what,
+                slot.ty.as_attr(),
+                codec.alias
+            ),
+            m.source_location.clone(),
+        );
+        return Err(WrittenAt::value(slot.spelling).place(refusal.into()));
+    }
+    Ok(())
+}
+
+/// The codec of `held` whose value `ty` holds as a part; `None` for a type
+/// that is a record itself, and for one that names no value of them.
+fn part_of<'i>(ty: &AlgorithmValueType, held: &[&'i ImportContext]) -> Option<&'i ImportContext> {
+    if ty.record_alias().is_some() {
+        return None;
+    }
+    let named = ty.record_aliases();
+    held.iter()
+        .copied()
+        .find(|import| named.contains(&import.alias.as_str()))
+}
+
+/// Every local `body` declares with `<sce:var type>`, at any depth, a record
+/// local aside, which is of `record:<alias>` itself.
+fn typed_locals<'m>(body: &'m [AlgorithmStmt], out: &mut Vec<Slot<'m>>) {
+    for stmt in body {
+        match stmt {
+            AlgorithmStmt::Var {
+                name,
+                sce_type,
+                type_spelling,
+                ..
+            } => out.push(Slot {
+                what: format!("the local `{name}`"),
+                ty: sce_type,
+                spelling: type_spelling.as_ref(),
+            }),
+            AlgorithmStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                typed_locals(then_body, out);
+                if let Some(else_body) = else_body {
+                    typed_locals(else_body, out);
+                }
+            }
+            AlgorithmStmt::While { body, .. } | AlgorithmStmt::Foreach { body, .. } => {
+                typed_locals(body, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A call of a codec that is the whole of an expression (D4), as a backend
+/// that lowers it reads it ([`whole_call`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum WholeCall<'e> {
+    /// `<alias>.decode(<bytes>)`, the init of a record local of the codec.
+    Decode {
+        /// The byte string read whole.
+        bytes: Argument<'e>,
+    },
+    /// `<alias>.encode(<value>)`, the value appended to a byte buffer.
+    Encode {
+        /// The codec the call is of.
+        codec: &'e ImportContext,
+        /// The value written: a record of the codec, by the name that holds it.
+        value: Argument<'e>,
+        /// Whether the encode can fail (D3).
+        may_fail: bool,
+    },
+}
+
+/// The one argument of a call of a codec, as it is written.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Argument<'e> {
+    /// The argument's text.
+    pub(crate) text: &'e str,
+    /// Where it starts in the expression the call is the whole of, trimmed.
+    at: usize,
+}
+
+impl Argument<'_> {
+    /// `refusal` of the argument, raised at a range of its own text, as a
+    /// refusal of the expression the call is the whole of: at that range of
+    /// the expression, or at the whole argument where it names none.
+    pub(crate) fn within(self, refusal: Refusal) -> Refusal {
+        let span = match refusal.span {
+            Some(span) => span.start + self.at..span.end + self.at,
+            None => self.at..self.at + self.text.len(),
+        };
+        Spanned {
+            error: refusal.error,
+            span: Some(span),
+        }
+    }
+}
+
+/// `expr` when the whole of it is the decode or the encode of a codec of
+/// `imports` with one argument: the call a backend lowers where the judgment
+/// let it stand ([`check_algorithm`]). `None` for any other expression.
+pub(crate) fn whole_call<'e>(expr: &'e str, imports: &'e [ImportContext]) -> Option<WholeCall<'e>> {
+    let (alias, method, argument) = whole_member_call(expr)?;
+    let codec = imports
+        .iter()
+        .find(|import| is_codec(import) && import.alias == alias)?;
+    Some(match method {
+        Method::Decode => WholeCall::Decode { bytes: argument },
+        Method::Encode => WholeCall::Encode {
+            codec,
+            value: argument,
+            may_fail: method.may_fail(codec),
+        },
+    })
+}
+
+/// `expr` when the whole of it is `<name>.decode(<argument>)` or
+/// `<name>.encode(<argument>)`: the name, the method, and the argument as it
+/// is written.
+fn whole_member_call(expr: &str) -> Option<(String, Method, Argument<'_>)> {
+    let written = expr.trim();
+    let ast = parse_to_ast(written).ok()?;
+    let (name, method, args) = member_call(&ast)?;
+    let method = Method::named(method)?;
+    let [argument] = args else {
+        return None;
+    };
+    let span = argument.span.clone()?;
+    let text = written.get(span.clone())?;
+    Some((
+        name.to_string(),
+        method,
+        Argument {
+            text,
+            at: span.start,
+        },
+    ))
 }
 
 /// A call of a codec in a statechart's expression `expr`, `codecs` the
@@ -287,11 +627,33 @@ fn byte_buffers<'m>(body: &'m [AlgorithmStmt], out: &mut Vec<&'m str>) {
     }
 }
 
+/// Every parameter and local of `m` that holds a record, by name, with the
+/// alias of its `record:<alias>`: what an encode writes (D2).
+fn records(m: &AlgorithmModel) -> Vec<(&str, &str)> {
+    let params = m.signature.params.iter().filter_map(|param| {
+        param
+            .sce_type
+            .record_alias()
+            .map(|alias| (param.name.as_str(), alias))
+    });
+    let locals = m
+        .body_bindings()
+        .into_iter()
+        .filter_map(|binding| match binding {
+            AlgorithmBinding::RecordLocal { name, alias } => Some((name, alias)),
+            _ => None,
+        });
+    params.chain(locals).collect()
+}
+
 /// The walk of one algorithm's body ([`calls`]).
 struct Walk<'m> {
     algorithm: &'m AlgorithmModel,
     imports: &'m [ImportContext],
     byte_buffers: Vec<&'m str>,
+    /// Each parameter and local that holds a record, with its alias
+    /// ([`records`]).
+    records: Vec<(&'m str, &'m str)>,
     calls: Vec<CodecCall<'m>>,
 }
 
@@ -494,9 +856,23 @@ impl<'m> Walk<'m> {
         if !stands {
             return Err(site.place(refuse(node, misplaced(alias, method_name(method)))));
         }
+        if method == Method::Encode && !self.holds(&args[0], alias) {
+            return Err(site.place(refuse(&args[0], unwritten(alias))));
+        }
         self.calls.push(CodecCall { written, at });
         args.iter()
             .try_for_each(|arg| self.node(arg, site, Place::Elsewhere))
+    }
+
+    /// Whether `argument` is the name of a parameter or a local of
+    /// `record:<alias>`: the value an encode of the codec `alias` writes.
+    fn holds(&self, argument: &TypedExpr, alias: &str) -> bool {
+        let ExprKind::Ident(name) = &argument.kind else {
+            return false;
+        };
+        self.records
+            .iter()
+            .any(|(held, of)| *held == name.as_str() && *of == alias)
     }
 
     /// The codec import `alias` names, when it names one.
@@ -535,6 +911,15 @@ fn misplaced(alias: &str, method: &str) -> String {
     }
 }
 
+/// Why the argument of `<alias>.encode` is no value the encode writes (D2).
+fn unwritten(alias: &str) -> String {
+    format!(
+        "an argument of `{alias}.encode(…)` that is not the name of a parameter or a local of \
+         record:{alias}: the encode writes the value such a name holds, \
+         `{alias}.encode(value)` (docs/adr/0205, D2)"
+    )
+}
+
 /// A refusal placed on `node`.
 fn refuse(node: &TypedExpr, what: String) -> Refusal {
     ExprError::UnsupportedConstruct {
@@ -542,4 +927,219 @@ fn refuse(node: &TypedExpr, what: String) -> Refusal {
         observed: None,
     }
     .at(node.span.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::forge::model::{CodecEncoding, CountRef, EnumRef, FlagInput, PresentIfPredicate};
+
+    /// The codec a fixture's `<datamodel>` and root attributes `root` declare.
+    fn codec(root: &str, datamodel: &str) -> CodecModel {
+        let xml = format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                      sce:kind="codec" name="probe_frame" {root}><datamodel>{datamodel}</datamodel></scxml>"#
+        );
+        let label = crate::DocumentLabel {
+            identifier: "probe_frame",
+            diagnostic_label: ".scxml-fixture",
+        };
+        match crate::forge::parser::parse_forge(&xml, label) {
+            Ok(Some(crate::forge::model::ForgeDocument::Codec(model))) => model,
+            Ok(_) => panic!("the fixture is not a codec document"),
+            Err(located) => panic!("the fixture does not parse: {:?}", located.error),
+        }
+    }
+
+    /// A kind, a count read as a `vle` and an offset read as a `quic-varint`.
+    const NUMBERS: &str = r#"
+        <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+        <sce:field id="count" sce:type="uint32" sce:byte="1" sce:bit-size="vle"/>
+        <sce:field id="offset" sce:type="uint64" sce:byte="2" sce:bit-size="quic-varint"/>"#;
+
+    /// D7: a backend that lowers the call holds the value of a codec of
+    /// numbers as its fields, in the codec's order, each of the codec's type.
+    /// Turns red where `held_value` holds no field, or types one otherwise.
+    #[test]
+    fn the_value_of_a_codec_of_numbers_is_its_fields() {
+        let model = codec(r#"sce:encode-may-fail="true""#, NUMBERS);
+        for lang in CODEC_CALL_BACKENDS {
+            let fields = held_value(&model, "Frame", *lang).expect("a codec of numbers is held");
+            let held: Vec<(&str, &EntryType)> = fields
+                .iter()
+                .map(|field| (field.id.as_str(), &field.ty))
+                .collect();
+            assert_eq!(
+                held,
+                vec![
+                    ("kind", &EntryType::Scalar(SceType::Uint8)),
+                    ("count", &EntryType::Scalar(SceType::Uint32)),
+                    ("offset", &EntryType::Scalar(SceType::Uint64)),
+                ],
+                "{lang:?}"
+            );
+        }
+    }
+
+    /// D1: a backend that lowers no call of a codec holds no value of one, and
+    /// says so by name. Turns red where `held_value` does not ask
+    /// `CODEC_CALL_BACKENDS`.
+    #[test]
+    fn a_backend_that_lowers_no_call_holds_no_value_of_a_codec() {
+        let model = codec("", NUMBERS);
+        let unlisted: Vec<Language> = crate::forge::codegen_matrix::emitting_in_part(
+            crate::forge::model::ForgeKind::Algorithm,
+        )
+        .filter(|lang| !CODEC_CALL_BACKENDS.contains(lang))
+        .collect();
+        assert!(!unlisted.is_empty(), "every backend lowers the call");
+        for lang in unlisted {
+            let why = held_value(&model, "Frame", lang).expect_err("the lane holds none");
+            assert_eq!(why, record_unheld("probe_frame", "Frame"), "{lang:?}");
+        }
+    }
+
+    /// D7: a codec whose unit type is more than its fields of numbers is no
+    /// value a backend holds yet, and the refusal names what of it is not held.
+    /// Turns red where `first_unheld` lets the named shape through.
+    #[test]
+    fn a_codec_that_holds_more_than_numbers_is_refused_by_what_it_holds() {
+        let Some(lang) = CODEC_CALL_BACKENDS.first().copied() else {
+            panic!("no backend lowers a call of a codec");
+        };
+        let said = |root: &str, datamodel: &str| {
+            held_value(&codec(root, datamodel), "Frame", lang)
+                .expect_err("the codec's value is not held")
+        };
+        let bytes = said(
+            r#"sce:encode-may-fail="true""#,
+            r#"<sce:field id="len" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+               <sce:field id="data" sce:type="bytes" sce:byte="1" sce:bit-size="length-ref"
+                          sce:length-field="len" sce:max-size="8"/>"#,
+        );
+        for piece in [
+            "`record:Frame`",
+            "the codec `probe_frame`",
+            "declares the field `data` as bytes",
+            "docs/adr/0205",
+        ] {
+            assert!(bytes.contains(piece), "the refusal says {piece}: {bytes}");
+        }
+        let tail = said(
+            "",
+            r#"<sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+               <sce:field id="rest" sce:type="bytes" sce:byte="1" sce:bit-size="tail" sce:max-size="16"/>"#,
+        );
+        assert!(
+            tail.contains("declares the field `rest` as bytes"),
+            "{tail}"
+        );
+
+        // Each other shape, set on the model of the codec of numbers.
+        type Reshape = fn(&mut CodecModel);
+        let reshaped: [(Reshape, &str); 7] = [
+            (
+                |model| model.encoding = CodecEncoding::Cbor,
+                "is not laid out by position",
+            ),
+            (
+                |model| {
+                    model.flag_inputs.push(FlagInput {
+                        name: "more".into(),
+                        width: 1,
+                    })
+                },
+                "takes the flag input `more`",
+            ),
+            (|model| model.fields.clear(), "declares no field"),
+            (
+                |model| model.fields[1].bit_size = BitSize::Embed,
+                "declares the field `count` as an embedded codec",
+            ),
+            (
+                |model| {
+                    model.fields[1].bit_size = BitSize::Repeat {
+                        count_ref: CountRef::UntilEof,
+                    }
+                },
+                "declares the field `count` as a list",
+            ),
+            (
+                |model| {
+                    model.fields[0].sce_type = SceType::Enum(EnumRef {
+                        alias: "Kind".into(),
+                    })
+                },
+                "declares the field `kind` as enum:Kind",
+            ),
+            (
+                |model| {
+                    model.fields[2].present_if = Some(PresentIfPredicate {
+                        scope: Default::default(),
+                        field_id: "kind".into(),
+                        flag_name: "more".into(),
+                        entry_id: None,
+                        entry_id_text: String::new(),
+                        negate: false,
+                        or_with: None,
+                    })
+                },
+                "holds the field `offset` only where its `sce:present-if` says",
+            ),
+        ];
+        for (reshape, piece) in reshaped {
+            let mut model = codec("", NUMBERS);
+            reshape(&mut model);
+            let why = held_value(&model, "Frame", lang).expect_err("the codec's value is not held");
+            assert!(why.contains(piece), "the refusal says {piece}: {why}");
+        }
+    }
+
+    /// D4: the call a backend lowers is read off the whole of the expression,
+    /// its argument as it is written and where. Turns red where
+    /// `whole_member_call` reads a call below the top, or loses the place of
+    /// the argument.
+    #[test]
+    fn a_whole_call_is_read_with_its_argument_as_written() {
+        let (name, method, argument) =
+            whole_member_call("  Frame.decode( raw )  ").expect("a decode of one argument");
+        assert_eq!((name.as_str(), method), ("Frame", Method::Decode));
+        assert_eq!((argument.text, argument.at), ("raw", 14));
+        let (name, method, argument) =
+            whole_member_call("Frame.encode(value)").expect("an encode of one argument");
+        assert_eq!((name.as_str(), method), ("Frame", Method::Encode));
+        assert_eq!((argument.text, argument.at), ("value", 13));
+        for other in [
+            "Frame.decode(a, b)",
+            "Frame.decode()",
+            "Frame.size(raw)",
+            "len(Frame.decode(raw))",
+            "Frame.decode(raw) + 1",
+            "decode(raw)",
+        ] {
+            assert!(
+                whole_member_call(other).is_none(),
+                "`{other}` is no whole call of a codec"
+            );
+        }
+    }
+
+    /// A refusal of the argument is placed in the expression the call is the
+    /// whole of: at its own range moved to where the argument starts, or at
+    /// the whole argument where it names none. Turns red where `within` keeps
+    /// the range it was handed.
+    #[test]
+    fn a_refusal_of_the_argument_is_placed_in_the_whole_expression() {
+        let (_, _, argument) =
+            whole_member_call("Frame.decode(raw + nope)").expect("a decode of one argument");
+        let unknown = || ExprError::UnknownIdentifier {
+            name: "nope".into(),
+            candidates: Vec::new(),
+        };
+        assert_eq!(
+            argument.within(unknown().at(Some(6..10))).span,
+            Some(19..23)
+        );
+        assert_eq!(argument.within(unknown().at(None)).span, Some(13..23));
+    }
 }

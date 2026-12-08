@@ -5890,3 +5890,30 @@ Landing: the commit that adds this section. No generated tree or codec changes; 
   which appends the frame of a codec that declares `sce:encode-may-fail` and answers `capacity-exceeded` for the
   buffer's refusal and `codec` for the codec's own. A refused encode leaves in the buffer the octets it wrote
   before the refusal.
+
+## A Rust algorithm lowers a call of a codec it imports (ADR 0205, step 2)
+
+Landing: the commit that adds this section. No generated tree, runtime or codec changes: no committed fixture
+calls a codec, and a codec's unit is printed as before.
+
+- **Rust generates an algorithm that calls a codec** (`codegen_matrix::CODEC_CALL_BACKENDS` lists Rust). A decode
+  is `let f: Frame = sce_forge_runtime::algorithm::decode_whole(b, Frame::decode)?;`, and an encode
+  `f.encode(&mut sce_forge_runtime::algorithm::BufferSink::new(&mut *out))?;` or, of a codec that declares
+  `sce:encode-may-fail`, `sce_forge_runtime::algorithm::append_encoded(&mut *out, |sce_sink| f.encode(sce_sink))?;`.
+  The unit names the codec's type by the import line every importer of a codec writes, `use super::frame::Frame;`,
+  so the codec's unit is a sibling module of the algorithm's, as an imported schema's is. An algorithm that calls a
+  codec carries no `#[inline]` hint.
+- **A parameter of `record:Frame` is `&Frame`** on Rust: the codec's own type is not `Copy` and a parameter is
+  never written. A local is a `Frame` the body owns, and an algorithm that returns the parameter returns a clone
+  of it.
+- **Which codec's value an algorithm holds**: that of a positional codec whose every field is a number or a
+  `bool`, of a fixed size, a `vle` or a `quic-varint`, with no variant, no flag input and no `sce:present-if`.
+  An algorithm that names the value of any other codec is refused on Rust by name
+  (`generate/unsupported-feature`), with the field that keeps the value out, and so is one that holds the value as
+  a part of another (`list<record:Frame>`, `optional<record:Frame>`, a map of it). Before this landing Rust
+  refused every algorithm that named `record:Frame`, so no document that generated stops generating.
+- **An encode writes a name** (every backend and the Interpreter): the argument of `Frame.encode(v)` is a parameter
+  or a local of `record:Frame`, and any other argument is `expression/unsupported-construct` at the argument.
+  Before, every backend refused such an algorithm by name, as one whose call it does not lower.
+- Every other backend, and the Interpreter, refuse an algorithm that calls a codec, or names its value, by name
+  as before.

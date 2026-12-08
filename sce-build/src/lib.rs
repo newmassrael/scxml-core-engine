@@ -6562,7 +6562,8 @@ pub fn compile_forge_from_parsed(
     if let forge::model::ForgeDocument::Algorithm(m) = &parsed.document {
         // docs/adr/0205, D6: a call of a codec the body makes is judged, and
         // refused by name on a backend that does not lower one, before the
-        // judges below type the body, since none of them types such a call.
+        // judges below type the body: they are taught the call only for a
+        // codec whose value the backend holds (`codec_call::signatures`).
         forge::codec_call::reject_in_unsupported_lang(m, &import_ctx, language)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         judge_algorithm_body(m, &import_ctx)
@@ -10073,10 +10074,23 @@ fn validate_and_enrich_imports(
                 ctx.codec_model = Some(std::sync::Arc::new(cm.clone()));
                 // docs/adr/0205, D1: in an algorithm that imports the codec, its
                 // value is `record:<alias>`, held in the type the codec's own
-                // unit declares. No backend holds it in an algorithm yet, so an
-                // algorithm that names it is refused by name where its record is
-                // rendered, as one that names a schema no algorithm holds is.
-                ctx.record_composed = Some(forge::codec_call::record_unheld(&cm.name, &ctx.alias));
+                // unit declares, which the import line brings into scope by its
+                // name. A backend that does not hold it, or not the value of this
+                // codec, refuses an algorithm that names it by name where its
+                // record is rendered, as one that names a schema no algorithm
+                // holds is.
+                match forge::codec_call::held_value(cm, &ctx.alias, *language) {
+                    Ok(fields) => {
+                        ctx.record = Some(forge::generator::RecordImport {
+                            qualified_type: ctx.type_name.clone(),
+                            fields,
+                            id: forge::types::RecordId::intern_codec(&source.identity(), &cm.name),
+                            lists: Vec::new(),
+                            codec_value: true,
+                        });
+                    }
+                    Err(unheld) => ctx.record_composed = Some(unheld),
+                }
                 // Variant-default uniformity (Go): the
                 // imported codec emits a `NewT()` constructor iff its
                 // own constructor gate fires — either any field declares a
@@ -10358,6 +10372,7 @@ fn validate_and_enrich_imports(
                         .collect(),
                     id: forge::types::RecordId::intern(&source.identity(), &sm.name),
                     lists: std::mem::take(&mut lists),
+                    codec_value: false,
                 });
             }
             // An algorithm with a record, an optional or a union slot, or a list
