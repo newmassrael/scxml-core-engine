@@ -35,6 +35,9 @@
 //! session is its output, which the step that makes it tells among its calls
 //! ([`SEND_TAG`]) with where it goes and the event it carries, data and all.
 //! Whoever it sends to is its environment, of which the model says nothing.
+//! A fact it says into its journal (`<send type="sce:journal">`) is such an
+//! output, by the journal's processor to no target, and the event the fact
+//! raises on the internal queue (D5).
 //!
 //! What has no translation into that domain is refused by name, every such
 //! construct of the document at once, and the document then has no model:
@@ -1749,6 +1752,13 @@ const OUTPUT_DELAY: &str = "a delay on a send out of the session";
 /// session itself is not known where the document is read.
 const SESSION_TARGET: &str = "a target that names a session by its id";
 
+/// Why a fact said into the journal (`<send type="sce:journal">`) is refused
+/// that names what no entry has (docs/adr/0214, D5; docs/adr/0114, D1): where
+/// a document is read each is refused already, so a model that holds one was
+/// built some other way.
+const JOURNAL_PART: &str = "a target, a delay, an id, a namelist or a <content> on a fact said \
+                            into the journal";
+
 /// How [`Writer::composed`] composes a statement onto the ones before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Composition {
@@ -2566,20 +2576,26 @@ impl Queue {
     }
 }
 
-/// Where a `sce-static` document's `<send>` puts its event, by its `target`
-/// (docs/adr/0214, D2).
+/// Where a `sce-static` document's `<send>` puts its event, by its `type`
+/// and its `target` (docs/adr/0214, D2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Destination<'a> {
     /// No target: the session's own external queue.
     Own,
     /// `#_internal`: the session's internal queue.
     Internal,
+    /// `type="sce:journal"`: the session's journal, and its internal queue
+    /// (docs/adr/0214, D5).
+    Journal,
     /// Any other target, as written: out of the session.
     Out(&'a str),
 }
 
 impl<'a> Destination<'a> {
     fn of(action: &'a Action) -> Self {
+        if action.send_type == crate::forge::journal::SEND_TYPE {
+            return Destination::Journal;
+        }
         match action.target.trim() {
             "" => Destination::Own,
             INTERNAL_TARGET => Destination::Internal,
@@ -2588,14 +2604,35 @@ impl<'a> Destination<'a> {
     }
 }
 
-/// The statement that tells the send of `event` out of the session over the
-/// datamodel `d` (docs/adr/0214, D1): an output among the step's calls, to
-/// `to` by the processor `via`, each a TLA+ string. It changes nothing of
-/// the machine (Effects.tla's `Called`).
-fn told_send(d: &str, to: &str, via: &str, event: &str) -> String {
+/// The output that is the send of `event` out of the session
+/// (docs/adr/0214, D1): a value of the document's calls, to `to` by the
+/// processor `via`, each a TLA+ string.
+fn send_output(to: &str, via: &str, event: &str) -> String {
     format!(
-        "Called({d}, Variant({}, [to |-> {to}, via |-> {via}, event |-> {event}]))",
+        "Variant({}, [to |-> {to}, via |-> {via}, event |-> {event}])",
         tla_string(SEND_TAG)
+    )
+}
+
+/// The statement that tells the send of `event` out of the session over the
+/// datamodel `d` (docs/adr/0214, D1): the output among the step's calls. It
+/// changes nothing of the machine (Effects.tla's `Called`).
+fn told_send(d: &str, to: &str, via: &str, event: &str) -> String {
+    format!("Called({d}, {})", send_output(to, via, event))
+}
+
+/// The statement that says the fact `event` into the session's journal over
+/// the datamodel `d` (docs/adr/0214, D5): the event on the internal queue,
+/// as a `<raise>` puts it, and the entry an output among the step's calls,
+/// to no target by the journal's processor.
+fn said_fact(d: &str, event: &str) -> String {
+    format!(
+        "Effect({d}, <<{event}>>, <<>>, <<>>, <<{}>>)",
+        send_output(
+            &tla_string(""),
+            &tla_string(crate::forge::journal::SEND_TYPE),
+            event
+        )
     )
 }
 
@@ -6958,7 +6995,12 @@ impl<'m> Writer<'m> {
         d: &str,
     ) -> Option<String> {
         let refused = untranslated_send_parts(action, true);
-        let internal = matches!(Destination::of(action), Destination::Internal);
+        // docs/adr/0214, D5: a fact said into the journal puts its event on
+        // the internal queue, as a `<raise>` does.
+        let internal = matches!(
+            Destination::of(action),
+            Destination::Internal | Destination::Journal
+        );
         let delayed = !action.delay.trim().is_empty() || !action.delayexpr.trim().is_empty();
         if !refused.is_empty() {
             for part in refused {
@@ -7066,7 +7108,8 @@ impl<'m> Writer<'m> {
     /// delayed: its delay read first ([`Self::delay_read`]), then its
     /// event's data, and the send made with the event and the delay each
     /// computed. A send out of the session is told as the output it is
-    /// (docs/adr/0214, D1), and named among the document's
+    /// (docs/adr/0214, D1), a fact said into the journal as the output and
+    /// the event it raises (D5), and each is named among the document's
     /// ([`ModelTables::sends`]).
     fn send_made(
         &mut self,
@@ -7194,6 +7237,14 @@ impl<'m> Writer<'m> {
                     event: name.to_string(),
                 });
                 told_send(d, &to, &tla_string(""), &event)
+            }
+            Destination::Journal => {
+                self.values.sends.insert(Sent {
+                    to: String::new(),
+                    via: crate::forge::journal::SEND_TYPE.to_string(),
+                    event: name.to_string(),
+                });
+                said_fact(d, &event)
             }
             Destination::Own | Destination::Internal => queue.made(d, &event, id, delay.text()),
         };
@@ -7923,16 +7974,19 @@ fn cancel_timer(id: &str) -> String {
 /// `sce-static` document's `<send>` (`typed`) may also carry data, its
 /// `<param>`s and its `namelist`, go to the internal queue, compute its
 /// delay (`delayexpr`) and have the machine generate its id
-/// (`idlocation`) (docs/adr/0156, D17); and it may leave the session, at
-/// once, and carry the record its `<content>` names (docs/adr/0214, D2).
+/// (`idlocation`) (docs/adr/0156, D17); it may leave the session, at once,
+/// and carry the record its `<content>` names (docs/adr/0214, D2); and it
+/// may say a fact into the session's journal (`type="sce:journal"`, D5).
 fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<&'static str> {
-    let output = match Destination::of(action) {
+    let destination = Destination::of(action);
+    let output = match destination {
         Destination::Out(target) if typed => Some(target),
         _ => None,
     };
+    let journal = typed && destination == Destination::Journal;
     let delayed = !action.delay.trim().is_empty() || !action.delayexpr.trim().is_empty();
     let content = !action.content.trim().is_empty() || !action.contentexpr.is_empty();
-    let parts: [(bool, &'static str); 15] = [
+    let parts: [(bool, &'static str); 16] = [
         (
             action.event.is_empty() && action.eventexpr.is_empty(),
             "no event",
@@ -7951,9 +8005,20 @@ fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<&'static str> {
         ),
         (
             !(action.send_type.is_empty()
-                || action.send_type == crate::host_processor_analyzer::SCXML_EVENT_PROCESSOR_TYPE)
+                || action.send_type == crate::host_processor_analyzer::SCXML_EVENT_PROCESSOR_TYPE
+                || journal)
                 || !action.typeexpr.is_empty(),
             "a type other than the SCXML Event I/O Processor",
+        ),
+        (
+            journal
+                && (!action.target.is_empty()
+                    || delayed
+                    || !action.id.is_empty()
+                    || !action.idlocation.is_empty()
+                    || !action.namelist.is_empty()
+                    || content),
+            JOURNAL_PART,
         ),
         (!typed && !action.delayexpr.is_empty(), "a delayexpr"),
         (action.delay_invalid, "a delay that is no time"),
@@ -11335,6 +11400,123 @@ mod tests {
                     send.contentexpr = "seat".to_string();
                 },
                 NO_RECORD_CONTENT,
+            ),
+        ];
+        for (alter, part) in cases {
+            let found = refusal(alter);
+            assert_eq!(found, [named(part)], "{part}");
+        }
+    }
+
+    /// A session that says the ledger's answer into its journal as a fact,
+    /// which it applies: the shape of the fact of
+    /// `tests/fixtures/formal_properties/sends_desk.scxml`, whose schemas it
+    /// imports.
+    const SAYS: &str = r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="idle">
+        <sce:import kind="event-schema" src="sends_reserved.scxml" as="Reserved"/>
+        <sce:import kind="event-schema" src="sends_settled.scxml" as="Settled"/>
+        <datamodel>
+            <data id="granted" sce:type="bool" expr="false"/>
+        </datamodel>
+        <state id="idle">
+            <transition event="ledger.reserved">
+                <send type="sce:journal" event="desk.settled">
+                    <param name="seat" expr="_event.data.seat"/>
+                    <param name="granted" expr="_event.data.granted"/>
+                </send>
+            </transition>
+            <transition event="desk.settled">
+                <assign location="granted" expr="_event.data.granted"/>
+            </transition>
+        </state>
+    </scxml>"##;
+
+    /// docs/adr/0214, D5: a fact said into the journal is the event on the
+    /// internal queue, as a `<raise>` puts it, and one output among the
+    /// step's calls, to no target by the journal's processor, with the event
+    /// and its data; the tables name it among the document's sends, and the
+    /// type invariant holds an output to it. Turns red if the fact is refused
+    /// as a send of another type, raised with no output told, told with no
+    /// event raised, or told as a send to a target.
+    #[test]
+    fn a_fact_said_into_the_journal_is_an_output_and_the_event_it_raises() {
+        let written = write(
+            &fixture_text("formal_properties", SAYS),
+            "doc.scxml",
+            Options::default(),
+        )
+        .expect("a model");
+        assert_eq!(
+            written.tables.sends,
+            BTreeSet::from([Sent {
+                to: String::new(),
+                via: "sce:journal".to_string(),
+                event: "desk.settled".to_string(),
+            }])
+        );
+        let text = format!("{}{}", written.text, written.flat);
+        let told = r#"VariantGetUnsafe("Send", c)"#;
+        for expected in [
+            "block = \"states.idle.transitions[0]\" -> Effect(data, \
+             <<Variant(\"Ev_desk_2esettled\", [seat |-> "
+                .to_string(),
+            ".granted])>>, <<>>, <<>>, <<Variant(\"Send\", [to |-> \"\", via |-> \
+             \"sce:journal\", event |-> Variant(\"Ev_desk_2esettled\", [seat |-> "
+                .to_string(),
+            ".granted])])>>)".to_string(),
+            format!(
+                "DocCallOK(c) == (VariantTag(c) = \"Send\" /\\ (({told}.to = \"\" /\\ \
+                 {told}.via = \"sce:journal\" /\\ VariantTag({told}.event) = \
+                 \"Ev_desk_2esettled\")) /\\ DocEventOK({told}.event))\n"
+            ),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        assert!(
+            !text.contains("Raised(data, Variant(\"Ev_desk_2esettled\""),
+            "{text}"
+        );
+    }
+
+    /// docs/adr/0214, D5: an entry of the journal has no target, no delay,
+    /// no id and no pair but a `<param>`'s, and a fact that names one is
+    /// refused by name, as is a type an expression computes. Where a document
+    /// is read each is refused already, so they are made here on a parsed
+    /// document. Turns red if such a fact is told as an entry all the same,
+    /// its target or its delay dropped in silence.
+    #[test]
+    fn a_fact_that_names_what_no_entry_has_is_refused_by_name() {
+        let refusal = |alter: &dyn Fn(&mut Action)| {
+            let mut model = fixture_text("formal_properties", SAYS);
+            alter(
+                &mut model
+                    .states
+                    .get_mut("idle")
+                    .expect("the state idle")
+                    .transitions[0]
+                    .actions[0],
+            );
+            refused(&model, Options::default())
+        };
+        let named =
+            |part: &'static str| format!("transition 0 of state `idle`: {}", Construct::Send(part));
+        let cases: [(&dyn Fn(&mut Action), &'static str); 4] = [
+            (
+                &|send: &mut Action| send.target = "#ledger".to_string(),
+                JOURNAL_PART,
+            ),
+            (
+                &|send: &mut Action| send.delay = "1s".to_string(),
+                JOURNAL_PART,
+            ),
+            (
+                &|send: &mut Action| send.id = "kept".to_string(),
+                JOURNAL_PART,
+            ),
+            (
+                &|send: &mut Action| send.typeexpr = "'sce:journal'".to_string(),
+                "a type other than the SCXML Event I/O Processor",
             ),
         ];
         for (alter, part) in cases {

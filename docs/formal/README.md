@@ -287,11 +287,18 @@ environment, and the weakest one: nothing is assumed of what it answers or when,
 like any other, and each event the machine takes that the exploration gives none of is named as a bound of every
 verdict that holds (`the events the machine takes that the exploration gives none of`). Refused by name, each as a
 part of the `<send>`: a `targetexpr`, a target that names a session by its id (`#_scxml_<id>`, `sce://scxml/<id>`),
-a delay on a send out of the session, and a `<content>` that is no record a place holds. A scenario leaves the sends
+a delay on a send out of the session, and a `<content>` that is no record a place holds. A fact said into the
+session's journal (`<send type="sce:journal" event="E">`, docs/adr/0114 D1) is both things it does in the macrostep
+that says it: `E` with the entry's data on the internal queue, as a `<raise>` puts it, and one output, to no target
+by the processor `sce:journal`, which a condition reads as `sent('sce:journal', 'E')`; the entry's valid time and
+revision are no part of the event and are not modelled. A machine that follows a journal takes each entry as an
+event from outside like any other, under the names its exploration gives. A scenario leaves the sends
 out (it says the calls of the host a lane's run makes), and a model that tells sends has no recorded or observed run
 judged against it yet (`sce-codegen formal traces` refuses it by name). The fixture's `sends_desk.scxml` asks a ledger
-to reserve a seat and hands the answer on to a clerk: SENDS-1 and SENDS-2 read what it sent, the variant built with
-`silent-request` breaks SENDS-1, and judged with no answer explored its verdict names the answer as a bound.
+to reserve a seat, says the answer into its journal and hands it on to a clerk: SENDS-1 and SENDS-2 read what it
+sent, SENDS-3 the fact it said against the value it then publishes, the variant built with `silent-request` breaks
+SENDS-1, and judged with no answer explored its verdict names the answer as a bound, beside the fact itself, which
+no run gives from outside.
 
 ## A machine's paths as its tests (D16)
 

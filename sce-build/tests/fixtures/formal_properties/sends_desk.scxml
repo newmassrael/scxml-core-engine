@@ -1,16 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- docs/adr/0214, D1 and D2: a desk that takes a request, asks a ledger to
-     reserve the seat, and hands the ledger's answer on to a clerk. The
-     ledger and the clerk are other machines: each `<send>` to one leaves the
-     session, and the model tells it as an output of the step that makes it,
-     where it goes and the event it carries, data and all. Nothing here says
-     what the ledger answers, or when: it is the desk's environment.
+<!-- docs/adr/0214, D1, D2 and D5: a desk that takes a request, asks a ledger
+     to reserve the seat, says the ledger's answer into its journal and hands
+     it on to a clerk. The ledger and the clerk are other machines: each
+     `<send>` to one leaves the session, and the model tells it as an output
+     of the step that makes it, where it goes and the event it carries, data
+     and all. Nothing here says what the ledger answers, or when: it is the
+     desk's environment.
 
      `desk.request` in idle keeps the seat asked for (`seat`, which the desk
      publishes), sends `ledger.reserve` for it to `#ledger` and waits in
-     reserving. `ledger.reserved` there is handed on whole to `#clerk` as
-     `desk.answer`, its `<content>` the payload it arrived with, and the
-     desk is idle again.
+     reserving. `ledger.reserved` there is said into the journal as the fact
+     `desk.settled` and handed on whole to `#clerk` as `desk.answer`, its
+     `<content>` the payload it arrived with, and the desk is idle again,
+     where the fact it said is applied in the same macrostep: `granted`,
+     which the desk publishes, is what the fact says.
 
      Built with `silent-request` the desk takes a request for seat 0 without
      telling the ledger, the defect SENDS-1 of sends_properties.scxml finds. -->
@@ -21,8 +24,10 @@
   <sce:import kind="event-schema" src="sends_reserve.scxml" as="Reserve"/>
   <sce:import kind="event-schema" src="sends_reserved.scxml" as="Reserved"/>
   <sce:import kind="event-schema" src="sends_answer.scxml" as="Answer"/>
+  <sce:import kind="event-schema" src="sends_settled.scxml" as="Settled"/>
   <datamodel>
     <data id="seat" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="granted" sce:type="bool" expr="false" sce:direction="out"/>
   </datamodel>
   <state id="idle">
     <transition event="desk.request" sce:requires="silent-request"
@@ -33,9 +38,16 @@
         <param name="seat" expr="_event.data.seat"/>
       </send>
     </transition>
+    <transition event="desk.settled">
+      <assign location="granted" expr="_event.data.granted"/>
+    </transition>
   </state>
   <state id="reserving">
     <transition event="ledger.reserved" target="idle">
+      <send type="sce:journal" event="desk.settled">
+        <param name="seat" expr="_event.data.seat"/>
+        <param name="granted" expr="_event.data.granted"/>
+      </send>
       <send target="#clerk" event="desk.answer">
         <content expr="_event.data"/>
       </send>

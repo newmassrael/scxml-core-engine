@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D5: the fact sends_desk.scxml says into its journal when the
+     ledger has answered, the seat the answer is about and whether it was
+     granted. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="sends_settled"
+       sce:event-name="desk.settled">
+  <datamodel>
+    <data id="seat" sce:type="uint8" sce:direction="in"/>
+    <data id="granted" sce:type="bool" sce:direction="in"/>
+  </datamodel>
+</scxml>

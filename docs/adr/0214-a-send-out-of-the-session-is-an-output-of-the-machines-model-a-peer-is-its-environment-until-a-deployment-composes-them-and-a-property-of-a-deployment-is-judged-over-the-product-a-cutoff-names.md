@@ -195,8 +195,15 @@ the document makes the name refused, and making it conditional makes the propert
 
 `<send type="sce:journal" event="E">` does two things in the macrostep that runs it (ADR 0114, D1): it makes an
 entry of the session's journal, and it puts `E` with the entry's data on the internal queue. The model's statement
-is both: `Effects.tla`'s `Raised` of the event, whose calls are the one output with `to` empty, `via`
-`"sce:journal"` and the event. The entry's valid time and revision are no part of the event and are not modelled.
+is both, one `Effect` of `Effects.tla`: the event raised, as a `<raise>` raises it, and among its calls the one
+output with `to` empty, `via` `"sce:journal"` and the event. A condition reads it as
+`sent('sce:journal', 'E')` (D4). The entry's valid time and revision are no part of the event and are not
+modelled. A field the schema makes optional that the send gives no `<param>` for has no value in the model's
+event yet, and the send is refused by the name every event made short of its schema is.
+
+The event a fact raises is one the machine takes, and a peer could send the session an event of that name as
+well. So unless the exploration gives it from outside it is named in the bound of D3, like any other event the
+machine takes: what was searched is the fact applied where the session said it, and nowhere else.
 
 The output is an `Extend` of `docs/formal/JournalService.tla` by the session that says it: in a product the two
 are one action (order step 6). To a machine that follows a journal (`follows:` of its deployment), an entry is an
@@ -342,7 +349,7 @@ read: a run held to calls it does not say would be refused step by step for the 
 1. This record. *(landed with it)*
 2. D1 to D4, and D11's scenario: the open model of one `sce-static` machine, the weakest environment and its
    bound, the observation's `sent` and `sent()`. *(landed with it)*
-3. D5: the journal send.
+3. D5: the journal send. *(landed with it)*
 4. D11's judges of runs: a recorded run's `called` held to the host calls among `told.called`, and an observed
    `send` held to the next output. Until it lands a run of a model that sends is refused by name.
 5. D6 to D8, route (b): the product of a deployment's machines, its two documents and their judge, for

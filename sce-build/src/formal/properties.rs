@@ -2953,13 +2953,19 @@ mod tests {
             desk.machine.tables.sends,
             BTreeSet::from([
                 sent("#clerk", "desk.answer"),
-                sent("#ledger", "ledger.reserve")
+                sent("#ledger", "ledger.reserve"),
+                Sent {
+                    to: String::new(),
+                    via: "sce:journal".to_string(),
+                    event: "desk.settled".to_string(),
+                },
             ])
         );
         let model = format!("{}{}", desk.machine.text, desk.machine.flat);
         for expected in [
             "Variant(\"Send\", [to |-> \"#ledger\", via |-> \"\", event |-> ",
             "Variant(\"Send\", [to |-> \"#clerk\", via |-> \"\", event |-> ",
+            "Variant(\"Send\", [to |-> \"\", via |-> \"sce:journal\", event |-> ",
             "Send({to: Str, via: Str, event: $event})",
         ] {
             assert!(model.contains(expected), "missing {expected:?} in\n{model}");
@@ -2986,6 +2992,13 @@ mod tests {
             "(\\E sentOut1 \\in obs.sent : <<sentOut1.to, sentOut1.via>> \\in {<<\"#clerk\", \
              \"\">>} /\\ VariantTag(sentOut1.event) = \"Ev_desk_2eanswer\" /\\ \
              VariantGetUnsafe(\"Ev_desk_2eanswer\", sentOut1.event).seat = (1))",
+            // D5: a fact said into the journal is read by the journal's
+            // processor, the send naming no target.
+            "(\\E sentOut1 \\in obs.sent : <<sentOut1.to, sentOut1.via>> \\in {<<\"\", \
+             \"sce:journal\">>} /\\ VariantTag(sentOut1.event) = \"Ev_desk_2esettled\" /\\ \
+             VariantGetUnsafe(\"Ev_desk_2esettled\", sentOut1.event).seat = (1) /\\ \
+             VariantGetUnsafe(\"Ev_desk_2esettled\", sentOut1.event).granted = \
+             (obs.data.granted))",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
@@ -3088,15 +3101,19 @@ mod tests {
             [
                 "the data of the event `desk.request` the exploration names (2)",
                 "the events the machine takes that the exploration gives none of \
-                 (`ledger.reserved`)",
+                 (`desk.settled`, `ledger.reserved`)",
             ]
         );
+        // The fact the desk says into its journal is an event it takes, and
+        // one a peer could send it as well: no run gives it from outside.
         let desk = written_of("sends_properties.scxml", "sends_exploration.scxml");
         assert_eq!(
             desk.machine.tables.bounds,
             [
                 "the data of the event `desk.request` the exploration names (2)",
                 "the data of the event `ledger.reserved` the exploration names (2)",
+                "the events the machine takes that the exploration gives none of \
+                 (`desk.settled`)",
             ]
         );
         let takes = statechart(
