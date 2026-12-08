@@ -2271,3 +2271,23 @@ run of one lane held to the run of the other. What that left to decide:
   encodes its frame whole (D3), so the frame a machine sends and the body its row decodes are two codecs that say
   the same bytes, kept in step by this conversation and by no rule: a row that encodes a body behind the link's
   framer is not designed. The other lanes couple no link, and record no run of this machine.
+
+## Amendment, 2026-12-08: a queue holds a coupled event as its record
+
+docs/adr/0086, section 8, item 8 decides what a queue entry and an inbox slot hold of an event a link's coupling
+raises, a row's, a refusal's or a signal's. It is a decision of that section, since it is about the slot of
+`_event.data`, and it changes what this record says in four places. Each lands in the order that item gives.
+
+- **A posted row is copied as its bytes.** The amendment "a C11 machine is lent a row's byte string" has a post keep
+  a lending row as the record's JSON, and the machine lift the record out of that text where it takes the event. The
+  entry keeps the record instead, with the bytes its views lend in the entry's slot, and the take aims the views at
+  them. The record stays the one type that amendment asked for: it holds a view under the drive and off it.
+- **A saved state holds no coupled event.** D1's sentence "An event of the saved queue that borrowed an rx slot (D2)
+  is saved as its value" is withdrawn. A restore closes every instance (D1) and an event of an instance the table no
+  longer holds is discarded where it is taken (D2), so the value had no reader. A save leaves such an entry out.
+- **A coupled event with no record is refused.** D2 gives a row's event no inject seam and no lend a host calls.
+  Text a host or a peer hands the machine under the event's name was still read, a record lifted out of it. It is
+  refused at the door now, as a delivery whose data cannot be read is.
+- **What remains of D2.** "A received event holds its frame's slot, not a copy" is built in neither lane: a post
+  copies, in Rust into the record and in C11 into the entry. Until a link with an `<sce:rx-pool>` lends its slot to
+  the events it posts (D4), a build with an inbox holds the bounds of a row's lent byte strings in every entry.

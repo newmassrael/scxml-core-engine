@@ -1210,6 +1210,124 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    slot does not grow; a row that copies a text of 250 bytes, which an inbox does not make an input; which builds
    write a row's text, read off the machine's readers); and the refusal's and the signal's tests of their inputs.
 
+8. **A queue holds an event its coupling raised as the record, and its text is written where a reader reads it
+   (amended 2026-12-08, the owner's standing rule).** Item 7 sized the slot by what a build writes into it, and left
+   two of those writes standing: a build with an inbox kept a row that lends a byte string as the record's JSON, six
+   bytes of text for each byte, in every queue entry, every inbox slot and the scratch, and a build with the trace
+   port kept every row's. This item removes both by changing what an entry holds.
+
+   **Why the slot held text, and what that reason covers.** Items 1 to 5 hold an event's data as text because text
+   is how data reaches a machine: a host, a send and a table each hand it text, the queue keeps the one copy it was
+   handed, and the take is the one door every delivery passes, where the typed view is read out of the text once
+   (section 4.2). Text is also what a machine hands on: to a script engine, to an autoforwarded child, to the run
+   trace (ADR 0156, D17), to a saved state. Each of those is a boundary of the machine, where one form has to serve
+   every lane and every reader. The queue is not one of them. Nothing in items 1 to 5 asks a queue to store text for
+   an event whose producer hands the machine a typed record: a payload already rides each entry beside its text
+   (`payload`, which the inject seam and the coupling fill), and since item 7 a row that lends nothing is held as
+   that record alone in a build with no reader of its text. The reason is for the form at a boundary, and never was
+   one for the form in store.
+
+   What kept a lending row as text was one fact of the C11 record, and no reason of this section. A byte string the
+   record lends is a view (`sce_forge_bytes_view_t`; ADR 0111, the amendment of 2026-12-08 on the C11 lend), and
+   the payload union is handed by value in `_event_with_meta_t`, which a host stands on its stack, so the union
+   cannot own the bytes (item 5 (d)). The JSON in the slot was where the bytes lived. That amendment asked why the
+   slot should not keep a record that owns its bytes, and answered that it would be a second type for the one event.
+   The answer here keeps the one type: the record holds the view in both cases, and it is the entry, not the record,
+   that keeps the bytes.
+
+   **The rule.** An event a link's coupling raises (a row's, the event its refusals are posted as, the event it
+   signals its backpressure by) is held from its post to its take as its record, the member of the payload union
+   under its tag. The byte strings the record lends are held in the entry's slot as the bytes themselves, end to end
+   in the order the record declares them. Each view keeps its `len`, and its `data` is aimed where the machine
+   takes the event, at the slot of its current external event, so no holder on the way keeps a pointer into another
+   holder. The post writes no JSON and the take reads none. A posted byte string is copied once, as bytes, where it
+   was written twice, as text into the slot and as bytes out of it.
+
+   This is the entry ADR 0111, D2 describes for a link without an rx-pool, one that "copies each event's value into
+   the inbox entry, whose size is then the largest payload of an event the machine receives": the value, where the
+   lane had kept the value's text.
+
+   **Why the record and not the codec's encoding.** The other typed form is the frame: keep the bytes the pump
+   received, bounded by the codec's largest encoding, and decode them where the event is taken. It was weighed and
+   not taken. The pump has decoded the frame already, to choose the row (`when`) and to hold the value to the
+   record's bounds before a slot is taken, which the inbox's writer cannot give back; a second decode at the take
+   repeats that work, and can refuse where no pump is there to count the refusal. A row with no `decode` has no
+   codec of its own, and `header` is the framer's record, which no row's codec encodes. The two forms are of one
+   size where it matters, since the byte strings dominate both. And the record is what the Rust lane's queue holds
+   (below), so the two lanes that couple a link hold one thing.
+
+   **The slot.** The table of item 7 becomes:
+
+   | Input | What the slot holds of it | Builds |
+   |---|---|---|
+   | an event a transition takes, a host-run invocation's result, an end of a host handle, the open of a link's instance, a reason, a send's data, the data of an event no schema declares | its text, `J` bytes and the NUL | every build |
+   | a row of a link whose record lends a byte string | the bytes: the sum of the bounds of the byte strings the record lends | one with an inbox |
+   | any other row of a link, the event a link's refusals are posted as, the event a link signals its backpressure by | nothing: the record is the entry's payload | none |
+   | any of the three, in a machine whose own readers read the text of every event (a script engine, an autoforwarded child) | its text, which the coupling writes | every build |
+
+   The trace port adds nothing to the slot, so the header chooses between two sizes where it chose among three
+   (`<SM>_DATA_LEN_DECLARED`). For a row whose body is a byte string of 262140 bytes, an entry of a build with an
+   inbox holds 262140 bytes of it where it held about 1.5 MB.
+
+   **The text, at each reader.** Each reader of the text of a coupled event has it written from the record, where
+   it reads.
+
+   - *The run trace.* A step says the data of the event it takes as text (ADR 0156, D17). For a coupled event the
+     text is written when the step is opened, from the record every reader of the event reads (`sm->event_data`,
+     ADR 0124, D1), posted or lent alike, into one buffer the machine holds in a build with its trace port
+     (`trace_data`, of `<SM>_TRACE_DATA_LEN`, one more than the largest `J` of the coupled events the trace
+     says). One buffer in a machine, where the text sized every entry. A lend queues no text for the trace either:
+     its entry holds nothing in every build.
+   - *A saved state.* A save writes an event's data as text, and read that text out of the entry. An entry that
+     holds a coupled record has none. ADR 0111, D1 said such an event "is saved as its value", and D1 and D2
+     together leave that value no reader: a restore closes every instance the save held open (D1), and an event a
+     coupling raised of an instance its table no longer holds is discarded where it is taken (D2), a row's, a
+     refusal's and a signal's alike. A saved coupled event could only ever be discarded. So a save leaves out an
+     entry that holds a coupled record, in both lanes, and that sentence of D1 is withdrawn. Before this item each
+     lane wrote such an entry with whatever text it held, which in Rust, and in a C11 build with no trace port for a
+     row that lends nothing, was none: a restored machine met an event of that name with no data.
+   - *The machine's own readers.* A machine whose own readers read the text of every event is the fourth row of
+     the table and is not changed: its reader reads the slot, so the coupling writes the text there in every build,
+     and such a machine takes a lending row as it takes every delivery that carries its data as text, by the lift.
+
+   **A coupled event with no record.** The coupling is the event's one producer (item 7), and from this item the
+   one producer whose delivery is read. An entry of a coupled event that reaches the take with no record came from
+   elsewhere: a host or a peer handed the machine text under the event's name, a save an earlier build wrote held
+   one, or the call that lent its record returned before the machine's turn reached it (ADR 0124, D5, which
+   already calls it a delivery that carries no data of the lend). The take refuses it at the door every delivery
+   meets (section 4.2): `error.execution` in its place where the document declares it, its reason saying that the
+   event is its link's to raise. Item 7 kept such text where it fit the slot and lifted a record
+   out of it. Nothing lifts a coupled event's record out of text now, so its reader and the buffer the machine held
+   for each lent byte string in every build (`lifted_<event>_<field>`, of the field's bound) are not generated.
+   This completes the narrowing item 7 began: text under a coupled event's name is refused whatever its size. The
+   machine of the table's fourth row is the exception that row already is: the coupling's own delivery is text
+   there, so text under the name is read.
+
+   **What this leaves.** A build with an inbox holds the bounds of a row's lent byte strings in every entry,
+   whether or not that link's rows are ever posted: a deployment that drives its links and has other contexts post
+   only small events pays them. Item 7 said of a switch by which a build with an inbox declares a link only driven
+   that a queue that holds a posted row typed "removes its reason". It does not: it divides that cost by six.
+   What removes it is the structure ADR 0111, D2 decided and neither lane has built, a link with an
+   `<sce:rx-pool>` whose posted event holds its frame's slot (D4), so that an entry is "a handle and a header, not
+   a frame". That is the next step of the receive coupling. A switch is still not added: it would state in a build
+   flag what the pool makes unnecessary, and would stay behind as a second way to say it.
+
+   **Other lanes.** Rust, the other lane that couples a link, holds this already: its entry is the event with its
+   payload, the record a post made (`InboxInput::external_typed`), its byte strings in the bounded type of the
+   storage its build chooses, and its text is written beside the record only for a machine whose own readers read
+   it; its run trace says a coupled event's data from the record. It owes the two steps that are not about storage:
+   the save that leaves a coupled record out, and the door that reads no text under a coupled event's name. Go,
+   Kotlin, Python, Swift, the C++ static engine and the Interpreter couple no link. Their entries hold an event's
+   text because every producer they have hands them text, which is items 1 to 5 and is right. A lane that comes to
+   couple a link holds the record in its queue from the commit that couples it; none owes a step before then.
+
+   **Order.** (a) The C11 entry: the post keeps the bytes, each holder copies what the record says the slot holds,
+   the take aims the views, and the slot is sized by the bounds (`C11DataSlot`, two sizes). (b) The C11 trace
+   port writes a coupled event's text from the record, and neither a post nor a lend writes one for it. (c) A save
+   leaves out an entry that holds a coupled record, in C11 and in Rust. (d) The door refuses a coupled event with
+   no record, in C11 and in Rust, and the C11 reader and buffers go. Each step lands with its tests, and (a) and
+   (b) move the generated text `a_statechart_receives_a_link_s_rows.rs` holds.
+
 ### 9. Signed values are deterministic CBOR
 
 1. **The rule.** From ADR 0085's one domain bump, `sce-trust/event/3`, the bytes a signature covers are the
