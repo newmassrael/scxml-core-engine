@@ -3304,10 +3304,14 @@ Amended by: ADR 0170 (the amendment of order step 6, items 8 and 9): a
 `<sce:arg name>` a parameter of it; the signature is the seam's, not one
 inferred from the call sites, `<Machine>Actions` is bound by
 `<Machine>Seams`, and a breach of the operation's contract at the call raises
-`error.seam.contract` or `error.seam.timeout` and ends the block. Rust and
+`error.seam.contract` or `error.seam.timeout` and ends the block. Rust,
 C11 (ADR 0170, the amendment for a C11 machine that calls a seam, items 4
 and 8: the table `<machine>_actions_t` of a C11 machine has a member per
-imported seam, named by its alias, which answers the seam's checked caller);
+imported seam, named by its alias, which answers the seam's checked caller)
+and C++ (the amendment for a C++ machine that calls a seam, items 4 and 8:
+`<Machine>Actions` has a method per imported seam, named by its alias,
+which answers a pointer to the checked caller of the seam's C11 header, and
+the machine calls the operation through the entry that header declares);
 every other lane refuses such a statechart by name.
 
 A `<sce:action>` is a W3C SCXML §G.7 Custom Action Element that
@@ -3538,6 +3542,15 @@ its host's table answers. It hands the operation each `<param>` typed, with
 no request record and no completion function for the host, and queues the
 outcome itself; a text or a byte string a C body answers is read within the
 bound the operation declares.
+
+Amended by: ADR 0170 (the amendment for a C++ machine that calls a seam,
+items 2 and 5 to 7): a C++ machine makes the call too, over the seam's C11
+body, through the entry the seam's C11 header declares over the operation's
+checked call, which the machine declares for itself. It hands the entry each
+`<param>` typed, declares no request record and no invoker for `sce:seam`,
+and queues the outcome itself; a byte string a C body answers past its bound,
+or a number no variant of an enumeration declares, refuses the completion
+whole, as `error.execution` where the document takes that event.
 
 Amended by: ADR 0170 (the amendment of 2026-12-08 on the marks of a
 completion): a field of the completion of a call that answers a record keeps

@@ -34,6 +34,9 @@
 - Amended 2026-12-08: the completion of a call of a seam keeps the marks (`sce:sensitivity`) of the record its
   operation answers (section "Amended 2026-12-08: the completion of a call keeps the marks of the record it
   carries").
+- Amended 2026-12-08: ten decisions a C++ machine that calls a seam needed: the entry a seam's C11 header declares
+  over each checked call, which the machine declares for itself and calls, its start site, the delivery of the
+  outcome and an action's call (section "Amended for a C++ machine that calls a seam").
 - Amended by: ADR 0197 (2026-12-07): D5 clause 5's shared seam is declared, placed by the deployment and judged by
   linearizability to its contract module, by a monitor the generator writes or a body proved as ADR 0147 proves the
   door.
@@ -415,7 +418,8 @@ own manifest at the revision it pins, through the runners `formal::kani` and `fo
 5. `sce:std/link/lend`, after ADR 0111 order steps 3 and 3a, with the loopback lending driver; the consumer's cases 1
    to 4. Written (section "Amended in order step 5").
 6. A statechart's host operations through imported seams; host invocations; the unjudged-premise list. Written for
-   Rust (section "Amended in order step 6") and for C11 (section "Amended for a C11 machine that calls a seam").
+   Rust (section "Amended in order step 6"), for C11 (section "Amended for a C11 machine that calls a seam") and for
+   C++ over a C11 body (section "Amended for a C++ machine that calls a seam").
 7. A pure seam's Verus specification.
 8. ADR 0156 D8: a machine's model composed with its seams' contract modules.
 9. The frame stated by `<sce:modifies>`, its refusals and the migration of every seam document, with a mutant per
@@ -1702,17 +1706,131 @@ clear. Decided by the standing rule, with what each rests on:
    (`SCXMLModel::imported_marks`), and every judgement of a mark reads it as it reads an imported schema's: the
    marker a `<log>` writes (ADR 0109, Open question 9), the read a secret request field is given from (ADR 0193, D6),
    and the TTCN-3 export's log.
-3. **One lowering, every lane.** The marker is written where the expression is lowered, before any lane, so Rust and
-   C11 write the same text, and so does each lane that comes to call a seam.
+3. **One lowering, every lane.** The marker is written where the expression is lowered, before any lane, so Rust,
+   C11 and C++ write the same text, and so does each lane that comes to call a seam.
 4. **What has no mark.** A value an operation answers that is no record is the completion's one field `result`, and
    a parameter is a field of the request: a seam's document declares a type for each and no mark, so neither has
    one. A value that is a secret is answered in a record that marks it.
 
 **Progress (2026-12-08).** Held by `forge::seam_call::tests::a_derived_record_keeps_the_marks_of_the_fields_it_takes`
 and, in `sce-build/tests/a_statechart_calls_a_seam.rs`, by
-`a_log_of_a_marked_field_of_a_completion_writes_its_marker` (Rust and C11),
+`a_log_of_a_marked_field_of_a_completion_writes_its_marker` (Rust, C11 and C++),
 `a_completion_of_an_unmarked_record_logs_every_field_as_it_is` and
-`the_bytes_the_standard_random_source_draws_are_secret_in_a_log` (Rust and C11); each step of the carrying is a
+`the_bytes_the_standard_random_source_draws_are_secret_in_a_log` (Rust, C11 and C++); each step of the carrying is a
 mutant of `sce-build/tests/mutations/a_completion_keeps_the_marks_of_its_record.cases`. A `<send>` that carries a
 marked value to a place of no mark is judged by no rule of this tree: the judgements of a mark are the marker a
 `<log>` writes and the read a secret request field takes (ADR 0193, D6), and this amendment adds none.
+
+## Amended for a C++ machine that calls a seam (2026-12-08)
+
+Item 11 of the amendment of order step 6 named two callers that waited for a C11 body: the C11 machine's, which the
+amendment for a C11 machine that calls a seam wrote, and the C++ machine's over a C11 body, which its item 11 left.
+This amendment writes the second. Its decisions are taken by the standing rule of the amendments before it, each with
+what it rests on. Item 9 amends item 10 of that amendment and ends its item 11 for C++; item 10 says what stays. No
+diagnostic code is added: what a C++ machine cannot call is refused by the codes a Rust one is.
+
+1. **A C++ machine reads no header of the C11 lane.** The words "it would call the seam's C11 header" are not kept as
+   written. A seam's C11 header names the C forge runtime (`sce/forge/bytes.h`, the types a text and a byte string are
+   held in), whose headers have the names of the C++ forge runtime's under one include root, so no translation unit
+   reads both and a target that links both is refused when its build is generated (ADR 0111, the amendment of
+   2026-12-07 on a deployment's limits). A C++ machine reads the C++ forge runtime, so it cannot include the header,
+   though the header opens `extern "C"` for a C++ reader. So the boundary between the two languages is a function of C
+   linkage and not a header: the C11 header declares one over each checked call, and the C++ machine declares the same
+   function for itself and calls it. The body, the world, the contract's reading and the checked caller stay the C11
+   lane's, written and proved once.
+2. **The entry.** For each operation a statechart may call, the header declares
+   `int <seam>_enter_<operation>(struct <seam>_caller *, ...)` beside the checked caller, wherever
+   `SCE_SEAM_CHECKED_CALLS` is defined (`forge::generator::seam_interface::c_entry_item`). Every parameter is a type
+   C and C++ spell alike (`EntryCrossing`): a truth value or an integer as it is; a value of an enumeration as the
+   number its document declares for it, widened to `uint64_t`; a text as its characters ended by a NUL; a byte string
+   as its bytes and their count. An answer is handed back through places the caller gives: a value through a pointer,
+   a text into a buffer and its capacity, a byte string into a buffer, its capacity and the place of its length, and
+   a record field by field (item 6 of the amendment of 2026-12-07). The entry holds a text and a byte string in the
+   seam's own types, makes the checked call, and answers the kind of the breach as an `int`
+   (`sce_seam_fault_kind_t`), with the clause or the two times through three places it is given last, and every
+   place of the answer as it was at a breach. An operation over a fixed array, which no statechart holds a value of,
+   has no entry. The entries are defined by the one C source of a program that defines `<SEAM>_SEAM_ENTRIES` before
+   it includes the header, so two sources that include it define nothing twice; a source that defines the macro where
+   no checked call is compiled stops its compilation by `#error`. An entry's name and the names of its places are
+   names the header takes, so a document whose operation or parameter meets one is refused by name on C11 (item 12
+   of the amendment of order step 2).
+3. **One text, declared twice.** C linkage carries no types, so a C++ declaration that differed from the header's
+   would link and misread its arguments. The machine's declarations and the header's are therefore one text of one
+   function (`seam_interface::seam_c_entry`, `EntryShape::prototype`), written before the machine's namespace in an
+   `extern "C"` block that also declares `struct <seam>_caller` and never completes it
+   (`seam_call::cpp_entry_decls`); `a_cpp_machine_declares_each_entry_as_the_seams_c11_header_does` holds the two to
+   each other. The numbers of `sce_seam_fault_kind_t` a C++ machine reads (0, a call that kept its contract; 2, a
+   late return; any other, a broken clause) are written in `SCE::SeamBreach::answered`, and the C runtime's unit test
+   asserts them of the enumeration.
+4. **The host answers the caller as a pointer it never reads through.** Item 4 of the amendment for a C11 machine
+   gives the host's table a member per imported seam. A C++ host is `<Machine>Actions`, so it has a pure virtual
+   method per import, named by the alias as a method is spelled: `virtual ::<seam>_caller *<alias>() = 0;`
+   (`seam_call::cpp_host_members`), asked at each call. The caller is a struct only C completes: the C source that
+   holds the body, its world and its clock fills it and hands the C++ host its address. A machine that imports a seam
+   has the interface whether or not it writes an `<sce:action>`, and the host a traced machine calls in place of its
+   own hands the question on untold, since a call of a seam is no act of the host (ADR 0156, D17).
+5. **The start site hands each argument typed, and no request is written.** As a C11 machine does (item 5 there),
+   and for its reason: a request carries a `<param>` as a text, which ends a byte string at its first zero byte. The
+   site lowers each `<param>` into its parameter's type (`static_lowering::lower_static_argument_as`), holds it in a
+   local (`seam_call::CppHeld`) and hands it over in the entry's form: an enumeration, which the machine holds in a
+   type of its own, as its number (`<Type>ToUnderlying`); a text held as `std::string` by `c_str()`; a byte string
+   held as `std::vector<uint8_t>` by `data()` and `size()`. Of the invocation only the completion record is declared
+   (`<Id>Result`): no request record, no check of a request, no `<Type>Invoker` for `sce:seam` and no completion a
+   host calls. A machine that names no unit of an enumeration's document for the call declares none
+   (`StaticTarget::seam_call_crosses_enum_units`).
+6. **The engine queues the outcome.** The call is made as the invocation starts and returns before the start does
+   (item 6 of the amendment of order step 6). `StaticExecutionEngine::completeSeamCall` queues `done.invoke.<id>` with
+   the JSON of the completion record, and `failSeamCall` queues `error.seam.contract` or `error.seam.timeout` with the
+   breach's JSON, both on the external queue with `_event.invokeid`, under a token of its own drawn from the count the
+   starts of host-run invocations draw theirs from (`HostInvokeLedger::issueToken`): a completion of a host-run
+   invocation with no token is refused where it is dequeued. `SCE::SeamBreach` (`core/HostProcessor.h`) is the C++
+   port of `sce_rust_runtime::SeamBreach` and writes the JSON of item 5 of that amendment member for member. The exit
+   of the state cancels nothing, since no call is running.
+7. **What a C body answers is held to the machine's types, and refused whole.** Item 7 of the amendment for a C11
+   machine reads an answer within its bounds. The entry ends an answered text within the buffer it is given, which
+   holds the bound and a terminator, so the machine reads no byte past it. It answers a byte string with the length
+   the body gave and copies no more than the buffer holds, so the start site knows a length past the bound and refuses
+   the completion; and a number no variant of the enumeration declares, or one its carrier does not hold, is refused
+   likewise. A refused completion is delivered in no part: `error.execution` names the invocation and what was
+   answered where the document takes that event (`static_lowering::answer_refusal`, the reason an event whose data is
+   no value of its payload is refused with), and nothing is raised where it does not. The checks are made before the
+   record is built, so no field of a refused answer is cut to fit.
+8. **An action is a statement that leaves its block at a breach.** `<sce:action name="<alias>.<operation>">` is
+   lowered to an expression that is true when the call was not made or broke its contract (`seam_call::CppSeamAct`):
+   it holds each argument as item 5 holds it, calls the entry, and at a breach raises it on the internal queue
+   (`StaticExecutionEngine::raiseSeamBreach`), and the dispatcher ends the block as it does at an error (item 8 of
+   the amendment of order step 6). Where computing an argument can fail, the failure is read once the arguments are
+   held and before the call: the call is not made, `error.execution` is raised where the document takes it, and the
+   block ends (ADR 0167, D4). The call adds no method to `<Machine>Actions` beyond the accessor of item 4.
+9. **Lanes, and where the program builds.** A statechart that imports a seam is generated for Rust, C11 and C++
+   (`seam_call::SEAM_CALL_LANES`); every other lane refuses it by name at the import, and the refusal names the
+   three. A seam's document is still generated for Rust and C11 alone (D2): its interface is theirs, and
+   `sce_add_forge(... LANGUAGE cpp)` of a seam stays refused. A program whose C++ machine calls a seam therefore has
+   a C part, a library of its own: the seams' C11 headers (`sce_add_forge(... LANGUAGE c11)`), their bodies, and the
+   source that defines the entries, compiled against the C forge runtime and the C seam runtime, which the library
+   links privately so the C++ target reads the C++ runtime alone. An entry stands over a checked call, which is
+   compiled where the C compiler has a 128-bit integer (item 2 of the amendment for a C11 machine): where it has
+   none, the source that defines the entries is refused by item 2's `#error`, as a C11 machine that calls a seam
+   is.
+10. **What stays.** A seam above another is generated for Rust alone, as item 11 of the amendment for a C11 machine
+    says, so no C++ machine calls one. A text a statechart hands over that holds a zero byte ends there, as every
+    text a C function takes does; a seam's contract that must read past one takes a byte string. A text a C body
+    answers is read as the bytes it wrote and is not judged as UTF-8. The model of a machine refuses an
+    `<sce:action>` of a statechart that imports a seam on every lane (item 5 of the amendment of 2026-12-08).
+
+**Progress (2026-12-08).** Items 1 to 9 are in the generator, the C11 header's template and the C++ engine. The
+entry is held by `a_c11_header_declares_an_entry_over_each_checked_call`,
+`an_entry_carries_each_value_in_a_type_c_and_cpp_spell_alike` and
+`a_name_an_entry_takes_is_refused_where_the_document_s_meets_it`
+(`sce-build/tests/a_seam_generates_its_interface_in_rust_and_c11.rs`); what the machine writes by the unit tests of
+`forge::seam_call` whose names begin `a_cpp_` and, in `sce-build/tests/a_statechart_calls_a_seam.rs`, by
+`the_cpp_machine_calls_the_operation_through_the_entry_of_the_seams_header`,
+`a_cpp_action_calls_an_operation_of_no_result_through_its_entry`,
+`a_cpp_machine_declares_each_entry_as_the_seams_c11_header_does`,
+`the_cpp_machine_crosses_an_enumeration_as_its_number_and_checks_the_answer`,
+`the_cpp_machine_hands_a_byte_string_and_a_text_over_and_takes_each_back` and
+`the_cpp_machine_builds_a_records_completion_field_by_field`. The machines `shop` and `desk` the Rust and C11 lanes
+run are generated as C++ and run over the C11 lane's bodies, one that keeps the contract, ones that break it, a late
+clock and a body that answers a byte string past its bound, by `AStatechartCallsASeamTest`
+(`tests/integration/AStatechartCallsASeamTest.cpp`, with `tests/integration/seam_call/seam_bodies.c`), in
+`static_datamodel_generated_cpp_test`.
