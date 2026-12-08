@@ -5,7 +5,7 @@
 # A lowered document holds a record as an object of its fields, written again with a
 # field changed, and a byte-string field as the text of its bytes, one character to a
 # byte. An assignment to the field is held to the bound its schema declares through
-# `SceStatic.boundedBytes`: past it the library throws, nothing is written,
+# `$SceStatic.boundedBytes`: past it the library throws, nothing is written,
 # `error.execution` is raised and the block ends (§scxml-4.9). `static_record_bytes` is
 # replayed by `static_datamodel_lowered`, which also asserts that it is replayed and not
 # left to a refusal; the mutants below each take one decision away:

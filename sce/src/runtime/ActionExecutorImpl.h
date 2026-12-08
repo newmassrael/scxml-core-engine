@@ -144,7 +144,7 @@ public:
      *
      * A document lowered from `sce-static` that declares an input or reads the
      * turn's instant writes, with the library its expressions call, the names of
-     * its inputs as the global `SceTurnInputs` (an empty list for one that reads
+     * its inputs as the global `$SceTurnInputs` (an empty list for one that reads
      * the instant alone; sce-build/src/forge/static_js.rs, `TURN_INPUTS`). Read
      * once, after the data model is initialised; a document that writes none takes
      * no sample, and no turn of it writes one.
@@ -162,7 +162,7 @@ public:
      * between two statements of the turn reaches no deadline, and two sends of
      * one `<onentry>` come due in the order of their delays however the host is
      * scheduled. For a document that takes a sample it writes the global
-     * `SceTurn`, `{now_ms, inputs}`: that reading, and what the native action
+     * `$SceTurn`, `{now_ms, inputs}`: that reading, and what the native action
      * host answers for each input the document declares, asked by name once
      * (`INativeActionHost::inputValue`), an input it answers none for left out.
      * Every read of the turn reads that sample, so an action the turn performs

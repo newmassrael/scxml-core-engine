@@ -4341,7 +4341,7 @@ enum Commands {
     /// document is an `sce:std/...` name or a path. The result is one JSON line,
     /// `{"v":1,"kind":"lower-algorithm","symbol":...,"install":...}`: evaluate
     /// `install` once in the script engine, then call
-    /// `SceStatic.algorithms.<symbol>(...)`. A failure throws an Error whose
+    /// `$SceStatic.algorithms.<symbol>(...)`. A failure throws an Error whose
     /// `sceFailure` names it (overflow, divide-by-zero, precondition, out-of-range,
     /// capacity-exceeded — or unrepresentable, for an integer the Interpreter's data
     /// model cannot hold). An integer beyond the 2^53 a Number holds exactly is a

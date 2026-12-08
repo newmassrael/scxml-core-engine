@@ -58,13 +58,13 @@ namespace {
 // What the door is asked through: the reader a document lowered from
 // `sce-static` installs, handed the event just bound, and the empty text for a
 // document that installs none.
-constexpr const char *kDoorRead = "(typeof __sceDequeued === 'function') ? String(__sceDequeued(_event)) : ''";
+constexpr const char *kDoorRead = "(typeof $sceDequeued === 'function') ? String($sceDequeued(_event)) : ''";
 
 // The door of a document lowered from `sce-static` (docs/adr/0086, sections 4.2
 // and 4.4), asked as the event just taken is bound and before any transition is
 // selected for it. A generated machine lifts the payload of an event it reads at
 // that moment and refuses a delivery outside its type whole: the lowering's
-// library installs `__sceDequeued`, which reads the record of the event's schema
+// library installs `$sceDequeued`, which reads the record of the event's schema
 // whole and answers the sentence of a refusal. That sentence is answered here,
 // and the engine takes the `error.execution` that carries it in the delivery's
 // place, as the generated machines do; the empty text admits the event. Any

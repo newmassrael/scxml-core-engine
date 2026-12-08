@@ -60,7 +60,7 @@ fn an_undeclared_integer_failure_is_refused_as_every_backend_refuses_it() {
     // Declared, the failure is the function's to throw where it runs.
     let installed = lowered(true).unwrap_or_else(|(code, _, why)| panic!("{code:?}: {why}"));
     assert!(
-        installed.contains("SceStatic.algorithms.probe_increment = function (n) { "),
+        installed.contains("$SceStatic.algorithms.probe_increment = function (n) { "),
         "{installed}"
     );
 }

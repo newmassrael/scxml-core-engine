@@ -193,12 +193,12 @@ fn the_interpreter_lowers_the_optional_record_scenario_machine() {
         "pick.title",
         "pick.count",
         // A field written is the object, written again with that field changed.
-        "SceStatic.set(pick, &apos;count&apos;,",
-        "SceStatic.set(pick, &apos;title&apos;,",
+        "$SceStatic.set(pick, &apos;count&apos;,",
+        "$SceStatic.set(pick, &apos;title&apos;,",
         // A list's element, read whole by the library.
-        "SceStatic.at(items, 1)",
+        "$SceStatic.at(items, 1)",
         // The algorithm's answer, taken whole.
-        "SceStatic.algorithms.item_pick_first(items, 5)",
+        "$SceStatic.algorithms.item_pick_first(items, 5)",
     ] {
         assert!(
             written.contains(needle),
@@ -483,8 +483,8 @@ fn a_field_is_written_where_a_test_proves_the_record_present() {
     ));
     // Each write is the object `pick` holds, written again with the field changed.
     assert!(
-        written.contains("SceStatic.set(pick, &apos;title&apos;,")
-            && written.contains("SceStatic.set(pick, &apos;count&apos;,"),
+        written.contains("$SceStatic.set(pick, &apos;title&apos;,")
+            && written.contains("$SceStatic.set(pick, &apos;count&apos;,"),
         "each field is written through the library:\n{written}"
     );
 }
@@ -843,7 +843,7 @@ fn an_algorithm_takes_an_optional_record_by_name_and_reads_it_where_proven() {
     // the object, written again with that field changed.
     for needle in [
         "x.count",
-        "held = SceStatic.set(held, &apos;count&apos;, 7);",
+        "held = $SceStatic.set(held, &apos;count&apos;, 7);",
     ] {
         assert!(
             written.contains(needle),

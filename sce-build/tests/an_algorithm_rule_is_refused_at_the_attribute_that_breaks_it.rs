@@ -1628,8 +1628,8 @@ fn the_interpreter_writes_a_proven_optional_text_to_a_records_text() {
     // document writes `'` as `&apos;`.
     let lowered = written_under(out.path()).replace("&apos;", "'");
     for needle in [
-        "SceStatic.bounded(held['name'], 128)",
-        "SceStatic.bounded(proposal['name'], 128)",
+        "$SceStatic.bounded(held['name'], 128)",
+        "$SceStatic.bounded(proposal['name'], 128)",
     ] {
         assert!(
             lowered.contains(needle),

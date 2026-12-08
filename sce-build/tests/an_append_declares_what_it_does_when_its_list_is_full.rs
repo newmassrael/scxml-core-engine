@@ -164,10 +164,10 @@ fn the_interpreter_lowers_each_policy_with_the_library() {
             .unwrap_or_else(|refusal| panic!("the Interpreter lowers the append: {refusal:?}"));
     for held in [
         // `keep`: refuse, written, with an outcome.
-        "SceStatic.appendUnder(held, 4, null, &apos;refuse&apos;, function () { return ",
-        "sceWrote.list; appendResult = sceWrote.outcome;",
+        "$SceStatic.appendUnder(held, 4, null, &apos;refuse&apos;, function () { return ",
+        "$sceWrote.list; appendResult = $sceWrote.outcome;",
         // `force`: a limit and no outcome.
-        "SceStatic.appendUnderOrFail(held, 4, ",
+        "$SceStatic.appendUnderOrFail(held, 4, ",
         // `drop`, `evict` and `settle`.
         "&apos;drop-newest&apos;, function () { return ",
         "&apos;evict-oldest&apos;, function () { return ",
@@ -175,7 +175,7 @@ fn the_interpreter_lowers_each_policy_with_the_library() {
         assert!(lowered.contains(held), "no `{held}` in:\n{lowered}");
     }
     assert_eq!(
-        lowered.matches("SceStatic.appendUnderOrFail(").count(),
+        lowered.matches("$SceStatic.appendUnderOrFail(").count(),
         2,
         "`force` and `settle` name no outcome:\n{lowered}"
     );
@@ -186,10 +186,10 @@ fn the_interpreter_lowers_each_policy_with_the_library() {
         sce_build::forge::static_js::lower_file(path.to_str().expect("a utf-8 path"), Vec::new())
             .unwrap_or_else(|refusal| panic!("the Interpreter lowers the append: {refusal:?}"));
     for held in [
-        "(function () { var sceOutcome; nearby = ",
-        "SceStatic.appendUnder(",
+        "(function () { var $sceOutcome; nearby = ",
+        "$SceStatic.appendUnder(",
         "&apos;evict-oldest&apos;, function () { return ",
-        "nearResult = sceOutcome; })();",
+        "nearResult = $sceOutcome; })();",
     ] {
         assert!(lowered.contains(held), "no `{held}` in:\n{lowered}");
     }

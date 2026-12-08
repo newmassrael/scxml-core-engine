@@ -703,10 +703,10 @@ fn the_interpreter_holds_the_list_as_the_declared_names_of_its_elements() {
         sce_build::forge::static_js::lower_algorithm_document(path.to_str().expect("a utf-8 path"))
             .unwrap_or_else(|e| panic!("the Interpreter lowers the algorithm: {e:?}"));
     for part in [
-        "__i0 < xs.length",
-        "rest = SceStatic.append(rest, 6, s);",
-        "out = SceStatic.append(out, 8, picked);",
-        "out = SceStatic.append(out, 8, 'done');",
+        "$i0 < xs.length",
+        "rest = $SceStatic.append(rest, 6, s);",
+        "out = $SceStatic.append(out, 8, picked);",
+        "out = $SceStatic.append(out, 8, 'done');",
         "return out;",
     ] {
         assert!(

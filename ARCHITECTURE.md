@@ -1175,7 +1175,7 @@ held to it:
 | Python | `sce_runtime.document_stem` | `backends/python/tests/document_stem/test_document_stem.py` |
 | C11 | `sce_document_stem` | `backends/c/tests/unit/document_stem_test.c` |
 | Kotlin | `DocumentStem.of` | `backends/kotlin/tests/.../runtime/DocumentStemTest.kt` |
-| Interpreter, lowered document (ECMAScript) | `SceStatic.candidate` (`sce-build/src/forge/static_js/sce_static.js`) | `tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp` |
+| Interpreter, lowered document (ECMAScript) | `$SceStatic.candidate` (`sce-build/src/forge/static_js/sce_static.js`) | `tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp` |
 
 The last row is the one reader that is not a runtime's `DocumentStem`: a
 `sce-static` document lowered for the Interpreter (docs/SCE_ACCEPTED_SUBSET.md

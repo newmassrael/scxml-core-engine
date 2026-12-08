@@ -1152,9 +1152,9 @@ fn attribute_text(text: &str) -> String {
 }
 
 /// docs/adr/0172, D2 to D4: the Interpreter's lowering reads the instant and each input
-/// from the sample the Interpreter takes as each turn opens, `SceTurn`, an input held
+/// from the sample the Interpreter takes as each turn opens, `$SceTurn`, an input held
 /// to its type by the library's `input`; the `<data>` that installs the library
-/// declares the document's inputs, `SceTurnInputs`, and an input's own `<data>` is no
+/// declares the document's inputs, `$SceTurnInputs`, and an input's own `<data>` is no
 /// variable of the lowered document.
 #[test]
 fn the_interpreters_lowering_reads_the_turns_sample() {
@@ -1162,9 +1162,9 @@ fn the_interpreters_lowering_reads_the_turns_sample() {
         .unwrap_or_else(|e| panic!("the Interpreter lowers an input and the instant: {e:?}"));
     let read = attribute_text(&lowered);
     for held in [
-        "SceTurn.now_ms",
-        "SceStatic.input(SceTurn.inputs, 'heard_ms', 'uint64')",
-        "globalThis.SceTurnInputs = [\"heard_ms\"];",
+        "$SceTurn.now_ms",
+        "$SceStatic.input($SceTurn.inputs, 'heard_ms', 'uint64')",
+        "globalThis.$SceTurnInputs = [\"heard_ms\"];",
     ] {
         assert!(read.contains(held), "no `{held}` in:\n{read}");
     }
@@ -1180,17 +1180,17 @@ fn the_interpreters_lowering_reads_the_turns_sample() {
             .unwrap_or_else(|e| panic!("the instant alone lowers: {e:?}")),
     );
     assert!(
-        read.contains("globalThis.SceTurnInputs = [];") && read.contains("SceTurn.now_ms"),
+        read.contains("globalThis.$SceTurnInputs = [];") && read.contains("$SceTurn.now_ms"),
         "{read}"
     );
-    assert!(!read.contains("SceStatic.input("), "{read}");
+    assert!(!read.contains("$SceStatic.input("), "{read}");
     let read = attribute_text(
         &sce_build::forge::static_js::lower_source(&input_only(), "probe")
             .unwrap_or_else(|e| panic!("an input alone lowers: {e:?}")),
     );
     assert!(
-        read.contains("globalThis.SceTurnInputs = [\"heard_ms\"];")
-            && !read.contains("SceTurn.now_ms"),
+        read.contains("globalThis.$SceTurnInputs = [\"heard_ms\"];")
+            && !read.contains("$SceTurn.now_ms"),
         "{read}"
     );
 
@@ -1200,7 +1200,7 @@ fn the_interpreters_lowering_reads_the_turns_sample() {
         &sce_build::forge::static_js::lower_source(&neither, "probe")
             .unwrap_or_else(|e| panic!("a document that samples nothing lowers: {e:?}")),
     );
-    assert!(!read.contains("SceTurn"), "{read}");
+    assert!(!read.contains("$SceTurn"), "{read}");
 }
 
 /// docs/adr/0168, stage 2, step 2, and docs/adr/0172, D5: a turn's sample keeps no

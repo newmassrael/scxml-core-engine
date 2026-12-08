@@ -138,7 +138,7 @@ fn the_interpreter_hands_a_union_parameter_as_it_is() {
         .unwrap_or_else(|e| panic!("the caller does not lower for the Interpreter: {e:?}"))
         .install;
     assert!(
-        install.contains("SceStatic.algorithms.algorithm_shape_extent(shape)"),
+        install.contains("$SceStatic.algorithms.algorithm_shape_extent(shape)"),
         "the Interpreter hands the union by its name:\n{install}"
     );
 }

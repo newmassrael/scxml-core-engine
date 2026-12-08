@@ -329,7 +329,7 @@ mod tests {
     fn a_static_document_is_run_as_the_ecmascript_that_means_the_same() {
         let lowered = lowered_for_interpreter(COUNTER, "counter").expect("lowers");
         assert!(lowered.contains(r#"datamodel="ecmascript""#), "{lowered}");
-        assert!(lowered.contains("SceStatic.U8.add(n, 1)"), "{lowered}");
+        assert!(lowered.contains("$SceStatic.U8.add(n, 1)"), "{lowered}");
         assert!(!lowered.contains(r#"datamodel="sce-static""#), "{lowered}");
     }
 
@@ -494,6 +494,6 @@ mod tests {
   <state id="s"><transition event="go" target="s"><assign location="n" expr="Days(2024, 2)"/></transition></state>
 </scxml>"#;
         let lowered = lowered_for_interpreter(document, "days").expect("lowers");
-        assert!(lowered.contains("SceStatic.algorithms."), "{lowered}");
+        assert!(lowered.contains("$SceStatic.algorithms."), "{lowered}");
     }
 }

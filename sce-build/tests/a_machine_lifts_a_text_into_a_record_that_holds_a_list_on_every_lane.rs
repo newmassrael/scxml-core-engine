@@ -241,13 +241,13 @@ fn the_interpreter_holds_the_record_and_lifts_it_whole() {
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "script")
         .filter_map(|n| n.text())
-        .find(|text| text.contains("SceStatic.lift("))
+        .find(|text| text.contains("$SceStatic.lift("))
         .unwrap_or_else(|| panic!("a <script> lifts the text:\n{lowered}"));
     holds(
         script,
         &[
-            "SceStatic.lift(SceStatic.field(_event.data, 'text', {string: 512}), ",
-            "if (sceLift.refusal === null) { answer = sceLift.value; why = null; }",
+            "$SceStatic.lift($SceStatic.field(_event.data, 'text', {string: 512}), ",
+            "if ($sceLift.refusal === null) { answer = $sceLift.value; why = null; }",
         ],
     );
 }

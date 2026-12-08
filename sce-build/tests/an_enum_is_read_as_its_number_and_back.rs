@@ -253,8 +253,8 @@ fn the_interpreter_reads_the_table_of_the_enum() {
         .map(|e| std::fs::read_to_string(e.expect("an entry").path()).unwrap_or_default())
         .collect::<String>();
     assert!(
-        lowered.contains("SceStatic.number.bind(null,")
-            && lowered.contains("SceStatic.variant.bind(null,"),
+        lowered.contains("$SceStatic.number.bind(null,")
+            && lowered.contains("$SceStatic.variant.bind(null,"),
         "the two calls read the library's table of the enum:\n{lowered}"
     );
 }

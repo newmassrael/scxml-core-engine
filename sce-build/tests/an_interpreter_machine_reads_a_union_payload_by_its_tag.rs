@@ -93,7 +93,7 @@ fn the_door_reads_each_union_of_the_payload_by_its_descriptor() {
     let installer = installer(&document);
     holds(
         &installer,
-        &format!("SceStatic.door(\"shapes.sent\", {{record: {{'one': {SHAPE}"),
+        &format!("$SceStatic.door(\"shapes.sent\", {{record: {{'one': {SHAPE}"),
     );
     holds(&installer, &format!("'many': {{list: {SHAPE}"));
     holds(&installer, &format!("'maybe': {{optional: {SHAPE}"));
@@ -108,7 +108,7 @@ fn a_union_variable_starts_as_the_object_of_its_case_or_absent() {
     let document = roxmltree::Document::parse(&out).expect("well-formed");
     assert_eq!(
         attributes(&document, "data", ("id", "built"), "expr"),
-        ["SceStatic.set(({'width': 1, 'height': 2}), 'kind', 'rect')"]
+        ["$SceStatic.set(({'width': 1, 'height': 2}), 'kind', 'rect')"]
     );
     assert_eq!(
         attributes(&document, "data", ("id", "kept"), "expr"),
@@ -131,7 +131,7 @@ fn a_field_of_a_case_is_written_by_writing_the_variable_whole() {
         1,
         "one <assign> writes `built` whole: {built:?}"
     );
-    holds(&built[0], "SceStatic.set(built, 'width', ");
+    holds(&built[0], "$SceStatic.set(built, 'width', ");
     holds(&built[0], "built.width");
     assert!(
         attributes(&document, "assign", ("location", "built.width"), "expr").is_empty(),
@@ -140,7 +140,7 @@ fn a_field_of_a_case_is_written_by_writing_the_variable_whole() {
     let kept = attributes(&document, "assign", ("location", "kept"), "expr");
     assert_eq!(kept.len(), 1, "one <assign> takes `kept` whole: {kept:?}");
     assert!(
-        kept[0].starts_with("SceStatic.taken('shapes.sent', _event.data)")
+        kept[0].starts_with("$SceStatic.taken('shapes.sent', _event.data)")
             && kept[0].ends_with(".one"),
         "`kept` takes the payload's union as it is: {}",
         kept[0]
@@ -157,10 +157,10 @@ fn a_text_is_lifted_into_the_union_by_its_descriptor() {
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "script")
         .filter_map(|n| n.text())
-        .find(|text| text.contains("SceStatic.lift("))
+        .find(|text| text.contains("$SceStatic.lift("))
         .unwrap_or_else(|| panic!("a <script> lifts the text:\n{out}"));
     holds(script, &format!(", {SHAPE}"));
-    holds(script, "lifted = sceLift.value;");
+    holds(script, "lifted = $sceLift.value;");
 }
 
 /// Pinned by the crossing gate of `static_lowering::lower` (`has_state_adapters`):
@@ -173,22 +173,22 @@ fn a_union_crosses_a_call_of_an_algorithm_as_it_is() {
     let installer = installer(&document);
     holds(
         &installer,
-        "SceStatic.algorithms.algorithm_shape_grown = function (shape, radius) { ",
+        "$SceStatic.algorithms.algorithm_shape_grown = function (shape, radius) { ",
     );
     holds(
         &installer,
-        "SceStatic.algorithms.algorithm_shape_extent = function (shape) { ",
+        "$SceStatic.algorithms.algorithm_shape_extent = function (shape) { ",
     );
     let grown = attributes(&document, "assign", ("location", "shape"), "expr");
     assert_eq!(grown.len(), 1, "one <assign> takes `shape` back: {grown:?}");
     holds(
         &grown[0],
-        "SceStatic.algorithms.algorithm_shape_grown(shape, 3)",
+        "$SceStatic.algorithms.algorithm_shape_grown(shape, 3)",
     );
     let extent = attributes(&document, "assign", ("location", "extent"), "expr");
     assert_eq!(extent.len(), 1, "one <assign> asks the extent: {extent:?}");
     holds(
         &extent[0],
-        "SceStatic.algorithms.algorithm_shape_extent(shape)",
+        "$SceStatic.algorithms.algorithm_shape_extent(shape)",
     );
 }

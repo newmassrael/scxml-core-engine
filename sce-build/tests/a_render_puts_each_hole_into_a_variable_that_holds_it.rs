@@ -207,7 +207,7 @@ fn the_interpreter_assigns_the_librarys_rendering_of_the_parts() {
     let lowered = sce_build::forge::static_js::lower_file(path.to_str().unwrap(), Vec::new())
         .expect("lowers");
     assert!(lowered.contains("<assign location=\"note\""), "{lowered}");
-    assert!(lowered.contains("SceStatic.render(["), "{lowered}");
+    assert!(lowered.contains("$SceStatic.render(["), "{lowered}");
     assert!(lowered.contains("{fenced: "), "{lowered}");
     assert!(lowered.contains("String("), "{lowered}");
     // The markers, as single-quoted strings written in an XML attribute.

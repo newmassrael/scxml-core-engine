@@ -399,7 +399,7 @@ fn every_backend_lowers_a_lift() {
     }
     let (ok, out) = run(&["lower"], &doc, &borrowed);
     assert!(ok, "the Interpreter lowers a lift:\n{out}");
-    assert!(out.contains("SceStatic.lift("), "{out}");
+    assert!(out.contains("$SceStatic.lift("), "{out}");
     assert!(
         !out.contains("<sce:lift"),
         "the element is replaced:\n{out}"

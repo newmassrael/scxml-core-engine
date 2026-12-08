@@ -1381,7 +1381,7 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TwoKeysAreOneKeyExact
       kinds.forEach(function (kind) {
         var seen = {};
         kind[1].forEach(function (key) {
-          var text = SceStatic.keyText(kind[0], key);
+          var text = $SceStatic.keyText(kind[0], key);
           if (Object.prototype.hasOwnProperty.call(seen, text)) {
             shared.push(text);
           }
@@ -1395,9 +1395,9 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TwoKeysAreOneKeyExact
     const auto one = variable(*machine, R"js((function () {
       var pair = {record: [['high', 'integer'], ['low', 'integer']]};
       return [
-        SceStatic.keyText('integer', 5) === SceStatic.keyText('integer', '5'),
-        SceStatic.keyText('integer', 9007199254740991) === SceStatic.keyText('integer', BigInt('9007199254740991')),
-        SceStatic.keyText(pair, {low: 2, high: 1}) === SceStatic.keyText(pair, {high: 1, low: 2})
+        $SceStatic.keyText('integer', 5) === $SceStatic.keyText('integer', '5'),
+        $SceStatic.keyText('integer', 9007199254740991) === $SceStatic.keyText('integer', BigInt('9007199254740991')),
+        $SceStatic.keyText(pair, {low: 2, high: 1}) === $SceStatic.keyText(pair, {high: 1, low: 2})
       ];
     })())js");
     EXPECT_EQ(nlohmann::json::array({true, true, true}), one) << "one key held two ways gives two texts";
@@ -1425,6 +1425,69 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, ADocumentUnderAnother
     EXPECT_EQ(document, lowered.document);
 }
 
+// docs/adr/0213, D11: a variable is a global of the script's scope under its id, and
+// what the lowering, the library and the engine write there holds a `$`, which no id
+// does. The variables here take the names each of them wrote before: `SceStatic` the
+// library's, `SceTurn` the turn sample's, `SceStaticInstalled` the id of the `<data>`
+// that installs the library, and `sceWrote` and `sceOutcome` the two names a lowered
+// append bound. `fill` counts in the first three, appends to `sceWrote` and writes
+// what the append did to `sceOutcome`; the list holds two, so the third finds it full.
+// Under the old names the lowering refused the document for `SceStatic`, and the
+// append wrote the function's own parameter in place of the list.
+TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AVariableMayTakeANameTheLoweringOnceKept) {
+    const auto dir = std::filesystem::temp_directory_path() / ("sce-lower-named-" + std::to_string(::getpid()));
+    std::filesystem::create_directories(dir);
+    const auto path = dir / "named.scxml";
+    {
+        std::ofstream out(path);
+        out << R"(<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="s" datamodel="sce-static" name="named">
+  <sce:import kind="enum" src="sce:std/collection/append_outcome.scxml" as="AppendOutcome"/>
+  <datamodel>
+    <data id="SceStatic" sce:type="uint8" expr="250"/>
+    <data id="SceStaticInstalled" sce:type="uint8" expr="7"/>
+    <data id="SceTurn" sce:type="uint8" expr="1"/>
+    <data id="sceWrote" sce:type="list&lt;uint8&gt;[2]"/>
+    <data id="sceOutcome" sce:type="enum:AppendOutcome" expr="AppendOutcome.appended"/>
+  </datamodel>
+  <state id="s">
+    <transition event="fill" type="internal">
+      <assign location="SceStatic" expr="SceStatic + 1"/>
+      <assign location="SceStaticInstalled" expr="SceStaticInstalled + SceTurn"/>
+      <sce:append target="sceWrote" expr="SceStatic" on-full="refuse" outcome="sceOutcome"/>
+    </transition>
+  </state>
+</scxml>)";
+    }
+    const Lowered lowered = lower(path);
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    ASSERT_TRUE(lowered.ok) << "a variable is refused for its name: " << lowered.refusal.dump();
+    EXPECT_NE(std::string::npos, lowered.document.find("<data id=\"SceStaticInstalled_\""))
+        << "the <data> that installs the library takes an id the document does not write:\n"
+        << lowered.document;
+    const auto machine = std::make_shared<StateMachine>(*engine_);
+    ASSERT_TRUE(machine->loadSCXMLFromString(lowered.document)) << "the Interpreter does not load the document";
+    ASSERT_TRUE(machine->start());
+    EXPECT_EQ(nlohmann::json("function"), variable(*machine, "typeof $SceStatic.append"))
+        << "the library does not stand beside the variable named as it was";
+
+    machine->processEvent("fill", "");
+    EXPECT_EQ(nlohmann::json(251), variable(*machine, "SceStatic"));
+    EXPECT_EQ(nlohmann::json(8), variable(*machine, "SceStaticInstalled"));
+    EXPECT_EQ(nlohmann::json::array({251}), variable(*machine, "sceWrote"));
+    EXPECT_EQ(nlohmann::json("appended"), variable(*machine, "sceOutcome"));
+
+    machine->processEvent("fill", "");
+    machine->processEvent("fill", "");
+    EXPECT_EQ(nlohmann::json(253), variable(*machine, "SceStatic"));
+    EXPECT_EQ(nlohmann::json(10), variable(*machine, "SceStaticInstalled"));
+    EXPECT_EQ(nlohmann::json(1), variable(*machine, "SceTurn"));
+    EXPECT_EQ(nlohmann::json::array({251, 252}), variable(*machine, "sceWrote"))
+        << "a full list is left as it was, and the list is the variable's and no parameter's";
+    EXPECT_EQ(nlohmann::json("full"), variable(*machine, "sceOutcome"));
+}
+
 // The door holds wherever an event's type is known, whatever the data model
 // (docs/adr/0086, section 4.2, amended 2026-11-09): an `ecmascript` document whose
 // guard reads a payload through its schema is lowered with the door of that event
@@ -1438,7 +1501,7 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AnEcmascriptDocumentR
     const Lowered lowered = lower(std::filesystem::path(SCE_PROJECT_ROOT) /
                                   "sce-build/tests/fixtures/event_schema/statechart_lifted.scxml");
     ASSERT_TRUE(lowered.ok) << lowered.refusal.dump();
-    EXPECT_NE(std::string::npos, lowered.document.find("SceStatic.door("))
+    EXPECT_NE(std::string::npos, lowered.document.find("$SceStatic.door("))
         << "the door of job.completed is not installed:\n"
         << lowered.document;
     const auto machine = std::make_shared<StateMachine>(*engine_);
@@ -1726,7 +1789,7 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheLibraryReducesAVal
         const std::string literal = nlohmann::json(value).dump();
         if (!stem.empty()) {
             const auto named = engine_
-                                   ->evaluateExpression(session, "SceStatic.candidate(" + literal + ", [" +
+                                   ->evaluateExpression(session, "$SceStatic.candidate(" + literal + ", [" +
                                                                      nlohmann::json(stem).dump() + "])")
                                    .get();
             ASSERT_TRUE(named.isSuccess()) << named.getErrorMessage();
@@ -1734,7 +1797,7 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheLibraryReducesAVal
         }
         // A list that does not hold the stem names no document.
         const auto other = engine_
-                               ->evaluateExpression(session, "SceStatic.candidate(" + literal + ", [" +
+                               ->evaluateExpression(session, "$SceStatic.candidate(" + literal + ", [" +
                                                                  nlohmann::json(stem + "-other").dump() + "])")
                                .get();
         EXPECT_FALSE(other.isSuccess()) << "a value naming a document the invoke does not declare";
@@ -1859,7 +1922,7 @@ static const char kComposedPayloadCases[] = R"JS((function () {
     }
   }
   function read(type, value) {
-    return SceStatic.field({v: value, zz: {unknown: [1, null]}}, 'v', type);
+    return $SceStatic.field({v: value, zz: {unknown: [1, null]}}, 'v', type);
   }
   kinds.forEach(function (kind) {
     var want = kind.want === undefined ? kind.max : kind.want;
@@ -1883,14 +1946,14 @@ static const char kComposedPayloadCases[] = R"JS((function () {
         expect(label + 'an element of an older revision', function () { return read(type, withLast(max, depth, {a: 1, b: ''})); }, withLast(full(want, depth), depth, {a: 1, b: '', c: 9}));
       } else {
         expect(label + 'an unknown key', function () { return read(type, max); }, full(want, depth));
-        expect(label + 'a delivery of the revision before the list', function () { return SceStatic.field({zz: 1}, 'v', type, []); }, []);
+        expect(label + 'a delivery of the revision before the list', function () { return $SceStatic.field({zz: 1}, 'v', type, []); }, []);
       }
     }
   });
-  expect('a top-level text past its bound', function () { return SceStatic.field({note: 'abcde'}, 'note', {string: 4}); }, undefined, 'note', 'is 5 bytes, past the 4 its type declares');
-  expect('a list past its bound before its first element is read', function () { return SceStatic.field({v: ['x', 1, 2]}, 'v', {list: 'uint8', max: 2}); }, undefined, 'v', PAST);
-  expect('a record that lacks a field', function () { return SceStatic.field({r: {a: 1}}, 'r', {record: {a: 'uint8', b: 'uint8'}}); }, undefined, 'r/b', 'the event data has no');
-  expect('a number where a record stands', function () { return SceStatic.field({s: 5}, 's', REC); }, undefined, 's', 'is not a record');
+  expect('a top-level text past its bound', function () { return $SceStatic.field({note: 'abcde'}, 'note', {string: 4}); }, undefined, 'note', 'is 5 bytes, past the 4 its type declares');
+  expect('a list past its bound before its first element is read', function () { return $SceStatic.field({v: ['x', 1, 2]}, 'v', {list: 'uint8', max: 2}); }, undefined, 'v', PAST);
+  expect('a record that lacks a field', function () { return $SceStatic.field({r: {a: 1}}, 'r', {record: {a: 'uint8', b: 'uint8'}}); }, undefined, 'r/b', 'the event data has no');
+  expect('a number where a record stands', function () { return $SceStatic.field({s: 5}, 's', REC); }, undefined, 's', 'is not a record');
   return JSON.stringify({cases: cases, failures: failures});
 })())JS";
 
@@ -1957,11 +2020,11 @@ std::string codeUnitsOfHex(const std::string &hex) {
 // The library's refusal carries, beside its sentence, the code, the RFC 6901 pointer and
 // the bound every runtime's reader names (docs/adr/0087, sections 2.3 and 2.4), held to
 // tests/json_text/payload_refusal.json, the table every reader reads. The text of each
-// case is read by the library's own reader of JSON text (`SceStatic.parseText`), which
+// case is read by the library's own reader of JSON text (`$SceStatic.parseText`), which
 // holds it to RFC 8259 alone as every runtime's reader does, a repeated name, a lax
 // number and half of a UTF-16 pair standing alone included, so every case of the table
 // is the library's; a case that gives a depth is read as a `<sce:lift>` reads its text
-// (`SceStatic.lift`), and one that gives its data as bytes is handed the code units they
+// (`$SceStatic.lift`), and one that gives its data as bytes is handed the code units they
 // spell (`codeUnitsOfHex`).
 TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheLibraryNamesEachRefusalByItsCodePointerAndBound) {
     const char *bin = std::getenv("SCE_CODEGEN_BIN");
@@ -1988,16 +2051,16 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheLibraryNamesEachRe
                                                        : nlohmann::json(c.at("data").get<std::string>()).dump();
         ++asked;
         // A delivery's text that is no JSON is refused with no data read; a lift's text is
-        // read whole by `SceStatic.lift`, the record of the one field `v` its type, its
+        // read whole by `$SceStatic.lift`, the record of the one field `v` its type, its
         // pointer held to `pathBound` bytes, the standard refusal's 256 where none is given.
         const std::string reading =
-            c.contains("depth") ? "var lifted = SceStatic.lift(text, {record: {'v': " + c.at("type").dump() + "}}, " +
+            c.contains("depth") ? "var lifted = $SceStatic.lift(text, {record: {'v': " + c.at("type").dump() + "}}, " +
                                       c.at("depth").dump() + ", " + std::to_string(c.value("pathBound", 256)) +
                                       "); if (lifted.refusal !== null) { return JSON.stringify({refusal: "
                                       "lifted.refusal}); }"
-                                : "var data; if (text !== '') { try { data = SceStatic.parseText(text); } catch (e) { "
+                                : "var data; if (text !== '') { try { data = $SceStatic.parseText(text); } catch (e) { "
                                   "return JSON.stringify({refusal: {code: 'notJson', pointer: '', bound: null}}); } } "
-                                  "SceStatic.field(data, 'v', " +
+                                  "$SceStatic.field(data, 'v', " +
                                       c.at("type").dump() + ");";
         const std::string program = "(function () { var text = " + text + "; try { " + reading +
                                     " return JSON.stringify({read: true}); } catch (e) { return "
@@ -2050,27 +2113,28 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AHalfOfAPairAloneInAT
     };
 
     const Case cases[] = {
-        {"U+D800 alone in a bounded text", "SceStatic.field({v: String.fromCharCode(0xD800)}, 'v', {string: 8})", "/v"},
-        {"U+DC00 alone in a text with no bound",
-         "SceStatic.field({v: 'a' + String.fromCharCode(0xDC00)}, 'v', 'string')", "/v"},
-        {"a first half at the end of a text",
-         "SceStatic.field({v: 'a' + String.fromCharCode(0xD83D)}, 'v', {string: 8})", "/v"},
-        {"two first halves", "SceStatic.field({v: String.fromCharCode(0xD800, 0xD800)}, 'v', {string: 8})", "/v"},
-        {"a second half before a first", "SceStatic.field({v: String.fromCharCode(0xDE00, 0xD83D)}, 'v', {string: 8})",
+        {"U+D800 alone in a bounded text", "$SceStatic.field({v: String.fromCharCode(0xD800)}, 'v', {string: 8})",
          "/v"},
-        {"an enum's name", "SceStatic.field({v: 'low' + String.fromCharCode(0xD800)}, 'v', ['low', 'high'])", "/v"},
+        {"U+DC00 alone in a text with no bound",
+         "$SceStatic.field({v: 'a' + String.fromCharCode(0xDC00)}, 'v', 'string')", "/v"},
+        {"a first half at the end of a text",
+         "$SceStatic.field({v: 'a' + String.fromCharCode(0xD83D)}, 'v', {string: 8})", "/v"},
+        {"two first halves", "$SceStatic.field({v: String.fromCharCode(0xD800, 0xD800)}, 'v', {string: 8})", "/v"},
+        {"a second half before a first", "$SceStatic.field({v: String.fromCharCode(0xDE00, 0xD83D)}, 'v', {string: 8})",
+         "/v"},
+        {"an enum's name", "$SceStatic.field({v: 'low' + String.fromCharCode(0xD800)}, 'v', ['low', 'high'])", "/v"},
         {"a text of a list",
-         "SceStatic.field({v: ['a', String.fromCharCode(0xD800)]}, 'v', {list: {string: 8}, max: 2})", "/v/1"},
+         "$SceStatic.field({v: ['a', String.fromCharCode(0xD800)]}, 'v', {list: {string: 8}, max: 2})", "/v/1"},
         {"a field of a record",
-         "SceStatic.field({v: {a: String.fromCharCode(0xD800)}}, 'v', {record: {a: {string: 8}}})", "/v/a"},
-        {"an optional text", "SceStatic.field({v: String.fromCharCode(0xD800)}, 'v', {optional: {string: 8}})", "/v"},
+         "$SceStatic.field({v: {a: String.fromCharCode(0xD800)}}, 'v', {record: {a: {string: 8}}})", "/v/a"},
+        {"an optional text", "$SceStatic.field({v: String.fromCharCode(0xD800)}, 'v', {optional: {string: 8}})", "/v"},
         {"a union's tag",
-         "SceStatic.field({v: {kind: String.fromCharCode(0xD800)}}, 'v', {union: {tag: 'kind', cases: {dot: "
+         "$SceStatic.field({v: {kind: String.fromCharCode(0xD800)}}, 'v', {union: {tag: 'kind', cases: {dot: "
          "null}}})",
          "/v/kind"},
         {"an escape the script engine's JSON reader kept alone",
-         "SceStatic.field(JSON.parse('{\"v\":\"' + String.fromCharCode(92) + 'ud800\"}'), 'v', {string: 8})", "/v"},
-        {"a whole pair", "SceStatic.field({v: String.fromCharCode(0xD83D, 0xDE00)}, 'v', {string: 8})", nullptr},
+         "$SceStatic.field(JSON.parse('{\"v\":\"' + String.fromCharCode(92) + 'ud800\"}'), 'v', {string: 8})", "/v"},
+        {"a whole pair", "$SceStatic.field({v: String.fromCharCode(0xD83D, 0xDE00)}, 'v', {string: 8})", nullptr},
     };
     for (const Case &c : cases) {
         const std::string program = std::string("(function () { try { ") + c.read +
@@ -2126,7 +2190,7 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheLibraryReadsAUnion
     };
 
     for (const auto &c : cases) {
-        const std::string program = std::string("(function () { var s = SceStatic.field(SceStatic.parseText(") +
+        const std::string program = std::string("(function () { var s = $SceStatic.field($SceStatic.parseText(") +
                                     nlohmann::json(c.data).dump() + "), 's', " + shape +
                                     "); var keys = Object.keys(s).sort(); var out = {}; keys.forEach(function (k) { "
                                     "out[k] = s[k]; }); return JSON.stringify(out); })()";
@@ -2176,7 +2240,7 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, ALiftOfAnIntegerTheDa
     };
     for (const Case &c : cases) {
         const std::string program = std::string("(function () { var text = ") + nlohmann::json(c.text).dump() +
-                                    "; try { var lifted = SceStatic.lift(text, {record: {'v': " + c.type +
+                                    "; try { var lifted = $SceStatic.lift(text, {record: {'v': " + c.type +
                                     "}}, 1, 256); return JSON.stringify(lifted.refusal !== null ? {refusal: "
                                     "lifted.refusal} : {read: String(lifted.value.v)}); } catch (e) { return "
                                     "JSON.stringify({threw: String(e.message)}); } })()";
@@ -2238,7 +2302,7 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheLibraryReadsACompo
     };
     for (const Case &c : cases) {
         const std::string program = std::string("(function () { try { return JSON.stringify({read: "
-                                                "SceStatic.payload(SceStatic.parseText(") +
+                                                "$SceStatic.payload($SceStatic.parseText(") +
                                     nlohmann::json(c.data).dump() + "), " + type +
                                     ")}); } catch (e) { return JSON.stringify({refusal: e.sceRefusal === undefined ? "
                                     "null : e.sceRefusal, message: String(e.message)}); } })()";

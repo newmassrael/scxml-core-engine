@@ -234,7 +234,7 @@ fn the_interpreter_writes_the_call_into_the_assign() {
     let element = &lowered[at..];
     let element = &element[..element.find("/>").expect("the <assign> is closed")];
     assert!(
-        element.contains("SceStatic.algorithms.amounts_above("),
+        element.contains("$SceStatic.algorithms.amounts_above("),
         "the <assign> to `kept` does not call the algorithm: {element}"
     );
 }

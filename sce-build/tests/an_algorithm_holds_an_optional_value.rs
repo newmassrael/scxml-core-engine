@@ -623,7 +623,10 @@ fn the_interpreter_lowers_an_algorithm_that_holds_an_optional_value() {
     let path = fixtures().join("static_state_algorithm_optional.scxml");
     let (ok, out, written) = run_on(&["lower"], &path);
     assert!(ok, "the ecmascript lowering lowers the machine:\n{out}");
-    for needle in ["if (day === null) { return null; }", "SceStatic.otherwise("] {
+    for needle in [
+        "if (day === null) { return null; }",
+        "$SceStatic.otherwise(",
+    ] {
         assert!(
             written.contains(needle),
             "the lowered document holds `{needle}`:\n{written}"

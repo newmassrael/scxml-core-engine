@@ -1262,7 +1262,7 @@ fn a_computed_target_that_declares_its_routes_is_accepted_by_the_document() {
     assert!(ok, "the Interpreter lowers a computed target:\n{out}");
     // The attribute is an XML one, so the entries' quotes are written as entities.
     assert!(
-        out.contains("SceStatic.route(route, [&quot;#_internal&quot;, &quot;#_parent&quot;])"),
+        out.contains("$SceStatic.route(route, [&quot;#_internal&quot;, &quot;#_parent&quot;])"),
         "the lowered attribute holds the value to the declared routes:\n{out}"
     );
 }
@@ -1457,7 +1457,7 @@ fn a_computed_type_that_declares_its_processors_is_accepted_by_the_document() {
     // The attribute is an XML one, so the entries' quotes are written as entities.
     assert!(
         out.contains(&format!(
-            "SceStatic.processor(kind, [&quot;{SCXML_PROCESSOR}&quot;, &quot;{HTTP_PROCESSOR}&quot;])"
+            "$SceStatic.processor(kind, [&quot;{SCXML_PROCESSOR}&quot;, &quot;{HTTP_PROCESSOR}&quot;])"
         )),
         "the lowered attribute holds the value to the declared types:\n{out}"
     );
@@ -4618,7 +4618,7 @@ fn the_interpreter_lowers_a_static_mesh_request_for_the_router_its_host_register
     );
     assert!(ok, "the Interpreter lowers a static Mesh request:\n{out}");
     assert!(
-        out.contains(r#"<param name="k" expr="SceStatic.U32.add(count, 1)"/>"#),
+        out.contains(r#"<param name="k" expr="$SceStatic.U32.add(count, 1)"/>"#),
         "the param is the value the machine computes, checked at its width:\n{out}"
     );
     assert!(
@@ -4646,15 +4646,15 @@ fn the_interpreter_lowers_a_host_run_invoke_request_where_it_is_written() {
     let (ok, out) = run(&["lower"], &document);
     assert!(ok, "the Interpreter lowers a host-run invoke:\n{out}");
     assert!(
-        out.contains(r#"<param name="k" expr="SceStatic.U32.add(count, 1)"/>"#),
+        out.contains(r#"<param name="k" expr="$SceStatic.U32.add(count, 1)"/>"#),
         "the param is the value the machine computes:\n{out}"
     );
     assert!(
-        out.contains("SceStatic.U32.add(count, 2)"),
+        out.contains("$SceStatic.U32.add(count, 2)"),
         "the source is the string the machine computes:\n{out}"
     );
     assert!(
-        out.contains("SceStatic.U32.add(count, 3)"),
+        out.contains("$SceStatic.U32.add(count, 3)"),
         "the body is the string the machine computes:\n{out}"
     );
     assert!(
@@ -4767,7 +4767,7 @@ fn the_interpreter_lowers_the_peer_a_static_mesh_request_computes_in_its_attribu
     let (ok, out) = run(&["lower"], &mesh_asking("'#peer' + (count + 1)"));
     assert!(ok, "the Interpreter lowers a computed peer:\n{out}");
     assert!(
-        out.contains("SceStatic.U32.add(count, 1)"),
+        out.contains("$SceStatic.U32.add(count, 1)"),
         "the peer is the string the lowered expression computes:\n{out}"
     );
     assert!(
@@ -5875,8 +5875,8 @@ fn each_lane_holds_a_list_of_texts_in_its_own_type() {
     assert!(ok, "the Interpreter lowers the list of texts:\n{lowered}");
     for held in [
         r#"<data id="names" expr="[]"/>"#,
-        "SceStatic.append(names, 3, SceStatic.bounded(",
-        "SceStatic.bounded(&apos;xy&apos;, 4))",
+        "$SceStatic.append(names, 3, $SceStatic.bounded(",
+        "$SceStatic.bounded(&apos;xy&apos;, 4))",
     ] {
         assert!(
             lowered.contains(held),
@@ -7124,6 +7124,98 @@ fn every_backend_takes_a_variable_named_as_a_member_any_generator_gives() {
             assert!(
                 ok,
                 "--lang {lang} takes variables named as the generators' members:\n{out}\n{document}"
+            );
+        }
+    }
+}
+
+/// [`machine_of_variables`], each variable counted up where it is written, so
+/// the Interpreter's lowering holds every write to its width through the
+/// library.
+fn machine_counting_variables(ids: &[String]) -> String {
+    ids.iter().fold(machine_of_variables(ids), |document, id| {
+        document.replace(
+            &format!("<assign location=\"{id}\" expr=\"1\"/>"),
+            &format!("<assign location=\"{id}\" expr=\"{id} + 1\"/>"),
+        )
+    })
+}
+
+/// Names the Interpreter's lowering, its library and its engine wrote in the
+/// script's scope beside a document's variables, and refused or hid a variable
+/// for, before docs/adr/0213, D11 gave each a `$`.
+const NAMES_THE_INTERPRETER_ONCE_KEPT: [&str; 9] = [
+    "SceStatic",
+    "SceStaticInstalled",
+    "SceTurn",
+    "SceTurnInputs",
+    "sceWrote",
+    "sceOutcome",
+    "sceLift",
+    "sceAt0",
+    "scePresent",
+];
+
+/// docs/adr/0213, D11: the Interpreter is no exception to what a document may
+/// name. It holds a variable as a global of the script's scope under its id,
+/// and what the lowering writes there beside the variables holds a `$`, which
+/// no id does. Every name any backend's generator gives a machine, and every
+/// name the lowering once kept, is declared as a variable and counted up: the
+/// document lowers, the library is installed as `$SceStatic` by a `<data>`
+/// whose id is none of the variables, and each write calls the library by that
+/// name and reads the variable by its own. Turns red where the lowering refuses
+/// a variable for its name, installs the library under a name a variable can
+/// take, or gives the installing `<data>` a variable's id.
+#[test]
+fn the_interpreter_takes_a_variable_named_as_anything_a_generator_or_its_lowering_names() {
+    let documents = documents_of_variables(
+        NAMES_THE_INTERPRETER_ONCE_KEPT
+            .iter()
+            .map(|name| (*name).to_string())
+            .chain(
+                Language::ALL
+                    .iter()
+                    .flat_map(|&language| generator_names_a_document_may_declare(language)),
+            ),
+    );
+    for wanted in NAMES_THE_INTERPRETER_ONCE_KEPT {
+        assert!(
+            documents.iter().flatten().any(|id| id == wanted),
+            "`{wanted}` is a name a document may declare: {documents:?}"
+        );
+    }
+    for chunk in &documents {
+        let document = machine_counting_variables(chunk);
+        let (ok, lowered) = run(&["lower"], &document);
+        assert!(
+            ok,
+            "the Interpreter takes variables named as the generators' members and as its \
+             lowering's names:\n{lowered}\n{document}"
+        );
+        assert!(
+            lowered.contains("globalThis.$SceStatic = "),
+            "the library is installed under a name no id is:\n{lowered}"
+        );
+        let ids: Vec<&str> = lowered
+            .split("<data id=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .collect();
+        let (installer, variables) = ids.split_first().expect("the installing <data>");
+        assert!(
+            variables.iter().eq(chunk.iter()),
+            "the variables keep their ids, behind the <data> that installs the library: \
+             {ids:?}\n{chunk:?}"
+        );
+        assert!(
+            !chunk.iter().any(|id| id == installer),
+            "the installing <data> takes no variable's id: `{installer}`"
+        );
+        for id in chunk {
+            let write = format!("<assign location=\"{id}\" expr=\"$SceStatic.U32.add({id}, 1)\"/>");
+            assert!(
+                lowered.contains(&write),
+                "`{id}` is written through the library and read by its own name:\n{lowered}"
             );
         }
     }

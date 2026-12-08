@@ -338,7 +338,7 @@ fn the_interpreter_holds_a_text_written_to_a_field_of_bytes_as_its_utf8_bytes() 
             .unwrap_or_else(|refusal| panic!("`{value}` was refused: {refusal:?}"));
         let text = &lowered[0].text;
         assert!(
-            text.contains("SceStatic.textBytes("),
+            text.contains("$SceStatic.textBytes("),
             "`{value}` is not held as the text of its UTF-8 bytes:\n{text}"
         );
     }
@@ -356,7 +356,7 @@ fn the_interpreter_crosses_a_text_as_its_utf8_bytes() {
             .unwrap_or_else(|refusal| panic!("`{message}` was refused: {refusal:?}"));
         let text = &lowered[0].text;
         assert!(
-            text.contains("SceStatic.textBytes("),
+            text.contains("$SceStatic.textBytes("),
             "`{message}` is not written as the text of its UTF-8 bytes:\n{text}"
         );
     }

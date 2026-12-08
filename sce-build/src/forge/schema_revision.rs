@@ -3160,9 +3160,9 @@ mod tests {
             }
         }
         for read in [
-            "SceStatic.field(_event.data, 'layout', ['month', 'week', 'day', 'agenda_list'], \"week\")",
-            "SceStatic.field(_event.data, 'urgent', 'bool', true)",
-            "SceStatic.field(_event.data, 'level', 'uint8')",
+            "$SceStatic.field(_event.data, 'layout', ['month', 'week', 'day', 'agenda_list'], \"week\")",
+            "$SceStatic.field(_event.data, 'urgent', 'bool', true)",
+            "$SceStatic.field(_event.data, 'level', 'uint8')",
         ] {
             assert!(expressions.contains(read), "no `{read}` in:\n{expressions}");
         }
@@ -3302,9 +3302,9 @@ mod tests {
         for read in [
             // A field of the first revision, widened: no default, so a delivery
             // that lacks it is refused.
-            "SceStatic.field(_event.data, 'due', {optional: 'int64'})",
+            "$SceStatic.field(_event.data, 'due', {optional: 'int64'})",
             // A field the second revision added with no default: absent.
-            "SceStatic.field(_event.data, 'remind', {optional: 'int64'}, null)",
+            "$SceStatic.field(_event.data, 'remind', {optional: 'int64'}, null)",
         ] {
             assert!(expressions.contains(read), "no `{read}` in:\n{expressions}");
         }

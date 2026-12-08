@@ -423,7 +423,7 @@ fn an_algorithm_that_hands_resolve_date_its_union_generates_on_every_algorithm_b
     // The resolver is called with the union's own name, the wire's object; the
     // day before it is whatever the Interpreter makes of an `int64`.
     let handed = |install: &str| {
-        install.contains("SceStatic.algorithms.resolve_date(") && install.contains(", expression)")
+        install.contains("$SceStatic.algorithms.resolve_date(") && install.contains(", expression)")
     };
     match lower_algorithm_document(path.to_str().expect("a utf-8 path")) {
         Ok(lowered) if handed(&lowered.install) => {}

@@ -3,7 +3,7 @@
 # docs/adr/0005, decision 2).
 #
 # A lowered document holds a byte string as the text of its bytes, one character to a
-# byte, and holds an assignment to it to its bound through `SceStatic.boundedBytes`:
+# byte, and holds an assignment to it to its bound through `$SceStatic.boundedBytes`:
 # past it the library throws, nothing is written, `error.execution` is raised and the
 # block ends (§scxml-4.9). `static_bytes` is replayed by `static_datamodel_lowered`,
 # which also asserts that it is replayed and not left to a refusal; the mutants below

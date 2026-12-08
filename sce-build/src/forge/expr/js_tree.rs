@@ -472,10 +472,10 @@ mod tests {
             .to_string(),
             "a === (b === c)"
         );
-        let helper = JsExpr::path_call("SceStatic.U8.and", vec![a.clone(), b.clone()]);
+        let helper = JsExpr::path_call("$SceStatic.U8.and", vec![a.clone(), b.clone()]);
         assert_eq!(
             op(JsBinOp::Add, helper, c.clone()).to_string(),
-            "SceStatic.U8.and(a, b) + c"
+            "$SceStatic.U8.and(a, b) + c"
         );
         assert_eq!(
             JsExpr::path_call("Math.trunc", vec![op(JsBinOp::Div, a.clone(), b)]).to_string(),
@@ -533,8 +533,8 @@ mod tests {
     fn a_function_never_begins_the_text() {
         let answer = JsExpr::function(op(JsBinOp::Mul, at("h"), at("h")));
         assert_eq!(
-            JsExpr::path_call("SceStatic.otherwise", vec![at("x"), answer.clone()]).to_string(),
-            "SceStatic.otherwise(x, function () { return h * h; })"
+            JsExpr::path_call("$SceStatic.otherwise", vec![at("x"), answer.clone()]).to_string(),
+            "$SceStatic.otherwise(x, function () { return h * h; })"
         );
         assert_eq!(answer.to_string(), "(function () { return h * h; })");
         assert_eq!(

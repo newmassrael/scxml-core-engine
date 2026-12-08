@@ -50,7 +50,7 @@
 //! own that the values an `<invoke>` hands it land in, so it is lowered as one
 //! and put back where it stands in its parent's text. The values are expressions
 //! of the parent: each `<param>` is lowered where it is written, and a string the
-//! child bounds carries that bound (`SceStatic.bounded`), so that a value past it
+//! child bounds carries that bound (`$SceStatic.bounded`), so that a value past it
 //! fails as it does on the generated backends and is left out. A `namelist` name
 //! cannot carry one, and a child that bounds a string it hands is refused by
 //! name.
@@ -100,7 +100,7 @@
 //!
 //! An imported algorithm is read from beside the document and lowered to a
 //! function installed by the `<data>` that installs the library, as
-//! `SceStatic.algorithms.<name>`; a call of it is a call of that. A failure —
+//! `$SceStatic.algorithms.<name>`; a call of it is a call of that. A failure —
 //! a checked operation, a `<sce:require>` — is a throw, so the expression that
 //! called it fails as an overflow of its own does.
 //!
@@ -108,7 +108,7 @@
 //!
 //! A list is an array and a record a plain object, and neither is changed in
 //! place: a statement that changes one is an `<assign>` of the whole value,
-//! written again (`SceStatic.append`, `SceStatic.set`). So a copy of the
+//! written again (`$SceStatic.append`, `$SceStatic.set`). So a copy of the
 //! machine's state taken earlier keeps what it saw, as the generated backends'
 //! does, and a full list fails the way any assignment does. The `<data>` of a
 //! list or a record, and the `<sce:append>` and `<sce:clear>` elements, are
@@ -230,25 +230,40 @@ use crate::model::{Action, Datamodel, SCXMLModel, Variable};
 use crate::model::{DoneDataContent, HybridInvokeInfo, Invoke, ScxmlInvokeInfo};
 
 /// The global of the script engine the library is bound to, so every lowered
-/// expression reads `SceStatic.<member>`.
+/// expression reads `$SceStatic.<member>`.
 ///
 /// ⚠ A global, not a `<data>` value: the Interpreter carries a data value
 /// between its script engine and the machine as plain data, and an object
 /// whose members are functions comes out of that with none of them
-/// (`SceStatic.U8.add` was "not a function", measured 2026-09-30). The
+/// (`$SceStatic.U8.add` was "not a function", measured 2026-09-30). The
 /// library is installed by the expression of a `<data>` instead, which writes
 /// the global as it runs and leaves the `<data>` holding a flag.
-pub(crate) const RUNTIME_GLOBAL: &str = "SceStatic";
+pub(crate) const RUNTIME_GLOBAL: &str = "$SceStatic";
 
 /// The id of the `<data>` that installs the library — the document's first, so
-/// it runs before any other `<data>` and before every expression.
+/// it runs before any other `<data>` and before every expression. An id is an
+/// XML name, which holds no `$`, so this one is of the shape a variable's id
+/// is, and a document takes it as [`installer_id`] spells it.
 pub(crate) const RUNTIME_DATA_ID: &str = "SceStaticInstalled";
+
+/// The id the `<data>` that installs the library takes in `text`, a document:
+/// [`RUNTIME_DATA_ID`], and `_` after it until `text` writes it nowhere. So it
+/// is the id of no `<data>` the document declares and no name a statement of
+/// the document binds, and a variable may be named as the installer is
+/// (docs/adr/0213, D11).
+fn installer_id(text: &str) -> String {
+    let mut id = RUNTIME_DATA_ID.to_string();
+    while text.contains(id.as_str()) {
+        id.push('_');
+    }
+    id
+}
 
 /// The global the Interpreter writes a turn's sample into as each turn opens
 /// (docs/adr/0172, D2 and D3): `{now_ms, inputs}`, the instant the turn opened at
 /// and what the native action host answered for each input, by the input's name.
 /// The engine spells it the same (`ActionExecutorImpl::openTurn`).
-pub(crate) const TURN_SAMPLE: &str = "SceTurn";
+pub(crate) const TURN_SAMPLE: &str = "$SceTurn";
 
 /// The global the `<data>` that installs the library writes the names of the
 /// document's inputs into, which says that the document takes a turn's sample: an
@@ -256,15 +271,15 @@ pub(crate) const TURN_SAMPLE: &str = "SceTurn";
 /// once, when the data model has been initialised
 /// (`ActionExecutorImpl::readTurnSampleDeclaration`), and takes no sample of a
 /// document that writes none.
-pub(crate) const TURN_INPUTS: &str = "SceTurnInputs";
+pub(crate) const TURN_INPUTS: &str = "$SceTurnInputs";
 
 /// What `_x.now_ms` reads ([`TurnSamplePlaces::instant`]): the instant of
 /// [`TURN_SAMPLE`].
-const TURN_INSTANT_READ: &str = "SceTurn.now_ms";
+const TURN_INSTANT_READ: &str = "$SceTurn.now_ms";
 
 /// Where an input is read from ([`TurnSamplePlaces::inputs`]): what the host
 /// answered, in [`TURN_SAMPLE`], each input under its name.
-const TURN_INPUTS_READ: &str = "SceTurn.inputs";
+const TURN_INPUTS_READ: &str = "$SceTurn.inputs";
 
 /// What `_event.data` is read through: the Interpreter's own name for the data
 /// of the event being processed. The expression lowerer spells a field of it
@@ -273,7 +288,7 @@ pub(crate) const PAYLOAD_ACCESSOR: &str = "_event.data";
 
 /// The integer widths the library implements, and so the only ones an
 /// operation may be checked at. A width outside this list has no
-/// `SceStatic.<I|U><bits>` to call — the lowering refuses it rather than write
+/// `$SceStatic.<I|U><bits>` to call — the lowering refuses it rather than write
 /// a call that fails at run time.
 pub(crate) const INTEGER_WIDTHS: [u8; 4] = [8, 16, 32, 64];
 
@@ -320,14 +335,14 @@ fn without_block_comments(source: &str) -> String {
 /// none (`the_library_survives_being_put_on_one_line` holds it to that).
 ///
 /// The algorithms the document calls are installed beside the library, each as
-/// `SceStatic.algorithms.<symbol>`: they are written in the same attribute, so
+/// `$SceStatic.algorithms.<symbol>`: they are written in the same attribute, so
 /// the function a guard calls exists before the first guard is evaluated.
 pub(crate) fn runtime_expression(algorithms: &[LoweredAlgorithm]) -> String {
     installation_expression(algorithms, &[], None)
 }
 
 /// [`runtime_expression`] with the door of each event in `doors` installed
-/// after the algorithms: `SceStatic.door(<event>, <record>)`, which the
+/// after the algorithms: `$SceStatic.door(<event>, <record>)`, which the
 /// Interpreter asks when it takes an event, before it selects a transition, and
 /// on whose refusal it takes an `error.execution` in the delivery's place
 /// (docs/adr/0086, sections 4.2 and 4.4). A document that takes a turn's sample
@@ -675,7 +690,7 @@ impl JsTarget {
                 None => Some(change(at)),
                 Some((MapPathStep::Key { map, key }, rest)) => {
                     let descriptor = map_descriptor(map, types)?;
-                    let inner = format!("sceAt{depth}");
+                    let inner = format!("$sceAt{depth}");
                     let body = step(&inner, rest, depth + 1, types, change)?;
                     Some(format!(
                         "{RUNTIME_GLOBAL}.mapUpdate({at}, {descriptor}, {key}, function ({inner}) \
@@ -875,9 +890,10 @@ fn bounded_field_kind(ty: &SceType, max: Option<u32>, variants: &[&str]) -> Opti
 }
 
 /// The name the function handed to the library's `mapPresent` binds a present
-/// value to. What the function spells reads only that name and the library,
-/// so no variable of the document it would shadow is read there.
-const PRESENT_NAME: &str = "scePresent";
+/// value to. `$` is no character of a variable's id ([`LENT_MAPS`]), so it
+/// hides no variable the function reads, as every name this lowering binds in
+/// the script's scope hides none (docs/adr/0213, D11).
+const PRESENT_NAME: &str = "$scePresent";
 
 /// `value`, an optional value, with `map` applied to its present value and
 /// `null` kept (docs/adr/0055): the library's `mapPresent`, or `value` itself
@@ -1553,14 +1569,14 @@ impl StaticTarget for JsTarget {
                 Some(outcome) => {
                     let changed = Self::written_through(map, write.path, write.types, &|at| {
                         format!(
-                            "(function (sceWrote) {{ sceOutcome = sceWrote.outcome; return \
-                             sceWrote.map; }})({})",
+                            "(function ($sceWrote) {{ $sceOutcome = $sceWrote.outcome; return \
+                             $sceWrote.map; }})({})",
                             call_on(at)
                         )
                     })?;
                     format!(
-                        "(function () {{ var sceOutcome; {map} = {changed}; {outcome} = \
-                         sceOutcome; }})();"
+                        "(function () {{ var $sceOutcome; {map} = {changed}; {outcome} = \
+                         $sceOutcome; }})();"
                     )
                 }
                 None => {
@@ -1582,7 +1598,7 @@ impl StaticTarget for JsTarget {
         let call = call_on(map);
         Some(match (write.outcome, &write.op) {
             (Some(outcome), _) => self.script_element(&format!(
-                "(function (sceWrote) {{ {map} = sceWrote.map; {outcome} = sceWrote.outcome; \
+                "(function ($sceWrote) {{ {map} = $sceWrote.map; {outcome} = $sceWrote.outcome; \
                  }})({call});"
             )),
             (None, MapOp::Put { .. }) => self.assign_element(map, &call),
@@ -1643,7 +1659,7 @@ impl StaticTarget for JsTarget {
                 return Some(self.assign_element(list, &call_on(list, "appendUnderOrFail")));
             }
             (AppendedList::Variable(list), Some(outcome)) => format!(
-                "(function (sceWrote) {{ {list} = sceWrote.list; {outcome} = sceWrote.outcome; \
+                "(function ($sceWrote) {{ {list} = $sceWrote.list; {outcome} = $sceWrote.outcome; \
                  }})({});",
                 call_on(list, "appendUnder")
             ),
@@ -1656,13 +1672,13 @@ impl StaticTarget for JsTarget {
             (AppendedList::Held(at), Some(outcome)) => {
                 let changed = Self::written_through(at.root, at.path, at.types, &|list| {
                     format!(
-                        "(function (sceWrote) {{ sceOutcome = sceWrote.outcome; return \
-                         sceWrote.list; }})({})",
+                        "(function ($sceWrote) {{ $sceOutcome = $sceWrote.outcome; return \
+                         $sceWrote.list; }})({})",
                         call_on(list, "appendUnder")
                     )
                 })?;
                 format!(
-                    "(function () {{ var sceOutcome; {} = {changed}; {outcome} = sceOutcome; \
+                    "(function () {{ var $sceOutcome; {} = {changed}; {outcome} = $sceOutcome; \
                      }})();",
                     at.root
                 )
@@ -1760,13 +1776,13 @@ impl StaticTarget for JsTarget {
             "",
             &lift.refusal_members(
                 self,
-                "sceLift.refusal.code",
-                "sceLift.refusal.pointer",
-                "sceLift.refusal.bound",
+                "$sceLift.refusal.code",
+                "$sceLift.refusal.pointer",
+                "$sceLift.refusal.bound",
             )?,
         );
         let script = format!(
-            "(function (sceLift) {{ if (sceLift.refusal === null) {{ {location} = sceLift.value; \
+            "(function ($sceLift) {{ if ($sceLift.refusal === null) {{ {location} = $sceLift.value; \
              {absent} = null; }} else {{ {absent} = {refusal}; }} }})({RUNTIME_GLOBAL}.lift({text}, \
              {read}, {depth}, {path_bound}));",
             location = lift.location,
@@ -2498,8 +2514,9 @@ fn document_edits(
         edits.push(Edit {
             range: at..at,
             text: format!(
-                "<{} id=\"{RUNTIME_DATA_ID}\" expr=\"{}\"/>\n    ",
+                "<{} id=\"{}\" expr=\"{}\"/>\n    ",
                 ScxmlElements::of(&document).name("data"),
+                installer_id(text),
                 xml_attribute_value(&installation_expression(algorithms, doors, turn_inputs))
             ),
         });
@@ -2541,36 +2558,31 @@ fn install_doors(text: &str, model: &SCXMLModel) -> Result<String, GenerateError
             model.datamodel.as_str()
         )));
     }
-    if let Some(taken) = model
-        .variables
-        .iter()
-        .chain(
-            model
-                .states
-                .values()
-                .flat_map(|state| state.datamodel.iter()),
-        )
-        .find(|v| v.id == RUNTIME_GLOBAL || v.id == RUNTIME_DATA_ID)
-    {
-        return Err(GenerateError::unsupported(format!(
-            "<data id=\"{}\"> takes a name the lowering keeps for the library that holds the \
-             doors of the events read through a schema; rename the variable",
-            taken.id
-        )));
-    }
     let document = roxmltree::Document::parse(text).map_err(|e| {
         GenerateError::unsupported(format!(
             "the document cannot be read again to be rewritten: {e}"
         ))
     })?;
     let root = document.root_element();
+    let installation = installation_expression(&[], &doors, None);
+    // A document that holds these doors already is returned as it is, so
+    // lowering what was lowered changes nothing. The `<data>` that installs
+    // them is told by what it installs: its id is the document's own
+    // ([`installer_id`]), and no name is kept for it.
+    if root
+        .descendants()
+        .any(|n| is_scxml_element(&n, "data") && n.attribute("expr") == Some(installation.as_str()))
+    {
+        return Ok(text.to_string());
+    }
     // Each element written takes its name from how the document names the
     // SCXML namespace ([`ScxmlElements`]).
     let elements = ScxmlElements::of(&document);
     let install = format!(
-        "<{} id=\"{RUNTIME_DATA_ID}\" expr=\"{}\"/>",
+        "<{} id=\"{}\" expr=\"{}\"/>",
         elements.name("data"),
-        xml_attribute_value(&installation_expression(&[], &doors, None))
+        installer_id(text),
+        xml_attribute_value(&installation)
     );
     let datamodel_element = elements.name("datamodel");
     // The library is installed by the first `<data>` of the document, so it is
@@ -2693,19 +2705,6 @@ fn lower_parsed(
         label,
         crate::forge::event_schema_check::ComposedLowering::ECMASCRIPT,
     )?;
-    if let Some(variable) = StaticScope::of(model)
-        .into_iter()
-        .flat_map(|scope| scope.variables)
-        .find(|v| {
-            [RUNTIME_GLOBAL, RUNTIME_DATA_ID, TURN_SAMPLE, TURN_INPUTS].contains(&v.id.as_str())
-        })
-    {
-        return Err(refuse(GenerateError::unsupported(format!(
-            "<data id=\"{}\"> takes a name the ecmascript lowering keeps for its runtime \
-             library and the turn's sample; rename the variable",
-            variable.id
-        ))));
-    }
     // A call that takes a text or a byte string back from an imported
     // algorithm, or lends it a byte string, has no lowering here yet
     // ([`JsTarget`] lowers no text call): it is refused by name before the
@@ -3086,7 +3085,7 @@ fn algorithm_functions(
 /// the Interpreter to the numerical conformance cases (E11) is one.
 #[derive(Debug, Clone)]
 pub struct LoweredAlgorithmDocument {
-    /// The name it is installed under: `SceStatic.algorithms.<symbol>`.
+    /// The name it is installed under: `$SceStatic.algorithms.<symbol>`.
     pub symbol: String,
     /// The expression that installs the runtime library and the algorithm —
     /// the one a lowered statechart holds in its first `<data>`.
@@ -3562,7 +3561,7 @@ mod tests {
     }
 
     /// `max` and `min` (SCE_FORGE.md §3.4.2) are members of every width the
-    /// library builds, which the lowering names (`SceStatic.U32.max`), and each
+    /// library builds, which the lowering names (`$SceStatic.U32.max`), and each
     /// reads its operands exactly, so a 64-bit BigInt is compared as one.
     #[test]
     fn the_library_holds_max_and_min_at_every_width() {
@@ -3614,7 +3613,7 @@ mod tests {
         assert!(
             lowered
                 .install
-                .contains("SceStatic.algorithms.second_of_day = function"),
+                .contains("$SceStatic.algorithms.second_of_day = function"),
             "{}",
             lowered.install
         );
@@ -3630,7 +3629,7 @@ mod tests {
             lower_algorithm_document("sce:std/time/days_from_civil.scxml").expect("lowers");
         assert_eq!(lowered.symbol, "days_from_civil");
         for symbol in ["days_from_civil", "days_in_month", "is_leap_year"] {
-            let installed = format!("SceStatic.algorithms.{symbol} = function");
+            let installed = format!("$SceStatic.algorithms.{symbol} = function");
             assert_eq!(
                 lowered.install.matches(&installed).count(),
                 1,
@@ -3693,7 +3692,7 @@ mod tests {
         assert!(out.contains(r#"datamodel="ecmascript""#), "{out}");
         assert!(!out.contains(r#"datamodel="sce-static""#), "{out}");
         assert!(
-            out.contains(r#"expr="SceStatic.U8.add(level, 3)""#),
+            out.contains(r#"expr="$SceStatic.U8.add(level, 3)""#),
             "the assignment is checked at its width: {out}"
         );
         assert!(out.contains("<!-- kept as written -->"), "{out}");
@@ -3705,11 +3704,11 @@ mod tests {
         let undone = out
             .replace(r#"datamodel="ecmascript""#, r#"datamodel="sce-static""#)
             .replace(
-                r#"expr="SceStatic.U8.add(level, 3)""#,
+                r#"expr="$SceStatic.U8.add(level, 3)""#,
                 r#"expr="level + 3""#,
             )
             .replace(
-                r#"expr="SceStatic.U8.add(refusals, 1)""#,
+                r#"expr="$SceStatic.U8.add(refusals, 1)""#,
                 r#"expr="refusals + 1""#,
             );
         let library = format!(
@@ -3767,7 +3766,7 @@ mod tests {
         );
         let single = COUNTER.replace(r#"expr="level + 3""#, "expr='level + 3'");
         let out = lowered(&single);
-        assert!(out.contains("expr='SceStatic.U8.add(level, 3)'"), "{out}");
+        assert!(out.contains("expr='$SceStatic.U8.add(level, 3)'"), "{out}");
         roxmltree::Document::parse(&out).expect("well-formed");
     }
 
@@ -3810,18 +3809,93 @@ mod tests {
         assert!(!runtime_expression(&[]).contains(TURN_INPUTS));
     }
 
+    /// The names this lowering, the library and the engine wrote in the
+    /// script's scope before each was given a `$` (docs/adr/0213, D11), every
+    /// one of the shape a variable's id is.
+    const NAMES_ONCE_KEPT: [&str; 13] = [
+        "SceStatic",
+        "SceStaticInstalled",
+        "SceTurn",
+        "SceTurnInputs",
+        "sceAt0",
+        "scePresent",
+        "sceWrote",
+        "sceOutcome",
+        "sceLift",
+        "sceElement",
+        "sceCopied",
+        "scePart",
+        "__sceDequeued",
+    ];
+
+    /// docs/adr/0213, D11: every name written into the script's scope beside
+    /// the variables holds a `$`, which no id does, so none is a name a
+    /// document can give.
     #[test]
-    fn a_variable_may_not_take_the_libraries_names() {
-        for name in [RUNTIME_GLOBAL, RUNTIME_DATA_ID, TURN_SAMPLE, TURN_INPUTS] {
-            let clash = COUNTER.replace(
-                r#"<data id="refusals" sce:type="uint8" expr="0"/>"#,
-                &format!(
-                    r#"<data id="refusals" sce:type="uint8" expr="0"/>
-    <data id="{name}" sce:type="uint8" expr="0"/>"#
-                ),
+    fn every_name_written_into_the_scripts_scope_holds_a_dollar() {
+        for name in [
+            RUNTIME_GLOBAL,
+            TURN_SAMPLE,
+            TURN_INPUTS,
+            LENT_MAPS,
+            CALLED_VALUE,
+            PRESENT_NAME,
+        ] {
+            assert!(name.starts_with('$'), "{name}");
+            assert!(
+                !crate::scxml_identifier::is_code_identifier(name),
+                "{name} is a name a document can give"
             );
-            assert!(refusal(&clash).contains(name), "{name}");
         }
+        for kept in NAMES_ONCE_KEPT {
+            assert!(
+                crate::scxml_identifier::is_code_identifier(kept),
+                "{kept} is no id a document could have declared"
+            );
+        }
+    }
+
+    /// A variable may take each name once kept: the document lowers, its
+    /// checked write calls the library by the library's name and reads the
+    /// variable by its own, and the `<data>` that installs the library is
+    /// the first, under an id that is no variable's. Turns red where the
+    /// lowering refuses a variable for its name, or gives the installer a
+    /// variable's id.
+    #[test]
+    fn a_variable_may_take_a_name_the_lowering_once_kept() {
+        for name in NAMES_ONCE_KEPT {
+            let named = COUNTER.replace("refusals", name);
+            let out = lowered(&named);
+            assert!(
+                out.contains(&format!(
+                    r#"<assign location="{name}" expr="{RUNTIME_GLOBAL}.U8.add({name}, 1)"/>"#
+                )),
+                "{name}: {out}"
+            );
+            let document = roxmltree::Document::parse(&out).expect("well-formed");
+            let ids: Vec<&str> = document
+                .descendants()
+                .filter(|n| is_scxml_element(n, "data"))
+                .filter_map(|n| n.attribute("id"))
+                .collect();
+            let installer = installer_id(&named);
+            assert_eq!(ids, [installer.as_str(), "level", name], "{out}");
+            assert_ne!(installer, name);
+        }
+    }
+
+    /// The id of the installing `<data>` is the kept one where the document
+    /// does not write it, and is lengthened until the document writes it
+    /// nowhere: as an id, as part of one, or in any other place.
+    #[test]
+    fn the_installer_takes_an_id_the_document_writes_nowhere() {
+        assert_eq!(installer_id(COUNTER), RUNTIME_DATA_ID);
+        let named = COUNTER.replace("refusals", RUNTIME_DATA_ID);
+        assert_eq!(installer_id(&named), format!("{RUNTIME_DATA_ID}_"));
+        let twice = named.replace("level", &format!("{RUNTIME_DATA_ID}_"));
+        assert_eq!(installer_id(&twice), format!("{RUNTIME_DATA_ID}__"));
+        let remarked = COUNTER.replace("kept as written", RUNTIME_DATA_ID);
+        assert_eq!(installer_id(&remarked), format!("{RUNTIME_DATA_ID}_"));
     }
 
     #[test]
@@ -3899,7 +3973,7 @@ mod tests {
         );
         assert!(
             out.contains(
-                r#"<assign location="picked" expr="SceStatic.append(picked, 2, SceStatic.U8.add(n, 1))"/>"#
+                r#"<assign location="picked" expr="$SceStatic.append(picked, 2, $SceStatic.U8.add(n, 1))"/>"#
             ),
             "{out}"
         );
@@ -3976,7 +4050,7 @@ mod tests {
         // leaves through `out`, as one landing in an `int64` place does.
         assert_eq!(
             exprs_of(&out, "data", "id", "other"),
-            ["SceStatic.out(7)"],
+            ["$SceStatic.out(7)"],
             "{out}"
         );
         assert_eq!(
@@ -3987,22 +4061,22 @@ mod tests {
         assert_eq!(
             exprs_of(&out, "assign", "location", "title"),
             [
-                "SceStatic.bounded('abc', 4)",
-                "SceStatic.mapPresent(wider, function (scePresent) { return \
-                 SceStatic.bounded(scePresent, 4); })"
+                "$SceStatic.bounded('abc', 4)",
+                "$SceStatic.mapPresent(wider, function ($scePresent) { return \
+                 $SceStatic.bounded($scePresent, 4); })"
             ],
             "{out}"
         );
         assert_eq!(
             exprs_of(&out, "assign", "location", "other"),
-            ["SceStatic.out(due)"],
+            ["$SceStatic.out(due)"],
             "{out}"
         );
         assert_eq!(
             exprs_of(&out, "assign", "location", "days"),
             [
-                "SceStatic.out(due)",
-                "SceStatic.out(SceStatic.otherwise(due, function () { return 0; }))"
+                "$SceStatic.out(due)",
+                "$SceStatic.out($SceStatic.otherwise(due, function () { return 0; }))"
             ],
             "{out}"
         );
@@ -4023,7 +4097,7 @@ mod tests {
         let out = lowered(OPTIONALS);
         assert_eq!(
             exprs_of(&out, "param", "name", "due"),
-            ["SceStatic.mapPresent(due, function (scePresent) { return String(scePresent); })"],
+            ["$SceStatic.mapPresent(due, function ($scePresent) { return String($scePresent); })"],
             "{out}"
         );
         assert_eq!(exprs_of(&out, "param", "name", "title"), ["title"], "{out}");
@@ -4214,7 +4288,7 @@ mod tests {
         };
         assert_eq!(
             written(&counts, "counts", 8, MapOp::Put { value: Some("v") }, None),
-            "<assign location=\"counts\" expr=\"SceStatic.mapPutOrFail(counts, \
+            "<assign location=\"counts\" expr=\"$SceStatic.mapPutOrFail(counts, \
              {key: &apos;integer&apos;}, 8, k, v)\"/>"
         );
         assert_eq!(
@@ -4225,24 +4299,24 @@ mod tests {
                 MapOp::Put { value: Some("v") },
                 Some("putResult")
             ),
-            "<script>(function (sceWrote) { counts = sceWrote.map; putResult = \
-             sceWrote.outcome; })(SceStatic.mapPut(counts, {key: &apos;integer&apos;}, 8, k, \
+            "<script>(function ($sceWrote) { counts = $sceWrote.map; putResult = \
+             $sceWrote.outcome; })($SceStatic.mapPut(counts, {key: &apos;integer&apos;}, 8, k, \
              v));</script>"
         );
         assert_eq!(
             written(&seen, "seen", 4, MapOp::Put { value: None }, None),
-            "<assign location=\"seen\" expr=\"SceStatic.mapPutOrFail(seen, \
+            "<assign location=\"seen\" expr=\"$SceStatic.mapPutOrFail(seen, \
              {key: &apos;integer&apos;, set: true}, 4, k)\"/>"
         );
         assert_eq!(
             written(&seen, "seen", 4, MapOp::Remove, None),
-            "<assign location=\"seen\" expr=\"SceStatic.mapRemove(seen, \
+            "<assign location=\"seen\" expr=\"$SceStatic.mapRemove(seen, \
              {key: &apos;integer&apos;, set: true}, k).map\"/>"
         );
         assert_eq!(
             written(&counts, "counts", 8, MapOp::Remove, Some("removeResult")),
-            "<script>(function (sceWrote) { counts = sceWrote.map; removeResult = \
-             sceWrote.outcome; })(SceStatic.mapRemove(counts, {key: &apos;integer&apos;}, \
+            "<script>(function ($sceWrote) { counts = $sceWrote.map; removeResult = \
+             $sceWrote.outcome; })($SceStatic.mapRemove(counts, {key: &apos;integer&apos;}, \
              k));</script>"
         );
         // A map whose key the scope does not resolve is no map the target spells.
@@ -4306,23 +4380,23 @@ mod tests {
         assert_eq!(
             write(&offered, MapOp::Put { value: None }).as_deref(),
             Some(
-                "<assign location=\"held\" expr=\"SceStatic.mapPutOrFail(held, \
+                "<assign location=\"held\" expr=\"$SceStatic.mapPutOrFail(held, \
                  {key: &apos;integer&apos;, set: true, order: \
-                 SceStatic.algorithms.protocol_before}, 4, k)\"/>"
+                 $SceStatic.algorithms.protocol_before}, 4, k)\"/>"
             )
         );
         assert_eq!(
             write(&replies, MapOp::Put { value: Some("v") }).as_deref(),
             Some(
-                "<assign location=\"held\" expr=\"SceStatic.mapPutOrFail(held, \
-                 {key: &apos;integer&apos;, order: SceStatic.algorithms.protocol_before}, 4, k, \
+                "<assign location=\"held\" expr=\"$SceStatic.mapPutOrFail(held, \
+                 {key: &apos;integer&apos;, order: $SceStatic.algorithms.protocol_before}, 4, k, \
                  v)\"/>"
             )
         );
         assert_eq!(
             write(&offered, MapOp::Remove).as_deref(),
             Some(
-                "<assign location=\"held\" expr=\"SceStatic.mapRemove(held, \
+                "<assign location=\"held\" expr=\"$SceStatic.mapRemove(held, \
                  {key: &apos;integer&apos;, set: true}, k).map\"/>"
             )
         );
@@ -4424,21 +4498,21 @@ mod tests {
         };
         assert_eq!(
             written(MapOp::Put { value: Some("v") }, None),
-            "<script>m = SceStatic.mapUpdate(m, {key: &apos;integer&apos;}, k, function (sceAt0) \
-             { return SceStatic.mapPutOrFail(sceAt0, {key: &apos;integer&apos;}, 2, j, v); });\
+            "<script>m = $SceStatic.mapUpdate(m, {key: &apos;integer&apos;}, k, function ($sceAt0) \
+             { return $SceStatic.mapPutOrFail($sceAt0, {key: &apos;integer&apos;}, 2, j, v); });\
              </script>"
         );
         assert_eq!(
             written(MapOp::Remove, None),
-            "<script>m = SceStatic.mapUpdate(m, {key: &apos;integer&apos;}, k, function (sceAt0) \
-             { return SceStatic.mapRemove(sceAt0, {key: &apos;integer&apos;}, j).map; });</script>"
+            "<script>m = $SceStatic.mapUpdate(m, {key: &apos;integer&apos;}, k, function ($sceAt0) \
+             { return $SceStatic.mapRemove($sceAt0, {key: &apos;integer&apos;}, j).map; });</script>"
         );
         assert_eq!(
             written(MapOp::Put { value: Some("v") }, Some("putResult")),
-            "<script>(function () { var sceOutcome; m = SceStatic.mapUpdate(m, \
-             {key: &apos;integer&apos;}, k, function (sceAt0) { return (function (sceWrote) { \
-             sceOutcome = sceWrote.outcome; return sceWrote.map; })(SceStatic.mapPut(sceAt0, \
-             {key: &apos;integer&apos;}, 2, j, v)); }); putResult = sceOutcome; })();</script>"
+            "<script>(function () { var $sceOutcome; m = $SceStatic.mapUpdate(m, \
+             {key: &apos;integer&apos;}, k, function ($sceAt0) { return (function ($sceWrote) { \
+             $sceOutcome = $sceWrote.outcome; return $sceWrote.map; })($SceStatic.mapPut($sceAt0, \
+             {key: &apos;integer&apos;}, 2, j, v)); }); putResult = $sceOutcome; })();</script>"
         );
 
         // A list in a field of a record held at a key, appended to.
@@ -4463,9 +4537,9 @@ mod tests {
         assert_eq!(
             target.nested_append(&at, 3, "e").as_deref(),
             Some(
-                "<script>rows = SceStatic.mapUpdate(rows, {key: &apos;integer&apos;}, k, function \
-                 (sceAt0) { return SceStatic.set(sceAt0, &apos;tags&apos;, \
-                 SceStatic.append(sceAt0.tags, 3, e)); });</script>"
+                "<script>rows = $SceStatic.mapUpdate(rows, {key: &apos;integer&apos;}, k, function \
+                 ($sceAt0) { return $SceStatic.set($sceAt0, &apos;tags&apos;, \
+                 $SceStatic.append($sceAt0.tags, 3, e)); });</script>"
             )
         );
         // A set two keys deep, emptied: each key binds a name of its own.
@@ -4494,22 +4568,22 @@ mod tests {
                 })
                 .as_deref(),
             Some(
-                "<script>d = SceStatic.mapUpdate(d, {key: &apos;integer&apos;}, a, function \
-                 (sceAt0) { return SceStatic.mapUpdate(sceAt0, {key: &apos;integer&apos;}, b, \
-                 function (sceAt1) { return []; }); });</script>"
+                "<script>d = $SceStatic.mapUpdate(d, {key: &apos;integer&apos;}, a, function \
+                 ($sceAt0) { return $SceStatic.mapUpdate($sceAt0, {key: &apos;integer&apos;}, b, \
+                 function ($sceAt1) { return []; }); });</script>"
             )
         );
         assert_eq!(target.nested_value(None).as_deref(), Some("[]"));
         assert_eq!(target.nested_value(Some("peers")).as_deref(), Some("peers"));
         assert_eq!(
             target.nested_walk(
-                "SceStatic.mapGet(m, {key: 'integer'}, k)",
+                "$SceStatic.mapGet(m, {key: 'integer'}, k)",
                 true,
                 "FAILED();",
                 0
             ),
             Some(NestedWalk {
-                walked: "SceStatic.mapGet(m, {key: 'integer'}, k)".to_string(),
+                walked: "$SceStatic.mapGet(m, {key: 'integer'}, k)".to_string(),
                 opening: WalkOpening::InHead,
             })
         );
@@ -4601,16 +4675,16 @@ mod tests {
         for held in [
             r#"<data id="counts" expr="[]"/>"#,
             r#"<data id="seen" expr="[]"/>"#,
-            "SceStatic.mapPut(counts, {key: &apos;integer&apos;}, 4, 7, 1)",
-            "putResult = sceWrote.outcome;",
-            r#"<assign location="seen" expr="SceStatic.mapPutOrFail(seen, {key: &apos;integer&apos;, set: true}, 2, 7)"/>"#,
-            r#"expr="SceStatic.mapHas(seen, {key: &apos;integer&apos;, set: true}, 7)""#,
-            "SceStatic.mapGet(counts, {key: &apos;integer&apos;}, 7)",
+            "$SceStatic.mapPut(counts, {key: &apos;integer&apos;}, 4, 7, 1)",
+            "putResult = $sceWrote.outcome;",
+            r#"<assign location="seen" expr="$SceStatic.mapPutOrFail(seen, {key: &apos;integer&apos;, set: true}, 2, 7)"/>"#,
+            r#"expr="$SceStatic.mapHas(seen, {key: &apos;integer&apos;, set: true}, 7)""#,
+            "$SceStatic.mapGet(counts, {key: &apos;integer&apos;}, 7)",
             "counts.length",
             r#"<assign location="spare" expr="counts"/>"#,
             "count[1]",
             "count[0]",
-            r#"<assign location="counts" expr="SceStatic.mapRemove(counts, {key: &apos;integer&apos;}, count[0]).map"/>"#,
+            r#"<assign location="counts" expr="$SceStatic.mapRemove(counts, {key: &apos;integer&apos;}, count[0]).map"/>"#,
             r#"<assign location="seen" expr="[]"/>"#,
         ] {
             assert!(out.contains(held), "no `{held}` in:\n{out}");
@@ -4720,7 +4794,7 @@ mod tests {
             .insert("batch.sent".to_string(), "{record: {}}".to_string());
         assert_eq!(
             target.payload_accessor("batch.sent"),
-            "SceStatic.taken('batch.sent', _event.data)"
+            "$SceStatic.taken('batch.sent', _event.data)"
         );
         assert_eq!(target.payload_accessor("tick"), PAYLOAD_ACCESSOR);
     }
@@ -4753,8 +4827,8 @@ mod tests {
         assert_eq!(
             counted,
             [
-                "SceStatic.sentWhole('counted.sent', [[held, 1]])",
-                "SceStatic.sentWhole('counted.sent', [[held, 1]])"
+                "$SceStatic.sentWhole('counted.sent', [[held, 1]])",
+                "$SceStatic.sentWhole('counted.sent', [[held, 1]])"
             ],
             "{out}"
         );
@@ -4797,7 +4871,7 @@ mod tests {
             .filter(|n| is_scxml_element(n, "send"))
             .filter(|n| {
                 n.attribute("eventexpr")
-                    .is_some_and(|expr| expr.starts_with("SceStatic.sentComputed('partial', ["))
+                    .is_some_and(|expr| expr.starts_with("$SceStatic.sentComputed('partial', ["))
             })
             .collect();
         assert_eq!(partial.len(), 1, "{out}");
@@ -4831,11 +4905,11 @@ mod tests {
         ];
         let installed = installation_expression(&[], &doors, None);
         assert!(
-            installed.contains(" SceStatic.door(\"tick\", {record: {'n': 'uint8'}});"),
+            installed.contains(" $SceStatic.door(\"tick\", {record: {'n': 'uint8'}});"),
             "{installed}"
         );
         assert!(
-            installed.contains(" SceStatic.door(\"batch.sent\", {record: {}}, true);"),
+            installed.contains(" $SceStatic.door(\"batch.sent\", {record: {}}, true);"),
             "{installed}"
         );
     }
@@ -4871,13 +4945,13 @@ mod tests {
             target
                 .payload_optional_read("_event.data", &field("due", SceType::Int64), &[])
                 .as_deref(),
-            Some("SceStatic.field(_event.data, 'due', {optional: 'int64'})")
+            Some("$SceStatic.field(_event.data, 'due', {optional: 'int64'})")
         );
         assert_eq!(
             target
                 .payload_optional_read("_event.data", &field("title", SceType::String), &[])
                 .as_deref(),
-            Some("SceStatic.field(_event.data, 'title', {optional: 'string'})")
+            Some("$SceStatic.field(_event.data, 'title', {optional: 'string'})")
         );
         // A present text is held to the bound its type declares wherever it is
         // read (docs/adr/0086, section 4.4), and so is a byte string.
@@ -4887,7 +4961,7 @@ mod tests {
             target
                 .payload_optional_read("_event.data", &bounded, &[])
                 .as_deref(),
-            Some("SceStatic.field(_event.data, 'title', {optional: {string: 16}})")
+            Some("$SceStatic.field(_event.data, 'title', {optional: {string: 16}})")
         );
         let mut blob = field("blob", SceType::Bytes);
         blob.max_size = Some(4);
@@ -4895,14 +4969,14 @@ mod tests {
             target
                 .payload_optional_read("_event.data", &blob, &[])
                 .as_deref(),
-            Some("SceStatic.field(_event.data, 'blob', {optional: {bytes: 4}})")
+            Some("$SceStatic.field(_event.data, 'blob', {optional: {bytes: 4}})")
         );
         let status = SceType::from_attr("enum:Status").expect("an enum type");
         assert_eq!(
             target
                 .payload_optional_read("_event.data", &field("status", status), &["open", "done"])
                 .as_deref(),
-            Some("SceStatic.field(_event.data, 'status', {optional: ['open', 'done']})")
+            Some("$SceStatic.field(_event.data, 'status', {optional: ['open', 'done']})")
         );
         // A field a later revision added is handed its default, `null` when it
         // declares none, which reads absent (docs/adr/0055, section 4).
@@ -4912,14 +4986,14 @@ mod tests {
             target
                 .payload_optional_read("_event.data", &remind, &[])
                 .as_deref(),
-            Some("SceStatic.field(_event.data, 'remind', {optional: 'int64'}, null)")
+            Some("$SceStatic.field(_event.data, 'remind', {optional: 'int64'}, null)")
         );
         remind.default = Some("5".to_string());
         assert_eq!(
             target
                 .payload_optional_read("_event.data", &remind, &[])
                 .as_deref(),
-            Some("SceStatic.field(_event.data, 'remind', {optional: 'int64'}, \"5\")")
+            Some("$SceStatic.field(_event.data, 'remind', {optional: 'int64'}, \"5\")")
         );
         // A field that is never absent is no optional read.
         let mut plain = field("id", SceType::Uint32);
@@ -4964,13 +5038,13 @@ mod tests {
             target
                 .payload_bounded_read("_event.data", &field("label", SceType::String, Some(8)))
                 .as_deref(),
-            Some("SceStatic.field(_event.data, 'label', {string: 8})")
+            Some("$SceStatic.field(_event.data, 'label', {string: 8})")
         );
         assert_eq!(
             target
                 .payload_bounded_read("_event.data", &field("frame", SceType::Bytes, Some(8)))
                 .as_deref(),
-            Some("SceStatic.field(_event.data, 'frame', {bytes: 8})")
+            Some("$SceStatic.field(_event.data, 'frame', {bytes: 8})")
         );
         assert_eq!(
             target.payload_bounded_read("_event.data", &field("sensor", SceType::Uint8, None)),

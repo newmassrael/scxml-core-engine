@@ -7,7 +7,7 @@
 // numerical_reference.json`, whose cases are written by an independent model
 // (`gen_cases.py`). An `algorithm` document also runs under the Interpreter once
 // `sce-codegen lower-algorithm` has turned it into ECMAScript over the runtime
-// library (`SceStatic`, docs/SCE_ACCEPTED_SUBSET.md §2.15), and that lowering is
+// library (`$SceStatic`, docs/SCE_ACCEPTED_SUBSET.md §2.15), and that lowering is
 // new code that re-implements the integer contract (SCE_FORGE.md §3.4.1) in a
 // third language. This runs the same cases through it, in the script engine the
 // Interpreter ships with, so a disagreement is a defect in the lowering or in
@@ -273,7 +273,7 @@ Lowered lower(const std::string &document, const std::vector<std::string> &argum
 /// object, each spelled from what it holds, and a text a string literal. An
 /// integer a Number holds exactly is a Number and one it does not is a BigInt
 /// literal, which is the one form the lowered functions hold an integer in
-/// (`SceStatic`, docs/SCE_ACCEPTED_SUBSET.md 2.15); nothing is left unspelled but
+/// (`$SceStatic`, docs/SCE_ACCEPTED_SUBSET.md 2.15); nothing is left unspelled but
 /// a value of a kind the reference does not carry. A value of an enum is the
 /// name its variant declares, which is a text, and an absent value of an
 /// optional slot is `null` (docs/adr/0055), as the lowered functions hold both.
@@ -361,7 +361,7 @@ void restoreBigInts(nlohmann::json &value) {
     }
 }
 
-/// `SceStatic.algorithms.<symbol>(<arguments>)`, after `prelude` declares the
+/// `$SceStatic.algorithms.<symbol>(<arguments>)`, after `prelude` declares the
 /// holder each `inout` map argument is lent in, named by `holders` in the order
 /// of the arguments; the map each holder is left holding is read back however
 /// the call ends.
@@ -376,7 +376,7 @@ Answer call(::SCE::IScriptEngine &engine, const std::string &session, const std:
     const std::string source =
         "(function () { var sceBigInts = function (key, value) { return typeof value === 'bigint' ? { sceBigInt: "
         "value.toString() } : value; }; " +
-        prelude + "try { var sceOk = SceStatic.algorithms." + symbol + "(" + arguments +
+        prelude + "try { var sceOk = $SceStatic.algorithms." + symbol + "(" + arguments +
         "); return JSON.stringify({ ok: sceOk, after: " + left +
         " }, sceBigInts); } catch (e) { return JSON.stringify({ failure: (e && e.sceFailure) || null, message: "
         "String(e && e.message), after: " +

@@ -713,7 +713,7 @@ pub const ALGORITHM_BUFFER_CALL_BACKENDS: &[Language] = &[Language::Rust];
 /// before that, where its document is read. Every backend is listed: none
 /// refuses such an algorithm. The Interpreter's ECMAScript lowering, no
 /// [`Language`], holds the buffer as the string it builds, appended to through
-/// the library's `SceStatic.appendText`.
+/// the library's `$SceStatic.appendText`.
 ///
 /// Rust builds the text in the caller's destination itself, the
 /// `&mut SceString<M, SceStorage>` a text return is written into (D1), a

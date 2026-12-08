@@ -3,7 +3,7 @@
 # integer").
 #
 # A lowered document sends a 64-bit value as `String(...)` of the integer its expression
-# computed exactly, and reads a 64-bit field from that text through `SceStatic.field`, whose
+# computed exactly, and reads a 64-bit field from that text through `$SceStatic.field`, whose
 # value is a `BigInt` while the expressions run. `static_wire_wide` is replayed by
 # `static_datamodel_lowered`, which also asserts that it is replayed and not left to a
 # refusal. The mutants take one decision away each:

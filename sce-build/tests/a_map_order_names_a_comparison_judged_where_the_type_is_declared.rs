@@ -738,11 +738,11 @@ fn the_interpreter_hands_an_algorithms_put_the_comparison_its_import_names() {
     )
     .unwrap_or_else(|refusal| panic!("static_map_key_order_lent does not lower: {refusal}"));
     for installed in [
-        "SceStatic.algorithms.id_after = function",
-        "SceStatic.algorithms.id_before = function",
-        "SceStatic.algorithms.rank_entry = function",
-        "SceStatic.algorithms.ranked_above = function",
-        "SceStatic.algorithms.highest_id = function",
+        "$SceStatic.algorithms.id_after = function",
+        "$SceStatic.algorithms.id_before = function",
+        "$SceStatic.algorithms.rank_entry = function",
+        "$SceStatic.algorithms.ranked_above = function",
+        "$SceStatic.algorithms.highest_id = function",
     ] {
         assert!(
             lowered.contains(installed),
@@ -751,11 +751,11 @@ fn the_interpreter_hands_an_algorithms_put_the_comparison_its_import_names() {
     }
     for put in [
         // The map lent in a holder of its bound, put in the lender's order.
-        "order: SceStatic.algorithms.id_after}, __lent0.capacity, ",
+        "order: $SceStatic.algorithms.id_after}, $lent0.capacity, ",
         // The map returned, of two entries, lowest id first.
-        "order: SceStatic.algorithms.id_before}, 2, ",
+        "order: $SceStatic.algorithms.id_before}, 2, ",
         // The set of the algorithm's own, of five keys, highest id first.
-        "set: true, order: SceStatic.algorithms.id_after}, 5, ",
+        "set: true, order: $SceStatic.algorithms.id_after}, 5, ",
     ] {
         assert!(
             lowered.contains(put),
@@ -1071,8 +1071,8 @@ fn the_interpreter_hands_a_put_the_comparison_its_map_is_walked_in() {
     )
     .unwrap_or_else(|refusal| panic!("static_map_key_order does not lower: {refusal}"));
     for installed in [
-        "SceStatic.algorithms.id_after = function",
-        "SceStatic.algorithms.protocol_before = function",
+        "$SceStatic.algorithms.id_after = function",
+        "$SceStatic.algorithms.protocol_before = function",
     ] {
         assert!(
             lowered.contains(installed),
@@ -1080,9 +1080,9 @@ fn the_interpreter_hands_a_put_the_comparison_its_map_is_walked_in() {
         );
     }
     for put in [
-        "SceStatic.mapPut(ranked, {key: &apos;integer&apos;, order: SceStatic.algorithms.id_after}, 4, ",
-        "SceStatic.mapPut(offered, {key: &apos;integer&apos;, set: true, order: \
-         SceStatic.algorithms.protocol_before}, 3, 7)",
+        "$SceStatic.mapPut(ranked, {key: &apos;integer&apos;, order: $SceStatic.algorithms.id_after}, 4, ",
+        "$SceStatic.mapPut(offered, {key: &apos;integer&apos;, set: true, order: \
+         $SceStatic.algorithms.protocol_before}, 3, 7)",
     ] {
         assert!(
             lowered.contains(put),
@@ -1090,8 +1090,8 @@ fn the_interpreter_hands_a_put_the_comparison_its_map_is_walked_in() {
         );
     }
     for remove in [
-        "SceStatic.mapRemove(ranked, {key: &apos;integer&apos;}, 5)",
-        "SceStatic.mapRemove(offered, {key: &apos;integer&apos;, set: true}, 2)",
+        "$SceStatic.mapRemove(ranked, {key: &apos;integer&apos;}, 5)",
+        "$SceStatic.mapRemove(offered, {key: &apos;integer&apos;, set: true}, 2)",
     ] {
         assert!(
             lowered.contains(remove),
@@ -1319,7 +1319,7 @@ fn rust_refuses_by_name_an_order_whose_comparison_takes_its_callers_seed() {
         sce_build::forge::static_js::lower_file(path.to_str().expect("a utf-8 path"), Vec::new())
             .unwrap_or_else(|refusal| panic!("the Interpreter lowers it: {refusal}"));
     assert!(
-        lowered.contains("SceStatic.algorithms.seen_before = function"),
+        lowered.contains("$SceStatic.algorithms.seen_before = function"),
         "the Interpreter installs the comparison:\n{lowered}"
     );
     assert!(
