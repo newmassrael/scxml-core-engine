@@ -34,16 +34,21 @@
   <sce:body>
     <sce:require cond="len(starts) === len(offsets) &amp;&amp; len(starts) &gt; 0"/>
     <sce:require cond="t &gt;= starts[0]"/>
-    <!-- The last transition at or before t is the one in force. -->
+    <!-- The last transition at or before t is the one in force. `i` is the
+         place of `start` in `starts`, and `before` the start ahead of it. -->
     <sce:var name="k" type="uint32" init="0"/>
-    <sce:var name="i" type="uint32" init="1"/>
-    <sce:while cond="i &lt; len(starts)">
-      <sce:require cond="starts[i] &gt; starts[i - 1]"/>
-      <sce:if cond="starts[i] &lt;= t">
-        <sce:assign target="k" expr="i"/>
+    <sce:var name="i" type="uint32" init="0"/>
+    <sce:var name="before" type="int64" init="0"/>
+    <sce:foreach item="start" in="starts">
+      <sce:if cond="i &gt; 0">
+        <sce:require cond="start &gt; before"/>
+        <sce:if cond="start &lt;= t">
+          <sce:assign target="k" expr="i"/>
+        </sce:if>
       </sce:if>
+      <sce:assign target="before" expr="start"/>
       <sce:assign target="i" expr="i + 1"/>
-    </sce:while>
+    </sce:foreach>
     <sce:return expr="offsets[k]"/>
   </sce:body>
 </scxml>

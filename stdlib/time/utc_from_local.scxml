@@ -43,28 +43,36 @@
     <!-- The earliest transition under whose offset the reading falls in
          that transition's own span: the one instant, or an overlap's
          first. -->
+    <!-- `k` is the place of `start` in `starts`, and `before` the start
+         ahead of it. -->
     <sce:var name="k" type="uint32" init="0"/>
-    <sce:while cond="k &lt; n">
+    <sce:var name="before" type="int64" init="0"/>
+    <sce:foreach item="start" in="starts">
       <sce:if cond="k &gt; 0">
-        <sce:require cond="starts[k] &gt; starts[k - 1]"/>
+        <sce:require cond="start &gt; before"/>
       </sce:if>
       <sce:var name="u" type="int64" init="local - offsets[k]"/>
-      <sce:if cond="u &gt;= starts[k] &amp;&amp; (k + 1 === n || u &lt; starts[k + 1])">
+      <sce:if cond="u &gt;= start &amp;&amp; (k + 1 === n || u &lt; starts[k + 1])">
         <sce:return expr="u"/>
       </sce:if>
+      <sce:assign target="before" expr="start"/>
       <sce:assign target="k" expr="k + 1"/>
-    </sce:while>
+    </sce:foreach>
     <!-- No transition's span holds it: a gap. The one it falls in is the
          transition it reaches under the offset before, but not under the
          new one; it is read with the offset before. -->
-    <sce:var name="g" type="uint32" init="1"/>
-    <sce:while cond="g &lt; n">
-      <sce:var name="before" type="int64" init="local - offsets[g - 1]"/>
-      <sce:if cond="before &gt;= starts[g] &amp;&amp; local - offsets[g] &lt; starts[g]">
-        <sce:return expr="before"/>
+    <!-- `g` is the place of `gapStart` in `starts`; the first has no
+         offset before it. -->
+    <sce:var name="g" type="uint32" init="0"/>
+    <sce:foreach item="gapStart" in="starts">
+      <sce:if cond="g &gt; 0">
+        <sce:var name="early" type="int64" init="local - offsets[g - 1]"/>
+        <sce:if cond="early &gt;= gapStart &amp;&amp; local - offsets[g] &lt; gapStart">
+          <sce:return expr="early"/>
+        </sce:if>
       </sce:if>
       <sce:assign target="g" expr="g + 1"/>
-    </sce:while>
+    </sce:foreach>
     <sce:require cond="false"/>
     <sce:return expr="0"/>
   </sce:body>

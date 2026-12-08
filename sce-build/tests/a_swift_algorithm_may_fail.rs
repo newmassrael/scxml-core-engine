@@ -76,7 +76,7 @@ fn a_precondition_that_does_not_hold_throws_it() {
 
 #[test]
 fn a_loop_condition_that_can_fail_is_the_loops_own_condition() {
-    let code = swift_of("stdlib/time/utc_from_local.scxml").expect("a loop is written");
+    let code = swift_of("stdlib/text/utf8_length.scxml").expect("a loop is written");
     // The condition is read at the top of every pass by the loop itself; a failure in
     // it throws before it decides whether the loop goes on.
     assert!(!code.contains("while true {"), "{code}");

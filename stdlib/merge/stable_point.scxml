@@ -45,16 +45,18 @@
     <sce:require cond="maxIdle &gt;= 0"/>
     <sce:var name="stable" type="uint64" init="0"/>
     <sce:var name="taking" type="bool" init="false"/>
+    <!-- `i` is the place of `cursor` in `cursors`, which `lastSeen` is as
+         long as. -->
     <sce:var name="i" type="uint32" init="0"/>
-    <sce:while cond="i &lt; len(cursors)">
+    <sce:foreach item="cursor" in="cursors">
       <sce:if cond="now - lastSeen[i] &lt;= maxIdle">
-        <sce:if cond="!taking || cursors[i] &lt; stable">
-          <sce:assign target="stable" expr="cursors[i]"/>
+        <sce:if cond="!taking || cursor &lt; stable">
+          <sce:assign target="stable" expr="cursor"/>
         </sce:if>
         <sce:assign target="taking" expr="true"/>
       </sce:if>
       <sce:assign target="i" expr="i + 1"/>
-    </sce:while>
+    </sce:foreach>
     <sce:return expr="stable"/>
   </sce:body>
 </scxml>
