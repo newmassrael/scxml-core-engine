@@ -140,6 +140,40 @@ fn a_parameter_an_algorithm_arguments_call_compares_meets_neither() {
     assert!(witness.through.is_empty());
 }
 
+/// docs/adr/0207, D1 and D4: a map or a set whose type names an algorithm
+/// parameter as its order calls it with two keys where an absent key is put,
+/// so a type parameter its signature names is compared by more than equality.
+#[test]
+fn a_parameter_the_order_of_a_set_compares_meets_neither() {
+    let text = algorithm(
+        r#"  <sce:type-param name="T" of="key"/>
+  <sce:algorithm-param name="before">
+    <sce:signature>
+      <sce:param name="x" type="$T"/>
+      <sce:param name="y" type="$T"/>
+      <sce:return type="bool"/>
+    </sce:signature>
+  </sce:algorithm-param>"#,
+        r#"    <sce:param name="xs" type="set&lt;$T, order:before&gt;"/>
+    <sce:return type="bool"/>"#,
+        r#"    <sce:return expr="true"/>"#,
+    );
+    let witness = neither(condition_of(&text, "T"));
+    assert_eq!(
+        witness.location.line,
+        Some(line_holding(&text, "order:before"))
+    );
+    assert!(
+        witness.sentence.contains("`before`")
+            && witness
+                .sentence
+                .contains("the order of `set<$T, order:before>`"),
+        "{}",
+        witness.sentence
+    );
+    assert!(witness.through.is_empty());
+}
+
 #[test]
 fn a_parameter_a_cbor_codec_reads_meets_neither() {
     let dir = tempdir().expect("tempdir");

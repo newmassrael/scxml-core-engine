@@ -11,8 +11,10 @@
 //! node for node the standard documents they were generalised from. A refusal
 //! of an instance is judged where it stands, on the generic's line, reached
 //! from the import and from each argument it passes; an identity is judged as
-//! D3 defines it; and the arguments that name each other in a cycle are
-//! refused where the importer's imports are read.
+//! D3 defines it; the arguments that name each other in a cycle are refused
+//! where the importer's imports are read; and a type argument that holds a
+//! map walked in the order of a comparison names the comparison by its
+//! document (docs/adr/0207, D1).
 
 mod common;
 
@@ -23,7 +25,7 @@ use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, ImportError, Located, RelatedRole};
 use sce_build::forge::import_source::{imported, label_of, ImportFailure, Imported};
 use sce_build::forge::instance::{identify, GenericDocument, InstanceIdentity, InstanceImport};
-use sce_build::forge::model::{ForgeDocument, ForgeImport, ParsedForge};
+use sce_build::forge::model::{ForgeDocument, ForgeImport, ForgeKind, ParsedForge};
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::DocumentLabel;
 
@@ -212,6 +214,164 @@ fn an_instance_is_its_generic_and_its_canonical_arguments() {
     assert_eq!(
         other.unit_name("orset_union"),
         "orset_union_T1_En6_uint64B13_merge_entries512"
+    );
+}
+
+/// An algorithm named `name` that compares two `uint16` keys, the smaller
+/// first.
+fn comparison(name: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="algorithm" name="{name}">
+  <sce:signature>
+    <sce:param name="x" type="uint16"/>
+    <sce:param name="y" type="uint16"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="x &lt; y"/>
+  </sce:body>
+</scxml>
+"#
+    )
+}
+
+/// A generic algorithm `held` that takes a value of its type parameter `T`.
+const HELD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="algorithm" name="held">
+  <sce:type-param name="T"/>
+  <sce:signature>
+    <sce:param name="a" type="$T"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="true"/>
+  </sce:body>
+</scxml>
+"#;
+
+/// An algorithm that imports `src` as a document of `kind` under `alias`,
+/// and `held.scxml` at a set of `uint16` walked in the order `alias`.
+fn holder_of_ordered(kind: &str, src: &str, alias: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="algorithm" name="holder">
+  <sce:import kind="{kind}" src="{src}" as="{alias}"/>
+  <sce:import kind="algorithm" src="held.scxml" as="held">
+    <sce:type-arg name="T" type="set&lt;uint16, order:{alias}&gt;[4]"/>
+  </sce:import>
+  <sce:signature>
+    <sce:param name="x" type="uint16"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="true"/>
+  </sce:body>
+</scxml>
+"#
+    )
+}
+
+/// The identity of the instance of `held.scxml`, written in `dir`, that
+/// `importer` names by its import `held`, or its refusal.
+fn held_identity(dir: &Path, importer: &str) -> Result<InstanceIdentity, Located<ForgeError>> {
+    let path = dir.join("held.scxml");
+    let generic = parse_forge_with_imports(HELD, label_of(&path))
+        .unwrap_or_else(|e| panic!("the generic parses: {e:?}"))
+        .expect("a forge document");
+    let importer = parse(importer);
+    let import = import_named(&importer, "held");
+    identify(
+        GenericDocument {
+            path: &path,
+            text: HELD,
+            parsed: &generic,
+        },
+        InstanceImport {
+            src: &import.src,
+            arguments: &import.arguments,
+            base_dir: dir,
+        },
+    )
+}
+
+/// docs/adr/0207, D1 and D6, with docs/adr/0166, D3 and D5: a type argument
+/// that holds a map or a set walked in the order of a comparison names the
+/// comparison by the importer's alias of it, as it names a record. The
+/// instance imports that document as an algorithm under an alias of its own
+/// and writes the order by it, and its identity holds the comparison by its
+/// document: two aliases of one comparison name one instance, and another
+/// comparison names another. An order that names an import of another kind
+/// names no comparison, and the argument is refused where the instance is
+/// identified.
+#[test]
+fn a_type_argument_names_the_order_of_its_map_by_the_comparisons_document() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = dir.path();
+    for name in ["before", "after"] {
+        std::fs::write(dir.join(format!("{name}.scxml")), comparison(name))
+            .expect("write a comparison");
+    }
+    std::fs::write(dir.join("held.scxml"), HELD).expect("write the generic");
+    let importer = parse(&holder_of_ordered("algorithm", "before.scxml", "Before"));
+    let got = read_import(dir, import_named(&importer, "held"))
+        .unwrap_or_else(|refused| panic!("the instance is read: {refused:?}"));
+    let made = got
+        .source
+        .instance
+        .as_ref()
+        .expect("the import is read as an instance");
+    let instance = got
+        .parsed
+        .as_ref()
+        .expect("an instance is a forge document");
+    let ordered_by = instance
+        .imports
+        .iter()
+        .find(|import| import.src.ends_with("before.scxml"))
+        .expect("the instance imports the comparison");
+    assert_eq!(ordered_by.kind, ForgeKind::Algorithm);
+    assert!(
+        made.added.contains(&ordered_by.alias),
+        "the instance adds the import: {:?}",
+        made.added
+    );
+    let ForgeDocument::Algorithm(algorithm) = &instance.document else {
+        panic!("an algorithm, got {:?}", instance.document.kind());
+    };
+    assert_eq!(
+        algorithm.signature.params[0].sce_type.to_string(),
+        format!("set<uint16, order:{}>", ordered_by.alias)
+    );
+    let identity = |kind: &str, src: &str, alias: &str| {
+        held_identity(dir, &holder_of_ordered(kind, src, alias))
+    };
+    let named = |src: &str, alias: &str| {
+        identity("algorithm", src, alias)
+            .unwrap_or_else(|refused| panic!("the instance is identified: {refused:?}"))
+    };
+    assert_eq!(
+        named("before.scxml", "Before"),
+        named("before.scxml", "Earlier")
+    );
+    assert_ne!(
+        named("before.scxml", "Before"),
+        named("after.scxml", "Before")
+    );
+    let refused = identity("enum", "before.scxml", "Before")
+        .expect_err("an order that names no algorithm is refused");
+    let diagnostic = &refused.error.to_diagnostics()[0];
+    assert_eq!(
+        diagnostic.code,
+        DiagnosticCode::TypeParamArgumentOutsideClass,
+        "{}",
+        diagnostic.code.as_str()
+    );
+    let said = refused.error.to_string();
+    assert!(
+        said.contains("names `Before` as the order of a map or a set")
+            && said.contains("not an algorithm"),
+        "{said}"
     );
 }
 

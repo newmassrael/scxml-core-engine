@@ -14,8 +14,9 @@
 //!   ([`crate::forge::check_once`], one walk for both), and the equality by
 //!   which a map or a set the generic writes tells its keys apart where the
 //!   parameter is its key or its element;
-//! - every call of an algorithm parameter whose signature names it, and every
-//!   hand-on of one to an import, which calls it;
+//! - every call of an algorithm parameter whose signature names it, every
+//!   hand-on of one to an import, which calls it, and every map or set whose
+//!   type names one as its order (docs/adr/0207, D1), which a put calls;
 //! - every CBOR codec imported at an argument that holds it, and, in a CBOR
 //!   codec itself, every entry that holds it;
 //! - through each import of another generic at an argument that holds it, the
@@ -316,6 +317,39 @@ impl Graph {
                 }
                 if parameters.algorithms.is_empty() {
                     continue;
+                }
+                // docs/adr/0207, D1 and D4: a map or a set whose type names an
+                // algorithm parameter as its order calls it with two keys
+                // where an absent key is put.
+                if slot.is_some() && holds_a_type(&attr, sce_element) {
+                    if let Ok(ty) = WrittenType::read(attr.value()) {
+                        for ordered in ty.ordered_maps() {
+                            let Some(algorithm) = parameters
+                                .algorithms
+                                .iter()
+                                .find(|p| p.name == ordered.comparison)
+                            else {
+                                continue;
+                            };
+                            for name in named_by(&algorithm.signature) {
+                                let Some(own) = summary.own.get_mut(name) else {
+                                    continue;
+                                };
+                                own.exceeded(
+                                    line_of(&node),
+                                    format!(
+                                        "the algorithm parameter `{}`, whose signature names \
+                                         `${name}`, the order of `{}` in <{local}> {}=\"{}\", \
+                                         which a put of an absent key calls",
+                                        ordered.comparison,
+                                        ordered.map,
+                                        attr.name(),
+                                        attr.value().trim()
+                                    ),
+                                );
+                            }
+                        }
+                    }
                 }
                 for callee in algorithms_called(local, sce_element, &attr) {
                     let Some(algorithm) = parameters.algorithms.iter().find(|p| p.name == callee)

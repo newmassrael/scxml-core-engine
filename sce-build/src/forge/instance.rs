@@ -16,9 +16,12 @@
 //! and each `_x.limits.$N` as the number; a union's `record="$R"` and the
 //! arguments the generic's own imports pass are written likewise; and each
 //! comparison of a value of a `key` parameter whose argument is a record is
-//! written as the conjunction of its fields' comparisons (D2). A call of an
-//! algorithm parameter is left as written: the instance imports the argument
-//! under the parameter's own name. Each document an argument names is imported
+//! written as the conjunction of its fields' comparisons (D2). The order a
+//! map or a set of a type argument names (docs/adr/0207, D1) is written as
+//! the alias the instance imports that comparison under, and one the generic
+//! writes is kept as written. A call of an algorithm parameter is left as
+//! written: the instance imports the argument under the parameter's own
+//! name. Each document an argument names is imported
 //! by the instance under an alias of its own, from the document's identity, so
 //! it is read from the generic's directory as it was from the importer's.
 //!
@@ -58,7 +61,7 @@ use crate::forge::symbol_mangling::{
     encode_arguments, instance_unit_name, strict_identifiers, unit_name_within_limit,
 };
 use crate::forge::type_param::{is_declaration, type_aliases, ArgumentDocument, Arguments, Sort};
-use crate::forge::value_type::{Bound, TypeOf, WrittenType};
+use crate::forge::value_type::{Bound, MapOrder, TypeOf, WrittenType};
 use crate::parser::escape_xml_attribute;
 use crate::DocumentLabel;
 
@@ -335,8 +338,9 @@ pub(crate) struct Substitution<'s> {
     pub param: &'s dyn Fn(&str) -> Option<WrittenType>,
     /// The bound a stated bound is written as.
     pub bound: &'s dyn Fn(&Bound) -> Bound,
-    /// The alias a record, a union, an enum or a member of an inductive
-    /// document is named by.
+    /// The alias a record, a union, an enum, a member of an inductive
+    /// document or the comparison a map or a set is walked in the order of
+    /// (docs/adr/0207, D1) is named by.
     pub alias: &'s dyn Fn(&str) -> String,
 }
 
@@ -366,11 +370,12 @@ pub(crate) fn substituted(ty: &WrittenType, at: &Substitution<'_>) -> WrittenTyp
             elem: Box::new(substituted(elem, at)),
             max: bound(max),
         },
-        // docs/adr/0207, D1 and D6: the order is the comparison the generic
-        // names by an import of its own, which its instance keeps, so it is
-        // kept as written. A type argument that holds an ordered map is
-        // refused by name where the argument is read
-        // (`crate::forge::type_param`), so no order is substituted in.
+        // docs/adr/0207, D1 and D6: an order names its comparison by an alias,
+        // as a record is named by one. An order the generic writes names an
+        // import of its own or an algorithm parameter, which its instance
+        // imports under the parameter's name, so it is kept as written; one a
+        // type argument writes names the importer's import, and is written as
+        // the alias the instance imports that document under.
         TypeOf::Map {
             key,
             value,
@@ -380,12 +385,12 @@ pub(crate) fn substituted(ty: &WrittenType, at: &Substitution<'_>) -> WrittenTyp
             key: Box::new(substituted(key, at)),
             value: Box::new(substituted(value, at)),
             max: bound(max),
-            order: order.clone(),
+            order: order_at(order, at),
         },
         TypeOf::Set { key, max, order } => TypeOf::Set {
             key: Box::new(substituted(key, at)),
             max: bound(max),
-            order: order.clone(),
+            order: order_at(order, at),
         },
         TypeOf::Decimal(decimal) => TypeOf::Decimal(*decimal),
         TypeOf::Param { name } => (at.param)(name).unwrap_or_else(|| ty.clone()),
@@ -400,6 +405,15 @@ pub(crate) fn substituted(ty: &WrittenType, at: &Substitution<'_>) -> WrittenTyp
             nodes: Box::new((at.bound)(nodes)),
             depth: depth.as_ref().map(|depth| Box::new((at.bound)(depth))),
         },
+    }
+}
+
+/// `order` with the alias of the comparison it names written as `at` says;
+/// the put order, which names none, as it is.
+fn order_at(order: &MapOrder, at: &Substitution<'_>) -> MapOrder {
+    match order {
+        MapOrder::Put => MapOrder::Put,
+        MapOrder::By(alias) => MapOrder::By((at.alias)(alias)),
     }
 }
 
@@ -514,6 +528,31 @@ impl<'a> Resolved<'a> {
         }
     }
 
+    /// The comparison `alias` names as the order of a map or a set
+    /// `argument` writes (docs/adr/0207, D1 and D2): an algorithm the
+    /// importer imports. An alias no import of the importer goes by may be
+    /// the importer's own algorithm parameter, which its instance imports.
+    fn comparison(&self, alias: &str, argument: &str) -> Result<&'a ArgumentDocument, ForgeError> {
+        match self.documents.get(alias) {
+            Some(document) if document.kind == ForgeKind::Algorithm => Ok(document),
+            Some(document) => Err(self.outside(
+                argument,
+                format!(
+                    "names `{alias}` as the order of a map or a set, which the importer \
+                     imports as a document of the kind {}, not an algorithm",
+                    document.kind.as_attr()
+                ),
+            )),
+            None => Err(self.open(
+                argument,
+                &format!(
+                    "names `{alias}` as the order of a map or a set, which no import of the \
+                     importer names"
+                ),
+            )),
+        }
+    }
+
     /// The number the bound argument `name`, `bound`, is in this build.
     fn number(&self, bound: &Bound, name: &str) -> Result<u32, ForgeError> {
         if let Some(expr) = &bound.expr {
@@ -530,10 +569,11 @@ impl<'a> Resolved<'a> {
     }
 
     /// `ty`, the type argument `argument` writes in the importer's names,
-    /// with each document it names named by `name` and each bound by its
-    /// number: what an identity holds, where `name` gives a document's
-    /// identity, and what the instance writes, where it gives the alias the
-    /// instance imports the document under.
+    /// with each document it names, the comparison of a map's order among
+    /// them, named by `name` and each bound by its number: what an identity
+    /// holds, where `name` gives a document's identity, and what the instance
+    /// writes, where it gives the alias the instance imports the document
+    /// under.
     fn written(
         &self,
         ty: &WrittenType,
@@ -552,9 +592,19 @@ impl<'a> Resolved<'a> {
                 &format!("holds the importer's bound parameter `${parameter}`"),
             ));
         }
+        let orders: BTreeSet<&str> = ty
+            .ordered_maps()
+            .into_iter()
+            .map(|ordered| ordered.comparison)
+            .collect();
         let mut names: BTreeMap<&str, String> = BTreeMap::new();
         for alias in type_aliases(ty) {
-            names.insert(alias, name(self.document(alias, argument)?)?);
+            let document = if orders.contains(alias) {
+                self.comparison(alias, argument)?
+            } else {
+                self.document(alias, argument)?
+            };
+            names.insert(alias, name(document)?);
         }
         Ok(substituted(
             ty,

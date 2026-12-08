@@ -264,8 +264,8 @@ ordered map before any lane lowers one, as it judged a map before (ADR 0108, Ord
    order of work, step 4, which builds that command and the obligation manifest: until it lands no build derives an
    obligation, so the laws of a comparison are its author's to keep and nothing here checks them.)
 7. Algorithms: an ordered map's slot, local and return, the order named by the algorithm's own import and held to the
-   statechart's at the crossing; a generic's algorithm parameter as an order. (Landed in part 2026-12-08: the
-   judgment, the crossing and the Interpreter. An algorithm's order is judged by the rule of D2 that a statechart's
+   statechart's at the crossing; a generic's algorithm parameter as an order. (Landed 2026-12-08 for the judgment, the
+   crossing, the Interpreter, Rust, C11 and generics. An algorithm's order is judged by the rule of D2 that a statechart's
    is, over what each reads of its import (`sce-build/src/forge/map_order.rs`). At the crossing the slot's order is
    read as the alias the statechart imports the same comparison document under, so the fit of D1 compares two
    aliases of one document as equal and refuses every other pair; a statechart that imports one comparison document
@@ -281,8 +281,14 @@ ordered map before any lane lowers one, as it judged a map before (ADR 0108, Ord
    caller's map, whose layout carries its comparison, so the signature names no order, and a map the body builds is
    held in the type of step 5, named by the function the algorithm's own import of the comparison is called by and
    declared in the algorithm's header under the guards a machine's header shares. On both, a comparison that takes
-   its caller's seed is refused by name, as in a machine. A generic's type argument still refuses an ordered map by
-   name.)
+   its caller's seed is refused by name, as in a machine. A generic's algorithm parameter is an order: naming it in
+   a map's type is its use, the check once holds the signature it declares to a comparison of the key by the rule of
+   D2 (`map_order::declared`), an order that names nothing of the generic is refused where the generic is read, and
+   each instance imports the argument under the parameter's name, so a lane lowers the instance as it lowers a
+   written algorithm. The fit of a comparison a generic imports itself is read of that import, and is judged at
+   each instance. A type argument that holds an ordered map names the comparison by the importer's alias: the
+   instance imports that document under an alias of its own, and its identity holds the comparison by its document,
+   as D1 names an order.)
 8. C++, Kotlin, Go, Python, Swift, one landing each.
 
 ## Open questions

@@ -5,7 +5,7 @@
 //! is read, with its parameters abstract, so a refusal is reported at the
 //! generic's own line and needs no instance.
 //!
-//! Three readings of the decision, each a part of [`check`]:
+//! Four readings of the decision, each a part of [`check`]:
 //!
 //! - Positions ([`RULES`]). Every rule of the language that admits a type by
 //!   a condition states the condition in one table, and at a parameter the
@@ -20,6 +20,10 @@
 //!   where a value of the parameter's type stands is a constant of the type,
 //!   which only a numeric class grants. An operation reached through a place
 //!   an import types is judged where the imports are read ([`Residual`]).
+//! - Orders. The comparison the type of a map or a set names as its order
+//!   (docs/adr/0207, D1) is held where it is an algorithm parameter, by the
+//!   signature the parameter declares, and refused where it names nothing of
+//!   the generic ([`Generic::orders`]).
 //! - Numeric classes. A parameter of `integer`, `unsigned`, `signed` or `float`
 //!   is judged at each member of its class, and several such parameters at
 //!   each combination of their members: the document with each written as
@@ -881,11 +885,12 @@ fn land(
 
 /// The check once of the document `root` (whose text is `content`), of
 /// `kind`, declaring `parameters` (docs/adr/0166, D4): its positions, its
-/// lesser counts, its revisions, the operations of an algorithm's body, and
-/// the whole judgement at each member of a numeric class. A written
-/// document, which declares none, is not read here. What it answers is each
-/// operation of an algorithm's body reached through a place an import types,
-/// which [`check_imports`] judges where the imports are read.
+/// lesser counts, its revisions, the orders of an algorithm's maps, the
+/// operations of an algorithm's body, and the whole judgement at each member
+/// of a numeric class. A written document, which declares none, is not read
+/// here. What it answers is each operation of an algorithm's body reached
+/// through a place an import types, which [`check_imports`] judges where the
+/// imports are read.
 pub(crate) fn check(
     root: &roxmltree::Node,
     content: &str,
@@ -901,6 +906,9 @@ pub(crate) fn check(
     generic.lower_counts(root)?;
     if kind == ForgeKind::EventSchema {
         generic.revisions(root)?;
+    }
+    if kind == ForgeKind::Algorithm {
+        generic.orders(root)?;
     }
     let residual = if kind == ForgeKind::Algorithm {
         generic.operations(root)?
@@ -1419,6 +1427,89 @@ impl<'p> Generic<'p> {
                     self.doc,
                     self.class_not_held(place.to_string(), rule, name),
                 ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Each order the type of a map or a set of the algorithm `root` names
+    /// (docs/adr/0207, D1 and D2), held as far as the generic alone decides
+    /// it. An order that names an algorithm parameter is held to that
+    /// parameter's declared signature, a comparison of the map's key
+    /// ([`crate::forge::map_order::declared`]): each instance imports the
+    /// parameter's argument under the parameter's name, and an argument fits
+    /// the signature (D3), so the order of every instance is then a
+    /// comparison of its key. One that names neither a parameter nor an
+    /// algorithm the generic imports names no comparison in any instance. The
+    /// fit of an algorithm the generic imports is read of that import, and is
+    /// judged where each instance reads its imports
+    /// ([`crate::forge::map_order::check_algorithm`]).
+    fn orders(&self, root: &roxmltree::Node) -> Result<(), Located<ForgeError>> {
+        use crate::forge::map_order;
+        let imported: BTreeMap<&str, &str> = root
+            .children()
+            .filter(|node| {
+                node.tag_name().namespace() == Some(SCE_NAMESPACE)
+                    && node.tag_name().name() == "import"
+            })
+            .filter_map(|node| Some((node.attribute("as")?.trim(), node.attribute("kind")?.trim())))
+            .collect();
+        let least = |name: &str| -> u64 {
+            self.parameters
+                .bounds
+                .iter()
+                .find(|declared| declared.name == name)
+                .map_or(1, |declared| u64::from(declared.min))
+        };
+        for node in root.descendants().filter(roxmltree::Node::is_element) {
+            let sce_element = node.tag_name().namespace() == Some(SCE_NAMESPACE);
+            if slot_of(ForgeKind::Algorithm, &node, sce_element).is_none() {
+                continue;
+            }
+            let local = node.tag_name().name();
+            for attr in node.attributes() {
+                if !holds_a_type(&attr, sce_element) {
+                    continue;
+                }
+                let Ok(ty) = WrittenType::read(attr.value()) else {
+                    continue;
+                };
+                for ordered in ty.ordered_maps() {
+                    let alias = ordered.comparison;
+                    let parameter = self
+                        .parameters
+                        .algorithms
+                        .iter()
+                        .find(|parameter| parameter.name == alias);
+                    let why = match (parameter, imported.get(alias).copied()) {
+                        (Some(parameter), _) => map_order::refusal(
+                            &map_order::declared(&parameter.signature, ordered.key, &least),
+                            ordered.key,
+                        ),
+                        (None, Some("algorithm")) => None,
+                        (None, Some(kind)) => {
+                            Some(format!("it is imported as a {kind}, not an algorithm"))
+                        }
+                        (None, None) => Some(map_order::UNDECLARED.to_string()),
+                    };
+                    let Some(why) = why else {
+                        continue;
+                    };
+                    let element = match node.attribute("name") {
+                        Some(name) => format!("<sce:{local} name=\"{name}\">"),
+                        None => format!("<sce:{local}>"),
+                    };
+                    return Err(located(
+                        &node,
+                        self.doc,
+                        ValidationError::MapOrderComparison {
+                            element,
+                            attr: "type".into(),
+                            value: attr.value().to_string(),
+                            rule: map_order::rule(alias, ordered.map, ordered.key, &why),
+                        },
+                    ));
+                }
             }
         }
         Ok(())

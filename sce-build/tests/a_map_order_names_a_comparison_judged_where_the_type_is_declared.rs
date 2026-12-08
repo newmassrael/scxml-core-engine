@@ -13,7 +13,8 @@
 //! generic over the order of a map it is lent and of the destination it
 //! writes, and a map it builds walked in the unit's own type of the order,
 //! and as C11 does, a map it builds held in the type its header declares
-//! over its own import of the comparison;
+//! over its own import of the comparison; in a generic the order is an
+//! algorithm parameter, which each instance imports its argument under;
 //! lowered for the Interpreter,
 //! whose library puts an absent key at the place a binary search under the
 //! comparison finds (D5, "Order of work", step 3); generated for Rust, whose
@@ -920,6 +921,93 @@ fn an_algorithm_ordered_by_a_comparison_that_takes_a_seed_is_refused_by_name() {
                 && out.contains("(docs/adr/0207, D8)"),
             "{lane} names the order and why:\n{out}"
         );
+    }
+}
+
+/// docs/adr/0207, D1 and "Order of work", step 7, with docs/adr/0166, D2 and
+/// D5: in a generic the order of a map is an algorithm parameter, used by
+/// being named so and held to its declared signature where the generic is
+/// read. Each instance imports the parameter's argument under the
+/// parameter's name, so the order of the instance's map is that comparison,
+/// and each lane that walks an ordered map in an algorithm holds the map in
+/// the type of it.
+#[test]
+fn a_generics_algorithm_parameter_orders_the_maps_of_its_instance() {
+    let generic = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="alone" version="1.0">
+  <sce:type-param name="K" of="key"/>
+  <sce:algorithm-param name="before">
+    <sce:signature>
+      <sce:param name="x" type="$K"/>
+      <sce:param name="y" type="$K"/>
+      <sce:return type="bool"/>
+    </sce:signature>
+  </sce:algorithm-param>
+  <sce:signature>
+    <sce:param name="a" type="$K"/>
+    <sce:param name="b" type="$K"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="seen" type="set&lt;$K, order:before&gt;[2]"/>
+    <sce:return expr="len(seen) == 0 &amp;&amp; a === b"/>
+  </sce:body>
+</scxml>
+"#;
+    let (dir, path) = written(generic, &[("protocol_before.scxml", protocol_before())]);
+    let before = format!(
+        "before={}",
+        dir.path().join("protocol_before.scxml").display()
+    );
+    for (lane, extension, parts) in [
+        (
+            "rust",
+            "rs",
+            [
+                "BeforeOrder;",
+                "impl ::sce_portable_bytes::MapOrder<u16> for ",
+                "protocol_before::protocol_before(*a, *b)",
+            ],
+        ),
+        (
+            "c11",
+            "h",
+            [
+                "sce_static_set_uint16_2_by_protocol_before_t ",
+                "static inline bool sce_static_order_protocol_before_uint16(",
+                "sce_static_order_protocol_before_uint16)",
+            ],
+        ),
+    ] {
+        let out_dir = tempfile::tempdir().expect("an output directory");
+        let out = out_dir.path().to_str().expect("a utf-8 path").to_string();
+        let (ok, printed) = run(
+            &[
+                "generate",
+                "-l",
+                lane,
+                "-o",
+                out.as_str(),
+                "--type-arg",
+                "K=uint16",
+                "--algorithm-arg",
+                before.as_str(),
+            ],
+            &path,
+        );
+        assert!(ok, "{lane} generates the instance:\n{printed}");
+        let text: String = std::fs::read_dir(out_dir.path())
+            .expect("the output directory is read")
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .filter(|file| file.extension().is_some_and(|written| written == extension))
+            .map(|file| std::fs::read_to_string(file).unwrap_or_default())
+            .collect();
+        for part in parts {
+            assert!(
+                text.contains(part),
+                "the {lane} instance orders its set by the argument: no `{part}` in\n{text}"
+            );
+        }
     }
 }
 

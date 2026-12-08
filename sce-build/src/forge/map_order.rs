@@ -5,18 +5,21 @@
 //! (docs/adr/0207, D1 and D2), judged where the type is declared.
 //!
 //! An order is the alias of an algorithm the document imports: a statechart's
-//! of one it calls, an algorithm's of one of its own imports (D6). Either way
-//! it is a comparison of the map's key: an algorithm that takes two keys of
-//! the key's type, each parameter holding the longest text the key holds,
-//! answers `bool`, declares no may-fail and writes no slot in place. That it
-//! orders the keys totally is the obligation its proof discharges (D3), not
-//! this judgment.
+//! of one it calls, an algorithm's of one of its own imports (D6), and in a
+//! generic an algorithm parameter, which each instance imports its argument
+//! under (D1). Each way it is a comparison of the map's key: an algorithm that
+//! takes two keys of the key's type, each parameter holding the longest text
+//! the key holds, answers `bool`, declares no may-fail and writes no slot in
+//! place. That it orders the keys totally is the obligation its proof
+//! discharges (D3), not this judgment.
 //!
 //! The rule is one, [`refusal`], over what each kind of document reads of the
 //! algorithm it imports ([`Comparison`]): a statechart its callee, in the
 //! statechart's reading of the slots
-//! (`crate::forge::static_datamodel`), and an algorithm its enriched import
-//! ([`check_algorithm`]), so the two cannot come to judge one comparison
+//! (`crate::forge::static_datamodel`), an algorithm its enriched import
+//! ([`check_algorithm`]), and a generic the signature its algorithm parameter
+//! declares ([`declared`]), which the check once judges where the generic is
+//! read (`crate::forge::check_once`), so no two come to judge one comparison
 //! differently.
 //!
 //! What a Rust unit declares for an order, a machine's or an algorithm's, is
@@ -29,12 +32,18 @@
 
 use crate::forge::error::{ForgeError, ValidationError};
 use crate::forge::generator::{CalleeEnum, CalleeSlot, ImportContext};
-use crate::forge::model::{AlgorithmModel, AlgorithmValueType, SceType};
-use crate::forge::value_type::Bound;
+use crate::forge::model::{AlgorithmModel, AlgorithmSignature, AlgorithmValueType, SceType};
+use crate::forge::value_type::{bound_order, Bound, BoundOrder};
 
 /// Why an order names no comparison where no algorithm the document imports
 /// goes by its alias.
 pub(crate) const UNIMPORTED: &str = "no algorithm the document imports goes by that alias";
+
+/// Why an order of a generic names no comparison where neither an algorithm
+/// the generic imports nor an algorithm parameter it declares goes by its
+/// alias: an instance adds no other import a type of the generic names.
+pub(crate) const UNDECLARED: &str = "no algorithm the document imports goes by that alias, and \
+                                     it declares no algorithm parameter of that name";
 
 /// What the judgment of a comparison reads of the document an order names, as
 /// the document that names it reads its import.
@@ -49,7 +58,12 @@ pub(crate) struct Comparison<'a> {
     pub slots: Result<ComparisonSlots, String>,
     /// The bound each parameter states of the text or byte string it takes,
     /// by position (docs/adr/0192, D3).
-    pub param_bounds: &'a [Option<Bound>],
+    pub param_bounds: Vec<Option<&'a Bound>>,
+    /// The least each bound parameter of the generic that declares the
+    /// comparison ranges over, by its name: what a bound written of one is
+    /// compared by ([`bound_order`]). `None` for a comparison a written
+    /// document imports, whose bounds are numbers.
+    pub least: Option<&'a dyn Fn(&str) -> u64>,
 }
 
 /// The slots of a [`Comparison`], each read against the key it is to order.
@@ -86,20 +100,84 @@ pub(crate) fn refusal(comparison: &Comparison<'_>, key: &AlgorithmValueType) -> 
     if let Some(at) = slots.takes_key.iter().position(|takes| !takes) {
         return Some(format!("its parameter {} takes no `{key}`", at + 1));
     }
-    let longest = key.stated_outer_bound().map(|bound| bound.max);
+    // A bound of a generic's bound parameters fits where the two normal forms
+    // decide it (docs/adr/0192, D2); two numbers are compared as numbers.
+    let least = |name: &str| comparison.least.map_or(1, |least| least(name));
+    let longest = key.stated_outer_bound();
     for (at, bound) in comparison.param_bounds.iter().enumerate() {
         let Some(bound) = bound else {
             continue;
         };
-        if !matches!(longest, Some(longest) if longest <= bound.max) {
+        let fits =
+            longest.is_some_and(|longest| bound_order(longest, bound, &least) == BoundOrder::Fits);
+        if !fits {
+            let most = match &bound.expr {
+                Some(expr) => expr.to_string(),
+                None => bound.max.to_string(),
+            };
             return Some(format!(
-                "its parameter {} holds at most {} bytes, and a key of `{key}` may hold more",
-                at + 1,
-                bound.max
+                "its parameter {} holds at most {most} bytes, and a key of `{key}` may hold more",
+                at + 1
             ));
         }
     }
     None
+}
+
+/// What a generic reads of `signature`, the signature its algorithm parameter
+/// declares, as the comparison of the key `key` (docs/adr/0207, D1 and D2):
+/// each instance imports the parameter's argument under the parameter's name,
+/// and an argument fits the declared signature (docs/adr/0166, D3), so a
+/// signature that is a comparison of the key makes every argument one.
+/// `least` gives the least each bound parameter of the generic ranges over.
+///
+/// A parameter takes a key where its type is the key's, each written in the
+/// generic's own names, a type parameter by its name; a parameter is a view of
+/// its argument, so the outermost bound is the bound it states, read beside
+/// its type.
+pub(crate) fn declared<'a>(
+    signature: &'a AlgorithmSignature,
+    key: &AlgorithmValueType,
+    least: &'a dyn Fn(&str) -> u64,
+) -> Comparison<'a> {
+    let slots = match signature.params.iter().find(|param| param.inout) {
+        Some(param) => Err(format!("it writes its parameter `{}` in place", param.name)),
+        None => Ok(ComparisonSlots {
+            takes_key: signature
+                .params
+                .iter()
+                .map(|param| declared_takes_key(&param.sce_type, key))
+                .collect(),
+            answers_bool: signature
+                .return_type
+                .as_ref()
+                .is_some_and(|returned| returned.scalar() == Some(&SceType::Bool)),
+        }),
+    };
+    Comparison {
+        other_kind: None,
+        may_fail: signature.may_fail,
+        slots,
+        param_bounds: signature
+            .params
+            .iter()
+            .map(|param| param.bound.as_ref())
+            .collect(),
+        least: Some(least),
+    }
+}
+
+/// Whether a parameter a generic declares of the type `taken` takes a key of
+/// the type `key`, both written in the generic's names: the same number,
+/// truth value, enum, text or byte string, whatever bound either states, or
+/// otherwise the same type, a record by its alias and a type parameter by its
+/// name.
+fn declared_takes_key(taken: &AlgorithmValueType, key: &AlgorithmValueType) -> bool {
+    match (taken.scalar(), key.scalar()) {
+        (Some(taken), Some(of_key)) => taken == of_key,
+        (None, None) => taken.without_outer_bound() == key.without_outer_bound(),
+        (Some(_), None) | (None, Some(_)) => false,
+    }
 }
 
 /// The rule a refused order is reported by (`validation/map-order-comparison`):
@@ -207,7 +285,8 @@ fn imported<'a>(
         other_kind: (import.kind != "algorithm").then(|| import.kind.clone()),
         may_fail: import.may_fail,
         slots,
-        param_bounds: &import.param_bounds,
+        param_bounds: import.param_bounds.iter().map(Option::as_ref).collect(),
+        least: None,
     }
 }
 

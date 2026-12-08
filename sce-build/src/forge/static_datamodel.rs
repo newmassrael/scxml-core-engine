@@ -8976,7 +8976,8 @@ fn comparison_of<'a>(
         other_kind: (!callee.kind.is_algorithm()).then(|| callee.kind.forge_kind().to_string()),
         may_fail: callee.may_fail,
         slots,
-        param_bounds: &callee.param_bounds,
+        param_bounds: callee.param_bounds.iter().map(Option::as_ref).collect(),
+        least: None,
     }
 }
 

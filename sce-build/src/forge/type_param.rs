@@ -339,9 +339,9 @@ impl Arguments {
     }
 
     /// The aliases of the importer the arguments name, each once, in the
-    /// order they are written: each record, union, enum and member of an
-    /// inductive document a type argument names, then each algorithm an
-    /// algorithm argument names.
+    /// order they are written: each record, union, enum, member of an
+    /// inductive document and comparison of a map's order a type argument
+    /// names, then each algorithm an algorithm argument names.
     pub fn aliases(&self) -> Vec<&str> {
         let types = self
             .types
@@ -370,13 +370,19 @@ impl Arguments {
 }
 
 /// The aliases of the importer `ty`, a type written in its names, names:
-/// each record, union, enum and member of an inductive document, in the order
-/// of the sorts, each sort in the order it is written.
+/// each record, union, enum and member of an inductive document, and each
+/// comparison a map or a set is walked in the order of (docs/adr/0207, D1), in
+/// the order of the sorts, each sort in the order it is written.
 pub(crate) fn type_aliases(ty: &WrittenType) -> Vec<&str> {
     let mut out = ty.record_aliases();
     out.extend(ty.union_aliases());
     out.extend(ty.enum_aliases());
     out.extend(ty.member_uses().into_iter().map(|member| member.alias));
+    out.extend(
+        ty.ordered_maps()
+            .into_iter()
+            .map(|ordered| ordered.comparison),
+    );
     out
 }
 
@@ -686,22 +692,10 @@ pub(crate) fn read_arguments(
                         },
                     )
                 })?;
-                // docs/adr/0207, D6: a map or a set walked in the order of a
-                // comparison stands in a generic's slot by that record's step
-                // for algorithms, which reads the comparison the argument
-                // names; until it lands one is refused by name.
-                if let Some(ordered) = ty.ordered_map() {
-                    return Err(located(
-                        &node,
-                        doc_name,
-                        crate::forge::error::GenerateError::unsupported(format!(
-                            "{written}: `{ordered}` as a type argument is a map or a set walked \
-                             in the order of the comparison its type names, and no instance \
-                             holds one yet ({})",
-                            crate::forge::value_type::MAP_ORDER_SLOT_LANDING
-                        )),
-                    ));
-                }
+                // docs/adr/0207, D1 and D6: a map or a set walked in the order
+                // of a comparison names the comparison by the importer's alias
+                // of it, as it names a record, and the instance imports that
+                // document under an alias of its own ([`type_aliases`]).
                 arguments.types.push(TypeArgument { name, ty, line });
             }
             "bound-arg" => {
@@ -967,13 +961,30 @@ pub(crate) fn hold_uses(
                 met(name, Sort::Type)?;
             }
             // An algorithm parameter is used where it is called, by an
-            // expression or a `<sce:call target>`, or handed on to an import.
+            // expression or a `<sce:call target>`, handed on to an import, or
+            // named as the order of a map or a set.
             if parameters.algorithms.is_empty() {
                 continue;
             }
             for callee in algorithms_called(local, sce_element, &attr) {
                 if parameters.algorithms.iter().any(|p| p.name == callee) {
                     used.insert(callee);
+                }
+            }
+            // docs/adr/0207, D1: and where the type of a map or a set names
+            // it as the order its keys are walked in, which a put of an
+            // absent key calls it for.
+            if holds_a_type {
+                if let Ok(ty) = WrittenType::read(value) {
+                    for ordered in ty.ordered_maps() {
+                        if parameters
+                            .algorithms
+                            .iter()
+                            .any(|p| p.name == ordered.comparison)
+                        {
+                            used.insert(ordered.comparison.to_string());
+                        }
+                    }
                 }
             }
         }

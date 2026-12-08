@@ -8,8 +8,10 @@
 //! operation on a value of a parameter only where a class grants it, a
 //! literal written as a value of it only where a numeric class holds, and a
 //! parameter of a numeric class is judged at each member of its class, several
-//! at each combination of their members. What an import passes a generic is
-//! held to its parameters' classes, `min`s and signatures.
+//! at each combination of their members. The order of a map that is an
+//! algorithm parameter is held to the signature the parameter declares
+//! (docs/adr/0207, D1 and D2). What an import passes a generic is held to its
+//! parameters' classes, `min`s and signatures.
 //!
 //! The documents are judged where every reader reads one
 //! (`parse_forge_with_imports`); an import's arguments where the importer's
@@ -696,6 +698,157 @@ fn a_revision_that_adds_a_parameter_is_refused() {
         ),
         "{}: {err}",
         code_of(&err).as_str()
+    );
+}
+
+// ── The order of a map (docs/adr/0207, D1 and D2) ───────────────────────────
+
+/// The two parameters a comparison of `$K` takes, as an algorithm
+/// parameter's signature writes them.
+const TWO_KEYS: &str = r#"      <sce:param name="x" type="$K"/>
+      <sce:param name="y" type="$K"/>"#;
+
+/// A generic of `$K` of `key` whose algorithm parameter `before` declares
+/// the signature `declared`, and whose parameter `xs` is a set of `$K`
+/// walked in the order `order`. The body calls nothing: where `order` is
+/// `before`, the order is the parameter's one use.
+fn ordered_by(declared: &str, order: &str) -> String {
+    algorithm(
+        &format!(
+            r#"  <sce:type-param name="K" of="key"/>
+  <sce:algorithm-param name="before">
+    <sce:signature>
+{declared}
+    </sce:signature>
+  </sce:algorithm-param>"#
+        ),
+        &format!(
+            r#"    <sce:param name="xs" type="set&lt;$K, order:{order}&gt;"/>
+    <sce:return type="bool"/>"#
+        ),
+        r#"    <sce:return expr="true"/>"#,
+    )
+}
+
+/// The rule of the `validation/map-order-comparison` refusal of `text`.
+fn order_refused(text: &str) -> String {
+    let err = refused(text);
+    assert!(
+        matches!(code_of(&err), DiagnosticCode::ValidationMapOrderComparison),
+        "{}: {err}",
+        code_of(&err).as_str()
+    );
+    match &err.error {
+        ForgeError::Validation(refusal) => match refusal.as_ref() {
+            ValidationError::MapOrderComparison { rule, .. } => rule.clone(),
+            other => panic!("validation/map-order-comparison, got {other:?}"),
+        },
+        other => panic!("validation/map-order-comparison, got {other:?}"),
+    }
+}
+
+/// docs/adr/0207, D1 and D2, with docs/adr/0166, D2: in a generic the order
+/// of a map or a set may be an algorithm parameter, which being named so
+/// uses, and the check once holds the signature the parameter declares to a
+/// comparison of the map's key: two parameters of the key's type, a `bool`
+/// answered, no may-fail. An argument fits the signature, so the order of
+/// every instance is then a comparison of its key.
+#[test]
+fn an_order_that_is_an_algorithm_parameter_is_held_to_its_declared_signature() {
+    let answers = |returned: &str| format!("{TWO_KEYS}\n      <sce:return type=\"{returned}\"/>");
+    parse(&ordered_by(&answers("bool"), "before"));
+    let one_key = r#"      <sce:param name="x" type="$K"/>
+      <sce:return type="bool"/>"#
+        .to_string();
+    let another_type = r#"      <sce:param name="x" type="$K"/>
+      <sce:param name="y" type="uint16"/>
+      <sce:return type="bool"/>"#
+        .to_string();
+    let may_fail = format!("{TWO_KEYS}\n      <sce:return type=\"bool\" may-fail=\"true\"/>");
+    for (declared, why) in [
+        (answers("uint8"), "it answers no bool"),
+        (
+            one_key,
+            "it takes 1 parameters, and a comparison takes two keys",
+        ),
+        (another_type, "its parameter 2 takes no `$K`"),
+        (may_fail, "it declares may-fail"),
+    ] {
+        let rule = order_refused(&ordered_by(&declared, "before"));
+        assert!(
+            rule.starts_with(
+                "`before`, the order of `set<$K, order:before>`, is no comparison of its key `$K`: "
+            ) && rule.contains(why),
+            "{why}: {rule}"
+        );
+    }
+}
+
+/// docs/adr/0207, D1: an order of a generic that names neither an algorithm
+/// it imports nor an algorithm parameter it declares names no comparison in
+/// any instance, and one that names an import of another kind names none
+/// either; each is refused where the generic is read.
+#[test]
+fn an_order_that_names_nothing_of_a_generic_is_refused_where_it_is_read() {
+    let of_k = |declarations: &str, order: &str| {
+        algorithm(
+            declarations,
+            &format!(
+                r#"    <sce:param name="xs" type="set&lt;$K, order:{order}&gt;"/>
+    <sce:return type="bool"/>"#
+            ),
+            r#"    <sce:return expr="true"/>"#,
+        )
+    };
+    let rule = order_refused(&of_k(r#"  <sce:type-param name="K" of="key"/>"#, "missing"));
+    assert!(
+        rule.contains(
+            "no algorithm the document imports goes by that alias, and it declares no algorithm \
+             parameter of that name"
+        ),
+        "{rule}"
+    );
+    let rule = order_refused(&of_k(
+        r#"  <sce:type-param name="K" of="key"/>
+  <sce:import kind="enum" src="kind.scxml" as="Kind"/>"#,
+        "Kind",
+    ));
+    assert!(
+        rule.contains("it is imported as a enum, not an algorithm"),
+        "{rule}"
+    );
+}
+
+/// docs/adr/0207, D2, with docs/adr/0192, D2 and D3: a parameter of the
+/// declared signature that states a bound takes only a text that fits it, so
+/// it is a comparison of a text key only where the key's bound fits the
+/// parameter's by the bounds' normal forms.
+#[test]
+fn an_order_of_a_text_key_holds_the_keys_bound_to_the_declared_parameters() {
+    let of_text = |taken: &str| {
+        algorithm(
+            &format!(
+                r#"  <sce:bound-param name="N"/>
+  <sce:algorithm-param name="before">
+    <sce:signature>
+      <sce:param name="x" type="{taken}"/>
+      <sce:param name="y" type="{taken}"/>
+      <sce:return type="bool"/>
+    </sce:signature>
+  </sce:algorithm-param>"#
+            ),
+            r#"    <sce:param name="xs" type="set&lt;string[$N], order:before&gt;"/>
+    <sce:return type="bool"/>"#,
+            r#"    <sce:return expr="true"/>"#,
+        )
+    };
+    parse(&of_text("string[$N]"));
+    let rule = order_refused(&of_text("string[4]"));
+    assert!(
+        rule.contains(
+            "its parameter 1 holds at most 4 bytes, and a key of `string[$N]` may hold more"
+        ),
+        "{rule}"
     );
 }
 

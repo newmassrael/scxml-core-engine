@@ -7335,8 +7335,8 @@ a restored saved state puts each entry, the C11 driver replays the same
 scenario, and a comparison that takes its caller's seed is refused by name as
 on Rust. `check` judges an ordered map on every route, and every other
 backend's `generate` refuses it as `generate/unsupported-feature`, naming the
-type and that record, until its own step, as does a generic's type argument
-that holds one: the C++ suite lists the scenario as not yet lowered, and the
+type and that record, until its own step: the C++ suite lists the scenario as
+not yet lowered, and the
 other drivers name no scenario they do not replay. **An algorithm holds one**
 (D6, step 7): a parameter, a local and a return name the order by the
 algorithm's own import of the comparison, which is that import's use, and each
@@ -7373,6 +7373,22 @@ comparison takes its caller's seed is refused by name. A lane that lowers an
 algorithm's map and is not listed refuses such an algorithm where it renders
 it, and a statechart's call that lends such a map or takes one back where it
 lowers it, as `generate/unsupported-feature` naming that step.
+**In a generic** (docs/adr/0166) the order may be an algorithm parameter,
+`set<$K, order:before>`. Naming it so is a use of the parameter, and the check
+once holds the signature the parameter declares to a comparison of the key
+where the generic is read: two parameters of the key's type, a `bool`
+answered, no may-fail, and a stated bound that holds the key's. Each instance
+imports the parameter's argument under the parameter's name, and an argument
+fits the declared signature, so the order of every instance is a comparison of
+its key. An order of a generic that names neither an algorithm parameter nor
+an algorithm the generic imports is refused where the generic is read, under
+the same code; the fit of an algorithm the generic imports is judged at each
+instance, where its imports are read. A type argument that holds an ordered
+map names the comparison by the importer's alias of it, as it names a record:
+the instance imports that document under an alias of its own, and its identity
+holds the comparison by its document, so two aliases of one comparison name
+one instance and another comparison names another
+(`type-param/argument-outside-class` where the alias names no algorithm).
 The order is
 written `order:` and an alias and nothing else; any other text after a map's
 value or a set's key is refused where the type is read, as text of no type.
