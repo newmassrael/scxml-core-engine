@@ -898,7 +898,7 @@ fn a_vertex_that_is_a_record_is_taken_by_its_name() {
         "|&key, &row, sce_vertex| sce_vertex.of(&key)",
         "|&key, &row, sce_vertex| sce_vertex.of(&row)",
         "let sce_root = &",
-        "sce_graph.write_reached(&mut self.found);",
+        "sce_graph.write_reached(&mut self.v_found);",
     ] {
         assert!(reach.contains(held), "no `{held}` in:\n{reach}");
     }
@@ -1225,9 +1225,9 @@ fn each_statement_is_generated_for_rust_as_a_block_that_holds_no_error_path() {
         );
     }
     let net = "::sce_forge_runtime::graph::WorkingStore::lend(&mut self.sce_graph_store, \
-               &self.routers, &self.links, false);";
+               &self.v_routers, &self.v_links, false);";
     let mesh = "::sce_forge_runtime::graph::WorkingStore::lend(&mut self.sce_graph_store, \
-                &self.routers, &self.links, true);";
+                &self.v_routers, &self.v_links, true);";
     let from_origin = "let sce_root = &";
     let statements: [(&str, &str, &[&str]); 5] = [
         (
@@ -1236,11 +1236,11 @@ fn each_statement_is_generated_for_rust_as_a_block_that_holds_no_error_path() {
             &[
                 net,
                 from_origin,
-                "::sce_forge_runtime::graph::Ranked::new(&self.routers, &self.links, ",
+                "::sce_forge_runtime::graph::Ranked::new(&self.v_routers, &self.v_links, ",
                 "sce_graph.breadth_first(::core::iter::once(sce_root));",
                 "sce_graph.into_marks()",
-                "self.dropped = ::sce_forge_runtime::graph::sweep(&mut self.routers, &mut \
-                 self.links, sce_marked);",
+                "self.v_dropped = ::sce_forge_runtime::graph::sweep(&mut self.v_routers, &mut \
+                 self.v_links, sce_marked);",
             ],
         ),
         (
@@ -1250,7 +1250,7 @@ fn each_statement_is_generated_for_rust_as_a_block_that_holds_no_error_path() {
                 net,
                 from_origin,
                 "sce_graph.breadth_first(::core::iter::once(sce_root));",
-                "sce_graph.write_reached(&mut self.seen);",
+                "sce_graph.write_reached(&mut self.v_seen);",
             ],
         ),
         (
@@ -1259,10 +1259,10 @@ fn each_statement_is_generated_for_rust_as_a_block_that_holds_no_error_path() {
             &[
                 mesh,
                 "sce_graph.breadth_first(::core::iter::once(sce_root));",
-                "sce_graph.write_hops(&mut self.hops);",
-                "sce_graph.write_parent(&mut self.up);",
-                "sce_graph.write_first(&mut self.hop);",
-                "sce_graph.write_via(&mut self.through);",
+                "sce_graph.write_hops(&mut self.v_hops);",
+                "sce_graph.write_parent(&mut self.v_up);",
+                "sce_graph.write_first(&mut self.v_hop);",
+                "sce_graph.write_via(&mut self.v_through);",
             ],
         ),
         (
@@ -1271,7 +1271,7 @@ fn each_statement_is_generated_for_rust_as_a_block_that_holds_no_error_path() {
             &[
                 net,
                 "sce_graph.shortest_paths(::core::iter::once(sce_root));",
-                "sce_graph.write_distance(&mut self.cost);",
+                "sce_graph.write_distance(&mut self.v_cost);",
             ],
         ),
         (
@@ -1280,8 +1280,8 @@ fn each_statement_is_generated_for_rust_as_a_block_that_holds_no_error_path() {
             &[
                 net,
                 "sce_graph.topological_order();",
-                "sce_graph.write_rank(&mut self.rank);",
-                "sce_graph.write_cycle(&mut self.ring);",
+                "sce_graph.write_rank(&mut self.v_rank);",
+                "sce_graph.write_cycle(&mut self.v_ring);",
             ],
         ),
     ];
@@ -1319,15 +1319,15 @@ fn a_set_of_roots_is_walked_where_the_machine_holds_it() {
     );
     let reach = lowered(&code, "reach", "net");
     assert!(
-        reach.contains("sce_graph.breadth_first(self.routers.iter());")
+        reach.contains("sce_graph.breadth_first(self.v_routers.iter());")
             && !reach.contains("sce_root"),
         "{reach}"
     );
     let prune = lowered(&code, "prune", "net");
     assert!(
-        prune.contains("sce_graph.breadth_first(self.seen.iter());")
+        prune.contains("sce_graph.breadth_first(self.v_seen.iter());")
             && prune.contains(
-                "let _ = ::sce_forge_runtime::graph::sweep(&mut self.routers, &mut self.links, \
+                "let _ = ::sce_forge_runtime::graph::sweep(&mut self.v_routers, &mut self.v_links, \
                  sce_marked);"
             ),
         "{prune}"
@@ -1387,12 +1387,12 @@ fn a_foreach_over_a_map_a_statement_in_its_body_writes_copies_the_map() {
         r#"<sce:reach graph="net" roots="r" reached="seen"/>"#,
     );
     assert!(
-        result.contains("let sce_walk_0 = self.seen.clone();"),
+        result.contains("let sce_walk_0 = self.v_seen.clone();"),
         "the loop whose statement writes `seen` walks no copy of it:\n{result}"
     );
     let pruned = over("routers", r#"<sce:prune graph="net" roots="r"/>"#);
     assert!(
-        pruned.contains("let sce_walk_0 = self.routers.clone();"),
+        pruned.contains("let sce_walk_0 = self.v_routers.clone();"),
         "the loop whose statement prunes `routers` walks no copy of it:\n{pruned}"
     );
     let another = over(
@@ -1446,10 +1446,10 @@ fn the_router_fixture_is_generated_for_rust() {
     assert!(ok, "Rust generates the router's table:\n{printed}");
     for held in [
         "::Store<8, 16, 32>,",
-        "::sce_forge_runtime::graph::sweep_one_table(&mut self.parents, sce_marked);",
+        "::sce_forge_runtime::graph::sweep_one_table(&mut self.v_parents, sce_marked);",
         "sce_graph.shortest_paths(::core::iter::once(sce_root));",
-        "sce_graph.write_cycle(&mut self.ring);",
-        "self.order = if sce_graph.acyclic() {",
+        "sce_graph.write_cycle(&mut self.v_ring);",
+        "self.v_order = if sce_graph.acyclic() {",
     ] {
         assert!(
             code.contains(held),
@@ -1469,8 +1469,11 @@ fn the_formal_model_refuses_each_statement_over_a_graph_by_name() {
     use sce_build::formal::document_model;
 
     let path = router_fixture();
-    let model = document_model::read_document(path.to_str().expect("a utf-8 path"), None)
-        .unwrap_or_else(|e| panic!("the router's table reads: {:?}", e.error));
+    let model = document_model::read_document(
+        path.to_str().expect("a utf-8 path"),
+        document_model::Reading::default(),
+    )
+    .unwrap_or_else(|e| panic!("the router's table reads: {:?}", e.error));
     let refused = document_model::write(&model, "router_table.scxml", Default::default())
         .expect_err("a document that holds a graph has no model yet")
         .to_string();
