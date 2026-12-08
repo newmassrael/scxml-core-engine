@@ -310,7 +310,6 @@
                 // W3C SCXML 6.4: Pass parent session info to child for #_parent routing
                 child_policy.parent_external_queue = Some(engine.get_external_queue_handle());
                 child_policy.invoke_id = {{ started_under }}.clone();
-                child_policy.child_session_id = child_session_id.clone();
                 // W3C SCXML C.1: the id whose published location reaches this
                 // session from the child, as `#_parent` does (docs/adr/0090).
                 child_policy.parent_session_id = self.session_id.clone().unwrap_or_default();

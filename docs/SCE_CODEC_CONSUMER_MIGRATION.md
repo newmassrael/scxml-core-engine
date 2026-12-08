@@ -6570,9 +6570,9 @@ added. Regenerate every codec.
 
 ## A Rust statechart holds a variable under `v_`, and a host reads it by the name it had (ADR 0213)
 
-Landing: the commit that adds this section. Every generated Rust machine that declares a `datamodel="sce-static"`
-variable changes text, and no committed generated tree changes: a Rust machine is a build output (ADR 0097). No
-diagnostic code is added.
+Landing: the commit that adds this section, and the one after it for the last two items. Every generated Rust
+machine that declares a `datamodel="sce-static"` variable changes text; a consumer that commits a generated machine
+generates it again. No diagnostic code is added.
 
 - **A host changes nothing for a document that compiled.** `policy.<name>()`, `snapshot().data.<name>`,
   `<Machine>InvokeParams.<name>`, `<Machine>Deployment.<name>` and the keys of a saved state keep the author's name
@@ -6587,3 +6587,11 @@ diagnostic code is added.
   `sce_build::reader_names::rust_policy_methods()` is the whole set, read from the templates). Before, the machine
   did not compile, or the reader stood in front of the runtime's function of that name. Read the variable from
   `snapshot().data.<name>`.
+- **A published variable spelled as the member another variable is held in has no reader on Kotlin, Swift, Python
+  and C++**: `v_<name>` on C++ and Python, `v<Name>` and `v_<name>` (which folds to it) on Kotlin and Swift.
+  Beside a variable `<name>` the Kotlin and Swift machines did not compile and the Python reader answered with the
+  other variable; C++ withheld it already. Read it from the snapshot's data, or name the variable otherwise. Rust,
+  Go and C11 write the reader as before.
+- **The Rust policy has no field `child_session_id`.** It was written where a parent built a child and read
+  nowhere, and it stood in the names the policy builds for its invokes (`child_<invoke id>`), so an
+  `<invoke id="session_id">` did not compile. A child's session id is its policy's `session_id`.

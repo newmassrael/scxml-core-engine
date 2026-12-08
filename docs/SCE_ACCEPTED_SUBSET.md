@@ -8604,8 +8604,11 @@ extends the engine: a field under the author's bare name would hide whatever the
 engine already calls by it, and a variable named `clock` did not compile. A
 published variable whose name the class already holds a property by has no such
 property (`reader_names::kotlin_machine_holds_property` reads the engine and the
-templates for them) and is read from the snapshot's `data` and from a saved
-state, which carry every published variable under the author's name. Each
+templates for them), nor has one whose name is the field another variable is
+held in (`vCount`, and `v_count`, which folds to it: docs/adr/0213, D7, which
+Swift, Python and C++ keep the same way), and is read from the snapshot's `data`
+and from a saved state, which carry every published variable under the author's
+name. Each
 expression is lowered through
 the forge expression lowerer into the slot the Kotlin templates already
 render as native code — a condition as a native guard (`In(id)` as the

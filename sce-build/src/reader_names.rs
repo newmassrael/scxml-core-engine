@@ -1776,6 +1776,19 @@ mod tests {
         // a function of the policy is no field.
         assert!(!fields.covers("v_count", ""), "{:?}", fields.prefixes);
         assert!(!fields.names.contains("new"), "{:?}", fields.names);
+        // No fixed field begins as a built one does: `child_session_id` stood
+        // beside `child_<invoke id>`, and an `<invoke id="session_id">`
+        // declared it twice (docs/adr/0213).
+        for name in &fields.names {
+            assert!(
+                !fields
+                    .prefixes
+                    .iter()
+                    .any(|built| name.starts_with(built.as_str())),
+                "the fixed field `{name}` is a name the policy builds from a document id: {:?}",
+                fields.prefixes
+            );
+        }
     }
 
     /// A Kotlin dispatch or table split into parts (`kotlin/dispatch.kt.jinja2`)

@@ -142,8 +142,10 @@ sees.
 
 - The claim's document generates a Rust machine that compiles: the policy holds `session_id` and `v_session_id`,
   and `policy.session_id()` reads the variable.
-- Every generated Rust machine with a `sce-static` variable changes text. Rust machines are build outputs (ADR
-  0097), so a consumer generates again and nothing else moves.
+- Every generated Rust machine with a `sce-static` variable changes text. A Rust machine is a build output (ADR
+  0097); the two machines the specs crate commits (`tools/codegen/trees/specs.toml`) are generated again.
+- The fixture `static_session_named` is a machine of every lane's committed static-datamodel tree (Go, Kotlin,
+  Python, Swift), which are generated again to hold it.
 - The shape and the text of a saved state do not change: both are written from the ids.
 
 ### Migration
@@ -156,6 +158,8 @@ sees.
   the reader in front of the runtime's function for a caller that held the policy (`initial_state`, `within`).
   Its host reads `snapshot().data.<name>`. No document of the standard library or of the fixtures declares one
   (319 `sce-static` documents, 947 distinct ids, each asked of `rust_policy_methods`).
+- **The Rust policy has no field `child_session_id`.** It was public, written where a parent builds a child and
+  read by nothing generated and nothing in the runtime. A host that read it reads the child's `session_id`.
 - **A published variable named as another variable's member has no reader on four lanes** (D7): `v_x` on C++
   and Python, `vX` (so also `v_x`, which folds to it) on Kotlin and Swift. Beside a variable `x` such a document
   did not compile on Kotlin and Swift and read the wrong variable on Python; alone it loses a reader it had, and its
@@ -172,12 +176,16 @@ sees.
 | 4 | Two ids one fold makes equal, and an id a fold empties: refused where the document is read, for every lane, which needs a diagnostic of its own | Left open |
 | 5 | The Interpreter: the variables apart from the names the lowering and the language put in the script scope | Left open |
 | 6 | A forge Procedure on Rust reaches its data as `self.<snake_case id>`; its names are judged by `forge/declared_names.rs`, by a list, and are a different document kind from this record's | Left open |
+| 7 | The Rust `<assign>` and `<send idlocation>` arms for a machine with no script engine and no lowered statement write `self.<snake_case location>` (`actions/assign.rs.jinja2`, `actions/send.rs.jinja2`). A `sce-static` document does not reach them: each of its statements is lowered or refused. Whether any document does is not established | Left open |
+| 8 | The names the other lanes build from an invoke's id (`child_<id>` and its like) against their own fixed members: read for Rust here, not for the other six | Left open |
 
 The tests, each of which reads the generator's names from the generator:
 
 - `a_variables_member_is_no_member_the_generator_gives_a_machine` and
   `a_variables_reader_is_no_member_the_generator_gives_a_machine` (`static_lowering.rs`): D5 and D1 form 3, every
   lane.
+- `a_variable_spelled_as_a_member_has_no_reader_where_the_two_would_meet` (`static_lowering.rs`) and
+  `a_variable_spelled_as_another_variables_member_is_read_only_where_they_are_apart` (the file below): D7.
 - `a_rust_policy_declares_each_member_once_whatever_the_variables_are_named`
   (`sce-build/tests/a_static_datamodel_holds_every_variable_to_a_type.rs`): every name the generator gives a Rust
   policy is declared as a variable, the machine is generated, and its syntax tree declares each field and each

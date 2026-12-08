@@ -7283,3 +7283,62 @@ fn a_rust_policy_declares_each_member_once_whatever_the_variables_are_named() {
         "a host reads the variable through `session_id()`"
     );
 }
+
+/// docs/adr/0213, D7: a variable spelled as the member another is held in has
+/// no reader on a backend where the two would be one name. `v_gauge` is where
+/// C++ and Python hold `gauge`, and its camelCase, `vGauge`, where Kotlin and
+/// Swift do: beside `gauge` the Kotlin and Swift machines declared the
+/// property twice and the Python policy's attribute hid its method. Rust reads
+/// it, a function being no field.
+#[test]
+fn a_variable_spelled_as_another_variables_member_is_read_only_where_they_are_apart() {
+    let document = machine_of_variables(&["gauge".to_string(), "v_gauge".to_string()]);
+    let generated = |language: &str, extension: &str| -> String {
+        generated_sources(language, extension, &document).join("\n")
+    };
+    for (language, extension, read, withheld) in [
+        // The whole head of a reader: the snapshot's data and the values a
+        // parent hands hold a property of each variable under these names.
+        (
+            "kotlin",
+            "kt",
+            "val gauge: UInt get()",
+            "val vGauge: UInt get()",
+        ),
+        (
+            "swift",
+            "swift",
+            "public var gauge: UInt32 {",
+            "public var vGauge: UInt32 {",
+        ),
+        (
+            "python",
+            "py",
+            "    def gauge(self)",
+            "    def v_gauge(self)",
+        ),
+        (
+            "cpp",
+            "h",
+            "uint32_t gauge() const",
+            "uint32_t v_gauge() const",
+        ),
+    ] {
+        let source = generated(language, extension);
+        assert!(
+            source.contains(read),
+            "{language}: `gauge` is read through `{read}`:\n{source}"
+        );
+        assert!(
+            !source.contains(withheld),
+            "{language}: `{withheld}` would be the member `gauge` is held in:\n{source}"
+        );
+    }
+    let rust = generated("rust", "rs");
+    for reader in ["pub fn gauge(&self)", "pub fn v_gauge(&self)"] {
+        assert!(
+            rust.contains(reader),
+            "rust: a function meets no field, so `{reader}` is written:\n{rust}"
+        );
+    }
+}

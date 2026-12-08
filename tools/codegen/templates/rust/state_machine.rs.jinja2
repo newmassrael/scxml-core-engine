@@ -2066,8 +2066,6 @@ pub struct {{ machine_name }}Policy{{ policy_generics_decl }} {
     // under no_std, so a machine is never instantiated as a child and this
     // identity is dead. Mirrors the `parent_external_queue` / `invoke` module gate.
     pub invoke_id: String,
-    // W3C SCXML 6.5: Child session ID for finalize origin matching.
-    pub child_session_id: String,
     // W3C SCXML C.1: the id of the session that invoked this one, whose
     // published location reaches it as `#_parent` does (docs/adr/0090);
     // empty for a session its host started.
@@ -2397,7 +2395,6 @@ Default::default()
 {% if not no_std %}
 {{ policy_field(form, "parent_external_queue", "None") }}
 {{ policy_field(form, "invoke_id", "String::new()") }}
-{{ policy_field(form, "child_session_id", "String::new()") }}
 {{ policy_field(form, "parent_session_id", "String::new()") }}
 {% endif %}
 {% if model.test_component %}

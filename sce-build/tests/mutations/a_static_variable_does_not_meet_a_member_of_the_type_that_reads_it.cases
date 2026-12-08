@@ -44,12 +44,12 @@ PY
 
 mutation_case "Python asks only its keywords" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "(!crate::reader_names::reader_is_taken(Language::Python, &spelled, machine))",
-     "(!{ let _ = machine; crate::reader_names::is_reserved_word(Language::Python, &spelled) })")
+     "(!crate::reader_names::reader_is_taken(Language::Python, &spelled, machine)",
+     "(!{ let _ = machine; crate::reader_names::is_reserved_word(Language::Python, &spelled) }")
 PY
 
 mutation_case "C++ asks only its keywords" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "(!crate::reader_names::reader_is_taken(Language::Cpp, &spelled, machine)).then_some(spelled)",
-     "(!{ let _ = machine; crate::reader_names::is_reserved_word(Language::Cpp, &spelled) }).then_some(spelled)")
+     "(!crate::reader_names::reader_is_taken(Language::Cpp, &spelled, machine)",
+     "(!{ let _ = machine; crate::reader_names::is_reserved_word(Language::Cpp, &spelled) }")
 PY

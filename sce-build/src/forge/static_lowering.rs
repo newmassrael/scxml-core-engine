@@ -3530,6 +3530,25 @@ pub trait StaticTarget {
     fn reader_name(&self, id: &str, _machine: &str) -> Option<String> {
         Some(self.field_name(id))
     }
+    /// Whether `spelled` is the member this target holds some variable in: a
+    /// name in the variables' own prefix ([`Self::field_name`]). A target
+    /// whose reader and members are names of one namespace gives a variable
+    /// spelled so no reader (docs/adr/0213, D7), whether or not the document
+    /// declares the other variable: `v_x` is where a variable `x` is held, and
+    /// a reader does not come and go with another variable's declaration.
+    fn holds_a_variable_as(&self, spelled: &str) -> bool {
+        // What every member begins with: the member of `x`, less `x` in the
+        // case the target writes it.
+        let probe = self.field_name("x");
+        let Some(own) = probe.strip_suffix('x').or_else(|| probe.strip_suffix('X')) else {
+            return false;
+        };
+        !own.is_empty()
+            && spelled.strip_prefix(own).is_some_and(|rest| {
+                crate::scxml_identifier::is_code_identifier(rest)
+                    && self.field_name(rest) == spelled
+            })
+    }
     /// How a statement or a guard reaches the field named `name`.
     fn field_ref(&self, name: &str) -> String;
     /// How a variable's initial value reaches the field named `name` of a
@@ -5495,11 +5514,13 @@ impl StaticTarget for KotlinTarget {
         format!("v{}", filters::to_pascal_case(id.to_string()))
     }
     // The author's name in the case a Kotlin property is written in, and none
-    // for a name the language reserves or the class already holds a property by.
+    // for a name the language reserves, the class already holds a property by,
+    // or a variable is held in: the reader is a property beside the fields.
     fn reader_name(&self, id: &str, _machine: &str) -> Option<String> {
         let spelled = filters::to_camel_case(id.to_string());
         (!crate::reader_names::is_reserved_word(Language::Kotlin, &spelled)
-            && !crate::reader_names::kotlin_machine_holds_property(&spelled))
+            && !crate::reader_names::kotlin_machine_holds_property(&spelled)
+            && !self.holds_a_variable_as(&spelled))
         .then_some(spelled)
     }
     fn field_ref(&self, name: &str) -> String {
@@ -18324,7 +18345,10 @@ impl StaticTarget for CppTarget {
     // language reserves or the policy or the machine already has a member by.
     fn reader_name(&self, id: &str, machine: &str) -> Option<String> {
         let spelled = id.replace(['.', '-'], "_");
-        (!crate::reader_names::reader_is_taken(Language::Cpp, &spelled, machine)).then_some(spelled)
+        // A member function and a data member are one name of the class.
+        (!crate::reader_names::reader_is_taken(Language::Cpp, &spelled, machine)
+            && !self.holds_a_variable_as(&spelled))
+        .then_some(spelled)
     }
     fn field_ref(&self, name: &str) -> String {
         name.to_string()
@@ -21716,8 +21740,10 @@ impl StaticTarget for PythonTarget {
     // (`crate::reader_names`), and none for a name the language reserves.
     fn reader_name(&self, id: &str, machine: &str) -> Option<String> {
         let spelled = id.replace(['.', '-'], "_");
-        (!crate::reader_names::reader_is_taken(Language::Python, &spelled, machine))
-            .then_some(spelled)
+        // An attribute of the object hides a method of its class by the name.
+        (!crate::reader_names::reader_is_taken(Language::Python, &spelled, machine)
+            && !self.holds_a_variable_as(&spelled))
+        .then_some(spelled)
     }
     fn field_ref(&self, name: &str) -> String {
         format!("self.{name}")
@@ -28388,8 +28414,10 @@ impl StaticTarget for SwiftTarget {
     // name the language reserves or the class already holds a member by.
     fn reader_name(&self, id: &str, machine: &str) -> Option<String> {
         let spelled = filters::to_camel_case(id.to_string());
-        (!crate::reader_names::reader_is_taken(Language::Swift, &spelled, machine))
-            .then_some(spelled)
+        // The reader is a property beside the properties that hold variables.
+        (!crate::reader_names::reader_is_taken(Language::Swift, &spelled, machine)
+            && !self.holds_a_variable_as(&spelled))
+        .then_some(spelled)
     }
     fn field_ref(&self, name: &str) -> String {
         format!("self.{name}")
@@ -39532,6 +39560,59 @@ mod tests {
             }
             assert!(asked > 0, "{language:?}: the generator's members are read");
         }
+    }
+
+    /// docs/adr/0213, D7: where a reader and the members are names of one
+    /// namespace, a variable spelled as the member of another has no reader,
+    /// declared beside it or alone. Rust keeps a function apart from a field,
+    /// Go an exported name from an unexported one, and C11 writes `get_` on
+    /// every reader, so those three read it. Turns red where one of the four
+    /// stops asking `holds_a_variable_as`.
+    #[test]
+    fn a_variable_spelled_as_a_member_has_no_reader_where_the_two_would_meet() {
+        for &language in Language::ALL {
+            let target = target_for(language).expect("every backend lowers sce-static");
+            let member = target.field_name("x");
+            assert!(
+                target.holds_a_variable_as(&member),
+                "{language:?}: `{member}` holds the variable `x`"
+            );
+            assert!(
+                !target.holds_a_variable_as("x") && !target.holds_a_variable_as("vault"),
+                "{language:?}: a name outside the prefix holds no variable"
+            );
+            // The member of `x` as an id, and the snake_case id a backend that
+            // writes PascalCase folds to it.
+            for id in [member.as_str(), "v_x"] {
+                let reader = target.reader_name(id, "M");
+                match language {
+                    Language::Kotlin | Language::Swift | Language::Python | Language::Cpp => {
+                        assert_eq!(
+                            reader, None,
+                            "{language:?}: the reader of `{id}` would be a member's name"
+                        );
+                    }
+                    Language::Rust | Language::Go | Language::C11 => {
+                        let reader = reader.unwrap_or_else(|| {
+                            panic!("{language:?}: `{id}` is read, its reader meets no member")
+                        });
+                        assert!(
+                            language == Language::Rust || !target.holds_a_variable_as(&reader),
+                            "{language:?}: the reader `{reader}` of `{id}` is a member's name"
+                        );
+                    }
+                }
+            }
+            // A name that only begins as the prefix does keeps its reader.
+            assert!(
+                target.reader_name("vault", "M").is_some(),
+                "{language:?}: `vault` is read"
+            );
+        }
+        let rust = target_for(Language::Rust).expect("Rust lowers sce-static");
+        assert_eq!(rust.reader_name("v_x", "M").as_deref(), Some("v_x"));
+        let c11 = target_for(Language::C11).expect("C11 lowers sce-static");
+        assert_eq!(c11.reader_name("v_x", "M").as_deref(), Some("get_v_x"));
     }
 
     /// The claim docs/adr/0213 answers: a Rust policy holds a `session_id`,
