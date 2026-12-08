@@ -457,6 +457,11 @@ pub enum Construct {
     /// A text codec, a `<sce:print>` (docs/adr/0163, D15; docs/adr/0185, D9):
     /// the model holds no string, so no translation writes the text it makes.
     TextCodec,
+    /// A `<sce:lift>` (docs/adr/0087, section 2.1; docs/adr/0163, D15): the
+    /// value a text reads as, or the refusal of the text, which the model
+    /// would choose among every value of the schema and every code, and no
+    /// translation chooses yet.
+    TextLift,
 }
 
 impl fmt::Display for Construct {
@@ -578,6 +583,11 @@ impl fmt::Display for Construct {
             Construct::TextCodec => f.write_str(
                 "a <sce:print>, a text codec: the model holds no string, so no translation \
                  writes the text it makes (docs/adr/0163, D15)",
+            ),
+            Construct::TextLift => f.write_str(
+                "a <sce:lift>, a text read as a value of a schema: the model reads no text, \
+                 and no translation chooses the value or the refusal it answers yet \
+                 (docs/adr/0163, D15)",
             ),
             Construct::Inductive(id) => write!(
                 f,
@@ -5397,6 +5407,12 @@ impl<'m> Writer<'m> {
             // docs/adr/0185, D9: a print is refused as the text codec it is.
             "sce_print" => {
                 self.refuse(place, Construct::TextCodec);
+                None
+            }
+            // docs/adr/0163, D15: a lift is refused as the reader of a text
+            // it is.
+            "sce_lift" => {
+                self.refuse(place, Construct::TextLift);
                 None
             }
             "sce_append" => self.static_append(place, action, trigger, d),
@@ -11181,6 +11197,25 @@ mod tests {
         .enumerate()
         {
             let expected = format!("transition {transition} of state `a`: {expected}");
+            assert!(
+                found.contains(&expected),
+                "missing {expected:?} in {found:#?}"
+            );
+        }
+    }
+
+    /// docs/adr/0163, D15, over the fixture every lane runs: a `<sce:lift>`
+    /// is refused by a `Construct` of its own where it is written, each one.
+    /// Turns red if it is refused as an element with no translation, or
+    /// dropped in silence.
+    #[test]
+    fn a_lift_is_refused_by_name_by_the_model_generator() {
+        let found = refused(&static_file("static_lift.scxml"), Options::default());
+        for transition in 0..2 {
+            let expected = format!(
+                "transition {transition} of state `lifting`: {}",
+                Construct::TextLift
+            );
             assert!(
                 found.contains(&expected),
                 "missing {expected:?} in {found:#?}"
