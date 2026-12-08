@@ -4653,6 +4653,10 @@ impl SCXMLParser {
         // or not.
         crate::forge::host_handle::check(&model, diag_label)?;
         crate::forge::link_dial::check(&model, diag_label)?;
+        // docs/adr/0111, D3: the link each send over a link hands its value to,
+        // held to the row it names and the fields it gives, and written on the
+        // statement for the judge of its values and for each lane's lowering.
+        crate::forge::link_send::resolve(&mut model, diag_label)?;
 
         // SCE Accepted Subset §2.15 — under `datamodel="sce-static"` every
         // expression is judged against the typed scope here, after the
@@ -6155,13 +6159,22 @@ impl SCXMLParser {
             }
         }
 
-        // SCE_MESH.md §13 path B — SCXML purity: sce:qos / sce:pattern /
-        // sce:reply-event / sce:reply-timeout / sce:deadline / sce:priority
-        // attributes on <send> were removed. Stage 2 enforcement: presence
-        // of any removed attribute is a hard build error
-        // (`ValidationError::RemovedAttribute`). No migration tolerance
-        // remains — third-party documents must migrate before building
-        // against Session E1 or later.
+        Self::refuse_removed_send_attributes(elem, model, &action.event)
+    }
+
+    /// SCE_MESH.md §13 path B — SCXML purity: sce:qos / sce:pattern /
+    /// sce:reply-event / sce:reply-timeout / sce:deadline / sce:priority
+    /// attributes on <send> were removed. Stage 2 enforcement: presence
+    /// of any removed attribute is a hard build error
+    /// (`ValidationError::RemovedAttribute`). No migration tolerance
+    /// remains — third-party documents must migrate before building
+    /// against Session E1 or later. Asked of every `<send>`, whatever its
+    /// type, so a send over a link does not read past one either.
+    fn refuse_removed_send_attributes(
+        elem: &roxmltree::Node,
+        model: &SCXMLModel,
+        event: &str,
+    ) -> Result<(), crate::forge::error::Located<crate::forge::error::ForgeError>> {
         use crate::forge::error::ValidationError;
         for removed_attr in [
             "qos",
@@ -6177,14 +6190,130 @@ impl SCXMLParser {
                     &model.name,
                     ValidationError::RemovedAttribute {
                         attribute: format!("sce:{removed_attr}"),
-                        event: if action.event.is_empty() {
+                        event: if event.is_empty() {
                             None
                         } else {
-                            Some(action.event.clone())
+                            Some(event.to_string())
                         },
                     },
                 ));
             }
+        }
+        Ok(())
+    }
+
+    /// docs/adr/0111, D3: `<send type="sce:link" targetexpr="H" event="E">`, a
+    /// send over a link, read as the statement `sce_link_send`
+    /// ([`crate::forge::link_send`]) and not as a `<send>`: it queues no event,
+    /// waits for no delay, mints no id and addresses no session, so none of
+    /// what [`Self::parse_send_action`] derives for a send is derived for it.
+    ///
+    /// The shapes it cannot have are refused here, where they are written
+    /// (`scxml/static-datamodel-rule`): under any data model but `sce-static`,
+    /// with an attribute or a child of `<send>` it does not take, and without
+    /// the `event` that names its row or the `targetexpr` that names its
+    /// instance. What the handle names, and the row and the fields the
+    /// `<param>`s give, are judged where the document's imports are resolved
+    /// ([`crate::forge::link_send::resolve`]).
+    fn parse_link_send_action(
+        elem: &roxmltree::Node,
+        action: &mut Action,
+        model: &SCXMLModel,
+        source_name: &str,
+    ) -> Result<(), crate::forge::error::Located<crate::forge::error::ForgeError>> {
+        use crate::forge::link_send::{construct, ACTION_TYPE, SEND_TYPE, UNWRITTEN_ATTRIBUTES};
+        let event = elem.attribute("event").unwrap_or("").trim();
+        let refused = |at: &roxmltree::Node, observed: &str, rule: String| {
+            crate::forge::parser::located(
+                at,
+                source_name,
+                ScxmlSemanticError::StaticDatamodelRule {
+                    construct: construct(event),
+                    datamodel: model.datamodel.as_str().to_string(),
+                    rule,
+                    state: owning_state(elem),
+                    observed: Some(observed.to_string()),
+                },
+            )
+        };
+        if model.datamodel != Datamodel::SceStatic {
+            return Err(refused(
+                elem,
+                SEND_TYPE,
+                "a send over a link exists only under datamodel=\"sce-static\": the instance is \
+                 named by a handle and the value by typed fields, which need every value typed \
+                 (docs/adr/0111, D3)"
+                    .to_string(),
+            ));
+        }
+        for &(attribute, why) in UNWRITTEN_ATTRIBUTES {
+            if elem.attribute(attribute).is_some() {
+                return Err(refused(
+                    elem,
+                    attribute,
+                    format!("`{attribute}` is written, and {why} (docs/adr/0111, D3)"),
+                ));
+            }
+        }
+        for attribute in ["targets", "types"] {
+            if crate::sce_attr::read(elem, attribute).is_some() {
+                return Err(refused(
+                    elem,
+                    &format!("sce:{attribute}"),
+                    format!(
+                        "`sce:{attribute}` is written, and it lists what an expression of a send \
+                         of an Event I/O Processor may name, which a send over a link is not \
+                         (docs/adr/0111, D3)"
+                    ),
+                ));
+            }
+        }
+        if let Some(content) = scxml_child(elem, "content") {
+            return Err(refused(
+                &content,
+                "content",
+                "a send over a link has no <content>: it gives each field of the row's value by \
+                 a <param> that names it (docs/adr/0111, D3)"
+                    .to_string(),
+            ));
+        }
+        if event.is_empty() {
+            return Err(refused(
+                elem,
+                SEND_TYPE,
+                "a send over a link names the row of the link it encodes by event, an \
+                 <sce:outbound event> of the link, and this one names none (docs/adr/0111, D3)"
+                    .to_string(),
+            ));
+        }
+        if elem.attribute("targetexpr").unwrap_or("").trim().is_empty() {
+            return Err(refused(
+                elem,
+                SEND_TYPE,
+                "a send over a link names the instance it sends over by targetexpr, a handle \
+                 the machine holds, and this one names none (docs/adr/0111, D3)"
+                    .to_string(),
+            ));
+        }
+        Self::refuse_removed_send_attributes(elem, model, event)?;
+        action.action_type = ACTION_TYPE.to_string();
+        action.send_type = SEND_TYPE.to_string();
+        action.event = event.to_string();
+        action.targetexpr = elem.attribute("targetexpr").unwrap_or("").to_string();
+        action.id = elem.attribute("id").unwrap_or("").to_string();
+        for param_elem in scxml_children(elem, "param") {
+            check_param_attributes(&param_elem, source_name)?;
+            action.params.push(Param {
+                name: param_elem.attribute("name").unwrap_or("").to_string(),
+                name_spelling: AttributeSpelling::of(&param_elem, None, "name"),
+                expr: param_elem.attribute("expr").unwrap_or("").to_string(),
+                expr_spelling: AttributeSpelling::of(&param_elem, None, "expr"),
+                location: param_elem.attribute("location").unwrap_or("").to_string(),
+                location_spelling: AttributeSpelling::of(&param_elem, None, "location"),
+                envelope_metadata: false,
+                source_location: source_location_of(&param_elem, source_name),
+                ..Param::default()
+            });
         }
         Ok(())
     }
@@ -6421,6 +6550,13 @@ impl SCXMLParser {
                     // it. See `SCXMLModel::internal_queue_events`.
                     model.internal_queue_events.insert(action.event.clone());
                 }
+            }
+            // docs/adr/0111, D3: a send over a link is no send of an Event I/O
+            // Processor, and is read as the statement it is.
+            (true, "send")
+                if child.attribute("type") == Some(crate::forge::link_send::SEND_TYPE) =>
+            {
+                Self::parse_link_send_action(child, &mut action, model, source_name)?;
             }
             (true, "send") => {
                 self.parse_send_action(child, &mut action, model, source_name)?;

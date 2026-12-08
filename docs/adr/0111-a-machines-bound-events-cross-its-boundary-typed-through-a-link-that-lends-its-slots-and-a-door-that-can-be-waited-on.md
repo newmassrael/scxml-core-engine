@@ -1717,3 +1717,63 @@ following.
   model.
 - **What remains**: the send, the listeners, and the machine talking to itself over a loopback link; and, with the
   Rust coupling over the bounded inbox, its latch, its stop and its tally.
+
+## Amendment, 2026-12-08: the send over a link, as a document writes it
+
+D3 says `<send type="sce:link" target="peer_link" event="E">` is open, append and arm in one, for a link whose outbound
+row encodes a whole frame, that its failure places `error.communication` on the internal queue, and that `target` is
+an expression of the link's handle type. The statement is now read and judged, in the language-neutral part of the
+build; no lane writes it yet, and each refuses it by name. D3 leaves open how the instance is named, how the value
+is said, what the statement is among a document's sends, which links it is written for and what a failure is called.
+Reading it decided the following.
+
+- **It is a statement of its own.** It is written as a `<send>` and is no send of an Event I/O Processor
+  (§scxml-6.2): it queues no event, waits for no delay, mints no id a `<cancel>` names and addresses no session. So the
+  build holds it under a tag of its own, `sce_link_send`, told by the literal `type="sce:link"`, and nothing that asks
+  what a document's sends deliver, route or schedule reads it as one of them: the row it names is no event of the
+  machine, and it costs the internal queue what its failure raises and nothing else. Rejected: reading it as a
+  `<send>` whose type every reader of a send would have to test for.
+- **`targetexpr` names the instance, and `target` is refused.** D3's example writes `target`, and says in the same
+  breath that the value is an expression of the link's handle type. A `target` is a literal, and no literal names an
+  instance: the machine's table mints each handle as it runs. So the handle is written where SCXML writes an
+  expression, `targetexpr`, and is one of two things: a variable of the link's handle type (`link:<alias>`), or the
+  `_event.data.link` of a transition every event of which carries a handle of one link. The link is therefore known
+  where the document is read, and so are the row and its codec. Any other expression is refused: a handle is written
+  whole from a handle, never computed (D1).
+- **The value is said field by field.** Each field of the value the row's codec encodes is given by one `<param>`
+  that names it, by `expr` or by `location`, and every field is given exactly once: the codec encodes the value
+  whole, and a field left out would be sent as whatever stood there. Each value is held to its field's type as a
+  field of a typed request is, an integer of a width the field's range holds whole, a real no wider than the
+  field's, a truth value into a `bool`, and never narrowed. `<content>`, `namelist`, `sce:targets` and `sce:types`
+  are refused.
+- **A row a statechart can say holds numbers and truth values, all of them its own.** A codec that takes a flag input
+  from its caller, one a field of which the encoding derives (a count, a length), and one that holds a text, a byte
+  string, an enumeration, a list, a record or a value that may be absent are rows the link's host sends. Such a row is
+  no refusal of the link or of its import; a send that names it is refused, in words that say which of these the
+  codec is. The other shapes are added where a document needs one, each with the lowering that carries it.
+- **Only a link that declares no stage.** D3 gives the statement to a link whose row encodes a whole frame. A link
+  that batches (`<sce:stages>`) builds each frame on a stage, of the messages appended to it, and its one-message
+  frame is the `Link` operation's open, append and arm, which the statement does not spell yet. A send over such a
+  link is refused by name.
+- **What it does not write.** `eventexpr` and `typeexpr`: the row and the type are read where the document is built.
+  `delay` and `delayexpr`: the frame is handed to the link's driver where the statement runs. `idlocation`: nothing
+  is queued for a `<cancel>` to name, so no id is minted; the id a failure carries as `_event.sendid` is the one the
+  statement writes as `id`, and a statement with none carries none. An attribute removed from every `<send>`
+  (`sce:qos` and the rest) is refused on this one as on any other.
+- **Only under `datamodel="sce-static"`**, as the import of a link is: the handle and the fields are typed values.
+- **What a failure is called.** A send the link or its instance refuses raises `error.communication`, with the
+  reason the outcome is (ADR 0106 #111): `staleLink` for a handle the table no longer holds, `poolExhausted`,
+  `pastLimit`, `encodeRefused`, `backpressureDrop`, and `sendFailed` for what the driver refuses otherwise. A machine
+  no host serves a sender for raises `error.execution`, as a send to a processor no host registered does. A failed
+  send ends its block, as any failed statement does (§scxml-4.9). The sender is called inside the macrostep and
+  answers before the statement ends, so it does not block.
+- **Every refusal is `scxml/static-datamodel-rule`**, where the statement, or the attribute or `<param>` refused, is
+  written: the shape where it is read, the handle, the row and the fields where the document's imports resolve, and
+  each value with the document's other typed expressions. No diagnostic code is added.
+- **The lanes.** The Rust and C11 lanes, which write the machines of links, refuse a document that writes the
+  statement by its name until each lowers it; every other lane refuses the import of the link, as before.
+- **The fixtures**: `tests/forge/conformance/link_events/link_events_speaker.scxml`, which sends over
+  `link_events_spoken.scxml`, whose rows are encoded into a buffer of the instance, and over
+  `link_events_spoken_pooled.scxml`, whose row is encoded into a slot of a transmit pool.
+- **What remains**: the statement's lowering in Rust and in C11; the listeners; and the machine talking to itself
+  over a loopback link; and, with the Rust coupling over the bounded inbox, its latch, its stop and its tally.

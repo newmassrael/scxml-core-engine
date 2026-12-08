@@ -395,6 +395,7 @@ pub fn check(
         type_scope: crate::forge::value_path::statechart_scope(model),
         text_templates: &model.imported_text_templates,
         text_codecs: &model.imported_text_codecs,
+        link_kinds: &model.link_kinds,
         enum_documents: &model.enum_documents.by_alias,
         marks: crate::forge::sensitivity::Marks::of_statechart(model),
         codec_aliases: model
@@ -1739,6 +1740,10 @@ struct Judge<'a> {
     /// The text codecs the document imports, by alias: what a
     /// `<sce:lift codec>` reads a text by (docs/adr/0163, D12).
     text_codecs: &'a std::collections::BTreeMap<String, crate::forge::text_lift::ImportedTextCodec>,
+    /// The links the document imports ([`SCXMLModel::link_kinds`]): what a send
+    /// over one reads the fields of the value its row encodes from
+    /// (docs/adr/0111, D3).
+    link_kinds: &'a [crate::model::LinkKind],
     /// The enum documents the document imports, by alias: what tells a value of
     /// an enum hole's enum from a value of another document's.
     enum_documents:
@@ -7299,6 +7304,78 @@ impl<'a> Judge<'a> {
         ))
     }
 
+    /// A send over a link (`<send type="sce:link">`, docs/adr/0111, D3): the
+    /// value of each `<param>`, held to the field of the value its row encodes
+    /// that it names, as a field of a typed request is held
+    /// ([`Self::request_scalar_value`]): an integer of a width the field's range
+    /// holds whole, a real no wider than the field's, a truth value into a
+    /// `bool`, and never a narrowed one, since the codec writes the field as
+    /// its type and what a narrowing dropped would be sent.
+    ///
+    /// Which link the statement sends over, that the link declares the row and
+    /// that the `<param>`s name every field of its value once, were held where
+    /// the document's imports were resolved
+    /// ([`crate::forge::link_send::resolve`]), which wrote the link on the
+    /// statement; a statement that names none is left to that refusal.
+    fn link_send(
+        &self,
+        ctx: &TypeCtx<'_>,
+        action: &Action,
+        state: &str,
+    ) -> Result<(), Located<ForgeError>> {
+        self.record_reads(&action.targetexpr);
+        let Some(value) = action
+            .link_send
+            .and_then(|kind| self.link_kinds.get(kind))
+            .and_then(|kind| kind.transmit.row(&action.event))
+            .and_then(|row| row.value.as_ref().ok())
+        else {
+            return Ok(());
+        };
+        for param in &action.params {
+            let Some((_, field)) = value.fields.iter().find(|(id, _)| *id == param.name) else {
+                continue;
+            };
+            let wire = WireParam::of_param(param);
+            let written = wire.written;
+            let want = InferredType::from_sce_type(field);
+            // The field is the place the value lands in, so a literal in it
+            // takes the field's type, and one the field's type cannot hold is
+            // refused where it is written.
+            let ty = self.expr(ctx, written, wire.spelling, Expected::Hint(want))?;
+            let given = match (ty, want) {
+                (
+                    InferredType::UntypedInt,
+                    InferredType::Int { .. } | InferredType::Float { .. },
+                )
+                | (InferredType::UntypedFloat, InferredType::Float { .. }) => want,
+                _ => ty.wire_param_slot().unwrap_or(ty),
+            };
+            if let Err(why) =
+                self.request_scalar_value(ctx, written, None, want, given, TextForBytes::Refused)
+            {
+                let at = wire.source_location;
+                return Err(self.rule_at(
+                    format!(
+                        "<param name=\"{}\"> of {}",
+                        param.name,
+                        crate::forge::link_send::construct(&action.event)
+                    ),
+                    &format!(
+                        "a send over a link says the value its row encodes field by field, and \
+                         {why}: a field takes a value its type holds, never a narrowed one \
+                         (docs/adr/0111, D3)"
+                    ),
+                    at.and_then(|l| l.line),
+                    at.and_then(|l| l.col),
+                    state,
+                    written,
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// [`Self::request_field_value`]'s judgement of a value `given` for a field
     /// whose type is the scalar `want` and whose bound is `max_size`: why the
     /// field cannot hold it, if it cannot.
@@ -7910,6 +7987,7 @@ impl<'a> Judge<'a> {
                     ));
                 }
             }
+            "sce_link_send" => self.link_send(ctx, action, state)?,
             "sce_put" => self.put(ctx, action, state)?,
             "sce_remove" => self.remove(ctx, action, state)?,
             "sce_call" => self.call(ctx, action, state)?,

@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine that sends over the links it imports (docs/adr/0111, D3, as amended
+  2026-12-08): link_events_spoken.scxml as `spoken`, whose rows are encoded
+  into a buffer of the instance, and link_events_spoken_pooled.scxml as
+  `pooled`, whose row is encoded into a slot of a transmit pool.
+
+    * the host's open of an instance (`spoken.opened`, `pooled.opened`) is
+      kept in `peer` and in `lane`;
+    * `ask` sends a query over `peer`, its window read from a variable, and
+      counts in `asked`; `tell` sends one over `lane` and counts in `told`;
+    * a frame of message id 9 an instance of `spoken` receives is sent back
+      over the instance it came in on, named by the event's own handle, and
+      counted in `echoed`; any other frame is counted in `heard`;
+    * a send that fails ends its block, so its count is not made: one the link
+      or its instance refuses raises error.communication, counted in
+      `failed`, and one no host serves raises error.execution, counted in
+      `unserved`.
+
+  Each field of a row's value is given by a <param> that names it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_speaker" initial="speaking">
+  <sce:import kind="link" src="link_events_spoken.scxml" as="spoken"/>
+  <sce:import kind="link" src="link_events_spoken_pooled.scxml" as="pooled"/>
+  <datamodel>
+    <data id="peer" sce:type="link:spoken"/>
+    <data id="lane" sce:type="link:pooled"/>
+    <data id="window" sce:type="uint8" expr="4"/>
+    <data id="asked" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="told" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="echoed" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="heard" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="failed" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="unserved" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="speaking">
+    <transition event="spoken.opened">
+      <assign location="peer" expr="_event.data.link"/>
+    </transition>
+    <transition event="pooled.opened">
+      <assign location="lane" expr="_event.data.link"/>
+    </transition>
+    <transition event="ask">
+      <send type="sce:link" targetexpr="peer" event="spoken.query.send" id="ask">
+        <param name="query_id" expr="7"/>
+        <param name="window" location="window"/>
+      </send>
+      <assign location="asked" expr="asked + 1"/>
+    </transition>
+    <transition event="tell">
+      <send type="sce:link" targetexpr="lane" event="pooled.query.send" id="tell">
+        <param name="query_id" expr="8"/>
+        <param name="window" expr="window"/>
+      </send>
+      <assign location="told" expr="told + 1"/>
+    </transition>
+    <!-- A transition's _event.data is the record of the one event it is on:
+         the frame's own handle names the instance the answer goes back over. -->
+    <transition event="spoken.frame" cond="_event.data.msg_id === 9">
+      <send type="sce:link" targetexpr="_event.data.link" event="spoken.frame.send">
+        <param name="msg_id" expr="_event.data.msg_id"/>
+        <param name="payload_len" expr="0"/>
+      </send>
+      <assign location="echoed" expr="echoed + 1"/>
+    </transition>
+    <transition event="spoken.frame">
+      <assign location="heard" expr="heard + 1"/>
+    </transition>
+    <transition event="error.communication">
+      <assign location="failed" expr="failed + 1"/>
+    </transition>
+    <transition event="error.execution">
+      <assign location="unserved" expr="unserved + 1"/>
+    </transition>
+    <transition event="stop" target="stopped"/>
+  </state>
+  <final id="stopped"/>
+</scxml>

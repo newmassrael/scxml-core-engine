@@ -5551,6 +5551,11 @@ fn parse_scxml_action_body(
                 }
             }
         }
+        // docs/adr/0111, D3: a send of the type of a link is the statement
+        // that sends over one, as the parser reads it.
+        if a.send_type == crate::forge::link_send::SEND_TYPE {
+            a.action_type = crate::forge::link_send::ACTION_TYPE.to_string();
+        }
     } else if let Some((location, expr)) = t.split_once(" = ") {
         a.action_type = "assign".to_string();
         a.location = undo(location, line.number)?;

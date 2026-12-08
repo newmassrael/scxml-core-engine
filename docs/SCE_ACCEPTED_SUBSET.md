@@ -13212,6 +13212,50 @@ the entry's fields.
   and a row's event an imported event schema types too is
   `validation/link-row-typed-twice`.
 
+A machine sends over an instance it holds by `<send type="sce:link">` (ADR
+0111, D3, as amended 2026-12-08): one value of a row the link's
+`<sce:outbound>` declares, encoded by the row's codec as one frame and handed
+to the link's driver before the statement ends.
+
+```xml
+<transition event="ask">
+  <send type="sce:link" targetexpr="peer" event="session.query.send" id="ask">
+    <param name="query_id" expr="7"/>
+    <param name="window" location="window"/>
+  </send>
+</transition>
+```
+
+- `event` names the row, and `targetexpr` the instance: a variable of the
+  link's handle type, or the `_event.data.link` of a transition every event of
+  which carries a handle of one link. Each field of the value the row's codec
+  encodes is given once by a `<param>` that names it, and its value is held to
+  the field's type, never narrowed. `id` is the `_event.sendid` a failure
+  carries.
+- The statement is no send of an Event I/O Processor: it queues no event,
+  schedules nothing and mints no id, and the row is no event of the machine. A
+  failure the link or its instance answers raises `error.communication`, and a
+  machine no host serves a sender for raises `error.execution`; either ends the
+  block.
+- A statechart says a value of numbers and truth values. A row whose codec
+  takes a flag input from its caller, holds a field its encoding derives, or
+  holds a text, a byte string, an enumeration, a list, a record or a value that
+  may be absent is the host's to send, and so is every row of a link that
+  batches (`<sce:stages>`).
+- **Refused by name** on every backend for now, the Rust and C11 backends among
+  them, until each lowers the statement: `generate/unsupported-feature`.
+- **Validation**, each `scxml/static-datamodel-rule`: the statement under any
+  other data model; a `target`, an `eventexpr`, a `typeexpr`, a `delay`, a
+  `delayexpr`, an `idlocation`, a `namelist`, a `sce:targets`, a `sce:types` or
+  a `<content>`; no `event` or no `targetexpr`; a `targetexpr` that is no
+  handle of a link, or the event's handle where the content is run for no
+  event, for an event that carries none, or for events of two links; a link
+  that batches; a row the link of the handle does not declare, or one whose
+  value a statechart cannot say; a `<param>` that names no field of the value,
+  a field given twice, given no value or given by none; and a value its field
+  does not hold whole. An attribute removed from every `<send>` is
+  `validation/removed-attribute`.
+
 A stream carries bytes, not frames, and a link finds where each of its frames
 ends one of two ways, which it states on its framer (ADR 0111, amendment of
 2026-12-07). Unless it says otherwise the link writes a length of its own in

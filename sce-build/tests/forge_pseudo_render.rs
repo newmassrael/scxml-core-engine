@@ -1710,3 +1710,69 @@ fn a_link_renders_the_event_it_signals_by_and_reads_back() {
         unpseudo::ir_for_comparison(&lk).expect("serializes"),
     );
 }
+
+/// A send over a link (docs/adr/0111, D3) is on its machine's page as the
+/// `<send>` it is written as, of the link's type, and reads back as the
+/// statement it is. Red if the renderer has no arm for the statement, which
+/// then leaves the page, or if the reader leaves a send of the link's type a
+/// `send`.
+#[test]
+fn a_send_over_a_link_renders_as_its_send_and_reads_back_as_the_statement() {
+    use sce_build::forge::link_send::{ACTION_TYPE, SEND_TYPE};
+    use sce_build::model::{Action, Param, SCXMLModel, State};
+
+    let send = Action {
+        action_type: ACTION_TYPE.to_string(),
+        send_type: SEND_TYPE.to_string(),
+        event: "spoken.query.send".to_string(),
+        targetexpr: "peer".to_string(),
+        id: "ask".to_string(),
+        params: vec![Param {
+            name: "query_id".to_string(),
+            expr: "7".to_string(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut state = State {
+        id: "s0".to_string(),
+        ..Default::default()
+    };
+    state.on_entry_blocks = vec![vec![send]];
+    let mut m = SCXMLModel {
+        name: "m".to_string(),
+        initial: "s0".to_string(),
+        ..Default::default()
+    };
+    m.states.insert("s0".to_string(), state);
+
+    let page = render(&ForgeDocument::Statechart(Box::new(m))).unwrap();
+    assert!(
+        page.contains(
+            "    on entry:\n      send spoken.query.send:\n        to-expr peer\n        \
+             type sce:link\n        id ask\n        param query_id = 7\n"
+        ),
+        "the statement is on the page as the send it is written as; got:\n{page}"
+    );
+    let back = match unpseudo::parse(&page) {
+        Ok(ForgeDocument::Statechart(back)) => back,
+        Ok(_) => panic!("the page reads back as a statechart"),
+        Err(refused) => panic!("line {}: {}", refused.line, refused.why),
+    };
+    let read = &back.states["s0"].on_entry_blocks[0][0];
+    assert_eq!(read.action_type, ACTION_TYPE);
+    assert_eq!(
+        (
+            read.send_type.as_str(),
+            read.event.as_str(),
+            read.targetexpr.as_str(),
+            read.id.as_str()
+        ),
+        (SEND_TYPE, "spoken.query.send", "peer", "ask")
+    );
+    assert_eq!(read.params.len(), 1);
+    assert_eq!(
+        (read.params[0].name.as_str(), read.params[0].expr.as_str()),
+        ("query_id", "7")
+    );
+}

@@ -60,7 +60,7 @@ pub(crate) const ERROR_PREFIX: &str = "error.invoke.";
 
 /// The handle an event of a link's table carries, as an expression of the
 /// event's data reads it.
-const OPENED_HANDLE: &str = "_event.data.link";
+pub(crate) const OPENED_HANDLE: &str = "_event.data.link";
 
 /// The attributes of the W3C `<invoke>` a dial does not write: the link it
 /// dials is `sce:link`'s, the locator its `<param>`'s, and its type fixed.
@@ -342,6 +342,12 @@ pub fn read_kinds(
                 .into(),
             ));
         };
+        // The link's own imports resolve against the directory its document is
+        // read from.
+        let link_dir = crate::forge::stdlib::resolve(base_dir, &import.src)
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
         let kind = LinkKind {
             alias: import.alias.clone(),
             link: link.name.clone(),
@@ -354,6 +360,7 @@ pub fn read_kinds(
             blocks: link.backpressure == BackpressurePolicy::Block,
             rows: Vec::new(),
             framer: String::new(),
+            transmit: crate::forge::link_rows::send_side(&link, &link_dir, &parsed.imports),
             line: import.line,
         };
         for event in kind.table_events() {

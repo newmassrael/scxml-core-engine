@@ -4497,7 +4497,9 @@ fn render_scxml_action_body(a: &crate::model::Action, traced: &Traced<'_>, out: 
                 });
             }
         }
-        "send" => render_send(a, out),
+        // docs/adr/0111, D3: a send over a link is written as a send is, and
+        // told from one by its type.
+        "send" | "sce_link_send" => render_send(a, out),
         // A `sce-static` list's statements, in the form an algorithm's
         // `<sce:append>` already renders — one statement, one spelling.
         "sce_append" if a.on_full.is_empty() && a.limit.is_empty() && a.outcome.is_empty() => out

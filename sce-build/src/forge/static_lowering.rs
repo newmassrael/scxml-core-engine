@@ -23671,6 +23671,11 @@ impl CTarget {
                 // The machine ends a host handle through its door
                 // (docs/adr/0111, D3, [`StaticTarget::host_handle_end`]).
                 "sce_handle_end" => {}
+                // A send over a link is named as the document writes it
+                // (docs/adr/0111, D3).
+                "sce_link_send" => {
+                    return Some(crate::forge::link_send::construct(&action.event));
+                }
                 // A test component's statements are calls on its runtime
                 // context (docs/SCE_TEST_PROFILE.md §12.3,
                 // [`StaticTarget::test_statement`]).
@@ -31049,6 +31054,14 @@ fn lower_action(
                     ))
                 })?;
             rewrites.note_element(action.spellings.get("handle"), &action.native_code);
+        }
+        // docs/adr/0111, D3: a send over a link is a statement of the machine
+        // that keeps the link's table, and no target spells it yet.
+        "sce_link_send" => {
+            return Err(GenerateError::unsupported(format!(
+                "{} has no {lang} lowering yet (docs/adr/0111, D3)",
+                crate::forge::link_send::construct(&action.event)
+            )));
         }
         "sce_clear" => {
             let list = action.location.trim();

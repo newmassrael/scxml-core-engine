@@ -2082,6 +2082,13 @@ fn unsupported_action(action: &Action) -> Option<String> {
         // declares no kind of names no variable of a handle's type, which the
         // parser refuses before this.
         "sce_handle_end" => Some("a <sce:handle-end>".to_string()),
+        // docs/adr/0111, D3: a document that imports a link is refused whole
+        // (`JsTarget::unsupported`); a send over one in a document that imports
+        // none names no handle of a link, which the parser refuses before this.
+        "sce_link_send" => Some(format!(
+            "a <send type=\"{}\">",
+            crate::forge::link_send::SEND_TYPE
+        )),
         other => Some(format!("a <{other}> action")),
     }
 }
