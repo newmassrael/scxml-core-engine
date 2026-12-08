@@ -29,7 +29,10 @@
 //!   length of a gated payload, gated by the same flag) follows the flag and says
 //!   nothing back. A gate of any other form (a disjunction, a flag-input, a
 //!   chain's membership) names no one flag to set, so it is a [`Check`] the
-//!   measure holds a source to.
+//!   measure holds a source to;
+//! - a field or a flag the document fixes (`sce:fixed`, `fixed`) holds the one
+//!   value its declaration states ([`Derivation::Fixed`], docs/adr/0100 §3),
+//!   derived from the declaration alone.
 //!
 //! Everything else is presented, a header flag bit among it: a flag that says
 //! something the content does not (a header bit that marks an interest as a
@@ -44,7 +47,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::forge::codec_constraints::TagPartition;
+use crate::forge::codec_constraints::{fixed_values, TagPartition};
 use crate::forge::codec_totality::child_alias;
 use crate::forge::generator::{collect_parent_tag_derivations, ImportContext};
 use crate::forge::model::{
@@ -137,6 +140,10 @@ pub enum Derivation {
     /// (docs/adr/0065 §6 R4c): the value the arm the value holds gives it, or
     /// the one it has while the value holds no arm.
     ArmOf { gates: Vec<GateVar> },
+    /// The one value the document fixes the element to (`sce:fixed` on a
+    /// field, `fixed` on a flag; docs/adr/0100 §3): derived from the
+    /// declaration alone, so nothing the value says reaches it.
+    Fixed { value: u64 },
 }
 
 /// A body or an arm whose codec says a flag-input the parent binds to one of
@@ -676,6 +683,8 @@ impl Derivation {
             Derivation::ChainContinuation { chains } => chains.len(),
             Derivation::PresenceOf { gated } => gated.len(),
             Derivation::VariantTag { .. } | Derivation::ArmOf { .. } => 1,
+            // The declaration is the source: no field of the value is.
+            Derivation::Fixed { .. } => 0,
             // The arms of one variant are one source: one of them is there.
             Derivation::BoundInput { binders } => {
                 let embeds = binders
@@ -684,6 +693,54 @@ impl Derivation {
                     .count();
                 embeds + usize::from(binders.iter().any(|b| matches!(b.site, BindSite::Arm)))
             }
+        }
+    }
+
+    /// The declaration that derives the element, as a refusal names it beside
+    /// another that states the element too
+    /// (`codec/constraint-on-derived-element`): what it derives the element
+    /// from, and the attribute or element that says so.
+    pub fn declared_by(&self) -> String {
+        fn quoted<'a>(names: impl Iterator<Item = &'a str>) -> String {
+            names
+                .map(|name| format!("'{name}'"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+        match self {
+            Derivation::LengthOf { contents } => format!(
+                "the length of {} (sce:length-field)",
+                quoted(contents.iter().map(|c| c.field.as_str()))
+            ),
+            Derivation::CountOf { lists } => format!(
+                "the count of {} (count=)",
+                quoted(lists.iter().map(String::as_str))
+            ),
+            Derivation::EncodedLengthOf { bodies } => format!(
+                "the encoded length of {} (sce:length-from)",
+                quoted(bodies.iter().map(String::as_str))
+            ),
+            Derivation::VariantTag { .. } => "the tag of the codec's variant".to_string(),
+            Derivation::ParentTag { embeds } => format!(
+                "the dispatch of {} (<sce:variant-dispatch>)",
+                quoted(embeds.iter().map(String::as_str))
+            ),
+            Derivation::ChainContinuation { chains } => format!(
+                "the end of the chain {} (entry-flag-name)",
+                quoted(chains.iter().map(String::as_str))
+            ),
+            Derivation::PresenceOf { gated } => format!(
+                "the presence of {} (sce:present-if)",
+                quoted(gated.iter().map(|g| g.field.as_str()))
+            ),
+            Derivation::BoundInput { binders } => format!(
+                "the input {} says (<sce:flag-bind>)",
+                quoted(binders.iter().map(|b| b.site.element(&b.alias)))
+            ),
+            Derivation::ArmOf { gates } => {
+                format!("the gate {} (sce:present-if)", spell_gates(gates))
+            }
+            Derivation::Fixed { value } => format!("the fixed value {value:#x}"),
         }
     }
 
@@ -722,6 +779,9 @@ impl Derivation {
             (Derivation::VariantTag { .. }, Derivation::VariantTag { .. }) => {}
             // A flag is read by one disjunction.
             (Derivation::ArmOf { .. }, Derivation::ArmOf { .. }) => {}
+            // One attribute fixes an element: a second is the same one read
+            // twice.
+            (Derivation::Fixed { .. }, Derivation::Fixed { .. }) => {}
             _ => unreachable!("absorb is called for derivations of one kind"),
         }
     }
@@ -771,6 +831,7 @@ impl fmt::Display for Derivation {
                 write!(f, "input-of({})", each.join(", "))
             }
             Derivation::ArmOf { gates } => write!(f, "arm-of({})", spell_gates(gates)),
+            Derivation::Fixed { value } => write!(f, "fixed({value:#x})"),
         }?;
         if self.sources() > 1 {
             f.write_str(" [the sources agree in size]")?;
@@ -899,6 +960,36 @@ impl CodecRoles {
         self.derived()
             .filter(|(_, by)| by.len() > 1)
             .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// The elements the document fixes that a declaration of another kind
+    /// derives too (docs/adr/0100 §3), each with that other derivation: a
+    /// length or count field, a variant's tag or a flag it covers, a
+    /// dispatched flag. An element one declaration derives is stated by no
+    /// other, so a codec that holds one is refused
+    /// (`codec/constraint-on-derived-element`).
+    pub fn fixed_and_derived(&self) -> Vec<(&ElementId, &Derivation)> {
+        fn other(by: &[Derivation]) -> Option<&Derivation> {
+            by.iter().find(|d| !matches!(d, Derivation::Fixed { .. }))
+        }
+        self.derived()
+            .filter(|(_, by)| by.iter().any(|d| matches!(d, Derivation::Fixed { .. })))
+            .filter_map(|(id, by)| {
+                // What derives the element itself, or, of a flag, the carrier
+                // it is a flag of whole: a tag that is the whole carrier
+                // covers every flag of it.
+                let whole = match id {
+                    ElementId::Flag { field, .. } => {
+                        match self.role_of(&ElementId::Field(field.clone())) {
+                            Some(Role::Derived(carrier)) => other(carrier),
+                            _ => None,
+                        }
+                    }
+                    ElementId::Field(_) | ElementId::Variant => None,
+                };
+                other(by).or(whole).map(|second| (id, second))
+            })
             .collect()
     }
 
@@ -1241,6 +1332,22 @@ pub fn classify_with(
                 );
             }
         }
+    }
+
+    // An element the document fixes is derived from its declaration alone
+    // (docs/adr/0100 §3), the one reading of which is `fixed_values`. A
+    // declaration of another kind that derives it too leaves it ambiguous,
+    // which the validators refuse before any encode is planned
+    // ([`CodecRoles::fixed_and_derived`]).
+    for fixed in fixed_values(model) {
+        let id = match fixed.flag {
+            Some(flag) => ElementId::Flag {
+                field: fixed.field,
+                flag,
+            },
+            None => ElementId::Field(fixed.field),
+        };
+        derive(id, Derivation::Fixed { value: fixed.value });
     }
 
     for parent in collect_parent_tag_derivations(model, imports) {

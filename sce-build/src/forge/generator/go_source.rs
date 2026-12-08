@@ -1444,6 +1444,10 @@ fn wire_carrier(
             // Set by the chain that holds the entry; a frame of the entry
             // alone carries the bit the value presents.
             Derive::ChainContinuation => {}
+            Derive::Fixed { .. } => unreachable!(
+                "`{carrier}.{flag}`: a codec that fixes a value is refused by name before it \
+                 is printed (`prints_fixed_value`)"
+            ),
         }
     }
     format!(

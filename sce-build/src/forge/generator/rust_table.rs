@@ -1737,6 +1737,14 @@ fn derivations(
             // The tag is derived once, into the bits the variant's tag reads,
             // by the variant's row, whichever flags of its field it covers.
             Derive::VariantTag => {}
+            // A value the document fixes is checked against the frame by the
+            // decode (docs/adr/0100 §3), a refusal no row of a table makes.
+            Derive::Fixed { .. } => {
+                return Err(NotATable(format!(
+                    "the document fixes `{}`, and no row of a table holds a frame to a value",
+                    derived.element
+                )))
+            }
             Derive::ParentTag(_) | Derive::ArmFlag { .. } => {
                 return Err(NotATable(format!(
                     "the encode derives `{}` from the arm a body or a group holds, which no table states",

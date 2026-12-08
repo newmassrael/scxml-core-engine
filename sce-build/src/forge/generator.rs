@@ -16766,6 +16766,10 @@ fn render_codec(
     validate_cross_codec_chain_entry_id(m, every_import)?;
     // docs/adr/0100 §1.1: a chain does not end on a flag its entry's tag covers.
     validate_cross_codec_chain_end_outside_entry_tag(m, imports)?;
+    // docs/adr/0100 §3: an element the document fixes takes no other
+    // derivation, and a chain ends on no flag its entry fixes.
+    validate_codec_fixed_values_underived(m, imports)?;
+    validate_cross_codec_chain_end_unfixed(m, imports)?;
     let chain_masks = chain_identifier_masks(m, imports);
 
     // RFC flag inversion: parent-local cross-doc validator
@@ -21177,6 +21181,123 @@ pub(crate) fn validate_cross_codec_chain_end_outside_entry_tag(
                         chain.id
                     ),
                     derived_by: format!("the tag of the variant of '{}'", entry.document_name),
+                },
+            ))
+            .at_line(chain.line));
+        }
+    }
+    Ok(())
+}
+
+/// docs/adr/0100 §3: an element the document fixes takes no other derivation.
+/// A length or count field, a variant's tag or a flag it covers, and a flag an
+/// import's `<sce:variant-dispatch>` names are each derived by the declaration
+/// that names them, and `fixed` would state the element a second time: the
+/// encode could write one of the two only, and the decode would hold a frame
+/// to a number its content does not say. Judged from the codec's roles, the
+/// one classification of what derives each element
+/// ([`crate::forge::codec_roles::CodecRoles::fixed_and_derived`]), with the
+/// imports resolved, since a dispatched flag is declared on an import.
+pub(crate) fn validate_codec_fixed_values_underived(
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Result<(), ForgeError> {
+    use crate::forge::codec_roles::ElementId;
+    use crate::forge::error::ValidationError;
+
+    let roles = crate::forge::codec_roles::classify(m, imports);
+    let Some((id, other)) = roles.fixed_and_derived().into_iter().next() else {
+        return Ok(());
+    };
+    let field_of = |name: &str| m.fields.iter().find(|f| f.id == name);
+    // The element, the attribute that fixes it as its author wrote it, and
+    // the row it is written on.
+    let (element, declaration, line) = match id {
+        ElementId::Field(name) => {
+            let field = field_of(name);
+            (
+                format!("the field '{name}'"),
+                format!(
+                    "sce:fixed=\"{}\" on field '{name}'",
+                    field.map(|f| f.fixed_text.as_str()).unwrap_or_default()
+                ),
+                field.and_then(|f| f.line),
+            )
+        }
+        ElementId::Flag { field, flag } => {
+            let def = field_of(field).and_then(|f| f.flags.iter().find(|d| &d.name == flag));
+            (
+                format!("the flag '{field}.{flag}'"),
+                format!(
+                    "fixed=\"{}\" on <sce:flag name='{flag}'>",
+                    def.map(|d| d.fixed_text.as_str()).unwrap_or_default()
+                ),
+                def.and_then(|d| d.line),
+            )
+        }
+        // The arm of a variant is fixed by no attribute.
+        ElementId::Variant => return Ok(()),
+    };
+    Err(
+        ForgeError::Validation(Box::new(ValidationError::CodecConstraintOnDerivedElement {
+            codec: m.name.clone(),
+            element,
+            declaration,
+            derived_by: other.declared_by(),
+        }))
+        .at_line(line),
+    )
+}
+
+/// docs/adr/0100 §3: a chain that ends on a flag of its entry codec
+/// (`terminate-on="entry-flag"`, `entry-flag-name`) that the entry codec
+/// fixes is refused: the chain sets the flag on every entry but the last, and
+/// the entry holds one value in it in every frame. The flag is the entry
+/// document's, so it is judged here, where the import is resolved.
+pub(crate) fn validate_cross_codec_chain_end_unfixed(
+    parent: &CodecModel,
+    imports: &[ImportContext],
+) -> Result<(), ForgeError> {
+    use crate::forge::error::ValidationError;
+
+    for chain in parent.fields.iter().filter(|f| f.is_tlv_chain()) {
+        let BitSize::TlvChain {
+            terminate_on: TlvTerminateStrategy::EntryFlag { flag_name },
+            ..
+        } = &chain.bit_size
+        else {
+            continue;
+        };
+        let Some(entry) = chain
+            .tlv_chain_body_alias
+            .as_deref()
+            .and_then(|alias| imports.iter().find(|i| i.alias == alias))
+        else {
+            continue;
+        };
+        let fixed = entry.codec_fields.iter().find_map(|carrier| {
+            carrier
+                .flags
+                .iter()
+                .find(|flag| &flag.name == flag_name && flag.fixed.is_some())
+                .map(|flag| (carrier, flag))
+        });
+        if let Some((carrier, flag)) = fixed {
+            return Err(ForgeError::Validation(Box::new(
+                ValidationError::CodecConstraintOnDerivedElement {
+                    codec: parent.name.clone(),
+                    element: format!(
+                        "the flag '{}.{flag_name}' of '{}'",
+                        carrier.id, entry.document_name
+                    ),
+                    declaration: format!(
+                        "<sce:tlv-chain id='{}' entry-flag-name=\"{flag_name}\">",
+                        chain.id
+                    ),
+                    derived_by: format!(
+                        "fixed=\"{}\" on <sce:flag name='{flag_name}'> of '{}'",
+                        flag.fixed_text, entry.document_name
+                    ),
                 },
             ))
             .at_line(chain.line));
@@ -32133,27 +32254,19 @@ pub(crate) fn prints_fixed_value(lang: crate::generator::Language) -> bool {
 }
 
 /// [`codec_construct_refusal`] of an element of `m` the document fixes
-/// (docs/adr/0100 §3), the first in wire order: a field, or a flag of one.
+/// (docs/adr/0100 §3), the first in wire order: a field, or a flag of one
+/// ([`crate::forge::codec_constraints::fixed_values`]).
 fn own_fixed_value_refusal(lang: crate::generator::Language, m: &CodecModel) -> Option<String> {
-    m.fields.iter().find_map(|f| {
-        if f.fixed.is_some() {
-            return Some(format!(
-                "codec '{}': the field '{}' holds a fixed value (sce:fixed), which has no \
-                 {lang:?} lowering yet",
-                m.name, f.id
-            ));
-        }
-        f.flags
-            .iter()
-            .find(|flag| flag.fixed.is_some())
-            .map(|flag| {
-                format!(
-                    "codec '{}': the flag '{}.{}' holds a fixed value (fixed), which has no \
-                     {lang:?} lowering yet",
-                    m.name, f.id, flag.name
-                )
-            })
-    })
+    crate::forge::codec_constraints::fixed_values(m)
+        .first()
+        .map(|fixed| {
+            format!(
+                "codec '{}': {} holds a fixed value ({}), which has no {lang:?} lowering yet",
+                m.name,
+                fixed.label(),
+                fixed.attribute()
+            )
+        })
 }
 
 /// Whether the backend of `lang` prints a gated arm whose fields name a build

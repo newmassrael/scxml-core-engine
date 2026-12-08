@@ -3607,15 +3607,18 @@ pub enum ValidationError {
         named: Vec<u64>,
     },
 
-    /// docs/adr/0100 §1.1: a declaration states an element another
+    /// docs/adr/0100 §1.1, §3: a declaration states an element another
     /// declaration of the codec derives, so the element would have two
     /// sources (docs/adr/0058 §1). `element` names it, `declaration` the one
-    /// refused and `derived_by` the other. The case this record raises it
-    /// for: a chain that ends on a flag of its entry codec (`entry-flag-name`)
-    /// whose variant's tag covers that flag, so the arm the entry holds and
-    /// the chain would both set it, and an entry's identity would depend on
-    /// where it stands. The repair is the author's: leave the flag out of
-    /// the tag (`tag-except`), or end the chain on another flag.
+    /// refused and `derived_by` the other. The cases it is raised for: a
+    /// chain that ends on a flag of its entry codec (`entry-flag-name`) whose
+    /// variant's tag covers that flag, so the arm the entry holds and the
+    /// chain would both set it, and an entry's identity would depend on where
+    /// it stands, or that the entry codec fixes; a fixed value (`fixed`,
+    /// `sce:fixed`) on a length or count field, a variant's tag or a flag it
+    /// covers, or a dispatched flag; and a `sce:present-if` that reads a fixed
+    /// flag. The repair is the author's: remove one of the two declarations
+    /// (for a flag a tag covers, leave it out of the tag with `tag-except`).
     #[error(
         "codec '{codec}': {declaration} states {element}, and {derived_by} derives it; an \
          element one declaration derives is stated by no other, so remove one of the two"
