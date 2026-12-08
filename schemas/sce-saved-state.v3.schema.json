@@ -359,7 +359,7 @@
       }
     },
     "value": {
-      "description": "A value as its sce:type writes it, as in format 2. A whole number up to 32 bits is a JSON number; a 64-bit one is a text holding its decimal digits. A real is a number, or one of the texts NaN, Infinity, -Infinity. A bool is a JSON boolean, a string a text, bytes an array of numbers 0 to 255, a list an array of its elements, a record an object keyed by its schema's field ids. A value of an optional type (optional<T>, docs/adr/0055) is null where it is absent and written as a value of T otherwise.",
+      "description": "A value as its sce:type writes it, as in format 2. A whole number up to 32 bits is a JSON number; a 64-bit one is a text holding its decimal digits. A real is a number, or one of the texts NaN, Infinity, -Infinity. A bool is a JSON boolean, a string a text, bytes the Latin-1 text of its bytes, each byte the character of that code point (docs/adr/0005, decision 2), a list an array of its elements, a record an object keyed by its schema's field ids. A value of an optional type (optional<T>, docs/adr/0055) is null where it is absent and written as a value of T otherwise.",
       "oneOf": [
         { "type": "null" },
         { "type": "number" },

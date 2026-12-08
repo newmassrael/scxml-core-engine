@@ -55,8 +55,9 @@ class StateRefusal(message: String) : Exception(message) {
  * same on every backend, so what one backend saved another can read. A
  * variable is keyed by its document id and written as its `sce:type` says: a
  * number, except a 64-bit integer, written as a text so no reader that holds
- * numbers as doubles loses its low bits; a byte string as an array of its
- * bytes; a record as an object of its fields; a list as an array.
+ * numbers as doubles loses its low bits; a byte string as the Latin-1 text
+ * of its bytes ([of]); a record as an object of its fields; a list as an
+ * array.
  *
  * A saved state is bound to the SHAPE of the document it was saved from — a
  * digest the generator computes of every state with its kind and parent and
