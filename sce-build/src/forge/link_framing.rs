@@ -75,7 +75,8 @@ pub enum HeaderJudge {
     Frame,
     /// The framer is its header alone and its decode of the header's bytes
     /// refuses none: every field a number of fixed width or a value of an open
-    /// enum, so every pattern of the header's bits is a value.
+    /// enum, none holding one value alone, so every pattern of the header's
+    /// bits is a value.
     Total,
     /// The framer is its header alone and its decode of the header's bytes can
     /// refuse one.
@@ -131,9 +132,14 @@ pub fn open_enums(imports: &[ForgeImport], dir: &Path) -> Vec<String> {
 /// every frame, reads a value from every pattern of its bits: a number, or a
 /// value of an enum whose set is open (`sce:strict-variants="false"`), its
 /// alias among `open_enums`. A closed enum refuses a carrier no variant
-/// declares (`UndeclaredEnumValue`), and any other type is held to refuse, so
+/// declares (`UndeclaredEnumValue`), a field or a flag of it that states the
+/// one value every frame holds (`fixed`, docs/adr/0100, section 3) refuses
+/// any other (`FixedValueMismatch`), and any other type is held to refuse, so
 /// that no header a decode can refuse is called total.
 fn read_is_total(field: &CodecField, open_enums: &[String]) -> bool {
+    if field.fixed.is_some() || field.flags.iter().any(|flag| flag.fixed.is_some()) {
+        return false;
+    }
     match &field.sce_type {
         SceType::Uint8
         | SceType::Uint16

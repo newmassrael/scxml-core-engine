@@ -7273,3 +7273,14 @@ its judgment.
 - **A generated link's judgment is `judge_header`** in both lanes (`<link>_judge_header` in C11), where a link whose
   length counts the whole frame wrote `header_ok`; neither is public. A Rust link of such a framing refuses a short
   length in `refuse_short` and a refused header in `refuse_lost`.
+
+## A framer's header that holds a fixed value can refuse a header (ADR 0100 section 3, ADR 0111)
+
+Landing: the commit that adds this section. No committed link frames a stream by a framer whose header holds a
+`fixed` field or flag, so no generated tree moves.
+
+- **A header field or flag that states the one value every frame holds is judged.** Its decode refuses any other
+  value (`FixedValueMismatch`), so a link that frames a stream by such a framer's header now reads it as one whose
+  header can be refused (`forge::link_framing::HeaderJudge::Refusing`): it gains `closes`, `is_lost` and the
+  framer's judgment, a refused header closes the instance, and nothing after it is read. It used to read such a
+  header as one that states a frame whatever it held, and refuse the frame whole.
