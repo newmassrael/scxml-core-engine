@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0100 §3): a fixed field ahead of a
+     variant. Every frame opens with epoch = 300, a VLE the decode reads
+     before the tag and holds to its value (fixed-value-mismatch); the tag
+     then names the arm as it does in codec_variant_dispatch. The value holds
+     the arm alone: epoch is the document's and the tag is the arm's.
+
+     Wire shape:
+       epoch  VLE u16, fixed 300 (0xAC 0x02)
+       kind   uint8, the tag of the variant
+       body   0x01 -> codec_variant_session_open,
+              0x02 -> codec_variant_session_close,
+              any other -> codec_variant_session_close -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_fixed_tagged">
+  <sce:import src="codec_variant_session_open.scxml" kind="codec" as="codec_variant_session_open"/>
+  <sce:import src="codec_variant_session_close.scxml" kind="codec" as="codec_variant_session_close"/>
+  <datamodel>
+    <sce:field id="epoch" sce:type="uint16" sce:byte="0" sce:bit-size="vle" sce:fixed="300"/>
+    <sce:field id="kind" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+    <sce:variant tag="kind">
+      <sce:arm value="0x01" type="codec_variant_session_open"/>
+      <sce:arm value="0x02" type="codec_variant_session_close" default="true"/>
+      <sce:default type="codec_variant_session_close"/>
+    </sce:variant>
+  </datamodel>
+</scxml>
