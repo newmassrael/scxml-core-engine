@@ -470,9 +470,6 @@
         break 'action_block;  // W3C SCXML 4.9: the error ends the block
 {% endif %}
     } else {
-{% elif action.idlocation and not action.native_idlocation %}
-    // W3C SCXML 6.2.4: Store sendid in idlocation
-    self.{{ action.idlocation | to_snake_case }} = send_id.to_string();
 {% endif %}
 {# W3C SCXML 6.2: Target resolution — the prologue's value, read once, and every
    dispatch branch below uses the resolved `_rt`. A target that names nothing

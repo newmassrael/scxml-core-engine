@@ -7395,6 +7395,64 @@ fn a_rust_policy_declares_each_member_once_whatever_the_variables_are_named() {
     );
 }
 
+/// A Rust machine writes a location only to the member of its variable. Two
+/// variables named as fields the policy has of its own (`session_id`,
+/// `actions`) are written by a `<send idlocation>` and by an `<assign>`, beside
+/// a twin whose variables are named for nothing: the machine writes the
+/// policy's own two fields exactly as often as the twin does, and each
+/// variable's member as often as the twin writes its. The arms that wrote
+/// `self.<snake_case location>` for a machine with neither a script engine nor
+/// a lowered statement are gone with nothing to reach them (docs/adr/0213).
+///
+/// Turns red where a write to a location is spelled as the location is named.
+#[test]
+fn a_rust_machine_writes_a_location_only_to_the_member_of_its_variable() {
+    let machine = |held: &str, counted: &str| {
+        format!(
+            r##"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="s" datamodel="sce-static">
+  <datamodel>
+    <data id="{held}" sce:type="string" sce:capacity="32" expr="''"/>
+    <data id="{counted}" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="s">
+    <onentry><send idlocation="{held}" event="e" delay="1s"/></onentry>
+    <transition event="go" type="internal">
+      <assign location="{counted}" expr="1"/>
+    </transition>
+  </state>
+  <final id="done"/>
+</scxml>
+"##
+        )
+    };
+    let named = generated_sources("rust", "rs", &machine("session_id", "actions")).join("\n");
+    let twin = generated_sources("rust", "rs", &machine("zqa", "zqb")).join("\n");
+    let writes = |source: &str, place: &str| source.matches(&format!("self.{place} = ")).count();
+    for (id, twin_id) in [("session_id", "zqa"), ("actions", "zqb")] {
+        assert_eq!(
+            writes(&named, id),
+            writes(&twin, id),
+            "the policy's own `{id}` is written as often as in a machine with no variable of the \
+             name:\n{named}"
+        );
+        assert_eq!(
+            writes(&named, &format!("v_{id}")),
+            writes(&twin, &format!("v_{twin_id}")),
+            "the variable `{id}` is written through its member as the twin's is:\n{named}"
+        );
+        assert!(
+            named.contains(&format!("self.v_{id}")),
+            "the variable `{id}` is held in `v_{id}`:\n{named}"
+        );
+    }
+    assert!(
+        writes(&named, "v_actions") > 0,
+        "the <assign> writes the variable's member:\n{named}"
+    );
+}
+
 /// docs/adr/0213, D7: a variable spelled as the member another is held in has
 /// no reader on a backend where the two would be one name. `v_gauge` is where
 /// C++ and Python hold `gauge`, and its camelCase, `vGauge`, where Kotlin and

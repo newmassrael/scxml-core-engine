@@ -1,7 +1,12 @@
 {# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
 {# SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael #}
 
-{# W3C SCXML 5.3: <assign> — three-way: script engine | static Kotlin | no-op #}
+{# W3C SCXML 5.3: <assign> through the script engine. A sce-static document's
+   is lowered and written by the dispatcher before this is included
+   (`action.native_code`, actions/_render.kt.jinja2), and outside that data
+   model the element is itself a cause of an engine
+   (`ScriptEngineCauseKind::AssignAction`), so no machine without one comes
+   here with an <assign> to write. #}
 {% import 'block_exit.kt.jinja2' as block_exit %}
 {% set assign_exit = block_exit.stmt(_in_foreach_body is defined and _in_foreach_body, in_run_block is defined and in_run_block) %}
 {% if model.needs_script_engine %}
@@ -51,6 +56,4 @@
             }
 {% endif %}
 {% endif %}
-{% elif action.location and action.expr %}
-            {{ action.location | to_camel_case }} = {{ action.expr }}
 {% endif %}

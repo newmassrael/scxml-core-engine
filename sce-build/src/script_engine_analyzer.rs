@@ -970,6 +970,105 @@ mod tests {
         );
     }
 
+    /// A document of the script data model that writes `content` in each
+    /// place a document holds executable content, by the name of the place.
+    fn at_every_site(content: &str) -> Vec<(&'static str, String)> {
+        let document = |states: String| {
+            format!(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="s" datamodel="ecmascript">
+                <datamodel><data id="x"/><data id="xs"/></datamodel>
+                {states}
+            </scxml>"#
+            )
+        };
+        let entered = |block: String| {
+            document(format!(
+                r#"<state id="s"><onentry>{block}</onentry></state>"#
+            ))
+        };
+        vec![
+            ("onentry", entered(content.to_string())),
+            (
+                "onexit",
+                document(format!(
+                    r#"<state id="s"><onexit>{content}</onexit></state>"#
+                )),
+            ),
+            (
+                "transition",
+                document(format!(
+                    r#"<state id="s"><transition event="go">{content}</transition></state>"#
+                )),
+            ),
+            (
+                "initial",
+                document(format!(
+                    r#"<state id="s"><initial><transition target="a">{content}</transition></initial><state id="a"/></state>"#
+                )),
+            ),
+            (
+                "history",
+                document(format!(
+                    r#"<state id="s" initial="a"><history id="h"><transition target="a">{content}</transition></history><state id="a"/></state>"#
+                )),
+            ),
+            (
+                "if",
+                entered(format!(r#"<if cond="In('s')">{content}</if>"#)),
+            ),
+            (
+                "elseif",
+                entered(format!(
+                    r#"<if cond="In('s')"><elseif cond="In('s')"/>{content}</if>"#
+                )),
+            ),
+            (
+                "else",
+                entered(format!(r#"<if cond="In('s')"><else/>{content}</if>"#)),
+            ),
+            (
+                "foreach",
+                entered(format!(
+                    r#"<foreach array="xs" item="x">{content}</foreach>"#
+                )),
+            ),
+        ]
+    }
+
+    /// Outside the static data model an `<assign>` and a `<send idlocation>`
+    /// each cost the document an engine wherever they are written, and the
+    /// templates lean on it: none has an arm that writes a location for a
+    /// machine with no engine and no lowered statement (docs/adr/0213). Turns
+    /// red where one of the two stops being a cause in a place a document can
+    /// write it, which is where such an arm would be reached.
+    #[test]
+    fn an_assign_and_an_idlocation_cost_an_engine_wherever_they_are_written() {
+        fn is_an_assign(kind: &ScriptEngineCauseKind) -> bool {
+            matches!(kind, ScriptEngineCauseKind::AssignAction { .. })
+        }
+        fn is_a_computed_send(kind: &ScriptEngineCauseKind) -> bool {
+            matches!(kind, ScriptEngineCauseKind::SendDynamicAttr { .. })
+        }
+        let written: [(&str, fn(&ScriptEngineCauseKind) -> bool); 2] = [
+            (r#"<assign location="x" expr="1"/>"#, is_an_assign),
+            (r#"<send event="e" idlocation="x"/>"#, is_a_computed_send),
+        ];
+        for (content, is_the_cause) in written {
+            for (site, document) in at_every_site(content) {
+                let model = parse(&document);
+                assert!(
+                    model
+                        .script_engine_causes
+                        .iter()
+                        .any(|cause| is_the_cause(&cause.kind)),
+                    "{content} in {site}: {:?}",
+                    model.script_engine_causes
+                );
+                assert!(model.needs_script_engine, "{content} in {site}");
+            }
+        }
+    }
+
     #[test]
     fn empty_document_has_no_causes() {
         let scxml = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="s">

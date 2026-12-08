@@ -3,19 +3,15 @@
 
 {# W3C SCXML 5.3/5.4: <assign> - Variable assignment. A statement lowered to
    Rust at generate time (`native_code`, a sce-static document's) is emitted
-   as it is, and ends its block when it can fail (W3C SCXML 4.9). #}
+   as it is, and ends its block when it can fail (W3C SCXML 4.9). Every other
+   <assign> is the script engine's: outside the static data model the element
+   is itself a cause of one (`ScriptEngineCauseKind::AssignAction`), and under
+   it the lowering writes the statement or refuses the document. There is no
+   third machine, so no arm writes a location as a field of the policy. #}
 {% import 'actions/_native_statement.rs.jinja2' as native %}
 {% if action.native_code %}
 // W3C SCXML 5.3: <assign location="{{ action.location }}">
 {{ native.emit(action, in_action_block is defined and in_action_block) }}
-{% elif not model.needs_script_engine %}
-{% if action.location and action.expr %}
-// W3C SCXML 5.3: <assign location="{{ action.location }}" expr="{{ action.expr }}">
-self.{{ action.location | to_snake_case }} = {{ action.expr | to_rust_string_expr }};
-{% elif action.location and action.content %}
-// W3C SCXML 5.3: <assign location="{{ action.location }}"> (inline content)
-self.{{ action.location | to_snake_case }} = {{ action.content | to_rust_string_expr }};
-{% endif %}
 {% else %}
 {% set loc = action.location | default("") %}
 {

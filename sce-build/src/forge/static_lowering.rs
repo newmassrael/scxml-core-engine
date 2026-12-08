@@ -39717,4 +39717,114 @@ mod tests {
             );
         }
     }
+
+    /// Under the static data model every `<assign>` leaves the walk as a
+    /// statement of the backend's own and every `<send idlocation>` as a write
+    /// of its variable, wherever the document writes them, or the document is
+    /// refused. So no template has an arm for one that is neither lowered nor
+    /// the script engine's (docs/adr/0213): the Rust and the Kotlin arms that
+    /// wrote the location as a member of the machine were reached by nothing.
+    /// Turns red where the walk leaves one of the two as the document wrote it.
+    #[test]
+    fn every_assign_and_idlocation_of_a_static_document_is_lowered_where_it_is_written() {
+        const WRITES: &str = r#"<assign location="count" expr="count + 1"/><send event="tick" idlocation="held" delay="1s"/>"#;
+        let document = |states: String| {
+            format!(
+                r##"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" initial="s" datamodel="sce-static">
+  <datamodel>
+    <data id="count" sce:type="uint32" expr="0"/>
+    <data id="held" sce:type="string" sce:capacity="32" expr="''"/>
+  </datamodel>
+  {states}
+</scxml>
+"##
+            )
+        };
+        let sites = [
+            (
+                "onentry",
+                format!(r#"<state id="s"><onentry>{WRITES}</onentry></state>"#),
+            ),
+            (
+                "transition",
+                format!(
+                    r#"<state id="s"><transition event="go" type="internal">{WRITES}</transition></state>"#
+                ),
+            ),
+            (
+                "if",
+                format!(
+                    r#"<state id="s"><transition event="go" type="internal"><if cond="count &gt; 0">{WRITES}<elseif cond="count &gt; 1"/>{WRITES}<else/>{WRITES}</if></transition></state>"#
+                ),
+            ),
+            (
+                "onexit",
+                format!(r#"<state id="s"><onexit>{WRITES}</onexit></state>"#),
+            ),
+            (
+                "initial",
+                format!(
+                    r#"<state id="s"><initial><transition target="a">{WRITES}</transition></initial><state id="a"/></state>"#
+                ),
+            ),
+            (
+                "history",
+                format!(
+                    r#"<state id="s" initial="a"><history id="h"><transition target="a">{WRITES}</transition></history><state id="a"/></state>"#
+                ),
+            ),
+        ];
+        type Lower = fn(&mut SCXMLModel, &str) -> Result<StaticLowering, GenerateError>;
+        let lanes: [(&str, Lower); 2] = [("rust", lower_rust), ("kotlin", lower_kotlin)];
+        // The places every committed machine writes content in: a refusal of
+        // one of these would leave the claim above with nothing under it.
+        let must_lower = ["onentry", "transition", "if"];
+        for (lane, lower_for) in lanes {
+            for (site, states) in &sites {
+                let Ok(mut model) =
+                    crate::parser::SCXMLParser::new().parse_string(&document(states.clone()), "m")
+                else {
+                    assert!(
+                        !must_lower.contains(site),
+                        "content in {site} is refused where it is read"
+                    );
+                    continue;
+                };
+                crate::analyzer::analyze(&mut model, "m.scxml");
+                if let Err(refused) = lower_for(&mut model, "M") {
+                    assert!(
+                        !must_lower.contains(site),
+                        "{lane} refuses content in {site}: {refused}"
+                    );
+                    continue;
+                }
+                let (mut assigns, mut identified) = (0usize, 0usize);
+                for block in model.content_blocks() {
+                    for action in block.actions() {
+                        action.walk(&mut |inner| {
+                            if inner.action_type == "assign" {
+                                assert!(
+                                    !inner.native_code.is_empty(),
+                                    "{lane}, {site}: an <assign> is left unlowered"
+                                );
+                                assigns += 1;
+                            }
+                            if inner.action_type == "send" && !inner.idlocation.is_empty() {
+                                assert!(
+                                    !inner.native_idlocation.is_empty(),
+                                    "{lane}, {site}: a <send idlocation> is left unlowered"
+                                );
+                                identified += 1;
+                            }
+                        });
+                    }
+                }
+                assert!(
+                    assigns > 0 && identified > 0,
+                    "{lane}, {site}: the walk found {assigns} <assign> and {identified} <send idlocation>"
+                );
+            }
+        }
+    }
 }

@@ -275,6 +275,34 @@ A stateful import (a codec, a filter) is a public member of the struct under its
 every kind that holds one, so an alias `done_data` is a field declared twice there too. It is the host's name
 (D1 form 3), not a private one, and it is the same on a validator: step 6c.
 
+## The arms nothing reached
+
+Three template arms wrote a location bare, as a member of the machine: `self.<snake_case location> = …` for a
+Rust `<assign>` (`actions/assign.rs.jinja2`), the same for the id of a Rust `<send idlocation>`
+(`actions/send.rs.jinja2`), and `<camelCase location> = …` for a Kotlin `<assign>` (`actions/assign.kt.jinja2`).
+Each was the arm for a machine with no script engine whose statement the static lowering had not written. No
+document is that machine:
+
+- **Outside the static data model** an `<assign>` is itself a cause of a script engine
+  (`ScriptEngineCauseKind::AssignAction`, raised for the element whatever it assigns), and so is a
+  `<send idlocation>` (`SendDynamicAttr`). The analysis walks every block the model holds content in
+  (`SCXMLModel::content_blocks`, and `Action::nested_blocks` below each action); a `<finalize>` is kept as text
+  and holds no action. `needs_script_engine` is the list of causes read as a flag, and nothing clears it.
+- **Under the static data model** those causes are the lowering's to pay, and it pays each or refuses the
+  document: every way out of the `<assign>` arm of `static_lowering::lower_action` writes `native_code` or
+  returns the refusal, and a `<send>` with an `idlocation` is given `native_idlocation`.
+
+No committed generated tree holds a line either Rust arm wrote. The arms are removed, not prefixed: an arm that
+cannot run cannot be tested, and one kept "in case" is where the next bare name is written. Without them a Rust
+`<assign>` that were neither would be written through the script engine the machine does not have, which does
+not compile, and that is the right failure for a state the analysis says cannot be. The two halves of the
+argument are held by tests, since the templates now lean on them:
+`an_assign_and_an_idlocation_cost_an_engine_wherever_they_are_written` (`script_engine_analyzer.rs`) and
+`every_assign_and_idlocation_of_a_static_document_is_lowered_where_it_is_written` (`static_lowering.rs`).
+
+Go and Swift have no such arm (their `<assign>` is the lowered statement or the engine's, and nothing else), and
+C++, C11 and Python write a location only through the engine or the lowered statement.
+
 ## Considered and rejected
 
 - **`check` refuses each name a lane reserves, naming the lane and the field** (the claim's second form). It moves
@@ -345,7 +373,7 @@ every kind that holds one, so an alias `done_data` is a field declared twice the
 | 6 | A forge Procedure on Rust: its data and helpers held under the variables' prefix, in the struct and among the parameters of `execute` (D10) | Landed |
 | 6b | A forge Procedure on C++, Go, Kotlin and C11 writes a datum beside members of the template's own ("A forge Procedure") | Left open |
 | 6c | A stateful import of a forge document is a public member under its alias on every kind that holds one (a procedure, a validator), beside the template's members | Left open |
-| 7 | The Rust `<assign>` and `<send idlocation>` arms for a machine with no script engine and no lowered statement write `self.<snake_case location>` (`actions/assign.rs.jinja2`, `actions/send.rs.jinja2`). A `sce-static` document does not reach them: each of its statements is lowered or refused. Whether any document does is not established | Left open |
+| 7 | The Rust `<assign>` and `<send idlocation>` arms, and the Kotlin `<assign>` arm, that wrote the location as a member of the machine where it has no script engine and no lowered statement: reached by no document, and removed ("The arms nothing reached") | Landed |
 | 8 | The names the other lanes build from an invoke's id (`child_<id>` and its like) against their own fixed members: read for Rust here, not for the other six | Left open |
 
 The tests, each of which reads the generator's names from the generator:
@@ -384,3 +412,8 @@ The tests, each of which reads the generator's names from the generator:
   an `impl` and an `execute` that declare each name once. `the_procedure_template_names_nothing_in_the_variables_prefix`
   (the same file) is D5 for that template, and `a_rust_procedure_holds_a_name_as_a_static_machine_holds_a_variable`
   (`forge/generator.rs`) holds the two spellings of the prefix to each other.
+- `a_rust_machine_writes_a_location_only_to_the_member_of_its_variable`
+  (`sce-build/tests/a_static_datamodel_holds_every_variable_to_a_type.rs`): two variables named as fields of the
+  policy, written by an `<assign>` and a `<send idlocation>`, beside a twin named for nothing; the policy's own
+  fields are written as often in both. With the two tests named in "The arms nothing reached", it is what stands
+  where the removed arms were.
