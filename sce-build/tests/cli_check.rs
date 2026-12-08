@@ -7,8 +7,12 @@
 // implementation:
 //
 //   1. **Same verdict.** For every document and every backend,
-//      `check -l X` agrees with `generate -l X` on both the exit code
-//      and the diagnostic code. `check` is not a validation subset that
+//      `check -l X` agrees with `generate --with-imports -l X` on both
+//      the exit code and the diagnostic code: a lone document is checked
+//      as the run that generates it with every document it reaches
+//      (SCE_FORGE.md, "A document set with what it imports"), so a
+//      document whose own unit is generated and whose import's is refused
+//      is refused by both. `check` is not a validation subset that
 //      happens to agree today — the agreement is the contract, and this
 //      test is what keeps the two call sequences from drifting apart as
 //      validators are added on one side only.
@@ -296,11 +300,19 @@ const MIN_COMPARED_PAIRS: usize = 390;
 /// The refusals are where a missing validator on one side shows up.
 const MIN_COMPARED_REFUSALS: usize = 20;
 
-/// `check -l X` and `generate -l X` reach the same verdict.
+/// `check -l X` and `generate --with-imports -l X` reach the same verdict.
+///
+/// A check judges every document the one it is given reaches as that run
+/// generates it, so that run is the one it is compared with. `generate` of
+/// the document alone writes one unit and says nothing of the units it
+/// imports: a Go unit that imports another, refused without a module path,
+/// refuses the check of a statechart that reaches it and not the generation
+/// of the statechart alone.
 ///
 /// The one intended difference is the filesystem: `generate` writes its
-/// output into the scratch directory, `check` writes nothing. Exit code
-/// and diagnostic code must match exactly.
+/// output into a scratch directory, `check` writes nothing. Exit code
+/// and diagnostic code must match exactly. Each pair is generated into a
+/// directory of its own, so no run meets the tree another wrote.
 #[test]
 fn check_and_generate_agree_on_every_document_and_backend() {
     let mut docs = corpus();
@@ -311,7 +323,6 @@ fn check_and_generate_agree_on_every_document_and_backend() {
     let axes_dir = ScratchDir::new("check-parity-axes");
     docs.extend(stage_synthetic_axes(axes_dir.path()));
 
-    let out_dir = ScratchDir::new("check-parity-out");
     let cwd = repo_root();
     let mut compared = 0usize;
     let mut refusals = 0usize;
@@ -320,10 +331,12 @@ fn check_and_generate_agree_on_every_document_and_backend() {
     for doc in &docs {
         let doc_str = doc.to_str().expect("fixture path is utf8");
         for backend in backends() {
+            let out_dir = ScratchDir::new("check-parity-out");
             let (gen_verdict, _) = run(
                 &[
                     "generate",
                     doc_str,
+                    "--with-imports",
                     "-l",
                     backend,
                     "-o",
