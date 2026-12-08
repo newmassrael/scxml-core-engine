@@ -9,7 +9,11 @@
 # machine through the seam's checked caller of that body. Its second
 # statechart, documents/signer.scxml, calls the standard seam
 # sce:std/crypto/mac.scxml, whose body the crate gives too
-# (src/keystore_mac.rs). The same seam dispenser.scxml is
+# (src/keystore_mac.rs). Its third statechart, documents/login.scxml, signs
+# a person in through an identity provider by the standard seam
+# sce:std/auth/identity.scxml (docs/adr/0212): the crate gives the seam's
+# body (src/host_identity.rs), and its test gives the world below it, a
+# provider double with a test for each refusal. The same seam dispenser.scxml is
 # generated for C11 through `sce_add_forge` by the probe `seam` of
 # tests/install_tree_consumer, which compiles c11/ beside this crate.
 #

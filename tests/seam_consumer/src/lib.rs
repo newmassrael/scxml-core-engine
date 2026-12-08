@@ -11,11 +11,20 @@
 //! `sce:std/crypto/mac.scxml`, and the units of that seam, its record and its
 //! enumeration; the crate gives that seam's body too,
 //! [`keystore_mac::KeystoreMac`]
-//! (`tests/the_signer_tags_through_the_standard_mac_seam.rs`).
+//! (`tests/the_signer_tags_through_the_standard_mac_seam.rs`). Its third
+//! machine, of `documents/login.scxml`, signs a person in through an identity
+//! provider by the standard seam `sce:std/auth/identity.scxml`
+//! (docs/adr/0212), whose body the crate gives as
+//! [`host_identity::HostIdentity`]; the world below it is the host's, and the
+//! provider double of
+//! `tests/a_person_signs_in_through_the_standard_identity_seam.rs` stands in
+//! for it.
 
-/// The units the build script generated: the machines `kiosk_sm` and
-/// `signer_sm`, the seams `dispenser` and `mac`, and the record `mac_tagged`
-/// and the enumeration `mac_outcome` of the standard seam, each of which a
+/// The units the build script generated: the machines `kiosk_sm`,
+/// `signer_sm` and `login_sm`, the seams `dispenser`, `mac` and `identity`,
+/// and the records and the enumerations of the standard seams (`mac_tagged`
+/// and `mac_outcome`; `identity_begun`, `identity_finished`,
+/// `identity_begin_outcome` and `identity_finish_outcome`), each of which a
 /// unit names as its sibling (`super::dispenser`), so all are declared in one
 /// module.
 pub mod generated {
@@ -23,4 +32,5 @@ pub mod generated {
 }
 
 pub mod cup_dispenser;
+pub mod host_identity;
 pub mod keystore_mac;
