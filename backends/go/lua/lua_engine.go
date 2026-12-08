@@ -138,6 +138,15 @@ func (e *LuaEngine) HasSession(sessionID string) bool {
 	return ok
 }
 
+// The engine answers where it holds the objects of its language.
+var _ sce.LanguageObjectHolder = (*LuaEngine)(nil)
+
+// HeldLanguageObjects is the table the shared ecma_semantics.lua holds Lua's
+// library and JSON under, which every session of this engine loads.
+func (e *LuaEngine) HeldLanguageObjects() string {
+	return "_sce_engine"
+}
+
 func (e *LuaEngine) getSession(sessionID string) (*session, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

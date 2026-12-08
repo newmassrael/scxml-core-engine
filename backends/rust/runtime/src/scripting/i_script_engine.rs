@@ -176,6 +176,22 @@ pub trait IScriptEngine: Send + Sync {
     /// if the syntax is valid. Used by the datamodel parser for early error detection.
     fn validate_expression(&self, session_id: &str, expression: &str) -> ScriptResult<bool>;
 
+    /// The name under which this engine holds the objects of its language
+    /// that text composed around an expression reads (the `JSON` of
+    /// `JSON.stringify(x)`), as its own language spells it; the empty string
+    /// for an engine whose composed text reads them by their own names.
+    ///
+    /// A document's variable is a global of the session under its id, and an
+    /// id may be `JSON`, so `JSON.stringify(x)` would ask the variable. The
+    /// shared Lua runtime (`sce/include/scripting/ecma_semantics.lua`) holds
+    /// the objects as members of `_sce_engine` when a session is made, and no
+    /// variable's id begins with `_`; an engine that loads it answers that
+    /// name. [`language_object`] reads an object through it. Matches C++
+    /// `IScriptEngine::heldLanguageObjects`.
+    fn held_language_objects(&self) -> &str {
+        ""
+    }
+
     // ════════════════════════════════════════
     // Variable Management
     // ════════════════════════════════════════
@@ -331,4 +347,14 @@ pub trait IScriptEngine: Send + Sync {
 
     /// Check whether a session exists.
     fn has_session(&self, session_id: &str) -> bool;
+}
+
+/// The object of the engine's language named `object`, read where `se` holds
+/// it ([`IScriptEngine::held_language_objects`]): a member of the name it
+/// answers, or the object's own name where it answers none.
+pub fn language_object(se: &dyn IScriptEngine, object: &str) -> String {
+    match se.held_language_objects() {
+        "" => object.to_string(),
+        held => format!("{held}.{object}"),
+    }
 }

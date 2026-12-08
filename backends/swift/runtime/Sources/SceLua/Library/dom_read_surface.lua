@@ -16,6 +16,12 @@
 -- It does not need an XML library of the platform: a Lua state that can run the ECMAScript library
 -- can read the markup, on every platform the engine runs on.
 
+-- Lua's own library, read where ecma_semantics.lua (loaded before this file) holds it: a document's
+-- variable is a global of this state under its id, and an id may be `error` or `table`.
+local error, ipairs, pcall, setmetatable, table, tonumber, utf8 =
+    _sce_engine.error, _sce_engine.ipairs, _sce_engine.pcall, _sce_engine.setmetatable,
+    _sce_engine.table, _sce_engine.tonumber, _sce_engine.utf8
+
 local ELEMENT, TEXT, CDATA, DOCUMENT = 1, 3, 4, 9
 
 local entities = { amp = "&", lt = "<", gt = ">", quot = '"', apos = "'" }

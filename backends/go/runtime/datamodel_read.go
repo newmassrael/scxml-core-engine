@@ -134,7 +134,9 @@ func ReadDatamodelBool(engine IScriptEngine, sessionID, name string) (bool, bool
 // the ENGINE's language, not the document's — a Lua-backed session is handed
 // Lua. `JSON.stringify(x)` is spelled the same in both, member access and a
 // call, in a language the datamodel clause requires that exact name to exist
-// in.
+// in. JSON is read where the engine holds it (LanguageObject): a document's
+// variable may be named JSON, and the Lua engine answers _sce_engine, so what
+// it is asked is _sce_engine.JSON.stringify(x).
 //
 // Why the answer is strict: the scalar readers refuse a value of another type
 // and so does this one. A variable declared [...] and later assigned 5 reports
@@ -149,7 +151,7 @@ func ReadDatamodelJSON(engine IScriptEngine, sessionID, name string) (string, bo
 	if engine == nil || sessionID == "" {
 		return "", false
 	}
-	value, err := engine.EvaluateExpression(sessionID, "JSON.stringify("+name+")")
+	value, err := engine.EvaluateExpression(sessionID, LanguageObject(engine, "JSON")+".stringify("+name+")")
 	if err != nil {
 		return "", false
 	}

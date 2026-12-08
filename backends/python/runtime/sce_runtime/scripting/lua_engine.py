@@ -306,10 +306,12 @@ def _install_ecmascript_builtins(runtime: Any) -> None:
         runtime,
         "the string concatenation metatable",
         """
+        -- `tostring` is read where ecma_semantics.lua, loaded below,
+        -- holds it: a document's variable may be named `tostring`.
         local mt = getmetatable("")
         if mt then
             mt.__add = function(a, b)
-                return tostring(a) .. tostring(b)
+                return _sce_engine.tostring(a) .. _sce_engine.tostring(b)
             end
         end
         """,
@@ -493,6 +495,11 @@ class LuaScriptEngine(IScriptEngine):
         except lupa.LuaError as exc:
             raise _script_error_of(exc) from exc
         return _lua_to_script_value(session, result)
+
+    def held_language_objects(self) -> str:
+        """The table the shared `ecma_semantics.lua` holds Lua's library
+        and `JSON` under, which every session of this engine loads."""
+        return "_sce_engine"
 
     def validate_expression(self, session_id: str, expression: str) -> bool:
         session = self._require_session(session_id)

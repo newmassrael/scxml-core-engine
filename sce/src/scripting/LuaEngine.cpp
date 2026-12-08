@@ -581,9 +581,11 @@ std::optional<std::string> LuaEngine::registerBuiltins(lua_State *L, const std::
         -- (i.e., at least one operand is a non-numeric string). For two numeric
         -- strings like "5"+"3", Lua auto-coerces to numbers (result: 8, not "53")
         -- — a known limitation that does not affect W3C SCXML conformance.
+        -- `tostring` is read where ecma_semantics.lua, loaded below, holds it:
+        -- a document's variable may be named `tostring`.
         local mt = getmetatable('')
         if mt then
-            mt.__add = function(a, b) return tostring(a) .. tostring(b) end
+            mt.__add = function(a, b) return _sce_engine.tostring(a) .. _sce_engine.tostring(b) end
         end
 
         -- ECMAScript: property access on non-objects returns undefined (nil), not error
