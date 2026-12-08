@@ -284,6 +284,7 @@ pub fn derive(documents: &[PathBuf], limits: Limits<'_>) -> Result<Manifest, Unr
                 w3c_verdict: false,
                 events: limits.outside,
                 slots: limits.slots,
+                given: document_model::Given::default(),
             },
         )
         .map_err(Unread::Formal)?;
