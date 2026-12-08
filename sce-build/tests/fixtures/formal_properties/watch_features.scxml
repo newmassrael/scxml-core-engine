@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0172, D3 and ADR 0057: the features watch.scxml is written
+     against, each a defect of its timer. `unarmed` builds a watch that is
+     not armed where it is asked for in the instant the door opened, and
+     `stale-timer` one a door closed in the instant it was asked for does
+     not cancel, so a property of when the watch comes due is judged of the
+     variants that have a defect as well as of the one that has none. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="feature-model" name="watch_features">
+  <sce:feature name="unarmed"/>
+  <sce:feature name="stale-timer"/>
+</scxml>

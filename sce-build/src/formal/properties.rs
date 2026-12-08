@@ -848,6 +848,15 @@ fn write_as(
             ));
         }
     }
+    // docs/adr/0172, D3: a send with a delay comes due against the instant
+    // the machine reads, by a clock of the module.
+    let clock = match Clock::of(&machine.tables) {
+        Ok(clock) => clock,
+        Err(problem) => {
+            problems.push(problem);
+            None
+        }
+    };
     if !problems.is_empty() {
         return Err(FormalError::Declaration {
             manifest: documents.exploration.path.display().to_string(),
@@ -1114,6 +1123,7 @@ fn write_as(
         met,
         cuts,
         sends: !machine.tables.sends.is_empty(),
+        clock,
     });
     Ok(PropertiesModule {
         machine,
@@ -1256,6 +1266,90 @@ struct ModuleParts<'a> {
     /// Whether the machine makes a send out of its session, so that an
     /// observation holds those its macrostep told (docs/adr/0214, D4).
     sends: bool,
+    /// The clock the machine's delayed sends come due against, where it
+    /// reads the turn's instant and makes one (docs/adr/0172, D3).
+    clock: Option<Clock>,
+}
+
+/// The one clock of a machine that reads the turn's instant and makes a send
+/// with a delay (docs/adr/0172, D3): the delay is measured from the instant
+/// of the turn that makes the send, and the send comes due in a turn whose
+/// instant is not below that instant and the delay. The module holds, by the
+/// mark of each send pending, the instant it may come due from (`dueAt`),
+/// and lets the environment give none before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Clock {
+    /// The last moment the exploration names for the instant: where time
+    /// ends in the model.
+    last: i128,
+}
+
+/// The last moment a clock reads a delay up to: Values.tla's `MillisUpTo`
+/// forms ten times one more than its cap and nine, which TLC's integers
+/// (at most 2^31 - 1) hold up to here. A delay past the last moment comes
+/// due at none the exploration names, however far past, so the last moment
+/// is all the cap a clock needs.
+const MOST_LAST_MOMENT: i128 = 214_748_362;
+
+impl Clock {
+    /// The clock of the machine whose model holds `tables`: none where it
+    /// holds no instant or makes no send with a delay, and the problem of the
+    /// exploration where its last moment is one no delay is read up to.
+    fn of(tables: &document_model::ModelTables) -> Result<Option<Self>, String> {
+        match tables.last_moment.filter(|_| tables.delays) {
+            Some(last) if last > MOST_LAST_MOMENT => Err(format!(
+                "names the moment {last} for `{}`, and the machine makes a send with a delay, \
+                 which comes due against the instant (docs/adr/0172, D3): the model reads a \
+                 delay up to its last moment, within TLC's integers at most {MOST_LAST_MOMENT}",
+                crate::forge::expr::TURN_INSTANT
+            )),
+            last => Ok(last.map(|last| Self { last })),
+        }
+    }
+
+    /// The definitions of the clock, which read what every flat module
+    /// defines and the field the model holds the instant under.
+    fn text(self) -> String {
+        let instant = super::static_terms::INSTANT_DATA;
+        format!(
+            "\\* One clock (docs/adr/0172, D3): a send's delay is measured from the instant\n\
+             \\* of the turn that makes it, and the send comes due in a turn whose instant\n\
+             \\* is not below that instant and its delay, in whole milliseconds as the\n\
+             \\* instant counts them. dueAt holds, by the mark of each send pending\n\
+             \\* (Effects.tla's FreeMark), the instant it may come due from: a history\n\
+             \\* variable, which takes every step of the machine and refuses the\n\
+             \\* environment only a send before its time. A host may be late, so a send\n\
+             \\* that is due may come at any later moment the exploration names.\n\n\
+             \\* The last moment the exploration names: where time ends in the model.\n\
+             LastMoment == {last}\n\n\
+             \\* No send pending.\n\
+             NoneDue == [p_n \\in {{}} |-> 0]\n\n\
+             \\* The instant a send of the delay p_t, made in a turn of the instant p_now,\n\
+             \\* may come due from: one past LastMoment where no moment named reaches it.\n\
+             DueFrom(p_now, p_t) ==\n    \
+             LET p_wait == MillisUpTo(p_t, LastMoment)\n    \
+             IN  IF p_now + p_wait > LastMoment THEN LastMoment + 1 ELSE p_now + p_wait\n\n\
+             \\* The instants the sends pending after the step of result p_r may come due\n\
+             \\* from: a send the step found pending keeps its own, a mark held in two\n\
+             \\* states one step apart being the same send's, and one it made is measured\n\
+             \\* from the instant of the turn the step is taken in.\n\
+             DueAfter(p_r) ==\n    \
+             [p_n \\in PendingMarks(DelayedSeq(p_r.m.delayed)) |->\n        \
+             IF p_n \\in DOMAIN dueAt THEN dueAt[p_n]\n        \
+             ELSE DueFrom(datamodel.{instant}, MadeDelay(p_r.m.made, p_n))]\n\n\
+             \\* The send at the place i comes due on the clock: in a turn whose instant\n\
+             \\* has reached its own, and its mark is held no longer.\n\
+             DueOnClock(i) ==\n    \
+             LET p_n == DelayedAt(delayed, i).mark\n    \
+             IN  /\\ datamodel'.{instant} >= dueAt[p_n]\n        \
+             /\\ dueAt' = [p_k \\in DOMAIN dueAt \\ {{p_n}} |-> dueAt[p_k]]\n\n\
+             \\* Time has ended for a send: no moment the exploration names reaches the\n\
+             \\* instant it may come due from, so it waits for ever. A bound of the\n\
+             \\* search, and never a machine that stops time (docs/adr/0172, D6).\n\
+             TimeEnded == \\E p_n \\in DOMAIN dueAt : dueAt[p_n] > LastMoment\n\n",
+            last = self.last,
+        )
+    }
 }
 
 /// A kind of goal a path of the machine is chosen to meet (docs/adr/0156,
@@ -1428,6 +1522,38 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     } else {
         format!("{unchanged}, met")
     };
+    // docs/adr/0172, D3: where the machine's delayed sends come due against
+    // the instant, the history variable `dueAt` holds the instant each may
+    // come due from. A step of the interpreter gives it the sends the step
+    // leaves pending, a send coming due takes its own out, and an arrival
+    // leaves it as it is.
+    let clocked = parts.clock.is_some();
+    let history = if clocked {
+        format!("{history}, dueAt")
+    } else {
+        history
+    };
+    let arrival_unchanged = if clocked {
+        format!("{unchanged}, dueAt")
+    } else {
+        unchanged.clone()
+    };
+    let (none_due, on_clock, time_ended) = if clocked {
+        (
+            "\n    /\\ dueAt = NoneDue",
+            " /\\ DueOnClock(i)",
+            " \\/ <>[]TimeEnded",
+        )
+    } else {
+        ("", "", "")
+    };
+    let due_after = |result: &str| {
+        if clocked {
+            format!(" /\\ dueAt' = DueAfter({result})")
+        } else {
+            String::new()
+        }
+    };
     text.push_str(&format!(
         "VARIABLES {history}\n\n\
          pvars == <<vars, {history}>>\n\n\
@@ -1437,6 +1563,9 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
         starts.join(", "),
         takes.join(", ")
     ));
+    if let Some(clock) = parts.clock {
+        text.push_str(&clock.text());
+    }
     // docs/adr/0115, D15: where the environment waits, a step of the
     // interpreter that would pass a capacity is not taken.
     let kept = if parts.settled {
@@ -1501,16 +1630,21 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          /\\ taking = {DOCUMENT_PREFIX}NoEvent\n    \
          /\\ obs = NoObservation\n    \
          /\\ observers = ObserversAtStart\n    \
-         /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]{met_at_start}{sending_at_start}\n{guessed}\n\
+         /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]{met_at_start}{sending_at_start}{none_due}\n{guessed}\n\
          \\* Each kind of step of the interpreter, by a name of its own: TLC names each\n\
          \\* step of a behaviour it reports by the action it took, and a scenario is\n\
          \\* read from those names (sce-build/src/formal/behaviour.rs).\n\
-         PStart == Start /\\ taking' = Taking /\\ Observe{kept}{prophesy}\n\n\
-         PEventless == Eventless /\\ taking' = Taking /\\ Observe{kept}{prophesy}\n\n\
-         PInternal == Internal /\\ taking' = Taking /\\ Observe{kept}{prophesy}\n\n\
-         PExternal == External /\\ taking' = Taking /\\ Observe{kept}{prophesy}\n\n\
-         PStop == Stop /\\ taking' = Taking /\\ Observe{kept}{prophesy}\n\n\
+         PStart == Start /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_start}\n\n\
+         PEventless == Eventless /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_eventless}\n\n\
+         PInternal == Internal /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_internal}\n\n\
+         PExternal == External /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_external}\n\n\
+         PStop == Stop /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_stop}\n\n\
          PStep == PStart \\/ PEventless \\/ PInternal \\/ PExternal \\/ PStop\n\n",
+        due_start = due_after("StartResult"),
+        due_eventless = due_after("EventlessResult"),
+        due_internal = due_after("InternalResult"),
+        due_external = due_after("ExternalResult"),
+        due_stop = due_after("StopResult"),
     ));
     let assumed = if parts.assumed.is_empty() {
         "TRUE".to_string()
@@ -1525,8 +1659,8 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     text.push_str(&format!(
         "\\* What the assumptions let come from outside.\n\
          Assumed(e) == {assumed}\n\n\
-         PArrive(e) == Arrive(e) /\\ Assumed(e){meet} /\\ UNCHANGED <<{unchanged}>>\n\n\
-         PDue(i) == Due(i){meet} /\\ UNCHANGED <<{unchanged}>>\n\n\
+         PArrive(e) == Arrive(e) /\\ Assumed(e){meet} /\\ UNCHANGED <<{arrival_unchanged}>>\n\n\
+         PDue(i) == Due(i){on_clock}{meet} /\\ UNCHANGED <<{unchanged}>>\n\n\
          \\* A delayed send comes due: one action, whose name TLC reports, since the\n\
          \\* sends it chooses among are a variable's.\n\
          PDueAny == \\E i \\in 1..DelayedCapacity : PDue(i)\n\n\
@@ -1583,6 +1717,16 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
              {WITHIN_INTEGER_RANGE} == ~CutHere\n\n"
         ));
     }
+    // docs/adr/0172, D6: a behaviour in which a send waits for an instant no
+    // moment the exploration names reaches ends where the model's time does,
+    // and judges nothing of a progress property either.
+    let at_times_end = if clocked {
+        "\\* Or it ends where the model's time does: from some step on a send waits\n\
+         \\* for an instant no moment the exploration names reaches\n\
+         \\* (docs/adr/0172, D6).\n"
+    } else {
+        ""
+    };
     if parts.settled {
         text.push_str(&format!(
             "\\* The machine settles again: running, its macrostep done and nothing\n\
@@ -1592,12 +1736,13 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
              {SETTLES_AGAIN} == []<>(Settled \\/ phase = \"end\")\n\n"
         ));
         if parts.cuts {
-            text.push_str(
+            text.push_str(&format!(
                 "\\* The behaviour ends at the cut: from some step on, a step of the\n\
                  \\* interpreter is withheld because what it would compute leaves TLC's\n\
                  \\* integers (docs/adr/0156, D17).\n\
-                 BoundReached == <>[]CutHere\n\n",
-            );
+                 {at_times_end}\
+                 BoundReached == <>[]CutHere{time_ended}\n\n",
+            ));
         }
     } else {
         let at_the_cut = if parts.cuts {
@@ -1615,7 +1760,8 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
              \\* The behaviour ends at the bound: from some step on, the bound refuses\n\
              \\* every arrival (docs/adr/0115, D15).\n\
              {at_the_cut}\
-             BoundReached == <>[]BoundRefuses{cut}\n\n"
+             {at_times_end}\
+             BoundReached == <>[]BoundRefuses{cut}{time_ended}\n\n"
         ));
     }
     text.push_str(parts.statements);
@@ -3489,6 +3635,164 @@ mod tests {
         assert!(!shapes.text.contains("sending"), "{}", shapes.text);
     }
 
+    /// docs/adr/0172, D3: where the machine reads the turn's instant and
+    /// makes a send with a delay, the module holds one clock. The history
+    /// variable `dueAt` keeps, by the mark of each send pending, the instant
+    /// the send may come due from: the instant of the turn that made it and
+    /// its delay in whole milliseconds, one past the last moment where no
+    /// moment the exploration names reaches it. Every step of the
+    /// interpreter gives `dueAt` the sends it leaves pending, a send comes
+    /// due only in a turn whose instant has reached its own, an arrival
+    /// leaves the clock as it is, and a behaviour that ends where the
+    /// model's time does breaks no progress guarantee. Turns red if a step
+    /// leaves `dueAt` unsaid, a send comes due with no word of the instant,
+    /// the delay is measured from another instant than the turn's, a send
+    /// that waits past the last moment is taken for a machine that waits
+    /// for ever, or a machine with no clock is given one.
+    #[test]
+    fn a_send_with_a_delay_comes_due_against_the_instant_the_machine_reads() {
+        let watch = written_of("watch_properties.scxml", "watch_exploration.scxml");
+        assert!(watch.machine.tables.delays);
+        assert_eq!(watch.machine.tables.last_moment, Some(300));
+        assert_eq!(
+            watch.machine.tables.bounds,
+            ["the moments of `_x.now_ms` the exploration names (4)"]
+        );
+        let text = &watch.text;
+        for expected in [
+            "VARIABLES taking, obs, before, observers, dueAt\n",
+            "pvars == <<vars, taking, obs, before, observers, dueAt>>\n",
+            "LastMoment == 300\n",
+            "NoneDue == [p_n \\in {} |-> 0]\n",
+            "DueFrom(p_now, p_t) ==\n    LET p_wait == MillisUpTo(p_t, LastMoment)\n    IN  IF \
+             p_now + p_wait > LastMoment THEN LastMoment + 1 ELSE p_now + p_wait\n",
+            "DueAfter(p_r) ==\n    [p_n \\in PendingMarks(DelayedSeq(p_r.m.delayed)) |->\n        \
+             IF p_n \\in DOMAIN dueAt THEN dueAt[p_n]\n        ELSE \
+             DueFrom(datamodel._x_now_ms, MadeDelay(p_r.m.made, p_n))]\n",
+            "DueOnClock(i) ==\n    LET p_n == DelayedAt(delayed, i).mark\n    IN  /\\ \
+             datamodel'._x_now_ms >= dueAt[p_n]\n        /\\ dueAt' = [p_k \\in DOMAIN dueAt \\ \
+             {p_n} |-> dueAt[p_k]]\n",
+            "TimeEnded == \\E p_n \\in DOMAIN dueAt : dueAt[p_n] > LastMoment\n",
+            "    /\\ dueAt = NoneDue\n",
+            "PStart == Start /\\ taking' = Taking /\\ Observe /\\ dueAt' = DueAfter(StartResult)\n",
+            "PEventless == Eventless /\\ taking' = Taking /\\ Observe /\\ dueAt' = \
+             DueAfter(EventlessResult)\n",
+            "PInternal == Internal /\\ taking' = Taking /\\ Observe /\\ dueAt' = \
+             DueAfter(InternalResult)\n",
+            "PExternal == External /\\ taking' = Taking /\\ Observe /\\ dueAt' = \
+             DueAfter(ExternalResult)\n",
+            "PStop == Stop /\\ taking' = Taking /\\ Observe /\\ dueAt' = DueAfter(StopResult)\n",
+            "PArrive(e) == Arrive(e) /\\ Assumed(e) /\\ UNCHANGED <<taking, obs, before, \
+             observers, dueAt>>\n",
+            "PDue(i) == Due(i) /\\ DueOnClock(i) /\\ UNCHANGED <<taking, obs, before, \
+             observers>>\n",
+            "BoundReached == <>[]BoundRefuses \\/ <>[]CutHere \\/ <>[]TimeEnded\n",
+            "Guarantee4 ==\n    BoundReached \\/ (",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        // The machine's own model reads the instant in the delay it computes:
+        // the count the document joins to its unit, as the build reads it.
+        let model = format!("{}{}", watch.machine.text, watch.machine.flat);
+        for expected in [
+            "RaisedLater(",
+            "DecimalText(",
+            " \\o <<109, 115>>)",
+            "Cancelled(",
+            "data._x_now_ms",
+        ] {
+            assert!(model.contains(expected), "missing {expected:?} in\n{model}");
+        }
+        // The controls: a machine whose sends wait and which reads no
+        // instant has no clock, and is written as it was.
+        let timer = written_of(
+            "internal_timer_properties.scxml",
+            "internal_timer_exploration.scxml",
+        );
+        assert!(timer.machine.tables.delays);
+        assert_eq!(timer.machine.tables.last_moment, None);
+        for unexpected in ["dueAt", "LastMoment", "TimeEnded"] {
+            assert!(
+                !timer.text.contains(unexpected),
+                "{unexpected:?} in\n{}",
+                timer.text
+            );
+        }
+        assert!(
+            timer
+                .text
+                .contains("PDue(i) == Due(i) /\\ UNCHANGED <<taking, obs, before, observers>>\n"),
+            "{}",
+            timer.text
+        );
+    }
+
+    /// docs/adr/0172, D3: a machine has a clock where its model holds the
+    /// instant and it makes a send with a delay, and nowhere else; a last
+    /// moment past what a delay is read up to within TLC's integers is a
+    /// problem of the exploration that names it, said by the moment. Turns
+    /// red if a clock is given a machine with no delay or no instant, kept
+    /// from one that has both, or written over a moment its delays cannot be
+    /// read up to.
+    #[test]
+    fn a_clock_is_of_a_machine_that_reads_the_instant_and_delays_a_send() {
+        let tables = |delays: bool, last_moment: Option<i128>| document_model::ModelTables {
+            delays,
+            last_moment,
+            ..Default::default()
+        };
+        assert_eq!(Clock::of(&tables(false, None)), Ok(None));
+        assert_eq!(Clock::of(&tables(true, None)), Ok(None));
+        assert_eq!(Clock::of(&tables(false, Some(300))), Ok(None));
+        assert_eq!(
+            Clock::of(&tables(true, Some(300))),
+            Ok(Some(Clock { last: 300 }))
+        );
+        assert_eq!(
+            Clock::of(&tables(true, Some(MOST_LAST_MOMENT))),
+            Ok(Some(Clock {
+                last: MOST_LAST_MOMENT
+            }))
+        );
+        assert_eq!(
+            Clock::of(&tables(false, Some(MOST_LAST_MOMENT + 1))),
+            Ok(None)
+        );
+        let past = Clock::of(&tables(true, Some(MOST_LAST_MOMENT + 1)))
+            .expect_err("a moment no delay is read up to");
+        assert!(
+            past.starts_with("names the moment 214748363 for `_x.now_ms`, "),
+            "{past}"
+        );
+        assert!(past.ends_with("at most 214748362"), "{past}");
+
+        // The same moment named for the watch is a problem of its
+        // exploration, and the watch then has no module.
+        let mut documents = read(
+            &fixture("watch_properties.scxml"),
+            &fixture("watch_exploration.scxml"),
+        )
+        .expect("the documents");
+        let text = documents.exploration.text.replace(
+            "<sce:value>300</sce:value>",
+            "<sce:value>214748363</sce:value>",
+        );
+        let ForgeDocument::Exploration(explored) = forge(&text, "watch_exploration") else {
+            panic!("an exploration document");
+        };
+        documents.exploration.model = explored;
+        documents.exploration.text = text;
+        match write(&documents) {
+            Err(FormalError::Declaration { problems, .. }) => {
+                assert_eq!(problems, [past]);
+            }
+            other => panic!(
+                "a declaration's problem, and not {:?}",
+                other.map(|_| "a module")
+            ),
+        }
+    }
+
     /// docs/adr/0214, D4: `sent()` reads a send the machine makes, by a
     /// field of its data that is an integer or a boolean, in a guarantee;
     /// each other use is refused by what is wrong with it. Turns red if a
@@ -4279,6 +4583,9 @@ mod tests {
                 "console_properties.scxml",
                 "console_silent_exploration.scxml",
             ),
+            ("watch_properties.scxml", "watch_exploration.scxml"),
+            ("watch_properties.scxml", "watch_unarmed_exploration.scxml"),
+            ("watch_properties.scxml", "watch_stale_exploration.scxml"),
         ] {
             let documents = read(
                 &fixture(properties),

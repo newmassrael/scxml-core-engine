@@ -120,7 +120,9 @@ judge() {
 # integer beside them stays in its bound and whose statements never fail
 # (docs/adr/0156, D17); a delayed send to the internal queue, which a cancel
 # removes and which may come before an event the external queue holds, and the
-# same send to the external queue, which never can (docs/adr/0156, D17). `$1`
+# same send to the external queue, which never can (docs/adr/0156, D17); a
+# send whose delay is computed from the turn's instant, which comes due
+# against that instant and never before it (docs/adr/0172, D3). `$1`
 # the properties, `$2` the exploration, `$3` the status the judge must end
 # with, and each further argument a line its report must hold; flags for the
 # judge are PROPERTIES_FLAGS.
@@ -376,6 +378,27 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "every property holds as judged"
     judge_properties console_properties.scxml console_silent_exploration.scxml 1 \
         "CONSOLE-1 (<sce:step>): violated"
+    # docs/adr/0172, D3: a watch over a door, whose send to its internal queue
+    # waits a delay computed from the turn's instant and comes due against
+    # that instant: never before its time (WATCH-1), never once cancelled
+    # (WATCH-2), in the instant it was asked for only where the delay was
+    # nothing (WATCH-3, which would be vacuous if the search did not reach
+    # it), and in the end unless the model's time ends first (WATCH-4), each
+    # within the moments the exploration names. The watch built unarmed waits
+    # for ever, and the one whose cancel is left out is come to after its door
+    # closed.
+    WATCH_WITHIN="holds within: the most events from outside (4); the moments of \`_x.now_ms\` the exploration names (4) reached"
+    judge_properties watch_properties.scxml watch_exploration.scxml 0 \
+        "every macrostep ends: $WATCH_WITHIN" \
+        "WATCH-1 (<sce:always>): $WATCH_WITHIN" \
+        "WATCH-2 (<sce:always>): $WATCH_WITHIN" \
+        "WATCH-3 (<sce:always>): $WATCH_WITHIN" \
+        "WATCH-4 (<sce:leads-to>): $WATCH_WITHIN" \
+        "every property holds as judged"
+    judge_properties watch_properties.scxml watch_unarmed_exploration.scxml 1 \
+        "WATCH-4 (<sce:leads-to>): violated"
+    judge_properties watch_properties.scxml watch_stale_exploration.scxml 1 \
+        "WATCH-2 (<sce:always>): violated"
     # docs/adr/0214, D6 to D8: two desks and the ledger they ask, a deployment
     # of three machines, and the property no one of them states of itself: the
     # one seat has one holder at most. It is judged over the product of the
