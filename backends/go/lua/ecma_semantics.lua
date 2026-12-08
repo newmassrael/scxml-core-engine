@@ -43,6 +43,38 @@
 -- Python: read from the repository path
 -- C11:    emitted into the generated engine bootstrap
 
+-- The objects of Lua's own library that this file, json_builtins.lua and the
+-- text an engine composes read, taken when a session's state is made and
+-- before any document runs. A document's variable is a global of the same
+-- state under its id, and an id may be `string`, `type` or `table`: a read
+-- of the global would ask the variable, and a write of one by a document
+-- would break every helper here. No variable's id begins with `_`
+-- (docs/adr/0213, step 5b), so each of those reads names its object as a
+-- member of `_sce_engine`, and `JSON` and `Object` join it where they are
+-- made. The functions a document's own text calls (`String`, `parseInt`)
+-- stay globals under their names: a document that declares one shadows it,
+-- as ECMAScript lets it.
+_sce_engine = {
+    error = error,
+    getmetatable = getmetatable,
+    ipairs = ipairs,
+    math = math,
+    next = next,
+    pairs = pairs,
+    pcall = pcall,
+    rawequal = rawequal,
+    rawget = rawget,
+    rawset = rawset,
+    select = select,
+    setmetatable = setmetatable,
+    string = string,
+    table = table,
+    tonumber = tonumber,
+    tostring = tostring,
+    type = type,
+    utf8 = utf8,
+}
+
 -- ECMA-262 7.1.2 ToBoolean -- the `!` operator, every `cond=` attribute, and
 -- the guard the emitter wraps around `&&` and `||`.
 --
@@ -57,8 +89,8 @@ function _scxml_truthy(v)
     -- a Lua sequence with a nil in it has no length. Both sentinels are
     -- falsy. Where an engine defines neither, `_NULL` is itself nil and these
     -- compare false against every value that reaches here.
-    if rawequal(v, _NULL) or rawequal(v, _UNDEFINED) then return false end
-    local t = type(v)
+    if _sce_engine.rawequal(v, _NULL) or _sce_engine.rawequal(v, _UNDEFINED) then return false end
+    local t = _sce_engine.type(v)
     if t == "number" then return v == v and v ~= 0 end
     if t == "string" then return v ~= "" end
     return true
@@ -80,9 +112,9 @@ function _typeof(v)
     -- The sentinels `_scxml_truthy` describes: `typeof null` is "object" and
     -- `typeof undefined` is "undefined", which is the one place the two
     -- values SCE otherwise collapses can still be told apart.
-    if rawequal(v, _NULL) then return "object" end
-    if rawequal(v, _UNDEFINED) then return "undefined" end
-    local t = type(v)
+    if _sce_engine.rawequal(v, _NULL) then return "object" end
+    if _sce_engine.rawequal(v, _UNDEFINED) then return "undefined" end
+    local t = _sce_engine.type(v)
     if t == "boolean" then return "boolean" end
     if t == "number" then return "number" end
     if t == "string" then return "string" end
@@ -104,9 +136,9 @@ end
 -- is a read-only view whose own table is empty (`_scxml_bind_system`, below),
 -- and `pairs` reaches its contents through `__pairs` where `next` cannot.
 function _isArray(v)
-    if type(v) ~= "table" then return false end
+    if _sce_engine.type(v) ~= "table" then return false end
     if #v > 0 then return true end
-    local step, state, start = pairs(v)
+    local step, state, start = _sce_engine.pairs(v)
     return step(state, start) == nil
 end
 
@@ -115,7 +147,7 @@ end
 -- `_UNDEFINED` to Lua's one empty value, so the two cannot be told apart
 -- downstream, and `undefined` is what an unassigned `<data>` reads as.
 function _scxml_tonumber(v)
-    local t = type(v)
+    local t = _sce_engine.type(v)
     if t == "number" then return v end
     if t == "boolean" then return v and 1 or 0 end
     if t == "nil" then return 0 / 0 end
@@ -132,14 +164,14 @@ function _scxml_tonumber(v)
         -- Go backend, and Lua 5.4 accepted it happily.
         local blank = true
         for i = 1, #v do
-            local c = string.sub(v, i, i)
+            local c = _sce_engine.string.sub(v, i, i)
             if c ~= " " and c ~= "\t" and c ~= "\n" and c ~= "\r" then
                 blank = false
                 break
             end
         end
         if blank then return 0 end
-        local n = tonumber(v)
+        local n = _sce_engine.tonumber(v)
         if n == nil then return 0 / 0 end
         return n
     end
@@ -157,12 +189,12 @@ end
 -- `" ".join(text.split())` in Python) — one clause, one answer. Scanned by
 -- hand rather than with a pattern: go-lua ships no `gsub`.
 function _scxml_normalize_ws(text)
-    if type(text) ~= "string" then return text end
+    if _sce_engine.type(text) ~= "string" then return text end
     local out = {}
     local in_ws = false
     local started = false
     for i = 1, #text do
-        local c = string.sub(text, i, i)
+        local c = _sce_engine.string.sub(text, i, i)
         if c == " " or c == "\t" or c == "\n" or c == "\r" then
             if started then in_ws = true end
         else
@@ -172,25 +204,25 @@ function _scxml_normalize_ws(text)
             started = true
         end
     end
-    return table.concat(out)
+    return _sce_engine.table.concat(out)
 end
 
 -- ECMA-262 7.1.17 ToString. Lua 5.4 renders an integral float as "1.0" and
 -- go-lua renders every number as a float, so `1 + ''` would answer "1.0" on
 -- one engine and "1" on another; ECMAScript says "1" on both.
 function _scxml_tostring(v)
-    local t = type(v)
+    local t = _sce_engine.type(v)
     if t == "string" then return v end
     if t == "nil" then return "undefined" end
     if t == "boolean" then return v and "true" or "false" end
     if t == "number" then
         if v ~= v then return "NaN" end
-        if v == math.huge then return "Infinity" end
-        if v == -math.huge then return "-Infinity" end
-        if v == math.floor(v) and math.abs(v) < 1e15 then
-            return string.format("%d", math.floor(v))
+        if v == _sce_engine.math.huge then return "Infinity" end
+        if v == -_sce_engine.math.huge then return "-Infinity" end
+        if v == _sce_engine.math.floor(v) and _sce_engine.math.abs(v) < 1e15 then
+            return _sce_engine.string.format("%d", _sce_engine.math.floor(v))
         end
-        return tostring(v)
+        return _sce_engine.tostring(v)
     end
     if t == "table" then
         -- ECMA-262 7.1.1 ToPrimitive: an Array joins with commas, any other
@@ -201,16 +233,16 @@ function _scxml_tostring(v)
                 local e = v[i]
                 parts[i] = (e == nil) and "" or _scxml_tostring(e)
             end
-            return table.concat(parts, ",")
+            return _sce_engine.table.concat(parts, ",")
         end
         return "[object Object]"
     end
-    return tostring(v)
+    return _sce_engine.tostring(v)
 end
 
 -- ECMA-262 7.2.15 IsLooselyEqual -- the `==` operator.
 function _scxml_eq(a, b)
-    local ta, tb = type(a), type(b)
+    local ta, tb = _sce_engine.type(a), _sce_engine.type(b)
     if ta == tb then
         if ta == "number" and a ~= a then return false end  -- NaN
         return a == b
@@ -235,9 +267,9 @@ end
 
 -- ECMA-262 13.15.3 ApplyStringOrNumericBinaryOperator for `+`.
 function _scxml_add(a, b)
-    local pa = (type(a) == "table") and _scxml_tostring(a) or a
-    local pb = (type(b) == "table") and _scxml_tostring(b) or b
-    if type(pa) == "string" or type(pb) == "string" then
+    local pa = (_sce_engine.type(a) == "table") and _scxml_tostring(a) or a
+    local pb = (_sce_engine.type(b) == "table") and _scxml_tostring(b) or b
+    if _sce_engine.type(pa) == "string" or _sce_engine.type(pb) == "string" then
         return _scxml_tostring(pa) .. _scxml_tostring(pb)
     end
     return _scxml_tonumber(pa) + _scxml_tonumber(pb)
@@ -251,7 +283,7 @@ end
 -- property and must not. Which of the two a computed index is cannot be
 -- decided at codegen time; a literal one can, and the emitter does it there.
 function _scxml_index(obj, key)
-    if type(key) == "number" and _isArray(obj) then
+    if _sce_engine.type(key) == "number" and _isArray(obj) then
         return obj[key + 1]
     end
     return obj[key]
@@ -268,8 +300,8 @@ end
 -- that split.
 function _scxml_touint32(v)
     local n = _scxml_tonumber(v)
-    if n ~= n or n == math.huge or n == -math.huge then return 0 end
-    n = (n >= 0) and math.floor(n) or -math.floor(-n)
+    if n ~= n or n == _sce_engine.math.huge or n == -_sce_engine.math.huge then return 0 end
+    n = (n >= 0) and _sce_engine.math.floor(n) or -_sce_engine.math.floor(-n)
     n = n % 4294967296
     if n < 0 then n = n + 4294967296 end
     return n
@@ -319,13 +351,13 @@ end
 function _scxml_shr(a, b)
     local n, shift = _scxml_toint32(a), _scxml_touint32(b) % 32
     if n < 0 then
-        return -math.floor(-n / (2 ^ shift)) - ((n % (2 ^ shift) ~= 0) and 1 or 0)
+        return -_sce_engine.math.floor(-n / (2 ^ shift)) - ((n % (2 ^ shift) ~= 0) and 1 or 0)
     end
-    return math.floor(n / (2 ^ shift))
+    return _sce_engine.math.floor(n / (2 ^ shift))
 end
 
 function _scxml_ushr(a, b)
-    return math.floor(_scxml_touint32(a) / (2 ^ (_scxml_touint32(b) % 32)))
+    return _sce_engine.math.floor(_scxml_touint32(a) / (2 ^ (_scxml_touint32(b) % 32)))
 end
 
 -- W3C SCXML B.2 binds `datamodel="ecmascript"` to ECMAScript 3rd edition, and
@@ -363,12 +395,12 @@ function _scxml_substring(s, from, to)
     local b = (to == nil) and len or _scxml_tonumber(to)
     if a ~= a then a = 0 end
     if b ~= b then b = 0 end
-    a = math.floor(a)
-    b = math.floor(b)
+    a = _sce_engine.math.floor(a)
+    b = _sce_engine.math.floor(b)
     if a < 0 then a = 0 elseif a > len then a = len end
     if b < 0 then b = 0 elseif b > len then b = len end
     if a > b then a, b = b, a end
-    return string.sub(s, a + 1, b)
+    return _sce_engine.string.sub(s, a + 1, b)
 end
 
 -- ECMA-262 15.5.4.4 String.prototype.charAt: the empty string when the
@@ -377,18 +409,18 @@ function _scxml_charat(s, position)
     s = _scxml_tostring(s)
     local i = (position == nil) and 0 or _scxml_tonumber(position)
     if i ~= i then i = 0 end
-    i = math.floor(i)
+    i = _sce_engine.math.floor(i)
     if i < 0 or i >= #s then return "" end
-    return string.sub(s, i + 1, i + 1)
+    return _sce_engine.string.sub(s, i + 1, i + 1)
 end
 
 -- ECMA-262 15.5.4.16 / 15.5.4.17.
 function _scxml_tolowercase(s)
-    return string.lower(_scxml_tostring(s))
+    return _sce_engine.string.lower(_scxml_tostring(s))
 end
 
 function _scxml_touppercase(s)
-    return string.upper(_scxml_tostring(s))
+    return _sce_engine.string.upper(_scxml_tostring(s))
 end
 
 -- ECMA-262 15.5.4.14 String.prototype.split, for the separators this
@@ -402,7 +434,7 @@ end
 function _scxml_split(s, separator, limit)
     s = _scxml_tostring(s)
     local out = {}
-    local lim = (limit == nil) and -1 or math.floor(_scxml_tonumber(limit))
+    local lim = (limit == nil) and -1 or _sce_engine.math.floor(_scxml_tonumber(limit))
     if lim == 0 then return out end
     if separator == nil then
         out[1] = s
@@ -412,20 +444,20 @@ function _scxml_split(s, separator, limit)
     if separator == "" then
         for i = 1, #s do
             if lim >= 0 and #out >= lim then return out end
-            out[#out + 1] = string.sub(s, i, i)
+            out[#out + 1] = _sce_engine.string.sub(s, i, i)
         end
         return out
     end
     local pos = 1
     while true do
-        local a, b = string.find(s, separator, pos, true)
+        local a, b = _sce_engine.string.find(s, separator, pos, true)
         if a == nil then break end
         if lim >= 0 and #out >= lim then return out end
-        out[#out + 1] = string.sub(s, pos, a - 1)
+        out[#out + 1] = _sce_engine.string.sub(s, pos, a - 1)
         pos = b + 1
     end
     if lim >= 0 and #out >= lim then return out end
-    out[#out + 1] = string.sub(s, pos)
+    out[#out + 1] = _sce_engine.string.sub(s, pos)
     return out
 end
 
@@ -441,19 +473,19 @@ end
 function _indexOf(subject, search, from)
     local start = (from == nil) and 0 or _scxml_tonumber(from)
     if start ~= start then start = 0 end
-    start = (start >= 0) and math.floor(start) or -math.floor(-start)
-    if type(subject) == "string" then
+    start = (start >= 0) and _sce_engine.math.floor(start) or -_sce_engine.math.floor(-start)
+    if _sce_engine.type(subject) == "string" then
         local needle = _scxml_tostring(search)
         local len = #subject
         if start < 0 then start = 0 elseif start > len then start = len end
         -- Plain search, named explicitly: go-lua reads a MISSING fourth
         -- argument as plain and a present-but-false one as a pattern it does
         -- not implement, the reverse of Lua 5.4's default.
-        local at = string.find(subject, needle, start + 1, true)
+        local at = _sce_engine.string.find(subject, needle, start + 1, true)
         if at == nil then return -1 end
         return at - 1
     end
-    if type(subject) == "table" then
+    if _sce_engine.type(subject) == "table" then
         local len = #subject
         -- A negative `from` counts back from the end (15.4.4.14 step 5).
         if start < 0 then
@@ -481,11 +513,11 @@ end
 -- empty Object argument spreads to nothing instead of appending itself --
 -- the same representational limit documented there, at the same one value.
 function _concat(subject, other)
-    if type(subject) == "string" then
+    if _sce_engine.type(subject) == "string" then
         return subject .. _scxml_tostring(other)
     end
     local out = {}
-    if type(subject) == "table" then
+    if _sce_engine.type(subject) == "table" then
         for i = 1, #subject do out[#out + 1] = subject[i] end
     elseif subject ~= nil then
         out[#out + 1] = subject
@@ -514,7 +546,7 @@ end
 -- the split.
 function _scxml_digit(c, base)
     if c == "" then return nil end
-    local b = string.byte(c)
+    local b = _sce_engine.string.byte(c)
     local v
     if b >= 48 and b <= 57 then
         v = b - 48
@@ -532,7 +564,7 @@ end
 -- Leading whitespace, per 15.1.2.2 step 2 (StrWhiteSpaceChar).
 function _scxml_skip_space(s, i)
     while i <= #s do
-        local c = string.sub(s, i, i)
+        local c = _sce_engine.string.sub(s, i, i)
         if c ~= " " and c ~= "\t" and c ~= "\n" and c ~= "\r" and c ~= "\f" and c ~= "\v" then
             break
         end
@@ -545,7 +577,7 @@ function parseInt(value, radix)
     local s = _scxml_tostring(value)
     local i = _scxml_skip_space(s, 1)
     local sign = 1
-    local c = string.sub(s, i, i)
+    local c = _sce_engine.string.sub(s, i, i)
     if c == "-" then
         sign = -1
         i = i + 1
@@ -554,11 +586,11 @@ function parseInt(value, radix)
     end
     local base = (radix == nil) and 0 or _scxml_tonumber(radix)
     if base ~= base then base = 0 end
-    base = math.floor(base)
+    base = _sce_engine.math.floor(base)
     -- `0x` picks hexadecimal when no radix was named, and is accepted (not
     -- required) when 16 was.
     if base == 0 or base == 16 then
-        if string.lower(string.sub(s, i, i + 1)) == "0x" then
+        if _sce_engine.string.lower(_sce_engine.string.sub(s, i, i + 1)) == "0x" then
             base = 16
             i = i + 2
         elseif base == 0 then
@@ -568,7 +600,7 @@ function parseInt(value, radix)
     if base < 2 or base > 36 then return 0 / 0 end
     local n, digits = 0, 0
     while i <= #s do
-        local v = _scxml_digit(string.sub(s, i, i), base)
+        local v = _scxml_digit(_sce_engine.string.sub(s, i, i), base)
         if v == nil then break end
         n = n * base + v
         digits = digits + 1
@@ -584,7 +616,7 @@ function parseFloat(value)
     local s = _scxml_tostring(value)
     local i = _scxml_skip_space(s, 1)
     local sign = 1
-    local c = string.sub(s, i, i)
+    local c = _sce_engine.string.sub(s, i, i)
     if c == "-" then
         sign = -1
         i = i + 1
@@ -593,18 +625,18 @@ function parseFloat(value)
     end
     -- StrDecimalLiteral admits `Infinity`, and it is the one member of the
     -- grammar that is a word rather than digits.
-    if string.sub(s, i, i + 7) == "Infinity" then
-        return sign * math.huge
+    if _sce_engine.string.sub(s, i, i + 7) == "Infinity" then
+        return sign * _sce_engine.math.huge
     end
     local from = i
     local digits = 0
-    while _scxml_digit(string.sub(s, i, i), 10) ~= nil do
+    while _scxml_digit(_sce_engine.string.sub(s, i, i), 10) ~= nil do
         i = i + 1
         digits = digits + 1
     end
-    if string.sub(s, i, i) == "." then
+    if _sce_engine.string.sub(s, i, i) == "." then
         i = i + 1
-        while _scxml_digit(string.sub(s, i, i), 10) ~= nil do
+        while _scxml_digit(_sce_engine.string.sub(s, i, i), 10) ~= nil do
             i = i + 1
             digits = digits + 1
         end
@@ -614,12 +646,12 @@ function parseFloat(value)
     -- followed by text, not a malformed number (15.1.2.3 reads the longest
     -- prefix that satisfies StrDecimalLiteral).
     local mantissa = i
-    if string.lower(string.sub(s, i, i)) == "e" then
+    if _sce_engine.string.lower(_sce_engine.string.sub(s, i, i)) == "e" then
         i = i + 1
-        local c2 = string.sub(s, i, i)
+        local c2 = _sce_engine.string.sub(s, i, i)
         if c2 == "-" or c2 == "+" then i = i + 1 end
         local exponent = 0
-        while _scxml_digit(string.sub(s, i, i), 10) ~= nil do
+        while _scxml_digit(_sce_engine.string.sub(s, i, i), 10) ~= nil do
             i = i + 1
             exponent = exponent + 1
         end
@@ -628,7 +660,7 @@ function parseFloat(value)
     -- The sign is applied here rather than handed to `tonumber`: whether a
     -- leading `+` is accepted is an interpreter detail, and go-lua and Lua 5.4
     -- do not have to agree on it.
-    local n = tonumber(string.sub(s, from, i - 1))
+    local n = _sce_engine.tonumber(_sce_engine.string.sub(s, from, i - 1))
     if n == nil then return 0 / 0 end
     return sign * n
 end
@@ -642,8 +674,8 @@ end
 -- handed back rather than floored, since `math.floor` has no answer for them.
 function _scxml_round(v)
     local n = _scxml_tonumber(v)
-    if n ~= n or n == math.huge or n == -math.huge then return n end
-    return math.floor(n + 0.5)
+    if n ~= n or n == _sce_engine.math.huge or n == -_sce_engine.math.huge then return n end
+    return _sce_engine.math.floor(n + 0.5)
 end
 
 -- ECMA-262 15.5.4.11 String.prototype.replace, for the searchValue this
@@ -659,9 +691,9 @@ function _scxml_replace(s, search, replacement)
     local needle = _scxml_tostring(search)
     local rep = _scxml_tostring(replacement)
     if needle == "" then return rep .. s end
-    local a, b = string.find(s, needle, 1, true)
+    local a, b = _sce_engine.string.find(s, needle, 1, true)
     if a == nil then return s end
-    return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+    return _sce_engine.string.sub(s, 1, a - 1) .. rep .. _sce_engine.string.sub(s, b + 1)
 end
 
 -- ECMA-262 15.5.4.13 String.prototype.slice / 15.4.4.10 Array.prototype.slice.
@@ -671,22 +703,22 @@ end
 -- and an out-of-range one clamps, which is what separates `slice` from
 -- `substring`: that one SWAPS a reversed pair, this one yields nothing.
 function _scxml_slice(subject, from, to)
-    local is_text = (type(subject) == "string")
-    if not is_text and type(subject) ~= "table" then return subject end
+    local is_text = (_sce_engine.type(subject) == "string")
+    if not is_text and _sce_engine.type(subject) ~= "table" then return subject end
     local len = #subject
     local a = (from == nil) and 0 or _scxml_tonumber(from)
     if a ~= a then a = 0 end
-    a = (a >= 0) and math.floor(a) or -math.floor(-a)
+    a = (a >= 0) and _sce_engine.math.floor(a) or -_sce_engine.math.floor(-a)
     if a < 0 then a = len + a end
     if a < 0 then a = 0 elseif a > len then a = len end
     local b = (to == nil) and len or _scxml_tonumber(to)
     if b ~= b then b = 0 end
-    b = (b >= 0) and math.floor(b) or -math.floor(-b)
+    b = (b >= 0) and _sce_engine.math.floor(b) or -_sce_engine.math.floor(-b)
     if b < 0 then b = len + b end
     if b < 0 then b = 0 elseif b > len then b = len end
     if is_text then
         if b <= a then return "" end
-        return string.sub(subject, a + 1, b)
+        return _sce_engine.string.sub(subject, a + 1, b)
     end
     local out = {}
     for i = a + 1, b do out[#out + 1] = subject[i] end
@@ -701,11 +733,11 @@ end
 -- language. Sorting is IN PLACE and the array itself comes back, which is what
 -- lets `xs.sort()` and `xs` be the same value afterwards.
 function _scxml_sort(arr, comparator)
-    if type(arr) ~= "table" then return arr end
+    if _sce_engine.type(arr) ~= "table" then return arr end
     if comparator == nil then
-        table.sort(arr, function(x, y) return _scxml_tostring(x) < _scxml_tostring(y) end)
+        _sce_engine.table.sort(arr, function(x, y) return _scxml_tostring(x) < _scxml_tostring(y) end)
     else
-        table.sort(arr, function(x, y) return _scxml_tonumber(comparator(x, y)) < 0 end)
+        _sce_engine.table.sort(arr, function(x, y) return _scxml_tonumber(comparator(x, y)) < 0 end)
     end
     return arr
 end
@@ -713,7 +745,7 @@ end
 -- ECMA-262 15.4.4.8 Array.prototype.reverse — in place, and the array itself
 -- is the result.
 function _scxml_reverse(arr)
-    if type(arr) ~= "table" then return arr end
+    if _sce_engine.type(arr) ~= "table" then return arr end
     local i, j = 1, #arr
     while i < j do
         arr[i], arr[j] = arr[j], arr[i]
@@ -746,8 +778,8 @@ end
 function _scxml_params(...)
     local out = {}
     local counts = {}
-    for i = 1, select("#", ...) do
-        local pair = select(i, ...)
+    for i = 1, _sce_engine.select("#", ...) do
+        local pair = _sce_engine.select(i, ...)
         local name, value = pair[1], pair[2]
         local seen = counts[name]
         if seen == nil then
@@ -777,11 +809,12 @@ end
 -- `Object` at all: a document calling `Object.keys` reached a nil there and
 -- nowhere else.
 Object = Object or {}
+_sce_engine.Object = Object
 function Object.keys(t)
-    if type(t) ~= "table" then return {} end
+    if _sce_engine.type(t) ~= "table" then return {} end
     local keys = {}
-    for k in pairs(t) do keys[#keys + 1] = _scxml_tostring(k) end
-    table.sort(keys)
+    for k in _sce_engine.pairs(t) do keys[#keys + 1] = _scxml_tostring(k) end
+    _sce_engine.table.sort(keys)
     return keys
 end
 
@@ -843,7 +876,7 @@ do
     -- A refused write is a script that fails: each engine reports that
     -- failure, and the Processor turns it into `error.execution`.
     local function _scxml_refuse_write(what)
-        error("§scxml-5.10: " .. what .. " is a system variable and cannot be changed", 3)
+        _sce_engine.error("§scxml-5.10: " .. what .. " is a system variable and cannot be changed", 3)
     end
     --
     -- A view of `t` that reads as `t` and refuses every write. Its own table
@@ -852,13 +885,13 @@ do
     -- it through `__len`, and `ipairs` reaches it through `__index` (5.3 on) or
     -- `__ipairs` (5.2, which the Go engine embeds).
     local function _scxml_readonly(t, what)
-        return setmetatable({}, {
+        return _sce_engine.setmetatable({}, {
             __index = t,
             __newindex = function(_, key)
-                _scxml_refuse_write(what .. "." .. tostring(key))
+                _scxml_refuse_write(what .. "." .. _sce_engine.tostring(key))
             end,
-            __pairs = function() return next, t, nil end,
-            __ipairs = function() return ipairs(t) end,
+            __pairs = function() return _sce_engine.next, t, nil end,
+            __ipairs = function() return _sce_engine.ipairs(t) end,
             __len = function() return #t end,
         })
     end
@@ -873,15 +906,15 @@ do
     -- not done for any helper here.
     function _scxml_bind_system(name, value)
         if not _scxml_system_names[name] then
-            error("_scxml_bind_system: " .. tostring(name) .. " is not a system variable", 2)
+            _sce_engine.error("_scxml_bind_system: " .. _sce_engine.tostring(name) .. " is not a system variable", 2)
         end
-        if name == "_event" and type(value) == "table" then
+        if name == "_event" and _sce_engine.type(value) == "table" then
             value = _scxml_readonly(value, "_event")
-        elseif name == "_ioprocessors" and type(value) == "table" then
+        elseif name == "_ioprocessors" and _sce_engine.type(value) == "table" then
             local entries = {}
-            for processor, entry in pairs(value) do
-                if type(entry) == "table" then
-                    entry = _scxml_readonly(entry, "_ioprocessors['" .. tostring(processor) .. "']")
+            for processor, entry in _sce_engine.pairs(value) do
+                if _sce_engine.type(entry) == "table" then
+                    entry = _scxml_readonly(entry, "_ioprocessors['" .. _sce_engine.tostring(processor) .. "']")
                 end
                 entries[processor] = entry
             end
@@ -889,11 +922,11 @@ do
         end
         -- A copy an engine set before this file was loaded would shadow the
         -- read-only binding, since `__index` is asked only for absent keys.
-        rawset(_G, name, nil)
+        _sce_engine.rawset(_G, name, nil)
         _scxml_system[name] = value
     end
     --
-    setmetatable(_G, {
+    _sce_engine.setmetatable(_G, {
         __index = function(_, key)
             return _scxml_system[key]
         end,
@@ -901,7 +934,7 @@ do
             if _scxml_system_names[key] then
                 _scxml_refuse_write(key)
             end
-            rawset(globals, key, value)
+            _sce_engine.rawset(globals, key, value)
         end,
     })
 end

@@ -411,7 +411,7 @@ fn every_math_member_lowers() {
                 "Math.{member} is expected to have a lowering of its own, got {lua}"
             ),
             _ => assert!(
-                lua.starts_with(&format!("math.{member}(")),
+                lua.starts_with(&format!("_sce_engine.math.{member}(")),
                 "Math.{member} lowered to {lua}"
             ),
         }
