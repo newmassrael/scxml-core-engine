@@ -1141,7 +1141,7 @@ impl<'a> Resolved<'a> {
             by_identity.entry(identity).or_insert(Named {
                 scope: self,
                 names: &own_names,
-                alias: *alias,
+                alias,
             });
         }
         for ((identities, resolved), names) in of_records.iter().zip(&records).zip(&record_names) {
@@ -1149,7 +1149,7 @@ impl<'a> Resolved<'a> {
                 by_identity.entry(identity).or_insert(Named {
                     scope: resolved,
                     names,
-                    alias: *alias,
+                    alias,
                 });
             }
         }

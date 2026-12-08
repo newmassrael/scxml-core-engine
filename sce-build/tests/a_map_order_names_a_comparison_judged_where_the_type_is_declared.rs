@@ -1063,7 +1063,7 @@ fn key_order_fixture() -> PathBuf {
 /// none.
 #[test]
 fn the_interpreter_hands_a_put_the_comparison_its_map_is_walked_in() {
-    assert!(ComposedLowering::ECMASCRIPT.map_orders);
+    const { assert!(ComposedLowering::ECMASCRIPT.map_orders) };
     let fixture = key_order_fixture();
     let lowered = sce_build::forge::static_js::lower_file(
         fixture.to_str().expect("a utf-8 path"),

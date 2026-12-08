@@ -53840,7 +53840,7 @@ struct RustValueDestination {
 impl RustValueDestination {
     /// The parameters of `<symbol>_into`: the leading ones, then the part of
     /// the caller's collection the body writes.
-    fn into_params(&self) -> String {
+    fn params_of_into(&self) -> String {
         let storage = crate::forge::composed_lowering::RUST_STORAGE;
         let held = if self.text {
             format!("::sce_portable_bytes::TextDestination<'_, {RUST_DESTINATION_ROOM}, {storage}>")
@@ -53857,7 +53857,7 @@ impl RustValueDestination {
 
     /// The generics of `<symbol>_into`: those of `<symbol>`, `generics`
     /// (`<...>` or empty), and the bound of the collection it writes a part of.
-    fn into_generics(generics: &str) -> String {
+    fn generics_of_into(generics: &str) -> String {
         let room = format!("const {RUST_DESTINATION_ROOM}: usize");
         match generics
             .strip_prefix('<')
@@ -56883,9 +56883,9 @@ fn render_algorithm(
     if let Some(destination) = &rust_value_destination {
         ctx.insert(
             "into_generics".into(),
-            RustValueDestination::into_generics(&generics).into(),
+            RustValueDestination::generics_of_into(&generics).into(),
         );
-        ctx.insert("into_params".into(), destination.into_params().into());
+        ctx.insert("into_params".into(), destination.params_of_into().into());
         ctx.insert(
             "into_args".into(),
             destination

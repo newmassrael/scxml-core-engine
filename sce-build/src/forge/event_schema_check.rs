@@ -3180,7 +3180,7 @@ mod tests {
         // `an_ordered_map_passes_the_gate_and_is_refused_by_each_lowering_that_walks_none`),
         // and so a record that holds a map (D13 item 2,
         // `a_record_that_holds_a_map_stands_in_two_places_where_the_row_holds_one`).
-        assert!(ComposedLowering::ANY_BACKEND.record_maps);
+        const { assert!(ComposedLowering::ANY_BACKEND.record_maps) };
     }
 
     /// A record whose field is a map, as the reader reads its document
@@ -3533,9 +3533,13 @@ mod tests {
         }
         // The Interpreter, Rust and C11 walk one, and a lowering that holds no
         // map refuses the map before its order.
-        assert!(ComposedLowering::ECMASCRIPT.map_orders);
-        assert!(ComposedLowering::of(Language::Rust).map_orders);
-        assert!(ComposedLowering::of(Language::C11).map_orders);
+        for walks in [
+            ComposedLowering::ECMASCRIPT,
+            ComposedLowering::of(Language::Rust),
+            ComposedLowering::of(Language::C11),
+        ] {
+            assert!(walks.map_orders, "{} walks a map in its order", walks.name);
+        }
         assert!(
             Language::ALL
                 .iter()
