@@ -1567,7 +1567,8 @@ and two items are built otherwise than D17 wrote them.
   `a_collection_the_exploration_names_is_its_saved_form_in_order`,
   `a_limit_the_build_gives_is_a_cutoff_a_verdict_names` and
   `a_document_hands_an_algorithm_a_record_and_a_list_it_keeps`; in `static_terms.rs`,
-  `a_value_that_holds_a_list_a_map_or_a_set_is_not_compared` and `a_key_is_one_of_the_kind_as_it_stands_or_is_named`;
+  `a_value_that_holds_a_list_a_map_or_a_set_is_not_compared` (replaced on 2026-12-09, below) and
+  `a_key_is_one_of_the_kind_as_it_stands_or_is_named`;
   and in `algorithm_terms.rs`, `a_record_local_is_built_whole_and_written_by_field`,
   `a_list_a_parameter_takes_is_walked_by_a_fold_over_it` and
   `a_list_a_body_returns_is_refused_by_name_beside_the_ones_written`.
@@ -1836,6 +1837,48 @@ points, holds that meaning exactly, so the model computes each.
   `is_nfc`, `is_nfkc`, `is_stabilized`), and a member of a text. An id is data independent only where it is copied
   and compared for equality (item 4); a document that joins, orders, tests or measures a text an id was copied into
   leaves that condition, which the model does not yet check, as it did not for `len` before.
+
+## Amended: a peer's event data and a value that holds a list, as a consumer's census read them (2026-12-09)
+
+A consumer's census of what keeps its machines from a model (taken at `330b5ce0833`) named two gaps of D17 that the
+translation of a send out of the session (ADR 0214) does not close. Each is decided here under the owner's standing
+rule (the most long-term correct structure, textbook in its foundations, cost ignored).
+
+- **A peer's event carries the data the receiver's own import of its schema declares, at every depth.** The census
+  found every read of the data of some events a machine follows or is answered with refused, 28 in four machines (for
+  one, `_event.data.version` and `_event.data.terms` of `policy.terms`). Each such event's schema imports an enum
+  the receiving document does not import under the schema's name for it (a fact's `change`, an answer's
+  `refusal`). The model read the schema's fields as the receiving document names them, its own name for each enum and
+  record (docs/adr/0054), in the scope of the schema's imports, which holds none of those names; so the event's data
+  was unheld and each read of it refused. The fields are now read from the record the document imports, type and
+  scope together, at every depth: a list of records of a schema the receiver does not import, each holding an enum it
+  does not import, is held as the schemas write it. That record is the source ADR 0214 D6 names for a wire, the
+  receiver's own import of the event's schema, so a peer's event judged alone (ADR 0214, D3) and over a product (D6)
+  carries one data. No translation is added: the fix landed after the census was taken, and
+  `a_peer_s_event_is_read_by_the_schema_the_receiver_imports` holds it over a member's event of a product.
+- **A value that holds a list is compared as the value it is.** The language admits one comparison of a composed
+  value (a list, a record, a union, or an optional value of one): an optional value tested against `null`
+  (docs/adr/0086, section 6.1; docs/adr/0055). The model refused every comparison that had a value holding a list, a
+  map or a set on a side, reading ADR 0108 D2's "two maps are not compared, as two lists are not" of the model too,
+  and so refused `device_file === null` of an `optional<record:DeviceFile>` whose schema holds a
+  `list<string[32]>[32]`. Decided:
+  - A test against `null` asks whether the other side is present (`IsPresent`) and reads nothing of what it holds,
+    whatever that is, a map and a set included.
+  - Equality and inequality of two values that hold a list, and no map or set, are the equality of the two values as
+    the model holds them (`=`, `#`). A list is the sequence of its elements within its bound, and every kind it may
+    hold has one form, so two are equal exactly when they hold the same elements in the same order, which is what
+    the equality of a list is. No document writes such a comparison today, since the language refuses it; the model
+    translates it as it is, so that a later admission of one is not translated otherwise.
+  - A value that holds a map or a set, at any depth and inside a list too, is compared by nothing but a test against
+    `null`, and is refused by name as before. The model holds a map and a set as the sequence of their entries in the
+    order their keys were first put (D17's table of values), and that order is no part of whether two of them hold
+    the same entries: the equality of the sequences would tell apart two maps an equality of maps calls one.
+  - An order of a value that holds a list, a map or a set stays refused.
+- **Tests**: in `sce-build/src/formal/static_terms.rs`, `a_value_that_holds_a_list_is_compared_as_the_sequence_it_is`
+  and `a_value_that_holds_a_map_or_a_set_is_compared_only_with_null`, which replace
+  `a_value_that_holds_a_list_a_map_or_a_set_is_not_compared`; in `sce-build/src/formal/document_model.rs`,
+  `an_optional_record_that_holds_a_list_is_tested_against_null` and
+  `a_peer_s_event_is_read_by_the_schema_the_receiver_imports`.
 
 ## Sources
 
