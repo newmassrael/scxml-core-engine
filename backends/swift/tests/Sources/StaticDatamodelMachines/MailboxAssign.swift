@@ -30,7 +30,7 @@ public enum MailboxAssign {
         if !(counter >= 0 && counter < 9223372036854775807) {
             throw AlgorithmError.precondition
         }
-        var id: Int64 = (try Checked.add(counter, 1))
+        var id: Int64 = counter + 1
         for s in queue {
             if !(s.id >= 1 && s.id <= counter) {
                 throw AlgorithmError.precondition

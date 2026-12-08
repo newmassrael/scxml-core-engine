@@ -29,8 +29,8 @@ fun retryJittered(baseMs: Long, jitterPct: Long, draw: Long): com.sce.forge.runt
         if (!(baseMs > 0 && jitterPct >= 0 && jitterPct <= 100 && draw >= 0)) {
             return com.sce.forge.runtime.AlgorithmResult.Failed(com.sce.forge.runtime.AlgorithmError.Precondition)
         }
-        var delta: Long = com.sce.forge.runtime.SceChecked.add(com.sce.forge.runtime.SceChecked.mul(com.sce.forge.runtime.SceChecked.div(baseMs, 100), jitterPct), com.sce.forge.runtime.SceChecked.div(com.sce.forge.runtime.SceChecked.mul(com.sce.forge.runtime.SceChecked.rem(baseMs, 100), jitterPct), 100))
-        var waited: Long = com.sce.forge.runtime.SceChecked.add(com.sce.forge.runtime.SceChecked.sub(baseMs, delta), com.sce.forge.runtime.SceChecked.rem(draw, com.sce.forge.runtime.SceChecked.add(com.sce.forge.runtime.SceChecked.mul(2, delta), 1)))
+        var delta: Long = com.sce.forge.runtime.SceChecked.add(baseMs / 100 * jitterPct, baseMs % 100 * jitterPct / 100)
+        var waited: Long = com.sce.forge.runtime.SceChecked.add(baseMs - delta, draw % com.sce.forge.runtime.SceChecked.add(com.sce.forge.runtime.SceChecked.mul(2, delta), 1))
         return com.sce.forge.runtime.AlgorithmResult.Ok(if (waited < 1) 1 else waited)
     } catch (failure: com.sce.forge.runtime.AlgorithmFailure) {
         return com.sce.forge.runtime.AlgorithmResult.Failed(failure.error)

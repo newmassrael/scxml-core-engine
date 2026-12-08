@@ -405,7 +405,7 @@ class ADelayedSendReachesWhatItsTargetNamesSceSynthInvokeKidStateMachine(
                 valueToJson("")
             }
             // W3C SCXML 6.4 (test187): Delayed send to parent — cancelled when child stops
-            scheduleParentSend("__send_2", com.sce.runtime.SendHelper.delayTicksMs(20000L), "late", sendData, ADelayedSendReachesWhatItsTargetNamesSceSynthInvokeKidEvent.Error.Communication)
+            scheduleParentSend("__send_2", 20000L, "late", sendData, ADelayedSendReachesWhatItsTargetNamesSceSynthInvokeKidEvent.Error.Communication)
             paramFailed
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

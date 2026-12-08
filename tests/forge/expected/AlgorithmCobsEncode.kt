@@ -27,22 +27,22 @@ fun algorithmCobsEncode(data: ByteArray): com.sce.forge.runtime.AlgorithmResult<
         while (done == false) {
             var q: UInt = p
             var run: UShort = 0.toUShort()
-            while (q < n && run < 254.toUShort() && com.sce.forge.runtime.SceChecked.at(data, q.toLong()).toUByte() != 0.toUByte()) {
-                q = com.sce.forge.runtime.SceChecked.add(q, 1.toUInt())
-                run = com.sce.forge.runtime.SceChecked.add(run, 1.toUShort())
+            while (q < n && run < 254.toUShort() && data[q.toInt()].toUByte() != 0.toUByte()) {
+                q = q + 1.toUInt()
+                run = (run.toUInt() + 1.toUInt()).toUShort()
             }
-            var code: UByte = com.sce.forge.runtime.SceChecked.narrowToUByte(com.sce.forge.runtime.SceChecked.add(run, 1.toUShort()).toULong())
+            var code: UByte = (run.toUInt() + 1.toUInt()).toUByte()
             out.add((code).toByte())
             var k: UInt = p
             while (k < q) {
-                out.add((com.sce.forge.runtime.SceChecked.at(data, k.toLong()).toUByte()).toByte())
-                k = com.sce.forge.runtime.SceChecked.add(k, 1.toUInt())
+                out.add((data[k.toInt()].toUByte()).toByte())
+                k = k + 1.toUInt()
             }
             if (q >= n) {
                 done = true
             } else {
                 if (run < 254.toUShort()) {
-                    p = com.sce.forge.runtime.SceChecked.add(q, 1.toUInt())
+                    p = q + 1.toUInt()
                     if (p >= n) {
                         var last: UByte = 1.toUByte()
                         out.add((last).toByte())

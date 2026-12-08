@@ -545,6 +545,17 @@ public final class StaticComposedPayloadPolicy: InvocablePolicy {
         .null
     }
 
+    /// docs/adr/0156, D17: the events whose data the document's model gives a type, whose
+    /// delivery's data a run trace says.
+    public func tracesEventData(_ event: StaticComposedPayloadEvent) -> Bool {
+        switch event {
+        case .batchSent:
+            return true
+        default:
+            return false
+        }
+    }
+
     public var hasActiveStates: Bool { false }
 
     public var hasParallelStates: Bool { false }

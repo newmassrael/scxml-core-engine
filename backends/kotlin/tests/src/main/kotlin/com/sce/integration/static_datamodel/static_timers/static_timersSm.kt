@@ -410,7 +410,7 @@ class StaticTimersStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("timer", com.sce.runtime.SendHelper.delayTicksMs(5000000L), StaticTimersEvent.Timeout, EventMetadata.sentBy(sessionId, sendId = "timer", data = sendData))
+            scheduleSend("timer", 5000000L, StaticTimersEvent.Timeout, EventMetadata.sentBy(sessionId, sendId = "timer", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -422,7 +422,7 @@ class StaticTimersStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_0", com.sce.runtime.SendHelper.delayTicksMs(2000000L), StaticTimersEvent.Beat, EventMetadata.sentBy(sessionId, sendId = "__send_0", data = sendData))
+            scheduleSend("__send_0", 2000000L, StaticTimersEvent.Beat, EventMetadata.sentBy(sessionId, sendId = "__send_0", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -434,7 +434,7 @@ class StaticTimersStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_1", com.sce.runtime.SendHelper.delayTicksMs(2000000L), StaticTimersEvent.Echo, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData))
+            scheduleSend("__send_1", 2000000L, StaticTimersEvent.Echo, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -449,7 +449,7 @@ class StaticTimersStateMachine(
             // external one does.
             // W3C SCXML 6.2.4: a delay postpones the send, it does not change
             // where it goes — the event joins the internal queue when due.
-            scheduleInternalSend("__send_2", com.sce.runtime.SendHelper.delayTicksMs(1000000L), StaticTimersEvent.Inner, EventMetadata.internal(sendData))
+            scheduleInternalSend("__send_2", 1000000L, StaticTimersEvent.Inner, EventMetadata.internal(sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

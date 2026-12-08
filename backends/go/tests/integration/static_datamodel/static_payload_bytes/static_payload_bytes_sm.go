@@ -874,6 +874,17 @@ func (p *StaticPayloadBytesPolicy) GetEventFromName(name string) (StaticPayloadB
 	return StaticPayloadBytesEventNull, false
 }
 
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticPayloadBytesPolicy) TracesEventData(event StaticPayloadBytesEvent) bool {
+	switch event {
+	case StaticPayloadBytesEventFramedTaken:
+		return true
+	}
+	return false
+}
+
 // GetStateName returns the string name of a state (W3C SCXML 3.3).
 func (p *StaticPayloadBytesPolicy) GetStateName(state StaticPayloadBytesState) string {
 	return state.String()

@@ -1038,7 +1038,7 @@ class PresencePeerStateMachine(
 
             val sendData = buildJsonFromParams(sendPayload)
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_3", com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs), PresencePeerEvent.Presence.Expire, EventMetadata.sentBy(sessionId, sendId = "__send_3", data = sendData))
+            scheduleSend("__send_3", sendDelayUs, PresencePeerEvent.Presence.Expire, EventMetadata.sentBy(sessionId, sendId = "__send_3", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

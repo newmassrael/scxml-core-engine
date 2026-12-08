@@ -5,6 +5,7 @@
 \* W3CTest403cFlat extends it, so every run of either module of the document
 \* checks each assumption at the constants it is given, and a theorem of
 \* the flat module rests on these and on no other (docs/adr/0179, D4).
+\* sce-semantics-sha256: bf110b0361190223f79eef02ed94868513fc55ad37467211b14317156ec7eae9
 EXTENDS Naturals
 
 CONSTANTS

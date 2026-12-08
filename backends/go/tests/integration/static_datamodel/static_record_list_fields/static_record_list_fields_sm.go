@@ -751,6 +751,17 @@ func (p *StaticRecordListFieldsPolicy) GetEventFromName(name string) (StaticReco
 	return StaticRecordListFieldsEventNull, false
 }
 
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticRecordListFieldsPolicy) TracesEventData(event StaticRecordListFieldsEvent) bool {
+	switch event {
+	case StaticRecordListFieldsEventShipmentPacked:
+		return true
+	}
+	return false
+}
+
 // GetStateName returns the string name of a state (W3C SCXML 3.3).
 func (p *StaticRecordListFieldsPolicy) GetStateName(state StaticRecordListFieldsState) string {
 	return state.String()

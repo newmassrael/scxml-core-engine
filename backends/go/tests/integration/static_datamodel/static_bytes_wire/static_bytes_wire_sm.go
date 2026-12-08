@@ -778,6 +778,19 @@ func (p *StaticBytesWirePolicy) GetEventFromName(name string) (StaticBytesWireEv
 	return StaticBytesWireEventNull, false
 }
 
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticBytesWirePolicy) TracesEventData(event StaticBytesWireEvent) bool {
+	switch event {
+	case StaticBytesWireEventFramedRelayed:
+		return true
+	case StaticBytesWireEventFramedTaken:
+		return true
+	}
+	return false
+}
+
 // GetStateName returns the string name of a state (W3C SCXML 3.3).
 func (p *StaticBytesWirePolicy) GetStateName(state StaticBytesWireState) string {
 	return state.String()

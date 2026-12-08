@@ -1034,6 +1034,17 @@ func (p *StaticComposedPayloadPolicy) GetEventFromName(name string) (StaticCompo
 	return StaticComposedPayloadEventNull, false
 }
 
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticComposedPayloadPolicy) TracesEventData(event StaticComposedPayloadEvent) bool {
+	switch event {
+	case StaticComposedPayloadEventBatchSent:
+		return true
+	}
+	return false
+}
+
 // GetStateName returns the string name of a state (W3C SCXML 3.3).
 func (p *StaticComposedPayloadPolicy) GetStateName(state StaticComposedPayloadState) string {
 	return state.String()

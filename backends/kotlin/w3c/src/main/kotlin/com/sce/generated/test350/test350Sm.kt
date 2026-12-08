@@ -442,7 +442,7 @@ class Test350StateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_0", com.sce.runtime.SendHelper.delayTicksMs(5000000L), Test350Event.Timeout, EventMetadata.sentBy(sessionId, sendId = "__send_0", data = sendData))
+            scheduleSend("__send_0", 5000000L, Test350Event.Timeout, EventMetadata.sentBy(sessionId, sendId = "__send_0", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

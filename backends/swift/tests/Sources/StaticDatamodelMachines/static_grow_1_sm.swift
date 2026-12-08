@@ -567,7 +567,7 @@ public final class StaticGrow1Policy: InvocablePolicy {
     /// delivery's data a run trace says.
     public func tracesEventData(_ event: StaticGrow1Event) -> Bool {
         switch event {
-        case .growInner, .growItem, .growMaybe, .growShaped:
+        case .growHolding, .growInner, .growItem, .growMaybe, .growShaped:
             return true
         default:
             return false

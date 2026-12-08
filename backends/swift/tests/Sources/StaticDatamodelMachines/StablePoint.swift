@@ -37,13 +37,13 @@ public enum StablePoint {
         var taking: Bool = false
         var i: UInt32 = 0
         while i < UInt32(truncatingIfNeeded: cursors.count) {
-            if (try Checked.sub(now, try Checked.at(lastSeen, i))) <= maxIdle {
-                if (try Checked.or(!taking, { () throws(AlgorithmError) -> Bool in (try Checked.at(cursors, i)) < stable })) {
-                    stable = (try Checked.at(cursors, i))
+            if (try Checked.sub(now, lastSeen[Int(i)])) <= maxIdle {
+                if !taking || cursors[Int(i)] < stable {
+                    stable = cursors[Int(i)]
                 }
                 taking = true
             }
-            i = (try Checked.add(i, 1))
+            i = i + 1
         }
         return stable
     }

@@ -30,7 +30,7 @@ func SheetApply(op uint8, a int64, b int64) (sceValue sce_sheet_value.SheetValue
     if sceFailure.Failed() {
         return sceValue, sceFailure.Err()
     }
-    var bottom int64 = scealgorithm.SubInt64(&sceFailure, scealgorithm.NegInt64(&sceFailure, top), 1)
+    var bottom int64 = -top - 1
     if sceFailure.Failed() {
         return sceValue, sceFailure.Err()
     }
@@ -45,7 +45,7 @@ func SheetApply(op uint8, a int64, b int64) (sceValue sce_sheet_value.SheetValue
     if sceCond1 := op == 2; sceFailure.Failed() {
         return sceValue, sceFailure.Err()
     } else if sceCond1 {
-        if sceCond2 := b > 0 && a > scealgorithm.SubInt64(&sceFailure, top, b) || b < 0 && a < scealgorithm.SubInt64(&sceFailure, bottom, b); sceFailure.Failed() {
+        if sceCond2 := b > 0 && a > top - b || b < 0 && a < bottom - b; sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         } else if sceCond2 {
             fault = 3;
@@ -62,7 +62,7 @@ func SheetApply(op uint8, a int64, b int64) (sceValue sce_sheet_value.SheetValue
         if sceCond2 := op == 3; sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         } else if sceCond2 {
-            if sceCond3 := b < 0 && a > scealgorithm.AddInt64(&sceFailure, top, b) || b > 0 && a < scealgorithm.AddInt64(&sceFailure, bottom, b); sceFailure.Failed() {
+            if sceCond3 := b < 0 && a > top + b || b > 0 && a < bottom + b; sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             } else if sceCond3 {
                 fault = 3;
@@ -87,7 +87,7 @@ func SheetApply(op uint8, a int64, b int64) (sceValue sce_sheet_value.SheetValue
                         return sceValue, sceFailure.Err()
                     }
                 } else {
-                    if sceCond5 := a > 0 && b > 0 && a > scealgorithm.DivInt64(&sceFailure, top, b) || a > 0 && b < 0 && b < scealgorithm.DivInt64(&sceFailure, bottom, a) || a < 0 && b > 0 && a < scealgorithm.DivInt64(&sceFailure, bottom, b) || a < 0 && b < 0 && b < scealgorithm.DivInt64(&sceFailure, top, a); sceFailure.Failed() {
+                    if sceCond5 := a > 0 && b > 0 && a > top / b || a > 0 && b < 0 && b < bottom / a || a < 0 && b > 0 && a < bottom / b || a < 0 && b < 0 && b < top / a; sceFailure.Failed() {
                         return sceValue, sceFailure.Err()
                     } else if sceCond5 {
                         fault = 3;

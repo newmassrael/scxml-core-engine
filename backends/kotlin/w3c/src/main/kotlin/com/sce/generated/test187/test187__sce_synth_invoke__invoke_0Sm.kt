@@ -163,7 +163,7 @@ class Test187SceSynthInvokeInvoke0StateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.4 (test187): Delayed send to parent — cancelled when child stops
-            scheduleParentSend("__send_0", com.sce.runtime.SendHelper.delayTicksMs(500000L), "childToParent", sendData, Test187SceSynthInvokeInvoke0Event.Error.Communication)
+            scheduleParentSend("__send_0", 500000L, "childToParent", sendData, Test187SceSynthInvokeInvoke0Event.Error.Communication)
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

@@ -124,19 +124,19 @@ func SheetShow(cells []sce_lww_cell.LwwCellPayload, trail []int64) (sceValue []s
                 if !sceCond3 {
                     break
                 }
-                if sceCond4 := scealgorithm.At(&sceFailure, trail[:], int64(u)) == bestAt; sceFailure.Failed() {
+                if sceCond4 := trail[u] == bestAt; sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 } else if sceCond4 {
-                    shownValue = scealgorithm.At(&sceFailure, trail[:], int64(scealgorithm.AddInt64(&sceFailure, u, 1)));
+                    shownValue = scealgorithm.At(&sceFailure, trail[:], int64(u + 1));
                     if sceFailure.Failed() {
                         return sceValue, sceFailure.Err()
                     }
-                    shownFault = scealgorithm.NarrowUint8FromInt(&sceFailure, int64(scealgorithm.At(&sceFailure, trail[:], int64(scealgorithm.AddInt64(&sceFailure, u, 2)))));
+                    shownFault = scealgorithm.NarrowUint8FromInt(&sceFailure, int64(scealgorithm.At(&sceFailure, trail[:], int64(u + 2))));
                     if sceFailure.Failed() {
                         return sceValue, sceFailure.Err()
                     }
                 }
-                u = scealgorithm.AddInt64(&sceFailure, u, 3);
+                u = u + 3;
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }

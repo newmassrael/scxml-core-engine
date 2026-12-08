@@ -56,13 +56,13 @@ public enum MerkleDiff {
                 var found: Bool = false
                 var next: UInt64 = 0
                 for childOfA in a {
-                    if (try Checked.and(UInt32(childOfA.depth) == (try Checked.add(d, 1)), { () throws(AlgorithmError) -> Bool in try Checked.or(d == 0, { () throws(AlgorithmError) -> Bool in (try Checked.div(childOfA.prefix, 3)) == k }) })) && (!started || childOfA.prefix > last) && (!found || childOfA.prefix < next) {
+                    if UInt32(childOfA.depth) == d + 1 && (d == 0 || childOfA.prefix / 3 == k) && (!started || childOfA.prefix > last) && (!found || childOfA.prefix < next) {
                         found = true
                         next = childOfA.prefix
                     }
                 }
                 for childOfB in b {
-                    if (try Checked.and(UInt32(childOfB.depth) == (try Checked.add(d, 1)), { () throws(AlgorithmError) -> Bool in try Checked.or(d == 0, { () throws(AlgorithmError) -> Bool in (try Checked.div(childOfB.prefix, 3)) == k }) })) && (!started || childOfB.prefix > last) && (!found || childOfB.prefix < next) {
+                    if UInt32(childOfB.depth) == d + 1 && (d == 0 || childOfB.prefix / 3 == k) && (!started || childOfB.prefix > last) && (!found || childOfB.prefix < next) {
                         found = true
                         next = childOfB.prefix
                     }
@@ -72,7 +72,7 @@ public enum MerkleDiff {
                     var inA: Bool = false
                     var hashA: UInt32 = 0
                     for matchInA in a {
-                        if UInt32(matchInA.depth) == (try Checked.add(d, 1)) && matchInA.prefix == next {
+                        if UInt32(matchInA.depth) == d + 1 && matchInA.prefix == next {
                             inA = true
                             hashA = matchInA.hash
                         }
@@ -80,7 +80,7 @@ public enum MerkleDiff {
                     var inB: Bool = false
                     var hashB: UInt32 = 0
                     for matchInB in b {
-                        if UInt32(matchInB.depth) == (try Checked.add(d, 1)) && matchInB.prefix == next {
+                        if UInt32(matchInB.depth) == d + 1 && matchInB.prefix == next {
                             inB = true
                             hashB = matchInB.hash
                         }
@@ -100,8 +100,8 @@ public enum MerkleDiff {
                 }
             }
             if descending {
-                d = (try Checked.add(d, 1))
-                span = (try Checked.div(span, 3))
+                d = d + 1
+                span = span / 3
             }
         }
         let minute: Int64 = (try Checked.narrow(try Checked.mul(k, span), to: Int64.self))

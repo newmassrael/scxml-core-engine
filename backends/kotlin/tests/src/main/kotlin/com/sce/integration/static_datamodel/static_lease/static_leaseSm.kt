@@ -580,7 +580,7 @@ class StaticLeaseStateMachine(
             }
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("lease", com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs), StaticLeaseEvent.Lease.Check, EventMetadata.sentBy(sessionId, sendId = "lease", data = sendData))
+            scheduleSend("lease", sendDelayUs, StaticLeaseEvent.Lease.Check, EventMetadata.sentBy(sessionId, sendId = "lease", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -661,7 +661,7 @@ class StaticLeaseStateMachine(
             }
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("lease", com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs), StaticLeaseEvent.Lease.Check, EventMetadata.sentBy(sessionId, sendId = "lease", data = sendData))
+            scheduleSend("lease", sendDelayUs, StaticLeaseEvent.Lease.Check, EventMetadata.sentBy(sessionId, sendId = "lease", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

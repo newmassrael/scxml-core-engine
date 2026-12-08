@@ -433,7 +433,7 @@ class StatechartStaticDelayedHostSendStateMachine(
             // report for an act nobody performed. W3C SCXML 6.3: it lands in
             // the delayed-send queue under the send id, so a `<cancel>`
             // reaches it and the host never sees the act.
-            scheduleHostSend("a", com.sce.runtime.SendHelper.delayTicksMs(500000L), hostRequest)
+            scheduleHostSend("a", 500000L, hostRequest)
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

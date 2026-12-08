@@ -31,7 +31,7 @@ public enum Utf8Length {
         var i: UInt32 = 0
         var count: UInt32 = 0
         while i < n {
-            let lead: UInt32 = UInt32(try Checked.at(data, i))
+            let lead: UInt32 = UInt32(data[Int(i)])
             var tails: UInt32 = 0
             var lo: UInt32 = 128
             var hi: UInt32 = 191
@@ -80,7 +80,7 @@ public enum Utf8Length {
                 if !(b >= (k == 1 ? lo : 128) && b <= (k == 1 ? hi : 191)) {
                     throw AlgorithmError.precondition
                 }
-                k = (try Checked.add(k, 1))
+                k = k + 1
             }
             i = (try Checked.add(try Checked.add(i, tails), 1))
             count = (try Checked.add(count, 1))

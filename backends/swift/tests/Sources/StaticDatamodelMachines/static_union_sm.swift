@@ -1283,7 +1283,7 @@ public final class StaticUnionPolicy: InvocablePolicy {
     /// delivery's data a run trace says.
     public func tracesEventData(_ event: StaticUnionEvent) -> Bool {
         switch event {
-        case .shapeBoarded, .shapeHeld, .shapeSaid:
+        case .shapeBoarded, .shapeHeld, .shapeSaid, .shapesGrouped, .shapesPicked, .shapesRowed:
             return true
         default:
             return false

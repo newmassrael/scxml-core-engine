@@ -41,15 +41,15 @@ inline SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>> algorithm_cobs_enc
         uint16_t run = 0;
         if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>>::failure(sce_failure_.error());
         while (true) {
-            const bool sce_cond2_ = q < n && run < 254 && SCE::Forge::Checked::at(sce_failure_, data, q) != 0;
+            const bool sce_cond2_ = q < n && run < 254 && data[q] != 0;
             if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>>::failure(sce_failure_.error());
             if (!sce_cond2_) break;
-            q = SCE::Forge::Checked::add<std::uint32_t>(sce_failure_, q, 1);
+            q = q + 1;
             if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>>::failure(sce_failure_.error());
-            run = SCE::Forge::Checked::add<std::uint16_t>(sce_failure_, run, 1);
+            run = run + 1;
             if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>>::failure(sce_failure_.error());
         }
-        uint8_t code = SCE::Forge::Checked::narrow<std::uint8_t, std::uint16_t>(sce_failure_, SCE::Forge::Checked::add<std::uint16_t>(sce_failure_, run, 1));
+        uint8_t code = run + 1;
         if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>>::failure(sce_failure_.error());
         out.push_back(static_cast<std::uint8_t>(code));
         if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>>::failure(sce_failure_.error());
@@ -59,9 +59,9 @@ inline SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>> algorithm_cobs_enc
             const bool sce_cond2_ = k < q;
             if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>>::failure(sce_failure_.error());
             if (!sce_cond2_) break;
-            out.push_back(static_cast<std::uint8_t>(SCE::Forge::Checked::at(sce_failure_, data, k)));
+            out.push_back(static_cast<std::uint8_t>(data[k]));
             if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>>::failure(sce_failure_.error());
-            k = SCE::Forge::Checked::add<std::uint32_t>(sce_failure_, k, 1);
+            k = k + 1;
             if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>>::failure(sce_failure_.error());
         }
         if (const bool sce_cond2_ = q >= n; sce_failure_.failed()) {
@@ -73,7 +73,7 @@ inline SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>> algorithm_cobs_enc
             if (const bool sce_cond3_ = run < 254; sce_failure_.failed()) {
                 return SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>>::failure(sce_failure_.error());
             } else if (sce_cond3_) {
-                p = SCE::Forge::Checked::add<std::uint32_t>(sce_failure_, q, 1);
+                p = q + 1;
                 if (sce_failure_.failed()) return SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>>::failure(sce_failure_.error());
                 if (const bool sce_cond4_ = p >= n; sce_failure_.failed()) {
                     return SCE::Forge::AlgorithmResult<std::vector<std::uint8_t>>::failure(sce_failure_.error());

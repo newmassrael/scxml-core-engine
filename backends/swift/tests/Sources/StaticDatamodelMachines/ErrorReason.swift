@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 0897edfe9375a54d024b5b45f7deb40eef530f1125a4a72357287e52adbaef5d
+// source-hash: 7799ff0528f557b8c705199f7756179e6504b4acc7a6d025063513d41981b972
 // source: sce:std/engine/error_reason.scxml
-// SCE-MAP: error_reason.scxml:60 :: _forge_body
+// SCE-MAP: error_reason.scxml:71 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="enum")
 // Runtime: none
@@ -55,6 +55,10 @@ public enum ErrorReason: UInt8, CaseIterable, Sendable {
     case causalViewMismatch = 83
     case responseUnauthenticated = 84
     case outcomeUnknown = 85
+    case staleLink = 112
+    case poolExhausted = 113
+    case pastLimit = 114
+    case encodeRefused = 115
 
     /// The name the enum document declares for the value.
     public var declaredName: String {
@@ -99,6 +103,10 @@ public enum ErrorReason: UInt8, CaseIterable, Sendable {
         case .causalViewMismatch: return "causalViewMismatch"
         case .responseUnauthenticated: return "responseUnauthenticated"
         case .outcomeUnknown: return "outcomeUnknown"
+        case .staleLink: return "staleLink"
+        case .poolExhausted: return "poolExhausted"
+        case .pastLimit: return "pastLimit"
+        case .encodeRefused: return "encodeRefused"
         }
     }
 
@@ -156,6 +164,10 @@ public enum ErrorReason: UInt8, CaseIterable, Sendable {
         case "causalViewMismatch": self = .causalViewMismatch
         case "responseUnauthenticated": self = .responseUnauthenticated
         case "outcomeUnknown": self = .outcomeUnknown
+        case "staleLink": self = .staleLink
+        case "poolExhausted": self = .poolExhausted
+        case "pastLimit": self = .pastLimit
+        case "encodeRefused": self = .encodeRefused
         default: return nil
         }
     }
@@ -164,11 +176,11 @@ public enum ErrorReason: UInt8, CaseIterable, Sendable {
 extension ErrorReason {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x0897edfe9375a54d
+    public static let sceDocumentDigest: UInt64 = 0x7799ff0528f557b8
 }
 
 /// The digest of the document this unit is generated from again, by name (docs/adr/0174):
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_ErrorReason_0897edfe9375a54d {}
+public enum SceDocumentDigest_ErrorReason_7799ff0528f557b8 {}

@@ -593,7 +593,7 @@ class AComputedEventNameIsMatchedLikeAnyOtherStateMachine(
             // is the whole name when the member is not called that.
             val sendEvent = resolveArrivingEvent(sendEventName)
             // W3C SCXML 6.2: Delayed send
-            if (sendEvent != null) scheduleSend("__send_1", com.sce.runtime.SendHelper.delayTicksMs(20000L), sendEvent, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData).copy(name = arrivalNameOf(sendEvent, sendEventName)))
+            if (sendEvent != null) scheduleSend("__send_1", 20000L, sendEvent, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData).copy(name = arrivalNameOf(sendEvent, sendEventName)))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -673,7 +673,7 @@ class AComputedEventNameIsMatchedLikeAnyOtherStateMachine(
             // external one does.
             // W3C SCXML 6.2.4: a delay postpones the send, it does not change
             // where it goes — the event joins the internal queue when due.
-            if (sendEvent != null) scheduleInternalSend("__send_3", com.sce.runtime.SendHelper.delayTicksMs(20000L), sendEvent, EventMetadata.internal(sendData).copy(name = arrivalNameOf(sendEvent, sendEventName)))
+            if (sendEvent != null) scheduleInternalSend("__send_3", 20000L, sendEvent, EventMetadata.internal(sendData).copy(name = arrivalNameOf(sendEvent, sendEventName)))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -866,7 +866,7 @@ sendEventName,
             // report for an act nobody performed. W3C SCXML 6.3: it lands in
             // the delayed-send queue under the send id, so a `<cancel>`
             // reaches it and the host never sees the act.
-            scheduleHostSend("__send_5", com.sce.runtime.SendHelper.delayTicksMs(20000L), hostRequest)
+            scheduleHostSend("__send_5", 20000L, hostRequest)
             } else {
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
@@ -877,7 +877,7 @@ sendEventName,
 sendEvent,
 sendEventName,
                 sendData,
-com.sce.runtime.SendHelper.delayTicksMs(20000L),
+20000L,
                 "__send_5",
                 AComputedEventNameIsMatchedLikeAnyOtherEvent.Error.Communication,
             )) {

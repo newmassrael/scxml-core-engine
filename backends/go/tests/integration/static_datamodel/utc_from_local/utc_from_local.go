@@ -30,7 +30,7 @@ func UtcFromLocal(starts []int64, offsets []int32, local int64) (sceValue int64,
     } else if sceCond1 {
         return sceValue, scealgorithm.Precondition
     }
-    if sceCond1 := !(scealgorithm.SubInt64(&sceFailure, local, int64(scealgorithm.At(&sceFailure, offsets[:], int64(0)))) >= scealgorithm.At(&sceFailure, starts[:], int64(0))); sceFailure.Failed() {
+    if sceCond1 := !(scealgorithm.SubInt64(&sceFailure, local, int64(offsets[0])) >= starts[0]); sceFailure.Failed() {
         return sceValue, sceFailure.Err()
     } else if sceCond1 {
         return sceValue, scealgorithm.Precondition
@@ -54,17 +54,17 @@ func UtcFromLocal(starts []int64, offsets []int32, local int64) (sceValue int64,
         if sceCond2 := k > 0; sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         } else if sceCond2 {
-            if sceCond3 := !(scealgorithm.AtU(&sceFailure, starts[:], uint64(k)) > scealgorithm.AtU(&sceFailure, starts[:], uint64(scealgorithm.SubUint32(&sceFailure, k, 1)))); sceFailure.Failed() {
+            if sceCond3 := !(starts[k] > starts[k - 1]); sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             } else if sceCond3 {
                 return sceValue, scealgorithm.Precondition
             }
         }
-        var u int64 = scealgorithm.SubInt64(&sceFailure, local, int64(scealgorithm.AtU(&sceFailure, offsets[:], uint64(k))))
+        var u int64 = scealgorithm.SubInt64(&sceFailure, local, int64(offsets[k]))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        if sceCond2 := u >= scealgorithm.AtU(&sceFailure, starts[:], uint64(k)) && (scealgorithm.AddUint32(&sceFailure, k, 1) == n || u < scealgorithm.AtU(&sceFailure, starts[:], uint64(scealgorithm.AddUint32(&sceFailure, k, 1)))); sceFailure.Failed() {
+        if sceCond2 := u >= starts[k] && (k + 1 == n || u < starts[k + 1]); sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         } else if sceCond2 {
             {
@@ -75,7 +75,7 @@ func UtcFromLocal(starts []int64, offsets []int32, local int64) (sceValue int64,
                 return sceReturned, nil
             }
         }
-        k = scealgorithm.AddUint32(&sceFailure, k, 1);
+        k = k + 1;
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
@@ -92,11 +92,11 @@ func UtcFromLocal(starts []int64, offsets []int32, local int64) (sceValue int64,
         if !sceCond1 {
             break
         }
-        var before int64 = scealgorithm.SubInt64(&sceFailure, local, int64(scealgorithm.AtU(&sceFailure, offsets[:], uint64(scealgorithm.SubUint32(&sceFailure, g, 1)))))
+        var before int64 = scealgorithm.SubInt64(&sceFailure, local, int64(offsets[g - 1]))
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        if sceCond2 := before >= scealgorithm.AtU(&sceFailure, starts[:], uint64(g)) && scealgorithm.SubInt64(&sceFailure, local, int64(scealgorithm.AtU(&sceFailure, offsets[:], uint64(g)))) < scealgorithm.AtU(&sceFailure, starts[:], uint64(g)); sceFailure.Failed() {
+        if sceCond2 := before >= starts[g] && scealgorithm.SubInt64(&sceFailure, local, int64(offsets[g])) < starts[g]; sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         } else if sceCond2 {
             {
@@ -107,7 +107,7 @@ func UtcFromLocal(starts []int64, offsets []int32, local int64) (sceValue int64,
                 return sceReturned, nil
             }
         }
-        g = scealgorithm.AddUint32(&sceFailure, g, 1);
+        g = g + 1;
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }

@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 23b734cba3b99db67184128a8a40e156adea520255d96934f32e5bd6eef884be
+// source-hash: 81f734c3724e47c4a986f8b60c6ac57bcd32240d6a8bc20961bd1ab55abda345
 // source: error_reason.scxml
-// SCE-MAP: error_reason.scxml:60 :: _forge_body
+// SCE-MAP: error_reason.scxml:71 :: _forge_body
 
 /* SCE Forge: Auto-generated from Extended SCXML (sce:kind="enum") */
 /* Runtime: none */
@@ -13,7 +13,7 @@
 
 /* The digest of the document this unit is generated from (docs/adr/0174): a unit
  * that names this header by its path is held to it where the two are compiled. */
-#define SCE_DOCUMENT_DIGEST_ERROR_REASON 0x23b734cba3b99db6ULL
+#define SCE_DOCUMENT_DIGEST_ERROR_REASON 0x81f734c3724e47c4ULL
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -62,6 +62,10 @@ typedef enum {
     ERROR_REASON_CAUSAL_VIEW_MISMATCH = 83,
     ERROR_REASON_RESPONSE_UNAUTHENTICATED = 84,
     ERROR_REASON_OUTCOME_UNKNOWN = 85,
+    ERROR_REASON_STALE_LINK = 112,
+    ERROR_REASON_POOL_EXHAUSTED = 113,
+    ERROR_REASON_PAST_LIMIT = 114,
+    ERROR_REASON_ENCODE_REFUSED = 115,
 } ErrorReason_t;
 
 /* The name the document declares for this value, or NULL for a value no
@@ -148,6 +152,14 @@ static inline const char *error_reason_declared_name(ErrorReason_t value) {
         return "responseUnauthenticated";
     case ERROR_REASON_OUTCOME_UNKNOWN:
         return "outcomeUnknown";
+    case ERROR_REASON_STALE_LINK:
+        return "staleLink";
+    case ERROR_REASON_POOL_EXHAUSTED:
+        return "poolExhausted";
+    case ERROR_REASON_PAST_LIMIT:
+        return "pastLimit";
+    case ERROR_REASON_ENCODE_REFUSED:
+        return "encodeRefused";
     }
     return NULL;
 }
@@ -282,6 +294,18 @@ static inline bool error_reason_from_underlying(uint8_t raw, ErrorReason_t *out)
         return true;
     case 85:
         *out = ERROR_REASON_OUTCOME_UNKNOWN;
+        return true;
+    case 112:
+        *out = ERROR_REASON_STALE_LINK;
+        return true;
+    case 113:
+        *out = ERROR_REASON_POOL_EXHAUSTED;
+        return true;
+    case 114:
+        *out = ERROR_REASON_PAST_LIMIT;
+        return true;
+    case 115:
+        *out = ERROR_REASON_ENCODE_REFUSED;
         return true;
     default:
         return false;

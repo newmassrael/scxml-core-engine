@@ -1135,6 +1135,8 @@ func (p *StaticGrow1Policy) GetEventFromName(name string) (StaticGrow1Event, boo
 // whose delivery's data the trace port says, and null of every other.
 func (p *StaticGrow1Policy) TracesEventData(event StaticGrow1Event) bool {
 	switch event {
+	case StaticGrow1EventGrowHolding:
+		return true
 	case StaticGrow1EventGrowInner:
 		return true
 	case StaticGrow1EventGrowItem:

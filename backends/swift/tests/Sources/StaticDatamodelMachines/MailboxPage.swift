@@ -41,7 +41,7 @@ public enum MailboxPage {
             prev = s.id
             if s.id > after && taken < limit {
                 out.append(s)
-                taken = (try Checked.add(taken, 1))
+                taken = taken + 1
             }
         }
         return out

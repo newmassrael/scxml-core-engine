@@ -241,7 +241,7 @@ class Test423StateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_1", com.sce.runtime.SendHelper.delayTicksMs(1000000L), Test423Event.ExternalEvent2, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData))
+            scheduleSend("__send_1", 1000000L, Test423Event.ExternalEvent2, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
