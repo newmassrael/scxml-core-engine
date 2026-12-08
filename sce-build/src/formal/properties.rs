@@ -3771,6 +3771,7 @@ mod tests {
         let mut documents = read(
             &fixture("watch_properties.scxml"),
             &fixture("watch_exploration.scxml"),
+            document_model::Reading::default(),
         )
         .expect("the documents");
         let text = documents.exploration.text.replace(
