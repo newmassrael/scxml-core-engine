@@ -17323,8 +17323,10 @@ fn parse_link_inbound(
 /// (docs/adr/0111, D1): `<sce:instances capacity>`, the table's bound, a
 /// positive `u32`, `<sce:opened event>`, the event the host's own open of
 /// an instance posts, `<sce:closed event>`, the event its close posts,
-/// whoever closes it and whether it batches or not, and `<sce:refused event>`,
-/// the event each frame or value an instance refuses is posted as (D2).
+/// whoever closes it and whether it batches or not, `<sce:refused event>`,
+/// the event each frame or value an instance refuses is posted as (D2), and
+/// `<sce:listeners>`, the names of the endpoints the host accepts instances
+/// on ([`parse_link_listeners`]).
 /// Whether a machine that imports the link has the bound it needs is judged
 /// where the machine reads its imports.
 fn parse_link_instances(
@@ -17370,13 +17372,123 @@ fn parse_link_instances(
         Some(node) => Some(require_attr(&node, "event", "<sce:refused>", doc_name)?),
         None => None,
     };
+    let listeners = parse_link_listeners(root, label, opened.as_deref())?;
     Ok(LinkInstances {
         capacity,
         opened,
         closed,
         refused,
         backpressure_event: None,
+        listeners,
     })
+}
+
+/// The names a link gives the endpoints its host accepts instances on
+/// (docs/adr/0111, D1, as amended 2026-12-08): each `<sce:listener name>` of
+/// `<sce:listeners>`, in document order. None for a link that declares no
+/// `<sce:listeners>`.
+///
+/// The names are the variants of the enum the event `<sce:opened>` names
+/// carries as `listener`, so they are held to it
+/// ([`crate::forge::link_rows::judge_listeners`]): one at least, each an ASCII
+/// letter followed by letters, digits and underscores, given once and spelled
+/// by generated code as no other is, and no more than the enum has values. A
+/// link that names its listeners names that event too: no other event of an
+/// instance carries the one it came in on. Judged where the link is read, so
+/// a link checked alone and one read through a machine that imports it are
+/// refused alike.
+fn parse_link_listeners(
+    root: &roxmltree::Node,
+    label: DocumentLabel<'_>,
+    opened: Option<&str>,
+) -> Result<Vec<String>, Located<ForgeError>> {
+    use crate::forge::link_rows::{judge_listeners, ListenersRefused, LISTENERS_MAX};
+    let Some(list) = find_sce_child(root, "listeners") else {
+        return Ok(Vec::new());
+    };
+    let nodes: Vec<roxmltree::Node> = sce_children(&list, "listener").collect();
+    let mut names: Vec<String> = Vec::with_capacity(nodes.len());
+    for node in &nodes {
+        names.push(require_attr(
+            node,
+            "name",
+            "<sce:listener>",
+            label.identifier,
+        )?);
+    }
+    let of_the_list = |attr: String, rule: String| {
+        located(
+            &list,
+            label.diagnostic_label,
+            ValidationError::AttributeRuleViolated {
+                element: "<sce:listeners>".into(),
+                attr,
+                value: String::new(),
+                rule,
+            },
+        )
+    };
+    let count = || {
+        of_the_list(
+            format!("<sce:listener> count {}", names.len()),
+            format!(
+                "from 1 to {LISTENERS_MAX} <sce:listener>: the listener an instance came in on \
+                 is a value of a uint8, one for each name"
+            ),
+        )
+    };
+    let named_twice = |at: usize, what: String| {
+        located(
+            &nodes[at],
+            label.diagnostic_label,
+            ValidationError::DuplicateId {
+                kind: ForgeKind::Link,
+                what,
+                id: names[at].clone(),
+            },
+        )
+    };
+    match judge_listeners(&names) {
+        Ok(()) => {}
+        Err(ListenersRefused::Empty | ListenersRefused::TooMany) => return Err(count()),
+        Err(ListenersRefused::NotAName { at }) => {
+            return Err(located(
+                &nodes[at],
+                label.diagnostic_label,
+                ValidationError::AttributeRuleViolated {
+                    element: "<sce:listener>".into(),
+                    attr: "name".into(),
+                    value: names[at].clone(),
+                    rule: "an ASCII letter, then letters, digits and '_': a statechart writes \
+                           the name as a variant of the link's listeners and a deployment as \
+                           the key of its endpoint"
+                        .into(),
+                },
+            ))
+        }
+        Err(ListenersRefused::Twice { at }) => {
+            return Err(named_twice(at, "name of a <sce:listener>".to_string()))
+        }
+        Err(ListenersRefused::Alike { first, at }) => {
+            return Err(named_twice(
+                at,
+                format!(
+                    "name of a <sce:listener>, which generated code spells as it spells '{}'",
+                    names[first]
+                ),
+            ))
+        }
+    }
+    if opened.is_none() {
+        return Err(of_the_list(
+            "<sce:opened>".to_string(),
+            "a link that names the event its host's open of an instance posts \
+             (<sce:opened event>): that event alone carries the listener an instance came in \
+             on"
+            .to_string(),
+        ));
+    }
+    Ok(names)
 }
 
 /// Hold the event `<sce:refused event>` names to the link that declares it

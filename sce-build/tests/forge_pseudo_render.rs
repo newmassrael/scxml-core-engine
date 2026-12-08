@@ -1600,6 +1600,7 @@ fn a_batching_link_renders_its_transmit_side_and_reads_back() {
             closed: Some("link.closed".to_string()),
             refused: None,
             backpressure_event: None,
+            listeners: Vec::new(),
         },
         source_location: None,
     });
@@ -1648,6 +1649,7 @@ fn a_link_renders_the_event_its_refusals_are_posted_as_and_reads_back() {
             closed: None,
             refused: Some("heard.refused".to_string()),
             backpressure_event: None,
+            listeners: Vec::new(),
         },
         source_location: None,
     });
@@ -1695,6 +1697,7 @@ fn a_link_renders_the_event_it_signals_by_and_reads_back() {
             closed: None,
             refused: None,
             backpressure_event: Some("heard.lost".to_string()),
+            listeners: Vec::new(),
         },
         source_location: None,
     });
@@ -1709,6 +1712,54 @@ fn a_link_renders_the_event_it_signals_by_and_reads_back() {
         unpseudo::ir_for_comparison(&back).expect("serializes"),
         unpseudo::ir_for_comparison(&lk).expect("serializes"),
     );
+}
+
+/// The listeners a link names (docs/adr/0111, D1, as amended 2026-12-08) are
+/// on its page, a line each after the event its host's open posts, in the
+/// order the link declares them, which is the order of the enum a listener is
+/// a value of; and the page reads back to the same model. Red if the page
+/// drops a listener or the reader does, or either changes their order.
+#[test]
+fn a_link_renders_the_listeners_it_names_and_reads_back() {
+    let lk = ForgeDocument::Link(LinkModel {
+        name: "served".to_string(),
+        class: LinkClass::Tcp,
+        framer: "frame".to_string(),
+        framer_length: None,
+        backpressure: BackpressurePolicy::Drop,
+        inbound: vec![],
+        outbound: vec![],
+        rx_pool: None,
+        tx_pool: None,
+        stage_pool: None,
+        accept_stage_copy_rate: false,
+        tx: Default::default(),
+        instances: LinkInstances {
+            capacity: Some(4),
+            opened: Some("served.opened".to_string()),
+            closed: None,
+            refused: None,
+            backpressure_event: None,
+            listeners: vec!["secure".to_string(), "plain".to_string()],
+        },
+        source_location: None,
+    });
+    let page = render(&lk).unwrap();
+    assert_eq!(
+        page,
+        "link served class tcp framer frame backpressure drop\n  \
+         instances 4\n  opened served.opened\n  listener secure\n  \
+         listener plain\n"
+    );
+    let back = unpseudo::parse(&page).expect("the page reads back");
+    assert_eq!(
+        unpseudo::ir_for_comparison(&back).expect("serializes"),
+        unpseudo::ir_for_comparison(&lk).expect("serializes"),
+    );
+    match back {
+        ForgeDocument::Link(read) => assert_eq!(read.instances.listeners, ["secure", "plain"]),
+        other => panic!("the page reads back as a link: {:?}", other.kind()),
+    }
 }
 
 /// A send over a link (docs/adr/0111, D3) is on its machine's page as the

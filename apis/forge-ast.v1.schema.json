@@ -7610,8 +7610,15 @@
             "null"
           ]
         },
+        "listeners": {
+          "description": "`<sce:listeners><sce:listener name=\"N\"/></sce:listeners>`: the name of each endpoint the host accepts instances of the link on, in the order the link declares them (docs/adr/0111, D1, as amended 2026-12-08). The host's accept of an instance names the one it came in on, and `<sce:opened>`'s event carries it as `listener`, a value of the enum of these names. Empty for a link that names none, whose `<sce:opened>` carries the record `sce:std/link/opened.scxml` alone.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "opened": {
-          "description": "`<sce:opened event=\"E\"/>`: posted for an instance the host opened on its own, with the record `sce:std/link/opened.scxml`, before any other event of the instance.",
+          "description": "`<sce:opened event=\"E\"/>`: posted for an instance the host opened on its own, with the record `sce:std/link/opened.scxml`, before any other event of the instance. A link that names its listeners ([`Self::listeners`]) posts it with the one the instance came in on beside that record's fields.",
           "type": [
             "string",
             "null"
@@ -7628,7 +7635,7 @@
       "type": "object"
     },
     "LinkKind": {
-      "description": "One kind of link a statechart imports, an `<sce:import kind=\"link\">` (docs/adr/0111, D1, as amended 2026-12-06), read where the imports are read.\n\nThe machine keeps a table of `capacity` entries of the kind's instances, each named by a handle of the datamodel type `link:<alias>`. An instance enters it by a dial the machine asks for (`<invoke type=\"sce:link-dial\">`), whose completion carries the record `sce:std/link/opened.scxml`, or by the host's own open, which posts `opened` with the same record; it leaves it by its close, which posts `closed` with the record `sce:std/link/closed.scxml`.",
+      "description": "One kind of link a statechart imports, an `<sce:import kind=\"link\">` (docs/adr/0111, D1, as amended 2026-12-06), read where the imports are read.\n\nThe machine keeps a table of `capacity` entries of the kind's instances, each named by a handle of the datamodel type `link:<alias>`. An instance enters it by a dial the machine asks for (`<invoke type=\"sce:link-dial\">`), whose completion carries the record `sce:std/link/opened.scxml`, or by the host's own open, which posts `opened` with the same record, and with the listener the instance came in on where the link names its listeners; it leaves it by its close, which posts `closed` with the record `sce:std/link/closed.scxml`.",
       "properties": {
         "alias": {
           "description": "The alias the import gives the link, which the type `link:<alias>` and a dial's `sce:link` name.",
@@ -7657,6 +7664,13 @@
         "link": {
           "description": "The name the link document gives itself.",
           "type": "string"
+        },
+        "listeners": {
+          "description": "The names the link gives the endpoints its host accepts instances on (the link's `<sce:listeners>`, docs/adr/0111, D1, as amended 2026-12-08), in the order it declares them. Where it names any, `opened` carries the one an instance came in on as `listener`, a value of the enum of these names (`crate::forge::link_rows::listener_enum`), and the host's open names it. Empty for a link that names none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "opened": {
           "description": "The event the host's own open of an instance posts (the link's `<sce:opened event>`), if it declares one.",

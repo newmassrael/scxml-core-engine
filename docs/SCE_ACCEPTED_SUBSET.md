@@ -13020,6 +13020,41 @@ machine asks the host to reach one locator by a dial:
   `autoforward`, a `sce:result`, a `<content>` or a `<finalize>`; and a
   `sce:link` on an invocation of another type.
 
+A link names the endpoints its host accepts instances on (ADR 0111, D1, as
+amended 2026-12-08), and a deployment binds each name to its endpoint:
+
+```xml
+<sce:opened event="session.opened"/>
+<sce:listeners>
+  <sce:listener name="current"/>
+  <sce:listener name="legacy"/>
+</sce:listeners>
+```
+
+- The host's open of an instance names the listener it came in on, and the
+  link's `opened` carries it: the fields of the record `opened` and, after
+  them, `listener`, a value of an enum of the link's own with a variant for
+  each name, in the order the link declares them. The text names the enum
+  `<Alias>Listener`, after the alias it imports the link under:
+  `_event.data.listener === SessionLinkListener.legacy`.
+- A dial's `done.invoke.<id>` carries the record `opened` alone, for such a
+  link as for any other: an instance the machine dialed came in on no
+  listener, and a transition on its completion that reads `listener` is
+  refused. A link that names no listener posts its `opened` with the record
+  `opened`, as above.
+- **Refused by name** on every backend for now, the Rust and C11 backends among
+  them, until each takes the listener at the host's open:
+  `generate/unsupported-feature`.
+- **Validation**, where the link is read, alone or through a machine that
+  imports it: a `<sce:listeners>` that holds no `<sce:listener>` or more than
+  256, or that stands on a link which names no `<sce:opened>`, and a name that
+  is no ASCII letter followed by letters, digits and underscores, are
+  `validation/attribute-rule-violated`; a name given twice, or two names a
+  backend spells alike, is `validation/duplicate-id`; a `<sce:listener>` with
+  no `name` is refused by the grammar. At the import, `<Alias>Listener` naming
+  something the document already holds, and the event of the open typed by an
+  imported event schema too, are `validation/duplicate-id`.
+
 A link that declares rows may name the event its refusals are posted as,
 `<sce:refused event="session.refused"/>` (ADR 0111, D2): each frame, or value
 of one, an instance received and its framer, a row's codec or every row

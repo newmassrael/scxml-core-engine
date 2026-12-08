@@ -6348,3 +6348,24 @@ but `tests/forge/conformance/link_events/link_events_speaker.scxml`, which no la
   `transmit` and `link_send`. Neither is serialized, so `apis/forge-ast.v1.schema.json` is unchanged.
 - **The removed attributes of a `<send>`** (`sce:qos`, `sce:pattern`, `sce:reply-event`, `sce:reply-timeout`,
   `sce:deadline`, `sce:priority`) are refused on this statement as on every other send.
+
+## A link names the listeners its host accepts instances on: `<sce:listeners>` (ADR 0111, D1)
+
+Landing: the commit that adds this section. No generated tree changes: no committed document that a lane generates
+names a listener. A link that declares no `<sce:listeners>` is read, typed and generated as before.
+
+- **A link may hold `<sce:listeners>`**, one `<sce:listener name="N"/>` for each endpoint its host accepts instances
+  on. A link that holds it names `<sce:opened>` too. The names are refused where the link is read if there is none or
+  more than 256, if one is no ASCII letter followed by letters, digits and underscores
+  (`validation/attribute-rule-violated`), or if one is given twice or spelled by a backend as another is
+  (`validation/duplicate-id`).
+- **The `opened` event of such a link carries a record the build derives**, `<Event>Row`: the fields of
+  `sce:std/link/opened.scxml` and, after them, `listener`, a value of an enum the machine holds as `<Alias>Listener`.
+  A dial's `done.invoke.<id>` carries the standard record, as before. A document that already holds a record or an
+  enum under a derived name, or whose imported event schema types the event, is refused (`validation/duplicate-id`).
+- **Every lane refuses a document that imports such a link**, as `generate/unsupported-feature`, by the link's name,
+  until the Rust and C11 lanes take the listener at the host's open.
+- **A Rust crate that builds `sce_build`'s `LinkInstances` or `LinkKind` field by field names one more field** each,
+  `listeners`; one that builds either from `Default::default()` is unchanged. `apis/forge-ast.v1.schema.json` has the
+  property on both, and the page of a link (`pseudo`) a line `listener <name>` for each.
+- **`schemas/sce-forge-ext.xsd` declares `<sce:listeners>` and `<sce:listener>`.**

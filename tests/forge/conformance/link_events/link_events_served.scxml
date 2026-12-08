@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A link whose host accepts instances on two endpoints (docs/adr/0111, D1, as
+  amended 2026-12-08): a stream a machine keeps two instances of at once. It
+  names its listeners, `current` and `legacy`, so the host's accept of an
+  instance names the one it came in on, and served.opened carries it as
+  `listener` beside the fields of sce:std/link/opened.scxml. A deployment
+  binds each name to its endpoint. An instance the machine dials came in on
+  none: its completion carries the standard record alone.
+  link_events_server.scxml imports it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_served" version="1.0">
+  <sce:import as="link_events_frame" src="link_events_frame.scxml" kind="codec"/>
+  <sce:link-class>tcp</sce:link-class>
+  <sce:framer ref="link_events_frame"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="2"/>
+  <sce:opened event="served.opened"/>
+  <sce:closed event="served.closed"/>
+  <sce:listeners>
+    <sce:listener name="current"/>
+    <sce:listener name="legacy"/>
+  </sce:listeners>
+</scxml>

@@ -291,6 +291,7 @@
 //!     rx-pool <p> / tx-pool <p> / headroom <h> / stage-pool <p>
 //!     stages <n> / tx-room <e> / tx-idle <e> / closed <e>
 //!     instances <n> / opened <e> / refused <e> / backpressure-event <e>
+//!     listener <name>
 //!     inbound <event> [when <expr>]
 //!     outbound <event> encode <e>
 //!
@@ -5671,6 +5672,9 @@ fn render_link(m: &LinkModel) -> Vec<Node> {
         }
         if let Some(e) = &m.instances.opened {
             out.line(&format!("opened {}", text(e)));
+        }
+        for name in &m.instances.listeners {
+            out.line(&format!("listener {}", text(name)));
         }
         if let Some(e) = &m.instances.closed {
             out.line(&format!("closed {}", text(e)));

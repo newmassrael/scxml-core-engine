@@ -10,7 +10,9 @@
 //! - **Its table** ([`read_kinds`]). The link document declares the table's
 //!   bound (`<sce:instances capacity>`), the event the host's own open of an
 //!   instance posts (`<sce:opened event>`) and the event its close posts
-//!   (`<sce:closed event>`), read where the imports are read.
+//!   (`<sce:closed event>`), read where the imports are read; and the names
+//!   of the endpoints its host accepts instances on (`<sce:listeners>`), one
+//!   of which each open the host makes names.
 //! - **The records it is typed by** ([`derive_imports`]). A handle is the
 //!   record `sce:std/collection/slot_index.scxml`, an open carries
 //!   `sce:std/link/opened.scxml`, a failed dial `sce:std/link/dial_failed.scxml`
@@ -354,6 +356,7 @@ pub fn read_kinds(
             capacity,
             opened: link.instances.opened.clone(),
             closed: link.instances.closed.clone(),
+            listeners: link.instances.listeners.clone(),
             refused: link.instances.refused.clone(),
             refusal_codecs: Vec::new(),
             backpressure_event: link.instances.backpressure_event.clone(),
@@ -398,10 +401,12 @@ pub fn read_kinds(
 /// the document's other imports: a dial's `done.invoke.<id>` and a kind's
 /// `opened` carry `opened`, a dial's `error.invoke.<id>` carries
 /// `dial_failed`, and a kind's `closed` carries `closed`, each under the
-/// event's own name. A dial whose `sce:link` names no imported link is
-/// refused at it (`validation/link-dial-invoke`); an event an imported schema
-/// of another record already types is refused where the event is named: its
-/// data would be two records.
+/// event's own name. The `opened` of a kind whose link names its listeners is
+/// left to [`crate::forge::link_rows::type_rows`], which binds it to the
+/// record that carries the listener too. A dial whose `sce:link` names no
+/// imported link is refused at it (`validation/link-dial-invoke`); an event an
+/// imported schema of another record already types is refused where the event
+/// is named: its data would be two records.
 pub fn resolve(model: &mut SCXMLModel, diag_label: &str) -> Result<(), Located<ForgeError>> {
     let mut wanted: Vec<(String, &'static str, Option<SourceLocation>)> = Vec::new();
     for (info, dial) in model.link_dials() {
@@ -450,7 +455,11 @@ pub fn resolve(model: &mut SCXMLModel, diag_label: &str) -> Result<(), Located<F
             line: Some(line),
             col: None,
         });
-        if let Some(opened) = &kind.opened {
+        // The open of a link that names its listeners carries the listener
+        // beside the standard record's fields: a record of the link's own,
+        // bound where its rows are typed
+        // ([`crate::forge::link_rows::type_rows`]).
+        if let Some(opened) = kind.opened.as_ref().filter(|_| kind.listeners.is_empty()) {
             wanted.push((opened.clone(), LINK_OPENED_SRC, at.clone()));
         }
         if let Some(closed) = &kind.closed {
@@ -657,6 +666,10 @@ pub struct LinkKindContext {
     pub opened: Option<String>,
     /// The event an instance's close posts, if any.
     pub closed: Option<String>,
+    /// The names the link gives its listeners, in the order it declares them,
+    /// which is the order of the enum the host's open names one by; empty for
+    /// a link that names none.
+    pub listeners: Vec<String>,
     /// The name the lane gives what the host names the link by: a Rust type,
     /// or the suffix of a C11 function.
     pub name: String,
@@ -681,6 +694,32 @@ pub struct LinkTableContext {
     pub dials: Vec<LinkDialContext>,
 }
 
+/// Refuse, by the lane's name, a document that imports a link which names its
+/// listeners (`<sce:listeners>`, docs/adr/0111, D1, as amended 2026-12-08),
+/// for a lane whose host opens an instance without naming the listener it
+/// came in on: the event of that open carries the listener, and a machine
+/// written without it would be posted an event its own type refuses.
+pub fn refuse_unnamed_listeners(
+    model: &SCXMLModel,
+    lane: &str,
+) -> Result<(), crate::forge::error::GenerateError> {
+    match model
+        .link_kinds
+        .iter()
+        .find(|kind| !kind.listeners.is_empty())
+    {
+        Some(kind) => Err(crate::forge::error::GenerateError::unsupported(format!(
+            "<sce:import kind=\"link\" as=\"{}\">: the link '{}' names its listeners \
+             (<sce:listeners>), and the open of an instance a {lane} machine's host makes names \
+             none, so the event {} would carry no listener (docs/adr/0111, D1)",
+            kind.alias,
+            kind.link,
+            kind.opened.as_deref().unwrap_or_default()
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// The table of `model`'s links as `lane` writes it, each link named by
 /// `name` from its alias; none for a document that imports no link. Two links
 /// whose aliases the lane names alike are refused by those names, since the
@@ -703,6 +742,7 @@ pub fn table_context(
             capacity: kind.capacity,
             opened: kind.opened.clone(),
             closed: kind.closed.clone(),
+            listeners: kind.listeners.clone(),
             name: name(&kind.alias),
         })
         .collect();

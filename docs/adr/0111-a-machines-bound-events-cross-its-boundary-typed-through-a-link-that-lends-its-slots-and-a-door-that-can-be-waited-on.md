@@ -1274,8 +1274,8 @@ and it is the next step.
   instance came in on. `opened` then carries `listener`, an enum of the link's names, absent for a dialed instance
   and for a link that declares none, and the machine reads `_event.data.listener` to choose per-listener values.
   `LinkChannel.tla` holds the listener as part of the instance. Rejected: two link kinds whose rows are the same,
-  one per endpoint, which duplicates every row and every handle type for a fact of where the instance came from. Not
-  written yet: it lands with the coupling.
+  one per endpoint, which duplicates every row and every handle type for a fact of where the instance came from.
+  Written by the amendment of 2026-12-08, "a link names its listeners", which decides what this left open.
 - **The coupling's design.** The receive coupling is generated in the machine, which names the link module's types
   by the sibling convention every import uses (`super::<document>`, `#include "<document>.h"`). Under the drive it
   lends each row's event its record for the event's turn, by reference (ADR 0124, amendment of 2026-12-07): a bytes
@@ -1777,3 +1777,69 @@ Reading it decided the following.
   `link_events_spoken_pooled.scxml`, whose row is encoded into a slot of a transmit pool.
 - **What remains**: the statement's lowering in Rust and in C11; the listeners; and the machine talking to itself
   over a loopback link; and, with the Rust coupling over the bounded inbox, its latch, its stop and its tally.
+
+## Amendment, 2026-12-08: a link names its listeners
+
+A server accepts instances of one link on more than one endpoint: the same rows on each, and a value of its own for
+each, such as the version of the protocol it accepts there. That value is a deployment's, so the machine has to know,
+of each instance, which endpoint it came in on. The amendment of 2026-12-07 said a link declares its listeners and
+left the rest to the coupling. It is decided here.
+
+- **The grammar.** `<sce:listeners>` under the link's root holds one `<sce:listener name="N"/>` for each endpoint the
+  host accepts instances on. The order they are declared in is the order of the enum a listener is a value of. The
+  page of a link carries a `listener N` line for each, after its `opened` line.
+- **What is refused where the link is read**, so a link checked alone and one read through a machine that imports it
+  are refused alike. The list is closed:
+  - `<sce:listeners>` with no `<sce:listener>`: a list of none says what no list says;
+  - a `<sce:listener>` with no `name`;
+  - a name that is no ASCII letter followed by letters, digits and underscores: a statechart writes the name as a
+    variant, a deployment as a key, and each backend spells a variant of its own from it;
+  - a name given twice, and two names a backend that writes the coupling spells alike;
+  - more than 256 names: a listener is a value of a `uint8`;
+  - `<sce:listeners>` on a link that names no `<sce:opened>`: that event alone carries the listener, so the names
+    would reach no machine.
+  A listener with no `name` is refused by the document's grammar, which is checked first. Each of the others is
+  `validation/attribute-rule-violated` or `validation/duplicate-id`, at the element that breaks the rule. No
+  diagnostic code is added for the link's own document.
+- **A link that names none is as it was.** Its `<sce:opened>` carries `sce:std/link/opened.scxml`, the machine
+  derives no record and holds no enum for it, and its host opens an instance as before.
+- **The type of `opened`.** The event `<sce:opened>` names, of a link that names its listeners, carries a record of
+  the link's own: the fields of `sce:std/link/opened.scxml` in their order, the handle among them, and after them
+  `listener`, a value of the enum of the link's names. The machine's text names that enum `<Alias>Listener`, after
+  the alias it imports the link under, as it names `<Alias>RefusalPath`, and writes a listener as
+  `<Alias>Listener.<name>`. `listener` is present in every such event: the host's open of an instance of the link
+  names one, so no value of the event has none.
+- **A dialed instance has no listener, by the type of its event.** The completion of a dial,
+  `done.invoke.<id>`, carries `sce:std/link/opened.scxml` alone, for a link that names its listeners as for one that
+  names none, so a transition on it that reads `_event.data.listener` is refused where the document is read. The
+  earlier text said the listener is "absent for a dialed instance". Rejected: one record for both events with an
+  optional `listener`. Every transition on the host's open would then have to prove present a value that is never
+  absent there, and a transition on a dial's completion could read a value that is never present there; the two
+  events are already two names, so each keeps the record that says what it carries.
+- **A name the document already holds is refused at the link's import**: an import of the document under
+  `<Alias>Listener`, another link's enum of that name, or a schema the document imports that types the event of the
+  open too, since an event carries one record (`validation/duplicate-id`).
+- **The host's accept names the listener.** A lane's open of an instance of a link that names its listeners takes
+  the listener as a value of the machine's own enum, so a host cannot name one the link does not declare, and
+  cannot open an instance of such a link naming none. The record the table posts carries the listener's name as the
+  link declares it, which is how an enum crosses the machine's typed channel.
+- **The deployment binds each name to its endpoint.** `machines.<machine>.links.<link>.listeners` maps each name to
+  an endpoint, written as `bind` writes one. A link is bound at one endpoint (`bind`) or at one for each listener
+  (`listeners`), not both. A name the link declares with no endpoint, and an endpoint for a name the link does not
+  declare, are each refused where the deployment is held to its documents.
+- **The model.** `LinkChannel.tla` holds the listener as part of the instance: the host's open of an instance names
+  one of the link's listeners where it names any, a dial's completion names none, and the listener of an instance
+  does not change while it is open.
+- **The lanes.** The names are judged once, in the language-neutral part of the build. The Rust and C11 lanes,
+  which write the machines of links, take the listener at the host's open; every other lane refuses the import of
+  the link, as before.
+- **The fixtures**: `tests/forge/conformance/link_events/link_events_served.scxml`, a link of two listeners, and
+  `link_events_server.scxml`, which imports it, counts the opens of each listener apart, keeps the version it
+  accepts of the instance just opened, and dials one instance, whose completion names no listener.
+  `stream_header_link.scxml`, the link the request came with, names its two listeners.
+- **What is written**: the grammar, its refusals, the type of `opened` and the enum the machine holds
+  (`a_link_names_the_listeners_its_host_accepts_on`). Until a lane takes the listener at its open it refuses a
+  document that imports such a link, by the link's name.
+- **What remains**: the open that names a listener, in Rust and in C11; the listener in `LinkChannel.tla` and in
+  the run trace; the deployment's `listeners`; then, as before, the send's lowering and the machine talking to
+  itself over a loopback link.
