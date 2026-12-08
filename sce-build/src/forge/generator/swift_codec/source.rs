@@ -1053,6 +1053,9 @@ pub(crate) fn unlowered_positional(
     // A flag of a disjunction that decides a group is what the arm the value holds gives it
     // (docs/adr/0065 §6 R4c).
     let of_an_arm = |derived: &&Derived<'_>| matches!(derived.by, Derive::ArmFlag { .. });
+    // The one value the document fixes a field or a flag to (docs/adr/0100 §3), written from the
+    // declaration whatever the value presents.
+    let fixed = |derived: &&Derived<'_>| matches!(derived.by, Derive::Fixed { .. });
     if let Some(derived) = plan.derivations.iter().find(|derived| {
         let presence = presence_flag(&derived.element, &derived.by)
             .is_some_and(|(_, _, presence)| readable(presence));
@@ -1061,6 +1064,7 @@ pub(crate) fn unlowered_positional(
             && !continued(derived)
             && !tagged(derived)
             && !of_an_arm(derived)
+            && !fixed(derived)
     }) {
         return Some(format!("`{}`, which the encode derives", derived.element));
     }
@@ -2544,6 +2548,30 @@ pub(super) fn context(
             None => set,
             Some(there) => format!("if {} {{ {set} }}", there.join(" || ")),
         });
+    }
+    // docs/adr/0100 §3: the one value the document fixes, whatever the value presents. A field
+    // fixed whole is a local of the integer it is read and written as (an enum's carrier, which
+    // its `Carrier` converts nothing of), which the writes read as they read a derived number; a
+    // fixed flag is set in its carrier over the bits the value presents there.
+    for derived in &plan.derivations {
+        let Derive::Fixed { value } = &derived.by else {
+            continue;
+        };
+        match &derived.element {
+            ElementId::Field(id) => {
+                let ty = &carrier_of(field_of(id)).integer;
+                body.push(format!(
+                    "let {}: {ty} = 0x{value:X}",
+                    derived_local(&derived.element)
+                ));
+                derived_fields.insert(id.clone());
+            }
+            ElementId::Flag { field, flag } => {
+                let carrier = fold(field, &mut body);
+                body.push(flag_set(field, flag, &carrier, &format!("0x{value:X}")));
+            }
+            ElementId::Variant => unreachable!("a document fixes a field or a flag"),
+        }
     }
     // The one-bit flags a parent may set in place of the ones the value presents (the flag a chain's
     // entries end on), each a member of `Overrides`: what the parent says is what the wire holds.

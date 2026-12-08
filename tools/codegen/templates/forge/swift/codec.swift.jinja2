@@ -560,6 +560,12 @@ public struct {{ struct_name }}: Equatable, Sendable{% if printed %}, {{ printed
 {{ pad }}        {{ bind }}{{ f.id }} = {{ f.list.made }}
 {% else %}
 {{ pad }}        {{ bind }}{{ f.id }} = {{ f.read }}
+{# docs/adr/0100 §3: a field the document fixes, or a carrier of a flag it fixes, is held to that
+   value where it is read. Neither is gated: a carrier takes no gate, and a gated field no fixed
+   value. #}
+{% if f.fixed_check %}
+        {{ f.fixed_check }}
+{% endif %}
 {% endif %}
 {% if f.present %}
         }
@@ -586,9 +592,16 @@ public struct {{ struct_name }}: Equatable, Sendable{% if printed %}, {{ printed
 {% endif %}
 {% else %}
         _ = try cursor.peekSlice(frameLength)
+{# docs/adr/0100 §3: a field the document fixes, or a carrier of a flag it fixes, is read into a
+   local first and held to that value; the value is made of the fields it presents, a field fixed
+   whole being none of them. #}
+{% for f in fields if f.fixed_check %}
+        let {{ f.id }} = {{ f.peek }}
+        {{ f.fixed_check }}
+{% endfor %}
         let frame = {{ struct_name }}(
-{% for f in fields %}
-            {{ f.id }}: {{ f.peek }}{{ "," if not loop.last }}
+{% for f in fields if not f.derived %}
+            {{ f.id }}: {% if f.fixed_check %}{{ f.id }}{% else %}{{ f.peek }}{% endif %}{{ "," if not loop.last }}
 {% endfor %}
         )
         try cursor.advance(frameLength)

@@ -12,10 +12,9 @@
 //! derives takes no fixed value, a field a gate decides takes none, and a chain
 //! tells its entries apart by nothing its entry fixes. The Rust, the C++ and
 //! the Python printer write the value, hold a frame to it and give no form a
-//! member of it, and so do the C11, the Go and the Kotlin printer for a codec
-//! each prints from its plan, refusing by name one whose plan it does not
-//! lower; the Swift backend refuses a codec that fixes a value by name until
-//! it prints one.
+//! member of it, and so do the C11, the Go, the Kotlin and the Swift printer
+//! for a codec each prints from its plan, refusing by name one whose plan it
+//! does not lower: every backend writes a codec that fixes a value.
 
 mod common;
 
@@ -522,58 +521,25 @@ fn a_peek_byte_arm_is_held_to_the_flag_its_body_fixes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Turns red where a backend's row of `prints_fixed_value` turns true while its
-/// printer writes no fixed value, or `codec_construct_refusal` stops asking
-/// `own_fixed_value_refusal`.
+/// Turns red where a backend's row of `prints_fixed_value` turns false, so
+/// that `codec_construct_refusal` refuses by name a codec that fixes a value
+/// on a backend that prints one. Every backend prints a fixed value: Rust, C++
+/// and Python in every codec (`a_rust_decode_holds_a_frame_to_each_fixed_value`,
+/// `a_cpp_decode_holds_a_frame_to_each_fixed_value`,
+/// `a_python_decode_holds_a_frame_to_each_fixed_value`), and C11, Go, Kotlin
+/// and Swift in a codec each prints from its plan, which both of these are
+/// (`a_c11_decode_holds_a_frame_to_each_fixed_value`,
+/// `a_go_decode_holds_a_frame_to_each_fixed_value`,
+/// `a_kotlin_decode_holds_a_frame_to_each_fixed_value`,
+/// `a_swift_decode_holds_a_frame_to_each_fixed_value`).
 #[test]
-fn a_backend_that_prints_no_fixed_value_refuses_it_by_name() {
+fn every_backend_writes_a_codec_that_fixes_a_value() {
     let only_field = r#"<sce:field id="start" sce:type="uint8" sce:byte="0" sce:bit-size="8" sce:fixed="0x7E"/>
     <sce:field id="payload" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>"#;
     for &lang in Language::ALL {
-        // Rust, C++ and Python print a fixed value
-        // (`a_rust_decode_holds_a_frame_to_each_fixed_value`,
-        // `a_cpp_decode_holds_a_frame_to_each_fixed_value`,
-        // `a_python_decode_holds_a_frame_to_each_fixed_value`), and C11, Go
-        // and Kotlin one of a codec each prints from its plan, which both of
-        // these are (`a_c11_decode_holds_a_frame_to_each_fixed_value`,
-        // `a_go_decode_holds_a_frame_to_each_fixed_value`,
-        // `a_kotlin_decode_holds_a_frame_to_each_fixed_value`).
-        if matches!(
-            lang,
-            Language::Rust
-                | Language::C11
-                | Language::Cpp
-                | Language::Go
-                | Language::Kotlin
-                | Language::Python
-        ) {
-            continue;
+        for xml in [codec(FRAME), codec(only_field)] {
+            written(&xml, "fixed_frame", lang, &resources());
         }
-        // The first fixed element in wire order names the refusal: here the
-        // flag of the header.
-        let detail = unsupported(refused(&codec(FRAME), "fixed_frame", lang, &resources()));
-        assert_eq!(
-            detail,
-            format!(
-                "codec 'fixed_frame': the flag 'header.mid' holds a fixed value (fixed), which \
-                 has no {lang:?} lowering yet"
-            ),
-            "{lang:?}"
-        );
-        let detail = unsupported(refused(
-            &codec(only_field),
-            "fixed_frame",
-            lang,
-            &resources(),
-        ));
-        assert_eq!(
-            detail,
-            format!(
-                "codec 'fixed_frame': the field 'start' holds a fixed value (sce:fixed), which \
-                 has no {lang:?} lowering yet"
-            ),
-            "{lang:?}"
-        );
     }
 }
 
@@ -791,6 +757,21 @@ fn is_derived_twice(error: &ForgeError) -> bool {
     )
 }
 
+/// Holds that generating `xml`, named `name`, on Rust with its imports read
+/// from `base` is not refused as a declaration of an element another derives:
+/// it is written, or refused for another reason.
+fn written_or_refused_otherwise(xml: &str, name: &str, base: &std::path::Path) {
+    if let Err(located) = sce_build::compile_forge_with_imports(
+        xml,
+        sce_build::DocumentLabel::symmetric(name),
+        Language::Rust,
+        base,
+        &options(Language::Rust),
+    ) {
+        assert!(!is_derived_twice(&located.error), "{:?}", located.error);
+    }
+}
+
 /// Turns red where `validate_codec_fixed_values_underived` is not asked before
 /// a backend is, or `CodecRoles::fixed_and_derived` passes a field a length,
 /// a count or an encoded length names.
@@ -955,8 +936,7 @@ fn a_variants_tag_and_the_flags_it_covers_take_no_fixed_value() {
             .map(|(_, by)| by.to_vec()),
         Some(vec![Derivation::Fixed { value: 1 }])
     );
-    let error = refused(&excepted, "tagged", Language::Swift, &docs.0);
-    assert!(!is_derived_twice(&error), "{error:?}");
+    written_or_refused_otherwise(&excepted, "tagged", &docs.0);
 }
 
 /// Turns red where `validate_codec_fixed_values_underived` classifies without
@@ -1080,8 +1060,7 @@ fn a_chain_does_not_end_on_a_flag_its_entry_fixes() {
             ),
         )],
     );
-    let error = refused(message, "message", Language::Swift, &docs.0);
-    assert!(!is_derived_twice(&error), "{error:?}");
+    written_or_refused_otherwise(message, "message", &docs.0);
 }
 
 /// Turns red where `parse_codec_field_from_node` stops refusing `sce:fixed`
@@ -1182,15 +1161,8 @@ fn a_chain_tells_its_entries_apart_by_nothing_its_entry_fixes() {
     // A flag the chain leaves out of the identifier is the entry's to fix, and
     // so is a field or a flag the identifier is not.
     let left_out = r#"entry-id="header" entry-id-except="header.more header.spare""#;
-    let error = refused(&message(left_out), "message", Language::Swift, &docs.0);
-    assert!(!is_derived_twice(&error), "{error:?}");
-    let error = refused(
-        &message(r#"entry-id="header.id""#),
-        "message",
-        Language::Swift,
-        &docs.0,
-    );
-    assert!(!is_derived_twice(&error), "{error:?}");
+    written_or_refused_otherwise(&message(left_out), "message", &docs.0);
+    written_or_refused_otherwise(&message(r#"entry-id="header.id""#), "message", &docs.0);
 }
 
 /// The Rust unit the codec fixture `name` generates.
@@ -1575,10 +1547,10 @@ fn a_c11_codec_of_fixed_elements_alone_holds_a_placeholder_and_names_no_enum_val
 }
 
 /// Turns red where `codec_construct_refusal` stops asking
-/// `fixed_value_unprinted`, or it answers nothing for C11, for Go or for
-/// Kotlin: a codec of any of them whose plan the printer does not lower keeps
-/// the template's encode, which reads every field off a member of the value,
-/// and would write a fixed flag as the value holds it.
+/// `fixed_value_unprinted`, or it answers nothing for C11, for Go, for Kotlin
+/// or for Swift: a codec of any of them whose plan the printer does not lower
+/// keeps the template's encode, which reads every field off a member of the
+/// value, and would write a fixed flag as the value holds it.
 #[test]
 fn a_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name() {
     // A fixture neither the C11 nor the Go printer lowers (a group of a
@@ -1632,6 +1604,27 @@ fn a_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name() {
             "{lang:?}: {detail}"
         );
     }
+    // The Swift printer lowers every codec of the resources Swift writes, so
+    // the codec is one of a value the printer does not lower: a reading in a
+    // `float32`, beside a start byte the document fixes. It is refused for the
+    // fixed value first, the form named, before the template is asked of the
+    // float.
+    let measure = codec(
+        r#"<sce:field id="start" sce:type="uint8" sce:byte="0" sce:bit-size="8" sce:fixed="0x7E"/>
+    <sce:field id="reading" sce:type="float32" sce:byte="1" sce:bit-size="32"/>"#,
+    );
+    let detail = unsupported(refused(
+        &measure,
+        "fixed_frame",
+        Language::Swift,
+        &resources(),
+    ));
+    assert_eq!(
+        detail,
+        "codec 'fixed_frame': the field 'start' holds a fixed value (sce:fixed), which has no \
+         Swift lowering yet: the Swift printer prints it only from the codec's plan, which uses \
+         field 'reading': a `float32` value"
+    );
 }
 
 /// A C11 program over the printed headers of the fixed-value fixtures: what
@@ -3497,4 +3490,197 @@ fn a_python_program_reads_and_writes_frames_of_fixed_values() {
         String::from_utf8_lossy(&ran.stdout),
         String::from_utf8_lossy(&ran.stderr)
     );
+}
+
+/// The Swift unit the codec fixture `name` generates.
+fn swift_unit(name: &str) -> String {
+    let path = resources().join(format!("{name}.scxml"));
+    sce_build::compile_forge_file(&path, Language::Swift, &[], &options(Language::Swift))
+        .unwrap_or_else(|e| panic!("{name} generates for Swift: {:?}", e.error))
+        .files
+        .into_iter()
+        .next()
+        .map(|(_, code)| code)
+        .unwrap_or_else(|| panic!("{name} generates a unit"))
+}
+
+/// The statement a Swift decode holds a frame to a fixed value by: it throws
+/// for one in which `differs` holds.
+fn swift_held(differs: &str) -> String {
+    format!("        if {differs} {{ throw CodecError.fixedValueMismatch }}\n")
+}
+
+/// Turns red where the Swift printer leaves a field fixed whole an element the
+/// value presents (the `Derive::Fixed` arm of a field in `source::context`),
+/// or the Swift render gives a fixed flag a property.
+#[test]
+fn no_property_of_a_swift_value_holds_a_fixed_element() {
+    let text = swift_unit("codec_fixed");
+    for absent in [
+        "public var version:",
+        "var version: UInt16 { get }",
+        "public var kind:",
+        "public var magic:",
+    ] {
+        assert!(!text.contains(absent), "{absent:?} is in:\n{text}");
+    }
+    // What the value states keeps its properties: the carrier, the flag that
+    // is its own, and the field after the fixed one.
+    for present in [
+        "    var header: UInt8 { get }\n",
+        "    var payload: UInt8 { get }\n",
+        "    public var ack: Bool {\n",
+    ] {
+        assert!(text.contains(present), "{present:?} is not in:\n{text}");
+    }
+
+    let other = swift_unit("codec_fixed_other");
+    for absent in [
+        "public var marker:",
+        "var marker: UInt16 { get }",
+        "public var kind:",
+    ] {
+        assert!(!other.contains(absent), "{absent:?} is in:\n{other}");
+    }
+    let presented = "    var code: UInt8 { get }\n";
+    assert!(other.contains(presented), "{other}");
+}
+
+/// Turns red where the Swift template drops `fixed_check` after a read, in
+/// the decode of a frame read field by field or in that of a frame laid out
+/// by byte, or where `fixed_check_stmt` compares another mask or value. The
+/// three shapes of a decode each hold one: a streamed layout, a layout at
+/// declared bytes and the fields ahead of a variant.
+#[test]
+fn a_swift_decode_holds_a_frame_to_each_fixed_value() {
+    // A streamed layout: the carrier's fixed flags in one comparison, kind 0
+    // at bit 0 and magic 0xA at bits 1 to 4, and the VLE by its value, each
+    // where it is read.
+    let text = swift_unit("codec_fixed");
+    for held in [
+        format!(
+            "        let header = try reader.readInteger(UInt8.self, .big)\n{}",
+            swift_held("(header & 0x1F) != 0x14")
+        ),
+        format!(
+            "        let version = try reader.readVle(UInt16.self)\n{}",
+            swift_held("version != 0x12C")
+        ),
+    ] {
+        assert!(text.contains(&held), "{held:?} is not in:\n{text}");
+    }
+    // A layout whose fields lie at their declared bytes: each element held to
+    // a value is read into a local and held to it, and the value is made of
+    // the fields it presents, the marker none of them.
+    let other = swift_unit("codec_fixed_other");
+    for held in [
+        format!(
+            "        let header = try cursor.peekInteger(UInt8.self, at: 0, .big)\n{}",
+            swift_held("(header & 0x1) != 0x1")
+        ),
+        format!(
+            "        let marker = try cursor.peekInteger(UInt16.self, at: 1, .big)\n{}",
+            swift_held("marker != 0xCAFE")
+        ),
+        "        let frame = CodecFixedOther(\n            header: header,\n            code: try \
+         cursor.peekInteger(UInt8.self, at: 3, .big)\n        )\n"
+            .to_string(),
+    ] {
+        assert!(other.contains(&held), "{held:?} is not in:\n{other}");
+    }
+    // The fields ahead of a variant, read before its tag.
+    let tagged = swift_unit("codec_fixed_tagged");
+    let held = format!(
+        "        let epoch = try reader.readVle(UInt16.self)\n{}",
+        swift_held("epoch != 0x12C")
+    );
+    assert!(tagged.contains(&held), "{held:?} is not in:\n{tagged}");
+    assert!(!tagged.contains("var epoch: UInt16 { get }"), "{tagged}");
+    // A codec that fixes nothing holds no frame to a value.
+    let plain = swift_unit("codec_flags_basic");
+    assert!(!plain.contains("fixedValueMismatch"), "{plain}");
+}
+
+/// Turns red where the Swift encode stops deriving a fixed field from its
+/// declaration (the `Derive::Fixed` arm of a field in `source::context`), or
+/// stops setting a fixed flag in its carrier over the bits the source
+/// presents (the arm of a flag), or where the printer stops lowering a fixed
+/// value and the codec keeps the template's encode.
+#[test]
+fn a_swift_encode_writes_each_fixed_value_whatever_its_source_presents() {
+    let text = swift_unit("codec_fixed");
+    for written in [
+        "        let version_derived: UInt16 = 0x12C\n",
+        "        var header_folded = source.header\n",
+        // kind 0 at bit 0, then magic 0xA at bits 1 to 4.
+        "        header_folded = (header_folded & ~0x1) | ((UInt8(truncatingIfNeeded: 0x0) & 0x1) << 0)\n",
+        "        header_folded = (header_folded & ~0x1E) | ((UInt8(truncatingIfNeeded: 0xA) & 0xF) << 1)\n",
+        "        appendVle(version_derived, to: &frame)\n",
+    ] {
+        assert!(text.contains(written), "{written:?} is not in:\n{text}");
+    }
+    let other = swift_unit("codec_fixed_other");
+    for written in [
+        "        let marker_derived: UInt16 = 0xCAFE\n",
+        "        header_folded = (header_folded & ~0x1) | ((UInt8(truncatingIfNeeded: 0x1) & 0x1) << 0)\n",
+        "        storeInteger(marker_derived, into: &frame, at: 1, .big)\n",
+    ] {
+        assert!(other.contains(written), "{written:?} is not in:\n{other}");
+    }
+    let tagged = swift_unit("codec_fixed_tagged");
+    assert!(
+        tagged.contains("        let epoch_derived: UInt16 = 0x12C\n"),
+        "{tagged}"
+    );
+}
+
+/// Turns red where a Swift value made by default leaves a carrier's fixed
+/// bits clear (`flag_default_carrier_value`, which asks a flag's constant).
+#[test]
+fn a_swift_default_holds_the_bits_the_document_fixes() {
+    let text = swift_unit("codec_fixed");
+    let made = "    public var header: UInt8 = 0x14\n";
+    assert!(text.contains(made), "{made:?} is not in:\n{text}");
+    let other = swift_unit("codec_fixed_other");
+    let made = "    public var header: UInt8 = 0x1\n";
+    assert!(other.contains(made), "{made:?} is not in:\n{other}");
+}
+
+/// Turns red where a fixed field of an enum is read or written through the
+/// enum's conversion and not as its carrier (`fixed_field_as_read` in
+/// `carriers`), or where a Swift value of fixed elements alone presents an
+/// element.
+#[test]
+fn a_swift_codec_of_fixed_elements_alone_presents_no_element_and_converts_no_enum() {
+    let text = swift_unit("codec_fixed_sync");
+    for present in [
+        "public protocol CodecFixedSyncSource {\n}\n",
+        "        let sync_derived: UInt16 = 0xA55A\n",
+        "        let mode_derived: UInt8 = 0x2\n",
+        // The number is written as it is, through no conversion of the enum.
+        "        storeInteger(mode_derived, into: &frame, at: 2, .big)\n",
+        "        let frame = CodecFixedSync(\n        )\n",
+    ] {
+        assert!(text.contains(present), "{present:?} is not in:\n{text}");
+    }
+    for held in [
+        format!(
+            "        let sync = try cursor.peekInteger(UInt16.self, at: 0, .big)\n{}",
+            swift_held("sync != 0xA55A")
+        ),
+        format!(
+            "        let mode = try cursor.peekInteger(UInt8.self, at: 2, .big)\n{}",
+            swift_held("mode != 0x2")
+        ),
+    ] {
+        assert!(text.contains(&held), "{held:?} is not in:\n{text}");
+    }
+    for absent in [
+        "declaredEnumValue(",
+        "EnumSessionState",
+        "public var sync:",
+        "public var mode:",
+    ] {
+        assert!(!text.contains(absent), "{absent:?} is in:\n{text}");
+    }
 }

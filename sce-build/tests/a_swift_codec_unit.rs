@@ -280,6 +280,11 @@ fn a_codec_is_printed_from_its_plan_where_the_printer_lowers_every_form_and_else
         "tests/forge/resources/codec_chain_has_envelope.scxml",
         "tests/forge/resources/codec_chain_has_marker.scxml",
         "tests/forge/resources/codec_chain_has_input.scxml",
+        // docs/adr/0100 §3: a fixed value is printed in the encode printed from the plan.
+        "tests/forge/resources/codec_fixed.scxml",
+        "tests/forge/resources/codec_fixed_other.scxml",
+        "tests/forge/resources/codec_fixed_sync.scxml",
+        "tests/forge/resources/codec_fixed_tagged.scxml",
     ] {
         let code = swift_of(printed).expect("a codec is written");
         assert!(

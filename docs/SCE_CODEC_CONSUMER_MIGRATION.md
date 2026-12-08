@@ -6950,18 +6950,19 @@ Landing: the commits before the one that adds this section. No document that fix
   `#[non_exhaustive]`, so a match with a wildcard arm compiles as before), `SCE_FORGE_CODEC_FIXED_VALUE_MISMATCH`,
   28, on C11, `::SCE::Forge::CodecError::FixedValueMismatch`, 27, on C++, `codec.ErrFixedValueMismatch` on Go, and
   `CodecError.FixedValueMismatch` on Kotlin, a new object of the sealed class: a `when` over `CodecError` with no
-  `else` names it or stops compiling, and `FixedValueMismatch`, a new subclass of `CodecError`, on Python, which
-  an `except CodecError` catches as it catches every other. A field of an enum is compared by its number, so a number no variant declares is this error and not the undeclared
-  value's. `value=` keeps its meaning: it seeds the default instance, and no decode holds a frame to it.
-- **Rust, C11, C++, Go, Kotlin and Python print a fixed value; Swift refuses a codec that fixes one by name**
-  (`generate/unsupported-feature`), and every document that imports such a codec. C11, Go and Kotlin each print one
-  in a codec they print from its plan (ADR 0081); a codec whose plan holds a form the backend's printer does not
-  lower is refused the same way, the element and the form named. A C11 value whose every field is fixed holds one
+  `else` names it or stops compiling, `FixedValueMismatch`, a new subclass of `CodecError`, on Python, which
+  an `except CodecError` catches as it catches every other, and `CodecError.fixedValueMismatch` on Swift, a new
+  case of the enum: a `switch` over `CodecError` with no `default` names it or stops compiling. A field of an
+  enum is compared by its number, so a number no variant declares is this error and not the undeclared value's. `value=` keeps its meaning: it seeds the default instance, and no decode holds a frame to it.
+- **Every backend prints a fixed value.** C11, Go, Kotlin and Swift each print one in a codec they print from its
+  plan (ADR 0081); a codec whose plan holds a form the backend's printer does not lower is refused by name
+  (`generate/unsupported-feature`), the element and the form named, and so is every document that imports it. A C11 value whose every field is fixed holds one
   `char _reserved`, as a value of no field does. A Go value's zero value encodes with the fixed bits, and
   `New<Codec>()` holds them in the carrier it presents. A Kotlin value whose every field is fixed is a plain class
   with no property, every instance of it equal to every other, since Kotlin admits no data class of no property.
   A Python value whose every field is fixed is a dataclass of no field, and a Python module imports
-  `FixedValueMismatch` only where its decode raises it.
+  `FixedValueMismatch` only where its decode raises it. A Swift value whose every field is fixed is a struct of no
+  stored property, and its source protocol requires none.
 - **What a document may not fix is refused with codes that exist.** `validation/attribute-rule-violated`: a value past
   the element's width, a number no variant of the enum declares, `fixed` beside `value=`, `fixed` on a flag of an
   `<sce:peek-byte>`, and `sce:fixed` on a field of another type or size, on an `<sce:flags>` carrier, beside

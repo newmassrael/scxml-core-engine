@@ -50,6 +50,11 @@ public enum CodecError: Error, Equatable, Sendable {
     /// the document knows the body, and this build does not take it, so the frame is refused and is
     /// not read as another arm.
     case variantArmNotBuilt
+    /// A frame holds another value than the one its document fixes (`fixed` on a flag,
+    /// `sce:fixed` on a field; docs/adr/0100 §3): it is no frame of the codec. The decode throws it
+    /// where it reads the element; no value holds the element, and the encode writes the fixed value
+    /// whatever its source presents.
+    case fixedValueMismatch
     /// An encode was handed a field that is present where the flag input that gates it says it is not,
     /// or absent where the input says it is: the value and the input contradict each other, so no
     /// frame is written.
