@@ -10354,9 +10354,9 @@ pub enum SeamLiteral {
 /// The type of a seam's field, parameter or result (docs/adr/0170, D1 and its
 /// amendment of order step 2, item 2): a bounded value type — `bool`, a
 /// fixed-width integer, `enum:<alias>`, `bytes[N]`, `string[N]`,
-/// `list<T>[N..N]` of the first three, `optional<T>` of the first three, or
-/// `list<T>[N]` of the first five (the amendment for a value that may be
-/// absent, item 1) — or, in a world call's parameters and result alone, a
+/// `list<T>[N..N]` of the first three, or `optional<T>` or `list<T>[N]` of
+/// the first five (the amendment for a value that may be absent, item 1) —
+/// or, in a world call's parameters and result alone, a
 /// handle the world gives and takes back. Serialized as the value type is, and
 /// a handle as `{"handle": name}` or `{"optional_handle": name}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

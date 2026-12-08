@@ -1125,8 +1125,11 @@ fn inquiry() -> PathBuf {
 /// whole), and each is read into the model as its type and the literal it
 /// starts at: `null` as no value, a literal of the value a present one holds,
 /// the empty string as the list of none, and the literals of a list's first
-/// values. Turns red if `forge::seam::admits` refuses `optional<T>` or
-/// `list<T>[N]`, if `literal` in `forge::parser::seam` reads `null` or the
+/// values. A value that may be absent holds what an element of a list may be,
+/// a text and a byte string of a written bound among them. Turns red if
+/// `forge::seam::admits` refuses `optional<T>` or `list<T>[N]`, or holds a
+/// value that may be absent to a scalar (`admits_element`), if `literal` in
+/// `forge::parser::seam` reads `null` or the
 /// empty list otherwise, or if `judge_clauses` in `forge::seam` types no
 /// element of a list a path names (`world.classes[0]`).
 #[test]
@@ -1164,10 +1167,12 @@ fn a_value_that_may_be_absent_and_a_list_of_a_count_are_read_into_the_model() {
         [
             ("asked".to_string(), "optional<uint32>".to_string()),
             ("classes".to_string(), "list<string[8]>[2]".to_string()),
+            ("label".to_string(), "optional<string[8]>".to_string()),
         ]
     );
     assert_eq!(m.world.state[0].initial, SeamLiteral::Null);
     assert_eq!(m.world.state[1].initial, SeamLiteral::Array(Vec::new()));
+    assert_eq!(m.world.state[2].initial, SeamLiteral::Null);
     assert_eq!(
         typed(&m.state),
         [
@@ -1202,6 +1207,25 @@ fn a_value_that_may_be_absent_and_a_list_of_a_count_are_read_into_the_model() {
     assert_eq!(
         begin.result.as_ref().map(ToString::to_string),
         Some("optional<uint16>".to_string())
+    );
+    // A text and a byte string that may be absent, of a written bound.
+    let note = &m.world.calls[1];
+    assert_eq!(
+        written(&note.params),
+        ["optional<string[8]>", "optional<bytes[4]>"]
+    );
+    assert_eq!(
+        note.result.as_ref().map(ToString::to_string),
+        Some("optional<string[8]>".to_string())
+    );
+    let tag = &m.operations[1];
+    assert_eq!(
+        written(&tag.params),
+        ["optional<string[8]>", "optional<bytes[4]>", "string[8]"]
+    );
+    assert_eq!(
+        tag.result.as_ref().map(ToString::to_string),
+        Some("optional<string[8]>".to_string())
     );
     assert_eq!(m.enum_aliases(), ["tx_result"]);
 }

@@ -1865,8 +1865,8 @@ value that may be absent".
 
    | Type | Its element |
    |---|---|
-   | `optional<T>` | `bool`, a fixed-width integer, `enum:<alias>` |
-   | `list<T>[N]` | those, `bytes[M]` and `string[M]` |
+   | `optional<T>` | `bool`, a fixed-width integer, `enum:<alias>`, `bytes[M]` and `string[M]` |
+   | `list<T>[N]` | the same |
 
    Each stands where a value of a seam stands: a field of the abstract state and of the world state, a parameter of
    the init, and a parameter and a result of a world call and of an operation. An optional value is a field of a
@@ -1877,8 +1877,8 @@ value that may be absent".
    and the bound `M` of an element are written as numbers: a named bound moves a text or a byte string that stands
    alone (item 4 of the amendment for the first seam written above another), and a list's unit names its count. A
    least count between the two (`list<T>[2..8]`) is refused: a seam's units hold a list no tighter than its bound, and
-   a contract states a least count as a clause, `len(xs) >= 2`. Nothing nests further: no optional list, byte string
-   or text, and no list of lists or of optional values. A function of the world takes and answers neither, since its
+   a contract states a least count as a clause, `len(xs) >= 2`. Nothing nests further: no optional list, and no list
+   of lists or of optional values. A function of the world takes and answers neither, since its
    arguments are the key its answers are remembered by (the amendment that makes the host features standard seams,
    item 3), and the init's result stays an enumeration. A list is no field of a record an operation answers: a record
    is an event schema, and what a statechart holds of a list in one is ADR 0086's to say when a seam needs it.
@@ -1891,6 +1891,9 @@ value that may be absent".
    - `x.value` is the value of a present `x`, read only where the clause proves it present by the narrowing of ADR
      0055: on the right of `x !== null && ..`, on the right of `x === null || ..`, and in the branch of `c ? .. : ..`
      its condition proves it in. Anywhere else it is `expression/optional-read-unproven`;
+   - an optional byte string or text is read by those words and no other: `x === y` compares the bytes two present
+     ones hold, and `x.value` and `x ?? d` are a byte string or a text, measured, sliced and compared as one that
+     stands alone (`len(x.value) > 0`, `x.value === xs[0]`);
    - an order, an arithmetic operation, `len` and a truth test of an optional value are type errors, as there.
 
    A clause is one expression, so what one clause proves the next does not hold: a postcondition that reads `x.value`
@@ -1923,13 +1926,18 @@ value that may be absent".
    The Rust list is the bounded list held in place, which a byte string is one of, and it starts from its literals by
    `proven`, which no run can fail. The C11 optional value is the struct of `present` and `value` that
    `sce/forge/optional.h` declares, the one a statechart's variable of the type is held in; one of an enumeration is
-   declared in the seam's header by that header's `SCE_OPTIONAL_DECLARE`, under a guard of its name. The C11 list is a
+   declared in the seam's header by that header's `SCE_OPTIONAL_DECLARE`, under a guard of its name, and one of a text
+   or a byte string by `SCE_OPTIONAL_DECLARE_STRING(M)` or `SCE_OPTIONAL_DECLARE_BYTES(M)` over the buffer of its
+   bound (`sce_optional_string_8_t`), under the guard every unit that holds one shares (`SCE_OPTIONAL_STRING_8`), so
+   a program whose machine holds one too declares it once. The C11 list is a
    struct of `items[N]` and the count `len`, declared once in the seam's header and named by its element and its bound
    (`inquiry_string_8_list_2_t`).
 
-   An optional value is passed and returned as a value. A list is passed by reference in Rust and by a pointer to the
-   caller's in C11, as a byte string is, and returned as a value. An element that is a text or a byte string is the
-   alias or the buffer of its bound that the seam declares for one that stands alone.
+   An optional truth value, integer or value of an enumeration is passed and returned as a value. A list, and an
+   optional byte string or text, are passed by reference in Rust (`&Option<T>`) and by a pointer to the caller's in
+   C11, as a byte string is, and returned as a value; a contract's translation reads a lent one borrowed. An element
+   that is a text or a byte string, of a list or of an optional value, is the alias or the buffer of its bound that
+   the seam declares for one that stands alone.
 5. **What each check does with them.**
    - **The contract's own typing** (`forge::seam`) is the expression language's, which held both types already; it
      gains their admission and the element of a list a path names (`world.classes[0]`).
@@ -1937,28 +1945,40 @@ value that may be absent".
      to its bound and any value of each element, through an `Any` written for each element type a list holds (one for
      the lists of every element would overlap the byte strings', the lists of `u8`). An integer is read in `i128`
      wherever it stands: two optional integers are compared by the values they hold so read, and `x.value` is a
-     `match` whose absent arm is `unreachable!`, which the narrowing proved and the harness proves again. A list is
-     read as the slice of the values it holds. The unwinding bound counts a list's elements as it counts a fixed
-     array's.
+     `match` whose absent arm is `unreachable!`, which the narrowing proved and the harness proves again. An
+     optional byte string or text is read borrowed (`as_ref`) and as the bytes it holds. A list is read as the slice
+     of the values it holds. The unwinding bound counts a list's elements as it counts a fixed array's.
    - **The CBMC harness** holds each to its type where C11 does not: a list it chooses is of a count within its bound,
-     each element within the count is a value of its type, and so is the value a present optional enumeration holds;
-     what a body answers or hands the world is asserted so. Two optional values are equal where both are absent or
+     each element within the count is a value of its type, and so is the value a present optional value holds (a
+     variant of its enumeration, a text that ends within its buffer, a byte string no longer than its bound); what a
+     body answers or hands the world is asserted so. Two optional values are equal where both are absent or
      both are present and hold one value, written out over `present` and `value` (the place of an absent one's value
      holds anything), and two lists where their counts are and each element within them is. `x.value` and `xs[i]` are
      read under an assertion that `x` is present and `i` within the count.
    - **The contract module** (D4) explores an optional value as the sequence of nothing or of its one value, `<<>>`
      and `<<v>>`: `null` is `<<>>`, `x.value` is `x[1]`, `x ?? d` is `IF x = <<>> THEN d ELSE x[1]`, and a present
-     value compared with an optional one is written as the sequence of it. A list is explored as the sequences over
+     value compared with an optional one is written as the sequence of it; an optional byte string or text is that
+     sequence over the byte strings the module explores (`Bytes8Optional`). A list is explored as the sequences over
      its element's domain of each length up to its bound and to `MaxListLength`, a bound of the run beside
      `MaxBytesLength` which the configuration binds to the module's `ExploredMaxListLength`, 2. A module of no list
      declares neither, so each module written before is written as it was.
    - **The simulated world** (ADR 0178 D6) tries an optional value at `null` and at each value of its element's
      domain, and a list at the lists the contract module explores, of each length up to its bound and to
      `SIM_MAX_LIST_LENGTH`, the module's `MaxListLength`; each beside the parameters and the fields before the call of
-     its type, and an optional integer at the value a postcondition equates it to.
+     its type, and an optional integer at the value a postcondition equates it to. A value a call chooses is tried too
+     at each value a list among the call's parameters and the fields before the call holds, held where the value may
+     be absent: a text's domain is the few byte strings the module explores, and a postcondition that holds an
+     answer to one of the texts its caller listed would otherwise admit no answer but none.
    - **The checked caller** checks a clause over them as it checks any clause that reads the parameters and the result
      alone. What the translation writes for them carries no parenthesis a compiler warns of, since the caller's unit
-     is compiled under the consumer's lints.
+     is compiled under the consumer's lints. The C11 caller (the amendment for a C11 machine that calls a seam)
+     reads them as it runs, where no proof holds either to its type: `x.value` of an absent `x` and `xs[i]` past
+     the count leave the clause no value, which is a breach, as an operation C leaves undefined is; a count is read
+     no further than the places its list has; and two lists of integers, truth values or values of an enumeration
+     are compared by their counts and the bytes of the values they hold. Two lists of byte strings or of texts
+     compared whole are refused by name in a clause a C11 call checks, since the header is standard C11, which has no
+     loop inside an expression, and the buffer of a text holds bytes that are no part of it; such a contract compares
+     them element by element, to the bound.
    - **Verus** holds the truth values and the fixed-width integers alone (the amendment in order step 7), and a pure
      seam of an optional value or a list is refused by name, as one of a byte string is.
 
@@ -1967,9 +1987,9 @@ value that may be absent".
    conditional one of whose branches alone may be absent (`c ? x : 3`), whose two branches are two types in every
    reader. A contract writes the second as two comparisons, `c ? y === x : y === 3`.
 6. **D5 as the rule reads a body that holds one.** Clause 1 in Rust (item 8 of the amendment in order step 3) admits,
-   beside what it admitted, a field that is an `Option` of a scalar or of an enumeration of the seam, and a
-   `BoundedList` held in place (`Inline`) of those or of a byte string or a text of the seam; a list held on the heap
-   is refused, as every allocation is. The rule's version is 3, so each body is judged again. Clause 4 is as it was: a
+   beside what it admitted, a field that is an `Option` of a scalar, of an enumeration of the seam or of a byte string
+   or a text of the seam, and a `BoundedList` held in place (`Inline`) of any of those but an `Option`; a list held
+   on the heap is refused, as every allocation is. The rule's version is 4, so each body is judged again. Clause 4 is as it was: a
    body reads a list by `as_slice`, `len` and `clone`, and passes one on by reference. No body of the tree builds a
    list, so no constructor of one and no `push` is among the calls clause 4 admits, and a body that needs one is
    refused by clause 4 until it is. The C11 rule reads the goto program and is unchanged.

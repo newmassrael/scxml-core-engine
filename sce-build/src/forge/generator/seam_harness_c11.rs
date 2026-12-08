@@ -174,8 +174,9 @@ fn include_line(m: &SeamModel, path: &Path, what: &str) -> Result<String, ForgeE
 /// The lengths of the buffers a value of `ty` holds in C11, each a loop of
 /// that length in what copies, clears or compares it whole: a byte string's
 /// bound, a text's bound and the byte of its terminator (`char data[N + 1]`,
-/// `static_lowering::c_string_storage_def`), and a fixed array's length, or
-/// a list's bound, with those of its elements.
+/// `static_lowering::c_string_storage_def`), a fixed array's length, or a
+/// list's bound, with those of its elements, and those of the value a value
+/// that may be absent holds.
 fn buffers(ty: &ValueType) -> Vec<u64> {
     match ty {
         TypeOf::Bytes { max } => vec![u64::from(max.max)],
@@ -185,6 +186,7 @@ fn buffers(ty: &ValueType) -> Vec<u64> {
             all.push(u64::from(max.max));
             all
         }
+        TypeOf::Optional { elem } => buffers(elem),
         _ => Vec::new(),
     }
 }
@@ -364,8 +366,9 @@ fn locals(
         .collect()
 }
 
-/// The arguments of a call after its receiver and its world: a byte string
-/// and a fixed array by the address of the local, every other value as it is.
+/// The arguments of a call after its receiver and its world: what the seam's
+/// header takes by a pointer (`seam_interface::by_pointer`) by the address of
+/// the local, every other value as it is.
 fn arguments(params: &[SeamParam]) -> String {
     params
         .iter()

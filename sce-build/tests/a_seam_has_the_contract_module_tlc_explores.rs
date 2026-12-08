@@ -664,19 +664,31 @@ fn a_value_that_may_be_absent_and_a_list_of_a_count_are_explored_as_sequences() 
             "Uint16Optional == {<<>>} \\cup {<<v>> : v \\in Uint16Values}",
             "TxResultOptional == {<<>>} \\cup {<<v>> : v \\in TxResultValues}",
             "StateInitial == [last |-> <<>>, limit |-> <<3>>, marks |-> <<1, 2>>]",
-            "WorldInitial == [asked |-> <<>>, classes |-> <<>>]",
+            "WorldInitial == [asked |-> <<>>, classes |-> <<>>, label |-> <<>>]",
             // `begin`: its precondition, the fields it lists, its
             // postcondition.
             "/\\ (age = <<>>) \\/ (age[1] > 0)",
             "/\\ (IF age = <<>> THEN 60 ELSE age[1]) >= 1",
             "/\\ (Len(codes) > 0) /\\ (codes[0 + 1] > 0)",
             "/\\ state' \\in [last : TxResultOptional, limit : {state.limit}, marks : Uint16List4]",
-            "/\\ world' \\in [asked : Uint32Optional, classes : Bytes8List2]",
+            "/\\ world' \\in [asked : Uint32Optional, classes : Bytes8List2, label : {world.label}]",
             "/\\ (world'.asked = age) /\\ (world'.classes = wanted)",
             "/\\ (state'.marks = codes) /\\ (state'.limit = <<3>>)",
             "/\\ (state'.last = <<>>) \\/ (state'.last = <<\"sent\">>)",
             "/\\ IF (result # <<>>) THEN (result[1] = codes[0 + 1]) ELSE TRUE",
             "/\\ (Len(world'.classes) = 0) \\/ (Len(world'.classes[0 + 1]) =< 8)",
+            // `tag`: a text and a byte string that may be absent, each the
+            // sequence of no element or of the byte string it holds.
+            "Bytes4 == BytesUpTo(4)",
+            "Bytes8Optional == {<<>>} \\cup {<<v>> : v \\in Bytes8}",
+            "Bytes4Optional == {<<>>} \\cup {<<v>> : v \\in Bytes4}",
+            "/\\ (given = <<>>) \\/ (Len(given[1]) > 0)",
+            "/\\ Len(IF given = <<>> THEN fallback ELSE given[1]) =< 8",
+            "/\\ (seal = <<>>) \\/ (Len(seal[1]) = 4)",
+            "/\\ UNCHANGED state",
+            "/\\ world' \\in [asked : {world.asked}, classes : {world.classes}, label : Bytes8Optional]",
+            "/\\ world'.label = given",
+            "/\\ (result = <<>>) \\/ ((result = given) \\/ (result[1] = fallback))",
         ],
     );
     for bound in [
@@ -684,6 +696,10 @@ fn a_value_that_may_be_absent_and_a_list_of_a_count_are_explored_as_sequences() 
         "wanted \\in Bytes8List2",
         "codes \\in Uint16List4",
         "result \\in Uint16Optional",
+        "given \\in Bytes8Optional",
+        "seal \\in Bytes4Optional",
+        "fallback \\in Bytes8",
+        "result \\in Bytes8Optional",
     ] {
         assert!(text.contains(bound), "no `{bound}` in:\n{text}");
     }

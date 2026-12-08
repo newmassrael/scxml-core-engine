@@ -46,7 +46,7 @@ use crate::forge::generator::{BodyFields, SeamBelowNames, SeamRustNames};
 /// The version of this rule and of the reader of its text, a part of the key
 /// a discharge is kept under (the amendment of order step 3, item 10): what
 /// the rule admits changes with it.
-pub const RULE_VERSION: u32 = 3;
+pub const RULE_VERSION: u32 = 4;
 
 /// The methods clause 4 admits: each copies, measures, compares or moves a
 /// value, allocates nothing, and fails only by a panic.
@@ -569,9 +569,8 @@ fn read(
 /// `<W as ..>::<Handle>`, an `Option` of a handle, a fixed array of these,
 /// or the `PhantomData` of the world a body generic over it holds it by; and
 /// the two the amendment for a value that may be absent gives a seam, an
-/// `Option` of a scalar or of an enumeration of the seam, and a `BoundedList`
-/// held in place (`Inline`) of those or of a byte string or a text of the
-/// seam.
+/// `Option` and a `BoundedList` held in place (`Inline`), each of a scalar,
+/// an enumeration, a byte string or a text of the seam.
 fn field_type(ty: &Type, params: &BTreeSet<String>, names: &SeamRustNames) -> bool {
     match ty {
         Type::Paren(p) => field_type(&p.elem, params, names),
@@ -607,7 +606,7 @@ fn field_type(ty: &Type, params: &BTreeSet<String>, names: &SeamRustNames) -> bo
                         .collect();
                     match (name.as_str(), types.as_slice()) {
                         ("Option", [inner]) => {
-                            is_handle(inner, params, names) || is_scalar(inner, names)
+                            is_handle(inner, params, names) || is_element(inner, names)
                         }
                         ("BoundedList", [element, storage]) => {
                             is_element(element, names)
@@ -645,8 +644,9 @@ fn is_scalar(ty: &Type, names: &SeamRustNames) -> bool {
     })
 }
 
-/// Whether `ty` is what a list of a count holds: a scalar of D2, or a byte
-/// string or a text of the seam, by the alias the seam's unit declares.
+/// Whether `ty` is what a list of a count and a value that may be absent
+/// hold: a scalar of D2, or a byte string or a text of the seam, by the alias
+/// the seam's unit declares.
 fn is_element(ty: &Type, names: &SeamRustNames) -> bool {
     is_scalar(ty, names)
         || plain_name(ty).is_some_and(|(name, _)| {
@@ -1682,18 +1682,18 @@ mod tests {
 
     /// A body holds a value that may be absent and a list of a count held in
     /// place (docs/adr/0170, the amendment for a value that may be absent): an
-    /// `Option` of a scalar or of an enumeration of the seam, and a
-    /// `BoundedList` of those or of a byte string of the seam. An `Option` of
-    /// anything else, a list held on the heap and a list of anything else are
-    /// none of D2's types. Red if `field_type` admits no `Option` but a
-    /// handle's, admits a `BoundedList` whatever holds it, or reads no element
-    /// of one.
+    /// `Option` and a `BoundedList`, each of a scalar, an enumeration or a
+    /// byte string of the seam. An `Option` of anything else, a list held on
+    /// the heap and a list of anything else are none of D2's types. Red if
+    /// `field_type` admits no `Option` but a handle's or one of a scalar,
+    /// admits a `BoundedList` whatever holds it, or reads no element of one.
     #[test]
     fn a_value_that_may_be_absent_and_a_list_of_a_count_are_fields_of_d2() {
         let items = "pub struct Asked { age: Option<u32>, last: Option<tx_result::TxResult>, \
                 codes: ::sce_forge_runtime::portable::BoundedList<u16, 4, \
                 ::sce_forge_runtime::portable::Inline>, \
                 frames: BoundedList<LinkTxBytesFrameMax, 2, Inline>, \
+                kept: Option<LinkTxBytesFrameMax>, \
                 log: Option<Vec<u8>>, heap: BoundedList<u16, 4, Heap>, \
                 nested: BoundedList<Option<u8>, 2, Inline> }\n\
             impl<W: LinkTxWorld> LinkTx<W> for Asked {\n\

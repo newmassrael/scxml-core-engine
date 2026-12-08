@@ -5,11 +5,13 @@
   A seam of a value that may be absent and of a list of a count (docs/adr/0170,
   the amendment for a value that may be absent): each as a field of the world
   state and of the abstract state, as a parameter and a result of a world call
-  and of an operation, an optional enumeration and a list of texts among them;
-  and a contract of every word that reads them: `null` beside `===` and `!==`,
-  an optional value compared with another and with a present one, `??`,
-  `.value` under each narrowing, `len`, an element by its index, an element
-  that is a text measured, and two lists compared whole. The readers of a seam
+  and of an operation, an optional enumeration, an optional text, an optional
+  byte string and a list of texts among them; and a contract of every word
+  that reads them: `null` beside `===` and `!==`, an optional value compared
+  with another and with a present one, `??`, `.value` under each narrowing,
+  `len`, an element by its index, an element that is a text measured, an
+  optional text measured and compared with a text and with an element of a
+  list, and two lists compared whole. The readers of a seam
   each hold what they make of it: the model, the Rust unit and the C11 header,
   the two harnesses, the simulated world and the contract module.
 -->
@@ -20,6 +22,7 @@
     <sce:world-state>
       <sce:field name="asked" type="optional&lt;uint32&gt;" initial="null"/>
       <sce:field name="classes" type="list&lt;string[8]&gt;[2]" initial=""/>
+      <sce:field name="label" type="optional&lt;string[8]&gt;" initial="null"/>
     </sce:world-state>
     <sce:call name="ask" result="optional&lt;uint16&gt;">
       <sce:param name="age" type="optional&lt;uint32&gt;"/>
@@ -28,6 +31,14 @@
       <sce:modifies field="classes"/>
       <sce:ensure cond="asked === age &amp;&amp; classes === wanted"/>
       <sce:ensure cond="result === null || result.value &gt; 0"/>
+    </sce:call>
+    <sce:call name="note" result="optional&lt;string[8]&gt;">
+      <sce:param name="given" type="optional&lt;string[8]&gt;"/>
+      <sce:param name="seal" type="optional&lt;bytes[4]&gt;"/>
+      <sce:modifies field="label"/>
+      <sce:ensure cond="label === given"/>
+      <sce:ensure cond="result === null || (len(classes) &gt; 0 &amp;&amp; result.value === classes[0])"/>
+      <sce:ensure cond="seal !== null || result === null"/>
     </sce:call>
   </sce:world>
   <sce:state>
@@ -51,5 +62,16 @@
     <sce:ensure cond="last === null || last === tx_result.sent"/>
     <sce:ensure cond="result !== null ? result.value === codes[0] : true"/>
     <sce:ensure cond="len(world.classes) === 0 || len(world.classes[0]) &lt;= 8"/>
+  </sce:operation>
+  <sce:operation name="tag" result="optional&lt;string[8]&gt;">
+    <sce:param name="given" type="optional&lt;string[8]&gt;"/>
+    <sce:param name="seal" type="optional&lt;bytes[4]&gt;"/>
+    <sce:param name="fallback" type="string[8]"/>
+    <sce:require cond="given === null || len(given.value) &gt; 0"/>
+    <sce:require cond="len(given ?? fallback) &lt;= 8"/>
+    <sce:require cond="seal === null || len(seal.value) === 4"/>
+    <sce:modifies field="world.label"/>
+    <sce:ensure cond="world.label === given"/>
+    <sce:ensure cond="result === null || (result === given || result.value === fallback)"/>
   </sce:operation>
 </scxml>

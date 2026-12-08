@@ -327,15 +327,19 @@ fn the_harness_reads_the_frame_each_element_declares() {
 /// lists where their counts are and each element within them is; `x.value` and
 /// `xs[i]` are read under an assertion that `x` is present and `i` within the
 /// count, since a clause that reads either elsewhere reads no value of the
-/// contract.
+/// contract. A text or a byte string that may be absent is the struct over
+/// the buffer of its bound, taken by a pointer: where it holds one, the text
+/// ends within its buffer and the byte string is no longer than its bound,
+/// and it is read as the bytes it holds.
 ///
 /// Turns red if `WellFormed::value` in `seam_harness_c11` holds a list of a
 /// count to no bound or reads an element past its count, or an optional
 /// enumeration to no variant; if `c_equal` in `seam_contract` compares a
 /// value that may be absent by its value alone or a list without its count;
 /// if `present_value`, `otherwise`, `holds` or the `Index` arm writes another
-/// term; or if the loops are unwound short of the text of 8 bytes and its
-/// terminator a list holds.
+/// term; if `by_pointer` in `seam_interface` hands a text that may be absent
+/// by value, which the header's prototype does not take; or if the loops are
+/// unwound short of the text of 8 bytes and its terminator a list holds.
 #[test]
 fn the_harness_holds_a_value_that_may_be_absent_and_a_list_of_a_count_to_their_types() {
     let written = harness(
@@ -368,11 +372,33 @@ fn the_harness_holds_a_value_that_may_be_absent_and_a_list_of_a_count_to_their_t
             "__CPROVER_assert((((after.marks).len == (codes).len && ({ bool sce_seam_proof_same0 = true; for (size_t sce_seam_proof_i0 = 0; sce_seam_proof_i0 < (after.marks).len; ++sce_seam_proof_i0) { sce_seam_proof_same0 = sce_seam_proof_same0 && (((__int128)((after.marks).items[sce_seam_proof_i0])) == ((__int128)((codes).items[sce_seam_proof_i0]))); } sce_seam_proof_same0; })) && ((after.limit).present && (((__int128)((after.limit).value)) == ((__int128)3ULL)))), \"the operation `begin` ensures `marks === codes && limit === 3`\");",
             "__CPROVER_assert(((!(after.last).present) || ((after.last).present && ((after.last).value == TX_RESULT_SENT))), \"the operation `begin` ensures `last === null || last === tx_result.sent`\");",
             "__CPROVER_assert(((after.limit).present == (before.limit).present && (!(after.limit).present || (((__int128)((after.limit).value)) == ((__int128)((before.limit).value))))), \"the operation `begin` leaves `limit` as it was\");",
+            // A text and a byte string that may be absent: what the body
+            // hands the world call, what the call chooses and assumes.
+            "sce_optional_string_8_t inquiry_world_note(inquiry_world_t *world, const sce_optional_string_8_t *given, const sce_optional_bytes_4_t *seal) {",
+            "__CPROVER_assert((!((*given)).present || sce_seam_proof_text_holds((((*given)).value).data, sizeof ((((*given)).value).data) - 1u)), \"the body hands the world call `note` a value of its type as `given`\");",
+            "__CPROVER_assert((!((*seal)).present || ((((*seal)).value).len <= 4u)), \"the body hands the world call `note` a value of its type as `seal`\");",
+            "        sce_optional_string_8_t chosen;\n        __CPROVER_assume((!(chosen).present || sce_seam_proof_text_holds(((chosen).value).data, sizeof (((chosen).value).data) - 1u)));\n        world->label = chosen;",
+            "    sce_optional_string_8_t result;\n    __CPROVER_assume((!(result).present || sce_seam_proof_text_holds(((result).value).data, sizeof (((result).value).data) - 1u)));",
+            "__CPROVER_assume((((*world).label).present == ((*given)).present && (!((*world).label).present || sce_seam_proof_same_bytes(sce_seam_proof_text((((*world).label).value).data, sizeof ((((*world).label).value).data) - 1u), sce_seam_proof_text((((*given)).value).data, sizeof ((((*given)).value).data) - 1u)))));",
+            // The operation: its arguments, what it is handed, what it is
+            // held to.
+            "__CPROVER_assume((!(world.label).present || sce_seam_proof_text_holds(((world.label).value).data, sizeof (((world.label).value).data) - 1u)));",
+            "    sce_optional_string_8_t given;\n    __CPROVER_assume((!(given).present || sce_seam_proof_text_holds(((given).value).data, sizeof (((given).value).data) - 1u)));",
+            "    sce_optional_bytes_4_t seal;\n    __CPROVER_assume((!(seal).present || (((seal).value).len <= 4u)));",
+            "__CPROVER_assume(((!(given).present) || (((__int128)(({ __CPROVER_assert((given).present, \"the value of a value that may be absent is read where it is present\"); sce_seam_proof_text(((given).value).data, sizeof (((given).value).data) - 1u); })).len) > ((__int128)0ULL))));",
+            "__CPROVER_assume((((__int128)((((given).present) ? (sce_seam_proof_text(((given).value).data, sizeof (((given).value).data) - 1u)) : (sce_seam_proof_text((fallback).data, sizeof ((fallback).data) - 1u)))).len) <= ((__int128)8ULL)));",
+            "sce_optional_string_8_t result = inquiry_tag(&body, &world, &given, &seal, &fallback);",
+            "__CPROVER_assert((!(result).present || sce_seam_proof_text_holds(((result).value).data, sizeof (((result).value).data) - 1u)), \"the operation `tag` answers a value of its type\");",
+            "__CPROVER_assert(((world.label).present == (given).present && (!(world.label).present || sce_seam_proof_same_bytes(sce_seam_proof_text(((world.label).value).data, sizeof (((world.label).value).data) - 1u), sce_seam_proof_text(((given).value).data, sizeof (((given).value).data) - 1u)))), \"the operation `tag` ensures `world.label === given`\");",
+            "sce_seam_proof_same_bytes(({ __CPROVER_assert((result).present, \"the value of a value that may be absent is read where it is present\"); sce_seam_proof_text(((result).value).data, sizeof (((result).value).data) - 1u); }), sce_seam_proof_text((fallback).data, sizeof ((fallback).data) - 1u))",
         ],
     );
     assert_eq!(
         functions(&written),
-        [("sce_seam_proof_operation_begin", "step begin")]
+        [
+            ("sce_seam_proof_operation_begin", "step begin"),
+            ("sce_seam_proof_operation_tag", "step tag")
+        ]
     );
     assert_eq!(written.unwind, 10);
 }

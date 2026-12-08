@@ -39,7 +39,8 @@
 //! Rust the first is an `Option` and the second the slice of the values it
 //! holds; in C11 the first is the struct of its presence and its value and the
 //! second the struct of its elements and its count, each compared by what it
-//! holds.
+//! holds. A byte string or a text that may be absent is read where it stands,
+//! borrowed, since no read of a contract moves a buffer out of its place.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -364,8 +365,21 @@ impl Shape {
             Some(c) => self.read_c11(value, c),
             None => match self {
                 Shape::Int => format!("({value} as i128)"),
+                Shape::Bytes => format!("{value}.as_slice()"),
+                Shape::Text => format!("{value}.as_bytes()"),
                 _ => value,
             },
+        }
+    }
+
+    /// The Rust `Option` at `place`, whose element is this shape, as a
+    /// contract reads its present value from it: borrowed where the element is
+    /// held in a buffer (a byte string, a text), which a read must leave in
+    /// its place, and as it is where the element is copied.
+    fn lent(&self, place: &str) -> String {
+        match self {
+            Shape::Bytes | Shape::Text => format!("{place}.as_ref()"),
+            _ => place.to_string(),
         }
     }
 
@@ -1277,10 +1291,15 @@ impl<'t> Translator<'t> {
 
     /// The Rust `Option` `value`, whose element is of `element`'s shape, with
     /// its present value read as a contract reads that shape: an integer as
-    /// `i128`, so two of two widths compare.
+    /// `i128`, so two of two widths compare, and a byte string and a text as
+    /// their bytes, so two of two bounds do.
     fn widened(&self, element: &Shape, value: &str) -> String {
         match element {
-            Shape::Int => format!("{value}.map(|sce_v| sce_v as i128)"),
+            Shape::Int | Shape::Bytes | Shape::Text => format!(
+                "{}.map(|sce_v| {})",
+                element.lent(value),
+                bare(&element.read_present("sce_v".to_string(), self.dialect))
+            ),
             _ => value.to_string(),
         }
     }
@@ -1332,8 +1351,9 @@ impl<'t> Translator<'t> {
                 )
             }
             None => format!(
-                "(match {optional} {{ Some(sce_v) => {}, None => unreachable!(\"the value of \
+                "(match {} {{ Some(sce_v) => {}, None => unreachable!(\"the value of \
                  a value that may be absent is read where it is present\") }})",
+                element.lent(optional),
                 bare(&element.read_present("sce_v".to_string(), self.dialect))
             ),
         }
@@ -1370,10 +1390,11 @@ impl<'t> Translator<'t> {
                 default.code,
                 value = value.code
             ),
-            (None, Shape::Int) => format!(
-                "{}.map_or({}, |sce_v| sce_v as i128)",
-                value.code,
-                bare(&default.code)
+            (None, Shape::Int | Shape::Bytes | Shape::Text) => format!(
+                "{}.map_or({}, |sce_v| {})",
+                element.lent(&value.code),
+                bare(&default.code),
+                bare(&element.read_present("sce_v".to_string(), self.dialect))
             ),
             (None, _) => {
                 format!("{}.unwrap_or({})", value.code, bare(&default.code))
@@ -1520,7 +1541,9 @@ impl Translator<'_> {
     /// The terms `clauses` equate `target` to, `result` or a field of the
     /// world state the clauses read bare after the call: for every `==` in
     /// any branch of any clause, outside `old`, with `target` alone on one
-    /// side, the other side; and with `target` on one side under `+` and `-`
+    /// side, the other side; with the value `target` holds where it may be
+    /// absent, `target.value`, alone on one side, the other side, which is
+    /// what it then holds; and with `target` on one side under `+` and `-`
     /// of terms read before it is chosen, the other side with those terms moved
     /// across, in the integers. A term is read before the value is chosen when
     /// it reads the call's parameters, the world state inside `old`, the
@@ -1603,8 +1626,9 @@ impl Translator<'_> {
     }
 
     /// `other`, which `side` equals, as a term `target` equals: itself where
-    /// `side` is `target` alone, and where `side` adds or subtracts a term
-    /// read before `target` is chosen, `other` with that term moved across.
+    /// `side` is `target` alone or the value it holds, and where `side` adds
+    /// or subtracts a term read before `target` is chosen, `other` with that
+    /// term moved across.
     fn isolate(
         &self,
         side: &TypedExpr,
@@ -1616,6 +1640,14 @@ impl Translator<'_> {
     ) -> Result<(), ForgeError> {
         if self.is_target(side, target, reading) {
             out.push(other);
+            return Ok(());
+        }
+        // The value `target` holds where it may be absent, `target.value`:
+        // the term is what it holds, which `target` is tried at holding.
+        if let ExprKind::Member { object, property } = &side.kind {
+            if property == OPTIONAL_VALUE && self.is_target(object, target, reading) {
+                out.push(other);
+            }
             return Ok(());
         }
         let ExprKind::Binary { op, left, right } = &side.kind else {
@@ -1701,10 +1733,34 @@ impl Translator<'_> {
                     && self.settled(consequent, target, reading, now)
                     && self.settled(alternate, target, reading, now)
             }
+            // An element of a list of a count is read within its count, and
+            // a term read before a value is chosen is read whatever the list
+            // holds: what a list holds is tried as it stands
+            // (`seam_world::witnesses`), and no term reads an element of it.
             ExprKind::Index { object, index } => {
-                self.settled(object, target, reading, now)
+                !self.counted(object, reading)
+                    && self.settled(object, target, reading, now)
                     && self.settled(index, target, reading, now)
             }
+            _ => false,
+        }
+    }
+
+    /// Whether `node` names a list of a count, a parameter or a field of the
+    /// world state, as it is or inside `old`.
+    fn counted(&self, node: &TypedExpr, reading: &Reading<'_>) -> bool {
+        match &node.kind {
+            ExprKind::Ident(name) => reading
+                .params
+                .get(name)
+                .or_else(|| reading.bare.get(name))
+                .is_some_and(|named| matches!(named.shape, Shape::Sequence(_))),
+            ExprKind::Call { callee, args, .. } => match (&callee.kind, args.as_slice()) {
+                (ExprKind::Ident(function), [value]) => {
+                    function == OLD && self.counted(value, reading)
+                }
+                _ => false,
+            },
             _ => false,
         }
     }

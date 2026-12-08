@@ -148,13 +148,21 @@ pub(super) fn c_string(text: &str) -> String {
 
 /// Whether a value of `ty` is passed to a function of a seam's C11 header by
 /// a pointer to the caller's: a byte string, a text, a fixed array and a list
-/// of a count, each a `struct` of its buffer; every other value is passed as
-/// it is.
+/// of a count, each a `struct` of its buffer, and a byte string or a text
+/// that may be absent, the `struct` of one; every other value is passed as it
+/// is.
 pub(super) fn by_pointer(ty: &SeamType) -> bool {
-    matches!(
-        ty.value(),
-        Some(TypeOf::Bytes { .. } | TypeOf::Text { .. } | TypeOf::List { .. })
-    )
+    match ty.value() {
+        Some(TypeOf::Bytes { .. } | TypeOf::Text { .. } | TypeOf::List { .. }) => true,
+        Some(TypeOf::Optional { elem }) => in_a_buffer(elem),
+        _ => false,
+    }
+}
+
+/// Whether a value of `ty` is held in a buffer of its bound: a byte string and
+/// a text, which no language copies as it copies a number.
+fn in_a_buffer(ty: &ValueType) -> bool {
+    matches!(ty, TypeOf::Bytes { .. } | TypeOf::Text { .. })
 }
 
 /// A contract's condition on one line, as the documentation of its item
@@ -414,9 +422,9 @@ pub(super) fn text_bounds(m: &SeamModel) -> Vec<ByteBound> {
 }
 
 /// The bound `pick` reads of each type the seam writes, and of the element
-/// of each list it writes, which a list of a count holds a byte string or a
-/// text as (docs/adr/0170, the amendment for a value that may be absent, item
-/// 1), each once, in ascending order of its number.
+/// of each list and each value that may be absent it writes, which hold a
+/// byte string or a text as one (docs/adr/0170, the amendment for a value that
+/// may be absent, item 1), each once, in ascending order of its number.
 fn bounds_of(
     m: &SeamModel,
     pick: impl Fn(&ValueType) -> Option<&crate::forge::value_type::Bound>,
@@ -427,7 +435,7 @@ fn bounds_of(
         .filter_map(|ty| ty.value())
         .flat_map(|ty| {
             let element = match ty {
-                TypeOf::List { elem, .. } => Some(elem.as_ref()),
+                TypeOf::List { elem, .. } | TypeOf::Optional { elem } => Some(elem.as_ref()),
                 _ => None,
             };
             std::iter::once(ty).chain(element)
@@ -452,11 +460,13 @@ pub(super) fn variant(l: &LangCtx, alias: &str, variant: &str) -> String {
 
 /// Whether a Rust function of a seam takes a value of `ty` by reference: a
 /// byte string, a text and a list of a count, which are held in place and no
-/// `Copy`. What spells a parameter and what passes an argument both ask here.
+/// `Copy`, and a byte string or a text that may be absent, the `Option` of
+/// one. What spells a parameter and what passes an argument both ask here.
 pub(super) fn by_reference(ty: &SeamType) -> bool {
     match ty.value() {
         Some(TypeOf::Bytes { .. } | TypeOf::Text { .. }) => true,
         Some(TypeOf::List { max, .. }) => !fixed(max),
+        Some(TypeOf::Optional { elem }) => in_a_buffer(elem),
         _ => false,
     }
 }
@@ -632,8 +642,9 @@ impl RustNames {
         }
     }
 
-    /// A parameter of `ty`: a byte string, a text and a list of a count by
-    /// reference, every other value as it is.
+    /// A parameter of `ty`: a byte string, a text, a list of a count and a
+    /// byte string or a text that may be absent by reference
+    /// ([`by_reference`]), every other value as it is.
     pub(super) fn param(&self, l: &LangCtx, ty: &SeamType) -> String {
         if by_reference(ty) {
             format!("&{}", self.slot(l, ty))
@@ -1695,11 +1706,17 @@ impl CNames {
     /// The struct a value of `elem` that may be absent is held in, the one
     /// `sce/forge/optional.h` gives every such value in C11
     /// (`sce_optional_<elem>_t`, docs/adr/0055), and what a header declares
-    /// for it first: nothing for a number or a `bool`, the runtime's own, and
-    /// for an enumeration the struct over its type.
+    /// for it first: nothing for a number or a `bool`, the runtime's own; for
+    /// an enumeration the struct over its type; and for a byte string or a
+    /// text the struct over the buffer of its bound, `sce_optional_bytes_<N>_t`
+    /// or `sce_optional_string_<N>_t`, named by the number the build resolved
+    /// the bound to, whatever limit the document names it by, since it is the
+    /// type every unit of a program holds such a value in.
     fn optional(&self, l: &LangCtx, elem: &ValueType) -> C11Optional {
         match elem {
             TypeOf::Scalar(scalar) => l.c11_codec_optional(scalar, None),
+            TypeOf::Bytes { max } => l.c11_codec_optional(&SceType::Bytes, Some(max.max)),
+            TypeOf::Text { max } => l.c11_codec_optional(&SceType::String, Some(max.max)),
             other => unreachable!(
                 "a seam's value that may be absent holds no `{other}` (forge::seam::admits)"
             ),
@@ -1821,8 +1838,9 @@ impl CNames {
     }
 
     /// A parameter of `ty` named `ident`: a byte string, a text, a fixed
-    /// array and a list of a count by a pointer to the caller's, every other
-    /// value as it is.
+    /// array, a list of a count and a byte string or a text that may be absent
+    /// by a pointer to the caller's ([`by_pointer`]), every other value as it
+    /// is.
     fn param(&self, l: &LangCtx, ty: &SeamType, ident: &str) -> String {
         if by_pointer(ty) {
             format!("const {} *{ident}", self.slot(l, ty))
