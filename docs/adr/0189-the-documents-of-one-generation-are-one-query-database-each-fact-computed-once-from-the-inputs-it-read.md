@@ -11,7 +11,7 @@
   - `sce-build/src/limits.rs`: its `reads_of` and `Reads` become the limit kind of D1;
   - `sce-build/src/confine.rs`: every read of a file is a tracked input (D1);
   - `sce-build/src/timings.rs`: the report counts each fact computed and each given again (D6).
-- Related: sce-licensing claim 20 (the regression this record answers), ADR 0086 (named bounds, read through
+- Related: mass-licensing claim 20 (the regression this record answers), ADR 0086 (named bounds, read through
   `crate::limits`), ADR 0097 (generated code as build output, cached by its inputs), ADR 0176 (the record of the
   sources a build compiles).
 
@@ -21,7 +21,7 @@ A statechart's generation reads the documents it imports, and the documents they
 need a fact about one of those documents: its parse, its imports, the type names it brings into scope, the closure of
 what it reaches. Each part derived the fact again from the text. `parse_forge_with_imports` is called from 95 places
 in 37 files, and a walk of a statechart's imports parses every document it reaches; one generation runs many such
-walks. Sce-licensing's claim 20 measured a generation that took 15.28 s, of which almost all was the same few documents
+walks. Mass-licensing's claim 20 measured a generation that took 15.28 s, of which almost all was the same few documents
 parsed and schema-validated hundreds of times. Compiling the schema once per thread and keeping each parse per thread
 brought it to 0.59 s (item 671).
 

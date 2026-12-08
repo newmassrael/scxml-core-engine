@@ -13,7 +13,7 @@
   class the person was authenticated (D2 to D6, D8). The marks of the record reach the completion of the call (ADR
   0170, "Amended 2026-12-08: the completion of a call keeps the marks of the record it carries"), so a `<log>` that
   reads a personal claim of the completion writes its marker (D4), and order step 8 is done.
-- Requested by: sce-licensing claim 28 (a sign-in through an identity provider), which blocks the single sign-on an
+- Requested by: mass-licensing claim 28 (a sign-in through an identity provider), which blocks the single sign-on an
   account may require of its staff. Its documents decide everything around the sign-in (which account requires it,
   which issuer an account trusts, which domains it admits, that a user is made on first sign-in or refused) and
   cannot decide whether a provider's answer is genuine: that needs the provider's keys, a signature check over JOSE

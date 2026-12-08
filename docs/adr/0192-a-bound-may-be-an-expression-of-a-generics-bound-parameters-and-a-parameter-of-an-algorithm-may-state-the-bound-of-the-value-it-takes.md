@@ -12,7 +12,7 @@
 - Scope: `sce-build/src/forge/value_type.rs` (the bound and its reading), `sce-build/src/forge/check_once.rs` (D2),
   the elaboration of ADR 0166 D5 (D4), the check of an algorithm's call (D3), `schemas/sce-forge-ext.xsd`'s type
   pattern, and the forge-AST.
-- Related: sce-licensing claim 23 (base64url and hex text of a byte string of any length).
+- Related: mass-licensing claim 23 (base64url and hex text of a byte string of any length).
 
 ## Context
 
