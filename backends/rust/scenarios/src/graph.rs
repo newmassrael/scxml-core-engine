@@ -15,7 +15,7 @@
 //! replay. So what it is held to is written here, each check a function that
 //! panics with what differed, as a replay does: `tests/graph.rs` runs each as
 //! a test of its name, and the wasm32 module runs each by its name
-//! ([`NAMES`], [`run`]) under the hosts that replay the scenarios
+//! ([`names`], [`run`]) under the hosts that replay the scenarios
 //! (`wasm/run.mjs`, `wasm/page.html`).
 //!
 //! A result is read from the machine's saved state, where a set is the array
