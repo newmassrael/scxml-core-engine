@@ -3597,6 +3597,28 @@ fn render_statechart(
         for v in &m.variables {
             render_variable(v, out);
         }
+        // docs/adr/0165, D1: every field of a graph is the author's. The two
+        // tables are each one name, and each expression over an entry stands
+        // last on a line of its own, since it may hold any word.
+        for g in &m.graphs {
+            out.line_of(vec![
+                Part::Word(Word::Graph),
+                Part::Text(text(&g.id).into_owned()),
+                Part::Glued(":".into()),
+            ]);
+            out.nested(|out| {
+                out.line(&format!("nodes {}", text(&g.nodes)));
+                out.line(&format!("edges {}", text(&g.edges)));
+                out.line(&format!("tail {}", text(&g.tail)));
+                out.line(&format!("head {}", text(&g.head)));
+                if !g.weight.is_empty() {
+                    out.line(&format!("weight {}", text(&g.weight)));
+                }
+                if g.symmetric {
+                    out.line("symmetric");
+                }
+            });
+        }
         for s in &m.global_scripts {
             render_scxml_action(s, out);
         }
@@ -4696,8 +4718,54 @@ fn render_scxml_action_body(a: &crate::model::Action, traced: &Traced<'_>, out: 
             Some(statement) => render_test_statement(statement, out),
             None => out.line(&format!("<unrendered action {}>", text(&a.action_type))),
         },
-        other => out.line(&format!("<unrendered action {}>", text(other))),
+        other => match (
+            crate::forge::graph::Search::of_action_type(other),
+            &a.graph_statement,
+        ) {
+            (Some(search), Some(statement)) => render_graph_statement(search, statement, out),
+            _ => out.line(&format!("<unrendered action {}>", text(other))),
+        },
     }
+}
+
+/// The word a statement over a graph opens its block with: the one its
+/// element is named by, in the default lexicon.
+fn search_word(search: crate::forge::graph::Search) -> Word {
+    use crate::forge::graph::Search;
+    match search {
+        Search::Reach => Word::Reach,
+        Search::BreadthFirst => Word::BreadthFirst,
+        Search::ShortestPaths => Word::ShortestPaths,
+        Search::TopologicalOrder => Word::TopologicalOrder,
+        Search::Prune => Word::Prune,
+    }
+}
+
+/// A statement over a graph (docs/adr/0165, D3): `<statement> <graph>:`, the
+/// graph one name, and under it its roots, an expression, and each result
+/// with the variable it is written to, each last on a line of its own.
+fn render_graph_statement(
+    search: crate::forge::graph::Search,
+    statement: &crate::model::GraphStatement,
+    out: &mut Out<'_>,
+) {
+    out.line_of(vec![
+        Part::Word(search_word(search)),
+        Part::Text(text(&statement.graph).into_owned()),
+        Part::Glued(":".into()),
+    ]);
+    out.nested(|out| {
+        if !statement.roots.is_empty() {
+            out.line(&format!("roots {}", text(&statement.roots)));
+        }
+        for result in &statement.results {
+            out.line(&format!(
+                "{} {}",
+                text(&result.name),
+                text(&result.variable)
+            ));
+        }
+    });
 }
 
 /// `<keyword> <name>`, plus the one clause it carries — or a block when

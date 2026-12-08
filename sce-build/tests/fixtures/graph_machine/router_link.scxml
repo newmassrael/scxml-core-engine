@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- A link router_table keeps in a map (docs/adr/0165, D1): the two routers it
+     joins and its weight. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="router_link"
+       sce:event-name="router.link">
+  <datamodel>
+    <data id="a" sce:type="uint32" sce:direction="in"/>
+    <data id="b" sce:type="uint32" sce:direction="in"/>
+    <data id="weight" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

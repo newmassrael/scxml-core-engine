@@ -4273,6 +4273,10 @@ impl SCXMLParser {
         // Parse datamodel
         self.parse_datamodel(&root, &mut model, diag_label)?;
 
+        // docs/adr/0165, D1: the graphs the document declares, each a name
+        // for the relation the build reads off two of the datamodel's tables.
+        self.parse_sce_graphs(&root, &mut model, diag_label)?;
+
         // Parse global scripts
         self.parse_global_scripts(&root, &mut model, base_dir, diag_label)?;
 
@@ -4650,6 +4654,11 @@ impl SCXMLParser {
             // It reads the same map, so it belongs to the same seam.
             crate::forge::native_action::validate(&model, &entry_schemas, diag_label)?;
         }
+
+        // docs/adr/0165, D3: each `<sce:prune>` names the tables its graph
+        // declares, so what the statement writes is the declaration's wherever
+        // it is walked, by every route that parses a document.
+        crate::forge::graph::name_pruned_tables(&mut model);
 
         // docs/adr/0111, D3: what a statement does with a host handle, judged
         // by every route that parses a document, whether its imports resolve
@@ -6540,6 +6549,21 @@ impl SCXMLParser {
         }
         let tag = local_name(child);
         let mut action = stamped_action(&tag, child, model, source_name)?;
+        // docs/adr/0165, D3: a statement over a graph the document declares:
+        // the graph it reads, the roots its search starts from, and each
+        // result it names with the variable the result is written to. Which
+        // graph it names, what its roots hold and whether each result fits its
+        // variable is judged with the rest of the typed scope.
+        let over_a_graph = if scxml {
+            None
+        } else {
+            crate::forge::graph::Search::of_element(&tag)
+        };
+        if let Some(search) = over_a_graph {
+            action.action_type = search.action_type().to_string();
+            action.graph_statement = Some(read_graph_statement(search, child, model, source_name)?);
+            return Ok(Some(action));
+        }
         match (scxml, tag.as_str()) {
             (true, "raise") => {
                 action.event = child.attribute("event").unwrap_or("").to_string();
@@ -8766,6 +8790,93 @@ impl SCXMLParser {
         Ok(())
     }
 
+    /// Read every top-level `<sce:graph id nodes edges tail head [weight]
+    /// [symmetric]>` on the document root into `model.graphs`, in document
+    /// order (docs/adr/0165, D1).
+    ///
+    /// A graph holds no value: it names the relation the build reads off two
+    /// of the document's map or set variables, `nodes` and `edges`, by the
+    /// expressions `tail`, `head` and `weight` over an entry of `edges`.
+    /// What each names and holds is judged with the rest of the typed scope
+    /// ([`crate::forge::static_datamodel`]); the reader refuses a graph
+    /// outside `datamodel="sce-static"`, where no variable is a map, one that
+    /// leaves out what the relation is read by, and one whose `id` is no
+    /// identifier.
+    ///
+    /// As with `<sce:host-handle>`, a stray under a non-root element is not
+    /// read.
+    fn parse_sce_graphs(
+        &self,
+        root: &roxmltree::Node,
+        model: &mut SCXMLModel,
+        source_name: &str,
+    ) -> Result<(), crate::forge::error::Located<crate::forge::error::ForgeError>> {
+        use crate::forge::error::ValidationError;
+        use crate::forge::graph::GRAPH_ELEMENT;
+        const ELEMENT: &str = "<sce:graph>";
+        for child in crate::forge::parser::sce_children(root, GRAPH_ELEMENT) {
+            if model.datamodel != Datamodel::SceStatic {
+                return Err(crate::forge::parser::located(
+                    &child,
+                    source_name,
+                    ScxmlSemanticError::StaticDatamodelRule {
+                        construct: ELEMENT.to_string(),
+                        datamodel: model.datamodel.as_str().to_string(),
+                        rule: "a graph is a relation over two map or set variables, which \
+                               exist only under datamodel=\"sce-static\""
+                            .to_string(),
+                        state: String::new(),
+                        observed: Some(GRAPH_ELEMENT.to_string()),
+                    },
+                ));
+            }
+            let required = |attr: &str| {
+                child.attribute(attr).map(str::to_string).ok_or_else(|| {
+                    crate::forge::parser::located(
+                        &child,
+                        source_name,
+                        ValidationError::MissingAttribute {
+                            element: ELEMENT.to_string(),
+                            attr: attr.to_string(),
+                        },
+                    )
+                })
+            };
+            let id = required("id")?;
+            if !crate::forge::graph::is_graph_id(&id) {
+                return Err(crate::forge::parser::located(
+                    &child,
+                    source_name,
+                    ValidationError::AttributeRuleViolated {
+                        element: ELEMENT.to_string(),
+                        attr: "id".to_string(),
+                        value: id,
+                        rule: "an identifier: a letter or '_', then letters, digits or '_'"
+                            .to_string(),
+                    },
+                ));
+            }
+            let declared = crate::model::GraphDecl {
+                id,
+                nodes: required("nodes")?,
+                edges: required("edges")?,
+                tail: required("tail")?,
+                head: required("head")?,
+                weight: child.attribute("weight").unwrap_or("").to_string(),
+                symmetric: crate::forge::parser::read_boolean_attr(
+                    &child,
+                    source_name,
+                    ELEMENT,
+                    "symmetric",
+                )?,
+                source_location: source_location_of(&child, source_name),
+                spellings: crate::attribute_spelling::AttributeSpellings::of(&child),
+            };
+            model.graphs.push(declared);
+        }
+        Ok(())
+    }
+
     /// Validate that cpp:/kt: code referencing objects has <sce:context> declarations.
     fn validate_context_usage(
         &self,
@@ -9286,18 +9397,117 @@ fn document_positions(
 
 /// The SCE elements the reader of executable content takes as actions, beside
 /// every element of the SCXML namespace.
-const SCE_EXECUTABLE_CONTENT: [&str; 10] = [
+const SCE_EXECUTABLE_CONTENT: [&str; 15] = [
     "action",
     "append",
+    "breadth-first",
     "call",
     "clear",
     "handle-end",
     "lift",
     "print",
+    "prune",
     "put",
+    "reach",
     "remove",
     "render",
+    "shortest-paths",
+    "topological-order",
 ];
+
+/// A statement over a graph, `node`, read as the statement `search`
+/// (docs/adr/0165, D3): its `graph`, its `roots`, and each result of the
+/// statement it names. A result of another statement written on this one is
+/// refused here, where the element is read, so that a build without the schema
+/// does not drop a result its author named; the pruned tables are named once
+/// the document's graphs are all read
+/// ([`crate::forge::graph::name_pruned_tables`]).
+fn read_graph_statement(
+    search: crate::forge::graph::Search,
+    node: &roxmltree::Node,
+    model: &SCXMLModel,
+    source_name: &str,
+) -> Result<
+    crate::model::GraphStatement,
+    crate::forge::error::Located<crate::forge::error::ForgeError>,
+> {
+    use crate::forge::error::ValidationError;
+    use crate::forge::graph::ResultRole;
+    let element = search.written();
+    if model.datamodel != Datamodel::SceStatic {
+        return Err(crate::forge::parser::located(
+            node,
+            source_name,
+            ScxmlSemanticError::StaticDatamodelRule {
+                construct: element.to_string(),
+                datamodel: model.datamodel.as_str().to_string(),
+                rule: "a graph is a relation over two map or set variables, and so the \
+                       statements that read one exist only under datamodel=\"sce-static\""
+                    .to_string(),
+                state: owning_state(node),
+                observed: Some(search.element().to_string()),
+            },
+        ));
+    }
+    let missing = |attr: &str| {
+        crate::forge::parser::located(
+            node,
+            source_name,
+            ValidationError::MissingAttribute {
+                element: element.to_string(),
+                attr: attr.to_string(),
+            },
+        )
+    };
+    let graph = node.attribute("graph").ok_or_else(|| missing("graph"))?;
+    let roots = match node.attribute("roots") {
+        Some(roots) => roots,
+        None if search.roots_may_be_absent() => "",
+        None => return Err(missing("roots")),
+    };
+    let admitted = search.results();
+    if let Some((role, variable)) = ResultRole::ALL
+        .into_iter()
+        .filter(|role| !admitted.contains(role))
+        .find_map(|role| node.attribute(role.attr()).map(|variable| (role, variable)))
+    {
+        let names: Vec<String> = admitted
+            .iter()
+            .map(|role| format!("`{}`", role.attr()))
+            .collect();
+        return Err(crate::forge::parser::located(
+            node,
+            source_name,
+            ValidationError::AttributeRuleViolated {
+                element: element.to_string(),
+                attr: role.attr().to_string(),
+                value: variable.to_string(),
+                rule: format!(
+                    "one of the results {element} writes ({}); `{}` is a result of another \
+                     statement over a graph",
+                    names.join(", "),
+                    role.attr()
+                ),
+            },
+        ));
+    }
+    let results = admitted
+        .iter()
+        .filter_map(|role| {
+            node.attribute(role.attr())
+                .map(|variable| crate::model::GraphResult {
+                    name: role.attr().to_string(),
+                    variable: variable.to_string(),
+                })
+        })
+        .collect();
+    Ok(crate::model::GraphStatement {
+        graph: graph.to_string(),
+        roots: roots.to_string(),
+        results,
+        pruned: Vec::new(),
+    })
+}
 
 /// The statements of docs/SCE_TEST_PROFILE.md §4.4 a test component's
 /// executable content takes beside [`SCE_EXECUTABLE_CONTENT`], and no other

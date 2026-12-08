@@ -747,10 +747,15 @@ fn present_wherever(
 /// (docs/adr/0132 decision 2). Only what cannot is answered `false`: a `<raise>`, a
 /// `<cancel>` of an id it names or computes with nothing that fails, a host
 /// call (`<sce:action>`, whose error does not end its block), the end of a host
-/// handle (`<sce:handle-end>`, docs/adr/0111, D3), and a statement
-/// the static lowering wrote and marked as one that cannot fail.
+/// handle (`<sce:handle-end>`, docs/adr/0111, D3), a statement over a graph
+/// (docs/adr/0165, D3), and a statement the static lowering wrote and marked
+/// as one that cannot fail.
 fn may_end_block(action: &Action) -> bool {
     match action.action_type.as_str() {
+        // A statement over a graph cannot fail: the build proves its
+        // expressions total and each result's bound where the document is read
+        // (docs/adr/0165, D3).
+        tag if crate::forge::graph::Search::of_action_type(tag).is_some() => false,
         // The end of a host handle from the machine's side cannot fail
         // (docs/adr/0111, D3).
         "raise" | "native_action" | "sce_handle_end" => false,

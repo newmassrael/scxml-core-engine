@@ -2374,6 +2374,13 @@ name = "a_map_an_algorithm_returns_is_taken_whole_by_a_map_variable"
 path = "tests/a_map_an_algorithm_returns_is_taken_whole_by_a_map_variable.rs"
 required-features = ["cli"]
 
+# A backend that lowers no graph, and the Interpreter's lowering, refuse a document that holds one
+# by the element's name (docs/adr/0165, D7). It runs `sce-codegen`, so it carries the `cli` gate.
+[[test]]
+name = "a_graph_statement_is_refused_by_name_where_no_backend_lowers_it"
+path = "tests/a_graph_statement_is_refused_by_name_where_no_backend_lowers_it.rs"
+required-features = ["cli"]
+
 # A union variable is built where it is declared or starts absent. It runs `sce-codegen`, so it
 # carries the `cli` gate.
 [[test]]
