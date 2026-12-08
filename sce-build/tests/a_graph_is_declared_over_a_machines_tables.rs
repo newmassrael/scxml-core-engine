@@ -1457,3 +1457,29 @@ fn the_router_fixture_is_generated_for_rust() {
         );
     }
 }
+
+/// docs/adr/0165, D9: no model of a document that holds a graph is written
+/// yet. The model holds no map and no set (docs/adr/0156, D17), the tables a
+/// graph is declared over, and a statement over one is an element of
+/// executable content with no translation, which the model refuses by its
+/// name: never a model of the part of the document it can write. Red if a
+/// statement over a graph is passed over where a block is translated.
+#[test]
+fn the_formal_model_refuses_each_statement_over_a_graph_by_name() {
+    use sce_build::formal::document_model;
+
+    let path = router_fixture();
+    let model = document_model::read_document(path.to_str().expect("a utf-8 path"), None)
+        .unwrap_or_else(|e| panic!("the router's table reads: {:?}", e.error));
+    let refused = document_model::write(&model, "router_table.scxml", Default::default())
+        .expect_err("a document that holds a graph has no model yet")
+        .to_string();
+    for search in Search::ALL {
+        let named = format!("<{}>, which has no translation", search.action_type());
+        assert!(
+            refused.contains(&named),
+            "the model names {}:\n{refused}",
+            search.written()
+        );
+    }
+}
