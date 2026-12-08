@@ -365,6 +365,9 @@ pub struct StaticLowering {
     /// (docs/adr/0151, D9), in declaration order; empty for a machine that
     /// holds none.
     pub views: Vec<StaticView>,
+    /// The working storage the machine keeps for its graphs (docs/adr/0165,
+    /// D6), `None` for a machine of a document that declares no graph.
+    pub graph_store: Option<GraphStore>,
     /// The values the machine's deployment supplies, `None` for a machine
     /// that declares none (docs/adr/0109, D12).
     pub deployment: Option<DeploymentValues>,
@@ -2525,6 +2528,88 @@ pub struct MapEntry {
     pub key: String,
 }
 
+/// The working storage a machine keeps for its graphs (docs/adr/0165, D6), as
+/// a target that lowers a graph holds it ([`StaticTarget::graph_store`]): one
+/// field beside the machine's variables, made for the widest of the document's
+/// graphs and lent to each statement over one, since no two run at once. It
+/// is derived and never saved: a statement builds what it reads of it again.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct GraphStore {
+    /// The machine's field that holds it.
+    pub field: String,
+    /// The field's type.
+    pub ty: String,
+}
+
+/// The roots a statement over a graph searches from (docs/adr/0165, D2),
+/// lowered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphRoots<'a> {
+    /// None named: a `<sce:topological-order>` of every vertex.
+    Every,
+    /// One vertex, its value lowered as the numbering of the vertices is lent
+    /// a key.
+    Vertex(&'a str),
+    /// A set of vertices, the variable as the machine reaches it.
+    Set(&'a str),
+}
+
+/// One result a statement over a graph writes whole (docs/adr/0165, D3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphWrite {
+    /// Which result it is.
+    pub role: crate::forge::graph::ResultRole,
+    /// The variable it is written to, as the machine reaches it.
+    pub place: String,
+    /// For a `cycle` whose list holds a vertex in the machine's own type while
+    /// the graph's `nodes` hold it in the type its unit declares
+    /// (docs/adr/0108, D6 item 4): the function that crosses a vertex back.
+    pub crossing: Option<String>,
+    /// For an `outcome`: the machine's type of the standard enum it is a
+    /// value of, and the name of the document that declares its variants.
+    pub outcome_enum: Option<(String, String)>,
+}
+
+/// A statement over a graph (docs/adr/0165, D3), as a target that lowers one
+/// is handed it ([`StaticTarget::graph_statement`]): the graph's two tables,
+/// how an entry of its `edges` gives an arc, the search, its roots, and each
+/// result it writes. Every expression in it was proved total where the
+/// document was judged, so the statement a target writes holds no error path.
+pub struct GraphSearch<'a> {
+    /// Which of the five statements it is.
+    pub search: crate::forge::graph::Search,
+    /// The machine's working storage, as the machine reaches it
+    /// ([`GraphStore::field`]).
+    pub store: &'a str,
+    /// The graph's `nodes`, as the machine reaches the variable.
+    pub nodes: &'a str,
+    /// The graph's `edges`, as the machine reaches the variable.
+    pub edges: &'a str,
+    /// Whether `nodes` and `edges` name one table.
+    pub one_table: bool,
+    /// Whether each entry is two arcs, one each way.
+    pub symmetric: bool,
+    /// The name `tail`, `head` and `weight` read the key of an entry by,
+    /// spelled as a local, and whether the key is plain data a reader binds
+    /// a copy of ([`MapWalk::item_copied`]).
+    pub key: (&'a str, bool),
+    /// The same for the entry's value, which a map's entry has and a set's
+    /// has not.
+    pub row: Option<(&'a str, bool)>,
+    /// The vertex an entry's arc leaves, lowered as the numbering of the
+    /// vertices is lent a key.
+    pub tail: &'a str,
+    /// The vertex an entry's arc enters, lowered as [`Self::tail`] is.
+    pub head: &'a str,
+    /// The weight of an entry's arc, lowered as an unsigned integer of 64
+    /// bits; `None` for a graph that declares none, whose arcs weigh alike.
+    pub weight: Option<&'a str>,
+    /// What the search starts from.
+    pub roots: GraphRoots<'a>,
+    /// Each result the statement names, in the order it lists them.
+    pub results: &'a [GraphWrite],
+}
+
 /// Where a statement keeps why it did not do what it says, a record of the
 /// standard refusal document (`sce:std/lift/refusal.scxml`): a
 /// [`LiftStatement`]'s refusal and a [`PrintStatement`]'s, read by one rule.
@@ -4262,6 +4347,20 @@ pub trait StaticTarget {
     /// The statement an `<sce:put>` or an `<sce:remove>` lowers to
     /// ([`MapWrite`]). `None` for a target whose machine holds no map yet.
     fn map_write(&self, _write: &MapWrite<'_>) -> Option<String> {
+        None
+    }
+    /// The working storage a machine keeps for its graphs (docs/adr/0165, D6,
+    /// [`GraphStore`]), made for `limits`, the widest of the document's
+    /// graphs. `None` for a target that lowers no graph.
+    fn graph_store(&self, _limits: crate::forge::graph::GraphLimits) -> Option<GraphStore> {
+        None
+    }
+    /// The statement a statement over a graph lowers to ([`GraphSearch`],
+    /// docs/adr/0165, D3): the graph's tables numbered and its arcs built in
+    /// the machine's working storage, the search run, and each result written
+    /// whole. It cannot fail (docs/adr/0133, D1). `None` for a target that
+    /// lowers no graph.
+    fn graph_statement(&self, _statement: &GraphSearch<'_>) -> Option<String> {
         None
     }
     /// How the machine of `crossing` holds the view `view` in its variable
@@ -6594,6 +6693,17 @@ const RUST_TEST_RUNTIME: &str = "::sce_rust_runtime::test";
 /// machine is built, after its own maps' (`rust/state_machine.rs.jinja2`).
 const RUST_ALGORITHM_SEED: &str = "sce_algorithm_seed";
 
+/// The field a Rust machine keeps the working storage of its graphs in
+/// (docs/adr/0165, D6, [`StaticTarget::graph_store`]): written where the
+/// machine is built (`rust/state_machine.rs.jinja2`) and lent to each
+/// statement over a graph.
+const RUST_GRAPH_STORE: &str = "sce_graph_store";
+
+/// The module of the Rust runtime a statement over a graph calls
+/// (docs/adr/0165, D4): the adapter that numbers a graph's tables, searches
+/// them and writes each result by key.
+const RUST_GRAPH: &str = "::sce_forge_runtime::graph";
+
 /// What a map's put or remove answers (docs/adr/0108, D3 and D4): each
 /// variant the runtime answers, by its declared name and in the runtime's
 /// order, which is the variant of the same name of the standard enum an
@@ -8868,6 +8978,145 @@ impl StaticTarget for RustTarget {
     }
     fn rebuild_view(&self, rebuild: &str) -> Option<String> {
         Some(format!("self.{rebuild}();"))
+    }
+    // The working storage the machine's storage chooses (docs/adr/0165, D6, the
+    // runtime's `GraphWorking`): the limits reserved in the machine where its
+    // tables hold their slots in place, and a storage that grows to what the
+    // tables hold where they keep their slots on the heap.
+    fn graph_store(&self, limits: crate::forge::graph::GraphLimits) -> Option<GraphStore> {
+        Some(GraphStore {
+            field: RUST_GRAPH_STORE.to_string(),
+            ty: format!(
+                "<{} as {RUST_GRAPH}::GraphWorking>::Store<{}, {}, {}>",
+                crate::forge::composed_lowering::RUST_STORAGE,
+                // The runtime's storage holds one vertex at least, which a
+                // table of no entry never fills.
+                limits.vertices.max(1),
+                limits.entries,
+                limits.arcs
+            ),
+        })
+    }
+    // The moves of the runtime's adapter (docs/adr/0165, D5): the working
+    // storage lent, the tables ranked and their arcs built in it, the search
+    // run, and each result written by key. A root is read before the storage
+    // is lent; each expression of the graph reads the entry it is handed and
+    // the machine's fields one by one; so the statement borrows the tables, the
+    // storage and each result apart. A prune's graph ends, its marks kept,
+    // before the sweep writes the tables it read. Nothing here answers a
+    // failure: the judge proved every expression total and every result's
+    // bound at least the vertices' (docs/adr/0133, D1).
+    fn graph_statement(&self, statement: &GraphSearch<'_>) -> Option<String> {
+        use crate::forge::graph::{ResultRole, Search, ORDER_ACYCLIC, ORDER_CYCLIC};
+        let (nodes, edges) = (statement.nodes, statement.edges);
+        let symmetric = statement.symmetric;
+        // An entry's key and its value are handed by reference: plain data is
+        // bound as the copy an expression reads, anything else where it stands.
+        let bound = |(name, copied): (&str, bool)| {
+            if copied {
+                format!("&{name}")
+            } else {
+                name.to_string()
+            }
+        };
+        let key = bound(statement.key);
+        let row = statement.row.map_or_else(|| "_".to_string(), bound);
+        let end = |vertex: &str| format!("|{key}, {row}, sce_vertex| sce_vertex.of(&{vertex})");
+        let weight = match statement.weight {
+            Some(weight) => format!("|{key}, {row}| {weight}"),
+            None => "|_, _| 0".to_string(),
+        };
+        let mut lines = vec!["{".to_string()];
+        let roots = match statement.roots {
+            GraphRoots::Every => None,
+            GraphRoots::Vertex(vertex) => {
+                lines.push(format!("    let sce_root = &{vertex};"));
+                Some("::core::iter::once(sce_root)".to_string())
+            }
+            GraphRoots::Set(set) => Some(format!("{set}.iter()")),
+        };
+        let search = match (statement.search, &roots) {
+            (Search::ShortestPaths, Some(roots)) => format!("shortest_paths({roots})"),
+            (Search::TopologicalOrder, Some(roots)) => format!("topological_order_from({roots})"),
+            (Search::TopologicalOrder, None) => "topological_order()".to_string(),
+            (Search::Reach | Search::BreadthFirst | Search::Prune, Some(roots)) => {
+                format!("breadth_first({roots})")
+            }
+            // Every other search names its roots, which the parser holds it to.
+            (
+                Search::Reach | Search::BreadthFirst | Search::ShortestPaths | Search::Prune,
+                None,
+            ) => {
+                return None;
+            }
+        };
+        let ranked = [
+            format!(
+                "let sce_scratch = {RUST_GRAPH}::WorkingStore::lend(&mut self.{}, &{nodes}, \
+                 &{edges}, {symmetric});",
+                statement.store
+            ),
+            format!(
+                "let mut sce_graph = {RUST_GRAPH}::Ranked::new(&{nodes}, &{edges}, {}, {}, \
+                 {weight}, {symmetric}, sce_scratch);",
+                end(statement.tail),
+                end(statement.head)
+            ),
+            format!("sce_graph.{search};"),
+        ];
+        if statement.search == Search::Prune {
+            lines.push("    let sce_marked = {".to_string());
+            lines.extend(ranked.iter().map(|line| format!("        {line}")));
+            lines.push("        sce_graph.into_marks()".to_string());
+            lines.push("    };".to_string());
+            let sweep = if statement.one_table {
+                format!("{RUST_GRAPH}::sweep_one_table(&mut {nodes}, sce_marked)")
+            } else {
+                format!("{RUST_GRAPH}::sweep(&mut {nodes}, &mut {edges}, sce_marked)")
+            };
+            let removed = statement
+                .results
+                .iter()
+                .find(|write| write.role == ResultRole::Removed);
+            lines.push(match removed {
+                Some(removed) => format!("    {} = {sweep};", removed.place),
+                None => format!("    let _ = {sweep};"),
+            });
+        } else {
+            lines.extend(ranked.iter().map(|line| format!("    {line}")));
+            for write in statement.results {
+                let place = &write.place;
+                let written = match write.role {
+                    ResultRole::Reached => format!("sce_graph.write_reached(&mut {place});"),
+                    ResultRole::Hops => format!("sce_graph.write_hops(&mut {place});"),
+                    ResultRole::Distance => format!("sce_graph.write_distance(&mut {place});"),
+                    ResultRole::Parent => format!("sce_graph.write_parent(&mut {place});"),
+                    ResultRole::First => format!("sce_graph.write_first(&mut {place});"),
+                    ResultRole::Via => format!("sce_graph.write_via(&mut {place});"),
+                    ResultRole::Rank => format!("sce_graph.write_rank(&mut {place});"),
+                    ResultRole::Cycle => match &write.crossing {
+                        Some(back) => format!(
+                            "sce_graph.write_cycle_by(&mut {place}, |sce_key| \
+                             {back}(sce_key.clone()));"
+                        ),
+                        None => format!("sce_graph.write_cycle(&mut {place});"),
+                    },
+                    ResultRole::Outcome => {
+                        let (ty, document) = write.outcome_enum.as_ref()?;
+                        format!(
+                            "{place} = if sce_graph.acyclic() {{ {ty}::{} }} else {{ {ty}::{} }};",
+                            self.enum_variant(ty, document, ORDER_ACYCLIC),
+                            self.enum_variant(ty, document, ORDER_CYCLIC)
+                        )
+                    }
+                    // A count of what a prune removed, which no search writes.
+                    ResultRole::Removed => return None,
+                };
+                lines.push(format!("    {written}"));
+            }
+        }
+        lines.push("}".to_string());
+        Some(lines.join("\n"))
     }
     // A list held at a key of a map, or in a field of a record held there
     // (docs/adr/0108, D12), appended to as a list variable is ([`Self::append`]):
@@ -12410,6 +12659,17 @@ pub fn lower(
             })
             .collect(),
         link_kinds: model.link_kinds.clone(),
+        // docs/adr/0165, D6: one working storage for the machine's graphs, made
+        // for the widest of them, each table's bound at the number the build
+        // gave it.
+        graph_store: crate::forge::graph::GraphLimits::of_graphs(&model.graphs, &|table| {
+            scope
+                .map_variable(table)
+                .and_then(|(variable, _)| variable.capacity())
+                .unwrap_or(0)
+        })
+        .and_then(|limits| target.graph_store(limits)),
+        graphs: Default::default(),
     };
 
     let refused = |what: &str, text: &str, refusal: Refusal| {
@@ -13151,6 +13411,21 @@ pub fn lower(
     // fields are declared: a target whose member is not the reader says so.
     for field in &mut fields {
         field.reader = target.reader_name(&field.id, &model.name);
+    }
+
+    // docs/adr/0165, D1: each graph the document declares, lowered once in the
+    // scope its expressions were judged in, the document's variables with an
+    // entry of its `edges` bound beside them, before any statement over one.
+    {
+        let ctx = lowering_ctx(&scope, target, machine, &no_payload, &enums, &map_units);
+        let renames = renames(&names, None, target);
+        for decl in &model.graphs {
+            let lowered = lower_graph(decl, &ctx, &renames, &rewrites)?;
+            rewrites
+                .graphs
+                .borrow_mut()
+                .insert(decl.id.clone(), lowered);
+        }
     }
 
     let mut payload_events = BTreeSet::new();
@@ -14055,6 +14330,7 @@ pub fn lower(
         wires_bytes: rewrites.wires_bytes.get(),
         seeds_algorithms,
         views,
+        graph_store: rewrites.graph_store,
     })
 }
 
@@ -17029,9 +17305,40 @@ struct Rewrites<'m> {
     /// of the row's value from, by the position the statement holds
     /// ([`Action::link_send`]).
     link_kinds: Vec<crate::model::LinkKind>,
+    /// The working storage the machine keeps for its graphs (docs/adr/0165,
+    /// D6): what each statement over a graph is lent. `None` for a document
+    /// that declares no graph and for a target that lowers none.
+    graph_store: Option<GraphStore>,
+    /// Each graph the document declares, by its id, lowered once before the
+    /// walk in the scope its expressions were judged in ([`lower_graph`]):
+    /// what each statement over it is lowered from. Written through a shared
+    /// reference for the reason [`Self::sites`] is.
+    graphs: std::cell::RefCell<BTreeMap<String, LoweredGraph>>,
 }
 
 impl Rewrites<'_> {
+    /// The machine's type for the enum the variable `outcome` holds a value
+    /// of, and the name of the document that declares its variants: what a
+    /// statement that writes what it did there spells each variant by
+    /// ([`MapWrite::outcome_enum`], [`GraphWrite::outcome_enum`]). `None` for
+    /// an empty name, for a variable of no enum, and for a target that holds
+    /// no enum in a type of its own.
+    fn outcome_enum(&self, outcome: &str) -> Option<(String, String)> {
+        let alias = self
+            .scope
+            .variables
+            .iter()
+            .find(|v| !outcome.is_empty() && v.id == outcome)
+            .and_then(|v| v.value_type.as_ref())
+            .and_then(crate::forge::model::AlgorithmValueType::scalar)
+            .and_then(|ty| match ty {
+                SceType::Enum(reference) => Some(reference.alias.clone()),
+                _ => None,
+            })?;
+        let document = self.held_enums.get(&alias)?.name.clone();
+        Some((self.target.enum_type(self.machine, &alias)?, document))
+    }
+
     /// `action`, lowered, followed by the statement that builds each view the
     /// machine holds again from its tables where the action writes a table of
     /// it itself other than by a put or a remove of the table's variable,
@@ -31764,21 +32071,7 @@ fn lower_action(
             let outcome = action.outcome.trim();
             // The machine's type for the outcome's standard enum, and the name of
             // the document that declares its variants.
-            let outcome_enum = rewrites
-                .scope
-                .variables
-                .iter()
-                .find(|v| !outcome.is_empty() && v.id == outcome)
-                .and_then(|v| v.value_type.as_ref())
-                .and_then(crate::forge::model::AlgorithmValueType::scalar)
-                .and_then(|ty| match ty {
-                    SceType::Enum(reference) => Some(reference.alias.clone()),
-                    _ => None,
-                })
-                .and_then(|alias| {
-                    let document = rewrites.held_enums.get(&alias)?.name.clone();
-                    Some((target.enum_type(rewrites.machine, &alias)?, document))
-                });
+            let outcome_enum = rewrites.outcome_enum(outcome);
             let outcome =
                 (!outcome.is_empty()).then(|| renames.get(outcome).copied().unwrap_or(outcome));
             // A put that names no outcome into a full map fails as an append to
@@ -32725,9 +33018,554 @@ fn lower_action(
             action.native_sendid = value.text;
             action.native_sendid_fails = value.can_fail;
         }
-        _ => {}
+        // docs/adr/0165, D3: a statement over a graph, a call of the one
+        // library over the graph's two tables that writes each result whole
+        // and cannot fail; the judge held its graph, its roots and each result
+        // to their types and bounds before this walk
+        // ([`crate::forge::static_datamodel`]).
+        _ => {
+            if let Some(search) = crate::forge::graph::Search::of(action) {
+                reads_payload = lower_graph_statement(action, search, ctx, renames, rewrites)?;
+            }
+        }
     }
     Ok(lower_nested(action, ctx, renames, rewrites)? || reads_payload)
+}
+
+/// Whether a walk of a map or a set binds a copy of what the place `at`
+/// holds: plain data, a number, a bool, a value of an enum, and a record the
+/// target holds as one ([`StaticTarget::record_view`]); a text, a byte string
+/// and a record that owns a buffer are lent where the map holds them.
+fn walk_copies(rewrites: &Rewrites<'_>, at: &crate::forge::value_path::Place) -> bool {
+    use crate::forge::value_type::ValueType;
+    let target = rewrites.target;
+    match &at.ty {
+        ValueType::Scalar(_) => true,
+        ValueType::Record { alias } => rewrites.schemas.get(alias).is_some_and(|schema| {
+            target
+                .record_view(&target.record_type(rewrites.machine, alias), schema)
+                .is_none()
+        }),
+        ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Optional { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => false,
+    }
+}
+
+/// One name a walk of a map or a set binds, its item or its key
+/// ([`EntryBinding`]): the name as the document writes it, how the code that
+/// walks reads what the name is bound to, and the place it holds.
+struct EntryName<'a> {
+    name: &'a str,
+    read: String,
+    place: crate::forge::value_path::Place,
+}
+
+/// What reads an entry of a map or a set by the names a walk binds: the body
+/// of a `<foreach>` over one ([`lower_map_foreach`]), and the expressions of a
+/// graph, which read an entry of its `edges` (docs/adr/0165, D1,
+/// [`lower_graph`]). One binding for both, so an entry is read the same way
+/// wherever it is named: the item and the key bound in the scope, each read as
+/// the target holds it where the walk binds it (docs/adr/0108, D6 item 4), and
+/// the records among them.
+struct EntryBinding {
+    variables: crate::forge::type_ctx::LoopVariables,
+    /// Each read of the item, of the key and of a part of either, as the code
+    /// that walks spells it: a rename of whatever reads the entry.
+    reads: Vec<(String, String)>,
+    /// The record item and the record key, each with the alias of its schema:
+    /// what the walk holds in [`Rewrites::loop_records`] while the entry is
+    /// read.
+    records: Vec<(String, String)>,
+}
+
+impl EntryBinding {
+    /// The binding of a walk whose item is `item` and whose key, where it
+    /// binds one, is `key`. `index` is the name of an entry's position, where
+    /// the walk names one, and `item_local` the item as the target spells a
+    /// local, which a read of the item already is where the walk binds it so.
+    fn of(
+        rewrites: &Rewrites<'_>,
+        ctx: &crate::forge::types::TypeCtx<'_>,
+        item: EntryName<'_>,
+        key: Option<EntryName<'_>>,
+        index: Option<&str>,
+        item_local: &str,
+    ) -> Self {
+        use crate::forge::type_ctx::LoopVariables;
+        use crate::forge::value_path::Place;
+        use crate::forge::value_type::ValueType;
+        let target = rewrites.target;
+        let record_of = |at: &Place| match &at.ty {
+            ValueType::Record { alias } => Some(alias.clone()),
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => None,
+        };
+        let record_item = record_of(&item.place);
+        let record_key = key.as_ref().and_then(|key| record_of(&key.place));
+        // docs/adr/0108, D6 item 4: an item or a key the map holds in its unit's
+        // type is read as that type holds it, a value of an enum crossed into
+        // the machine's own where it is read.
+        let item_reads = map_walk_unit_reads(rewrites, ctx, item.name, &item.read, &item.place);
+        let key_reads = key.as_ref().map_or_else(Vec::new, |key| {
+            map_walk_unit_reads(rewrites, ctx, key.name, &key.read, &key.place)
+        });
+        // Every read of the key is a read of what the walk binds it to.
+        let key_read = key
+            .as_ref()
+            .map(|key| (key.name.to_string(), key.read.clone()));
+        let variables = LoopVariables::of_place(
+            item.name,
+            index,
+            Some(item.place),
+            record_item
+                .as_deref()
+                .and_then(|alias| rewrites.schemas.get(alias)),
+        );
+        // A text field of a record item or key, for a target that reads it
+        // through the buffer that holds it, is read through it, as the field of
+        // a list's record item is.
+        let mut reads: Vec<(String, String)> = variables
+            .string_fields()
+            .filter_map(|field| {
+                target
+                    .record_string_read(&item.read, field)
+                    .map(|read| (format!("{}.{field}", item.name), read))
+            })
+            .collect();
+        let variables = match key {
+            Some(key) => {
+                let key_variables = LoopVariables::of_place(
+                    key.name,
+                    None,
+                    Some(key.place),
+                    record_key
+                        .as_deref()
+                        .and_then(|alias| rewrites.schemas.get(alias)),
+                );
+                reads.extend(key_variables.string_fields().filter_map(|field| {
+                    target
+                        .record_string_read(&key.read, field)
+                        .map(|read| (format!("{}.{field}", key.name), read))
+                }));
+                variables.with_key(key_variables)
+            }
+            None => variables,
+        };
+        // ... and so is every read of the item, where the walk binds it to
+        // another spelling than the local's.
+        if item.read != item_local {
+            reads.push((item.name.to_string(), item.read));
+        }
+        reads.extend(key_read.clone());
+        reads.extend(item_reads);
+        reads.extend(key_reads);
+        let mut records = Vec::new();
+        if let Some(alias) = record_item {
+            records.push((item.name.to_string(), alias));
+        }
+        if let (Some((name, _)), Some(alias)) = (key_read, record_key) {
+            records.push((name, alias));
+        }
+        Self {
+            variables,
+            reads,
+            records,
+        }
+    }
+
+    /// `ctx` with the entry bound: the scope of what reads it. A record item
+    /// or key the walk binds where the map holds it, in the type the record's
+    /// unit declares (docs/adr/0108, D6 item 4), for a target that holds one
+    /// there, is named so: its fields are read where it stands, a statement
+    /// that takes the name whole crosses it into the machine's own record, and
+    /// a put of it into a map puts it as it is.
+    fn scope<'s, 'c: 's>(
+        &'s self,
+        ctx: &crate::forge::types::TypeCtx<'c>,
+    ) -> crate::forge::types::TypeCtx<'s> {
+        let mut inner = self.variables.bind(ctx);
+        for (name, alias) in &self.records {
+            if inner.map_units.records.contains_key(alias) {
+                inner.unit_held_names.insert(name.as_str());
+            }
+        }
+        inner
+    }
+
+    /// `renames` with each read of the entry beside them: the renames of what
+    /// reads it.
+    fn renames<'s>(&'s self, renames: &HashMap<&'s str, &'s str>) -> HashMap<&'s str, &'s str> {
+        renames
+            .iter()
+            .map(|(from, to)| (*from, *to))
+            .chain(
+                self.reads
+                    .iter()
+                    .map(|(from, to)| (from.as_str(), to.as_str())),
+            )
+            .collect()
+    }
+}
+
+/// A graph of the document (docs/adr/0165, D1), lowered once in the scope its
+/// expressions were judged in ([`lower_graph`]): what every statement over it
+/// is lowered from ([`GraphSearch`]).
+struct LoweredGraph {
+    /// The graph's `nodes` and its `edges`, each as the machine reaches the
+    /// variable.
+    nodes: String,
+    edges: String,
+    /// Whether one table is both.
+    one_table: bool,
+    symmetric: bool,
+    /// The names the expressions read an entry's key and its value by, each
+    /// with whether it is bound as a copy ([`GraphSearch::key`]).
+    key: (String, bool),
+    row: Option<(String, bool)>,
+    /// The expressions, lowered ([`GraphSearch::tail`]).
+    tail: String,
+    head: String,
+    weight: Option<String>,
+    /// A vertex: a key of `nodes`, which a statement's root is a value of.
+    vertex: crate::forge::value_path::Place,
+    /// The function that crosses a vertex `nodes` holds in its unit's type
+    /// back into the machine's own ([`GraphWrite::crossing`]); `None` for a
+    /// vertex held in the machine's own type.
+    crossing: Option<String>,
+}
+
+/// A vertex of a graph (docs/adr/0165, D1 and D2), `written` in the scope
+/// `ctx`, lowered as the numbering of the vertices is lent a key: a text or a
+/// byte string borrowed whole, which a key is looked up by with no copy of it,
+/// and every other value as an entry's key of the vertices' type takes it
+/// ([`map_part`]). `what` names the expression in a refusal. The judge proved
+/// the expression total (docs/adr/0133, D1), so a lowering that could record a
+/// failure is one the statement has no path for, and is refused.
+fn graph_vertex(
+    what: &str,
+    written: &str,
+    ty: &crate::forge::value_type::ValueType,
+    ctx: &crate::forge::types::TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+    rewrites: &Rewrites<'_>,
+) -> Result<String, GenerateError> {
+    use crate::forge::value_type::ValueType;
+    let lang = rewrites.target.name();
+    let refused = |text: &str, refusal: Refusal| {
+        GenerateError::unsupported(format!(
+            "`{text}` has no {lang} lowering: {}",
+            refusal.error
+        ))
+    };
+    let lower = |text: &str, slot: InferredType| {
+        rewrites
+            .owned(text, ctx, renames, slot)
+            .map_err(|refusal| refused(text, refusal))
+    };
+    let lower_bounded = |text: &str, slot: InferredType| {
+        rewrites
+            .bounded_value(text, ctx, renames, slot)
+            .map_err(|refusal| refused(text, refusal))
+    };
+    let lent = |slot: InferredType| {
+        rewrites
+            .lent(written, ctx, renames, slot)
+            .map_err(|refusal| refused(written, refusal))
+    };
+    let value = match ty {
+        ValueType::Text { .. } => lent(InferredType::Str)?,
+        ValueType::Bytes { .. } => lent(InferredType::Bytes)?,
+        ValueType::Scalar(_)
+        | ValueType::Optional { .. }
+        | ValueType::Record { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => {
+            map_part(written, ty, ctx, renames, rewrites, &lower, &lower_bounded)?
+        }
+    };
+    if value.can_fail {
+        return Err(GenerateError::unsupported(format!(
+            "{what}: `{}` lowers to {lang} that can fail, and a statement over a graph holds no \
+             error path (docs/adr/0165, D3)",
+            written.trim()
+        )));
+    }
+    Ok(value.text)
+}
+
+/// The graph `decl` lowered (docs/adr/0165, D1), in `ctx`, the scope the
+/// document's variables are read in, with an entry of its `edges` bound beside
+/// them as a walk of the table binds one ([`EntryBinding`]): its key as `key`
+/// and, for a map, its value as `row`. The judge held each expression to its
+/// type and proved it total before this walk
+/// ([`crate::forge::static_datamodel`]), so what is refused here is a lowering
+/// the target lacks.
+fn lower_graph(
+    decl: &crate::model::GraphDecl,
+    ctx: &crate::forge::types::TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+    rewrites: &Rewrites<'_>,
+) -> Result<LoweredGraph, GenerateError> {
+    use crate::forge::graph::{ENTRY_KEY, ENTRY_ROW, GRAPH_ELEMENT};
+    let target = rewrites.target;
+    let lang = target.name();
+    let element = format!("<sce:{GRAPH_ELEMENT} id=\"{}\">", decl.id);
+    let unlowered = |why: &str| GenerateError::unsupported(format!("{element}: {why}"));
+    let table = |name: &str| {
+        rewrites
+            .scope
+            .map_variable(name.trim())
+            .and_then(|(variable, _)| crate::forge::value_path::variable_place(variable))
+            .ok_or_else(|| unlowered(&format!("`{}` names no map or set variable", name.trim())))
+    };
+    let reached = |name: &str| {
+        let name = name.trim();
+        renames.get(name).copied().unwrap_or(name).to_string()
+    };
+    let nodes = table(&decl.nodes)?;
+    let edges = table(&decl.edges)?;
+    let vertex = nodes
+        .map_key()
+        .ok_or_else(|| unlowered("its nodes hold no key"))?;
+    let edge_key = edges
+        .map_key()
+        .ok_or_else(|| unlowered("its edges hold no key"))?;
+    let row = edges.map_value();
+    let key_local = target.expr_target().local_spelling(ENTRY_KEY);
+    let row_local = target.expr_target().local_spelling(ENTRY_ROW);
+    let key = (key_local.clone(), walk_copies(rewrites, &edge_key));
+    let row_bound = row
+        .as_ref()
+        .map(|row| (row_local.clone(), walk_copies(rewrites, row)));
+    // A map's entry is read as a walk of the map binds it, its value the item
+    // and its key the key; a set's as a walk of the set does, its key the item.
+    let binding = match row {
+        Some(row) => EntryBinding::of(
+            rewrites,
+            ctx,
+            EntryName {
+                name: ENTRY_ROW,
+                read: row_local.clone(),
+                place: row,
+            },
+            Some(EntryName {
+                name: ENTRY_KEY,
+                read: key_local.clone(),
+                place: edge_key,
+            }),
+            None,
+            &row_local,
+        ),
+        None => EntryBinding::of(
+            rewrites,
+            ctx,
+            EntryName {
+                name: ENTRY_KEY,
+                read: key_local.clone(),
+                place: edge_key,
+            },
+            None,
+            None,
+            &key_local,
+        ),
+    };
+    let entry = binding.scope(ctx);
+    let entry_renames = binding.renames(renames);
+    let end = |attr: &str, written: &str| {
+        graph_vertex(
+            &format!("{element} {attr}"),
+            written,
+            &vertex.ty,
+            &entry,
+            &entry_renames,
+            rewrites,
+        )
+    };
+    let weight = |written: &str| -> Result<String, GenerateError> {
+        let lowered = rewrites
+            .owned(written, &entry, &entry_renames, crate::forge::graph::WEIGHT)
+            .map_err(|refusal| {
+                unlowered(&format!(
+                    "its weight `{written}` has no {lang} lowering: {}",
+                    refusal.error
+                ))
+            })?;
+        if lowered.can_fail {
+            return Err(unlowered(&format!(
+                "its weight `{written}` lowers to {lang} that can fail, and a statement over \
+                 a graph holds no error path (docs/adr/0165, D3)"
+            )));
+        }
+        Ok(lowered.text)
+    };
+    // The records among the entry's names are a walk's while the expressions
+    // are lowered, as a loop's are while its body is.
+    rewrites
+        .loop_records
+        .borrow_mut()
+        .extend(binding.records.iter().cloned());
+    let tail = end("tail", &decl.tail);
+    let head = end("head", &decl.head);
+    let weight = match decl.weight.trim() {
+        "" => Ok(None),
+        written => weight(written).map(Some),
+    };
+    let kept = rewrites.loop_records.borrow().len() - binding.records.len();
+    rewrites.loop_records.borrow_mut().truncate(kept);
+    Ok(LoweredGraph {
+        nodes: reached(&decl.nodes),
+        edges: reached(&decl.edges),
+        one_table: decl.nodes.trim() == decl.edges.trim(),
+        symmetric: decl.symmetric,
+        key,
+        row: row_bound,
+        tail: tail?,
+        head: head?,
+        weight: weight?,
+        crossing: ctx
+            .map_units
+            .of_value(&vertex.ty)
+            .map(|unit| unit.back.clone()),
+        vertex,
+    })
+}
+
+/// A statement over a graph (docs/adr/0165, D3), lowered where it stands: its
+/// graph as [`lower_graph`] lowered it, its roots, a set of vertices named
+/// whole or a vertex read in the scope the statement stands in, and each
+/// result with the variable it is written to. The statement cannot fail
+/// ([`Action::native_fails`] false, docs/adr/0133, D2). `true` when its roots
+/// read the payload of the event the transition is on.
+fn lower_graph_statement(
+    action: &mut Action,
+    search: crate::forge::graph::Search,
+    ctx: &crate::forge::types::TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+    rewrites: &Rewrites<'_>,
+) -> Result<bool, GenerateError> {
+    use crate::forge::graph::ResultRole;
+    let target = rewrites.target;
+    let lang = target.name();
+    let Some(statement) = action.graph_statement.clone() else {
+        return Ok(false);
+    };
+    let element = format!(
+        "<sce:{} graph=\"{}\">",
+        search.element(),
+        statement.graph.trim()
+    );
+    let unlowered = |why: &str| GenerateError::unsupported(format!("{element}: {why}"));
+    let graphs = rewrites.graphs.borrow();
+    let graph = graphs
+        .get(statement.graph.trim())
+        .ok_or_else(|| unlowered("it names no graph of the document"))?;
+    let store = rewrites
+        .graph_store
+        .as_ref()
+        .ok_or_else(|| unlowered(&format!("{lang} keeps no working storage for a graph")))?;
+    // A set of vertices is named whole, as the judge read it; anything else is
+    // a vertex.
+    let written = statement.roots.trim();
+    let named_set = rewrites
+        .scope
+        .variables
+        .iter()
+        .find(|v| v.id == written)
+        .and_then(crate::forge::value_path::variable_place)
+        .is_some_and(|held| held.is_set());
+    let vertex;
+    let roots = if written.is_empty() {
+        GraphRoots::Every
+    } else if named_set {
+        GraphRoots::Set(renames.get(written).copied().unwrap_or(written))
+    } else {
+        vertex = graph_vertex(
+            &format!("{element} roots"),
+            written,
+            &graph.vertex.ty,
+            ctx,
+            renames,
+            rewrites,
+        )?;
+        GraphRoots::Vertex(&vertex)
+    };
+    let results: Vec<GraphWrite> = statement
+        .results
+        .iter()
+        .filter_map(|result| {
+            let role = ResultRole::of_attr(&result.name)?;
+            let variable = result.variable.trim();
+            Some(GraphWrite {
+                role,
+                place: renames
+                    .get(variable)
+                    .copied()
+                    .unwrap_or(variable)
+                    .to_string(),
+                crossing: if role == ResultRole::Cycle {
+                    graph.crossing.clone()
+                } else {
+                    None
+                },
+                outcome_enum: if role == ResultRole::Outcome {
+                    rewrites.outcome_enum(variable)
+                } else {
+                    None
+                },
+            })
+        })
+        .collect();
+    let code = target
+        .graph_statement(&GraphSearch {
+            search,
+            store: &store.field,
+            nodes: &graph.nodes,
+            edges: &graph.edges,
+            one_table: graph.one_table,
+            symmetric: graph.symmetric,
+            key: (graph.key.0.as_str(), graph.key.1),
+            row: graph
+                .row
+                .as_ref()
+                .map(|(name, copied)| (name.as_str(), *copied)),
+            tail: &graph.tail,
+            head: &graph.head,
+            weight: graph.weight.as_deref(),
+            roots,
+            results: &results,
+        })
+        .ok_or_else(|| {
+            unlowered(&format!(
+                "a statement over a graph has no {lang} lowering yet"
+            ))
+        })?;
+    action.native_code = code;
+    action.native_fails = false;
+    Ok(crate::forge::expr::references_event_data_lexically(
+        &statement.roots,
+    ))
 }
 
 /// A `<foreach>` over the map or set variable `map` (docs/adr/0108, D5): its
@@ -32752,7 +33590,6 @@ fn lower_map_foreach(
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
 ) -> Result<bool, GenerateError> {
-    use crate::forge::type_ctx::LoopVariables;
     use crate::forge::value_path::Place;
     use crate::forge::value_type::ValueType;
     let target = rewrites.target;
@@ -32786,42 +33623,7 @@ fn lower_map_foreach(
             None,
         ),
     };
-    let record_of = |at: &Place| match &at.ty {
-        ValueType::Record { alias } => Some(alias.clone()),
-        ValueType::Scalar(_)
-        | ValueType::Text { .. }
-        | ValueType::Bytes { .. }
-        | ValueType::Optional { .. }
-        | ValueType::Union { .. }
-        | ValueType::List { .. }
-        | ValueType::Map { .. }
-        | ValueType::Set { .. }
-        | ValueType::Decimal(_)
-        | ValueType::Param { .. }
-        | ValueType::Inductive { .. } => None,
-    };
-    // Plain data a loop binds a copy of: a number, a bool, a value of an enum,
-    // and a record the target holds as one ([`StaticTarget::record_view`]); a
-    // text, a byte string and a record that owns a buffer are lent where the
-    // map holds them.
-    let copied = |at: &Place| match &at.ty {
-        ValueType::Scalar(_) => true,
-        ValueType::Record { alias } => rewrites.schemas.get(alias).is_some_and(|schema| {
-            target
-                .record_view(&target.record_type(rewrites.machine, alias), schema)
-                .is_none()
-        }),
-        ValueType::Text { .. }
-        | ValueType::Bytes { .. }
-        | ValueType::Optional { .. }
-        | ValueType::Union { .. }
-        | ValueType::List { .. }
-        | ValueType::Map { .. }
-        | ValueType::Set { .. }
-        | ValueType::Decimal(_)
-        | ValueType::Param { .. }
-        | ValueType::Inductive { .. } => false,
-    };
+    let copied = |at: &Place| walk_copies(rewrites, at);
     // A target that walks a map in a loop of its own walks a copy of it only
     // where the body writes it, at any depth (docs/adr/0108, D6 item 3), and
     // binds each entry where the walk holds it.
@@ -32883,81 +33685,32 @@ fn lower_map_foreach(
             .map_entry(&item_local, place.is_set())
             .ok_or_else(|| map_not_lowered(&construct, lang))?,
     };
-    let record_item = record_of(&element);
-    let record_key = key_place.as_ref().and_then(record_of);
-    // docs/adr/0108, D6 item 4: an item or a key the map holds in its unit's
-    // type is read as that type holds it, a value of an enum crossed into the
-    // machine's own where the body reads it.
-    let item_reads = map_walk_unit_reads(rewrites, ctx, &item, &entry.value, &element);
-    let key_reads = match (key_local.as_ref(), key_place.as_ref()) {
-        (Some(_), Some(at)) => map_walk_unit_reads(rewrites, ctx, &key, &entry.key, at),
-        _ => Vec::new(),
-    };
-    let loop_variables = LoopVariables::of_place(
-        &item,
+    // The item and the key bound in the body's scope, each read as the walk
+    // holds it ([`EntryBinding`]).
+    let MapEntry {
+        value: item_read,
+        key: key_read,
+    } = entry;
+    let binding = EntryBinding::of(
+        rewrites,
+        ctx,
+        EntryName {
+            name: &item,
+            read: item_read,
+            place: element,
+        },
+        key_place.map(|at| EntryName {
+            name: &key,
+            read: key_read,
+            place: at,
+        }),
         (!index.is_empty()).then_some(index.as_str()),
-        Some(element),
-        record_item
-            .as_deref()
-            .and_then(|alias| rewrites.schemas.get(alias)),
+        &item_local,
     );
-    // A text field of a record item or key, for a target that reads it through
-    // the buffer that holds it, is read through it in the body, as the field
-    // of a list's record item is.
-    let mut reads: Vec<(String, String)> = loop_variables
-        .string_fields()
-        .filter_map(|field| {
-            target
-                .record_string_read(&entry.value, field)
-                .map(|read| (format!("{item}.{field}"), read))
-        })
-        .collect();
-    let loop_variables = match key_place {
-        Some(at) => {
-            let key_variables = LoopVariables::of_place(
-                &key,
-                None,
-                Some(at),
-                record_key
-                    .as_deref()
-                    .and_then(|alias| rewrites.schemas.get(alias)),
-            );
-            reads.extend(key_variables.string_fields().filter_map(|field| {
-                target
-                    .record_string_read(&entry.key, field)
-                    .map(|read| (format!("{key}.{field}"), read))
-            }));
-            loop_variables.with_key(key_variables)
-        }
-        None => loop_variables,
-    };
-    let mut inner = loop_variables.bind(ctx);
+    let mut inner = binding.scope(ctx);
     // A fact proven before the loop holds in its body only if nothing in the
     // body ends it, as the judge read it (docs/adr/0055, section 3).
     inner.proven = crate::forge::narrowing::loop_entry(&ctx.proven, &action.actions);
-    // A record item or key the walk binds where the map holds it, in the type
-    // the record's unit declares (docs/adr/0108, D6 item 4), for a target that
-    // holds one there: its fields are read where it stands, a statement that
-    // takes the name whole crosses it into the machine's own record, and a put
-    // of it into a map puts it as it is.
-    for (name, alias) in [(&item, &record_item), (&key, &record_key)] {
-        if alias
-            .as_ref()
-            .is_some_and(|alias| inner.map_units.records.contains_key(alias))
-        {
-            inner.unit_held_names.insert(name.as_str());
-        }
-    }
-    // Every read of the item and of the key in the body is a read of the entry
-    // the loop binds the item to.
-    if entry.value != item_local {
-        reads.push((item.clone(), entry.value));
-    }
-    if !key.is_empty() {
-        reads.push((key.clone(), entry.key));
-    }
-    reads.extend(item_reads);
-    reads.extend(key_reads);
     // A loop variable the generated machine already has a field of that name
     // would hide it in a backend that reaches fields by their bare names.
     if let Some(clash) = [item.as_str(), key.as_str(), index.as_str()]
@@ -32973,19 +33726,11 @@ fn lower_map_foreach(
              the machine"
         )));
     }
-    let inner_renames: HashMap<&str, &str> = renames
-        .iter()
-        .map(|(from, to)| (*from, *to))
-        .chain(reads.iter().map(|(from, to)| (from.as_str(), to.as_str())))
-        .collect();
-    let records: Vec<(String, String)> = [(&item, record_item), (&key, record_key)]
-        .into_iter()
-        .filter_map(|(name, alias)| Some((name.clone(), alias?)))
-        .collect();
+    let inner_renames = binding.renames(renames);
     rewrites
         .loop_records
         .borrow_mut()
-        .extend(records.iter().cloned());
+        .extend(binding.records.iter().cloned());
     if !key.is_empty() {
         if let Some(array) = action.spellings.get("array") {
             rewrites.keyed_loops.borrow_mut().push(array.clone());
@@ -32995,7 +33740,7 @@ fn lower_map_foreach(
     rewrites.loop_depth.set(depth + 1);
     let lowered = lower_actions(&mut action.actions, &inner, &inner_renames, rewrites);
     rewrites.loop_depth.set(depth);
-    let kept = rewrites.loop_records.borrow().len() - records.len();
+    let kept = rewrites.loop_records.borrow().len() - binding.records.len();
     rewrites.loop_records.borrow_mut().truncate(kept);
     lowered
 }

@@ -25,7 +25,9 @@ use crate::attribute_spelling::AttributeSpelling;
 use crate::forge::error::{ForgeError, Located, ValidationError};
 use crate::forge::expr::{Expected, ExprKind};
 use crate::forge::expression_site::ExpressionSite;
-use crate::forge::graph::{ResultRole, Search, ENTRY_KEY, ENTRY_ROW, ORDER_OUTCOME_DOCUMENT};
+use crate::forge::graph::{
+    ResultRole, Search, ENTRY_KEY, ENTRY_ROW, ORDER_OUTCOME_DOCUMENT, WEIGHT,
+};
 use crate::forge::model::SceType;
 use crate::forge::type_ctx::LoopVariables;
 use crate::forge::types::{InferredType, TypeCtx};
@@ -57,13 +59,6 @@ enum Unfit {
     /// It is of the type and may fail: why.
     MayFail(String),
 }
-
-/// The type an arc's weight is summed in, the widest an unsigned integer of
-/// the language is: a weight of a narrower type is a value of it.
-const WEIGHT: InferredType = InferredType::Int {
-    signed: false,
-    bits: 64,
-};
 
 /// The bound of the map, the set or the list `ty` is; `None` for any other
 /// type.

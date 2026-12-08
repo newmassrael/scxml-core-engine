@@ -1,0 +1,14 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# docs/adr/0165, D3: an order of the vertices of a graph, or a cycle that
+   keeps one from being. The statement, the graph's tables ranked and its arcs
+   built in the machine's working storage, the search and each result written
+   whole, is lowered ahead of the template by `forge::static_lowering`, which
+   holds the graph's declaration, and stored on `action.native_code`. It cannot
+   fail (docs/adr/0133, D1): the judge proved every expression it evaluates
+   total and every result's bound at least the vertices', so it is emitted with
+   no error arm. #}
+{% import 'actions/_native_statement.rs.jinja2' as native %}
+// docs/adr/0165: <sce:topological-order graph="{{ action.graph_statement.graph }}">
+{{ native.emit(action, in_action_block is defined and in_action_block) }}
