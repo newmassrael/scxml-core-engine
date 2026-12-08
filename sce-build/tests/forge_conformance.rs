@@ -15485,6 +15485,33 @@ fn forge_kotlin_codec_fixed_tagged() {
     assert_standalone_forge_kotlin("codec_fixed_tagged", "CodecFixedTagged.kt");
 }
 
+// ADR 0100 §3 on Python: the same five, each printed from its plan. The
+// value of fixed elements alone is a dataclass of no field.
+#[test]
+fn forge_python_codec_fixed() {
+    assert_standalone_forge_python("codec_fixed", "codec_fixed.py");
+}
+
+#[test]
+fn forge_python_codec_fixed_other() {
+    assert_standalone_forge_python("codec_fixed_other", "codec_fixed_other.py");
+}
+
+#[test]
+fn forge_python_codec_fixed_parent() {
+    assert_standalone_forge_python("codec_fixed_parent", "codec_fixed_parent.py");
+}
+
+#[test]
+fn forge_python_codec_fixed_sync() {
+    assert_standalone_forge_python("codec_fixed_sync", "codec_fixed_sync.py");
+}
+
+#[test]
+fn forge_python_codec_fixed_tagged() {
+    assert_standalone_forge_python("codec_fixed_tagged", "codec_fixed_tagged.py");
+}
+
 // ADR 0100 §1.1 and §1.2 on Go: a variant whose tag leaves flags out, an
 // import's dispatch at an arm and at the default arm, and the bodies the
 // fixtures hold.

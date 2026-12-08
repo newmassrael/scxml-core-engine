@@ -26,6 +26,12 @@
 {%- else %}
         {{ field.local }} = {{ field.decode_expr }}
 {%- endif %}
+{#- docs/adr/0100 §3: a field the document fixes, or a carrier of a flag it
+    fixes, is held to that value where it is read. #}
+{%- if field.fixed_check is defined %}
+
+        {{ field.fixed_check }}
+{%- endif %}
 {% endmacro %}
 {{ sce_map.source_marker(source_location, "python", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
 
@@ -35,7 +41,7 @@
 
 from __future__ import annotations
 
-from sce_forge_runtime.codec import BytearraySink, CodecError, {{ "InconsistentSource, " if encode_refuses_inconsistent else "" }}{{ "InvalidUtf8, " if has_string_fields else "" }}{{ "LengthOutOfRange, " if (decode_refuses_length or encode_refuses_length) else "" }}NeedMoreBytes, {{ "PresentIfMismatch, " if encode_refuses_mismatch else "" }}SceCursor, SceSink{{ ", TooManyElements" if (decode_refuses_count or encode_refuses_count) else "" }}{{ ", UndeclaredEnumValue" if has_closed_enum_fields else "" }}
+from sce_forge_runtime.codec import BytearraySink, CodecError, {{ "FixedValueMismatch, " if has_fixed_values else "" }}{{ "InconsistentSource, " if encode_refuses_inconsistent else "" }}{{ "InvalidUtf8, " if has_string_fields else "" }}{{ "LengthOutOfRange, " if (decode_refuses_length or encode_refuses_length) else "" }}NeedMoreBytes, {{ "PresentIfMismatch, " if encode_refuses_mismatch else "" }}SceCursor, SceSink{{ ", TooManyElements" if (decode_refuses_count or encode_refuses_count) else "" }}{{ ", UndeclaredEnumValue" if has_closed_enum_fields else "" }}
 {% if python_source.runtime %}
 {{ python_source.runtime }}
 {% endif %}
@@ -129,7 +135,9 @@ class {{ struct_name }}:
         caller resumes after appending bytes, and for a frame no more bytes
         make whole ``VleWidthOverflow``, ``InvalidUtf8``,
         ``UndeclaredEnumValue``, or a length or a count past its bound
-        (``LengthOutOfRange``, ``TooManyElements``, docs/adr/0077)."""
+        (``LengthOutOfRange``, ``TooManyElements``, docs/adr/0077).{% if has_fixed_values %} A frame
+        that holds another value than one its document fixes raises
+        ``FixedValueMismatch`` (docs/adr/0100 §3).{% endif %}"""
 {% if has_parent_flags %}
         # RFC §synth-5-B: ``parent_flags`` is the parent codec's flags
         # carrier value, threaded by the variant arm dispatcher. Body
@@ -161,6 +169,10 @@ class {{ struct_name }}:
         {{ field.embed_decode_stmt }}
 {% else %}
         {{ field.present_if_decode_stmt }}
+{# docs/adr/0100 §3: held to what the document fixes of it, where it is read. #}
+{% if field.fixed_check is defined %}
+        {{ field.fixed_check }}
+{% endif %}
 {% endif %}
 {% endfor %}
 {% if variant.has_peek_byte %}
@@ -224,6 +236,10 @@ class {{ struct_name }}:
         {{ field.embed_decode_stmt }}
 {% else %}
         {{ field.present_if_decode_stmt }}
+{# docs/adr/0100 §3: held to what the document fixes of it, where it is read. #}
+{% if field.fixed_check is defined %}
+        {{ field.fixed_check }}
+{% endif %}
 {% endif %}
 {% endfor %}
 {# A refinement a printed codec holds a list in (a law, docs/adr/0065 §6 R8)

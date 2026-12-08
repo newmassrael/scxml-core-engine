@@ -120,6 +120,14 @@ class VariantArmNotBuilt(CodecError):
     for the one vocabulary, as :class:`CapacityExceeded` is."""
 
 
+class FixedValueMismatch(CodecError):
+    """Raised when a frame holds another value than the one its document
+    fixes (``fixed`` on a flag, ``sce:fixed`` on a field; docs/adr/0100 §3).
+    The decode raises it where it reads the element; no value holds the
+    element, and the encode writes the fixed value whatever its source
+    presents."""
+
+
 # The bytes of a ZInt that carry a continuation flag: a chain of this many
 # flagged bytes ends with a ninth that holds a full 8 data bits, so no ZInt is
 # longer than nine bytes, whatever the width of the field that reads it (the
