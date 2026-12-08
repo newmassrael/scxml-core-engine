@@ -1157,7 +1157,7 @@ fn enum_alias_of(ty: &ValueType) -> Option<&str> {
 /// other elements is compared element by element, a loop of its length. A
 /// list of a count is counted at its bound as the fixed array of that length
 /// is, since the slice of the values it holds is compared as an array is; a
-/// value that may be absent holds no loop.
+/// value that may be absent holds the loops of the value it holds.
 fn lengths(ty: &ValueType) -> Vec<u32> {
     match ty {
         TypeOf::Bytes { max } | TypeOf::Text { max } => vec![max.max],
@@ -1166,6 +1166,7 @@ fn lengths(ty: &ValueType) -> Vec<u32> {
             all.push(max.max.saturating_mul(bytewise_width(elem).unwrap_or(1)));
             all
         }
+        TypeOf::Optional { elem } => lengths(elem),
         _ => Vec::new(),
     }
 }

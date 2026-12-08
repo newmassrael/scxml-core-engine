@@ -277,6 +277,12 @@ pub(super) struct WorldCall<'m> {
     /// domain ([`witnesses`]), by `result` and by the document names of the
     /// fields in `chosen`.
     pub(super) witnesses: BTreeMap<String, Vec<String>>,
+    /// The values each value the call chooses is tried at beside those: what
+    /// the lists of a count among the call's arguments and the world state
+    /// before the call hold ([`held`]), as a `Vec` of the value's type, by
+    /// `result` and by the document names of the fields in `chosen`; no
+    /// entry where no such list holds a value of its type.
+    pub(super) held: BTreeMap<String, String>,
     /// Where the call is a function of the world (docs/adr/0170, the
     /// amendment of 2026-12-07), the Kani harness's world's answer to it:
     /// its memo of the function, which the contracts that apply it ask too.
@@ -348,12 +354,16 @@ pub(super) fn world_calls<'m>(
             .collect::<Result<Vec<_>, ForgeError>>()?;
         let chosen = call.frame().bare;
         let mut witnessed = BTreeMap::new();
+        let mut in_lists = BTreeMap::new();
         if let Some(SeamType::Value(ty)) = &call.result {
             let equated = translator.equated(&call.ensures, RESULT, &reading)?;
             witnessed.insert(
                 RESULT.to_string(),
                 witnesses(m, l, names, call, ty, &equated),
             );
+            if let Some(values) = held(m, call, ty) {
+                in_lists.insert(RESULT.to_string(), values);
+            }
         }
         for field in m.world.state.iter().filter(|f| chosen.contains(&f.name)) {
             let equated = translator.equated(&call.ensures, &field.name, &reading)?;
@@ -361,6 +371,9 @@ pub(super) fn world_calls<'m>(
                 field.name.clone(),
                 witnesses(m, l, names, call, &field.sce_type, &equated),
             );
+            if let Some(values) = held(m, call, &field.sce_type) {
+                in_lists.insert(field.name.clone(), values);
+            }
         }
         calls.push(WorldCall {
             call,
@@ -371,6 +384,7 @@ pub(super) fn world_calls<'m>(
             chosen,
             ensures,
             witnesses: witnessed,
+            held: in_lists,
             apply: call.function.then(|| applied_in_world(call)),
         });
     }
@@ -388,8 +402,9 @@ pub(super) fn world_calls<'m>(
 /// an enumeration are tried at every value of theirs already, a fixed array
 /// at the arrays of one value and the parameters and fields of its type, a
 /// list of a count at its own domain and those parameters and fields, and a
-/// value that may be absent at those and at each integer term it is equated
-/// to, which it holds where the term fits the type of the value it holds.
+/// value that may be absent at those and at each term of the shape of the
+/// value it holds that it, or the value it holds, is equated to, which it
+/// holds where the term fits the type of that value.
 fn witnesses(
     m: &SeamModel,
     l: &LangCtx,
@@ -424,18 +439,24 @@ fn witnesses(
                 .any(|f| &f.name == name && &f.sce_type == ty),
             None => false,
         };
-        // A value that may be absent equated to an integer holds it, where
-        // it fits the type of the value it holds.
+        // A value that may be absent equated to a value of what it holds
+        // holds it, where it fits the type of the value it holds.
         if let (Shape::Optional(element), TypeOf::Optional { elem }) = (&shape, ty) {
-            if term.shape == Shape::Int && **element == Shape::Int {
-                once(
-                    &mut out,
-                    format!(
-                        "<{}>::try_from({}).ok().map(Some)",
-                        names.value(l, elem),
+            if term.shape == **element {
+                let held = names.value(l, elem);
+                let fitted = match element.as_ref() {
+                    Shape::Int => Some(format!("<{held}>::try_from({}).ok()", term.code)),
+                    Shape::Bytes => Some(format!("<{held}>::from_slice({}).ok()", term.code)),
+                    Shape::Text => Some(format!(
+                        "core::str::from_utf8({}).ok().and_then(|text| \
+                         <{held}>::from_text(text).ok())",
                         term.code
-                    ),
-                );
+                    )),
+                    _ => None,
+                };
+                if let Some(fitted) = fitted {
+                    once(&mut out, format!("{fitted}.map(Some)"));
+                }
             }
             continue;
         }
@@ -468,6 +489,45 @@ fn witnesses(
         }
     }
     out
+}
+
+/// What the lists of a count among the parameters of `call` and the fields of
+/// the world state before it hold, as a `Vec` of the values of `ty` a value of
+/// that type the call chooses is tried at: each element of a list of that
+/// type's values, in the order the document declares the lists, and, for a
+/// value that may be absent, each element of a list of the values it holds,
+/// held. `None` where no parameter and no field is such a list. A list is read
+/// as the slice of the values it holds, whatever its count, so an answer that
+/// is one of the values a caller listed is among those tried.
+fn held(m: &SeamModel, call: &SeamCall, ty: &ValueType) -> Option<String> {
+    let (element, optional) = match ty {
+        TypeOf::Optional { elem } => (elem.as_ref(), true),
+        other => (other, false),
+    };
+    let lists = |of: &ValueType| {
+        matches!(of, TypeOf::List { elem, max }
+            if !crate::forge::seam::fixed(max) && elem.as_ref() == element)
+    };
+    let mut slices = Vec::new();
+    for p in call
+        .params
+        .iter()
+        .filter(|p| p.sce_type.value().is_some_and(lists))
+    {
+        slices.push(format!("{}.as_slice()", snake(&p.name)));
+    }
+    for f in m.world.state.iter().filter(|f| lists(&f.sce_type)) {
+        slices.push(format!("{OLD}.{}.as_slice()", snake(&f.name)));
+    }
+    if slices.is_empty() {
+        return None;
+    }
+    let values = format!("[{}].concat()", slices.join(", "));
+    Some(if optional {
+        format!("{values}.into_iter().map(Some).collect::<Vec<_>>()")
+    } else {
+        values
+    })
 }
 
 /// `code` pushed onto `out` where `out` does not hold it yet.

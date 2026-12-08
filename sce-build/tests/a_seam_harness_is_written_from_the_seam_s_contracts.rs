@@ -629,11 +629,17 @@ fn an_operation_that_answers_a_record_is_held_and_covered_field_by_field() {
 /// `Some(..)`, tested by `is_none` and `is_some`, read by `.value` as a
 /// `match` and by `??` as `map_or`; a list as the slice of the values it
 /// holds, measured, indexed and compared whole. The unwinding bound counts the
-/// bytes of the list of four `uint16`, as it counts a fixed array's.
+/// bytes of the list of four `uint16`, as it counts a fixed array's. A text
+/// or a byte string that may be absent is chosen as the `Option` of the
+/// seam's type of it, passed by reference, and read borrowed: compared by the
+/// bytes it holds, measured through `.value`, and through `??` beside the
+/// bytes of its default.
 ///
 /// Turns red if `Shape::read`, `absence`, `widened`, `holds`,
-/// `present_value` or `otherwise` in `seam_contract` writes another term, if
-/// `arguments` in `seam_harness` passes a list of a count by value, or if
+/// `present_value` or `otherwise` in `seam_contract` writes another term
+/// (`Shape::lent` and `Shape::read_present` among what they write), if
+/// `arguments` in `seam_harness` passes a list of a count or a text that may
+/// be absent by value, or if
 /// `Units::composed` in `seam_world` names no element for the `Any` of a
 /// list.
 #[test]
@@ -644,6 +650,10 @@ fn a_value_that_may_be_absent_and_a_list_of_a_count_are_chosen_and_read() {
         "::sce_forge_runtime::portable::BoundedList<u16, 4, ::sce_forge_runtime::portable::Inline>";
     const VALUE: &str = "Some(sce_v) => sce_v as i128, None => unreachable!(\"the value of a \
                          value that may be absent is read where it is present\")";
+    const TEXT: &str = "Some(sce_v) => sce_v.as_bytes(), None => unreachable!(\"the value of a \
+                        value that may be absent is read where it is present\")";
+    const LABEL: &str = "label.as_ref().map(|sce_v| sce_v.as_bytes())";
+    const GIVEN: &str = "given.as_ref().map(|sce_v| sce_v.as_bytes())";
     let written = harness(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam/inquiry.scxml"),
         &target("inquiry", "Asking", BodyFields::Unit, 0),
@@ -703,6 +713,45 @@ fn a_value_that_may_be_absent_and_a_list_of_a_count_are_chosen_and_read() {
             .to_string(),
         "    Body {}".to_string(),
         "#[kani::unwind(9)]".to_string(),
+        // A text and a byte string that may be absent: the world call.
+        "    fn note(&mut self, given: &Option<InquiryText8>, seal: &Option<InquiryBytes4>) \
+         -> Option<InquiryText8> {"
+            .to_string(),
+        "        self.state.label = Any::any();".to_string(),
+        "        let result: Option<InquiryText8> = Any::any();".to_string(),
+        format!("        kani::assume((self.state.{LABEL} == {GIVEN}));"),
+        format!(
+            "        kani::assume((result.is_none() || \
+             (((self.state.classes.as_slice().len() as i128) > 0i128) && \
+             ((match result.as_ref() {{ {TEXT} }}) == \
+             self.state.classes.as_slice()[(0i128) as usize].as_bytes()))));"
+        ),
+        "        kani::assume((seal.is_some() || result.is_none()));".to_string(),
+        // And the operation.
+        "    let given: Option<InquiryText8> = Any::any();".to_string(),
+        "    let seal: Option<InquiryBytes4> = Any::any();".to_string(),
+        "    let fallback: InquiryText8 = Any::any();".to_string(),
+        format!(
+            "    kani::assume((given.is_none() || \
+             (((match given.as_ref() {{ {TEXT} }}).len() as i128) > 0i128)));"
+        ),
+        "    kani::assume(((given.as_ref().map_or(fallback.as_bytes(), |sce_v| \
+         sce_v.as_bytes()).len() as i128) <= 8i128));"
+            .to_string(),
+        "    kani::assume((seal.is_none() || (((match seal.as_ref() { Some(sce_v) => \
+         sce_v.as_slice(), None => unreachable!(\"the value of a value that may be absent is \
+         read where it is present\") }).len() as i128) == 4i128)));"
+            .to_string(),
+        "<Body as Inquiry<W>>::tag(&mut body, &mut world, &given, &seal, &fallback);".to_string(),
+        format!("    assert!((world.state.{LABEL} == {GIVEN}), "),
+        format!(
+            "    assert!((result.is_none() || \
+             ((result.as_ref().map(|sce_v| sce_v.as_bytes()) == {GIVEN}) || \
+             ((match result.as_ref() {{ {TEXT} }}) == fallback.as_bytes()))), "
+        ),
+        "    assert!(world.state.classes == world_before.classes, \
+         \"the operation `tag` leaves `classes` as it was\");"
+            .to_string(),
     ];
     for line in &expected {
         assert!(

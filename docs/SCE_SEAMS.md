@@ -125,7 +125,7 @@ Every value a seam holds or passes is of a bounded type, so its contract module 
 | a byte string of at most N bytes | `bytes[N]` | anywhere but as an element of a fixed array |
 | a UTF-8 text of at most N bytes | `string[N]` | anywhere but as an element of a fixed array |
 | a fixed array | `list<T>[N..N]`, `T` one of the first three | anywhere |
-| a value that may be absent | `optional<T>`, `T` one of the first three | anywhere but a function of the world |
+| a value that may be absent | `optional<T>`, `T` one of the first five | anywhere but a function of the world |
 | a list of at most N values | `list<T>[N]`, `T` one of the first five | anywhere but a function of the world and a record's field |
 | a handle | `handle:<name>` or `optional<handle:<name>>` | a world call's parameter or result alone |
 | a record | `record:<alias>`, the alias of an `<sce:import kind="event-schema">` | an operation's result alone (section 2.7) |
@@ -134,10 +134,10 @@ Any other type is refused when the document is read, `validation/seam-type-unbou
 the types admitted. In the document's XML a `<` inside an attribute is written `&lt;`: `list&lt;uint32&gt;[4..4]`.
 
 `optional<T>` and `list<T>[N]` are the statechart's own types of those names (ADR 0055, ADR 0086), and a contract
-reads them by the same words (section 2.7). A list's `N` is at least 1, and it and the bound of an element that is a
-byte string or a text are written numbers, never named bounds. `list<T>[N]` holds zero to `N` values; a least count
-between the two (`list<T>[2..8]`) is refused, and a contract states one as a clause, `len(xs) >= 2`. Nothing nests
-further: no optional list, byte string or text, and no list of lists or of optional values.
+reads them by the same words (section 2.7). A list's `N` is at least 1, and it and the bound of a byte string or a
+text that a list or a value that may be absent holds are written numbers, never named bounds. `list<T>[N]` holds
+zero to `N` values; a least count between the two (`list<T>[2..8]`) is refused, and a contract states one as a
+clause, `len(xs) >= 2`. Nothing nests further: no optional list, and no list of lists or of optional values.
 
 **A bound may have a name** that a deployment moves: `bytes[frame_max=64]` is 64 bytes unless the build is given
 another number for `frame_max` (`sce-codegen --limit frame_max=2048`, or `Generation::limit` of `sce-codegen-build`).
@@ -292,7 +292,10 @@ extended for contracts ("Amended in order step 2", items 1 to 5):
   and `x !== null` ask whether it is absent; `x === y` holds of two absent values and of two present and equal ones,
   and `x === 5` where `x` is present and holds 5; `x ?? d` is its value, or `d` where it is absent; `x.value` is its
   value where the clause itself proves it present (`x !== null && x.value > 0`, `x === null || x.value > 0`, the
-  branch of a conditional), and `expression/optional-read-unproven` anywhere else (item 2 of the same amendment);
+  branch of a conditional), and `expression/optional-read-unproven` anywhere else; a byte string or a text that may
+  be absent is read by the same words, its `x.value` and `x ?? d` a byte string or a text (`len(x.value) > 0`,
+  `x.value === xs[0]`), and two of them equal where both are absent or hold the same bytes (item 2 of the same
+  amendment);
 - a byte string or a text is only copied, sliced, measured and compared: a literal of one and the reading of one byte
   (`b[i]`) are refused (`expression/unsupported-construct`), so the contract module may explore it over a small domain;
 - `old(e)` stands in a postcondition alone, of one argument, never nested and never of `result`; elsewhere it is
@@ -325,7 +328,7 @@ frame or the postcondition.
 
 An operation may answer a record: `result="record:<alias>"`, the alias of an event-schema document the seam imports,
 each field of which is a `bool`, a fixed-width integer, an enumeration the seam imports by the alias the record's own
-import gives it, an `optional` of one of those, or a `bytes[N]` or `string[N]` of a written bound (ADR 0170, "Amended
+import gives it, a `bytes[N]` or `string[N]` of a written bound, or an `optional` of any of those (ADR 0170, "Amended
 2026-12-07: the host features are standard seams", item 5; "Amended 2026-12-08: a seam takes a value that may be
 absent and a list of a count", item 1). A list is no field of a record. A postcondition reads it field by field. In Rust a record that holds a byte string or a
 text is its payload held inline, `<record>::<Record>Payload<::sce_forge_runtime::portable::Inline>`. A record is an answer only: as a parameter it is refused as an
@@ -687,7 +690,8 @@ pub trait BadgeCalls: sce_sealed::Sealed {
   aliases of the portable bounded types of `sce-portable-bytes`, held in place (`SceBytes<N, Inline>`,
   `SceString<N, Inline>`), so the crate that compiles the unit depends on `backends/rust/portable-bytes`, as
   `backends/rust/seam-conformance/Cargo.toml` does.
-- An `optional<T>` is `Option<T>`, passed and returned as a value. A `list<T>[N]` is the bounded list of that crate
+- An `optional<T>` is `Option<T>`, passed and returned as a value, but one of a byte string or a text, which is
+  taken by reference (`&Option<<Seam>Text<N>>`) as the one it holds is. A `list<T>[N]` is the bounded list of that crate
   held in place, which the unit names through its runtime as
   `::sce_forge_runtime::portable::BoundedList<T, N, ::sce_forge_runtime::portable::Inline>`, taken by reference and
   returned as a value, its element of a text or a byte string the alias above; a body reads it by `as_slice`
@@ -735,8 +739,11 @@ bool badge_invariant(const badge_t *self);
   `sce_forge_bytes_view_t` the fill functions read; a seam of texts and integers alone includes nothing of SCE's. The
   build entry links that runtime (section 4.3).
 - An `optional<T>` is the struct of `present` and `value` that the C forge runtime's `sce/forge/optional.h` declares,
-  `sce_optional_<elem>_t`, which the header includes where the seam holds one and declares itself for an enumeration;
-  it is passed and returned as a value. A `list<T>[N]` is a struct the header declares once, of `items[N]` and the
+  `sce_optional_<elem>_t`, which the header includes where the seam holds one and declares itself for an enumeration
+  and, over the buffer of its bound, for a byte string or a text (`sce_optional_bytes_<N>_t`,
+  `sce_optional_string_<N>_t`, each under the guard every unit that holds one shares); it is passed and returned as a
+  value, but one of a byte string or a text, which is passed by a pointer to the caller's. A `list<T>[N]` is a struct
+  the header declares once, of `items[N]` and the
   count `len`, `<seam>_<elem>_list_<N>_t`, passed by a pointer to the caller's and returned as a value. C11 holds a
   place for an absent value and for each element past the count, which a body reads no value of the contract from
   ("Amended 2026-12-08: a seam takes a value that may be absent and a list of a count", items 4 and 5).
@@ -764,7 +771,12 @@ bool badge_invariant(const badge_t *self);
   The functions are defined in the header (their bodies are left out above, and their lines wrapped). They check what section 3.4 says a
   caller checks, in the order the Rust caller does, and read each clause in 128 bits through `sce/seam_call.h` of the
   C seam runtime: an operation C leaves undefined (an overflow, a division by zero, a reading outside an array) has no
-  value, and a clause with no value is a breach, where the Rust caller panics. The caller is compiled where the
+  value, and a clause with no value is a breach, where the Rust caller panics. The value of an absent `optional<T>`
+  and an element past a list's count have none either, and a count is read no further than the places its list has,
+  since no proof holds what a body answered to its type here. A clause that compares two lists of byte strings or of
+  texts whole has no expression in standard C11, and the header of a seam whose call would check one is refused by
+  name: such a contract compares them element by element ("Amended 2026-12-08: a seam takes a value that may be
+  absent and a list of a count", item 5). The caller is compiled where the
   compiler has a 128-bit integer (`__SIZEOF_INT128__`); elsewhere the header declares the world, the operations and
   the abstraction alone, and a machine that calls the seam stops its compilation with an `#error`. A body and its
   world need none of it ("Amended for a C11 machine that calls a seam", items 2 and 3).

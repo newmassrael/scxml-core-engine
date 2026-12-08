@@ -23,13 +23,17 @@
 //! `ByteValues` of length up to `MaxBytesLength` and the bound, which the
 //! data-independence argument of docs/adr/0156, D5 lets stand for all; the
 //! texts whose UTF-8 bytes are such a byte string, the module exploring a text
-//! as the byte string of its bytes; and,
-//! of a fixed array, the arrays of one value of its element's domain. Beside
+//! as the byte string of its bytes; of a fixed array, the arrays of one value
+//! of its element's domain; of a list of a count, the lists over its
+//! element's domain of length up to `MaxListLength` and the bound; and, of a
+//! value that may be absent, none and each value of what it holds. Beside
 //! them each candidate is tried at the call's arguments and at the world
-//! state's fields before the call, of its type, and at each term the
-//! postcondition equates it to (`seam_world`), so an answer that copies one,
-//! or that moves a counter, is among them. A handle is a fresh one, numbered
-//! by the world, or none where the result is optional.
+//! state's fields before the call, of its type, at each term the
+//! postcondition equates it to, and at each value a list of a count among
+//! those arguments and fields holds (`seam_world`), so an answer that copies
+//! one, that moves a counter, or that is one of the values a caller listed, is
+//! among them. A handle is a fresh one, numbered by the world, or none where
+//! the result is optional.
 //!
 //! The unit is a sibling module of the seam's own unit, which it brings in
 //! whole; only a native build writes it, for a host that runs on `std`.
@@ -37,12 +41,13 @@
 use std::collections::BTreeSet;
 
 use super::seam_contract::Translator;
-use super::seam_interface::{byte_bounds, refused, snake, text_bounds, RustNames, Scope};
+use super::seam_interface::{
+    by_reference, byte_bounds, refused, snake, text_bounds, RustNames, Scope,
+};
 use super::seam_world::{literal_text, message, world_calls, world_state_fields, Units};
 use super::*;
 use crate::forge::contract::{OLD, RESULT};
 use crate::forge::seam::{Below, Enumeration};
-use crate::forge::value_type::TypeOf;
 use crate::formal::seam_model::{
     DEFAULT_BYTE_VALUES, DEFAULT_INT_VALUES, DEFAULT_MAX_BYTES_LENGTH, DEFAULT_MAX_LIST_LENGTH,
 };
@@ -61,6 +66,10 @@ const MODULE_NAMES: &[(&str, &str)] = &[
     (
         "sim_among",
         "the simulated world's values of a type and its witnesses",
+    ),
+    (
+        "sim_among_held",
+        "the simulated world's values of a type, its witnesses and what the lists hold",
     ),
     (
         "SIM_MODULE",
@@ -216,6 +225,7 @@ pub(super) fn render_seam_sim_world_rust(
     // the world, keyed by the text of its arguments.
     let mut calls = Vec::with_capacity(m.world.calls.len());
     let mut functions = Vec::new();
+    let mut held_any = false;
     for call in world_calls(m, &l, &names, &translator)? {
         let what = format!("the world call `{}`", call.call.name);
         let mut locals = Scope::new(m, Language::Rust);
@@ -232,19 +242,27 @@ pub(super) fn render_seam_sim_world_rust(
             )?;
         }
         let mut writes = Vec::new();
+        // The values a value of the Rust type `ty` the call chooses is tried
+        // at, named `of` among the call's witnesses: its domain and its
+        // witnesses, and what the lists of a count among the arguments and
+        // the world state hold of it, where one does.
+        let mut among = |ty: &str, of: &str| {
+            let witnesses = call
+                .witnesses
+                .get(of)
+                .map(|witnesses| witnesses.join(", "))
+                .unwrap_or_default();
+            match call.held.get(of) {
+                Some(held) => {
+                    held_any = true;
+                    format!("sim_among_held::<{ty}>(&[{witnesses}], &{held})")
+                }
+                None => format!("sim_among::<{ty}>(&[{witnesses}])"),
+            }
+        };
         let (candidates, fresh_handle) = match &call.call.result {
             None => (None, false),
-            Some(SeamType::Value(ty)) => (
-                Some(format!(
-                    "sim_among::<{}>(&[{}])",
-                    names.value(&l, ty),
-                    call.witnesses
-                        .get(RESULT)
-                        .map(|witnesses| witnesses.join(", "))
-                        .unwrap_or_default()
-                )),
-                false,
-            ),
+            Some(SeamType::Value(ty)) => (Some(among(&names.value(&l, ty), RESULT)), false),
             Some(SeamType::Handle { handle }) => (
                 Some(format!(
                     "vec![{}Handle(self.handles)]",
@@ -289,8 +307,7 @@ pub(super) fn render_seam_sim_world_rust(
             fields.push(serde_json::json!({
                 "ident": ident,
                 "local": local,
-                "ty": names.value(&l, &field.sce_type),
-                "witnesses": call.witnesses.get(name).cloned().unwrap_or_default(),
+                "among": among(&names.value(&l, &field.sce_type), name),
             }));
         }
         let memo = match (&call.call.result, call.call.function) {
@@ -300,15 +317,18 @@ pub(super) fn render_seam_sim_world_rust(
                     "field": field,
                     "result": names.value(&l, ty),
                 }));
-                // A byte string and a text are handed by reference, every
-                // other value as it is.
+                // What a call takes by reference is handed as it is, every
+                // other value by a reference to it.
                 let key: Vec<String> = call
                     .call
                     .params
                     .iter()
-                    .map(|p| match p.sce_type.value() {
-                        Some(TypeOf::Bytes { .. } | TypeOf::Text { .. }) => snake(&p.name),
-                        _ => format!("&{}", snake(&p.name)),
+                    .map(|p| {
+                        if by_reference(&p.sce_type) {
+                            snake(&p.name)
+                        } else {
+                            format!("&{}", snake(&p.name))
+                        }
                     })
                     .collect();
                 Some(serde_json::json!({ "field": field, "key": key }))
@@ -372,6 +392,7 @@ pub(super) fn render_seam_sim_world_rust(
         serde_json::json!(units.list_elements("::sce_rust_runtime::portable")),
     );
     ctx.insert("optional_any".into(), units.optional_any.into());
+    ctx.insert("held_any".into(), held_any.into());
     ctx.insert("max_list_length".into(), DEFAULT_MAX_LIST_LENGTH.into());
     ctx.insert("module".into(), literal_text(&pascal).into());
     ctx.insert("handles".into(), serde_json::json!(handles));

@@ -58,6 +58,23 @@ pub fn sim_among<T: SimDomain>(witnesses: &[Option<T>]) -> Vec<T> {
     }
     all
 }
+{% if held_any %}
+
+/// The values of [`sim_among`], then each of `held` that they do not hold, in
+/// order: what the lists of a count among a call's arguments and the world
+/// state before it hold, so an answer that is one of the values a caller
+/// listed is among those tried (docs/adr/0170, the amendment for a value that
+/// may be absent, item 5).
+pub fn sim_among_held<T: SimDomain>(witnesses: &[Option<T>], held: &[T]) -> Vec<T> {
+    let mut all = sim_among(witnesses);
+    for value in held {
+        if !all.contains(value) {
+            all.push(value.clone());
+        }
+    }
+    all
+}
+{% endif %}
 
 impl SimAnswer for bool {
     fn write(&self, out: &mut String) {
@@ -377,7 +394,7 @@ where
         for result in {{ c.candidates }} {
 {% endif %}
 {% for f in c.fields %}
-        for {{ f.local }} in sim_among::<{{ f.ty }}>(&[{{ f.witnesses | join(", ") }}]) {
+        for {{ f.local }} in {{ f.among }} {
         self.state.{{ f.ident }} = {{ f.local }};
 {% endfor %}
         if {{ c.admitted }} {

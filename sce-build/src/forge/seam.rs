@@ -56,7 +56,7 @@ pub const VALUE_TYPES: &[&str] = &[
     "enum:<alias>",
     "bytes[N]",
     "string[N]",
-    "optional<T> of bool, a fixed-width integer or enum:<alias>",
+    "optional<T> of bool, a fixed-width integer, enum:<alias>, bytes[M] or string[M]",
     "list<T>[N..N] of bool, a fixed-width integer or enum:<alias>",
     "list<T>[N] of bool, a fixed-width integer, enum:<alias>, bytes[M] or string[M]",
 ];
@@ -68,7 +68,7 @@ pub const HANDLE_TYPES: &[&str] = &["handle:<name>", "optional<handle:<name>>"];
 /// both"; the amendment in order step 5): a record an event-schema document
 /// declares, each of its fields a `bool`, a fixed-width integer, an
 /// enumeration the seam imports, a byte string or a text of a bound (the
-/// amendment of 2026-12-07), or one of the first three that may be absent (the
+/// amendment of 2026-12-07), or one of these that may be absent (the
 /// amendment for a value that may be absent), which a postcondition reads
 /// field by field as `result.<field>`.
 pub const RECORD_RESULT: &str = "record:<alias> of bool, fixed-width integer, enum:<alias>, \
@@ -165,9 +165,9 @@ pub fn document_ungenerated(m: &SeamModel) -> GenerateError {
 /// call that carries a byte string and a text).
 ///
 /// It takes two more (the amendment for a value that may be absent):
-/// `optional<T>` of the first three, a value that may be absent, and
-/// `list<T>[N]`, at most `N` values in order, each one of the first three or a
-/// byte string or a text of a written bound. A list is a fixed array where its
+/// `optional<T>`, a value that may be absent, and `list<T>[N]`, at most `N`
+/// values in order, each holding one of the first three or a byte string or a
+/// text of a written bound ([`admits_element`]). A list is a fixed array where its
 /// two counts are one ([`fixed`]) and a list of a count otherwise, which then
 /// starts at none: a least count between the two (`[2..8]`) is a rule of the
 /// document's own that a contract states.
@@ -181,7 +181,7 @@ pub fn document_ungenerated(m: &SeamModel) -> GenerateError {
 pub fn admits(ty: &ValueType) -> bool {
     match ty {
         TypeOf::Bytes { max } | TypeOf::Text { max } => max.expr.is_none(),
-        TypeOf::Optional { elem } => admits_scalar(elem),
+        TypeOf::Optional { elem } => admits_element(elem),
         TypeOf::List { elem, max } if fixed(max) => {
             written(max) && max.max > 0 && admits_scalar(elem)
         }
@@ -207,9 +207,10 @@ pub(crate) fn fixed(bound: &Bound) -> bool {
     bound.min == bound.max
 }
 
-/// Whether a list of a count takes an element of `ty`: a scalar of a seam, or
-/// a byte string or a text whose bound is a written number, which the list's
-/// type is named by in C11.
+/// Whether a list of a count takes an element of `ty`, and a value that may
+/// be absent a value of it: a scalar of a seam, or a byte string or a text
+/// whose bound is a written number, which the type that holds it is named by
+/// in C11.
 fn admits_element(ty: &ValueType) -> bool {
     match ty {
         TypeOf::Bytes { max } | TypeOf::Text { max } => written(max),
@@ -235,12 +236,12 @@ pub fn admits_in_function(ty: &ValueType) -> bool {
 /// Whether a record an operation answers takes a field of `ty`
 /// (docs/adr/0170, the amendment in order step 5 and the amendment of
 /// 2026-12-07): a scalar of a seam, or a byte string or a text of a bound; and
-/// a scalar that may be absent (the amendment for a value that may be absent,
-/// item 1).
+/// what a value that may be absent holds, where it may be absent (the
+/// amendment for a value that may be absent, item 1).
 fn admits_in_record(ty: &ValueType) -> bool {
     match ty {
         TypeOf::Bytes { max } | TypeOf::Text { max } => max.expr.is_none(),
-        TypeOf::Optional { elem } => admits_scalar(elem),
+        TypeOf::Optional { elem } => admits_element(elem),
         other => admits_scalar(other),
     }
 }
@@ -380,8 +381,8 @@ fn record_import<'i>(imports: &'i [ForgeImport], alias: &str) -> Option<&'i Forg
 /// held to what a seam's result takes (docs/adr/0170, the amendment in order
 /// step 5): an import of an event schema the alias names, each field a
 /// `bool`, a fixed-width integer, an enumeration, a byte string or a text
-/// of a bound (the amendment of 2026-12-07), or one of the first three that
-/// may be absent (the amendment for a value that may be absent), and each
+/// of a bound (the amendment of 2026-12-07), or one of these that may be
+/// absent (the amendment for a value that may be absent), and each
 /// enumeration one the seam imports by the alias the record imports it by.
 /// Answered by alias, as [`result_records`] answers them.
 fn check_records(
@@ -443,9 +444,9 @@ fn check_records(
                 Some(format!(
                     "each field of a record an operation answers is a `bool`, a fixed-width \
                      integer, an enumeration, a byte string or a text of a bound, or one of \
-                     the first three that may be absent (docs/adr/0170, the amendment in \
-                     order step 5, the amendment of 2026-12-07 and the amendment for a \
-                     value that may be absent); the field `{field}` is `{ty}`"
+                     these, its bound a written number, that may be absent (docs/adr/0170, \
+                     the amendment in order step 5, the amendment of 2026-12-07 and the \
+                     amendment for a value that may be absent); the field `{field}` is `{ty}`"
                 ))
             } else {
                 ty.enum_aliases().into_iter().find_map(|enum_alias| {

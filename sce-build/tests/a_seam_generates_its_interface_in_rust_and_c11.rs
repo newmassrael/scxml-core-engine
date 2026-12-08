@@ -38,6 +38,13 @@
 //! - A record an operation answers (the fixture `answer`, docs/adr/0170, the
 //!   amendment in order step 5) is the payload of its event schema, brought
 //!   in by its import's line, and the caller reads it field by field.
+//! - A value that may be absent and a list of a count (the fixture `inquiry`,
+//!   docs/adr/0170, the amendment for a value that may be absent) are an
+//!   `Option` and the runtime's bounded list in Rust and a struct of each in
+//!   C11, a text or a byte string that may be absent lent by reference and by
+//!   a pointer; the C11 caller reads each as it runs, within the count and the
+//!   places a list has, and refuses by name the one comparison it has no
+//!   expression for, of two lists of byte strings or of texts.
 
 use std::path::{Path, PathBuf};
 
@@ -1185,11 +1192,19 @@ fn inquiry(language: Language) -> String {
 /// contract writes them, with no parentheses its unit would be warned of. C11
 /// holds the first in the struct `sce/forge/optional.h` gives every such value
 /// and the second in a struct of its elements and their count, named by its
-/// element and its bound and taken by a pointer to the caller's.
+/// element and its bound and taken by a pointer to the caller's. A text or a
+/// byte string that may be absent is the `Option` of the seam's type of it,
+/// lent by reference and read borrowed, and in C11 the struct over the buffer
+/// of its bound, declared under the guard every unit that holds one shares and
+/// taken by a pointer.
 ///
 /// Turns red if `RustNames::value` or `CNames::value` in `seam_interface`
-/// spells either otherwise, if `by_reference` passes a list of a count by
-/// value, if `bounds_of` declares no text for the element of a list, if
+/// spells either otherwise, if `by_reference` passes a list of a count or a
+/// text that may be absent by value, if `by_pointer` passes the C11 struct of
+/// one by value, if `CNames::optional` declares none for a text or a byte
+/// string, if `Shape::lent` in `seam_contract` reads one out of its place
+/// (the unit then moves out of a borrow and does not compile), if
+/// `bounds_of` declares no text for the element of a list, if
 /// `RustNames::literal` or `CNames::literal` starts one otherwise, if the C11
 /// header leaves out `sce/forge/optional.h` or the declaration of an optional
 /// enumeration (`render_seam_c11`), or if the translation of `x.value`,
@@ -1202,11 +1217,45 @@ fn a_value_that_may_be_absent_and_a_list_of_a_count_are_held_in_both_languages()
     const CODES: &str =
         "::sce_forge_runtime::portable::BoundedList<u16, 4, ::sce_forge_runtime::portable::Inline>";
     const READ: &str = "the value of a value that may be absent is read where it is present";
+    const TEXT: &str = "Option<InquiryText8>";
+    const SEAL: &str = "Option<InquiryBytes4>";
     let unit = inquiry(Language::Rust);
     for expected in [
         "pub type InquiryText8 = ::sce_forge_runtime::portable::SceString<8, \
          ::sce_forge_runtime::portable::Inline>;"
             .to_string(),
+        // The bound of a byte string only a value that may be absent holds.
+        "pub type InquiryBytes4 = ::sce_forge_runtime::portable::SceBytes<4, \
+         ::sce_forge_runtime::portable::Inline>;"
+            .to_string(),
+        "/// - `label`, `optional<string[8]>`, initially absent.".to_string(),
+        format!("fn note(&mut self, given: &{TEXT}, seal: &{SEAL}) -> {TEXT};"),
+        format!(
+            "fn tag(&mut self, world: &mut W, given: &{TEXT}, seal: &{SEAL}, \
+             fallback: &InquiryText8) -> {TEXT};"
+        ),
+        format!(
+            "fn tag(&mut self, given: &{TEXT}, seal: &{SEAL}, fallback: &InquiryText8) -> \
+             Result<{TEXT}, InquiryFault>;"
+        ),
+        format!(
+            "if !(given.is_none() || (((match given.as_ref() {{ Some(sce_v) => \
+             sce_v.as_bytes(), None => unreachable!(\"{READ}\") }}).len() as i128) > 0i128)) {{"
+        ),
+        "if !((given.as_ref().map_or(fallback.as_bytes(), |sce_v| sce_v.as_bytes()).len() \
+         as i128) <= 8i128) {"
+            .to_string(),
+        format!(
+            "if !(seal.is_none() || (((match seal.as_ref() {{ Some(sce_v) => \
+             sce_v.as_slice(), None => unreachable!(\"{READ}\") }}).len() as i128) == 4i128)) {{"
+        ),
+        "let result = self.body.tag(&mut self.world, given, seal, fallback);".to_string(),
+        format!(
+            "if !(result.is_none() || ((result.as_ref().map(|sce_v| sce_v.as_bytes()) == \
+             given.as_ref().map(|sce_v| sce_v.as_bytes())) || ((match result.as_ref() {{ \
+             Some(sce_v) => sce_v.as_bytes(), None => unreachable!(\"{READ}\") }}) == \
+             fallback.as_bytes()))) {{"
+        ),
         "/// - `asked`, `optional<uint32>`, initially absent.".to_string(),
         "/// - `classes`, `list<string[8]>[2]`, initially empty.".to_string(),
         "/// - `limit`, `optional<uint8>`, initially `3`.".to_string(),
@@ -1272,6 +1321,17 @@ fn a_value_that_may_be_absent_and_a_list_of_a_count_are_held_in_both_languages()
         "inquiry_uint16_list_4_t marks;",
         ".last = { .present = false }, .limit = { .present = true, .value = 3 }, \
          .marks = { .items = { 1, 2 }, .len = 2 }",
+        // A text and a byte string that may be absent: the struct over the
+        // buffer of the bound, under its own guard, taken by a pointer.
+        "#ifndef SCE_OPTIONAL_STRING_8\n#define SCE_OPTIONAL_STRING_8\n",
+        "SCE_OPTIONAL_DECLARE_STRING(8)",
+        "SCE_OPTIONAL_DECLARE_BYTES(4)",
+        "} sce_static_bytes_4_t;",
+        "sce_optional_string_8_t inquiry_world_note(inquiry_world_t *world, \
+         const sce_optional_string_8_t *given, const sce_optional_bytes_4_t *seal);",
+        "sce_optional_string_8_t inquiry_tag(inquiry_t *self, inquiry_world_t *world, \
+         const sce_optional_string_8_t *given, const sce_optional_bytes_4_t *seal, \
+         const sce_static_string_8_t *fallback);",
     ] {
         assert!(
             header.contains(expected),
@@ -1283,6 +1343,148 @@ fn a_value_that_may_be_absent_and_a_list_of_a_count_are_held_in_both_languages()
         header.matches("} inquiry_string_8_list_2_t;").count(),
         1,
         "{header}"
+    );
+}
+
+/// The checked caller of the C11 header reads a value that may be absent and
+/// a list of a count as it runs (docs/adr/0170, the amendment for a value that
+/// may be absent, item 5), where no proof holds either to its type: `null` by
+/// the struct's `present`; `x.value` where it is present, and where it is not
+/// through the function that leaves the clause no value; `x ?? d` as a
+/// conditional; an element at an index held within the count, and the count
+/// within the places the list has; two values that may be absent by their
+/// presence and, where both are present, their bytes; each through the
+/// caller's pointer where the header takes one.
+///
+/// Red if `present_value` in `seam_contract` reads the value of an absent
+/// one as it stands, if the `Index` arm reads an element past the count or
+/// `c_held` a count past the list's places (a read outside the struct in the
+/// machine that makes the call), or if `c_caller_items` in `seam_interface`
+/// reads a text that may be absent as a value where it is a pointer.
+#[test]
+fn a_c11_call_reads_a_value_that_may_be_absent_and_a_list_of_a_count() {
+    let header = inquiry(Language::C11);
+    let age = "((age).present ? ((sce_seam_int_t)((age).value)) : \
+               sce_seam_undefined(&sce_seam_defined))";
+    let held = "((((*codes)).len <= sizeof (((*codes)).items) / sizeof (((*codes)).items[0])) \
+                ? ((*codes)).len : sizeof (((*codes)).items) / sizeof (((*codes)).items[0]))";
+    let first = format!(
+        "((sce_seam_int_t)(((*codes)).items[sce_seam_index(((sce_seam_int_t)0ULL), {held}, \
+         &sce_seam_defined)]))"
+    );
+    let text = |place: &str| {
+        format!("sce_seam_text((({place}).value).data, sizeof ((({place}).value).data) - 1u)")
+    };
+    let none = "((void)sce_seam_undefined(&sce_seam_defined), \
+                sce_seam_view((const uint8_t *)\"\", 0u))";
+    let fallback = "sce_seam_text(((*fallback)).data, sizeof (((*fallback)).data) - 1u)";
+    for expected in [
+        "static inline bool inquiry_call_begin(inquiry_caller_t *sce_seam_caller, \
+         sce_optional_uint32_t age, const inquiry_string_8_list_2_t *wanted, const \
+         inquiry_uint16_list_4_t *codes, sce_optional_uint16_t *sce_seam_result, \
+         sce_seam_fault_t *sce_seam_fault) {"
+            .to_string(),
+        format!(
+            "    if (!((!(age).present) || ({age} > ((sce_seam_int_t)0ULL))) || \
+             !sce_seam_defined) {{"
+        ),
+        "    if (!((((age).present) ? (((sce_seam_int_t)((age).value))) : \
+         (((sce_seam_int_t)60ULL))) >= ((sce_seam_int_t)1ULL)) || !sce_seam_defined) {"
+            .to_string(),
+        format!(
+            "    if (!((((sce_seam_int_t)((*codes)).len) > ((sce_seam_int_t)0ULL)) && \
+             ({first} > ((sce_seam_int_t)0ULL))) || !sce_seam_defined) {{"
+        ),
+        "    const sce_optional_uint16_t result = inquiry_begin(sce_seam_caller->body, \
+         sce_seam_caller->world, age, wanted, codes);"
+            .to_string(),
+        format!(
+            "    if (!((((result).present)) ? ((((result).present ? \
+             ((sce_seam_int_t)((result).value)) : sce_seam_undefined(&sce_seam_defined)) == \
+             {first})) : (true)) || !sce_seam_defined) {{"
+        ),
+        "static inline bool inquiry_call_tag(inquiry_caller_t *sce_seam_caller, const \
+         sce_optional_string_8_t *given, const sce_optional_bytes_4_t *seal, const \
+         sce_static_string_8_t *fallback, sce_optional_string_8_t *sce_seam_result, \
+         sce_seam_fault_t *sce_seam_fault) {"
+            .to_string(),
+        format!(
+            "    if (!((!((*given)).present) || (((sce_seam_int_t)((((*given)).present ? {} : \
+             {none})).len) > ((sce_seam_int_t)0ULL))) || !sce_seam_defined) {{",
+            text("(*given)")
+        ),
+        format!(
+            "    if (!(((sce_seam_int_t)(((((*given)).present) ? ({}) : ({fallback}))).len) <= \
+             ((sce_seam_int_t)8ULL)) || !sce_seam_defined) {{",
+            text("(*given)")
+        ),
+        "sce_seam_bytes((((*seal)).value).data, (((*seal)).value).len, \
+         sizeof ((((*seal)).value).data))"
+            .to_string(),
+        format!(
+            "    if (!((!(result).present) || (((result).present == ((*given)).present && \
+             (!(result).present || sce_seam_same_bytes({}, {}))) || \
+             sce_seam_same_bytes(((result).present ? {} : {none}), {fallback}))) || \
+             !sce_seam_defined) {{",
+            text("result"),
+            text("(*given)"),
+            text("result")
+        ),
+    ] {
+        assert!(
+            header.contains(expected.as_str()),
+            "the caller lacks `{expected}`:\n{header}"
+        );
+    }
+    // An operation that takes or answers either has no entry: an entry carries
+    // each value in a type C and C++ spell alike, and has none of these yet.
+    assert!(!header.contains("inquiry_enter_"), "{header}");
+}
+
+/// Two lists of byte strings or of texts are compared whole by no clause a
+/// C11 call checks: the header of a seam is standard C11, which has no loop
+/// inside an expression, and the buffer of a text holds bytes that are no part
+/// of it, so the bytes of two such lists are no comparison of them. The header
+/// is refused by name, and the Rust unit, which compares the slices, is
+/// written. Red if `c_equal` in `seam_contract` is reached for such a list
+/// at a call (it asserts, and the generator aborts), or if the clause is left
+/// unchecked.
+#[test]
+fn a_c11_call_refuses_two_lists_of_texts_compared_whole_by_name() {
+    let operation = r#"  <sce:operation name="same">
+    <sce:param name="a" type="list&lt;string[8]&gt;[2]"/>
+    <sce:param name="b" type="list&lt;string[8]&gt;[2]"/>
+    <sce:require cond="a === b"/>
+  </sce:operation>"#;
+    let why = refusal(operation, Language::C11);
+    assert!(
+        why.contains(
+            "the comparison of two lists of byte strings or of texts at a call of C11 in `a === b`"
+        ),
+        "{why}"
+    );
+    let unit = probe(operation, Language::Rust).unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        unit.contains("if !(a.as_slice() == b.as_slice()) {"),
+        "{unit}"
+    );
+    // A list of numbers is compared by the bytes of the values it holds.
+    let numbers = r#"  <sce:operation name="same">
+    <sce:param name="a" type="list&lt;uint16&gt;[4]"/>
+    <sce:param name="b" type="list&lt;uint16&gt;[4]"/>
+    <sce:require cond="a === b"/>
+  </sce:operation>"#;
+    let header = probe(numbers, Language::C11).unwrap_or_else(|why| panic!("{why}"));
+    let held = "((((*a)).len <= sizeof (((*a)).items) / sizeof (((*a)).items[0])) ? \
+                ((*a)).len : sizeof (((*a)).items) / sizeof (((*a)).items[0]))";
+    let expected = format!(
+        "    if (!(((*a)).len == ((*b)).len && sce_seam_same_bytes(sce_seam_items(((*a)).items, \
+         {held} * sizeof (((*a)).items[0])), sce_seam_items(((*b)).items, {held} * \
+         sizeof (((*b)).items[0])))) || !sce_seam_defined) {{"
+    );
+    assert!(
+        header.contains(&expected),
+        "the caller lacks `{expected}`:\n{header}"
     );
 }
 

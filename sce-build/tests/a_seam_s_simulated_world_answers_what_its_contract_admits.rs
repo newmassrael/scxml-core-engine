@@ -28,8 +28,9 @@
 //! - A value that may be absent is tried at no value and at each value of the
 //!   domain of the one it holds, and a list of a count at the lists the
 //!   contract module explores, of lengths up to `MaxListLength` and its bound
-//!   over its element's domain (docs/adr/0170, the amendment for a value that
-//!   may be absent).
+//!   over its element's domain, and each value a call chooses at what the
+//!   lists among its arguments and the world state before it hold besides
+//!   (docs/adr/0170, the amendment for a value that may be absent).
 
 use std::path::{Path, PathBuf};
 
@@ -330,12 +331,20 @@ fn a_text_is_answered_from_the_byte_strings_the_contract_module_explores() {
 /// `SIM_MAX_LIST_LENGTH` (the contract module's `MaxListLength`) and its bound
 /// over its element's domain, through an `impl` written for its element; each
 /// beside the arguments and the fields before the call of its type; and the
-/// answers kept are those of the postcondition as the harness reads it.
+/// answers kept are those of the postcondition as the harness reads it. A
+/// value a call chooses is tried too at each value a list among the call's
+/// arguments and the world state before it holds, held where the value may be
+/// absent: the domain of a text is the texts the contract module explores,
+/// and an answer a contract holds to be one of the texts a caller listed is
+/// none of them.
 ///
 /// Red if `Units::composed` in `seam_world` names no element of a list or
 /// leaves `optional_any` unset (the unit then has no `SimDomain` of either
-/// and does not compile), if the template writes no `sim_lists`, or if
-/// `witnesses` tries neither the argument nor the field before the call.
+/// and does not compile), if the template writes no `sim_lists`, if
+/// `witnesses` tries neither the argument nor the field before the call, if
+/// `held` tries no element of a list (the call `note` then admits no answer
+/// but none where the list holds a text outside the domain), or if a call no
+/// list reaches is written through `sim_among_held`.
 #[test]
 fn a_value_that_may_be_absent_and_a_list_of_a_count_are_tried_at_their_domains() {
     const WANTED: &str = "::sce_forge_runtime::portable::BoundedList<InquiryText8, 2, \
@@ -344,6 +353,9 @@ fn a_value_that_may_be_absent_and_a_list_of_a_count_are_tried_at_their_domains()
                             ::sce_rust_runtime::portable::SceString<8, \
                             ::sce_rust_runtime::portable::Inline>, N, \
                             ::sce_rust_runtime::portable::Inline>";
+    const TRIED: &str = "&[Some(given.clone()), Some(old.label.clone())], \
+                         &[old.classes.as_slice()].concat().into_iter().map(Some)\
+                         .collect::<Vec<_>>()";
     let simulated =
         sim_world(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam/inquiry.scxml"))
             .unwrap_or_else(|why| panic!("{why}"));
@@ -370,6 +382,21 @@ fn a_value_that_may_be_absent_and_a_list_of_a_count_are_tried_at_their_domains()
         "(self.state.asked.map(|sce_v| sce_v as i128) == age.map(|sce_v| sce_v as i128))"
             .to_string(),
         "(self.state.classes.as_slice() == wanted.as_slice())".to_string(),
+        // A text that may be absent: lent by reference, and tried at what the
+        // list of texts before the call holds.
+        "pub fn sim_among_held<T: SimDomain>(witnesses: &[Option<T>], held: &[T]) -> Vec<T> {"
+            .to_string(),
+        "    pub label: Option<InquiryText8>,".to_string(),
+        "            label: None,".to_string(),
+        "    fn note(&mut self, given: &Option<InquiryText8>, seal: &Option<InquiryBytes4>) \
+         -> Option<InquiryText8> {"
+            .to_string(),
+        format!("        for result in sim_among_held::<Option<InquiryText8>>({TRIED}) {{"),
+        format!("        for chosen_label in sim_among_held::<Option<InquiryText8>>({TRIED}) {{"),
+        "(self.state.label.as_ref().map(|sce_v| sce_v.as_bytes()) == \
+         given.as_ref().map(|sce_v| sce_v.as_bytes()))"
+            .to_string(),
+        "(seal.is_some() || result.is_none())".to_string(),
     ];
     for line in &expected {
         assert!(
@@ -409,6 +436,8 @@ fn a_value_that_may_be_absent_is_tried_at_the_integer_it_is_equated_to() {
              Some((old.count as i128) + 1i128)))",
         ],
     );
-    // No list of a count is written of: the world holds no `sim_lists`.
+    // No list of a count is written of: the world holds no `sim_lists`, and
+    // tries no value at what one holds.
     assert!(!simulated.contains("SIM_MAX_LIST_LENGTH"), "{simulated}");
+    assert!(!simulated.contains("sim_among_held"), "{simulated}");
 }
