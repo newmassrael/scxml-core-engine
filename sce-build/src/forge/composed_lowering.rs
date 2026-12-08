@@ -390,7 +390,8 @@ pub fn held_type(
 /// of a record's field as it holds a map variable (docs/adr/0108, D13 item 2),
 /// whose key and value a statement names in the statechart's own scope. An
 /// enum is named as every walk names one, and a union by the alias of
-/// `within`'s document, which no map holds.
+/// `within`'s document, which no map holds. The order a map or a set names
+/// (docs/adr/0207, D1) is part of its type, and is kept.
 pub fn statechart_type(
     ty: &ValueType,
     within: &str,
@@ -406,14 +407,21 @@ pub fn statechart_type(
             elem: part(elem)?,
             max: max.clone(),
         },
-        ValueType::Map { key, value, max } => ValueType::Map {
+        ValueType::Map {
+            key,
+            value,
+            max,
+            order,
+        } => ValueType::Map {
             key: part(key)?,
             value: part(value)?,
             max: max.clone(),
+            order: order.clone(),
         },
-        ValueType::Set { key, max } => ValueType::Set {
+        ValueType::Set { key, max, order } => ValueType::Set {
             key: part(key)?,
             max: max.clone(),
+            order: order.clone(),
         },
         ValueType::Scalar(_)
         | ValueType::Text { .. }
@@ -1629,6 +1637,19 @@ fn machine_enum<'e>(
         .ok_or_else(|| format!("`enum:{alias}` names an enum the machine holds no type for"))
 }
 
+/// `Ok` for the map or the set `ty` walked in the order its keys were put, the
+/// one order [`ComposedSpelling::map_type`] names a type for, and the sentence
+/// of the refusal of one whose type names a comparison (docs/adr/0207, D6),
+/// which no record's field holds.
+fn put_order(ty: &ValueType, order: &crate::forge::value_type::MapOrder) -> Result<(), String> {
+    match order.comparison() {
+        None => Ok(()),
+        Some(_) => Err(crate::forge::value_type::record_map_order_unheld(
+            &ty.to_string(),
+        )),
+    }
+}
+
 /// The type the machine holds a value of `ty` in, written in the scope
 /// `within` names ([`RecordEnv::record`]).
 pub fn machine_type(
@@ -1660,15 +1681,25 @@ pub fn machine_type(
         }
         // docs/adr/0108, D13 item 2: a map or a set a record's field holds, in
         // the type the backend holds one in; a backend whose records hold none
-        // yet refuses it by name (D10).
-        ValueType::Map { key, value, max } => {
+        // yet refuses it by name (D10). The type is the one a map in the order
+        // its keys were put is held in, so one whose type names a comparison
+        // is refused by name (docs/adr/0207, D6), never held in a type of
+        // another order.
+        ValueType::Map {
+            key,
+            value,
+            max,
+            order,
+        } => {
+            put_order(ty, order)?;
             let key = machine_type(key, within, records, enums, spelling)?;
             let value = machine_type(value, within, records, enums, spelling)?;
             spelling
                 .map_type(&key, Some(&value), max.max)
                 .ok_or_else(|| crate::forge::value_type::map_unlowered(&ty.to_string()))?
         }
-        ValueType::Set { key, max } => {
+        ValueType::Set { key, max, order } => {
+            put_order(ty, order)?;
             let key = machine_type(key, within, records, enums, spelling)?;
             spelling
                 .map_type(&key, None, max.max)
@@ -2596,6 +2627,54 @@ mod tests {
             assert_eq!(
                 machine_type(&ty(refused), None, &held, &enums, &kotlin),
                 Err(crate::forge::value_type::map_unlowered(refused))
+            );
+        }
+    }
+
+    /// docs/adr/0207, D6: a map or a set a record's field holds is held in the
+    /// type of the order its keys were put, so one whose type names a
+    /// comparison is refused by name by a backend that spells a map's type, at
+    /// any depth of the field's type; read as a variable of the statechart
+    /// would write it, the type keeps the order it names.
+    #[test]
+    fn a_fields_map_that_names_an_order_is_refused_by_name_and_keeps_its_order() {
+        let held = held();
+        let enums = enums();
+        let rust = RustComposed {
+            machine: "M",
+            carrier: RustCarrier::Json,
+        };
+        let typed = |text: &str| machine_type(&ty(text), None, &held, &enums, &rust);
+        let (key, value) = (
+            typed("uint8").expect("a key"),
+            typed("uint16").expect("a value"),
+        );
+        assert_eq!(
+            typed("map<uint8, uint16>[2]"),
+            Ok(rust
+                .map_type(&key, Some(&value), 2)
+                .expect("Rust spells a record's map"))
+        );
+        for (refused, ordered) in [
+            (
+                "map<uint8, uint16, order:Before>[2]",
+                "map<uint8, uint16, order:Before>[2]",
+            ),
+            ("set<uint8, order:Before>[2]", "set<uint8, order:Before>[2]"),
+            (
+                "map<uint8, set<uint16, order:Before>[2]>[2]",
+                "set<uint16, order:Before>[2]",
+            ),
+        ] {
+            assert_eq!(
+                typed(refused),
+                Err(crate::forge::value_type::record_map_order_unheld(
+                    &ty(ordered).to_string()
+                ))
+            );
+            assert_eq!(
+                statechart_type(&ty(refused), "Batch", &held),
+                Ok(ty(refused))
             );
         }
     }

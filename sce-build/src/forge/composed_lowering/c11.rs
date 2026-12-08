@@ -1578,9 +1578,13 @@ impl ComposedSpelling for C11Composed<'_> {
     // The type `sce/forge/map.h` declares for the key, the value and the
     // bound, named by them as a map variable's is
     // (`static_lowering::c11_map_type`); the machine declares it where its
-    // types are declared, and names the field by the type it declared.
+    // types are declared, and names the field by the type it declared: the
+    // type of the order its keys were put, the one order a record's field
+    // names.
     fn map_type(&self, key: &str, value: Option<&str>, max: u32) -> Option<String> {
-        Some(crate::forge::static_lowering::c11_map_type(key, value, max))
+        Some(crate::forge::static_lowering::c11_map_type(
+            key, value, max, None,
+        ))
     }
     // Zero storage, which is no map until it is started under its seed
     // ([`Self::record_maps_start`]): a map is no value a C expression builds,

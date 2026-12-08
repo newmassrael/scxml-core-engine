@@ -34895,6 +34895,7 @@ mod tests {
                 &held,
                 ("uint32_t", &uint32),
                 Some(("int32_t", &int32)),
+                None,
                 4,
                 Some("id_after"),
             )
@@ -34911,6 +34912,7 @@ mod tests {
             .map_type_def(
                 "sce_static_set_uint16_3_by_protocol_before_t",
                 ("uint16_t", &uint16),
+                None,
                 None,
                 3,
                 Some("protocol_before"),
@@ -34929,6 +34931,7 @@ mod tests {
                 "sce_static_map_uint32_sce_static_set_uint16_3_2_by_id_after_t",
                 ("uint32_t", &uint32),
                 Some(("sce_static_set_uint16_3_t", &inner)),
+                None,
                 2,
                 Some("id_after"),
             )
@@ -34947,6 +34950,7 @@ mod tests {
                 "sce_static_map_uint32_int32_4_t",
                 ("uint32_t", &uint32),
                 Some(("int32_t", &int32)),
+                None,
                 4,
                 None,
             )
@@ -35681,6 +35685,7 @@ mod tests {
                 Some(("m_record_hat_t", &hat)),
                 Some("m_record_hat_start_maps"),
                 2,
+                None,
             )
             .expect("C11 declares a map of records that hold maps");
         assert!(
@@ -35699,6 +35704,7 @@ mod tests {
                 Some(("m_record_hat_t", &hat)),
                 None,
                 2,
+                None,
             )
             .expect("C11 declares a map of records");
         assert!(
@@ -35715,6 +35721,7 @@ mod tests {
                 Some(("sce_static_map_uint32_int32_2_t", &inner)),
                 Some("m_record_hat_start_maps"),
                 2,
+                None,
             )
             .expect("C11 declares a map of maps");
         assert!(

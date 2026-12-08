@@ -3118,6 +3118,28 @@ pub fn record_map_unlowered(place: &str) -> String {
     )
 }
 
+/// The record a refusal of a map or a set walked in the order of a comparison
+/// in an event schema's field names: the decision of where such a map stands
+/// (docs/adr/0207, D6).
+pub const MAP_ORDER_PLACES: &str = "docs/adr/0207, D6";
+
+/// The sentence of the refusal of a map or a set an event schema's field
+/// holds, spelled `place`, whose type names the comparison it is walked in:
+/// a record holds its map in the order its keys were put (docs/adr/0108, D13
+/// item 2), and an order is a comparison judged where a statechart's variable
+/// or an algorithm declares the type (docs/adr/0207, D2 and D6), which a
+/// schema's field is not. One wording for the parser, which refuses the
+/// field, and for the walk that names the type a record's field is held in
+/// (`crate::forge::composed_lowering::machine_type`).
+pub fn record_map_order_unheld(place: &str) -> String {
+    format!(
+        "`{place}`: a map or a set an event schema's field holds is walked in the order its \
+         keys were put ({HELD_RECORD_LANDING}), and one walked in the order of the comparison \
+         its type names stands in a statechart's variable and in an algorithm's parameter, \
+         local or return, where the comparison is judged ({MAP_ORDER_PLACES})"
+    )
+}
+
 /// The sentence of the refusal of `union:<alias>` by a walk of a type that
 /// does not lower a union yet (docs/adr/0092, section 7): what each such walk
 /// answers, one wording for all, as [`Composition::sentence`] is for a slot.
