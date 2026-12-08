@@ -2001,8 +2001,8 @@ fn render_with_options(
         &format!("{symbol_prefix}{machine_name}"),
     );
     // docs/adr/0170, the amendment of order step 6, item 8: an act of a machine
-    // that imports a seam is a call of an operation of one, which Rust and C11
-    // make (item 11); a lane that makes none has no site.
+    // that imports a seam is a call of an operation of one, which Rust, C11 and
+    // C++ make (item 11); a lane that makes none has no site.
     let seam_acts = crate::forge::seam_call::act_sites(model, machine_name, lang);
     let mut calls = CallRendering {
         lang,
@@ -2020,8 +2020,9 @@ fn render_with_options(
     // imports a seam calls it through its host. A Rust host's interface extends
     // the trait of the checked callers of the seams it imports; a C11 host's
     // table holds a member that answers each (the amendment for a C11 machine
-    // that calls a seam). Every other lane refused the machine before rendering
-    // (item 11).
+    // that calls a seam), and a C++ host's interface a method that does (the
+    // amendment for a C++ machine that calls a seam). Every other lane refused
+    // the machine before rendering (item 11).
     let seams_name =
         crate::forge::seam_call::rust_seams_trait_name(&format!("{symbol_prefix}{machine_name}"));
     let seams = if lang == Language::Rust {
@@ -2029,10 +2030,19 @@ fn render_with_options(
     } else {
         String::new()
     };
-    let seam_members = if lang == Language::C11 {
-        crate::forge::seam_call::c11_host_members(model)
+    let seam_members = match lang {
+        Language::C11 => crate::forge::seam_call::c11_host_members(model),
+        Language::Cpp => crate::forge::seam_call::cpp_host_members(model),
+        Language::Rust | Language::Kotlin | Language::Go | Language::Python | Language::Swift => {
+            Vec::new()
+        }
+    };
+    // The host a traced C++ machine calls in place of its own is a host of the
+    // machine too, so it answers each seam as the host it stands for does.
+    let seam_forwards = if lang == Language::Cpp {
+        crate::forge::seam_call::cpp_host_forwards(model, "host_")
     } else {
-        Vec::new()
+        String::new()
     };
     any |= !seams.is_empty() || !seam_members.is_empty();
 
@@ -2156,9 +2166,14 @@ fn render_with_options(
             Language::Swift => {
                 swift_trace_calls(&interface_name, &sigs, &child_hosts, has_duty, &inputs)
             }
-            Language::Cpp => {
-                cpp_trace_calls(&interface_name, &sigs, &child_hosts, has_duty, &inputs)
-            }
+            Language::Cpp => cpp_trace_calls(
+                &interface_name,
+                &sigs,
+                &child_hosts,
+                has_duty,
+                &inputs,
+                &seam_forwards,
+            ),
             Language::Rust => String::new(),
         }
     };
@@ -2787,7 +2802,10 @@ fn swift_told_argument(id: &str, ty: &EntryType) -> String {
 /// place of its own ([`go_trace_calls`] is the Go twin): each act tells the open
 /// step the act by its name with the JSON object of its arguments in the saved
 /// form and hands the call on to the host; the realization, a child's host and
-/// an input are handed on untold. Its `told`, which the policy's
+/// an input are handed on untold, as is the checked caller of a seam the
+/// machine imports, `seam_forwards`
+/// ([`crate::forge::seam_call::cpp_host_forwards`]): a call of a seam is no act
+/// of the host. Its `told`, which the policy's
 /// `tellTraceCalls` asks, answers the host the machine calls from then on, and
 /// keeps the one it builds in the slot the policy gives it. Empty for a machine
 /// that performs no act.
@@ -2797,6 +2815,7 @@ fn cpp_trace_calls(
     children: &[ChildHost],
     has_duty: bool,
     inputs: &[HostInput],
+    seam_forwards: &str,
 ) -> String {
     if sigs.is_empty() {
         return String::new();
@@ -2853,6 +2872,7 @@ fn cpp_trace_calls(
             "\n    {ty} {method}() const override {{\n        return host_.{method}();\n    }}\n"
         ));
     }
+    methods.push_str(seam_forwards);
     format!(
         "// The host a machine whose trace port is on calls in place of its own\n\
          // (docs/adr/0156, D17): each act is told to the step that makes it, by its\n\
@@ -3080,6 +3100,9 @@ impl CallRendering<'_> {
                 }
                 crate::forge::seam_call::SeamAct::C11(act) => {
                     self.lower_c11_seam_act(action, act, binding, proven)
+                }
+                crate::forge::seam_call::SeamAct::Cpp(act) => {
+                    self.lower_cpp_seam_act(action, act, binding, proven)
                 }
             }
             return;
@@ -3335,6 +3358,44 @@ impl CallRendering<'_> {
     }
 
     /// Lower `action`, a call of the operation `act` of a seam the document
+    /// imports, for a C++ machine (docs/adr/0170, the amendment for a C++
+    /// machine that calls a seam), to an expression that is `true` when the
+    /// call was not made or broke the operation's contract
+    /// ([`refusal_is_expression`]): each argument is held in a local, in the
+    /// operation's order, and handed to the entry of the seam's C11 header in
+    /// the form the entry takes it. The call is no operation of the host's
+    /// own, so it adds no signature.
+    fn lower_cpp_seam_act(
+        &mut self,
+        action: &mut Action,
+        act: &crate::forge::seam_call::CppSeamAct,
+        binding: Option<&PayloadBinding>,
+        proven: &crate::forge::narrowing::Facts,
+    ) {
+        let (arguments, reads_payload) = self.seam_arguments(action, &act.params, binding, proven);
+        // docs/adr/0167, D4: an argument that can fail stops the call before it
+        // is made, `error.execution` names it, and the block the call stands in
+        // ends, as it does for an act of the host.
+        let failed = arguments.iter().any(|argument| argument.can_fail).then(|| {
+            crate::forge::static_lowering::argument_failure(
+                self.lang,
+                &format!("{}{}", self.symbol_prefix, self.machine_name),
+                self.raises_error,
+                &format!("<sce:action name='{}'>", action.native_action_name),
+            )
+            .expect("the backend lowers sce-static: it lowered the arguments")
+        });
+        let texts: Vec<String> = arguments
+            .into_iter()
+            .map(|argument| argument.text)
+            .collect();
+        let rendered = act.expression(&texts, failed.as_deref());
+        action.native_action_fails = true;
+        action.native_action_rendered =
+            self.seam_act_rendered(action, rendered, reads_payload, binding);
+    }
+
+    /// Lower `action`, a call of the operation `act` of a seam the document
     /// imports (docs/adr/0170, the amendment of order step 6, item 8), to an
     /// expression that is `true` when the call broke the operation's contract:
     /// the breach is then raised on the internal queue as `error.seam.contract`
@@ -3445,7 +3506,9 @@ enum SeamHosts<'a> {
     /// checked caller of each seam ([`crate::forge::seam_call::rust_seams_trait`]).
     Supertrait(&'a str),
     /// A C11 host's table holds the members given, one that answers the
-    /// checked caller of each seam ([`crate::forge::seam_call::c11_host_members`]).
+    /// checked caller of each seam ([`crate::forge::seam_call::c11_host_members`]),
+    /// and a C++ host's interface the methods given, one that answers each
+    /// ([`crate::forge::seam_call::cpp_host_members`]).
     Members(&'a str),
 }
 
@@ -3899,6 +3962,12 @@ fn build_interface(
                     child.child_interface,
                     method_name(lang, &child.operation)
                 ));
+            }
+            // docs/adr/0170, the amendment for a C++ machine that calls a seam:
+            // the method that answers the checked caller of each seam the
+            // machine imports.
+            if let Some(SeamHosts::Members(members)) = seams {
+                methods.push_str(members);
             }
             // docs/adr/0172, D4: each input the host provides, asked once as each turn
             // opens; reading it changes nothing of the host's.

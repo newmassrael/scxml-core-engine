@@ -368,6 +368,12 @@
 {% set _has_tpl = _tpl_params | length > 0 %}
 {% set _has_sm_tpl = _sm_tpl_params | length > 0 %}
 
+{% if seam_entry_decls %}
+{# docs/adr/0170, the amendment for a C++ machine that calls a seam: the
+   entries of the seams the machine imports, under C linkage and so before
+   the machine's namespace (`seam_call::cpp_entry_decls`). #}
+{{ seam_entry_decls }}
+{% endif %}
 {# SCE_MESH §16.8 arch-debt #4: when --partition is supplied, bake the
    partition name as an inner namespace so two partition headers of the
    same machine can be ODR-co-included in one binary (e.g. the §16.8

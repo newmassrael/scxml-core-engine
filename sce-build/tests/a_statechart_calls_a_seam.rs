@@ -4,8 +4,8 @@
 //! A statechart calls an operation of a seam it imports (docs/adr/0170, the
 //! amendment of order step 6): `<invoke type="sce:seam" sce:operation>` is
 //! judged against the operation's signature where it is written, its request
-//! and completion are records the build derives of the operation, and the Rust
-//! and C11 lanes call a seam.
+//! and completion are records the build derives of the operation, and the Rust,
+//! C11 and C++ lanes call a seam.
 //!
 //! # What is held
 //!
@@ -16,8 +16,16 @@
 //!   `validation/seam-call` on the call (item 3).
 //! - An import of a seam under another data model than `sce-static` is refused
 //!   (item 1).
-//! - Every lane but Rust and C11, the Interpreter among them, refuses a
+//! - Every lane but Rust, C11 and C++, the Interpreter among them, refuses a
 //!   statechart that imports a seam by name (item 11).
+//! - The C++ machine calls the operation through the entry the seam's C11
+//!   header declares over its checked call, which the machine declares itself,
+//!   in the header's own text, under C linkage: each argument handed over in
+//!   the form the entry takes it, the checked caller asked of the host by the
+//!   import's alias, the answer checked against the machine's own types, and
+//!   the result or the breach delivered as the start's completion; an action
+//!   raises the breach on the internal queue and ends its block (the amendment
+//!   for a C++ machine that calls a seam).
 //! - The C11 machine calls the operation through the checked caller its host's
 //!   table answers for the seam, each argument handed in the type the seam's
 //!   header takes it in, and queues the result or the breach itself; an action
@@ -63,6 +71,7 @@ use std::process::Command;
 use sce_build::forge::diagnostic::ToDiagnostics;
 use sce_build::forge::standard_host::HostLane;
 use sce_build::generator::Language;
+use sce_build::{compile_forge_with_imports, DocumentLabel, ForgeCompileOptions};
 use tempfile::{tempdir, TempDir};
 
 fn sce_codegen_bin() -> PathBuf {
@@ -285,6 +294,56 @@ fn generated_c11_beside(siblings: &[(&str, &str)], doc: &str) -> Result<String, 
     let read =
         |name: &str| std::fs::read_to_string(out_dir.join(name)).expect("a file of the machine");
     Ok(read("caller_sm.h") + &read("caller_sm.c"))
+}
+
+/// `sce-codegen generate -l cpp --no-format` of `doc` written beside `siblings`
+/// ([`written_beside`]): the header and the inline part of the machine
+/// `caller`, joined, as the templates write them, so a statement stays on the
+/// line it is written on; or what it said when it refused.
+fn generated_cpp_beside(siblings: &[(&str, &str)], doc: &str) -> Result<String, String> {
+    let (dir, path) = written_beside(siblings, doc);
+    let out_dir = dir.path().join("out");
+    let output = Command::new(sce_codegen_bin())
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .args(["generate", "-l", "cpp", "--no-format"])
+        .arg("-o")
+        .arg(&out_dir)
+        .arg(&path)
+        .output()
+        .expect("invoke sce-codegen");
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout));
+    }
+    let read =
+        |name: &str| std::fs::read_to_string(out_dir.join(name)).expect("a file of the machine");
+    Ok(read("caller_sm.h") + &read("caller_sm.inl"))
+}
+
+/// The header the C11 lane generates of the seam `text`, a document named
+/// `name` that imports nothing from beside it.
+fn seam_c11_header(name: &str, text: &str) -> String {
+    let dir = tempdir().expect("tempdir");
+    let output = compile_forge_with_imports(
+        text,
+        DocumentLabel::symmetric(name),
+        Language::C11,
+        dir.path(),
+        &ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|why| panic!("the C11 lane generates the seam '{name}': {}", why.error));
+    assert_eq!(output.files.len(), 1, "a seam is one unit");
+    output.files.into_iter().next().expect("one file").1
+}
+
+/// The rows of `code` that declare an entry of the seam `seam`: a prototype
+/// of `<seam>_enter_<operation>` and its `;`, on a row of its own.
+fn entry_declarations<'c>(code: &'c str, seam: &str) -> Vec<&'c str> {
+    let head = format!("int {seam}_enter_");
+    code.lines()
+        .filter(|row| row.starts_with(&head) && row.ends_with(';'))
+        .collect()
 }
 
 /// Items 2 and 4: the call is read, its argument held to the parameter, and the
@@ -649,23 +708,24 @@ fn a_seam_is_imported_only_under_the_static_data_model() {
     );
 }
 
-/// Item 11: every backend but Rust and C11 refuses a statechart that imports a
-/// seam by name, at the import, and names the two lanes that call one; C++
-/// says what its machine lacks, the site that starts a call and the delivery
-/// of its completion, and the other lanes that they generate no seam. Red if a
-/// lane generates a machine that calls a seam it has no caller for, or if
-/// `seam_call::why_not` gives the C++ lane another lane's reason.
+/// Item 11: every backend but Rust, C11 and C++ refuses a statechart that
+/// imports a seam by name, at the import, names the three lanes that call one,
+/// and says that it generates no seam. Red if a lane generates a machine that
+/// calls a seam it has no caller for, or if the refusal lists a lane that
+/// calls none.
 #[test]
-fn every_lane_but_rust_and_c11_refuses_a_seam_by_name() {
+fn every_lane_but_rust_c11_and_cpp_refuses_a_seam_by_name() {
     let doc = caller(RESERVE, WANTED);
     let served = format!(
-        "is generated for {}, {} ",
+        "is generated for {}, {}, {} ",
         HostLane::Generated(Language::Rust).wire_name(),
-        HostLane::Generated(Language::C11).wire_name()
+        HostLane::Generated(Language::C11).wire_name(),
+        HostLane::Generated(Language::Cpp).wire_name()
     );
+    let mut refused = 0;
     for language in Language::ALL
         .iter()
-        .filter(|l| !matches!(l, Language::Rust | Language::C11))
+        .filter(|l| !matches!(l, Language::Rust | Language::C11 | Language::Cpp))
     {
         let lane = HostLane::Generated(*language).wire_name();
         let (ok, out) = run(&["check", "-l", lane], &doc);
@@ -675,14 +735,15 @@ fn every_lane_but_rust_and_c11_refuses_a_seam_by_name() {
                 && out.contains(&served),
             "{lane} refuses the seam by name:\n{out}"
         );
-        let why = if *language == Language::Cpp {
-            "as no site that starts a call or delivery of its completion is generated for a C++ \
-             machine yet"
-        } else {
-            "as it generates no seam"
-        };
+        let why = "as it generates no seam";
         assert!(out.contains(why), "{lane} says why, `{why}`:\n{out}");
+        refused += 1;
     }
+    assert_eq!(
+        refused,
+        Language::ALL.len() - 3,
+        "every lane that calls no seam was asked"
+    );
 }
 
 /// The amendment for a C11 machine that calls a seam: the C11 lane reads a
@@ -797,6 +858,148 @@ fn a_c11_action_calls_an_operation_of_no_result_through_the_hosts_caller() {
             "an action that calls a seam writes no `{absent}`:\n{code}"
         );
     }
+}
+
+/// The amendment for a C++ machine that calls a seam: the C++ lane reads a
+/// call of a seam and an action that calls one, as the Rust and C11 lanes do.
+/// Red if `SEAM_CALL_LANES` loses C++.
+#[test]
+fn the_cpp_lane_reads_a_call_of_a_seam() {
+    for doc in [caller(RESERVE, WANTED), actor(RELEASE)] {
+        let (ok, out) = run(&["check", "-l", "cpp"], &doc);
+        assert!(ok, "the C++ lane reads the document:\n{out}\n{doc}");
+    }
+}
+
+/// The amendment for a C++ machine that calls a seam: the machine declares the
+/// seam's checked caller as a struct it never completes and the entry of each
+/// operation, under C linkage, before its namespace; its host answers the
+/// caller by the import's alias; and the start of the invocation holds the
+/// argument in a local of its type, calls the entry with the caller, the
+/// argument, a place for the result and the places of a breach, delivers the
+/// breach of a call that broke the operation's contract in place of the
+/// completion, and otherwise the completion record's JSON. Red if the start
+/// site hands the call to a host's invoker, if a request or an invoker's
+/// interface is written for a call no host serves, if the completion is
+/// delivered before the breach is read, or if the state's exit cancels a call
+/// that ended where it started.
+#[test]
+fn the_cpp_machine_calls_the_operation_through_the_entry_of_the_seams_header() {
+    let code = generated_cpp_beside(BESIDE_STOCK, &caller(RESERVE, WANTED))
+        .expect("the C++ machine is written");
+    for needle in [
+        "extern \"C\" {\nstruct stock_caller;\nint stock_enter_reserve(struct stock_caller \
+         *sce_seam_caller, uint16_t wanted, ",
+        "virtual ::stock_caller *stock() = 0;",
+        "const uint16_t sce_arg_0 = ",
+        "uint16_t sce_out_result{};",
+        "const char *sce_clause = nullptr; uint64_t sce_within_us = 0; uint64_t sce_took_us = 0;",
+        "const int sce_kind = ::stock_enter_reserve(actions_->stock(), sce_arg_0, \
+         &sce_out_result, &sce_clause, &sce_within_us, &sce_took_us);",
+        "if (const auto sce_breach = ::SCE::SeamBreach::answered(sce_kind, \"stock\", \
+         \"reserve\", sce_clause, sce_within_us, sce_took_us)) {",
+        "engine.failSeamCall(\"reserve\", *sce_breach);",
+        "struct ReserveResult {",
+        "ReserveResult sce_record{};",
+        "sce_record.result = sce_out_result;",
+        "engine.completeSeamCall(\"reserve\", sce_record.wire());",
+    ] {
+        assert!(
+            code.contains(needle),
+            "the machine writes `{needle}`:\n{code}"
+        );
+    }
+    let at = |needle: &str| code.find(needle).expect("held above");
+    assert!(
+        at("engine.failSeamCall(\"reserve\"") < at("engine.completeSeamCall(\"reserve\""),
+        "the breach is read before the completion is delivered:\n{code}"
+    );
+    for absent in [
+        "ReserveRequest",
+        "hostInvoke.processorType = \"sce:seam\"",
+        "engine.cancelHostInvoke(\"sce:seam\"",
+        "Invoker> invoker",
+        "completeReserve(",
+    ] {
+        assert!(
+            !code.contains(absent),
+            "a call of a seam writes no `{absent}`:\n{code}"
+        );
+    }
+}
+
+/// The amendment for a C++ machine that calls a seam: an action calls an
+/// operation of no result through its entry, the argument held in a local of
+/// the parameter's type before the host is asked for the caller; a call that
+/// broke the operation's contract raises the breach on the internal queue and
+/// answers that the block ends. The host's interface declares no method for
+/// the action itself, and no start site is written. Red if the action is
+/// lowered as a method of the host's interface, or if a breach is dropped.
+#[test]
+fn a_cpp_action_calls_an_operation_of_no_result_through_its_entry() {
+    let code =
+        generated_cpp_beside(BESIDE_STOCK, &actor(RELEASE)).expect("the C++ machine is written");
+    for needle in [
+        "virtual ::stock_caller *stock() = 0;",
+        "([&]() -> bool { const uint16_t sce_arg_0 = ",
+        "const int sce_kind = ::stock_enter_release(actions_->stock(), sce_arg_0, &sce_clause, \
+         &sce_within_us, &sce_took_us); \
+         if (const auto sce_breach = ::SCE::SeamBreach::answered(sce_kind, \"stock\", \
+         \"release\", sce_clause, sce_within_us, sce_took_us)) \
+         { engine.raiseSeamBreach(*sce_breach); return true; } return false; })()",
+    ] {
+        assert!(
+            code.contains(needle),
+            "the machine writes `{needle}`:\n{code}"
+        );
+    }
+    for absent in [
+        "virtual void release(",
+        "virtual void stockRelease(",
+        "engine.completeSeamCall(",
+        "engine.failSeamCall(",
+    ] {
+        assert!(
+            !code.contains(absent),
+            "an action that calls a seam writes no `{absent}`:\n{code}"
+        );
+    }
+}
+
+/// The amendment for a C++ machine that calls a seam: the entries a C++
+/// machine declares are the ones the seam's C11 header declares, row for row,
+/// since the two texts are one (`seam_interface::seam_c_entry`): what the C
+/// source that defines the entries compiles is what the machine calls. An
+/// operation over a fixed array has no entry on either side. Red if the two
+/// are written apart, so that a parameter added to one is a call the linker
+/// accepts and the stack does not.
+#[test]
+fn a_cpp_machine_declares_each_entry_as_the_seams_c11_header_does() {
+    let header = seam_c11_header("stock", STOCK);
+    let machine = generated_cpp_beside(BESIDE_STOCK, &caller(RESERVE, WANTED))
+        .expect("the C++ machine is written");
+    let declared = entry_declarations(&header, "stock");
+    assert_eq!(
+        declared.len(),
+        4,
+        "reserve, release, label and count have an entry each:\n{header}"
+    );
+    assert!(
+        declared[0].starts_with(
+            "int stock_enter_reserve(struct stock_caller *sce_seam_caller, uint16_t wanted, "
+        ),
+        "{}",
+        declared[0]
+    );
+    assert_eq!(
+        entry_declarations(&machine, "stock"),
+        declared,
+        "the machine declares the header's entries:\n{machine}"
+    );
+    assert!(
+        !header.contains("stock_enter_marks") && !machine.contains("stock_enter_marks"),
+        "an operation over a fixed array has no entry"
+    );
 }
 
 /// Item 11: the Interpreter has no compiled body to call, and a lowering for it
@@ -1010,6 +1213,60 @@ fn the_c11_machine_passes_an_enumeration_as_the_value_it_is() {
             "the machine writes `{needle}`:\n{code}"
         );
     }
+}
+
+/// The amendment for a C++ machine that calls a seam: a value of an
+/// enumeration crosses an entry as the number its document declares for it.
+/// The argument is held in the machine's own type and handed over through the
+/// type's `ToUnderlying`; the answer is taken as a number, and is a value of
+/// the machine's type only when the carrier holds the number and a variant
+/// declares it, so an answer that is neither is refused before the completion
+/// is built, as `error.execution` where the document declares that event and
+/// in silence where it does not. Red if the number is narrowed before it is
+/// compared, so that 256 is taken for the variant 0, or if the completion is
+/// filled from a number no variant declares.
+#[test]
+fn the_cpp_machine_crosses_an_enumeration_as_its_number_and_checks_the_answer() {
+    let doc = relay_caller(STD_TX_RESULT, "level");
+    let code = generated_cpp_beside(BESIDE_RELAY, &doc).expect("the C++ machine is written");
+    for needle in [
+        "virtual ::relay_caller *relay() = 0;",
+        "const CallerPrioEnum sce_arg_0 = ",
+        "uint64_t sce_out_result = 0;",
+        "const int sce_kind = ::relay_enter_send(actions_->relay(), \
+         static_cast<uint64_t>(CallerPrioEnumToUnderlying(sce_arg_0)), &sce_out_result, \
+         &sce_clause, &sce_within_us, &sce_took_us);",
+        "const auto sce_variant_result = \
+         CallerTxEnumFromUnderlying(static_cast<uint8_t>(sce_out_result));",
+        "if (SCE_EXPECT_FALSE(!sce_variant_result || \
+         static_cast<uint64_t>(static_cast<uint8_t>(sce_out_result)) != sce_out_result)) {",
+        "sce_record.result = *sce_variant_result;",
+        "const int sce_kind = ::relay_enter_mark(actions_->relay(), \
+         static_cast<uint64_t>(CallerPrioEnumToUnderlying(sce_arg_0)), &sce_clause, \
+         &sce_within_us, &sce_took_us);",
+        "inline std::optional<CallerTxEnum> CallerTxEnumFromUnderlying(uint8_t raw) {",
+    ] {
+        assert!(
+            code.contains(needle),
+            "the machine writes `{needle}`:\n{code}"
+        );
+    }
+    let why = "relay.send answered a number no variant of the enumeration of 'result' declares";
+    assert!(
+        !code.contains(why),
+        "a document that declares no error.execution raises none:\n{code}"
+    );
+    let raising = doc.replace(
+        r#"<transition event="error.seam.contract" target="broken"/>"#,
+        r#"<transition event="error.seam.contract" target="broken"/>
+    <transition event="error.execution" target="broken"/>"#,
+    );
+    assert_ne!(raising, doc, "the document declares error.execution");
+    let code = generated_cpp_beside(BESIDE_RELAY, &raising).expect("the C++ machine is written");
+    assert!(
+        code.contains("::SCE::Common::ErrorReason::PayloadRefused") && code.contains(why),
+        "an answer no variant declares is refused as error.execution:\n{code}"
+    );
 }
 
 /// Item 1: the enumeration a call carries is the document the seam imports,
@@ -1259,6 +1516,64 @@ fn the_c11_machine_lends_a_byte_string_and_a_text_to_the_seam() {
     }
 }
 
+/// The amendment for a C++ machine that calls a seam: the C++ machine holds a
+/// text as a `std::string` and a byte string as a `std::vector<uint8_t>` for
+/// the call, and hands the entry the characters of the one and the bytes and
+/// their count of the other, for an invocation's argument as for an action's;
+/// a text answered is taken in a buffer of its bound and a terminator's, and
+/// a byte string in a buffer of its bound with the count the body gave, which
+/// is refused past the bound before a byte is read. Red if the machine hands
+/// over a pointer into a temporary, sizes a text's buffer without its
+/// terminator, or copies as many bytes as the body said it wrote.
+#[test]
+fn the_cpp_machine_hands_a_byte_string_and_a_text_over_and_takes_each_back() {
+    let tag = generated_cpp_beside(
+        BESIDE_STAMP,
+        &stamp_caller("tag", NAME_AND_FRAME, "title", &note("who", "raw")),
+    )
+    .expect("the C++ machine is written");
+    for needle in [
+        "const std::string sce_arg_0 = ",
+        "const std::vector<uint8_t> sce_arg_1 = ",
+        "char sce_out_result[17] = {};",
+        "const int sce_kind = ::stamp_enter_tag(actions_->stamp(), sce_arg_0.c_str(), \
+         sce_arg_1.data(), sce_arg_1.size(), sce_out_result, sizeof(sce_out_result), \
+         &sce_clause, &sce_within_us, &sce_took_us);",
+        "sce_record.result = sce_out_result;",
+        "const int sce_kind = ::stamp_enter_note(actions_->stamp(), sce_arg_0.c_str(), \
+         sce_arg_1.data(), sce_arg_1.size(), &sce_clause, &sce_within_us, &sce_took_us);",
+    ] {
+        assert!(
+            tag.contains(needle),
+            "the machine writes `{needle}`:\n{tag}"
+        );
+    }
+    let pack = generated_cpp_beside(
+        BESIDE_STAMP,
+        &stamp_caller("pack", NAME_ONLY, "packed", &note("'abc'", "'ab'")),
+    )
+    .expect("the C++ machine is written");
+    for needle in [
+        "uint8_t sce_out_result[4] = {}; size_t sce_outlen_result = 0;",
+        "const int sce_kind = ::stamp_enter_pack(actions_->stamp(), sce_arg_0.c_str(), \
+         sce_out_result, 4, &sce_outlen_result, &sce_clause, &sce_within_us, &sce_took_us);",
+        "if (SCE_EXPECT_FALSE(sce_outlen_result > 4)) {",
+        "sce_record.result.assign(sce_out_result, sce_out_result + sce_outlen_result);",
+        "const int sce_kind = ::stamp_enter_note(actions_->stamp(), sce_arg_0.c_str(), \
+         sce_arg_1.data(), sce_arg_1.size(), &sce_clause, &sce_within_us, &sce_took_us);",
+    ] {
+        assert!(
+            pack.contains(needle),
+            "the machine writes `{needle}`:\n{pack}"
+        );
+    }
+    let at = |needle: &str| pack.find(needle).expect("held above");
+    assert!(
+        at("if (SCE_EXPECT_FALSE(sce_outlen_result > 4)) {") < at("sce_record.result.assign("),
+        "the count is held to the bound before the bytes are read:\n{pack}"
+    );
+}
+
 /// The amendment for a call that carries a byte string and a text: a call
 /// converts nothing between the two. A text the machine computes is refused
 /// for a byte string, given to a call or to an action; a byte string answered
@@ -1431,6 +1746,40 @@ fn the_c11_machine_builds_a_records_completion_field_by_field() {
     );
 }
 
+/// The amendment for a C++ machine that calls a seam: the C++ start site
+/// hands the entry a place for each field of the record the operation
+/// answers, in the order its schema declares them, and fills the completion
+/// from the places, the enumeration through the machine's type of it and the
+/// byte string at the count the body gave. Red if `seam_call::cpp_call_sites`
+/// takes a record back through one place, or fills a `result` field for it.
+#[test]
+fn the_cpp_machine_builds_a_records_completion_field_by_field() {
+    let code = generated_cpp_beside(&[], MAC_CALLER).expect("the C++ machine is written");
+    for needle in [
+        "uint64_t sce_out_outcome = 0;",
+        "uint8_t sce_out_tag[32] = {}; size_t sce_outlen_tag = 0;",
+        "const int sce_kind = ::mac_enter_tag(actions_->mac(), sce_arg_0.c_str(), \
+         sce_arg_1.data(), sce_arg_1.size(), &sce_out_outcome, sce_out_tag, 32, &sce_outlen_tag, \
+         &sce_clause, &sce_within_us, &sce_took_us);",
+        "const auto sce_variant_outcome = \
+         CallerOutcomeEnumFromUnderlying(static_cast<uint8_t>(sce_out_outcome));",
+        "if (SCE_EXPECT_FALSE(sce_outlen_tag > 32)) {",
+        "SignResult sce_record{};",
+        "sce_record.outcome = *sce_variant_outcome;",
+        "sce_record.tag.assign(sce_out_tag, sce_out_tag + sce_outlen_tag);",
+        "engine.completeSeamCall(\"sign\", sce_record.wire());",
+    ] {
+        assert!(
+            code.contains(needle),
+            "the machine writes `{needle}`:\n{code}"
+        );
+    }
+    assert!(
+        !code.contains("sce_record.result") && !code.contains("sce_out_result"),
+        "the completion of a record holds no `result` field:\n{code}"
+    );
+}
+
 /// A record that marks two of its fields (docs/adr/0109, D14): the subject
 /// names a person, the token is never written, and the code is of no mark.
 const VERDICT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -1496,7 +1845,7 @@ fn rows<'c>(code: &'c str, label: &str) -> Vec<&'c str> {
     code.lines().filter(|row| row.contains(label)).collect()
 }
 
-/// What the Rust lane and the C11 lane write for [`VAULT_CALLER`] beside
+/// What each lane that calls a seam writes for [`VAULT_CALLER`] beside
 /// [`VAULT`] and `verdict`, the record its operation answers: each lane's name
 /// with its code.
 fn vault_callers(verdict: &str) -> Vec<(&'static str, String)> {
@@ -1511,6 +1860,11 @@ fn vault_callers(verdict: &str) -> Vec<(&'static str, String)> {
             "c11",
             generated_c11_beside(&beside, VAULT_CALLER)
                 .unwrap_or_else(|why| panic!("the C11 machine is written:\n{why}")),
+        ),
+        (
+            "cpp",
+            generated_cpp_beside(&beside, VAULT_CALLER)
+                .unwrap_or_else(|why| panic!("the C++ machine is written:\n{why}")),
         ),
     ]
 }
@@ -1610,6 +1964,10 @@ fn the_bytes_the_standard_random_source_draws_are_secret_in_a_log() {
         (
             "c11",
             generated_c11_beside(&[], DRAWER).expect("the C11 machine is written"),
+        ),
+        (
+            "cpp",
+            generated_cpp_beside(&[], DRAWER).expect("the C++ machine is written"),
         ),
     ];
     for (lane, code) in lanes {

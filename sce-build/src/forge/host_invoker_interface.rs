@@ -43,7 +43,7 @@ use crate::model::{Invoke, SCXMLModel};
 /// Why the renderers of the lanes other than Rust and C++ never meet an enum
 /// field of a host-run record: a result's is refused where the document is
 /// parsed ([`crate::forge::typed_invoke::validate`]) but the completion of a
-/// call of a seam, which Rust and C11 make
+/// call of a seam, which Rust, C11 and C++ make
 /// ([`crate::forge::seam_call::refuse_unserved`]) and C11 writes apart from
 /// the records a host reads ([`c11_seam_result`]), and a request's where a
 /// machine is written for such a lane
@@ -173,10 +173,10 @@ fn record_field_type(lang: Language, f: &EntryField, present: &str) -> String {
 /// for a field of any other type.
 ///
 /// Only the Rust and C++ records hold one in a request (docs/adr/0109, step 4
-/// of its order of work), and only Rust's and C11's in the completion of a
-/// call of a seam (docs/adr/0170, the amendment for the first seam written
-/// above another, item 1, and the amendment for a C11 machine that calls a
-/// seam): a build for any other lane refuses the request
+/// of its order of work), and only Rust's, C11's and C++'s in the completion
+/// of a call of a seam (docs/adr/0170, the amendment for the first seam
+/// written above another, item 1, and the amendments for a C11 and for a C++
+/// machine that calls a seam): a build for any other lane refuses the request
 /// ([`crate::forge::standard_host::refuse_enum_request_fields`]) and the call
 /// ([`crate::forge::seam_call::refuse_unserved`]). The type is the
 /// one the static lowering declared for the enum, which declares the enum of
@@ -1304,6 +1304,25 @@ pub fn cpp_request_checks(model: &SCXMLModel) -> BTreeMap<String, BTreeMap<Strin
     })
 }
 
+/// The type a C++ machine holds the completion of the call of a seam it makes
+/// as the invocation whose names are built from `field_suffix` in
+/// (docs/adr/0170, the amendment for a C++ machine that calls a seam): the
+/// record [`render_cpp`] declares for the invocation's result, which the start
+/// site fills and writes as the JSON `done.invoke.<id>` carries
+/// ([`crate::forge::seam_call::cpp_call_sites`]).
+pub(crate) fn cpp_seam_result_type(field_suffix: &str) -> String {
+    cpp_record_type(field_suffix, "Result")
+}
+
+/// The type [`render_cpp`] declares for the record `what`, `Request` or
+/// `Result`, of the invocation whose names are built from `field_suffix`.
+fn cpp_record_type(field_suffix: &str, what: &str) -> String {
+    format!(
+        "{}{what}",
+        filters::to_pascal_case(field_suffix.to_string())
+    )
+}
+
 /// The C++ host interface: what goes before the machine class (`defs` — the
 /// records and one abstract invoker per declared `type`) and what goes inside
 /// it (`members` — registration and typed completion, which reach the
@@ -1324,6 +1343,13 @@ pub struct CppHostInvokerInterface {
 /// ([`crate::forge::static_lowering::StaticLowering::enums`]): a request's enum
 /// field is held in the machine's own type for it, and the adapter reads it
 /// back from the name it crossed as through that type's `<type>FromSceName`.
+///
+/// A call of a seam is made by the machine itself, through the entry of the
+/// seam's C11 header (docs/adr/0170, the amendment for a C++ machine that
+/// calls a seam): of such an invocation only the completion record is
+/// written, which the start site fills. It has no request, since the site
+/// hands the entry each argument in its own type, no invoker, since no host
+/// serves the type, and no completion a host calls.
 pub fn render_cpp(model: &SCXMLModel, static_enums: &[StaticEnumType]) -> CppHostInvokerInterface {
     let mut defs = String::new();
     let mut members = String::new();
@@ -1341,10 +1367,18 @@ pub fn render_cpp(model: &SCXMLModel, static_enums: &[StaticEnumType]) -> CppHos
             |declared| declared.ty.clone(),
         )
     };
+    let calls_a_seam = |invoke: &TypedHostInvoke<'_>| {
+        invoke.invoke_type == crate::forge::seam_call::SEAM_INVOKE_TYPE
+    };
     for invoke in &typed {
-        let pascal = filters::to_pascal_case(invoke.field_suffix.to_string());
         for (record, what, role) in records_of(invoke) {
             let Some(schema) = record else { continue };
+            let role = match (calls_a_seam(invoke), what) {
+                (true, "Request") => continue,
+                (true, _) => "The completion of the call of a seam the machine makes as",
+                (false, _) => role,
+            };
+            let record_type = cpp_record_type(invoke.field_suffix, what);
             let fields: String = schema
                 .fields
                 .iter()
@@ -1376,18 +1410,20 @@ return ::SCE::Common::EventPayloadFields::wire({{{}}});\n    }}\n",
             } else {
                 String::new()
             };
-            let comparison = cpp_member_wise_equality(
-                &format!("{pascal}{what}"),
-                schema.fields.iter().map(|f| f.id.as_str()),
-            );
+            let comparison =
+                cpp_member_wise_equality(&record_type, schema.fields.iter().map(|f| f.id.as_str()));
+            let with = if calls_a_seam(invoke) { "" } else { " with" };
             defs.push_str(&format!(
-                "/// {role} `<invoke id=\"{id}\">` with (SCE Accepted Subset \u{a7}2.12).\n\
-struct {pascal}{what} {{\n{fields}{wire}\n{comparison}}};\n\n",
+                "/// {role} `<invoke id=\"{id}\">`{with} (SCE Accepted Subset \u{a7}2.12).\n\
+struct {record_type} {{\n{fields}{wire}\n{comparison}}};\n\n",
                 id = invoke.invoke_id,
             ));
         }
     }
-    for (invoke_type, invokes) in &by_type(&typed) {
+    for (invoke_type, invokes) in by_type(&typed)
+        .iter()
+        .filter(|(invoke_type, _)| **invoke_type != crate::forge::seam_call::SEAM_INVOKE_TYPE)
+    {
         let type_pascal = filters::to_pascal_case(invoke_type.to_string());
         let interface = format!("{type_pascal}Invoker");
         let fallback = has_untyped_invoke_of(model, invoke_type);

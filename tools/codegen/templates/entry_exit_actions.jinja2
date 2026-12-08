@@ -901,11 +901,15 @@
                 ::SCE::Core::InvokeHelper::cancelInvokesForState(pendingInvokes_, state);
 {% endif %}
 {% for invoke_info in state.invokes | host_invoker %}
+{# docs/adr/0170: a call of a seam ended where it started, and no host runs
+   anything of it, so its state's exit has nothing to stop. #}
+{% if invoke_info.invoke_id not in (seam_call_sites or {}) %}
                 // W3C SCXML 6.4: the host's invocation ends with the state
                 // that started it. Unconditional here: the engine knows
                 // whether this one ever started and stays silent when it did
                 // not, so the emitted chain needs no bookkeeping of its own.
                 engine.cancelHostInvoke("{{ invoke_info.invoke_type | escape_cpp }}", "{{ invoke_info.invoke_id }}");
+{% endif %}
 {% endfor %}
 {% if state.invokes | scxml or state.invokes | hybrid %}
                 {% for invoke_info in state.invokes | scxml %}

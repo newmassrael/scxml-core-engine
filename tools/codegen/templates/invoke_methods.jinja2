@@ -626,6 +626,60 @@
                 if (pending.state == State::{{ state_id | capitalize }}) {
                     {% for invoke_info in state.invokes | host_invoker %}
                     if (pending.documentId == "{{ invoke_info.invoke_id }}") {
+{% if seam_call_sites and invoke_info.invoke_id in seam_call_sites %}
+{# docs/adr/0170, the amendment for a C++ machine that calls a seam: what the
+   site writes is `seam_call::cpp_call_sites`'s, piece by piece. #}
+{% set site = seam_call_sites[invoke_info.invoke_id] %}
+                        // docs/adr/0170: the machine makes the call
+                        // `{{ site.written }}` itself, here where the invocation
+                        // starts, through the entry the seam's C11 header
+                        // declares over the operation's checked call, and
+                        // delivers what the call answered as the start's
+                        // completion. No invoker serves the type and no
+                        // request is written: each argument is handed over in
+                        // its own type.
+{% if site.can_fail %}
+                        SCE::Forge::AlgorithmFailure sce_failure_;
+{% endif %}
+{% for local in site.locals %}
+                        {{ local }}
+{% endfor %}
+{% if site.can_fail %}
+                        if (SCE_EXPECT_FALSE(sce_failure_.failed())) {
+                            // An argument that could not be computed starts
+                            // nothing.
+                            {{ site.failed }}
+                            return;
+                        }
+{% endif %}
+{% for place in site.places %}
+                        {{ place }}
+{% endfor %}
+                        const int sce_kind = ::{{ site.entry }}({{ site.caller }}{{ site.args }});
+                        if (const auto sce_breach = {{ site.breach }}) {
+                            // The call broke the operation's contract: the
+                            // breach is delivered in place of the completion.
+                            engine.failSeamCall("{{ invoke_info.invoke_id }}", *sce_breach);
+                            return;
+                        }
+{% for check in site.checks %}
+{% if check.hold %}
+                        {{ check.hold }}
+{% endif %}
+                        if (SCE_EXPECT_FALSE({{ check.unheld }})) {
+                            // What the body answered is no value of the type
+                            // the machine holds it in: the completion is
+                            // refused whole, and nothing of it is delivered.
+                            {{ check.refused }}
+                            return;
+                        }
+{% endfor %}
+                        {{ site.record_type }} sce_record{};
+{% for fill in site.fills %}
+                        {{ fill }}
+{% endfor %}
+                        engine.completeSeamCall("{{ invoke_info.invoke_id }}", sce_record.wire());
+{% else %}
                         // W3C SCXML 6.4.1: the host declared this `type`, so
                         // START the invocation rather than refusing it. The id
                         // handed over is the DOCUMENT's, not the per-instance
@@ -896,6 +950,7 @@
                                 Event::Error_execution, ::SCE::Common::ErrorReason::ProcessorUnregistered,
                                 "<invoke> names an invoker the host declared but never registered"));
                         }
+{% endif %}
                         return;
                     }
                     {% endfor %}

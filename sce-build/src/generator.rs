@@ -5504,6 +5504,17 @@ fn render_cpp(
         crate::forge::host_invoker_interface::render_cpp(model, &static_lowering.enums);
     let host_invoke_request_checks =
         crate::forge::host_invoker_interface::cpp_request_checks(model);
+    // docs/adr/0170, the amendment for a C++ machine that calls a seam: the site
+    // that starts each call the machine makes as an invocation, written from
+    // the document as it was parsed, whose `<param>`s are still the expressions
+    // the author wrote, and the entries of the seams' C11 headers the machine
+    // declares and calls through.
+    let seam_call_sites = crate::forge::seam_call::cpp_call_sites(
+        model,
+        &native_machine_name,
+        model.events.contains("error.execution"),
+    )?;
+    let seam_entry_decls = crate::forge::seam_call::cpp_entry_decls(model);
 
     let header_tmpl = env
         .get_template("state_machine.jinja2")
@@ -5527,6 +5538,9 @@ fn render_cpp(
         event_payload_inject_methods => &payload.inject_methods,
         host_invoker_defs => &host_invoker.defs,
         host_invoker_members => &host_invoker.members,
+        // docs/adr/0170: the entries of the seams the machine imports, declared
+        // before its namespace; empty for a machine that imports none.
+        seam_entry_decls => &seam_entry_decls,
         // docs/adr/0109, D9: a record a signing or a seal carries by name is
         // written, and one a verification or an opening reads back is read, by
         // the runtime's record codec.
@@ -5570,6 +5584,9 @@ fn render_cpp(
         base_path => &base_path,
         license_config => &license_val,
         host_invoke_request_checks => &host_invoke_request_checks,
+        // docs/adr/0170: the calls of a seam the machine makes, by the id of the
+        // invocation each is made as.
+        seam_call_sites => &seam_call_sites,
         has_native_actions => native.any,
         has_native_duties => native.has_duty,
         native_actions_interface => &native.interface_name,

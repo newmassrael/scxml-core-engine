@@ -894,6 +894,47 @@ const ENTRY_WITHIN_US: &str = "sce_seam_within_us";
 /// The parameter of an entry the time a late call took is answered through.
 const ENTRY_TOOK_US: &str = "sce_seam_took_us";
 
+/// The entry of an operation of a seam, as a C++ machine that imports the
+/// seam reads it (docs/adr/0170, the amendment for a C++ machine that calls a
+/// seam).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SeamEntry {
+    /// The function, `<seam>_enter_<operation>`.
+    pub(crate) function: String,
+    /// Its declaration, with no `;` after it, the text the seam's C11 header
+    /// declares it by.
+    pub(crate) prototype: String,
+}
+
+/// The entry of the operation `operation` of the seam `m`, a record it
+/// answers read from `records`: the function of external linkage the seam's
+/// C11 header declares over the operation's checked call, whose every
+/// parameter is a type C and C++ spell alike ([`EntryCrossing`]). `None` for
+/// an operation the seam does not declare, and for one that has no entry
+/// ([`EntryShape::of`]).
+pub(crate) fn seam_c_entry(
+    m: &SeamModel,
+    records: &BTreeMap<String, ResultRecord>,
+    operation: &str,
+) -> Option<SeamEntry> {
+    let names = CNames::of(m);
+    let op = m.operations.iter().find(|op| op.name == operation)?;
+    let shape = EntryShape::of(op, records)?;
+    let function = names.entry(&op.name);
+    Some(SeamEntry {
+        prototype: shape.prototype(&function, &names.caller_struct()),
+        function,
+    })
+}
+
+/// The tag of the struct the checked caller of the seam `m` is,
+/// `<seam>_caller`, as C and C++ both name it: what an entry is handed a
+/// pointer to, and what a C++ machine that imports the seam declares and
+/// never completes.
+pub(crate) fn seam_c_caller_tag(m: &SeamModel) -> String {
+    CNames::of(m).caller_tag()
+}
+
 /// The most bytes of the data a breach of the contract of the seam `m` is
 /// delivered with, the JSON a machine's `error.seam.contract` and
 /// `error.seam.timeout` carry (`{"seam":..,"operation":..,"clause":..}` and
@@ -1652,10 +1693,15 @@ impl CNames {
         format!("{}_call_{}", self.prefix, snake(operation))
     }
 
+    /// The tag of the struct the checked caller is, `<seam>_caller`.
+    fn caller_tag(&self) -> String {
+        format!("{}_caller", self.prefix)
+    }
+
     /// The struct the checked caller is, `struct <seam>_caller`, which
     /// [`Self::caller_type`] is the `typedef` of.
     fn caller_struct(&self) -> String {
-        format!("struct {}_caller", self.prefix)
+        format!("struct {}", self.caller_tag())
     }
 
     /// The entry of `operation`, `<seam>_enter_<operation>`.

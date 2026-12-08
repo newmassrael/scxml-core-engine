@@ -1266,6 +1266,46 @@ pub(crate) fn rust_enum_crossing(machine: &str, alias: &str) -> (String, String)
     enum_crossing_function_names(&ty)
 }
 
+/// How a value of an enum a C++ machine holds crosses an entry of a seam's
+/// C11 header (docs/adr/0170, the amendment for a C++ machine that calls a
+/// seam): as the number the enum's document declares for it, since the
+/// machine includes no header of the C11 lane and the seam's header none of
+/// the machine's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CppEnumNumber {
+    /// The machine's own type for the enum ([`StaticTarget::enum_type`]).
+    pub ty: String,
+    /// The integer the enum's document declares its numbers in, as C++
+    /// spells it.
+    pub carrier: &'static str,
+    /// Whether the carrier holds every number 64 bits hold, so no number an
+    /// entry answers is outside it.
+    pub wide: bool,
+    /// The function that answers the number of a value.
+    pub to_number: String,
+    /// The function that answers the value a number declares, or nothing
+    /// for a number no variant declares.
+    pub from_number: String,
+}
+
+/// How a value of the enum `model`, which the C++ machine `machine` holds as
+/// `alias`, crosses an entry of a seam's C11 header ([`CppEnumNumber`]): the
+/// two functions [`StaticTarget::enum_number_symbols`] names of the machine's
+/// own type, which [`lower`] declares for every enum such a call carries.
+pub(crate) fn cpp_enum_number(machine: &str, alias: &str, model: &EnumModel) -> CppEnumNumber {
+    let ty = CppTarget
+        .enum_type(machine, alias)
+        .expect("a C++ machine holds every enum in a type of its own");
+    let (to_number, from_number) = CppTarget.enum_number_symbols(&ty, model);
+    CppEnumNumber {
+        carrier: crate::forge::generator::cpp_type(&model.underlying_type),
+        wide: matches!(model.underlying_type, SceType::Uint64 | SceType::Int64),
+        ty,
+        to_number,
+        from_number,
+    }
+}
+
 /// Why a field of an event schema cannot be a property of the struct Swift holds a
 /// record, or the payload of an event, in: a field that may be absent over an element
 /// Swift does not spell (a byte string). `None` for a field it writes. The one answer
@@ -4797,13 +4837,26 @@ pub trait StaticTarget {
     }
     /// Whether the machine hands a call of a seam it makes as an invocation
     /// each argument in its own type, where the call is made
-    /// ([`crate::forge::seam_call::c11_call_sites`]), and so writes no request
+    /// ([`crate::forge::seam_call::c11_call_sites`],
+    /// [`crate::forge::seam_call::cpp_call_sites`]), and so writes no request
     /// of it: the `<param>`s of such an invocation are then left as written,
-    /// for that site to lower. `false` for a target whose start site reads the
-    /// request the build derives of the operation, which its `<param>`s are
-    /// lowered into as a typed request's are.
+    /// for that site to lower, and a byte string or a text of any call of a
+    /// seam is lowered as a host is handed one, for the seam's own type to be
+    /// filled from ([`lower_static_argument_as`]). `false` for a target whose
+    /// start site reads the request the build derives of the operation, which
+    /// its `<param>`s are lowered into as a typed request's are.
     fn hands_a_seam_call_its_arguments(&self) -> bool {
         false
+    }
+    /// Whether a value of an enum a call of a seam carries crosses into the
+    /// type the enum document's generation declares on its way to the seam
+    /// ([`Self::enum_crossing_def`]), which the seam's unit takes it in
+    /// (docs/adr/0170, the amendment for the first seam written above another,
+    /// item 1). `false` for a target whose machine hands the seam the number
+    /// the document declares for the value, and so names no unit of the enum's
+    /// document for the call.
+    fn seam_call_crosses_enum_units(&self) -> bool {
+        true
     }
 }
 
@@ -13852,7 +13905,12 @@ pub fn lower(
         // ... and each enum a call of a seam carries, which the call hands the
         // seam in the type its unit takes and takes back from it (docs/adr/0170,
         // the amendment for the first seam written above another, item 1).
-        .chain(seam_enums.iter().map(String::as_str))
+        .chain(
+            seam_enums
+                .iter()
+                .filter(|_| target.seam_call_crosses_enum_units())
+                .map(String::as_str),
+        )
         .collect();
     for alias in crossed {
         let (Some(model), Some(ty)) = (held_enums.get(alias), target.enum_type(machine, alias))
@@ -17702,6 +17760,19 @@ impl StaticTarget for CppTarget {
     }
     fn name(&self) -> &'static str {
         "C++"
+    }
+    // docs/adr/0170, the amendment for a C++ machine that calls a seam: the
+    // machine calls the entry of the seam's C11 header, which takes a text as
+    // its characters and a byte string as its bytes, so the site hands the
+    // entry the typed value and writes no request.
+    fn hands_a_seam_call_its_arguments(&self) -> bool {
+        true
+    }
+    // An entry takes and answers a value of an enumeration as the number its
+    // document declares for it ([`cpp_enum_number`]): a C++ machine includes
+    // no unit of the enumeration's document for a call of a seam.
+    fn seam_call_crosses_enum_units(&self) -> bool {
+        false
     }
     // The policy holds the turn's sample, which `openTurn` takes as the engine opens
     // the turn (docs/adr/0172, D2 and D3): the instant in `sce_now_ms_` and each
@@ -29278,9 +29349,11 @@ pub(crate) fn lower_static_argument(
 /// string or a text is lowered borrowed, as a place that copies it through its
 /// own constructor takes it ([`crate::forge::expr::transpile_into_copied`]),
 /// with the bound validation proved of it ([`StaticArgument::bound`]); on C11
-/// it is lowered as a host's argument is, a text as its characters and a byte
-/// string as the view of it, which the seam's own type is filled from
-/// (docs/adr/0170, the amendment for a C11 machine that calls a seam).
+/// and C++ it is lowered as a host's argument is (on C11 a text as its
+/// characters and a byte string as the view of it, on C++ each as the list
+/// the machine holds), which the seam's own type is filled from
+/// (docs/adr/0170, the amendment for a C11 machine that calls a seam and the
+/// amendment for a C++ machine that calls a seam).
 pub(crate) fn lower_static_argument_as(
     scope: &StaticScope,
     event: Option<(&str, Option<&EntrySchema>)>,
@@ -29337,8 +29410,9 @@ fn lower_static_argument_into(
     // argument is handed to the host by the one rule of a host's argument, which
     // lends a text and a byte string as the type the method takes them in. C11
     // has no constructor that borrows: the buffer a seam holds a byte string or
-    // a text in is filled from the view or the characters a host is handed.
-    let lowered = if bound.is_some() && lang != Language::C11 {
+    // a text in is filled from the view or the characters a host is handed, by
+    // a C11 machine and by the entry of the seam's header a C++ machine calls.
+    let lowered = if bound.is_some() && !target.hands_a_seam_call_its_arguments() {
         crate::forge::expr::transpile_into_copied(
             &arg.expr,
             target.expr_target(),
@@ -29432,6 +29506,29 @@ pub(crate) fn argument_failure(
             "expressionFailed",
             &format!("{construct}: an integer operation overflowed or failed"),
         )
+    } else {
+        String::new()
+    })
+}
+
+/// What `lang`'s machine `machine` runs where the call of a seam it made as
+/// `construct` started answered a value the type the machine holds it in does
+/// not hold, `why` saying which (docs/adr/0170, the amendment for a C++
+/// machine that calls a seam): `error.execution` naming the construct when the
+/// document declares that event (`raises_error`), as an event whose data is no
+/// value of its declared payload is refused, and nothing otherwise, since
+/// nothing could match one. `None` for a backend that does not lower the
+/// model.
+pub(crate) fn answer_refusal(
+    lang: Language,
+    machine: &str,
+    raises_error: bool,
+    construct: &str,
+    why: &str,
+) -> Option<String> {
+    let target = target_for(lang)?;
+    Some(if raises_error {
+        target.raise_execution_error(machine, "payloadRefused", &format!("{construct}: {why}"))
     } else {
         String::new()
     })
