@@ -23,7 +23,7 @@
 //! A frame, or a value of one, that raises no event is a refusal
 //! (docs/adr/0111, D2). A link that names the event its refusals are posted as
 //! (`<sce:refused event>`) hands the machine each one with the record
-//! `sce:std/link/refusal.scxml`, and beside its fields the two the link itself
+//! `sce:std/link/link_refusal.scxml`, and beside its fields the two the link itself
 //! types: `path`, an enum of the link's own with a value for each codec that
 //! can refuse ([`RefusalCodecs`]) and one for a frame no row holds for, and
 //! `header`, the framer's record view where the framer read it.
@@ -874,7 +874,7 @@ struct LinkRefusal {
     /// The event each is posted as.
     event: String,
     /// The record the event carries: the fields of
-    /// `sce:std/link/refusal.scxml`, the link's path and, where the framer
+    /// `sce:std/link/link_refusal.scxml`, the link's path and, where the framer
     /// says a field, its record view as an optional `header`.
     record: Derived,
     /// The codecs a refusal names ([`RefusalCodecs`]).
@@ -886,7 +886,7 @@ struct LinkRefusal {
 
 /// What a machine's own imports give the typing of a link it imports: the
 /// record a handle is, under the alias it holds it by, and the records
-/// `sce:std/link/opened.scxml`, `sce:std/link/refusal.scxml` and
+/// `sce:std/link/opened.scxml`, `sce:std/link/link_refusal.scxml` and
 /// `sce:std/link/backpressure.scxml`, each where it imports it.
 struct Standard<'m> {
     slot: &'m str,
@@ -1173,7 +1173,7 @@ fn link_signal(link: &LinkModel, event: &str, standard: &Standard<'_>) -> Result
 /// The refusals of `link`, imported as `alias` and posted as `event`, as a
 /// machine holds them (docs/adr/0111, D2): the handle of the instance, as a
 /// row's record holds it, the link's own `path`, the fields of the record
-/// `sce:std/link/refusal.scxml` and, where the framer says a field, the
+/// `sce:std/link/link_refusal.scxml` and, where the framer says a field, the
 /// framer's record view as an optional `header`.
 fn link_refusal(
     link: &LinkModel,
@@ -1547,7 +1547,7 @@ pub fn type_rows(
 ///   imports, since its text names a path as it names a variant of one of
 ///   those;
 /// - the enum document of `reason`, which the record
-///   `sce:std/link/refusal.scxml` imports, noted for each link's own refusal
+///   `sce:std/link/link_refusal.scxml` imports, noted for each link's own refusal
 ///   event, so the field is named as every schema's enum field is
 ///   ([`crate::forge::event_schema_check::name_schema_enums`]).
 ///

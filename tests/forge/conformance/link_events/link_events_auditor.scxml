@@ -4,7 +4,7 @@
 <!--
   A machine that is told what the link it imports refused (docs/adr/0111, D2):
   link_events_audited.scxml, as `audited`, posts each refusal as
-  audited.refused, with the record sce:std/link/refusal.scxml as the machine
+  audited.refused, with the record sce:std/link/link_refusal.scxml as the machine
   holds it:
 
     * `link`, the handle of the instance the frame came in on, kept in `peer`;

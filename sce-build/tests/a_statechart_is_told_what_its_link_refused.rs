@@ -4,7 +4,7 @@
 //! A statechart that imports a link which names the event its refusals are
 //! posted as (docs/adr/0111, D2, as amended 2026-12-08): each frame, or value
 //! of one, the link's framer, a row's codec or every row refuses is an event of
-//! the machine, whose data is the record `sce:std/link/refusal.scxml` as the
+//! the machine, whose data is the record `sce:std/link/link_refusal.scxml` as the
 //! machine holds it: the handle of the instance as `link`, the link's own
 //! `path`, the standard record's `reason`, `offset`, `closes` and `untold`,
 //! and the framer's view as an optional `header`.
@@ -505,7 +505,7 @@ fn a_link_that_posts_its_refusals_brings_their_record_into_the_run() {
             .collect()
     };
     let auditor = reached("link_events_auditor.scxml");
-    for unit in ["link_events_audited", "refusal", "refusal_reason"] {
+    for unit in ["link_events_audited", "link_refusal", "refusal_reason"] {
         assert!(
             auditor.iter().any(|name| name == unit),
             "{unit} is reached: {auditor:?}"
@@ -513,7 +513,7 @@ fn a_link_that_posts_its_refusals_brings_their_record_into_the_run() {
     }
     let sessions = reached("link_events_sessions.scxml");
     assert!(
-        !sessions.iter().any(|name| name == "refusal"),
+        !sessions.iter().any(|name| name == "link_refusal"),
         "a link that posts no refusal names no record of one: {sessions:?}"
     );
 }

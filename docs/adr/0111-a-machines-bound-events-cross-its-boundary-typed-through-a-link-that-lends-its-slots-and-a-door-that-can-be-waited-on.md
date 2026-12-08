@@ -335,7 +335,7 @@ events its rows raise.
   whose size is then the largest payload of an event the machine receives.
 - **A refusal is a typed record, posted where it happened.** A frame or message its framer or its row's codec
   refuses raises no event of the row. A link may declare `<sce:refused event="E"/>`; each refusal is then posted as
-  `E` with `_event.origin` the link instance and the record `sce:std/link/refusal.scxml`:
+  `E` with `_event.origin` the link instance and the record `sce:std/link/link_refusal.scxml`:
   - `path`, an enum the generator writes from the link's codec set: the framer, each row's codec, and each entry
     within them that can refuse (an extension's entry and a body's are two values), so the machine distinguishes an
     extension's failure from a body's (zenoh's `GENERIC` and `INVALID`), which a byte offset cannot;
@@ -1282,7 +1282,7 @@ and it is the next step.
   or text field of the record borrows the instance's rx slot and is not copied, an assignment to a variable copies it
   under that variable's bound, and the slot returns when the last event of its frame and every output borrowing from
   it are done (D4). Off the drive it posts the owned record through ADR 0084's door. The refusal record crosses into
-  the machine as `sce:std/link/refusal.scxml` with the link's own `path` enum and its framer's view as `header`.
+  the machine as `sce:std/link/link_refusal.scxml` with the link's own `path` enum and its framer's view as `header`.
 - **What remains**, as the next step, in this order: the receive coupling in Rust and C11; the refusal latch; the
   backpressure policies of the inbox; `<send type="sce:link">`; listeners in the machine and in `LinkChannel.tla`;
   and `link_events_sessions` talking to itself over a loopback link in Rust and C11, the same scenario's trace
@@ -1328,7 +1328,7 @@ here.
   `_event.data` as JSON, so for such a machine the coupling writes it beside the typed data, lent
   (`process_event_with_wire`) or posted (`InboxInput::external_typed_with_data`).
 - **What remains of the coupling**, before the rest of step 5's order: C11, which waits on ADR 0124's lend in the
-  C11 machine (`process_with`); and the refusal record crossing into the machine as `sce:std/link/refusal.scxml`,
+  C11 machine (`process_with`); and the refusal record crossing into the machine as `sce:std/link/link_refusal.scxml`,
   with the link's own path enum and its framer's view as `header`.
 
 ## Amendment, 2026-12-07: a build runs a document's test vectors
@@ -1398,7 +1398,7 @@ is recorded here.
 - **What remains of the C11 coupling**: the post off the drive. The C11 inbox writes an input in its slot through a
   writer that cannot fail (`sce_inbox_post_with`), and a row's record can fail to be made, so the post waits on a
   writer that can give its slot back. Then, before the rest of step 5's order, the refusal record crossing into the
-  machine as `sce:std/link/refusal.scxml`.
+  machine as `sce:std/link/link_refusal.scxml`.
 
 ## Amendment, 2026-12-08: the post off the drive, in C11
 
@@ -1435,7 +1435,7 @@ can give its slot back. It is written without one, and the decisions are recorde
   record always fits it. For a row whose record holds a byte string lent the JSON is what the slot keeps, in every
   build.
 - **What remains**, before the rest of step 5's order: the refusal record crossing into the machine as
-  `sce:std/link/refusal.scxml`, with the link's own path enum and its framer's view as `header`.
+  `sce:std/link/link_refusal.scxml`, with the link's own path enum and its framer's view as `header`.
 
 ## Amendment, 2026-12-08: a refusal crosses into the machine
 
@@ -1446,12 +1446,17 @@ decision is recorded here.
 - **`E` is an event of the machine, raised by its link's coupling.** It is typed as a row's event is: no host injects
   it, no other producer posts it, and its record carries the handle of the instance as `link`, which the engine holds
   to the link's table where it takes the event. D2's `_event.origin` is that field, as it is for a row.
-- **The standard record holds what every link's refusal says alike.** `sce:std/link/refusal.scxml` declares `reason`,
+- **The standard record holds what every link's refusal says alike.** `sce:std/link/link_refusal.scxml` declares `reason`,
   `offset` (a `uint32`, the bytes of the frame read) and `closes`. The machine holds it with what the link itself
   adds: `link` and `path` before its fields, and `header` after them. `dropped` is not carried, as the pump's
   refusal carries none. `closes` is the link's own where its refusal has the field, a link whose stream can lose
   where its frames start (the amendment of 2026-12-07), and false for the refusal of any other link, which has none:
   the machine reads which it is from the link's framer as the link's own generation does (`refusal_closes`).
+  The document is named `link_refusal`, for the link: `sce:std/lift/refusal.scxml` is the record a lift keeps why not
+  in, the unit a document is written as is named for the document on every backend, and a target that generates
+  both directories of the library into one namespace (the SwiftPM target of `backends/swift/tests`) would hold two
+  units of one name. A standard document's name is its own across the library, and a test holds it
+  (`every_standard_document_has_a_name_no_other_has`).
 - **`path` is an enum of the link's own, and no document.** Its variants are the codecs the link's refusals name, each
   by the alias the link imports it under (the framer first, then each codec a row decodes by, in the order the rows
   first name them), and `noRow` last, numbered from 0: the values the C11 link gives its own path. One list
@@ -1467,7 +1472,7 @@ decision is recorded here.
   framer read the frame and nothing where the framer itself refused. A link whose framer says no field has no
   `header`, as a row of such a link has none.
 - **The record is imported only where a link posts its refusals.** A document that imports a link whose
-  `<sce:refused>` is declared imports `sce:std/link/refusal.scxml` whether its text does or not; one whose links
+  `<sce:refused>` is declared imports `sce:std/link/link_refusal.scxml` whether its text does or not; one whose links
   declare none imports nothing more, and its machine is the one it was. The link's own document is what names the
   record in a run's closure, so a run that generates the machine reaches the record through its link.
 - **The Rust coupling has two more methods for such a link.** `refused_<link>(link, refusal)` on the engine, which
@@ -1539,7 +1544,7 @@ it. The latch is now written. Writing it decided the following.
   session the tree does not hold, never for room. A Rust machine therefore holds no latch, and its record says so
   (below). The bounded Rust inbox (`BoundedInbox`) has no coupling of a link yet; its latch is written with that
   coupling.
-- **The record says how many it stands for: `untold`.** `sce:std/link/refusal.scxml` gains `untold`, a `uint32`: how
+- **The record says how many it stands for: `untold`.** `sce:std/link/link_refusal.scxml` gains `untold`, a `uint32`: how
   many later refusals of the instance the latch counted into this one. It is 0 of a refusal the inbox took and of one
   processed under the drive, and always 0 in Rust. A machine that must know of every refusal reads it; one that
   closes the link on any refusal does not need to. This is the count D2 names, carried where the machine reads

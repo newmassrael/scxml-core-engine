@@ -4135,7 +4135,7 @@ pub const LINK_CLOSED_SRC: &str = "sce:std/link/closed.scxml";
 /// imports declares `<sce:refused>`. The record of a link's own refusal event
 /// holds its fields, and beside them the link's `path` and its framer's view
 /// as `header` (`crate::forge::link_rows::type_rows`).
-pub const LINK_REFUSAL_SRC: &str = "sce:std/link/refusal.scxml";
+pub const LINK_REFUSAL_SRC: &str = "sce:std/link/link_refusal.scxml";
 
 /// The record the event a link signals its backpressure by carries
 /// (docs/adr/0111, D2), which a document imports by this name, whether its text
