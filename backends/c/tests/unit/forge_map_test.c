@@ -78,6 +78,21 @@ SCE_MAP_NESTED_DECLARE(world_map, uint8_t, region_map, 2u, sce_map_key_uint8)
 SCE_SET_DECLARE(peer_set, uint32_t, 2u, sce_map_key_uint32)
 SCE_MAP_NESTED_DECLARE(peers_map, uint16_t, peer_set, 2u, sce_map_key_uint16)
 
+// docs/adr/0108, D13 item 2: a map whose value is a record that holds a map and a set, each
+// started where the record stands under a seed of its own.
+typedef struct {
+    uint32_t id;
+    face_map_t faces;
+    peer_set_t peers;
+} hat_t;
+
+static void hat_start_maps(hat_t *value, sce_map_seed_t seed) {
+    face_map_start(&value->faces, sce_map_seed_derive(seed, 1u));
+    peer_set_start(&value->peers, sce_map_seed_derive(seed, 2u));
+}
+
+SCE_MAP_HOLDING_DECLARE(hat_map, uint16_t, hat_t, 2u, sce_map_key_uint16, hat_start_maps)
+
 static int failures = 0;
 
 static void expect(bool holds, const char *what) {
@@ -1049,6 +1064,90 @@ static void a_lent_set_and_a_lent_map_of_maps_are_written_as_owned_ones_are(void
     expect(through.found && face_holds(through.value, 10u, 100u), "a read through the lent map finds face 10");
 }
 
+// docs/adr/0108, D13 item 2: a map whose values are records that hold maps. The record a read
+// at an absent key gives, and the record of an entry put in place, hold started empty maps,
+// each under a seed of its own drawn from the outer map's; a record assigned into an entry
+// whole is a copy that keeps what it held and its seeds, written apart from the record it
+// copied; the map is taken whole with each record as it holds it; and the lent map of the same
+// type starts its records the same way.
+static void a_map_of_records_that_hold_maps_starts_each_map_where_it_stands(void) {
+    static hat_map_t hats;
+    static hat_map_t copy;
+    static hat_t hat;
+    static hat_map_lent_t lent;
+    static hat_map_lent_slot_t lent_runs[2];
+    const uint16_t first = 1u;
+    const sce_map_seed_t inner = sce_map_seed_of_inner(SEED);
+    sce_map_put_outcome_t outcome = SCE_MAP_PUT_FULL;
+    hat_map_start(&hats, SEED);
+    // The record a read at an absent key gives holds started maps.
+    const sce_map_found_t missing = sce_map_lookup(&hats, SCE_MAP_KEY_UINT(5), sce_map_key_uint64);
+    const hat_t *absent = (const hat_t *)missing.value;
+    expect(!missing.found && absent == &hats.absent, "an absent hat gives the absent record");
+    expect(hats.absent.faces.core.layout == face_map_layout() && hats.absent.peers.core.layout == peer_set_layout(),
+           "each map of the absent record is started");
+    expect(same_seed(hats.absent.faces.core.seed, sce_map_seed_derive(inner, 1u)) &&
+               same_seed(hats.absent.peers.core.seed, sce_map_seed_derive(inner, 2u)),
+           "each map of the absent record is seeded apart, from the outer map");
+    expect(sce_map_count(&absent->faces) == 0u &&
+               !sce_map_holds(&absent->peers, SCE_MAP_KEY_UINT(1), sce_map_key_uint64),
+           "len and has through the absent record find nothing");
+    // An entry put in place holds a record of started empty maps.
+    hat_t *held = hat_map_put_entry(&hats, 1u, &outcome);
+    expect(held != NULL && outcome == SCE_MAP_PUT_INSERTED, "hat 1 is inserted");
+    if (held == NULL) {
+        return;
+    }
+    expect(held->id == 0u && held->faces.core.layout == face_map_layout() && sce_map_count(&held->faces) == 0u &&
+               held->peers.core.layout == peer_set_layout(),
+           "hat 1 holds started empty maps");
+    expect(same_seed(held->faces.core.seed, sce_map_seed_derive(inner, 1u)), "hat 1's maps are seeded from the outer");
+    // A record assigned whole is a copy that keeps what it held and its seeds.
+    hat.id = 7u;
+    hat_start_maps(&hat, OTHER_SEED);
+    expect(face_map_put(&hat.faces, 10u, 100u) == SCE_MAP_PUT_INSERTED, "face 10 is put into the record");
+    *held = hat;
+    expect(held->id == 7u && face_holds(&held->faces, 10u, 100u), "the entry holds the record's faces");
+    expect(same_seed(held->faces.core.seed, sce_map_seed_derive(OTHER_SEED, 1u)),
+           "the copy keeps the seed of the record it copies");
+    // The copy is written where it stands, apart from the record it copied.
+    hat_t *found = hat_map_value_mut(&hats, &first, NULL);
+    expect(found == held, "the mutable lookup finds hat 1 where it stands");
+    expect(face_map_put(&found->faces, 11u, 110u) == SCE_MAP_PUT_INSERTED, "face 11 is put in place");
+    expect(peer_set_put(&found->peers, 42u) == SCE_MAP_PUT_INSERTED, "a peer is put in place");
+    expect(sce_map_count(&hat.faces) == 1u && !face_holds(&hat.faces, 11u, 110u), "the record put is as it was");
+    const sce_map_found_t through = sce_map_lookup(&hats, SCE_MAP_KEY_UINT(1), sce_map_key_uint64);
+    const hat_t *seen = (const hat_t *)through.value;
+    expect(through.found && face_holds(&seen->faces, 11u, 110u) &&
+               sce_map_holds(&seen->peers, SCE_MAP_KEY_UINT(42), sce_map_key_uint64),
+           "a read through the map finds what was put in place");
+    // The map taken whole holds each record as it was held, and its own absent record.
+    hat_map_start(&copy, OTHER_SEED);
+    hat_map_assign(&copy, &hats);
+    const hat_t *copied = hat_map_value_mut(&copy, &first, NULL);
+    expect(copied != NULL && copied != held && copied->id == 7u && face_holds(&copied->faces, 10u, 100u) &&
+               face_holds(&copied->faces, 11u, 110u),
+           "the copy holds hat 1 whole");
+    expect(copy.absent.faces.core.layout == face_map_layout() && sce_map_count(&copy.absent.faces) == 0u,
+           "the copy's absent record is its own, started empty");
+    // A present key put again holds a record of started empty maps, in its place.
+    hat_t *emptied = hat_map_put_entry(&hats, 1u, &outcome);
+    expect(emptied == held && outcome == SCE_MAP_PUT_REPLACED, "hat 1 again is replaced where it stands");
+    expect(emptied->id == 0u && emptied->faces.core.layout == face_map_layout() && sce_map_count(&emptied->faces) == 0u,
+           "a replaced hat holds started empty maps");
+    // The lent map of the same type.
+    expect(hat_map_init_over(&lent, SEED, lent_runs, 2u, 2u), "a map of records lent two slots is made");
+    expect(lent.absent.faces.core.layout == face_map_layout() && lent.absent.peers.core.layout == peer_set_layout(),
+           "the absent record of a lent map is started");
+    hat_t *lent_hat = hat_map_lent_put_entry(&lent, 3u, &outcome);
+    expect(lent_hat != NULL && outcome == SCE_MAP_PUT_INSERTED, "hat 3 is inserted into the lent map");
+    if (lent_hat != NULL) {
+        expect(lent_hat->peers.core.layout == peer_set_layout() &&
+                   same_seed(lent_hat->faces.core.seed, sce_map_seed_derive(inner, 1u)),
+               "a record put into the lent map holds started maps seeded from the outer");
+    }
+}
+
 int main(void) {
     siphash_meets_the_reference_vectors();
     keys_are_equal_by_their_canonical_bytes();
@@ -1073,6 +1172,7 @@ int main(void) {
     a_slot_whose_generation_would_wrap_is_retired();
     a_copy_for_a_walk_of_a_lent_map_holds_it_as_it_was();
     a_lent_set_and_a_lent_map_of_maps_are_written_as_owned_ones_are();
+    a_map_of_records_that_hold_maps_starts_each_map_where_it_stands();
     if (failures != 0) {
         (void)fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

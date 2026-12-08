@@ -1316,7 +1316,8 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
  * that take its key and value by type. `B` is at least 1, and twice it an array length of
  * 32-bit cells. The value a read at an absent key gives is the zero value the map holds
  * beside its slots. A map whose value is a map or a set is declared with
- * `SCE_MAP_NESTED_DECLARE`, whose empty value is started rather than zero. The lent map of
+ * `SCE_MAP_NESTED_DECLARE`, and one whose value is a record that holds a map or a set with
+ * `SCE_MAP_HOLDING_DECLARE`, whose empty value is started rather than zero. The lent map of
  * the same key, value and bound, `prefix##_lent_t` (docs/adr/0154), is made by
  * `prefix##_init_over` or `prefix##_init_over_indexed` and put by `prefix##_lent_put`, and
  * `prefix##_lent_put_slot` answers the slot each entry is held in. */
@@ -1401,6 +1402,52 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
                 INNER##_assign(value, &from->slots[at - 1u].value);                                                    \
             }                                                                                                          \
         }                                                                                                              \
+    }
+
+/* The type `prefix##_t` of a map of at most `B` entries, each a key of `K` and a value of
+ * `V`, a record that holds a map or a set at any depth (docs/adr/0108, D13 item 2), declared
+ * as `SCE_MAP_DECLARE` declares a map. `START` names the function that starts each map and set
+ * a record of `V` holds where the record stands, `void START(V *value, sce_map_seed_t seed)`,
+ * each under a seed of its own drawn from `seed`. Each value the map holds is a record whose
+ * maps are started: the value of a key put by `prefix##_put_entry` is zero but for its maps,
+ * each started empty under a seed drawn from the outer map's (`sce_map_seed_of_inner`), and
+ * is written where it stands through `prefix##_value_mut`; a record assigned into it whole is
+ * a copy that keeps the seeds of the record it copies, a map that holds its own arrays naming
+ * no address of its own; and the value a read at an absent key gives is a record of started
+ * empty maps, which a read through finds nothing in. No value is put through a frame, so
+ * `prefix##_put` is not declared. `prefix##_assign` takes a map of this type whole, each record
+ * as `from` holds it. The lent map of the same type is made and put the same way
+ * (`prefix##_init_over`, `prefix##_lent_put_entry`). */
+#define SCE_MAP_HOLDING_DECLARE(prefix, K, V, B, FEED, START)                                                          \
+    SCE_MAP_TYPE_(prefix, K, V, B, FEED)                                                                               \
+    SCE_MAP_LENT_INIT_(prefix, START(&map->absent, sce_map_seed_of_inner(seed)))                                       \
+    /* The empty map, each map of the record a read at an absent key gives started empty under                         \
+     * a seed drawn from `seed`. */                                                                                    \
+    static inline void prefix##_start(prefix##_t *map, sce_map_seed_t seed) {                                          \
+        sce_map_start(map, prefix##_layout(), seed);                                                                   \
+        START(&map->absent, sce_map_seed_of_inner(seed));                                                              \
+    }                                                                                                                  \
+    /* `sce_map_put_entry` of a key of `K`: the record of the key zero but for its maps, each                          \
+     * started empty under a seed drawn from the map's, to be written in place, or NULL when the                       \
+     * map is full. */                                                                                                 \
+    static inline V *prefix##_put_entry(prefix##_t *map, K key, sce_map_put_outcome_t *outcome) {                      \
+        V *value = (V *)sce_map_put_entry(map, &key, sizeof(K), outcome);                                              \
+        if (value != NULL) {                                                                                           \
+            START(value, sce_map_seed_of_inner(map->core.seed));                                                       \
+        }                                                                                                              \
+        return value;                                                                                                  \
+    }                                                                                                                  \
+    /* `prefix##_put_entry` of the lent map of this type. */                                                           \
+    static inline V *prefix##_lent_put_entry(prefix##_lent_t *map, K key, sce_map_put_outcome_t *outcome) {            \
+        V *value = (V *)sce_map_put_entry(map, &key, sizeof(K), outcome);                                              \
+        if (value != NULL) {                                                                                           \
+            START(value, sce_map_seed_of_inner(map->core.seed));                                                       \
+        }                                                                                                              \
+        return value;                                                                                                  \
+    }                                                                                                                  \
+    /* `sce_map_assign` of a map of this type: each record taken whole, with the maps it holds. */                     \
+    static inline void prefix##_assign(prefix##_t *to, const prefix##_t *from) {                                       \
+        sce_map_assign(to, from);                                                                                      \
     }
 
 /* The type `prefix##_t` of a set of at most `B` keys of `K`, the map whose entries carry no
