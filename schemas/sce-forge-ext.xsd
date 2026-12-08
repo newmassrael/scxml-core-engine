@@ -1103,10 +1103,14 @@
     </xs:complexType>
   </xs:element>
 
+  <!-- docs/adr/0214, the amendment of 2026-12-09, S1: `sessions`, how many
+       sessions of a machine the deployment runs as a keyed pool or an open
+       machine the product holds, a count above 0. -->
   <xs:element name="member">
     <xs:complexType>
       <xs:attribute name="machine" type="xs:string"/>
       <xs:attribute name="exploration" type="xs:string"/>
+      <xs:attribute name="sessions" type="xs:string"/>
     </xs:complexType>
   </xs:element>
 
