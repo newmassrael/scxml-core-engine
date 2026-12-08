@@ -50,12 +50,26 @@
 //! environment: an answer is an event from outside like any other, and each
 //! event the machine takes that the exploration gives none of is a bound a
 //! verdict that holds names (D3), never an answer assumed not to come.
+//!
+//! An assumption that ties what comes to what the machine sent (an answer
+//! comes only to a question, once each) reads counts of what crossed the
+//! interface (docs/adr/0214, D12): `cameCount('<event>')`, the events of
+//! that name that came before the one now coming, and
+//! `sentCount('<destination>', '<event>')`, the sends of that event to that
+//! destination made so far. A guarantee that discharges such an assumption
+//! reads the same counts, what came being what had come when the macrostep
+//! it observes began. Three
+//! history variables hold them, `sentSoFar`, `cameSoFar` and `cameBefore`;
+//! a count is compared only with a count of the other side, so a count of
+//! what was sent is held at most one past the most events that come and the
+//! search stays as finite as the machine's own.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::ecmascript::parser::parse_expression;
-use crate::ecmascript::{Expr, ExprKind, UnaryOp};
+use crate::ecmascript::{BinOp, Expr, ExprKind, UnaryOp};
 use crate::forge::error::{ForgeError, Located};
 use crate::forge::model::{
     ExplorationModel, ForgeDocument, JudgedSubject, PropertiesModel, PropertyForm,
@@ -620,6 +634,172 @@ pub(super) struct Contract {
     /// Each `<sce:always>` guarantee, by its `sce:req`, with its condition
     /// over the observation `obs`.
     pub(super) kept: Vec<(String, String)>,
+    /// The counts of what crossed the machine's interface its conditions
+    /// read (docs/adr/0214, D12), numbered as the module holds them.
+    pub(super) counted: Counted,
+    /// The `sce:req` of each `<sce:always>` assumption that reads a count,
+    /// whose condition is then over `e`, `sentSoFar` and `cameSoFar`.
+    pub(super) assumed_counts: BTreeSet<String>,
+    /// The `sce:req` of each `<sce:always>` guarantee that reads a count,
+    /// whose condition is then over `sentSoFar` and `cameBefore`.
+    pub(super) kept_counts: BTreeSet<String>,
+}
+
+/// The counts of what crossed a machine's interface its conditions read
+/// (docs/adr/0214, D12), each numbered from 1 in the order first read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Counted {
+    /// Each destination and event a `sentCount()` reads: the sends of that
+    /// event that destination names (`Sent::destination`).
+    pub(super) sent: Vec<(String, String)>,
+    /// Each event a `cameCount()` reads, by its name.
+    pub(super) came: Vec<String>,
+}
+
+impl Counted {
+    fn is_empty(&self) -> bool {
+        self.sent.is_empty() && self.came.is_empty()
+    }
+
+    /// The number of the count of the sends of `event` to `destination`.
+    fn sent_at(&mut self, destination: &str, event: &str) -> usize {
+        let known = self
+            .sent
+            .iter()
+            .position(|(to, sent)| to == destination && sent == event);
+        known.unwrap_or_else(|| {
+            self.sent.push((destination.to_string(), event.to_string()));
+            self.sent.len() - 1
+        }) + 1
+    }
+
+    /// The number of the count of the events named `event` that came.
+    fn came_at(&mut self, event: &str) -> usize {
+        let known = self.came.iter().position(|came| came == event);
+        known.unwrap_or_else(|| {
+            self.came.push(event.to_string());
+            self.came.len() - 1
+        }) + 1
+    }
+}
+
+/// The call a condition counts the sends the machine made by
+/// (docs/adr/0214, D12).
+pub(super) const SENT_COUNT: &str = "sentCount";
+
+/// The call a condition counts the events that came to the machine by
+/// (docs/adr/0214, D12).
+pub(super) const CAME_COUNT: &str = "cameCount";
+
+/// Why a count is refused where it is not compared with a count of the other
+/// side of the interface.
+const COUNT_COMPARED: &str = "a count compared with what is no count of the other side of the \
+     machine's interface, which has no translation: a condition compares a sentCount() with a \
+     cameCount(), each the whole of its side of the comparison, since what came is at most the \
+     most events the exploration lets come and what was sent is held one past it \
+     (docs/adr/0214, D12)";
+
+/// Why a count is refused where no condition of the moment reads one.
+const COUNT_NOT_READ: &str = "a count of what crossed the machine's interface, which only the \
+     condition of an <sce:always> assumption or guarantee reads (docs/adr/0214, D12)";
+
+/// Why a count is refused in a property that is no `<sce:always>`.
+const COUNTS_ALWAYS: &str = "a count of what crossed the machine's interface in a property \
+     that is no <sce:always>, which has no translation: a count is read where an event comes and \
+     where a macrostep is observed, and the assumption it serves and the guarantee that \
+     discharges it are each a condition of that moment (docs/adr/0214, D12)";
+
+/// Why a count is refused where the environment waits for the machine to
+/// settle.
+const COUNTS_SETTLED: &str = "a count of what crossed the machine's interface where the \
+     environment waits for the machine to settle (<sce:arrival when=\"settled\"/>), which \
+     counts no arrivals: no most holds the counts, and the search would not end \
+     (docs/adr/0214, D12)";
+
+/// The count call `expr` is, by its name.
+pub(super) fn count_call(expr: &Expr) -> Option<&str> {
+    let ExprKind::Call { callee, .. } = &expr.kind else {
+        return None;
+    };
+    match &callee.kind {
+        ExprKind::Ident(name) if name == SENT_COUNT || name == CAME_COUNT => Some(name.as_str()),
+        _ => None,
+    }
+}
+
+/// Whether `expr` reads a count of what crossed the machine's interface
+/// (docs/adr/0214, D12), each compared with a count of the other side; or
+/// why it reads one that has no translation.
+fn counts_compared(expr: &Expr) -> Result<bool, String> {
+    match &expr.kind {
+        ExprKind::Binary { op, left, right }
+            if count_call(left).is_some() || count_call(right).is_some() =>
+        {
+            let compares = matches!(
+                op,
+                BinOp::Lt
+                    | BinOp::LtEq
+                    | BinOp::Gt
+                    | BinOp::GtEq
+                    | BinOp::StrictEq
+                    | BinOp::StrictNeq
+                    | BinOp::LooseEq
+                    | BinOp::LooseNeq
+            );
+            match (count_call(left), count_call(right)) {
+                (Some(one), Some(other)) if compares && one != other => Ok(true),
+                _ => Err(COUNT_COMPARED.to_string()),
+            }
+        }
+        ExprKind::Call { args, .. } => {
+            if count_call(expr).is_some() {
+                return Err(COUNT_COMPARED.to_string());
+            }
+            let mut read = false;
+            for argument in args {
+                read |= counts_compared(argument)?;
+            }
+            Ok(read)
+        }
+        ExprKind::Object(fields) => {
+            let mut read = false;
+            for (_, value) in fields {
+                read |= counts_compared(value)?;
+            }
+            Ok(read)
+        }
+        ExprKind::Unary { operand, .. } => counts_compared(operand),
+        ExprKind::Logical { left, right, .. } | ExprKind::Binary { left, right, .. } => {
+            Ok(counts_compared(left)? | counts_compared(right)?)
+        }
+        ExprKind::Conditional {
+            condition,
+            consequent,
+            alternate,
+        } => Ok(counts_compared(condition)?
+            | counts_compared(consequent)?
+            | counts_compared(alternate)?),
+        _ => Ok(false),
+    }
+}
+
+/// Whether a condition of `form` reads a count of what crossed the
+/// machine's interface (docs/adr/0214, D12); or why one has no translation
+/// there. A condition that does not parse is its translation's to refuse.
+fn reads_counts(form: &PropertyForm, settled: bool) -> Result<bool, String> {
+    let mut read = false;
+    for (source, _, _) in conditions(form) {
+        if let Ok(expr) = parse_expression(source.trim()) {
+            read |= counts_compared(&expr)?;
+        }
+    }
+    if read && settled {
+        return Err(COUNTS_SETTLED.to_string());
+    }
+    if read && !matches!(form, PropertyForm::Always { .. }) {
+        return Err(COUNTS_ALWAYS.to_string());
+    }
+    Ok(read)
 }
 
 /// The name of the invariant that holds while fewer than the most events
@@ -1046,6 +1226,9 @@ fn write_as(
         )
         .map(|variable| variable.id.clone())
         .collect();
+    // docs/adr/0214, D12: the counts of what crossed the interface the
+    // conditions read, numbered as they are first read.
+    let counted = RefCell::new(Counted::default());
     let world = World {
         facts: &facts,
         readable: &readable,
@@ -1054,6 +1237,7 @@ fn write_as(
         payloads: &machine.tables.payloads,
         carriage: machine.tables.carriage,
         named: documents.deployed_as.as_deref(),
+        counted: Some(&counted),
     };
 
     let mut assumed = Vec::new();
@@ -1061,6 +1245,16 @@ fn write_as(
     let mut contract = Contract::default();
     for assumption in &properties.assumptions {
         let place = format!("`{}` (<sce:{}>)", assumption.req, assumption.form.element());
+        match reads_counts(&assumption.form, properties.arrives_settled) {
+            Ok(true) => {
+                contract.assumed_counts.insert(assumption.req.clone());
+            }
+            Ok(false) => {}
+            Err(why) => {
+                writer.refusals.push(format!("{place}: {why}"));
+                continue;
+            }
+        }
         match &assumption.form {
             PropertyForm::Always { cond } => {
                 if let Some(text) = writer.arrival(&world, &place, cond) {
@@ -1105,6 +1299,16 @@ fn write_as(
     for (at, property) in properties.guarantees.iter().enumerate() {
         let operator = format!("Guarantee{}", at + 1);
         let place = format!("`{}` (<sce:{}>)", property.req, property.form.element());
+        match reads_counts(&property.form, properties.arrives_settled) {
+            Ok(true) => {
+                contract.kept_counts.insert(property.req.clone());
+            }
+            Ok(false) => {}
+            Err(why) => {
+                writer.refusals.push(format!("{place}: {why}"));
+                continue;
+            }
+        }
         let Some(slots) = writer.slots(&world, &place, &property.form) else {
             continue;
         };
@@ -1254,6 +1458,12 @@ fn write_as(
         Vec::new()
     };
     let properties_label = documents.properties.path.display().to_string();
+    contract.counted = counted.borrow().clone();
+    let counts = if contract.counted.is_empty() {
+        String::new()
+    } else {
+        counts_text(&contract.counted, &machine.tables.sends)
+    };
     let text = module_text(&ModuleParts {
         module: &module,
         machine: &machine.module,
@@ -1275,6 +1485,7 @@ fn write_as(
         sends: !machine.tables.sends.is_empty(),
         clock,
         children: &children,
+        counts: &counts,
     });
     Ok(PropertiesModule {
         machine,
@@ -1425,6 +1636,10 @@ struct ModuleParts<'a> {
     /// The children the machine's model composes (docs/adr/0214, the
     /// amendment of 2026-12-09, S20).
     children: &'a [ChildModel],
+    /// The counts of what crossed the interface a condition reads, as
+    /// [`counts_text`] writes them; empty where none reads one
+    /// (docs/adr/0214, D12).
+    counts: &'a str,
 }
 
 /// The one clock of a machine that reads the turn's instant and makes a send
@@ -1706,6 +1921,27 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     } else {
         unchanged.clone()
     };
+    // docs/adr/0214, D12: where a condition reads a count of what crossed the
+    // interface, the history variables that hold the counts take every step:
+    // a step of the interpreter counts the sends it tells and, where a
+    // macrostep begins, what had come by then; a send coming due counts what
+    // it tells; an arrival counts the event that comes.
+    let counting = !parts.counts.is_empty();
+    let history = if counting {
+        format!("{history}, sentSoFar, cameSoFar, cameBefore")
+    } else {
+        history
+    };
+    let (counts_at_start, count_step, count_due, count_arrival) = if counting {
+        (
+            "\n    /\\ CountsAtStart",
+            " /\\ CountStep",
+            " /\\ CountDue",
+            " /\\ CountArrival(e)",
+        )
+    } else {
+        ("", "", "", "")
+    };
     let (none_due, on_clock, time_ended) = if clocked {
         (
             "\n    /\\ dueAt = NoneDue",
@@ -1840,21 +2076,22 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
         .map(|variable| format!("    /\\ {variable} \\in BOOLEAN\n"))
         .collect();
     text.push_str(definitions);
+    text.push_str(parts.counts);
     text.push_str(&format!(
         "PInit ==\n    \
          /\\ Init\n    \
          /\\ taking = {DOCUMENT_PREFIX}NoEvent\n    \
          /\\ obs = NoObservation\n    \
          /\\ observers = ObserversAtStart\n    \
-         /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]{met_at_start}{sending_at_start}{none_due}{children_init}\n{guessed}\n\
+         /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]{met_at_start}{sending_at_start}{none_due}{children_init}{counts_at_start}\n{guessed}\n\
          \\* Each kind of step of the interpreter, by a name of its own: TLC names each\n\
          \\* step of a behaviour it reports by the action it took, and a scenario is\n\
          \\* read from those names (sce-build/src/formal/behaviour.rs).\n\
-         PStart == {gate}Start /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_start}{after_step}\n\n\
-         PEventless == {gate}Eventless /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_eventless}{after_step}\n\n\
-         PInternal == {gate}Internal /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_internal}{after_step}\n\n\
-         PExternal == {gate}External /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_external}{after_step}\n\n\
-         PStop == {gate}Stop /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_stop}{after_step}\n\n\
+         PStart == {gate}Start /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_start}{after_step}{count_step}\n\n\
+         PEventless == {gate}Eventless /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_eventless}{after_step}{count_step}\n\n\
+         PInternal == {gate}Internal /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_internal}{after_step}{count_step}\n\n\
+         PExternal == {gate}External /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_external}{after_step}{count_step}\n\n\
+         PStop == {gate}Stop /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_stop}{after_step}{count_step}\n\n\
          PStep == PStart \\/ PEventless \\/ PInternal \\/ PExternal \\/ PStop\n\n",
         due_start = due_after("StartResult"),
         due_eventless = due_after("EventlessResult"),
@@ -1880,8 +2117,8 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     text.push_str(&format!(
         "\\* What the assumptions let come from outside.\n\
          Assumed(e) == {assumed}\n\n\
-         PArrive(e) == Arrive(e) /\\ Assumed(e){meet} /\\ UNCHANGED <<{arrival_unchanged}>>{after_arrive}\n\n\
-         PDue(i) == {gate}Due(i){on_clock}{meet}{due_observed} /\\ UNCHANGED <<{due_unchanged}>>{after_due}\n\n\
+         PArrive(e) == Arrive(e) /\\ Assumed(e){meet}{count_arrival} /\\ UNCHANGED <<{arrival_unchanged}>>{after_arrive}\n\n\
+         PDue(i) == {gate}Due(i){on_clock}{meet}{due_observed}{count_due} /\\ UNCHANGED <<{due_unchanged}>>{after_due}\n\n\
          \\* A delayed send comes due: one action, whose name TLC reports, since the\n\
          \\* sends it chooses among are a variable's.\n\
          PDueAny == \\E i \\in 1..DelayedCapacity : PDue(i)\n\n\
@@ -2067,6 +2304,82 @@ fn at_withheld(children: bool) -> &'static str {
     } else {
         ""
     }
+}
+
+/// The counts of what crossed the machine's interface as the properties
+/// module holds them (docs/adr/0214, D12): the sends each `sentCount()` reads,
+/// by where they go and their event, the events each `cameCount()` reads,
+/// the counts at the start, and how each kind of step changes them. A count
+/// of what was sent is held at most one past the most events that come
+/// (`PropMaxOutside`); no count of what came passes it, so a comparison of
+/// the two, the one form a condition reads them in, reads as it would of the
+/// count unheld, and a machine that keeps sending with nothing coming still
+/// has a finite search.
+fn counts_text(counted: &Counted, sends: &BTreeSet<Sent>) -> String {
+    let send = tla_string(SEND_TAG);
+    let reads: Vec<String> = counted
+        .sent
+        .iter()
+        .map(|(destination, event)| {
+            let made: Vec<String> = sends
+                .iter()
+                .filter(|sent| sent.destination() == destination && sent.event == *event)
+                .map(|sent| format!("<<{}, {}>>", tla_string(&sent.to), tla_string(&sent.via)))
+                .collect();
+            format!(
+                "[made |-> {{{}}}, tag |-> {}]",
+                made.join(", "),
+                tla_string(&event_tag(event))
+            )
+        })
+        .collect();
+    let tags: Vec<String> = counted
+        .came
+        .iter()
+        .map(|event| tla_string(&event_tag(event)))
+        .collect();
+    let sent = counted.sent.len();
+    let came = counted.came.len();
+    format!(
+        "\\* What crossed the machine's interface so far, as the counts its conditions\n\
+         \\* read (docs/adr/0214, D12): the sends each sentCount() reads, by where they\n\
+         \\* go and their event, held at most one past the most events that come; and\n\
+         \\* the events of each name a cameCount() reads that came, by every arrival\n\
+         \\* (cameSoFar) and by those before the macrostep last begun (cameBefore).\n\
+         CountedSends == <<{}>>\n\n\
+         CameTags == <<{}>>\n\n\
+         CountsAtStart ==\n    \
+         /\\ sentSoFar = [p_i \\in 1..{sent} |-> 0]\n    \
+         /\\ cameSoFar = [p_i \\in 1..{came} |-> 0]\n    \
+         /\\ cameBefore = [p_i \\in 1..{came} |-> 0]\n\n\
+         \\* The sends among the calls the step tells that the count numbered p_i reads.\n\
+         StepCounted(p_i) ==\n    \
+         LET p_counted(p_c) ==\n            \
+         /\\ VariantTag(p_c) = {send}\n            \
+         /\\ <<VariantGetUnsafe({send}, p_c).to, VariantGetUnsafe({send}, p_c).via>> \\in CountedSends[p_i].made\n            \
+         /\\ VariantTag(VariantGetUnsafe({send}, p_c).event) = CountedSends[p_i].tag\n    \
+         IN  Len(SelectSeq(told'.called, p_counted))\n\n\
+         CountSends ==\n    \
+         sentSoFar' = [p_i \\in DOMAIN sentSoFar |->\n        \
+         IF sentSoFar[p_i] + StepCounted(p_i) > PropMaxOutside THEN PropMaxOutside + 1\n        \
+         ELSE sentSoFar[p_i] + StepCounted(p_i)]\n\n\
+         \\* A step of the interpreter counts the sends it tells; one that begins a\n\
+         \\* macrostep, starting the interpreter or taking an event from its external\n\
+         \\* queue, keeps what had come by then.\n\
+         CountStep ==\n    \
+         /\\ CountSends\n    \
+         /\\ cameBefore' = IF CanStart \\/ CanExternal THEN cameSoFar ELSE cameBefore\n    \
+         /\\ UNCHANGED cameSoFar\n\n\
+         \\* A send coming due counts the sends it tells.\n\
+         CountDue == CountSends /\\ UNCHANGED <<cameSoFar, cameBefore>>\n\n\
+         \\* An event that comes is counted after the assumptions read what came before it.\n\
+         CountArrival(e) ==\n    \
+         /\\ cameSoFar' = [p_i \\in DOMAIN cameSoFar |->\n        \
+         IF VariantTag(e) = CameTags[p_i] THEN cameSoFar[p_i] + 1 ELSE cameSoFar[p_i]]\n    \
+         /\\ UNCHANGED <<sentSoFar, cameBefore>>\n\n",
+        reads.join(", "),
+        tags.join(", ")
+    )
 }
 
 /// The capacities of the queues as the properties module states them, where
@@ -2279,6 +2592,10 @@ struct World<'a> {
     /// of it by composition (docs/adr/0214, D9), by which a condition may
     /// read it too: `post.In('s')` is then `In('s')`.
     named: Option<&'a str>,
+    /// The counts of what crossed the machine's interface the conditions
+    /// read so far, each numbered as it is first read (docs/adr/0214, D12);
+    /// none where nothing reads one.
+    counted: Option<&'a RefCell<Counted>>,
 }
 
 /// A machine's observation as a condition reads it: what the machine holds
@@ -2729,6 +3046,71 @@ impl<'a> PropertyScope<'a> {
     }
 }
 
+impl PropertyScope<'_> {
+    /// `sentCount('<destination>', '<event>')` or `cameCount('<event>')`
+    /// (docs/adr/0214, D12): how many sends of that event to that
+    /// destination the machine has made, or how many events of that name
+    /// came to it, read where an event comes before it is counted and where
+    /// a macrostep is observed as it began.
+    fn count(&mut self, name: &str, args: &[Expr]) -> Result<Typed<Tla>, String> {
+        let arrival = match self.reading {
+            Reading::Arrival => true,
+            Reading::Observation {
+                inside_previous: false,
+                ..
+            } => false,
+            Reading::Observation { .. } | Reading::Mapping | Reading::Constant => {
+                return Err(COUNT_NOT_READ.to_string())
+            }
+        };
+        let Some(counted) = self.world.counted else {
+            return Err(COUNT_NOT_READ.to_string());
+        };
+        self.integers = true;
+        if name == SENT_COUNT {
+            let [Expr {
+                kind: ExprKind::Str(destination),
+                ..
+            }, Expr {
+                kind: ExprKind::Str(event),
+                ..
+            }] = args
+            else {
+                return Err(
+                    "sentCount() takes where a send goes and its event, each written \
+                            as a string"
+                        .to_string(),
+                );
+            };
+            let (destination, event) = (destination.as_str(), event.as_str());
+            let made = self
+                .world
+                .sends
+                .iter()
+                .any(|sent| sent.destination() == destination && sent.event == event);
+            if !made {
+                return Err(format!(
+                    "the machine makes no send of `{event}` to `{destination}`, so \
+                     sentCount() of it counts nothing"
+                ));
+            }
+            let at = counted.borrow_mut().sent_at(destination, event);
+            return Ok(reads(Tla::atom(format!("sentSoFar[{at}]")), Ty::Int));
+        }
+        let [Expr {
+            kind: ExprKind::Str(event),
+            ..
+        }] = args
+        else {
+            return Err("cameCount() takes the name of an event, written as a string".to_string());
+        };
+        event_name(event)?;
+        let at = counted.borrow_mut().came_at(event);
+        let held = if arrival { "cameSoFar" } else { "cameBefore" };
+        Ok(reads(Tla::atom(format!("{held}[{at}]")), Ty::Int))
+    }
+}
+
 /// What a property's condition reads, written as TLA+, and its type.
 fn reads(tla: Tla, ty: Ty) -> Typed<Tla> {
     Typed::new(Term::Var(tla), ty)
@@ -2840,9 +3222,12 @@ impl Scope for PropertyScope<'_> {
                 Ok(reads(Tla::atom(format!("prophecy_{id}")), Ty::Bool))
             }
             ExprKind::Ident(name) if name == "sent" => self.sent(args),
+            ExprKind::Ident(name) if name == SENT_COUNT || name == CAME_COUNT => {
+                self.count(name, args)
+            }
             _ => Err(
-                "a call other than In(), previous(), sent() and prophecy(), which has no \
-                 translation"
+                "a call other than In(), previous(), sent(), sentCount(), cameCount() and \
+                 prophecy(), which has no translation"
                     .to_string(),
             ),
         }
@@ -4835,6 +5220,121 @@ mod tests {
                  'ledger.reserve')"
             ),
             "{refusals:?}"
+        );
+    }
+
+    /// docs/adr/0214, D12: an assumption may tie what comes to what the
+    /// machine sent by counts of what crossed its interface, and a guarantee
+    /// may bound what it sent by what had come. Three history variables hold
+    /// the counts: a step of the interpreter counts the sends it tells, one
+    /// that begins a macrostep keeps what had come by then, a send coming
+    /// due counts what it tells, and an arrival counts the event that comes
+    /// after the assumptions read what came before it. Turns red if an
+    /// assumption reads what came with the event now coming, a guarantee
+    /// reads what came by the end of its macrostep, a kind of step leaves a
+    /// count out, a count of what was sent is not held one past the most
+    /// events that come, or a send is counted by less than where it goes and
+    /// its event.
+    #[test]
+    fn counts_of_what_crossed_the_interface_take_every_step() {
+        let body = r#"<sce:assume>
+                <sce:always req="ENV-1"
+                    cond="_event.name != 'ledger.reserved' || cameCount('ledger.reserved') &lt; sentCount('#ledger', 'ledger.reserve')"/>
+            </sce:assume>
+            <sce:guarantee>
+                <sce:always req="S-1"
+                    cond="sentCount('#clerk', 'desk.answer') &lt;= cameCount('ledger.reserved')"/>
+            </sce:guarantee>"#;
+        let written = write(&desk_with(body)).expect("a module");
+        assert_eq!(
+            written.contract.counted,
+            Counted {
+                sent: vec![
+                    ("#ledger".to_string(), "ledger.reserve".to_string()),
+                    ("#clerk".to_string(), "desk.answer".to_string()),
+                ],
+                came: vec!["ledger.reserved".to_string()],
+            }
+        );
+        assert_eq!(
+            written.contract.assumed_counts,
+            BTreeSet::from(["ENV-1".to_string()])
+        );
+        assert_eq!(
+            written.contract.kept_counts,
+            BTreeSet::from(["S-1".to_string()])
+        );
+        let text = &written.text;
+        for expected in [
+            ", sentSoFar, cameSoFar, cameBefore\n\npvars == <<vars, ",
+            "CountedSends == <<[made |-> {<<\"#ledger\", \"\">>}, tag |-> \"Ev_ledger_2ereserve\"], \
+             [made |-> {<<\"#clerk\", \"\">>}, tag |-> \"Ev_desk_2eanswer\"]>>\n",
+            "CameTags == <<\"Ev_ledger_2ereserved\">>\n",
+            "IF sentSoFar[p_i] + StepCounted(p_i) > PropMaxOutside THEN PropMaxOutside + 1\n",
+            "/\\ cameBefore' = IF CanStart \\/ CanExternal THEN cameSoFar ELSE cameBefore\n",
+            "/\\ CountsAtStart\n",
+            "PStart == Start /\\ taking' = Taking /\\ Observe /\\ CountStep\n",
+            "PEventless == Eventless /\\ taking' = Taking /\\ Observe /\\ CountStep\n",
+            "PInternal == Internal /\\ taking' = Taking /\\ Observe /\\ CountStep\n",
+            "PExternal == External /\\ taking' = Taking /\\ Observe /\\ CountStep\n",
+            "PStop == Stop /\\ taking' = Taking /\\ Observe /\\ CountStep\n",
+            "PArrive(e) == Arrive(e) /\\ Assumed(e) /\\ CountArrival(e) /\\ UNCHANGED <<",
+            "PDue(i) == Due(i) /\\ ObserveDue /\\ CountDue /\\ UNCHANGED <<taking>>\n",
+            "cameSoFar[1] < sentSoFar[1]",
+            "sentSoFar[2] <= cameBefore[1]",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        assert!(text.contains(", Integers\n"), "{text}");
+    }
+
+    /// docs/adr/0214, D12: a count is read only compared with a count of the
+    /// other side of the interface, in the condition of an <sce:always>, of
+    /// a send the machine makes, by an event's name; each other use is
+    /// refused by what is wrong with it, and an assumption still reads no
+    /// send by sent(). Turns red if a count compared with a number or with a
+    /// count of its own side, one in another form, or one of a send the
+    /// machine never makes is written: the first two leave the counts
+    /// unbounded or the search unequal to the machine's, and the last would
+    /// read a count that never moves.
+    #[test]
+    fn a_count_is_read_compared_with_one_of_the_other_side_alone() {
+        let body = r#"<sce:assume>
+                <sce:recurs req="ENV-1"
+                    cond="cameCount('ledger.reserved') &lt; sentCount('#ledger', 'ledger.reserve')"/>
+            </sce:assume>
+            <sce:guarantee>
+                <sce:always req="S-1" cond="cameCount('ledger.reserved') &lt; 2"/>
+                <sce:always req="S-2"
+                    cond="sentCount('#clerk', 'desk.answer') &lt;= sentCount('#ledger', 'ledger.reserve')"/>
+                <sce:step req="S-3"
+                    cond="sentCount('#clerk', 'desk.answer') &lt;= cameCount('ledger.reserved')"/>
+                <sce:always req="S-4"
+                    cond="sentCount('#nobody', 'desk.answer') &lt;= cameCount('ledger.reserved')"/>
+                <sce:always req="S-5"
+                    cond="cameCount(1) &gt;= sentCount('#clerk', 'desk.answer')"/>
+                <sce:always req="S-6"
+                    cond="sentCount('#clerk') &lt;= cameCount('ledger.reserved')"/>
+            </sce:guarantee>"#;
+        let (kind, refusals) = refusals_of(write(&desk_with(body)));
+        assert_eq!(kind, "no-translation");
+        assert_eq!(
+            refusals,
+            [
+                format!("`ENV-1` (<sce:recurs>): {COUNTS_ALWAYS}"),
+                format!("`S-1` (<sce:always>): {COUNT_COMPARED}"),
+                format!("`S-2` (<sce:always>): {COUNT_COMPARED}"),
+                format!("`S-3` (<sce:step>): {COUNTS_ALWAYS}"),
+                "`S-4` (<sce:always>): the machine makes no send of `desk.answer` to \
+                 `#nobody`, so sentCount() of it counts nothing"
+                    .to_string(),
+                "`S-5` (<sce:always>): cameCount() takes the name of an event, written as a \
+                 string"
+                    .to_string(),
+                "`S-6` (<sce:always>): sentCount() takes where a send goes and its event, \
+                 each written as a string"
+                    .to_string(),
+            ]
         );
     }
 

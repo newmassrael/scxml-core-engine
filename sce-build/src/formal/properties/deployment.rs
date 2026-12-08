@@ -1847,6 +1847,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 payloads: &member.written.machine.tables.payloads,
                 carriage: member.written.machine.tables.carriage,
                 named: None,
+                counted: None,
             },
         })
         .collect();
