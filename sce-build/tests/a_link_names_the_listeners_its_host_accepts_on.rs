@@ -545,7 +545,7 @@ fn an_open_an_imported_schema_types_too_is_refused() {
 }
 
 /// The statechart `m`, as the Rust lane writes it, or its refusal.
-fn rust_of(mut m: SCXMLModel) -> Result<String, GenerateError> {
+fn rust_of(mut m: SCXMLModel) -> Result<String, Box<GenerateError>> {
     sce_build::host_processor_analyzer::declare_host_surfaces(&mut m, &[], &[])
         .expect("nothing of the host's own is declared");
     sce_build::generator::generate(
@@ -553,12 +553,13 @@ fn rust_of(mut m: SCXMLModel) -> Result<String, GenerateError> {
         &sce_build::find_template_dir_for(sce_build::generator::Language::Rust),
         false,
     )
+    .map_err(Box::new)
 }
 
 /// The statechart `m`, as the C11 lane writes it from the tree of every
 /// lane's templates, its header and its source one after the other, or its
 /// refusal.
-fn c11_of(mut m: SCXMLModel) -> Result<String, GenerateError> {
+fn c11_of(mut m: SCXMLModel) -> Result<String, Box<GenerateError>> {
     sce_build::host_processor_analyzer::declare_host_surfaces(&mut m, &[], &[])
         .expect("nothing of the host's own is declared");
     let stem = m.name.clone();

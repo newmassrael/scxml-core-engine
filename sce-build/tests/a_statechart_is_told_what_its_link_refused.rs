@@ -136,7 +136,7 @@ fn named_twice(error: ForgeError) -> (String, String) {
 }
 
 /// The statechart `m`, as the Rust lane writes it, or its refusal.
-fn rust_of(mut m: SCXMLModel) -> Result<String, GenerateError> {
+fn rust_of(mut m: SCXMLModel) -> Result<String, Box<GenerateError>> {
     sce_build::host_processor_analyzer::declare_host_surfaces(&mut m, &[], &[])
         .expect("nothing of the host's own is declared");
     sce_build::generator::generate(
@@ -144,12 +144,13 @@ fn rust_of(mut m: SCXMLModel) -> Result<String, GenerateError> {
         &sce_build::find_template_dir_for(sce_build::generator::Language::Rust),
         false,
     )
+    .map_err(Box::new)
 }
 
 /// The statechart `m`, as the C11 lane writes it from the tree of every
 /// lane's templates, its header and its source one after the other, or its
 /// refusal.
-fn c11_of(mut m: SCXMLModel) -> Result<String, GenerateError> {
+fn c11_of(mut m: SCXMLModel) -> Result<String, Box<GenerateError>> {
     sce_build::host_processor_analyzer::declare_host_surfaces(&mut m, &[], &[])
         .expect("nothing of the host's own is declared");
     let stem = m.name.clone();
@@ -788,7 +789,7 @@ fn a_link_imported_under_the_name_a_refusal_is_posted_through_is_refused() {
             .unwrap_or_else(|error| panic!("the document parses: {error:?}"))
     };
     for (lane, written) in [("Rust", rust_of(read())), ("C11", c11_of(read()))] {
-        match written {
+        match written.map_err(|refused| *refused) {
             Err(GenerateError::UnsupportedFeature { detail, .. }) => {
                 assert!(detail.contains("post_refused_audited"), "{lane}: {detail}");
                 assert!(detail.contains("'refused_audited'"), "{lane}: {detail}");
