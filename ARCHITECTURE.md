@@ -310,7 +310,10 @@ Both channels compile `sce_base` with the options in the spelling of the compile
 (`-include` for GCC and Clang; `/FI`, `/std:c++17` and `/utf-8` for MSVC and clang-cl), and the checkout's channel
 also provides `@sce//:sce_host_cose`, the reference host's COSE operations, when the consumer names its libsodium
 (`sodium = "@libsodium//:sodium"`; docs/adr/0107, D7). The Windows lane (`.github/workflows/windows-msvc.yml`) builds
-both with MSVC.
+both with MSVC. The checkout's channel also provides the header tiers generated C11 includes, each a target of its own
+with the name and the boundary of its CMake target: `@sce//:sce_c_runtime` (`sce/*.h`), `@sce//:sce_forge_runtime_c`
+(`sce/forge/*.h`) and `@sce//:sce_seam_runtime_c` (the standard seams' `seams/generated/*.h`). The packaged tree holds
+no C runtime.
 
 The embed payload ships source + cmake utilities + codegen templates, but **not** the `sce-codegen` binary (platform-specific). Consumers place `sce-codegen` on `PATH`; `SCECodegen.cmake` resolves it via `find_program` and auto-detects `SCE_TEMPLATE_DIR` relative to the shipped `tools/codegen/templates/` — no manual configuration required.
 
