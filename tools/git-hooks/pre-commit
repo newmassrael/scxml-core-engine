@@ -25,6 +25,9 @@
 #   4. embed manifest stamp                  — the staged inputs of
 #                                              embed/MANIFEST.json against
 #                                              its stamp (see below)
+#   5. staged mutation anchors               — the casefiles that quote a
+#                                              staged file still apply
+#                                              (see below)
 #
 # Why this stage exists (2026-06-03, rescoped 2026-08-10):
 # commit_audit.sh started as a Claude Code *PreToolUse* hook, which the
@@ -98,7 +101,7 @@ fail_step() { printf '\nERROR pre-commit: %s FAILED — commit aborted.\n  Run `
 # past the hook because no previous stage exercised rustfmt; running
 # at commit time means fmt-only fix-up commits never land in local
 # history.
-log_step "Stage 0/4 — cargo fmt --all -- --check (mirrors CI fmt gate)"
+log_step "Stage 0/5 — cargo fmt --all -- --check (mirrors CI fmt gate)"
 cargo fmt --all -- --check \
     || fail_step "Stage 0 (cargo fmt --all --check)"
 
@@ -110,7 +113,7 @@ cargo fmt --all -- --check \
 # single source of truth). Skipped with a diagnostic when clang-format
 # is not installed; the CI gate stays the authoritative enforcement
 # point, matching the rustfmt doctrine above.
-log_step "Stage 1/4 — clang-format --dry-run on staged C/C++ files"
+log_step "Stage 1/5 — clang-format --dry-run on staged C/C++ files"
 mapfile -t staged_cxx < <(git diff --cached --name-only --diff-filter=ACMR \
     -- '*.c' '*.cc' '*.cpp' '*.h' '*.hpp')
 if [[ ${#staged_cxx[@]} -eq 0 ]]; then
@@ -131,7 +134,7 @@ fi
 # duplication. The synthesized payload carries a bare `git commit`
 # command (no -m), so message-based checks self-skip while the
 # diff/state gates run against the real staged index.
-log_step "Stage 2/4 — staged-diff gates (.claude/hooks/commit_audit.sh)"
+log_step "Stage 2/5 — staged-diff gates (.claude/hooks/commit_audit.sh)"
 AUDIT_HOOK="$REPO_ROOT/.claude/hooks/commit_audit.sh"
 if [[ -x "$AUDIT_HOOK" ]]; then
     AUDIT_PAYLOAD="$(REPO_ROOT="$REPO_ROOT" python3 -c \
@@ -166,7 +169,7 @@ fi
 #
 # The gate script owns the scope, so commit time and push time cannot
 # come to disagree about which trees are covered.
-log_step "Stage 3/4 — staged citation existence and form (scripts/gates/ledger-citations.sh --staged)"
+log_step "Stage 3/5 — staged citation existence and form (scripts/gates/ledger-citations.sh --staged)"
 CITE_GATE="$REPO_ROOT/scripts/gates/ledger-citations.sh"
 if [[ -x "$CITE_GATE" ]]; then
     if ! "$CITE_GATE" --staged; then
@@ -191,7 +194,7 @@ fi
 # The hooks are the main checkout's and every worktree shares them, so a tree
 # that predates the stamp has no scripts/embed_manifest.py; the stage is
 # skipped there, as Stage 3 is without its gate.
-log_step "Stage 4/4 — embed manifest stamp (scripts/embed_manifest.py check --staged)"
+log_step "Stage 4/5 — embed manifest stamp (scripts/embed_manifest.py check --staged)"
 STAMP_TOOL="$REPO_ROOT/scripts/embed_manifest.py"
 if [[ -f "$STAMP_TOOL" ]]; then
     if ! python3 "$STAMP_TOOL" check --staged; then
@@ -200,6 +203,32 @@ if [[ -f "$STAMP_TOOL" ]]; then
     fi
 else
     printf 'pre-commit: %s not found (a tree before the stamp) — stage skipped.\n' "$STAMP_TOOL" >&2
+fi
+
+# ── Stage 5: staged mutation anchors ──────────────────────────────
+# A mutation case quotes a literal slice of the file it mutates, and the
+# commit that edits that file is the one that moves the slice. Nothing at the
+# commit asked: the sweep (`mutation-cases`) runs in CI, after the push, so
+# a stale anchor was found by whoever next read the corpus. Measured
+# 2026-12-09: two casefiles stood stale on main, each from a commit that
+# edited the code it quotes, and neither commit was refused.
+#
+# The gate's `--staged` mode checks the casefiles whose declared targets
+# include a staged file, and a staged casefile itself, so the cost follows
+# the commit rather than the corpus. It has no bypass of its own.
+#
+# The hooks may run against a tree whose gate predates the mode, and that
+# gate would read the flag as nothing and sweep the whole corpus; the stage
+# is skipped there, as Stage 4 is without its tool.
+log_step "Stage 5/5 — staged mutation anchors (scripts/gates/mutation-cases.sh --staged)"
+ANCHOR_GATE="$REPO_ROOT/scripts/gates/mutation-cases.sh"
+if [[ -x "$ANCHOR_GATE" ]] && grep -q '^if \[\[ "${1:-}" == "--staged" \]\]; then$' "$ANCHOR_GATE"; then
+    if ! "$ANCHOR_GATE" --staged; then
+        printf '\nERROR pre-commit: Stage 5 (staged mutation anchors) FAILED — commit aborted.\n  Each casefile above quotes a file this commit changes and no longer applies to it.\n  Re-aim its anchor at the site its case comment describes, stage the casefile, and retry.\n  Bypass with SKIP_PRECOMMIT=1 for genuine emergencies.\n' >&2
+        exit 1
+    fi
+else
+    printf 'pre-commit: %s has no --staged mode (a tree before it) — stage skipped.\n' "$ANCHOR_GATE" >&2
 fi
 
 printf '\npre-commit: all gates passed — commit allowed.\n' >&2

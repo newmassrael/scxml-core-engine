@@ -386,3 +386,10 @@ bash tools/git-hooks/test-bx-land-refs.sh \
 # repository it makes, with a stand-in bx and a stand-in runner.
 bash tools/git-hooks/test-prepush-gates.sh \
     || sce_gate_fail "the pre-push hook's selection for main, or the status it hands through"
+
+# A commit that moves the anchor a mutation case quotes is refused at that
+# commit, naming the casefile and the anchor (pre-commit Stage 5, the
+# `--staged` mode of scripts/gates/mutation-cases.sh). The test builds a
+# repository of a small corpus and runs the stage and the whole hook on it.
+bash tools/git-hooks/test-mutation-anchors-staged.sh \
+    || sce_gate_fail "the commit hook's refusal of a commit that moves a mutation anchor"
