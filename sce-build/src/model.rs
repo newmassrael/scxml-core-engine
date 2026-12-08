@@ -3974,6 +3974,11 @@ pub struct LinkKind {
     /// of the IR.
     #[serde(skip)]
     pub refusal_codecs: Vec<String>,
+    /// The event that tells the machine how many events of an instance's rows
+    /// its inbox had no room for (the link's `<sce:backpressure event>`, under
+    /// the policy `signal-event`, docs/adr/0111, D2), if it declares one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backpressure_event: Option<String>,
     /// The link's `<sce:backpressure>` is `block` (docs/adr/0111, D2): an event
     /// of a row the machine's inbox has no room for is one the link's pump
     /// keeps and hands on again, so the post that offered it counts no refusal.
@@ -4010,13 +4015,15 @@ impl LinkKind {
 
     /// The events the machine's coupling to the kind makes the record of
     /// (docs/adr/0111, D2): each row's, in the order the rows first name them,
-    /// then the one its refusals are posted as, where the link declares it.
-    /// Each carries the handle of the instance it came from as `link`.
+    /// then the one its refusals are posted as and the one it signals its
+    /// backpressure by, each where the link declares it. Each carries the
+    /// handle of the instance it came from as `link`.
     pub fn raised_events(&self) -> impl Iterator<Item = &str> {
         self.rows
             .iter()
             .map(String::as_str)
             .chain(self.refused.as_deref())
+            .chain(self.backpressure_event.as_deref())
     }
 }
 
@@ -4042,6 +4049,13 @@ pub const LINK_CLOSED_SRC: &str = "sce:std/link/closed.scxml";
 /// holds its fields, and beside them the link's `path` and its framer's view
 /// as `header` (`crate::forge::link_rows::type_rows`).
 pub const LINK_REFUSAL_SRC: &str = "sce:std/link/refusal.scxml";
+
+/// The record the event a link signals its backpressure by carries
+/// (docs/adr/0111, D2), which a document imports by this name, whether its text
+/// does or not, where a link it imports declares `<sce:backpressure event>`.
+/// The record of a link's own event holds its fields, and beside them the
+/// handle of the instance (`crate::forge::link_rows::type_rows`).
+pub const LINK_BACKPRESSURE_SRC: &str = "sce:std/link/backpressure.scxml";
 
 /// Closed-set vocabulary for the cross-document session-FSM role
 /// that a SCXML document declares via the top-level
@@ -6694,18 +6708,19 @@ impl SCXMLModel {
 
     /// The position in [`Self::link_kinds`] of the kind whose handle `event`
     /// carries in its data as `link`: a kind whose handle event it is
-    /// ([`Self::link_opened_by`]), or one whose coupling raises it, for a row
-    /// or for a refusal (docs/adr/0111, D1 and D2).
+    /// ([`Self::link_opened_by`]), or one whose coupling raises it, for a row,
+    /// for a refusal or for its backpressure (docs/adr/0111, D1 and D2).
     pub fn link_carried_by(&self, event: &str) -> Option<usize> {
         self.link_opened_by(event)
             .or_else(|| self.link_raised_by(event))
     }
 
     /// The position in [`Self::link_kinds`] of the kind whose coupling raises
-    /// `event` ([`LinkKind::raised_events`]): a row of the link raises it, or
-    /// the link posts its refusals as it (docs/adr/0111, D2). The link's pump
-    /// hands on what it is made of, and the machine's coupling makes its
-    /// record.
+    /// `event` ([`LinkKind::raised_events`]): a row of the link raises it, the
+    /// link posts its refusals as it, or the link signals its backpressure by
+    /// it (docs/adr/0111, D2). The link's pump hands on what a row's event and
+    /// a refusal are made of, the machine counts what a signal tells, and the
+    /// machine's coupling makes the record of each.
     pub fn link_raised_by(&self, event: &str) -> Option<usize> {
         self.link_kinds
             .iter()
@@ -6729,11 +6744,21 @@ impl SCXMLModel {
             .position(|kind| kind.refused.as_deref() == Some(event))
     }
 
+    /// The position in [`Self::link_kinds`] of the kind that signals its
+    /// backpressure by `event` (docs/adr/0111, D2): the machine itself posts
+    /// it, with how many events of an instance's rows its inbox had no room
+    /// for.
+    pub fn link_signalled_by(&self, event: &str) -> Option<usize> {
+        self.link_kinds
+            .iter()
+            .position(|kind| kind.backpressure_event.as_deref() == Some(event))
+    }
+
     /// Whether `event` is one the link table posts and no other producer may:
     /// a dial's completion or failure, a kind's `opened` or `closed`, or an
-    /// event a kind's coupling raises, for a row or for a refusal, which
-    /// carries the handle of the instance it came from (docs/adr/0111, D1 and
-    /// D2). None has a typed inject seam.
+    /// event a kind's coupling raises, for a row, for a refusal or for its
+    /// backpressure, which carries the handle of the instance it came from
+    /// (docs/adr/0111, D1 and D2). None has a typed inject seam.
     pub fn is_link_table_event(&self, event: &str) -> bool {
         if self.link_raised_by(event).is_some()
             || self

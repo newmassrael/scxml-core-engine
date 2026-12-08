@@ -186,10 +186,13 @@
 {% endfor %}
 {% endif %}
 {% set latched_links = (link_coupling.kinds | selectattr('refusal') | list) if link_coupling else [] %}
-{% if latched_links %}
+{% set tallied_links = (link_coupling.kinds | selectattr('signal') | list) if link_coupling else [] %}
+{% if latched_links or tallied_links %}
 
 /* docs/adr/0111, D2: the latch of each instance of a link whose refusals this
-   machine is told, which holds the refusal its inbox had no room for. */
+   machine is told, which holds the refusal its inbox had no room for, and the
+   tally of each instance of a link that signals its backpressure, which
+   counts the events of its rows that inbox had no room for. */
 #include "sce/link_latch.h"
 {% endif %}
 
@@ -602,7 +605,7 @@ typedef struct {{ csym_prefix }}{{ model.name }}_turn_inputs {
    statechart imports that the machine receives, at its schema's DATA_MAX_LEN
    (docs/adr/0086, section 2.2){% if data_slot.inputs %}:
 {% for input in data_slot.inputs %}
-     `{{ input.event }}` ({{ input.schema }}), which {% if input.arrival == 'host_result' %}a host-run invocation completes with{% elif input.arrival == 'host_handle_end' %}the door of host handles posts{% elif input.arrival == 'link_row' %}a row of a link raises{% elif input.arrival == 'link_refusal' %}the refusals of a link are posted as{% else %}a transition takes{% endif %}: {{ input.data_max_len }} bytes
+     `{{ input.event }}` ({{ input.schema }}), which {% if input.arrival == 'host_result' %}a host-run invocation completes with{% elif input.arrival == 'host_handle_end' %}the door of host handles posts{% elif input.arrival == 'link_row' %}a row of a link raises{% elif input.arrival == 'link_refusal' %}the refusals of a link are posted as{% elif input.arrival == 'link_backpressure' %}a link signals its backpressure by{% else %}a transition takes{% endif %}: {{ input.data_max_len }} bytes
 {% endfor %}
 {% else %}; it receives none.
 {% endif %}
@@ -1201,6 +1204,20 @@ typedef struct {{ csym_prefix }}{{ model.name }}_link_latches {
 {% endfor %}
 } {{ csym_prefix }}{{ model.name }}_link_latches_t;
 {% endif %}
+{% if tallied_links %}
+
+/* docs/adr/0111, D2, `signal-event`: the tallies of the links that signal
+   their backpressure, one for each entry of a link's table, at the entry's
+   slot (sce/link_latch.h). An event of a row `_post_<link>` finds the inbox
+   full for is lost and counted here by its poster, and the machine posts the
+   event the link signals by, with the count, once a drain made room. */
+typedef struct {{ csym_prefix }}{{ model.name }}_link_tallies {
+{% for k in tallied_links %}
+    /* `{{ k.alias }}`: the events lost, told as `{{ k.signal.name }}`. */
+    sce_link_tally_t {{ k.name }}_tallies[{{ k.capacity }}];
+{% endfor %}
+} {{ csym_prefix }}{{ model.name }}_link_tallies_t;
+{% endif %}
 #endif
 {% if links %}
 
@@ -1756,6 +1773,14 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
        keeps. All zero when empty, and a latch a run left holding a refusal is
        emptied where the next instance is opened in its entry. */
     {{ csym_prefix }}{{ model.name }}_link_latches_t link_latches;
+{% endif %}
+{% if tallied_links %}
+    /* docs/adr/0111, D2: the tallies of this machine's links that signal their
+       backpressure, which a poster reaches from any context, so they stand in
+       the part a restart keeps. All zero when they count nothing, and what a
+       run left counted is let go where the next instance is opened in its
+       entry. */
+    {{ csym_prefix }}{{ model.name }}_link_tallies_t link_tallies;
 {% endif %}
 {% if host_door %}
     /* docs/adr/0111, D3: the door of the host handles, which a host reaches from
@@ -3116,7 +3141,18 @@ void {{ csym_prefix }}{{ model.name }}_build_inboxes({{ csym_prefix }}{{ model.n
    `_inbox_wake_with` installed is called on this context.
    `SCE_LINK_POST_FULL` when the inbox holds no free slot{% if k.refusal %}, or the latch of
    the instance holds a refusal the inbox had no room for, which no later
-   event of the instance passes{% endif %}: {% if k.blocks %}the link's
+   event of the instance passes{% endif %}: {% if k.signal %}the link's
+   backpressure is `signal-event`, so the event is lost and counted in the
+   tally of its instance (sce/link_latch.h), and the machine posts
+   `{{ k.signal.name }}` into its inbox itself once a drain made room, whose
+   `{{ k.signal.lost }}` is how many events of the instance were lost in the run.
+   Until it has, every later event of the instance is answered
+   `SCE_LINK_POST_FULL` and counted into the run too, so the signal stands
+   where the run was in the order of the instance's events. Nothing of it is
+   counted by `_refused_inbox_posts`, but an event of an instance whose entry
+   the machine has since opened for another, or of none of the table's
+   entries, which has no one to be told to.
+{% elif k.blocks %}the link's
    backpressure is `block`, so the host answers the link's `inject` false
    for this answer and true for the other two, the pump keeps the event and
    hands it on again at its next pump, and nothing is counted.

@@ -3,7 +3,9 @@
 //
 // The refusal latch of an instance of a link (docs/adr/0111, D2, "A refusal is
 // never lost", as amended 2026-12-08): the word that orders the contexts that
-// post an instance's refusals against the machine that is told them.
+// post an instance's refusals against the machine that is told them. Below it,
+// the tally of an instance, the word that counts the events of its rows a
+// machine's inbox had no room for (`signal-event`).
 //
 // A link that names the event its refusals are posted as hands each refusal to
 // the machine that imports it. Off the drive it is posted into the machine's
@@ -251,6 +253,129 @@ static inline bool sce_link_mint_latched(sce_link_entry_t *entries, sce_link_lat
         }
     }
     return false;
+}
+
+// The tally of an instance of a link (docs/adr/0111, D2, as amended
+// 2026-12-08, "signal-event"): how many events of its rows the machine's inbox
+// had no room for that the machine has not been told of.
+//
+// A link whose backpressure is `signal-event` loses an event the inbox of its
+// machine has no room for (`<machine>_post_<link>`), and the event is counted
+// here, in the tally of its instance, one beside each entry of the link's
+// table. The machine posts the event the link signals by into its own inbox
+// once a drain made room, with the count as its record's `lost`. While the
+// tally of an instance counts anything, no later event of its rows is posted:
+// it is counted too, so each signal stands for one run of events lost between
+// two the machine took, and tells where in the order of the instance's events
+// the run was.
+//
+// The word names the instance the tally stands for as a latch's does, by the
+// low sixteen bits of its generation, and for the reason a latch's does; below
+// them is the count, sixteen bits, which stays at its most. Every step is one
+// compare-and-swap that waits for no other context. A tally of an entry never
+// opened is all zero.
+
+// The bits of the count of the events lost and not told, and the most it
+// holds, where it stays.
+#define SCE_LINK_TALLY_COUNT 0x0000FFFFu
+#define SCE_LINK_TALLY_COUNT_MOST 65535u
+// The bits that name the instance the tally stands for: the low sixteen bits
+// of its generation.
+#define SCE_LINK_TALLY_INSTANCE 0xFFFF0000u
+
+// The tally of one entry of a link's table: its word.
+typedef struct {
+    uint32_t word;
+} sce_link_tally_t;
+
+// What became of an event the inbox did not take (`sce_link_tally_count`).
+typedef enum {
+    // Counted, the first the machine has not been told of: the caller wakes
+    // the machine, whose next drain posts the signal.
+    SCE_LINK_TALLY_FIRST = 0,
+    // Counted into those the machine has not been told of yet.
+    SCE_LINK_TALLY_MORE = 1,
+    // The tally stands for another instance of the entry: the caller's was
+    // closed, and nothing is counted.
+    SCE_LINK_TALLY_ANOTHER = 2
+} sce_link_tally_count_t;
+
+// Whether the tally counts an event of the instance of `generation` the
+// machine has not been told of. Any context's.
+static inline bool sce_link_tally_pending(const sce_link_tally_t *tally, uint64_t generation) {
+    const uint32_t word = sce_atomic_load_seq_cst_u32(&tally->word);
+    return (word & SCE_LINK_TALLY_INSTANCE) == sce_link_latch_instance_(generation) &&
+           (word & SCE_LINK_TALLY_COUNT) != 0u;
+}
+
+// Count one event of the instance of `generation`: into those the tally counts
+// already, or, where `begin` says so, as the first of them. `*counted` is
+// whether the event is in the tally, which it is past the most as well.
+static inline sce_link_tally_count_t sce_link_tally_enter_(sce_link_tally_t *tally, uint64_t generation, bool begin,
+                                                           bool *counted) {
+    const uint32_t instance = sce_link_latch_instance_(generation);
+    uint32_t seen = sce_atomic_load_seq_cst_u32(&tally->word);
+    *counted = true;
+    for (;;) {
+        const uint32_t count = seen & SCE_LINK_TALLY_COUNT;
+        uint32_t now;
+        if ((seen & SCE_LINK_TALLY_INSTANCE) != instance) {
+            *counted = false;
+            return SCE_LINK_TALLY_ANOTHER;
+        }
+        if (count == 0u && !begin) {
+            *counted = false;
+            return SCE_LINK_TALLY_FIRST;
+        }
+        if (count == SCE_LINK_TALLY_COUNT_MOST) {
+            return SCE_LINK_TALLY_MORE;
+        }
+        now = sce_atomic_cas_strong_acq_rel_u32(&tally->word, seen, seen + 1u);
+        if (now == seen) {
+            return count == 0u ? SCE_LINK_TALLY_FIRST : SCE_LINK_TALLY_MORE;
+        }
+        seen = now;
+    }
+}
+
+// Count one event of the instance of `generation` into those the tally counts
+// already; false, with nothing counted, when it counts none of that instance.
+// Any context's: what a poster asks before it posts an event, so that none
+// passes a run of events the machine has not been told of.
+static inline bool sce_link_tally_follow(sce_link_tally_t *tally, uint64_t generation) {
+    bool counted;
+    (void)sce_link_tally_enter_(tally, generation, false, &counted);
+    return counted;
+}
+
+// Count one event of the instance of `generation` the inbox did not take: the
+// first the machine has not been told of, one more of them, or none where the
+// tally stands for another instance. Any context's.
+static inline sce_link_tally_count_t sce_link_tally_count(sce_link_tally_t *tally, uint64_t generation) {
+    bool counted;
+    return sce_link_tally_enter_(tally, generation, true, &counted);
+}
+
+// Empty the tally, which stands for its instance still, and answer how many
+// events it counted. An event counted before this step is in the answer, and
+// one that comes after it begins the next run. The machine's alone.
+static inline uint32_t sce_link_tally_take(sce_link_tally_t *tally) {
+    uint32_t seen = sce_atomic_load_seq_cst_u32(&tally->word);
+    for (;;) {
+        const uint32_t now = sce_atomic_cas_strong_acq_rel_u32(&tally->word, seen, seen & SCE_LINK_TALLY_INSTANCE);
+        if (now == seen) {
+            return seen & SCE_LINK_TALLY_COUNT;
+        }
+        seen = now;
+    }
+}
+
+// The machine opens an instance of `generation` in the tally's entry: the
+// tally stands for it from now on, counting nothing, and what it counted of an
+// earlier instance, which is closed and is told nothing more, is let go. The
+// machine's alone.
+static inline void sce_link_tally_open(sce_link_tally_t *tally, uint64_t generation) {
+    sce_atomic_store_seq_cst_u32(&tally->word, sce_link_latch_instance_(generation));
 }
 
 #ifdef __cplusplus

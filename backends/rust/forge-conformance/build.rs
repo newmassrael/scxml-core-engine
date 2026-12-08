@@ -652,8 +652,10 @@ fn main() {
     // event its refusals are posted as, which the machine of Step 16 takes.
     // `link_events_blocking` and `link_events_stream_blocking` declare
     // `block`, a policy of the C11 lane's bounded inbox, which a Rust link is
-    // written past (docs/adr/0111, D2, as amended 2026-12-08). The documents
-    // are shared with the C11 arm, in `tests/forge/conformance/link_events/`.
+    // written past (docs/adr/0111, D2, as amended 2026-12-08), and
+    // `link_events_signalling` declares `signal-event`, whose event the
+    // machine of Step 17 holds. The documents are shared with the C11 arm, in
+    // `tests/forge/conformance/link_events/`.
     let link_fixtures = Path::new(&manifest_dir)
         .join("../../../tests/forge/conformance/link_events")
         .canonicalize()
@@ -673,6 +675,7 @@ fn main() {
             "link_events_session",
             "link_events_audited",
             "link_events_blocking",
+            "link_events_signalling",
             "link_events_note",
             "link_events_noted",
             "stream_header_frame",
@@ -796,6 +799,20 @@ fn main() {
     // the framer read it.
     generate_statechart_module(
         "link_events_auditor",
+        &link_fixtures,
+        &rust_templates,
+        &out_dir,
+    );
+
+    // Step 17: a machine whose link signals its backpressure (docs/adr/0111,
+    // D2, as amended 2026-12-08). `link_events_signalled` imports the link
+    // `link_events_signalling` of Step 9, which names the event a machine is
+    // told by of the events its inbox had no room for. The machine holds the
+    // event's type and a transition on it; the inbox `forge_link_events.rs`
+    // posts into has no bound, so it takes every event and the machine is
+    // never told one was lost.
+    generate_statechart_module(
+        "link_events_signalled",
         &link_fixtures,
         &rust_templates,
         &out_dir,

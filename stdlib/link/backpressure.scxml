@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/link/backpressure.scxml - the record the event a link signals its
+  backpressure by carries (docs/adr/0111, D2): a link whose policy is
+  `signal-event` names the event
+  (<sce:backpressure event="E">signal-event</sce:backpressure>), and the
+  machine that imports it is told by it of the events of an instance's rows its
+  inbox had no room for, once the inbox has room again.
+
+  `lost` is how many events of the instance's rows were lost in one run: every
+  one from the first the inbox had no room for to the last before this event.
+  None of the instance's rows is taken between them, so the event stands where
+  the run was in the order of the instance's events. It is at least 1, and
+  stays at 65535 for a longer run.
+
+  A machine holds the record with what the link itself adds to it: `link`, the
+  handle of the instance, as each row's record holds it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="backpressure"
+       sce:event-name="link.backpressure">
+  <datamodel>
+    <data id="lost" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

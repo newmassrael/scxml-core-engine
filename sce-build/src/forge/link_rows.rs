@@ -27,6 +27,12 @@
 //! types: `path`, an enum of the link's own with a value for each codec that
 //! can refuse ([`RefusalCodecs`]) and one for a frame no row holds for, and
 //! `header`, the framer's record view where the framer read it.
+//!
+//! A link that signals its backpressure (`<sce:backpressure event>`, under the
+//! policy `signal-event`) tells the machine of the events of an instance's
+//! rows its inbox had no room for by the event it names, with the record
+//! `sce:std/link/backpressure.scxml` and, before its fields, the handle of the
+//! instance as `link`.
 
 use std::path::{Path, PathBuf};
 
@@ -38,7 +44,7 @@ use crate::forge::model::{
     LinkModel, LinkRowInput, SceType,
 };
 use crate::forge::value_type::{Bound, ScopedRecord, TypeScope, ValueType};
-use crate::model::{SCXMLModel, LINK_REFUSAL_SRC, SLOT_INDEX_SRC};
+use crate::model::{SCXMLModel, LINK_BACKPRESSURE_SRC, LINK_REFUSAL_SRC, SLOT_INDEX_SRC};
 
 /// The field of a row's event data that holds the handle of the instance the
 /// event came from.
@@ -69,6 +75,11 @@ pub const CLOSES_FIELD: &str = "closes";
 /// the instance the latch counted into it while it was held for a full inbox
 /// (docs/adr/0111, D2, "A refusal is never lost").
 pub const UNTOLD_FIELD: &str = "untold";
+
+/// The field of the data of the event a link signals its backpressure by that
+/// holds how many events of the instance's rows the inbox had no room for
+/// (docs/adr/0111, D2), a field of `sce:std/link/backpressure.scxml`.
+pub const LOST_FIELD: &str = "lost";
 
 /// The variant of a link's refusal path that names a frame no row's `when`
 /// holds for, spelled as the standard library spells a variant.
@@ -600,6 +611,10 @@ struct LinkRows {
     /// What the link's refusals are posted as, where it declares
     /// `<sce:refused>`.
     refusal: Option<LinkRefusal>,
+    /// The event the link signals its backpressure by, where it declares
+    /// `<sce:backpressure event>`, with the record it carries
+    /// ([`link_signal`]).
+    signal: Option<(String, Derived)>,
 }
 
 /// The refusals of a link a machine imports, as its event's data holds them
@@ -619,18 +634,21 @@ struct LinkRefusal {
 }
 
 /// What a machine's own imports give the typing of a link it imports: the
-/// record a handle is, under the alias it holds it by, and the record
-/// `sce:std/link/refusal.scxml`, where it imports it.
+/// record a handle is, under the alias it holds it by, and the records
+/// `sce:std/link/refusal.scxml` and `sce:std/link/backpressure.scxml`, each
+/// where it imports it.
 struct Standard<'m> {
     slot: &'m str,
     slot_scoped: &'m ScopedRecord,
     refusal: Option<&'m ScopedRecord>,
+    backpressure: Option<&'m ScopedRecord>,
 }
 
 /// Read the rows of `link`, the document of the import `alias` read from
 /// `dir` against `imports`, into the records their events carry (docs/adr/0111,
-/// D1), and its refusals into theirs (D2), each view of a codec made in
-/// `views`. `standard` holds the records the machine's own imports give.
+/// D1), and its refusals and the signal of its backpressure into theirs (D2),
+/// each view of a codec made in `views`. `standard` holds the records the
+/// machine's own imports give.
 fn link_rows(
     link: &LinkModel,
     alias: &str,
@@ -645,6 +663,7 @@ fn link_rows(
         events: Vec::new(),
         framer: String::new(),
         refusal: None,
+        signal: None,
     };
     if link.inbound.is_empty() {
         return Ok(out);
@@ -783,7 +802,51 @@ fn link_rows(
     if let Some(event) = &link.instances.refused {
         out.refusal = Some(link_refusal(link, alias, event, standard, &framer, views)?);
     }
+    if let Some(event) = &link.instances.backpressure_event {
+        out.signal = Some((event.clone(), link_signal(link, event, standard)?));
+    }
     Ok(out)
+}
+
+/// The record of the event `event` the link `link` signals its backpressure
+/// by, as a machine holds it (docs/adr/0111, D2): the handle of the instance,
+/// as a row's record holds it, and the fields of the record
+/// `sce:std/link/backpressure.scxml`, how many events were lost among them.
+fn link_signal(link: &LinkModel, event: &str, standard: &Standard<'_>) -> Result<Derived, Untyped> {
+    let (slot, slot_scoped) = (standard.slot, standard.slot_scoped);
+    let backpressure = standard.backpressure.ok_or_else(|| {
+        Untyped::Link(format!(
+            "it signals its backpressure by {event}, and the record {LINK_BACKPRESSURE_SRC} the \
+             event carries could not be read"
+        ))
+    })?;
+    if backpressure.fields.iter().any(|(id, _)| id == LINK_FIELD) {
+        return Err(Untyped::Taken {
+            what: format!(
+                "field of the data of the event {event}, which holds the instance's handle as \
+                 '{LINK_FIELD}', of the record {LINK_BACKPRESSURE_SRC}"
+            ),
+            id: LINK_FIELD.to_string(),
+        });
+    }
+    let mut scope = backpressure.scope.clone();
+    scope.records.insert(slot.to_string(), slot_scoped.clone());
+    let mut fields = vec![(
+        LINK_FIELD.to_string(),
+        ValueType::Record {
+            alias: slot.to_string(),
+        },
+    )];
+    fields.extend(backpressure.fields.iter().cloned());
+    let record_alias = row_alias(event);
+    Ok(crate::forge::seam_call::record(
+        &record_alias,
+        crate::filters::to_snake_case(record_alias.clone()),
+        event.to_string(),
+        format!("sce:link-backpressure#{}#{event}", link.name),
+        fields,
+        scope,
+    ))
 }
 
 /// The refusals of `link`, imported as `alias` and posted as `event`, as a
@@ -874,7 +937,8 @@ fn link_refusal(
 /// record of [`link_refusal`], and the codecs a refusal names are kept on its
 /// kind ([`crate::model::LinkKind::refusal_codecs`]); the enum of its path is
 /// named in the document's type scope here and held by the machine once its
-/// enums are read ([`hold_refusal_enums`]).
+/// enums are read ([`hold_refusal_enums`]). So is the event a link signals its
+/// backpressure by, by the record of [`link_signal`].
 ///
 /// Refused at the import: a row the link's own generation refuses, in its
 /// words (`generate/invalid-config`); a value whose record view the build does
@@ -902,6 +966,9 @@ pub fn type_rows(
         slot_scoped: &slot_scoped,
         refusal: model
             .host_handle_record(LINK_REFUSAL_SRC)
+            .and_then(|alias| model.imported_type_scope.records.get(alias)),
+        backpressure: model
+            .host_handle_record(LINK_BACKPRESSURE_SRC)
             .and_then(|alias| model.imported_type_scope.records.get(alias)),
     };
     let mut views = Views::default();
@@ -944,15 +1011,28 @@ pub fn type_rows(
     for (index, read) in &typed {
         let kind = &model.link_kinds[*index];
         let at_the_import = |error: ForgeError| Located::new(error, diag_label, kind.line, None);
-        let rows = read
-            .rows
-            .iter()
-            .map(|(event, record)| (event, record, false));
-        let refused = read
-            .refusal
-            .iter()
-            .map(|refusal| (&refusal.event, &refusal.record, true));
-        for (event, (alias, ..), a_refusal) in rows.chain(refused) {
+        let rows = read.rows.iter().map(|(event, record)| {
+            (
+                event,
+                record,
+                "event a link's row raises (docs/adr/0111, D1)",
+            )
+        });
+        let refused = read.refusal.iter().map(|refusal| {
+            (
+                &refusal.event,
+                &refusal.record,
+                "event a link's refusals are posted as (docs/adr/0111, D2)",
+            )
+        });
+        let signalled = read.signal.iter().map(|(event, record)| {
+            (
+                event,
+                record,
+                "event a link signals its backpressure by (docs/adr/0111, D2)",
+            )
+        });
+        for (event, (alias, ..), what) in rows.chain(refused).chain(signalled) {
             let posted_twice = seen.contains(&event.as_str())
                 || model
                     .link_kinds
@@ -966,12 +1046,7 @@ pub fn type_rows(
                 return Err(at_the_import(
                     ValidationError::DuplicateId {
                         kind: ForgeKind::Statechart,
-                        what: if a_refusal {
-                            "event a link's refusals are posted as (docs/adr/0111, D2)"
-                        } else {
-                            "event a link's row raises (docs/adr/0111, D1)"
-                        }
-                        .to_string(),
+                        what: what.to_string(),
                         id: event.clone(),
                     }
                     .into(),
@@ -1060,7 +1135,9 @@ pub fn type_rows(
             ),
             None => (None, None),
         };
-        for (event, (alias, schema, scoped)) in read.rows.into_iter().chain(refused) {
+        for (event, (alias, schema, scoped)) in
+            read.rows.into_iter().chain(refused).chain(read.signal)
+        {
             model
                 .imported_event_schemas
                 .insert(event.clone(), schema.clone());

@@ -786,8 +786,8 @@ struct Reference {
 
 /// Every reference of the forge document `parsed`, read from `text`: each
 /// `<sce:import>`, with the arguments it passes, each element it holds, and,
-/// for a link that names the event its refusals are posted as, the record
-/// every refusal carries.
+/// for a link that names the event its refusals are posted as or the one it
+/// signals its backpressure by, the record that event carries.
 fn forge_references(parsed: &ParsedForge, text: &str) -> Vec<Reference> {
     let mut found: Vec<Reference> = parsed
         .imports
@@ -802,21 +802,30 @@ fn forge_references(parsed: &ParsedForge, text: &str) -> Vec<Reference> {
         .chain(element_references(text))
         .collect();
     // docs/adr/0111, D2: a link that posts its refusals posts each with the
-    // record a refusal is typed by, which a document that imports the link
-    // imports with it where its text does not
+    // record a refusal is typed by, and one that signals its backpressure
+    // signals with the record a signal is typed by, which a document that
+    // imports the link imports with it where its text does not
     // (`crate::forge::link_dial::derive_imports`).
     if let ForgeDocument::Link(link) = &parsed.document {
-        let src = crate::model::LINK_REFUSAL_SRC;
-        if link.instances.refused.is_some()
-            && !found.iter().any(|r| r.by == By::Import && r.src == src)
-        {
-            found.push(Reference {
-                src: src.to_string(),
-                line: None,
-                by: By::Import,
-                read: None,
-                arguments: Arguments::default(),
-            });
+        for (declared, src) in [
+            (
+                link.instances.refused.is_some(),
+                crate::model::LINK_REFUSAL_SRC,
+            ),
+            (
+                link.instances.backpressure_event.is_some(),
+                crate::model::LINK_BACKPRESSURE_SRC,
+            ),
+        ] {
+            if declared && !found.iter().any(|r| r.by == By::Import && r.src == src) {
+                found.push(Reference {
+                    src: src.to_string(),
+                    line: None,
+                    by: By::Import,
+                    read: None,
+                    arguments: Arguments::default(),
+                });
+            }
         }
     }
     found

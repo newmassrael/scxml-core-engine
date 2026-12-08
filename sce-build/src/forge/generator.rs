@@ -8868,10 +8868,10 @@ sm->pending_payload.as.{member} = _payload;\n        return {sm_upper}_DOOR_ADMI
             continue;
         }
         let wire_fn = c11_payload_wire_fn(&sm, event);
-        // The writer of an event a link's coupling raises, for a row or for a
-        // refusal, is called where the machine's own readers or its run trace
-        // read the data, and by a post into the inbox: a build with none of
-        // the three leaves it uncalled.
+        // The writer of an event a link's coupling raises, for a row, for a
+        // refusal or for its backpressure, is called where the machine's own
+        // readers or its run trace read the data, and by a post into the
+        // inbox: a build with none of the three leaves it uncalled.
         let raised_by_a_link = model.link_raised_by(event).is_some();
         let uncalled = if raised_by_a_link {
             " SCE_C_UNUSED"
@@ -8889,6 +8889,14 @@ SCE_SM_FN static{uncalled} bool {wire_fn}(const {struct_name} *payload, char *ou
         // second producer could tell the machine of an end the table never
         // made (docs/adr/0111, D3).
         if model.host_handle_ended_by(event).is_some() {
+            continue;
+        }
+        // The event a link signals its backpressure by has no inject seam and no
+        // lend: the machine posts it into its own inbox, with how many events of
+        // an instance's rows that inbox had no room for, and under the drive,
+        // where each event is processed within its pump's call, none is lost
+        // (docs/adr/0111, D2).
+        if model.link_signalled_by(event).is_some() {
             continue;
         }
         // The lend of the event's data to the call that processes it
@@ -9218,6 +9226,11 @@ pub enum C11DataArrival {
     /// refusal (docs/adr/0111, D2) whether or not a transition takes it, as it
     /// hands it a row's.
     LinkRefusal,
+    /// The event is the one a link the statechart imports signals its
+    /// backpressure by, which the machine posts into its own inbox with the
+    /// record that says how many events were lost (docs/adr/0111, D2) whether
+    /// or not a transition takes it.
+    LinkBackpressure,
 }
 
 /// One input of a C11 machine's slot of `_event.data` that the build sizes
@@ -9326,9 +9339,10 @@ impl C11DataSlot {
 /// The slot of `_event.data` of the C11 machine `model` (docs/adr/0086,
 /// section 8.1), its symbols prefixed by `csym_prefix`: every schema the
 /// statechart imports that declares a field, whose event a transition takes,
-/// a row of a link raises or the refusals of a link are posted as, or whose
-/// record a host-run invocation completes with, is an input, at its
-/// `DATA_MAX_LEN`, in the order of the aliases the schemas are imported by. A
+/// a row of a link raises, the refusals of a link are posted as or a link
+/// signals its backpressure by, or whose record a host-run invocation
+/// completes with, is an input, at its `DATA_MAX_LEN`, in the order of the
+/// aliases the schemas are imported by. A
 /// schema whose largest payload has no size is refused, in the words the
 /// schema's own unit refuses it in.
 pub fn c11_data_slot(
@@ -9370,6 +9384,8 @@ pub fn c11_data_slot(
             C11DataArrival::LinkRow
         } else if model.link_refused_by(&schema.event_name).is_some() {
             C11DataArrival::LinkRefusal
+        } else if model.link_signalled_by(&schema.event_name).is_some() {
+            C11DataArrival::LinkBackpressure
         } else {
             continue;
         };

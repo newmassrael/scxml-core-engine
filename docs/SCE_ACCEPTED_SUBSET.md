@@ -13140,6 +13140,41 @@ raises, or `<sce:opened>`, `<sce:closed>` or `<sce:refused>` names, is
 `validation/duplicate-id`, since an event carries one record. All are judged
 where the link is read, alone or through a machine that imports it.
 
+The event carries the record `sce:std/link/backpressure.scxml`, which the
+machine holds with the handle of the instance in front: `link`, then `lost`, a
+`uint32`, how many events of the instance's rows were lost in one run. A
+machine that imports the link imports the record with it whether its text does
+or not, and takes the event as it takes a row's:
+
+```xml
+<transition event="session.lost">
+  <assign location="gaps" expr="gaps + _event.data.lost"/>
+</transition>
+```
+
+Under `signal-event` the C11 machine keeps a tally beside each entry of the
+link's table (`sce/link_latch.h`). An event of a row `<machine>_post_<link>`
+finds no room for is lost: the post answers `SCE_LINK_POST_FULL`, the link's
+pump goes on, and the event is counted in the tally of its instance, and by
+`<machine>_refused_inbox_posts` no longer. The first event of a run calls the
+waker the host installed. While the machine has not been told of a run, the
+post of every later event of the instance answers `SCE_LINK_POST_FULL` and
+counts it into the run without asking the inbox, and so does the post of an
+event behind a refusal the latch of the instance holds. The machine's next
+drain posts the event behind what it applied and behind the refusals its
+latches held, with the count as `lost`, which stays at 65535 for a longer run:
+the machine hears it after every event of the instance its inbox took before
+the run and before every one it took after, so `lost` is how many are missing
+between the two. A tally stands for the instance its entry holds. What it
+counted of an instance the machine has closed is told no one, and is let go
+where the next instance is opened in the entry; an event the inbox has no room
+for of an instance whose entry was opened for another since is counted by
+`<machine>_refused_inbox_posts`. Under the drive the machine processes each
+event within the pump's call, so none is lost and nothing is signalled, and no
+host posts the event: it has no inject entry. The inbox a Rust machine's
+coupling posts into takes every event, so a Rust machine holds the event's
+type and never takes it.
+
 A link's rows (`<sce:inbound>`) are events of the machine that imports it. Each
 row's event carries the record view of the value its row decodes (ADR 0102,
 section 1.1): the handle of the instance it came from as `link`, the framer's

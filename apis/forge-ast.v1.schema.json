@@ -7634,6 +7634,13 @@
           "description": "The alias the import gives the link, which the type `link:<alias>` and a dial's `sce:link` name.",
           "type": "string"
         },
+        "backpressure_event": {
+          "description": "The event that tells the machine how many events of an instance's rows its inbox had no room for (the link's `<sce:backpressure event>`, under the policy `signal-event`, docs/adr/0111, D2), if it declares one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "capacity": {
           "description": "How many instances of the kind the machine holds at once, the number of entries of its table (the link's `<sce:instances capacity>`).",
           "format": "uint32",

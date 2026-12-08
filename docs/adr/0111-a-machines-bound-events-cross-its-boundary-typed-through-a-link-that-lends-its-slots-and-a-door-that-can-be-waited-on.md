@@ -1654,3 +1654,66 @@ one.
 - **What remains**: `signal-event`, with the event it posts and what it counts; then the send, the listeners, and
   the machine talking to itself over a loopback link; and, with the Rust coupling over the bounded inbox, its latch
   and its stop.
+
+## Amendment, 2026-12-08: the inbox's backpressure, `signal-event`
+
+D2 says that under `signal-event` an event the inbox refuses is counted and the link's backpressure event is posted
+when the inbox has room again. That is now written, for the C11 lane. D2 leaves open what the event is called, what
+it carries, what is counted against what, and where the event stands among the others. Writing it decided the
+following.
+
+- **The link names the event**: `<sce:backpressure event="E">signal-event</sce:backpressure>`. A link names every
+  other event its machine is told by, `<sce:opened>`, `<sce:closed>` and `<sce:refused>`; one fixed name would be
+  one event for every link a machine imports, and no transition could take one link's and not another's. A link that
+  declares a row and `signal-event` names it. `event` with another policy, or on a link that declares no row, is
+  refused, since nothing would post it. The event is no other event of the link: an event carries one record.
+- **Its record is `sce:std/link/backpressure.scxml`**, one field, `lost`, a `uint32`. A machine holds it with the
+  handle of the instance in front, as `link`, as it holds a row's record, and imports the standard record where a link
+  it imports signals, whether its text imports it or not, as it does a refusal's.
+- **What is counted is counted against the instance.** Every other event of a link says which instance it came from,
+  and a count across instances would tell a machine nothing it could act on: which peer to ask again. So each entry
+  of the link's table has a tally beside it (`sce/link_latch.h`), one word: the instance the entry holds, by the low
+  sixteen bits of its generation as the latch names it, and a count of sixteen bits, which stays at 65535 for a longer
+  run.
+- **A signal stands for one run, where the run was.** The events of an instance lost between one the inbox took and
+  the next it took are a run. While the machine has not been told of a run, no later event of the instance passes it:
+  the post counts that event into the run before it asks the inbox (`sce_link_tally_follow`). So the signal reaches
+  the machine behind every event of the instance taken before the run and ahead of every one taken after it, and
+  `lost` is how many are missing between them. The other reading, a count posted when there is room while events go
+  on being taken, gives a number with no place: a machine that reads a sequence could not say where its gap is.
+- **The machine posts the signal, at its drain.** When the inbox has room again is what its owner knows: a drain
+  makes it. Behind what a drain applied, the machine posts the refusals its latches hold and then, for each instance
+  its table holds whose tally counts any, the signal. The count is taken in the step that writes the slot, which is
+  the signal's by then: an event counted before that step is in the count, and one that comes after it finds the
+  tally empty and is offered to the inbox, behind the signal. A signal the inbox has no room for leaves its tally as
+  it is for the next drain. The first event of a run wakes the owner as a refusal held does (`sce_inbox_wake`),
+  since the drain that made room may have passed before the event was counted.
+- **A refusal and a run.** A refusal is never lost, so it is never counted. An event behind a refusal its latch holds
+  does not pass it, as under the other policies, and under this one it is lost and counted into the run. The drain
+  posts the refusal before the signal, so the machine is told why before it is told how many. A refusal that comes
+  while a run is untold and finds room is posted as it stands, and may be told ahead of the signal of a run that
+  began before it: a refusal keeps its place among the events of its instance as far as its latch keeps it, and no
+  further.
+- **A counted event is no refused post.** `<machine>_refused_inbox_posts` counts what the machine is not told, and
+  the machine is told of a tallied event by the count. What it still counts for such a link is an event the tally
+  does not stand for: one of an instance whose entry the machine has since opened for another, or of none of the
+  table's entries.
+- **A closed instance is told nothing.** The drain passes over the tally of an entry whose instance the table no
+  longer holds, and opening the next instance in the entry opens its tally for that one, counting nothing. Until
+  then an event of the closed instance is counted into a run still untold or offered to the inbox and discarded where
+  the machine takes it; no one is told either way.
+- **The machine is the event's one producer.** Under the drive each event is processed within its pump's call and
+  none is lost, so no entry processes the signal there, and no host injects it.
+- **The link's own code is a dropping link's.** Its `inject` answers nothing and its pump goes on. The policy is read
+  where a row's event is posted off the drive, `<machine>_post_<link>`, and nowhere else.
+- **The Rust lane holds the event's type and never posts it.** The inbox a Rust coupling posts into takes every
+  event, so none is lost there; a Rust machine with a transition on the event is written and never takes it. The
+  tally is written with the coupling over the bounded inbox, as the latch and the stop are.
+- **A restart and a restore.** The tallies are not saved: a restore closes every instance a saved state held open
+  (D1). A child session started again in its slot keeps its tallies with its inbox, and the first open in an entry
+  empties that entry's tally.
+- **What is not modelled.** `docs/formal/LinkChannel.tla` states no inbox, so the tally's word is held by its tests
+  (`link_latch_c`) and the machine's (`c11_integration_a_machine_is_told_how_many_events_its_inbox_lost`) and by no
+  model.
+- **What remains**: the send, the listeners, and the machine talking to itself over a loopback link; and, with the
+  Rust coupling over the bounded inbox, its latch, its stop and its tally.

@@ -13224,9 +13224,10 @@ pub fn lower(
             .map(str::to_string),
     );
     // docs/adr/0111, D2: so does the event of each row of a link the document
-    // imports, and the one its refusals are posted as, since the record it
-    // carries names the instance it came from, which the engine holds to the
-    // link's table when the machine takes it.
+    // imports, the one its refusals are posted as and the one it signals its
+    // backpressure by, since the record it carries names the instance it came
+    // from, which the engine holds to the link's table when the machine takes
+    // it.
     payload_events.extend(
         model
             .link_kinds

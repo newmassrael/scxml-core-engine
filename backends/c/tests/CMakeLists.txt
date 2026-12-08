@@ -4915,6 +4915,63 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0111, D2, as amended 2026-12-08: a machine that is told how many
+    # events of a link that signals its backpressure
+    # (`<sce:backpressure event="E">signal-event</sce:backpressure>`) its inbox
+    # had no room for (SCE_MAX_INBOX), on the host's atomics: each is counted in
+    # the tally of its instance, and the machine posts the link's event with
+    # the count once a drain made room. The link and its codecs are generated
+    # as one set into a directory of their own, as the links whose rows a
+    # machine receives are.
+    sce_generate_static_integration_c_test(link_events_signalled "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${_ROW_LINKS_FIXTURES}/link_events_signalled.scxml"
+        STAGE_ALSO link_events_signalling.scxml link_events_frame.scxml link_events_greeting.scxml
+                   link_events_batch.scxml link_events_item.scxml
+    )
+    set(_SIGNALLING_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_signalling_links")
+    file(MAKE_DIRECTORY "${_SIGNALLING_LINKS_DIR}")
+    set(_SIGNALLING_LINKS_DOCUMENTS "")
+    foreach(_document link_events_frame link_events_item link_events_batch link_events_greeting
+                      link_events_signalling)
+        list(APPEND _SIGNALLING_LINKS_DOCUMENTS "${_ROW_LINKS_FIXTURES}/${_document}.scxml")
+    endforeach()
+    sce_codegen_generation(_SIGNALLING_LINKS
+        DOCUMENTS ${_SIGNALLING_LINKS_DOCUMENTS}
+        OUTPUT_DIR "${_SIGNALLING_LINKS_DIR}"
+        LANGUAGE c11
+        COMMENT "Generating the C11 link that signals its backpressure, with its codecs")
+    add_executable(sce_c_integration_a_machine_is_told_how_many_events_its_inbox_lost
+        integration/test_a_machine_is_told_how_many_events_its_inbox_lost.c
+        ${INTEGRATION_C_TEST_link_events_signalled_SOURCES}
+        ${_SIGNALLING_LINKS_SOURCES}
+        ${_SIGNALLING_LINKS_HEADERS}
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/tests/conformance/sce_atomic_host.c"
+    )
+    # No script engine: the link excludes `lua` and `dom`, so the configure
+    # refuses the target the day the generator states either.
+    sce_c_link_runtime(sce_c_integration_a_machine_is_told_how_many_events_its_inbox_lost EXCLUDES lua dom)
+    target_include_directories(sce_c_integration_a_machine_is_told_how_many_events_its_inbox_lost PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${_SIGNALLING_LINKS_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    target_compile_definitions(sce_c_integration_a_machine_is_told_how_many_events_its_inbox_lost PRIVATE
+        SCE_MAX_INBOX=16
+        SCE_INBOX_ATOMIC_RMW_WIDTH=64
+    )
+    set_target_properties(sce_c_integration_a_machine_is_told_how_many_events_its_inbox_lost PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_machine_is_told_how_many_events_its_inbox_lost
+        COMMAND sce_c_integration_a_machine_is_told_how_many_events_its_inbox_lost
+    )
+    set_tests_properties(c11_integration_a_machine_is_told_how_many_events_its_inbox_lost PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # SCE Accepted Subset §2.15: a delayed `<send>` the host serves, in a
     # `datamodel="sce-static"` machine — typed `<param>`s read from the machine's
     # own fields when the send is made, and carried by the wait. The document the

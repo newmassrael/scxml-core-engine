@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A link that signals its backpressure (docs/adr/0111, D2):
+  `<sce:backpressure event="signalling.lost">signal-event</sce:backpressure>`.
+  Behind the three bytes of link_events_frame.scxml, a frame of message id
+  0x01 carries a greeting; one of message id 0x03 carries a list of items,
+  each of which is an event, and raises signalling.list after them, carrying
+  the framer's own value; no row holds for any other frame. Each frame, or
+  value of one, the framer, a row's codec or every row refuses is posted as
+  signalling.refused.
+
+  The link's pump never stops: an event its consumer has no room for is lost.
+  A machine that imports the link (link_events_signalled.scxml) counts each
+  one against the instance it came from, and is told how many they were by
+  signalling.lost once its inbox has room again, where the run of them was in
+  the order of the instance's events. The machine holds two instances at
+  once, each counted apart.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_signalling" version="1.0">
+  <sce:import as="link_events_frame" src="link_events_frame.scxml" kind="codec"/>
+  <sce:link-class>udp</sce:link-class>
+  <sce:framer ref="link_events_frame"/>
+  <sce:backpressure event="signalling.lost">signal-event</sce:backpressure>
+  <sce:instances capacity="2"/>
+  <sce:refused event="signalling.refused"/>
+  <sce:import as="link_events_greeting" src="link_events_greeting.scxml" kind="codec"/>
+  <sce:import as="link_events_batch" src="link_events_batch.scxml" kind="codec"/>
+  <sce:events>
+    <sce:inbound event="signalling.greeting" when="decoded.msg_id === 0x01"
+                 decode="link_events_greeting">
+      <sce:input name="wide" expr="0"/>
+    </sce:inbound>
+    <sce:inbound event="signalling.item" when="decoded.msg_id === 0x03"
+                 decode="link_events_batch" each="items"/>
+    <sce:inbound event="signalling.list" when="decoded.msg_id === 0x03"/>
+  </sce:events>
+</scxml>
