@@ -43,7 +43,7 @@
    it holds a map or starts a child that judges one. Kept in step with the same
    `set`s in `state_machine.c.jinja2` and `saved.c.jinja2`. #}
 {% set ns_maps = namespace(any=false, holds=false, judges=false) %}
-{% for field in static_fields %}{% if field.saved_kind in ["map", "set"] %}{% set ns_maps.holds = true %}{% endif %}{% endfor %}
+{% for field in static_fields %}{% if field.saved_kind in ["map", "set"] or field.starts_maps %}{% set ns_maps.holds = true %}{% endif %}{% endfor %}
 {% for invoke_info in model.invokes | scxml %}{% if invoke_info.child_takes_map_seed %}{% set ns_maps.any = true %}{% endif %}{% if invoke_info.child_judges_saved_maps %}{% set ns_maps.judges = true %}{% endif %}{% endfor %}
 {% for invoke_info in model.invokes | hybrid %}{% for candidate in invoke_info.candidates %}{% if candidate.child_takes_map_seed %}{% set ns_maps.any = true %}{% endif %}{% if candidate.child_judges_saved_maps %}{% set ns_maps.judges = true %}{% endif %}{% endfor %}{% endfor %}
 {% if ns_maps.holds %}{% set ns_maps.judges = true %}{% endif %}
@@ -771,6 +771,11 @@ typedef struct {{ csym_prefix }}{{ model.name }}_event_queue {
    Its maps are judged one after another, so one union holds them all. */
 typedef union {
 {% for field in static_fields if field.saved_kind in ["map", "set"] %}
+    {{ field.ty }} of_{{ field.name }};
+{% endfor %}
+{# docs/adr/0108, D13 item 2: a record variable that holds a map is judged where its maps
+   can be put into, a record of its own type started for the judge. #}
+{% for field in static_fields if field.starts_maps %}
     {{ field.ty }} of_{{ field.name }};
 {% endfor %}
 {% for invoke_info in model.invokes | scxml %}

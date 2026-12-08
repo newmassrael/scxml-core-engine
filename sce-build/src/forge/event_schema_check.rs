@@ -466,7 +466,10 @@ impl ComposedLowering {
             // written in place (docs/adr/0108, D12); a list of texts in the
             // machine's list layout over the buffer of its element's bound
             // (docs/adr/0086, section 7.3); a list of records that hold a list
-            // in the machine's list layout over its own record (D13 item 1).
+            // in the machine's list layout over its own record (D13 item 1); a
+            // record that holds a map in the machine's own record, the field
+            // the type a map variable of its type is held in, started where
+            // the record stands (D13 item 2).
             Language::C11 => Self {
                 unions: true,
                 records: true,
@@ -474,6 +477,7 @@ impl ComposedLowering {
                 map_values: true,
                 text_lists: true,
                 record_lists: true,
+                record_maps: true,
                 ..walks
             },
 
@@ -3230,10 +3234,12 @@ mod tests {
                 .into_iter()
                 .chain(rows(true))
         };
-        assert!(
-            rows(true).any(|lowering| lowering.name == "rust"),
-            "the Rust row holds a record that holds a map"
-        );
+        for name in ["rust", "c11"] {
+            assert!(
+                rows(true).any(|lowering| lowering.name == name),
+                "the {name} row holds a record that holds a map"
+            );
+        }
         for held in [
             "record:Hat",
             "map<uint32, record:Hat>[2]",

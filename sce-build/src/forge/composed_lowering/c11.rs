@@ -281,6 +281,13 @@ fn copied_as_it_is(elem: &str) -> bool {
         == Some(C11_COPY_BINDING)
 }
 
+/// What a map or a set field of a record starts at in the record's literal
+/// ([`ComposedSpelling::empty_map`]): the zero storage the machine's memset
+/// made, named member by member so no brace is left to a compiler's reading,
+/// which is no map (`sce/forge/map.h`: `layout` is what a map is) until the
+/// record's maps are started ([`ComposedSpelling::record_maps_start`]).
+const C11_UNSTARTED_MAP: &str = "{ .core = { .layout = NULL } }";
+
 /// `name` without the `_t` its type name ends in: what the name of a function
 /// of the type is made of.
 fn stem(ty: &str) -> &str {
@@ -1348,8 +1355,28 @@ impl ComposedSpelling for C11Composed<'_> {
         records: &dyn RecordEnv,
         enums: &BTreeMap<String, MachineEnum>,
     ) -> Result<Option<String>, String> {
+        let members = record_members(alias, records, enums, self)?;
+        self.saved_record_ext_held(alias, &members, records, enums)
+    }
+    // A map or a set field (docs/adr/0108, D13 item 2) is written and read by
+    // the saved form of the type the machine holds it in, which `members`
+    // names and the machine's saved unit declares before the record's
+    // (`c11_map_saved_def`): the array of its entries, read at each record's
+    // first revision, as a map held at a key of another is. A record that
+    // holds a map or a set at any depth is read where it is kept, each field
+    // into `out`, since zero storage is no map: what holds the record started
+    // each map of it under its seed, which a map read back keeps, and a record
+    // such a record holds is read where it stands by the same rule.
+    fn saved_record_ext_held(
+        &self,
+        alias: &str,
+        members: &[(String, String)],
+        records: &dyn RecordEnv,
+        enums: &BTreeMap<String, MachineEnum>,
+    ) -> Result<Option<String>, String> {
         let held = records.record(None, alias)?;
         let ty = self.record_type(alias);
+        let in_place = record_holds_map(None, alias, records)?;
         let mut writes = String::new();
         let mut reads = String::new();
         for field in &held.schema.fields {
@@ -1358,23 +1385,47 @@ impl ComposedSpelling for C11Composed<'_> {
                 |why: String| format!("the field `{}` of `{}`: {why}", field.id, held.schema.name);
             // The fields of the record name their types in its own document's scope.
             let names = (records, enums, Some(held.alias));
-            let write = c11_saved_writer(
-                &field.sce_type,
-                names,
-                self,
-                &format!("value->{}", field.id),
-                1,
-            )
-            .map_err(refused)?;
-            let read = c11_saved_reader(
-                &field.sce_type,
-                names,
-                self,
-                ("member", "member_what"),
-                &format!("value.{}", field.id),
-                1,
-            )
-            .map_err(refused)?;
+            let dest = if in_place {
+                format!("value->{}", field.id)
+            } else {
+                format!("value.{}", field.id)
+            };
+            let (write, read) = if field.sce_type.map_key().is_some() {
+                let map_ty = members
+                    .iter()
+                    .find(|(member, _)| *member == field.id)
+                    .map(|(_, ty)| ty.as_str())
+                    .ok_or_else(|| {
+                        refused("the machine's record declares no member for it".to_string())
+                    })?;
+                (
+                    format!("    {map_ty}_saved_write(w, &(value->{}));\n", field.id),
+                    format!(
+                        "    if (!{map_ty}_saved_read(member, member_what, 1u, 1u, &({dest}), NULL, \
+                         err)) {{\n        return false;\n    }}\n"
+                    ),
+                )
+            } else {
+                (
+                    c11_saved_writer(
+                        &field.sce_type,
+                        names,
+                        self,
+                        &format!("value->{}", field.id),
+                        1,
+                    )
+                    .map_err(refused)?,
+                    c11_saved_reader(
+                        &field.sce_type,
+                        names,
+                        self,
+                        ("member", "member_what"),
+                        &dest,
+                        1,
+                    )
+                    .map_err(refused)?,
+                )
+            };
             writes.push_str(&format!("    sce_jw_key(w, \"{id}\");\n{write}"));
             reads.push_str(&format!(
                 "    if (!sce_saved_field(v, what, \"{id}\", &member, err)) {{\n        return \
@@ -1382,7 +1433,7 @@ impl ComposedSpelling for C11Composed<'_> {
                  \"{id}\");\n{read}"
             ));
         }
-        Ok(Some(format!(
+        let written = format!(
             "/* The members of `value` as a saved state writes them, each keyed by its id, into \
              the\n   object being written. */\n\
              static inline void {ty}_saved_write_members(sce_jw_t *w, const {ty} *value) {{\n\
@@ -1391,17 +1442,39 @@ impl ComposedSpelling for C11Composed<'_> {
              their ids. */\n\
              static inline void {ty}_saved_write(sce_jw_t *w, const {ty} *value) {{\n    \
              sce_jw_begin_object(w);\n    {ty}_saved_write_members(w, value);\n    \
-             sce_jw_end_object(w);\n}}\n\n\
-             /* The value a saved state holds, refused unless it is one, each list held to its \
-             bound and\n   to the lower count its type states. `out` may be NULL, which judges \
-             the value and keeps\n   nothing. */\n\
-             static inline bool {ty}_saved_read(sce_jv_t v, const char *what, unsigned at, {ty} \
-             *out,\n    sce_saved_error_t *err) {{\n    {ty} value;\n    char \
-             member_what[SCE_SAVED_AT_LEN];\n    sce_jv_t member;\n    (void)at;\n    \
-             memset(&value, 0, sizeof(value));\n    if (sce_jv_kind(v) != SCE_JSON_OBJECT) {{\n        \
-             return sce_saved_refuse(err, \"'%s' is not an object\", what);\n    }}\n{reads}    \
-             if (out != NULL) {{\n        *out = value;\n    }}\n    return true;\n}}"
-        )))
+             sce_jw_end_object(w);\n}}\n\n"
+        );
+        let read = if in_place {
+            format!(
+                "/* The value a saved state holds, refused unless it is one, read where it is \
+                 kept: `out` is\n   not NULL, and each map and set it holds was started by what \
+                 holds the record\n   (docs/adr/0108, D13 item 2), so a map read back keeps its \
+                 seed. A session is judged whole\n   before it is kept, so a record that is kept \
+                 is one that was read. */\n\
+                 static inline bool {ty}_saved_read(sce_jv_t v, const char *what, unsigned at, \
+                 {ty} *out,\n    sce_saved_error_t *err) {{\n    {ty} *const value = out;\n    \
+                 char member_what[SCE_SAVED_AT_LEN];\n    sce_jv_t member;\n    (void)at;\n    \
+                 if (value == NULL) {{\n        return sce_saved_refuse(err, \"'%s' holds a \
+                 map, and no storage was given to read it in\", what);\n    }}\n    \
+                 if (sce_jv_kind(v) != SCE_JSON_OBJECT) {{\n        \
+                 return sce_saved_refuse(err, \"'%s' is not an object\", what);\n    }}\n{reads}    \
+                 return true;\n}}"
+            )
+        } else {
+            format!(
+                "/* The value a saved state holds, refused unless it is one, each list held to \
+                 its bound and\n   to the lower count its type states. `out` may be NULL, which \
+                 judges the value and keeps\n   nothing. */\n\
+                 static inline bool {ty}_saved_read(sce_jv_t v, const char *what, unsigned at, \
+                 {ty} *out,\n    sce_saved_error_t *err) {{\n    {ty} value;\n    char \
+                 member_what[SCE_SAVED_AT_LEN];\n    sce_jv_t member;\n    (void)at;\n    \
+                 memset(&value, 0, sizeof(value));\n    if (sce_jv_kind(v) != SCE_JSON_OBJECT) \
+                 {{\n        return sce_saved_refuse(err, \"'%s' is not an object\", \
+                 what);\n    }}\n{reads}    if (out != NULL) {{\n        *out = value;\n    \
+                 }}\n    return true;\n}}"
+            )
+        };
+        Ok(Some(written + &read))
     }
     // The union's saved form is one object, its tag beside the fields of its
     // case (docs/adr/0092, section 6.1 item 7): the tag written first by the
@@ -1501,6 +1574,49 @@ impl ComposedSpelling for C11Composed<'_> {
     // its length zero (`c11_list_def`).
     fn empty_list(&self, ty: &str) -> Option<String> {
         Some(format!("({ty}){{ .len = 0u }}"))
+    }
+    // The type `sce/forge/map.h` declares for the key, the value and the
+    // bound, named by them as a map variable's is
+    // (`static_lowering::c11_map_type`); the machine declares it where its
+    // types are declared, and names the field by the type it declared.
+    fn map_type(&self, key: &str, value: Option<&str>, max: u32) -> Option<String> {
+        Some(crate::forge::static_lowering::c11_map_type(key, value, max))
+    }
+    // Zero storage, which is no map until it is started under its seed
+    // ([`Self::record_maps_start`]): a map is no value a C expression builds,
+    // so the record's literal leaves the member as the machine's memset left
+    // it, and names no type of the map's.
+    fn empty_map(&self, _ty: &str) -> Option<String> {
+        Some(C11_UNSTARTED_MAP.to_string())
+    }
+    // One function per record type, after the type: each map and set field by
+    // its own type's `_start`, and each record field that holds one by that
+    // record's function, each under the seed drawn for the field's place in
+    // the schema (`sce_map_seed_derive`), so no two maps of one record are
+    // keyed alike. What a map of such records is declared over
+    // (`SCE_MAP_HOLDING_DECLARE`) and a variable of one is started by.
+    fn record_maps_start(&self, ty: &str, members: &[KeyedMember]) -> Option<String> {
+        let function = crate::forge::static_lowering::c11_record_maps_start(ty);
+        let starts: String = members
+            .iter()
+            .map(|member| {
+                let start = if member.record {
+                    crate::forge::static_lowering::c11_record_maps_start(&member.ty)
+                } else {
+                    format!("{}_start", stem(&member.ty))
+                };
+                format!(
+                    "    {start}(&value->{}, sce_map_seed_derive(seed, {}u));\n",
+                    member.id, member.ordinal
+                )
+            })
+            .collect();
+        Some(format!(
+            "/* docs/adr/0108, D13 item 2: each map and set a `{ty}` holds, started empty where \
+             the record\n   stands, each under a seed of its own drawn from `seed` by its \
+             field's place in the schema.\n   The rest of the record is as it was. */\n\
+             static inline void {function}({ty} *value, sce_map_seed_t seed) {{\n{starts}}}"
+        ))
     }
 
     // The machine's own struct, beside its records (docs/adr/0092, section 7,
@@ -1829,7 +1945,10 @@ fn c11_saved_writer(
                 crate::generator::Language::C11,
             ))
         }
-        // docs/adr/0108, D10: no C11 machine holds a map yet.
+        // docs/adr/0108, D13 item 2: a map or a set is a field's own type,
+        // which the record's saved form writes by the type the machine holds
+        // it in ([`ComposedSpelling::saved_record_ext_held`]); none stands
+        // inside another type.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
@@ -1931,7 +2050,8 @@ fn c11_saved_reader(
                 crate::generator::Language::C11,
             ))
         }
-        // docs/adr/0108, D10: no C11 machine holds a map yet.
+        // docs/adr/0108, D13 item 2: read by the record's saved form, as it is
+        // written ([`c11_saved_writer`]).
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
@@ -2030,7 +2150,7 @@ mod tests {
                 map_orders: false,
                 text_lists: true,
                 record_lists: true,
-                record_maps: false,
+                record_maps: true,
             }
         );
     }
@@ -2747,6 +2867,135 @@ mod tests {
                 "expected `{fragment}` in:\n{saved}"
             );
         }
+    }
+
+    /// docs/adr/0108, D13 item 2 on C11: a record's map or set field is held
+    /// in the type `sce/forge/map.h` declares for its parts and its bound, the
+    /// record's literal leaves it zero storage, which is no map, and one
+    /// function of the record's type starts each under a seed drawn by its
+    /// field's place in the schema, a record that holds one by that record's
+    /// function.
+    #[test]
+    fn a_c11_record_that_holds_a_map_starts_each_where_the_record_stands() {
+        let hats = hats();
+        let spelling = c11();
+        let members =
+            record_members("Hat", &hats, &c11_enums(), &spelling).expect("a hat's members");
+        assert_eq!(
+            members,
+            vec![
+                ("id".to_string(), "uint32_t".to_string()),
+                (
+                    "subs".to_string(),
+                    "sce_static_map_uint8_uint16_2_t".to_string()
+                ),
+                ("seen".to_string(), "sce_static_set_uint32_4_t".to_string()),
+            ]
+        );
+        assert_eq!(
+            spelling
+                .empty_map("sce_static_map_uint8_uint16_2_t")
+                .as_deref(),
+            Some("{ .core = { .layout = NULL } }")
+        );
+        let hat = spelling.record_type("Hat");
+        assert_eq!(hat, "m_record_hat_t");
+        let keyed = keyed_members("Hat", &members, &hats).expect("the fields that hold a map");
+        let start = spelling
+            .record_maps_start(&hat, &keyed)
+            .expect("C11 starts the maps a record holds");
+        assert!(
+            start.ends_with(
+                "static inline void m_record_hat_start_maps(m_record_hat_t *value, \
+                 sce_map_seed_t seed) {\n    \
+                 sce_static_map_uint8_uint16_2_start(&value->subs, sce_map_seed_derive(seed, \
+                 1u));\n    \
+                 sce_static_set_uint32_4_start(&value->seen, sce_map_seed_derive(seed, 2u));\n}"
+            ),
+            "{start}"
+        );
+        let worn_members =
+            record_members("Worn", &hats, &c11_enums(), &spelling).expect("its members");
+        assert_eq!(
+            worn_members,
+            vec![
+                ("by".to_string(), "uint8_t".to_string()),
+                ("hat".to_string(), "m_record_hat_t".to_string()),
+            ]
+        );
+        let worn = spelling
+            .record_maps_start(
+                &spelling.record_type("Worn"),
+                &keyed_members("Worn", &worn_members, &hats).expect("the field that holds a hat"),
+            )
+            .expect("C11 starts the maps of a record a record holds");
+        assert!(
+            worn.ends_with(
+                "static inline void m_record_worn_start_maps(m_record_worn_t *value, \
+                 sce_map_seed_t seed) {\n    \
+                 m_record_hat_start_maps(&value->hat, sce_map_seed_derive(seed, 1u));\n}"
+            ),
+            "{worn}"
+        );
+    }
+
+    /// docs/adr/0108, D13 item 2 on C11: the saved form of a record that
+    /// holds a map writes the map by its own type's saved form and reads the
+    /// record where it is kept, each field into `out` and none into a local
+    /// of zero storage, which is no map: a map field by its type's read, a
+    /// record that holds one where it stands, and storage that is absent
+    /// refused by name.
+    #[test]
+    fn a_c11_record_that_holds_a_map_is_read_back_where_it_is_kept() {
+        let hats = hats();
+        let spelling = c11();
+        let saved = spelling
+            .saved_record_ext("Hat", &hats, &c11_enums())
+            .expect("a saved form")
+            .expect("a C11 record that holds a map carries its saved form");
+        for fragment in [
+            "    sce_jw_key(w, \"subs\");\n    \
+             sce_static_map_uint8_uint16_2_t_saved_write(w, &(value->subs));\n",
+            "    sce_jw_key(w, \"seen\");\n    \
+             sce_static_set_uint32_4_t_saved_write(w, &(value->seen));\n",
+            "    m_record_hat_t *const value = out;\n",
+            "    if (value == NULL) {\n        return sce_saved_refuse(err, \"'%s' holds a map, \
+             and no storage was given to read it in\", what);\n    }\n",
+            "&(value->id), err)) {",
+            "    if (!sce_static_map_uint8_uint16_2_t_saved_read(member, member_what, 1u, 1u, \
+             &(value->subs), NULL, err)) {\n        return false;\n    }\n",
+            "    if (!sce_static_set_uint32_4_t_saved_read(member, member_what, 1u, 1u, \
+             &(value->seen), NULL, err)) {\n        return false;\n    }\n",
+        ] {
+            assert!(
+                saved.contains(fragment),
+                "expected `{fragment}` in:\n{saved}"
+            );
+        }
+        for absent in ["memset(&value, 0, sizeof(value));", "*out = value;"] {
+            assert!(!saved.contains(absent), "`{absent}` in:\n{saved}");
+        }
+        let worn = spelling
+            .saved_record_ext("Worn", &hats, &c11_enums())
+            .expect("a saved form")
+            .expect("a C11 record that holds such a record carries its saved form");
+        for fragment in [
+            "    m_record_worn_t *const value = out;\n",
+            "    if (!m_record_hat_t_saved_read(member, member_what, at, &(value->hat), err)) {",
+        ] {
+            assert!(worn.contains(fragment), "expected `{fragment}` in:\n{worn}");
+        }
+        // A record that holds no map keeps the form that judges with no storage.
+        let batch = spelling
+            .saved_record_ext("Batch", &held(), &c11_enums())
+            .expect("a saved form")
+            .expect("a C11 composed record carries its saved form");
+        assert!(
+            batch.contains("memset(&value, 0, sizeof(value));")
+                && batch.contains("        *out = value;\n")
+                && !batch.contains("*const value = out;"),
+            "{batch}"
+        );
     }
 
     /// A list sent where its field asks a lower count it does not prove is

@@ -142,6 +142,27 @@ pub struct StaticField {
     /// Empty for every other variable, and for a backend that builds the record
     /// whole.
     pub parts: Vec<StaticFieldPart>,
+    /// For a `record:R` variable of a record that holds a map or a set at any
+    /// depth, on a target whose map is storage a start makes a map of
+    /// ([`StaticTarget::record_maps_start`]): what starts each of them where
+    /// the record stands, once [`Self::init`] is written there
+    /// (docs/adr/0108, D13 item 2). `None` for every other variable, and for a
+    /// target whose empty map is a value [`Self::init`] spells.
+    pub starts_maps: Option<MapsStart>,
+}
+
+/// What starts the maps and the sets a record variable holds
+/// ([`StaticField::starts_maps`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MapsStart {
+    /// The function of the record's type that starts each of them, handed the
+    /// record and the seed drawn for it.
+    pub function: String,
+    /// Which of the seeds the machine draws for its variables, in declaration
+    /// order, the record's is: the one a map variable declared in its place
+    /// would be started under ([`StaticTarget::map_start`]). Each map of the
+    /// record hashes its keys under a seed of its own drawn from it.
+    pub ordinal: u32,
 }
 
 /// One field of a record variable as it starts ([`StaticField::parts`]).
@@ -4179,13 +4200,17 @@ pub trait StaticTarget {
     /// bounded by `capacity`, is held in, for a target whose map type is
     /// declared by the machine itself: each part the type the machine holds it
     /// in and the type the document writes it as. Made once however many
-    /// variables hold one. `None` for a target whose map type its runtime
+    /// variables hold one. `value_start` names what starts the maps of a value
+    /// that is a record that holds a map or a set
+    /// ([`Self::record_maps_start`], docs/adr/0108, D13 item 2), and is `None`
+    /// for every other value. `None` for a target whose map type its runtime
     /// declares.
     fn map_type_def(
         &self,
         _ty: &str,
         _key: (&str, &crate::forge::model::AlgorithmValueType),
         _value: Option<(&str, &crate::forge::model::AlgorithmValueType)>,
+        _value_start: Option<&str>,
         _capacity: u32,
     ) -> Option<String> {
         None
@@ -4217,6 +4242,18 @@ pub trait StaticTarget {
     /// ([`StaticField::init`]). `None` for a target whose map starts as the
     /// value [`Self::map_empty`] spells.
     fn map_start(&self, _held: &str, _name: &str, _ordinal: u32) -> Option<String> {
+        None
+    }
+    /// The function that starts each map and set a value of the record type
+    /// `record_ty` holds where the value stands
+    /// ([`crate::forge::composed_lowering::ComposedSpelling::record_maps_start`]),
+    /// for a target whose map is storage the construction starts
+    /// ([`Self::map_start`]): what a `record:R` variable of a record that
+    /// holds a map is started by once its value is written
+    /// ([`StaticField::starts_maps`]), and what a map of such records is
+    /// declared over ([`Self::map_type_def`]) (docs/adr/0108, D13 item 2).
+    /// `None` for a target whose empty map is a value.
+    fn record_maps_start(&self, _record_ty: &str) -> Option<String> {
         None
     }
     /// The declaration that makes a value of the record type `ty`, whose fields,
@@ -9918,14 +9955,23 @@ fn held_whole_at_a_key(ty: &crate::forge::value_type::ValueType, rewrites: &Rewr
     }
 }
 
-/// How many keys `steps`, the place a statement writes through a map, steps
-/// through: the depth of the map or the set it reaches below its variable
-/// ([`Rewrites::held_map`]).
-fn key_depth(steps: &[crate::forge::type_ctx::PlaceStep]) -> usize {
+/// How the shape of a place spells a step through a key
+/// ([`place_shape`]): the key itself is no part of the shape, since every
+/// value a map holds is of one type.
+const PLACE_KEY_STEP: &str = "[]";
+
+/// The shape of the place `steps` reach below a map variable: each key as
+/// [`PLACE_KEY_STEP`] and each field as `.` and its id, so `hats[f].subs`
+/// is `[].subs` whatever `f` is. What [`Rewrites::map_place_types`] names
+/// the type of a map reached through a field by (docs/adr/0108, D13 item 2).
+fn place_shape(steps: &[crate::forge::type_ctx::PlaceStep]) -> String {
     steps
         .iter()
-        .filter(|step| matches!(step, crate::forge::type_ctx::PlaceStep::Key { .. }))
-        .count()
+        .map(|step| match step {
+            crate::forge::type_ctx::PlaceStep::Key { .. } => PLACE_KEY_STEP.to_string(),
+            crate::forge::type_ctx::PlaceStep::Field(field) => format!(".{field}"),
+        })
+        .collect()
 }
 
 /// The statement that raises `error.execution` for a key of the place of
@@ -10465,6 +10511,7 @@ fn union_variable_field(
         seeded: false,
         module_parameter: false,
         starts_empty: false,
+        starts_maps: None,
         parts: Vec::new(),
     })
 }
@@ -10750,6 +10797,7 @@ fn composed_record_variable_field(
         seeded: false,
         module_parameter: false,
         starts_empty: false,
+        starts_maps: None,
         parts,
     })
 }
@@ -11931,6 +11979,7 @@ pub fn lower(
         loop_lists: Default::default(),
         map_types: Default::default(),
         map_value_types: Default::default(),
+        map_place_types: Default::default(),
         sites: Default::default(),
         elements: Default::default(),
         keyed_loops: Default::default(),
@@ -12104,7 +12153,7 @@ pub fn lower(
             // item 8", decision 10). Taken before a record of entries, which no
             // such record is.
             if let Some((alias, start)) = composed_record_of(var, &records) {
-                let field = composed_record_variable_field(
+                let mut field = composed_record_variable_field(
                     var,
                     alias,
                     start,
@@ -12115,6 +12164,29 @@ pub fn lower(
                             .map_err(|r| refused("the field value", written, r))
                     },
                 )?;
+                // docs/adr/0108, D13 item 2: a target whose map is storage the
+                // construction starts starts each map the record holds where
+                // the record stands, once its value is written, under a seed
+                // drawn for the variable where a map variable's is drawn, in
+                // declaration order (D8).
+                if start == ComposedRecordStart::Built
+                    && crate::forge::composed_lowering::record_holds_map(
+                        None,
+                        alias,
+                        &crate::forge::composed_lowering::StatechartRecords::of(model),
+                    )
+                    .map_err(|why| {
+                        GenerateError::unsupported(format!("<data id=\"{}\">: {why}", var.id))
+                    })?
+                {
+                    if let Some(function) = target.record_maps_start(&field.ty) {
+                        field.starts_maps = Some(MapsStart {
+                            function,
+                            ordinal: map_ordinal,
+                        });
+                        map_ordinal += 1;
+                    }
+                }
                 if let Some(element) = target.data_element(&var.id, &field.init) {
                     rewrites.note_element(var.value_type_spelling.as_ref(), &element);
                 }
@@ -12178,6 +12250,7 @@ pub fn lower(
                     seeded: false,
                     module_parameter: false,
                     starts_empty: false,
+                    starts_maps: None,
                     parts: Vec::new(),
                 });
                 continue;
@@ -12238,6 +12311,16 @@ pub fn lower(
                             .borrow_mut()
                             .insert(var.id.clone(), nested);
                     }
+                    // ... and each map a record it holds holds in a field
+                    // (docs/adr/0108, D13 item 2), by the shape of its place.
+                    let through_fields =
+                        map_place_types(var, ty, model, &records, &mut declarations)?;
+                    if !through_fields.is_empty() {
+                        rewrites
+                            .map_place_types
+                            .borrow_mut()
+                            .insert(var.id.clone(), through_fields);
+                    }
                     if let crate::forge::model::AlgorithmValueType::Record { alias } =
                         ty.map_key().unwrap_or(ty)
                     {
@@ -12275,6 +12358,7 @@ pub fn lower(
                     seeded: false,
                     module_parameter: false,
                     starts_empty: true,
+                    starts_maps: None,
                     parts: Vec::new(),
                 });
                 continue;
@@ -12408,6 +12492,7 @@ pub fn lower(
                     seeded: false,
                     module_parameter: false,
                     starts_empty: true,
+                    starts_maps: None,
                     parts: Vec::new(),
                 });
                 continue;
@@ -12457,6 +12542,7 @@ pub fn lower(
                     seeded: false,
                     module_parameter: false,
                     starts_empty: false,
+                    starts_maps: None,
                     parts: Vec::new(),
                 });
                 continue;
@@ -12526,6 +12612,7 @@ pub fn lower(
                     seeded: crate::forge::static_datamodel::seed_slot(var).is_some(),
                     module_parameter: false,
                     starts_empty: false,
+                    starts_maps: None,
                     parts: Vec::new(),
                 });
                 continue;
@@ -12581,6 +12668,7 @@ pub fn lower(
                     seeded: false,
                     module_parameter,
                     starts_empty: false,
+                    starts_maps: None,
                     parts: Vec::new(),
                 });
                 continue;
@@ -12652,6 +12740,7 @@ pub fn lower(
                     && crate::forge::static_datamodel::seed_slot(var).is_some(),
                 module_parameter,
                 starts_empty: false,
+                starts_maps: None,
                 parts: Vec::new(),
             });
         }
@@ -14093,6 +14182,155 @@ fn map_value_types(
     Ok(held)
 }
 
+/// The type the machine holds each map or set reached from the map variable
+/// `var`, of the type `ty`, through a field of a record in, by the shape of
+/// its place ([`place_shape`]): a map or a set a record held at a key holds
+/// in a field (docs/adr/0108, D13 item 2), at any depth of records, and each
+/// map or set held at a key below one. Each was declared by [`map_type_of`]
+/// where the record that holds it was ([`composed_record_members`]), and is
+/// named again here, as [`map_value_types`] names the maps every step to
+/// which is a key. Empty for a map that holds no such record.
+fn map_place_types(
+    var: &crate::model::Variable,
+    ty: &crate::forge::model::AlgorithmValueType,
+    model: &SCXMLModel,
+    records: &BTreeMap<String, EntrySchema>,
+    declarations: &mut TypeDeclarations<'_>,
+) -> Result<BTreeMap<String, String>, GenerateError> {
+    let mut walk = PlaceTypes {
+        element: format!("<data id=\"{}\">", var.id),
+        model,
+        records,
+        held: crate::forge::composed_lowering::StatechartRecords::of(model),
+        declarations,
+        types: BTreeMap::new(),
+    };
+    walk.below("", ty)?;
+    Ok(walk.types)
+}
+
+/// The walk of [`map_place_types`]: what it reads, and the types it has
+/// named so far, each by the shape of its place.
+struct PlaceTypes<'a, 'd, 't> {
+    /// What a refusal names.
+    element: String,
+    model: &'a SCXMLModel,
+    records: &'a BTreeMap<String, EntrySchema>,
+    /// The records the statechart holds, each by the name it holds it under.
+    held: crate::forge::composed_lowering::StatechartRecords,
+    declarations: &'d mut TypeDeclarations<'t>,
+    types: BTreeMap<String, String>,
+}
+
+impl PlaceTypes<'_, '_, '_> {
+    /// What stands below the map or the set of the type `ty` at the place of
+    /// the shape `shape`: the value at a key of a map, a record that holds a
+    /// composition walked field by field and a map or a set typed and walked
+    /// in turn. A set, and a map of any other value, holds no place below it.
+    fn below(
+        &mut self,
+        shape: &str,
+        ty: &crate::forge::model::AlgorithmValueType,
+    ) -> Result<(), GenerateError> {
+        use crate::forge::model::AlgorithmValueType;
+        let AlgorithmValueType::Map { value, .. } = ty else {
+            return Ok(());
+        };
+        let at = format!("{shape}{PLACE_KEY_STEP}");
+        match value.as_ref() {
+            AlgorithmValueType::Record { alias } if !self.records.contains_key(alias) => {
+                self.of_record(&at, alias)
+            }
+            // A map every step to which is a key is named by its depth
+            // ([`Rewrites::held_map`]); one below a field is named here.
+            AlgorithmValueType::Map { max, .. } | AlgorithmValueType::Set { max, .. } => {
+                if at.contains('.') {
+                    let capacity = max.as_ref().map(|bound| bound.max).ok_or_else(|| {
+                        GenerateError::unsupported(format!(
+                            "{}: `{value}` states no bound",
+                            self.element
+                        ))
+                    })?;
+                    let held = map_type_of(
+                        &self.element,
+                        value,
+                        capacity,
+                        self.model,
+                        self.records,
+                        self.declarations,
+                    )?;
+                    self.types.insert(at.clone(), held);
+                }
+                self.below(&at, value)
+            }
+            AlgorithmValueType::Scalar(_)
+            | AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Bytes { .. }
+            | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::Record { .. }
+            | AlgorithmValueType::Union { .. }
+            | AlgorithmValueType::List { .. }
+            | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::Inductive { .. } => Ok(()),
+        }
+    }
+
+    /// Each map and set the record the statechart holds as `alias` holds, at
+    /// the place of the shape `shape`: a field that is one typed as a map
+    /// variable of the field's type is, and what stands below it walked; a
+    /// field of a record walked the same way. A field's type is read as a
+    /// variable of the statechart would write it
+    /// ([`crate::forge::composed_lowering::statechart_type`]).
+    fn of_record(&mut self, shape: &str, alias: &str) -> Result<(), GenerateError> {
+        use crate::forge::composed_lowering::{self as composed, RecordEnv};
+        use crate::forge::value_type::ValueType;
+        let refused = |why: String| GenerateError::unsupported(format!("{}: {why}", self.element));
+        let fields = {
+            let record = self.held.record(None, alias).map_err(&refused)?;
+            record
+                .schema
+                .fields
+                .iter()
+                .map(|field| {
+                    composed::statechart_type(&field.sce_type, record.alias, &self.held)
+                        .map(|ty| (field.id.clone(), ty))
+                })
+                .collect::<Result<Vec<_>, String>>()
+                .map_err(&refused)?
+        };
+        for (id, ty) in fields {
+            let at = format!("{shape}.{id}");
+            match &ty {
+                ValueType::Map { max, .. } | ValueType::Set { max, .. } => {
+                    let written = ty.written();
+                    let held = map_type_of(
+                        &self.element,
+                        &written,
+                        max.max,
+                        self.model,
+                        self.records,
+                        self.declarations,
+                    )?;
+                    self.types.insert(at.clone(), held);
+                    self.below(&at, &written)?;
+                }
+                ValueType::Record { alias } => self.of_record(&at, alias)?,
+                ValueType::Scalar(_)
+                | ValueType::Text { .. }
+                | ValueType::Bytes { .. }
+                | ValueType::Optional { .. }
+                | ValueType::Union { .. }
+                | ValueType::List { .. }
+                | ValueType::Decimal(_)
+                | ValueType::Param { .. }
+                | ValueType::Inductive { .. } => {}
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The type a map or a set of the type `ty`, bounded by `capacity`, is held in
 /// on a target that holds a map in a type of its own
 /// ([`StaticTarget::types_maps`]): its key's and its value's types declared
@@ -14136,10 +14374,17 @@ fn map_type_of(
         .ok_or_else(|| map_not_lowered(element, lang))?;
     // A target that declares its map types declares each once, after the
     // types of its parts, a map's value among them.
+    // ... and one whose value is a record that holds a map over what starts
+    // the maps of each such record (docs/adr/0108, D13 item 2).
+    let value_start = value
+        .as_ref()
+        .filter(|value| value.holds_maps)
+        .and_then(|value| declarations.target.record_maps_start(&value.held));
     let def = declarations.target.map_type_def(
         &held,
         (key.as_str(), key_part),
         value_held.zip(value_part),
+        value_start.as_deref(),
         capacity,
     );
     let saved_value = value
@@ -14162,12 +14407,15 @@ fn map_type_of(
 }
 
 /// How a map holds its value ([`map_value_part`]): the type, the type each
-/// record of a list value is held in, and whether the value is held where the
-/// map holds it (docs/adr/0108, D12).
+/// record of a list value is held in, whether the value is held where the
+/// map holds it (docs/adr/0108, D12), and whether it is a record that holds a
+/// map or a set at any depth (D13 item 2), whose maps a target that starts
+/// its maps starts where the map holds the record.
 struct HeldValue {
     held: String,
     elem: Option<String>,
     in_place: bool,
+    holds_maps: bool,
 }
 
 /// The type a value of a map, of the type `value`, is held in on a target that
@@ -14202,6 +14450,7 @@ fn map_value_part(
                 held: map_type_of(element, value, capacity, model, records, declarations)?,
                 elem: None,
                 in_place: true,
+                holds_maps: false,
             }
         }
         AlgorithmValueType::List { elem, max } => {
@@ -14214,6 +14463,7 @@ fn map_value_part(
                         held: declarations.scalar_list(scalar, Some(capacity)).ty,
                         elem: None,
                         in_place: true,
+                        holds_maps: false,
                     }
                 }
                 AlgorithmValueType::Record { alias } if records.contains_key(alias) => {
@@ -14222,6 +14472,7 @@ fn map_value_part(
                         held: declarations.record_list(&record_ty, Some(capacity)).ty,
                         elem: Some(record_ty),
                         in_place: true,
+                        holds_maps: false,
                     }
                 }
                 other @ (AlgorithmValueType::Scalar(_)
@@ -14253,10 +14504,17 @@ fn map_value_part(
                     crate::forge::value_type::MAP_VALUE_LANDING
                 ))
             };
+            let holds_maps = crate::forge::composed_lowering::record_holds_map(
+                None,
+                alias,
+                &crate::forge::composed_lowering::StatechartRecords::of(model),
+            )
+            .map_err(&refused)?;
             HeldValue {
                 held: held_composed_record(declarations, model, alias, &refused)?,
                 elem: None,
                 in_place: true,
+                holds_maps,
             }
         }
         AlgorithmValueType::Scalar(_)
@@ -14271,6 +14529,7 @@ fn map_value_part(
             held: declarations.map_part(value, false, records, element)?,
             elem: None,
             in_place: false,
+            holds_maps: false,
         },
     })
 }
@@ -14464,6 +14723,18 @@ fn declare_composed(
                     declarations
                         .type_defs
                         .push(spelling.record_def(&ty, alias, &members, &checks));
+                    // docs/adr/0108, D13 item 2: a backend whose map is storage
+                    // a start makes a map of declares, after the record, what
+                    // starts each map and set it holds where a value of it
+                    // stands; a record it holds that holds one was declared
+                    // with its own before it, as its type was.
+                    let keyed =
+                        composed::keyed_members(alias, &members, &records).map_err(refused)?;
+                    if !keyed.is_empty() {
+                        if let Some(start) = spelling.record_maps_start(&ty, &keyed) {
+                            declarations.type_defs.push(start);
+                        }
+                    }
                 }
                 if saved && declarations.saved_composed.insert(ty.clone()) {
                     let schema = model.held_record(alias).ok_or_else(|| {
@@ -14496,7 +14767,7 @@ fn declare_composed(
                     // it beside the type, and one that saves apart (C11) in its saved
                     // unit.
                     if let Some(saved_form) = spelling
-                        .saved_record_ext(alias, &records, &enums)
+                        .saved_record_ext_held(alias, &members, &records, &enums)
                         .map_err(refused)?
                     {
                         declarations.saved_def(saved_form);
@@ -15715,14 +15986,31 @@ fn called_by_name_with_maps(scope: &StaticScope) -> impl Iterator<Item = &Static
 }
 
 /// Whether `model` is a `datamodel="sce-static"` document that holds a map or
-/// a set at any scope.
+/// a set at any scope: in a variable that is one, or in a `record:R` variable
+/// of a record that holds one at any depth (docs/adr/0108, D13 item 2).
 fn holds_map(model: &SCXMLModel) -> bool {
-    model.datamodel == crate::model::Datamodel::SceStatic
-        && model
-            .variables
-            .iter()
-            .chain(model.states.values().flat_map(|s| s.datamodel.iter()))
-            .any(|v| v.value_type.as_ref().is_some_and(|t| t.map_key().is_some()))
+    if model.datamodel != crate::model::Datamodel::SceStatic {
+        return false;
+    }
+    // The records the statechart holds are read only for a record variable.
+    let mut records = None;
+    model
+        .variables
+        .iter()
+        .chain(model.states.values().flat_map(|s| s.datamodel.iter()))
+        .filter_map(|v| v.value_type.as_ref())
+        .any(|ty| {
+            ty.map_key().is_some()
+                || ty.record_alias().is_some_and(|alias| {
+                    let records = records.get_or_insert_with(|| {
+                        crate::forge::composed_lowering::StatechartRecords::of(model)
+                    });
+                    // A record the statechart does not hold holds no map of
+                    // its, and is refused where the variable is judged.
+                    crate::forge::composed_lowering::record_holds_map(None, alias, &*records)
+                        .unwrap_or(false)
+                })
+        })
 }
 
 /// Whether `model` starts a child, through an `<invoke type="scxml">` or as a
@@ -16088,6 +16376,13 @@ struct Rewrites<'m> {
     /// first (docs/adr/0108, D12): what a statement that writes one through
     /// its place and a copy a loop over one walks name ([`Self::held_map`]).
     map_value_types: std::cell::RefCell<BTreeMap<String, Vec<String>>>,
+    /// The type the machine holds each map or set reached from a map variable
+    /// through a field of a record in, by the variable's id and then by the
+    /// shape of its place ([`place_shape`]): a map a record held at a key
+    /// holds (docs/adr/0108, D13 item 2), and each map held at a key below one
+    /// ([`map_place_types`]). What a statement that writes one through its
+    /// place and a copy a loop over one walks name ([`Self::held_map_at`]).
+    map_place_types: std::cell::RefCell<BTreeMap<String, BTreeMap<String, String>>>,
     /// What the walk has lowered so far ([`StaticLowering::sites`]). Written
     /// through a shared reference because the walk reads `Rewrites` from
     /// closures.
@@ -16284,6 +16579,46 @@ impl Rewrites<'_> {
                 .and_then(|held| held.get(below).cloned()),
         }
         .unwrap_or_default()
+    }
+
+    /// The type the machine holds the map or the set `steps` reach from the
+    /// map variable `root` in: by its depth where every step is a key
+    /// ([`Self::held_map`]), and by the shape of the place where a step is a
+    /// field of a record held at a key (docs/adr/0108, D13 item 2,
+    /// [`Self::map_place_types`]). Empty for a target that holds no map in a
+    /// type of its own.
+    fn held_map_at(&self, root: &str, steps: &[crate::forge::type_ctx::PlaceStep]) -> String {
+        if steps
+            .iter()
+            .all(|step| matches!(step, crate::forge::type_ctx::PlaceStep::Key { .. }))
+        {
+            return self.held_map(root, steps.len());
+        }
+        self.held_map_of_shape(root, &place_shape(steps))
+    }
+
+    /// The type the machine holds a map or a set held at a key of the map
+    /// `steps` reach from `root` in ([`Self::held_map_at`], one key below):
+    /// what a map taken whole into an entry is assigned by
+    /// ([`MapWrite::value_ty`]).
+    fn held_value_map_at(&self, root: &str, steps: &[crate::forge::type_ctx::PlaceStep]) -> String {
+        if steps
+            .iter()
+            .all(|step| matches!(step, crate::forge::type_ctx::PlaceStep::Key { .. }))
+        {
+            return self.held_map(root, steps.len() + 1);
+        }
+        self.held_map_of_shape(root, &format!("{}{PLACE_KEY_STEP}", place_shape(steps)))
+    }
+
+    /// The type [`Self::map_place_types`] names for the place of the shape
+    /// `shape` below `root`; empty where it names none.
+    fn held_map_of_shape(&self, root: &str, shape: &str) -> String {
+        self.map_place_types
+            .borrow()
+            .get(root)
+            .and_then(|held| held.get(shape).cloned())
+            .unwrap_or_default()
     }
 
     /// The ordinal for an `<if>` the walk writes, and the one after it.
@@ -22414,42 +22749,76 @@ pub(crate) fn c11_map_type_decl(
     value: Option<&str>,
     capacity: u32,
 ) -> Option<String> {
-    c11_map_type_decl_holding(ty, key, value, false, capacity)
+    c11_map_type_decl_holding(ty, key, value, C11MapValue::Whole, capacity)
+}
+
+/// How a C11 map holds the value it is declared over
+/// ([`c11_map_type_decl_holding`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum C11MapValue<'a> {
+    /// A value put whole, which holds no map: `SCE_MAP_DECLARE`.
+    Whole,
+    /// A map or a set (docs/adr/0108, D12), started where the map holds it by
+    /// its own type's `_start`: `SCE_MAP_NESTED_DECLARE`.
+    Keyed,
+    /// A record that holds a map or a set at any depth (D13 item 2), whose
+    /// maps the function named starts where the map holds the record
+    /// ([`c11_record_maps_start`]): `SCE_MAP_HOLDING_DECLARE`.
+    RecordOfMaps(&'a str),
+}
+
+/// The function that starts each map and set a value of the C11 record type
+/// `ty` holds where the value stands (docs/adr/0108, D13 item 2), which the
+/// machine declares after the type
+/// ([`crate::forge::composed_lowering::ComposedSpelling::record_maps_start`]):
+/// named by the type, so the record's declaration, a variable of it and a map
+/// of it name one function.
+pub(crate) fn c11_record_maps_start(ty: &str) -> String {
+    format!("{}_start_maps", ty.trim_end_matches("_t"))
 }
 
 /// [`c11_map_type_decl`] of a map whose value, held in the C type `value`,
-/// is a map or a set where `holds_maps` (docs/adr/0108, D12): declared by
-/// `SCE_MAP_NESTED_DECLARE` over the prefix of the value's type, which starts
-/// each value where the map holds it under the seed drawn from the map's
-/// (`sce/forge/map.h`). A map of any other value is declared as
+/// holds a map or a set as `holds` says: a map or a set itself
+/// (docs/adr/0108, D12), declared by `SCE_MAP_NESTED_DECLARE` over the prefix
+/// of the value's type, or a record that holds one (D13 item 2), declared by
+/// `SCE_MAP_HOLDING_DECLARE` over the function that starts the record's maps;
+/// either starts each value where the map holds it under the seed drawn from
+/// the map's (`sce/forge/map.h`). A map of any other value is declared as
 /// [`c11_map_type_decl`] declares it, and compiles none of the nested map's
 /// functions.
 fn c11_map_type_decl_holding(
     ty: &str,
     key: (&str, &crate::forge::model::AlgorithmValueType),
     value: Option<&str>,
-    holds_maps: bool,
+    holds: C11MapValue<'_>,
     capacity: u32,
 ) -> Option<String> {
     let prefix = ty.trim_end_matches("_t");
     let guard = ty.to_uppercase().trim_end_matches("_T").to_string();
     let held_key = key.0;
     let feed = c11_map_key_feed(key)?;
-    let (declared, shape) = match value {
-        Some(value) if holds_maps => (
+    let (declared, shape) = match (value, holds) {
+        (Some(value), C11MapValue::Keyed) => (
             format!(
                 "SCE_MAP_NESTED_DECLARE({prefix}, {held_key}, {}, {capacity}u, {prefix}_key_feed)",
                 value.trim_end_matches("_t")
             ),
             "a `map` of",
         ),
-        Some(value) => (
+        (Some(value), C11MapValue::RecordOfMaps(start)) => (
+            format!(
+                "SCE_MAP_HOLDING_DECLARE({prefix}, {held_key}, {value}, {capacity}u, \
+                 {prefix}_key_feed, {start})"
+            ),
+            "a `map` of",
+        ),
+        (Some(value), C11MapValue::Whole) => (
             format!(
                 "SCE_MAP_DECLARE({prefix}, {held_key}, {value}, {capacity}u, {prefix}_key_feed)"
             ),
             "a `map` of",
         ),
-        None => (
+        (None, _) => (
             format!("SCE_SET_DECLARE({prefix}, {held_key}, {capacity}u, {prefix}_key_feed)"),
             "a `set` of",
         ),
@@ -25227,18 +25596,26 @@ impl StaticTarget for CTarget {
         ty: &str,
         key: (&str, &crate::forge::model::AlgorithmValueType),
         value: Option<(&str, &crate::forge::model::AlgorithmValueType)>,
+        value_start: Option<&str>,
         capacity: u32,
     ) -> Option<String> {
         use crate::forge::model::AlgorithmValueType;
         // A map whose value is a map or a set starts each value where it holds
-        // it (docs/adr/0108, D12, `SCE_MAP_NESTED_DECLARE`).
-        let holds_maps = value.is_some_and(|(_, part)| {
+        // it (docs/adr/0108, D12, `SCE_MAP_NESTED_DECLARE`), and one whose
+        // value is a record that holds one starts the record's maps there
+        // (D13 item 2, `SCE_MAP_HOLDING_DECLARE`).
+        let keyed = value.is_some_and(|(_, part)| {
             matches!(
                 part,
                 AlgorithmValueType::Map { .. } | AlgorithmValueType::Set { .. }
             )
         });
-        c11_map_type_decl_holding(ty, key, value.map(|part| part.0), holds_maps, capacity)
+        let holds = match value_start {
+            _ if keyed => C11MapValue::Keyed,
+            Some(start) => C11MapValue::RecordOfMaps(start),
+            None => C11MapValue::Whole,
+        };
+        c11_map_type_decl_holding(ty, key, value.map(|part| part.0), holds, capacity)
     }
     // The saved form of the map, under a guard of its own, in the machine's saved
     // unit ([`c11_map_saved_def`]).
@@ -25270,6 +25647,12 @@ impl StaticTarget for CTarget {
             held.trim_end_matches("_t"),
             self.field_ref(name)
         ))
+    }
+    // The function the record's type declares after itself
+    // ([`c11_record_maps_start`]): zero storage is no map, so each map a
+    // record holds is started where the record stands.
+    fn record_maps_start(&self, record_ty: &str) -> Option<String> {
+        Some(c11_record_maps_start(record_ty))
     }
     // The fields' canonical bytes in the order the schema declares them, each
     // as its type writes them (`sce/forge/map.h`).
@@ -30454,14 +30837,13 @@ fn lower_action(
             let absent = absent_key(rewrites, &construct);
             // The map written, the variable's own or one held at a key of it
             // (docs/adr/0108, D12), and a map or a set put whole into it.
-            let depth = key_depth(&written.steps);
-            let held = rewrites.held_map(root, depth);
+            let held = rewrites.held_map_at(root, &written.steps);
             let in_place = put
                 && place
                     .map_value()
                     .is_some_and(|value| held_whole_at_a_key(&value.ty, rewrites));
             let value_ty = if in_place && place.map_value().is_some_and(|value| value.is_keyed()) {
-                rewrites.held_map(root, depth + 1)
+                rewrites.held_value_map_at(root, &written.steps)
             } else {
                 String::new()
             };
@@ -31479,16 +31861,17 @@ fn lower_map_foreach(
     // binds each entry where the walk holds it.
     let index_local = (!index.is_empty()).then(|| target.expr_target().local_spelling(&index));
     let key_local = (!key.is_empty()).then(|| target.expr_target().local_spelling(&key));
-    // The map walked, the variable's own or one held at a key of it, at the
-    // depth its place reaches (docs/adr/0108, D12 rule 8).
-    let depth = match nested {
+    // The map walked, the variable's own, one held at a key of it, or one a
+    // record held there holds, where its place reaches (docs/adr/0108, D12
+    // rule 8 and D13 item 2).
+    let steps = match nested {
         Some(_) => match rewrites.scope.map_place(map) {
-            Some(Ok(written)) => key_depth(&written.steps),
-            _ => 0,
+            Some(Ok(written)) => written.steps,
+            _ => Vec::new(),
         },
-        None => 0,
+        None => Vec::new(),
     };
-    let held = rewrites.held_map(root, depth);
+    let held = rewrites.held_map_at(root, &steps);
     let lends = reaches_fields_alone(&action.actions);
     // A place a walk binds as a borrow the loop holds while it runs
     // ([`WalkOpening::Holder`]) cannot stay lent while a body that takes the
@@ -34609,6 +34992,7 @@ mod tests {
                 "sce_static_map_uint32_sce_static_map_uint32_int32_2_2_t",
                 ("uint32_t", &uint32),
                 Some(("sce_static_map_uint32_int32_2_t", &inner)),
+                None,
                 2,
             )
             .expect("C11 declares a map of maps");
@@ -34624,6 +35008,7 @@ mod tests {
                 "sce_static_map_uint32_sce_static_list_uint16_3_2_t",
                 ("uint32_t", &uint32),
                 Some(("sce_static_list_uint16_3_t", &list)),
+                None,
                 2,
             )
             .expect("C11 declares a map of lists");
@@ -34682,6 +35067,111 @@ mod tests {
              __typeof__(&(READ)) sce_from_ = &(READ); \
              if (sce_failure_.failed) { FAILED(); return; } \
              sce_map_assign(&(sm->policy.v_a), sce_from_); }"
+        );
+    }
+
+    /// docs/adr/0108, D13 item 2 on C11: a map whose value is a record that
+    /// holds a map is declared by `SCE_MAP_HOLDING_DECLARE` over the record's
+    /// type and the function that starts the record's maps, which is named by
+    /// the record's type; a value that is a map itself keeps
+    /// `SCE_MAP_NESTED_DECLARE` whatever function is named, and a record that
+    /// holds none keeps `SCE_MAP_DECLARE`.
+    #[test]
+    fn a_c11_map_of_records_that_hold_maps_is_declared_over_what_starts_them() {
+        use crate::forge::model::AlgorithmValueType;
+        let target = CTarget::new("m", "m", &std::collections::BTreeMap::new());
+        let uint32 = AlgorithmValueType::read("uint32").expect("a type");
+        let hat = AlgorithmValueType::read("record:Hat").expect("a type");
+        let inner = AlgorithmValueType::read("map<uint32, int32>[2]").expect("a type");
+        assert_eq!(
+            target.record_maps_start("m_record_hat_t").as_deref(),
+            Some("m_record_hat_start_maps")
+        );
+        assert_eq!(
+            c11_record_maps_start("m_record_hat_t"),
+            "m_record_hat_start_maps"
+        );
+        let ty = "sce_static_map_uint32_m_record_hat_2_t";
+        let holding = target
+            .map_type_def(
+                ty,
+                ("uint32_t", &uint32),
+                Some(("m_record_hat_t", &hat)),
+                Some("m_record_hat_start_maps"),
+                2,
+            )
+            .expect("C11 declares a map of records that hold maps");
+        assert!(
+            holding.contains(
+                "SCE_MAP_HOLDING_DECLARE(sce_static_map_uint32_m_record_hat_2, uint32_t, \
+                 m_record_hat_t, 2u, sce_static_map_uint32_m_record_hat_2_key_feed, \
+                 m_record_hat_start_maps)"
+            ) && !holding.contains("SCE_MAP_DECLARE(")
+                && !holding.contains("SCE_MAP_NESTED_DECLARE("),
+            "{holding}"
+        );
+        let whole = target
+            .map_type_def(
+                ty,
+                ("uint32_t", &uint32),
+                Some(("m_record_hat_t", &hat)),
+                None,
+                2,
+            )
+            .expect("C11 declares a map of records");
+        assert!(
+            whole.contains(
+                "SCE_MAP_DECLARE(sce_static_map_uint32_m_record_hat_2, uint32_t, m_record_hat_t, \
+                 2u, "
+            ) && !whole.contains("SCE_MAP_HOLDING_DECLARE("),
+            "{whole}"
+        );
+        let nested = target
+            .map_type_def(
+                "sce_static_map_uint32_sce_static_map_uint32_int32_2_2_t",
+                ("uint32_t", &uint32),
+                Some(("sce_static_map_uint32_int32_2_t", &inner)),
+                Some("m_record_hat_start_maps"),
+                2,
+            )
+            .expect("C11 declares a map of maps");
+        assert!(
+            nested.contains("SCE_MAP_NESTED_DECLARE(")
+                && !nested.contains("SCE_MAP_HOLDING_DECLARE("),
+            "{nested}"
+        );
+    }
+
+    /// docs/adr/0108, D13 item 2: the shape of a place below a map variable
+    /// names each key by one mark, whatever the key, and each field by its id,
+    /// so every place a statement writes a held record's map through has the
+    /// one type its shape names.
+    #[test]
+    fn the_shape_of_a_place_names_its_fields_and_no_key() {
+        use crate::forge::type_ctx::PlaceStep;
+        let hats = c11_place("map<uint32, record:Hat>[2]");
+        let key = |key: &str| PlaceStep::Key {
+            key: key.to_string(),
+            map: hats.clone(),
+        };
+        assert_eq!(place_shape(&[]), "");
+        assert_eq!(place_shape(&[key("1")]), PLACE_KEY_STEP);
+        assert_eq!(
+            place_shape(&[key("1"), PlaceStep::Field("subs".to_string())]),
+            "[].subs"
+        );
+        assert_eq!(
+            place_shape(&[key("f + 1"), PlaceStep::Field("subs".to_string())]),
+            place_shape(&[key("2"), PlaceStep::Field("subs".to_string())])
+        );
+        assert_eq!(
+            place_shape(&[
+                key("1"),
+                PlaceStep::Field("inner".to_string()),
+                PlaceStep::Field("subs".to_string()),
+                key("2"),
+            ]),
+            "[].inner.subs[]"
         );
     }
 

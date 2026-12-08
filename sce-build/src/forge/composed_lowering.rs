@@ -425,6 +425,124 @@ pub fn statechart_type(
     })
 }
 
+/// Whether the record `alias` names, written in the scope `within` names
+/// ([`RecordEnv::record`]), holds a map or a set at any depth
+/// (docs/adr/0108, D13 item 2): in a field of its own, or in a record a field
+/// of it holds, through every record. A list, an optional value and a union
+/// hold no such record, which the judge refuses where the document is read,
+/// so none is walked.
+pub fn record_holds_map(
+    within: Option<&str>,
+    alias: &str,
+    records: &dyn RecordEnv,
+) -> Result<bool, String> {
+    holds_map_through(within, alias, records, &mut Vec::new())
+}
+
+/// [`record_holds_map`], with `walked` the schema of each record the walk is
+/// inside: a record met again holds nothing it has not been asked for
+/// already, so a document that names itself ends the walk and is left to the
+/// judge that refuses it.
+fn holds_map_through(
+    within: Option<&str>,
+    alias: &str,
+    records: &dyn RecordEnv,
+    walked: &mut Vec<String>,
+) -> Result<bool, String> {
+    let held = records.record(within, alias)?;
+    if walked.contains(&held.schema.name) {
+        return Ok(false);
+    }
+    walked.push(held.schema.name.clone());
+    for field in &held.schema.fields {
+        let holds = match &field.sce_type {
+            ValueType::Map { .. } | ValueType::Set { .. } => true,
+            ValueType::Record { alias: inner } => {
+                holds_map_through(Some(held.alias), inner, records, walked)?
+            }
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => false,
+        };
+        if holds {
+            return Ok(true);
+        }
+    }
+    walked.pop();
+    Ok(false)
+}
+
+/// A field of a record through which the record holds a map or a set
+/// ([`keyed_members`]): its id, the type the machine holds it in, its place
+/// among the schema's fields, which a backend that seeds each map where the
+/// record stands draws the field's seed by, and whether it is a record that
+/// holds a map or a set itself, and no map.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyedMember {
+    pub id: String,
+    pub ty: String,
+    pub ordinal: u32,
+    pub record: bool,
+}
+
+/// Each field of the record the statechart holds as `alias` through which
+/// the record holds a map or a set (docs/adr/0108, D13 item 2), in the
+/// schema's order: a map or a set field, and a field of a record that holds
+/// one at any depth ([`record_holds_map`]), each with the type `members`
+/// names for it, the record's members as the machine declares them. Empty for
+/// a record that holds none.
+pub fn keyed_members(
+    alias: &str,
+    members: &[(String, String)],
+    records: &dyn RecordEnv,
+) -> Result<Vec<KeyedMember>, String> {
+    let held = records.record(None, alias)?;
+    let mut keyed = Vec::new();
+    for (ordinal, field) in (0u32..).zip(&held.schema.fields) {
+        let record = match &field.sce_type {
+            ValueType::Map { .. } | ValueType::Set { .. } => false,
+            ValueType::Record { alias: inner }
+                if record_holds_map(Some(held.alias), inner, records)? =>
+            {
+                true
+            }
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => continue,
+        };
+        let ty = members
+            .iter()
+            .find(|(id, _)| *id == field.id)
+            .map(|(_, ty)| ty.clone())
+            .ok_or_else(|| {
+                format!(
+                    "the field `{}` of `{}` has no member of the machine's record",
+                    field.id, held.schema.name
+                )
+            })?;
+        keyed.push(KeyedMember {
+            id: field.id.clone(),
+            ty,
+            ordinal,
+            record,
+        });
+    }
+    Ok(keyed)
+}
+
 /// The record or union whose document the aliases of a place's type are
 /// written in, as the statechart holds it, for a place reached through the
 /// records and unions `chain` names, each alias in the scope of the one before
@@ -858,6 +976,17 @@ pub trait ComposedSpelling {
     fn empty_map(&self, _ty: &str) -> Option<String> {
         None
     }
+    /// The declaration, after the record type `ty`'s own, of what starts each
+    /// map and set a value of it holds where the value stands
+    /// (docs/adr/0108, D13 item 2), `members` each such field in the schema's
+    /// order ([`keyed_members`]): for a backend whose empty map is no value an
+    /// expression builds, storage a start makes a map of under a seed (C11),
+    /// so a record a variable holds, one put at a key, and the record a read at
+    /// an absent key gives each hold started maps. `None` for a backend whose
+    /// empty map is a value ([`Self::empty_map`]).
+    fn record_maps_start(&self, _ty: &str, _members: &[KeyedMember]) -> Option<String> {
+        None
+    }
     /// The member of a value of the machine's record that holds the field `id`,
     /// for a backend that writes a record's fields one at a time where the
     /// record lives rather than building the value [`Self::record_of`] spells
@@ -881,6 +1010,21 @@ pub trait ComposedSpelling {
         _enums: &BTreeMap<String, MachineEnum>,
     ) -> Result<Option<String>, String> {
         Ok(None)
+    }
+    /// [`Self::saved_record_ext`], told the type the machine holds each field
+    /// of the record in (`members`, each field's id with its type, in the
+    /// schema's order): what a backend that declares its map types where its
+    /// machine's types are declared reads a map or a set field's saved form by
+    /// (docs/adr/0108, D13 item 2), the walks naming no such type. The same
+    /// declaration for every backend whose saved form names none.
+    fn saved_record_ext_held(
+        &self,
+        alias: &str,
+        _members: &[(String, String)],
+        records: &dyn RecordEnv,
+        enums: &BTreeMap<String, MachineEnum>,
+    ) -> Result<Option<String>, String> {
+        self.saved_record_ext(alias, records, enums)
     }
     /// The declaration that writes the union `def` as a saved state does
     /// (its tag beside the fields of its case) and reads it back by its tag,
@@ -2494,5 +2638,72 @@ mod tests {
         assert_eq!(union_reached(&ty("record:Radius"), None, &shapes), None);
         let held = held();
         assert_eq!(union_reached(&ty("record:Batch"), None, &held), None);
+    }
+
+    /// docs/adr/0108, D13 item 2: a record holds a map where a field of it is
+    /// a map or a set, or a record that holds one at any depth, each field
+    /// read in the scope of the document that names it; a record of lists and
+    /// texts holds none, a name no record has is refused, and a record that
+    /// names itself ends the walk.
+    #[test]
+    fn a_record_holds_a_map_in_a_field_of_its_own_or_of_a_record_it_holds() {
+        let hats = hats();
+        assert_eq!(record_holds_map(None, "Hat", &hats), Ok(true));
+        assert_eq!(record_holds_map(None, "Worn", &hats), Ok(true));
+        assert_eq!(record_holds_map(Some("Worn"), "Top", &hats), Ok(true));
+        let held = held();
+        assert_eq!(record_holds_map(None, "Batch", &held), Ok(false));
+        assert_eq!(record_holds_map(None, "Item", &held), Ok(false));
+        assert_eq!(
+            record_holds_map(None, "Top", &hats),
+            Err("no record `Top`".to_string())
+        );
+        assert_eq!(record_holds_map(None, "Worn", &looped()), Ok(false));
+    }
+
+    /// docs/adr/0108, D13 item 2: the fields a record holds a map through are
+    /// its map and set fields and the records that hold one, each with the
+    /// type the machine's record declares for it and its place among the
+    /// schema's fields, whatever stands before it; a record that holds none
+    /// has none, and a field the machine's record has no member for is
+    /// refused by its id.
+    #[test]
+    fn the_fields_a_record_holds_a_map_through_keep_their_place_in_the_schema() {
+        let hats = hats();
+        let members = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs
+                .iter()
+                .map(|(id, ty)| (id.to_string(), ty.to_string()))
+                .collect()
+        };
+        let keyed = |id: &str, ty: &str, ordinal: u32, record: bool| KeyedMember {
+            id: id.to_string(),
+            ty: ty.to_string(),
+            ordinal,
+            record,
+        };
+        assert_eq!(
+            keyed_members(
+                "Hat",
+                &members(&[("id", "Id"), ("subs", "Subs"), ("seen", "Seen")]),
+                &hats
+            ),
+            Ok(vec![
+                keyed("subs", "Subs", 1, false),
+                keyed("seen", "Seen", 2, false)
+            ])
+        );
+        assert_eq!(
+            keyed_members("Worn", &members(&[("by", "By"), ("hat", "Hat")]), &hats),
+            Ok(vec![keyed("hat", "Hat", 1, true)])
+        );
+        let held = held();
+        assert_eq!(
+            keyed_members("Batch", &members(&[("items", "Items")]), &held),
+            Ok(Vec::new())
+        );
+        let unnamed = keyed_members("Hat", &members(&[("id", "Id")]), &hats)
+            .expect_err("a map field the machine's record has no member for");
+        assert!(unnamed.contains("`subs`"), "{unnamed}");
     }
 }

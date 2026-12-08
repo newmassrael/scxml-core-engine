@@ -2022,10 +2022,12 @@ fn a_map_of_a_nested_value_is_lowered_by_the_interpreter_c11_and_rust() {
 /// writing the empty array, and each read a call of the library on the field
 /// read through the key. Rust generates it
 /// ([`rust_holds_a_map_in_a_record_and_writes_it_where_its_map_holds_the_record`]),
-/// and every other generated lane refuses the machine by name, naming the
-/// section that lands it there.
+/// and so does C11
+/// ([`c11_holds_a_map_in_a_record_and_starts_it_where_the_record_stands`]), and
+/// every other generated lane refuses the machine by name, naming the section
+/// that lands it there.
 #[test]
-fn a_record_that_holds_a_map_is_lowered_by_the_interpreter_and_rust_and_refused_by_the_rest() {
+fn a_record_that_holds_a_map_is_lowered_by_the_interpreter_rust_and_c11_and_refused_by_the_rest() {
     let machine = "static_map_record_map";
     let path = static_fixture(machine);
     let (ok, out) = run(&["check"], &path);
@@ -2069,8 +2071,11 @@ fn a_record_that_holds_a_map_is_lowered_by_the_interpreter_and_rust_and_refused_
             args.extend(["--go-module-prefix", "example.test/generated"]);
         }
         let (ok, out) = run(&args, &path);
-        if language == sce_build::generator::Language::Rust {
-            assert!(ok, "{machine}: Rust generates it:\n{out}");
+        if matches!(
+            language,
+            sce_build::generator::Language::Rust | sce_build::generator::Language::C11
+        ) {
+            assert!(ok, "{machine}: {lane} generates it:\n{out}");
             continue;
         }
         assert!(!ok, "{lane} holds no map in a record yet:\n{out}");
@@ -2204,6 +2209,70 @@ fn a_run_with_imports_writes_no_unit_of_a_schema_whose_record_holds_a_map() {
         !written.iter().any(|name| name.contains("schema_hat")),
         "a unit of the schema was written: {written:?}"
     );
+}
+
+/// docs/adr/0108, D13 item 2, read off the generated C11 machine of
+/// `static_map_record_map`: the record's field is the type `sce/forge/map.h`
+/// declares for its key, its value and its bound, and the record's literal
+/// leaves it zero storage; one function of the record's type starts each map
+/// it holds under a seed drawn by the field's place in the schema; the record
+/// variable is started by it where the machine is built, under the next seed
+/// the machine draws for its variables, and the outer map is declared over it
+/// (`SCE_MAP_HOLDING_DECLARE`), so an entry is started where the map makes it;
+/// the record is put whole, a copy; a put, a remove and a clear through
+/// `hats[1].subs` reach the map where the outer map holds the record; and a
+/// saved state writes the field by its own type's saved form and reads the
+/// record where it is kept, a judge into the machine's scratch.
+#[test]
+fn c11_holds_a_map_in_a_record_and_starts_it_where_the_record_stands() {
+    let machine = "static_map_record_map";
+    let (ok, printed, code) = generate_c11_fixture(machine);
+    assert!(
+        ok,
+        "C11 generates a map of a record that holds a map:\n{printed}"
+    );
+    for part in [
+        // The record's map, and the outer map declared over what starts it.
+        "SCE_MAP_DECLARE(sce_static_map_uint8_uint16_2, uint8_t, uint16_t, 2u, ",
+        "    sce_static_map_uint8_uint16_2_t subs;",
+        "static inline void static_map_record_map_record_hat_start_maps(\
+         static_map_record_map_record_hat_t *value, sce_map_seed_t seed) {\n    \
+         sce_static_map_uint8_uint16_2_start(&value->subs, sce_map_seed_derive(seed, 1u));\n}",
+        "SCE_MAP_HOLDING_DECLARE(sce_static_map_uint32_static_map_record_map_record_hat_2, \
+         uint32_t, static_map_record_map_record_hat_t, 2u, \
+         sce_static_map_uint32_static_map_record_map_record_hat_2_key_feed, \
+         static_map_record_map_record_hat_start_maps)",
+        // The record variable: zero storage for its map, started under the
+        // seed after the outer map's.
+        ".subs = { .core = { .layout = NULL } }",
+        "sce_map_seed_derive(map_seed, 0u)",
+        "static_map_record_map_record_hat_start_maps(&sm->policy.v_hat, \
+         sce_map_seed_derive(map_seed, 1u));",
+        // The record put whole, and each write through the place.
+        "if (sce_entry != NULL) { *sce_entry = sm->policy.v_hat; }",
+        "sce_map_value_mut(&(sm->policy.v_hats), &sce_key_0_, NULL);",
+        "sce_static_map_uint8_uint16_2_put(&((*sce_held_0_).subs), sce_key, sce_value)",
+        "sce_static_map_uint8_uint16_2_remove(&((*sce_held_0_).subs), sce_key)",
+        "sce_map_clear(&((*sce_held_0_).subs));",
+        // The saved form: the field by its own type's, the record where it
+        // is kept, and the variable judged in the machine's scratch.
+        "sce_static_map_uint8_uint16_2_t_saved_write(w, &(value->subs));",
+        "sce_static_map_uint8_uint16_2_t_saved_read(member, member_what, 1u, 1u, \
+         &(value->subs), NULL, err)",
+        "static_map_record_map_record_hat_t *const value = out;",
+        "static_map_record_map_record_hat_t of_v_hat;",
+        "&check->of_v_hat",
+        "static_map_record_map_record_hat_start_maps(check, sce_map_seed_from_halves(0u, 0u));",
+    ] {
+        assert!(code.contains(part), "{machine}: no `{part}` in:\n{code}");
+    }
+    for part in [
+        "SCE_MAP_NESTED_DECLARE(",
+        "SCE_MAP_DECLARE(sce_static_map_uint32_static_map_record_map_record_hat_2,",
+        "sce_value = sm->policy.v_hat",
+    ] {
+        assert!(!code.contains(part), "{machine}: `{part}` in:\n{code}");
+    }
 }
 
 /// The C11 lowering of the static fixture `name`, beside the documents it

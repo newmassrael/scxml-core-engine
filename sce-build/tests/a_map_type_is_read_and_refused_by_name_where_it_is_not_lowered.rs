@@ -402,17 +402,19 @@ fn a_schema_field_is_judged_through_the_records_it_names() {
 }
 
 /// ... and a statechart holds such a record as the value of a map, which
-/// Rust lowers and every backend that lowers none refuses by name, and makes
-/// no wire use of it: a send of its event is refused where it is written,
-/// naming the field that holds the map.
+/// Rust and C11 lower and every backend that lowers none refuses by name, and
+/// makes no wire use of it: a send of its event is refused where it is
+/// written, naming the field that holds the map.
 #[test]
 fn a_statechart_holds_a_record_that_holds_a_map_and_sends_none() {
     let siblings = [hat()];
     let holding = statechart(&[("Hat", "hat.scxml")], "map<uint32, record:Hat>[2]");
     let (ok, out) = check(&holding, &siblings);
     assert!(ok, "a map of a record that holds a map is checked:\n{out}");
-    let (ok, out) = check_with(&holding, &siblings, &["-l", "rust"]);
-    assert!(ok, "Rust holds a map in a record:\n{out}");
+    for lang in ["rust", "c11"] {
+        let (ok, out) = check_with(&holding, &siblings, &["-l", lang]);
+        assert!(ok, "{lang} holds a map in a record:\n{out}");
+    }
     for lang in ["cpp", "kotlin", "go", "python", "swift"] {
         let (ok, out) = check_with(&holding, &siblings, &["-l", lang]);
         assert!(!ok, "{lang} holds no map in a record:\n{out}");

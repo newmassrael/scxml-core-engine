@@ -109,8 +109,8 @@ PY
 
 mutation_case "a variable is not given its initial value" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     "    sm->policy.{{ field.name }} = {{ field.init }};\n{% endif %}\n{% endfor %}\n    {{ csym_prefix }}{{ model.name }}_issue_session_identity(sm, session_id);",
-     "    (void)sm;\n{% endif %}\n{% endfor %}\n    {{ csym_prefix }}{{ model.name }}_issue_session_identity(sm, session_id);")
+     "    sm->policy.{{ field.name }} = {{ field.init }};\n{% if field.starts_maps %}\n    /* docs/adr/0108, D13 item 2: each map the record holds starts empty where the record",
+     "    (void)sm;\n{% if field.starts_maps %}\n    /* docs/adr/0108, D13 item 2: each map the record holds starts empty where the record")
 PY
 
 # ── A list holds what its capacity says and no more ────────────────

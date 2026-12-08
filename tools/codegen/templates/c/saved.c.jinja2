@@ -118,10 +118,11 @@ if (({{ expr }}).present) {
    takes its caller's seed, or starts a child that takes a seed, is constructed by a
    restore with the seed its maps hash their keys under, as every other construction
    of it is (`seed`). A judge of its saved state puts a map's entries somewhere
-   (`judges`) only where it holds a map or starts a child that judges one. Kept in step
+   (`judges`) only where it holds a map, in a variable or in a record variable that
+   holds one (D13 item 2), or starts a child that judges one. Kept in step
    with the same `set`s in `state_machine.h.jinja2`. #}
 {% set saved_maps = namespace(seed=false, judges=false) %}
-{% for field in static_fields %}{% if field.saved_kind in ["map", "set"] %}{% set saved_maps.judges = true %}{% endif %}{% endfor %}
+{% for field in static_fields %}{% if field.saved_kind in ["map", "set"] or field.starts_maps %}{% set saved_maps.judges = true %}{% endif %}{% endfor %}
 {% for invoke_info in model.invokes | scxml %}{% if invoke_info.child_takes_map_seed %}{% set saved_maps.seed = true %}{% endif %}{% if invoke_info.child_judges_saved_maps %}{% set saved_maps.judges = true %}{% endif %}{% endfor %}
 {% for invoke_info in model.invokes | hybrid %}{% for candidate in invoke_info.candidates %}{% if candidate.child_takes_map_seed %}{% set saved_maps.seed = true %}{% endif %}{% if candidate.child_judges_saved_maps %}{% set saved_maps.judges = true %}{% endif %}{% endfor %}{% endfor %}
 {% if saved_maps.judges or static_seeds_algorithms %}{% set saved_maps.seed = true %}{% endif %}
@@ -270,6 +271,25 @@ SCE_SM_FN static bool {{ _t }}_saved_read_{{ field.name }}(sce_jv_t v, const cha
                                                         {{ field.ty }} *out, {{ field.ty }} *check, sce_saved_error_t *err) {
     return {{ field.ty }}_saved_read(v, what, key_at, value_at, out, check, err);
 }
+{% elif field.starts_maps %}
+/* The record `{{ field.id }}`, which holds a map or a set (docs/adr/0108, D13 item 2), read from its
+   saved form where it is kept: into `out`, each map of which the construction started under its
+   seed, or, with `out` NULL, into `check`, the machine's scratch, each map of which is started
+   here under a fixed seed as a map's check is, which judges it and keeps nothing. Zero storage
+   is no map, so the record is read into no frame. */
+SCE_SM_FN static bool {{ _t }}_saved_read_{{ field.name }}(sce_jv_t v, const char *what, unsigned at, {{ field.ty }} *out,
+                                                        {{ field.ty }} *check, sce_saved_error_t *err) {
+    {{ field.ty }} *into = out;
+    if (into == NULL) {
+        if (check == NULL) {
+            return sce_saved_refuse(err, "'%s' holds a map, and no storage was given to judge it in", what);
+        }
+        memset(check, 0, sizeof(*check));
+        {{ field.starts_maps.function }}(check, sce_map_seed_from_halves(0u, 0u));
+        into = check;
+    }
+    return {{ field.saved_type }}_saved_read(v, what, at, into, err);
+}
 {% else %}
 /* The variable `{{ field.id }}`, read from its saved form; `out` may be NULL, which judges the
    value and keeps nothing. */
@@ -376,6 +396,12 @@ SCE_SM_FN static bool {{ _t }}_saved_read_variables(const sce_saved_session_t *s
     }
 {% elif field.saved_kind == "set" %}
     if (!{{ _t }}_saved_read_{{ field.name }}(v, "{{ field.id | escape_c }}", {{ record_at_of(field) }}, 1u,
+                                              policy != NULL ? &policy->{{ field.name }} : NULL,
+                                              policy == NULL && check != NULL ? &check->of_{{ field.name }} : NULL, err)) {
+        return false;
+    }
+{% elif field.starts_maps %}
+    if (!{{ _t }}_saved_read_{{ field.name }}(v, "{{ field.id | escape_c }}", {{ record_at_of(field) }},
                                               policy != NULL ? &policy->{{ field.name }} : NULL,
                                               policy == NULL && check != NULL ? &check->of_{{ field.name }} : NULL, err)) {
         return false;

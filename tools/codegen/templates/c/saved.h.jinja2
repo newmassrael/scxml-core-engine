@@ -21,7 +21,7 @@
 {# Kept in step with the same `set`s in `state_machine.h.jinja2`: what `_judge`
    and `_restore` take besides the text. #}
 {% set ns_maps = namespace(any=false, holds=false, judges=false) %}
-{% for field in static_fields %}{% if field.saved_kind in ["map", "set"] %}{% set ns_maps.holds = true %}{% endif %}{% endfor %}
+{% for field in static_fields %}{% if field.saved_kind in ["map", "set"] or field.starts_maps %}{% set ns_maps.holds = true %}{% endif %}{% endfor %}
 {% for invoke_info in model.invokes | scxml %}{% if invoke_info.child_takes_map_seed %}{% set ns_maps.any = true %}{% endif %}{% if invoke_info.child_judges_saved_maps %}{% set ns_maps.judges = true %}{% endif %}{% endfor %}
 {% for invoke_info in model.invokes | hybrid %}{% for candidate in invoke_info.candidates %}{% if candidate.child_takes_map_seed %}{% set ns_maps.any = true %}{% endif %}{% if candidate.child_judges_saved_maps %}{% set ns_maps.judges = true %}{% endif %}{% endfor %}{% endfor %}
 {% if ns_maps.holds %}{% set ns_maps.judges = true %}{% endif %}

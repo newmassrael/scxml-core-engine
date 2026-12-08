@@ -536,7 +536,10 @@ and states the key rule once for every depth.
    `hats[f].subs[z]`, `len(hats[f].subs)` and `<foreach array="hats[f].subs">` (rule 8). Each map a record holds
    hashes its keys under a seed of its own (D8): a record variable's are drawn where the machine draws its
    variables' seeds, in declaration order, a record put at a key keeps the seeds of the record it copies, and a
-   restore seeds each as it seeds every map it restores (rule 7); no reading tells them apart. The saved form is
+   restore seeds each as it seeds every map it restores (rule 7); no reading tells them apart. On C11 a record
+   takes one seed where a map variable takes one, each map it holds the seed drawn from that one by its field's
+   place in the schema, and the record of an entry a restore makes the seed the outer map draws for what it holds,
+   as an inner map does (D12). The saved form is
    the record's object, each map field the array of its entries (D8). The schema of such a record has no unit:
    nothing of it crosses a wire and the machine declares the record itself, so a statechart's import of the schema
    names none, as the import of a schema that holds the record names none, and a run that generates a statechart

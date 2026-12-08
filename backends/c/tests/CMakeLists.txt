@@ -3371,6 +3371,14 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_map_record_list.scxml"
         STAGE_ALSO schema_map_row.scxml
     )
+    # A map whose value is a record that holds a map (docs/adr/0108, D13 item 2), the inner map
+    # written through its place where the outer map holds the record; the staging carries the
+    # record's schema beside its machine, of which no unit is generated.
+    sce_generate_static_integration_c_test(static_map_record_map
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_map_record_map.scxml"
+        STAGE_ALSO schema_hat.scxml
+    )
     # The table a router keeps by key expression and by peer (docs/adr/0108, D12): a map whose
     # value is a map, beside a list of texts (docs/adr/0086, section 7.3); the staging carries the
     # schemas of its key, its value and its events beside the machine.
@@ -3699,6 +3707,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${INTEGRATION_C_TEST_static_map_nested_SOURCES}
         ${INTEGRATION_C_TEST_static_map_list_SOURCES}
         ${INTEGRATION_C_TEST_static_map_record_list_SOURCES}
+        ${INTEGRATION_C_TEST_static_map_record_map_SOURCES}
         ${INTEGRATION_C_TEST_linkstate_interest_SOURCES}
     )
     sce_c_link_runtime(sce_c_integration_static_scalars EXCLUDES lua dom)

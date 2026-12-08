@@ -219,6 +219,8 @@
 #include "static_map_order_sm.h"
 #include "static_map_record_list_saved.h"
 #include "static_map_record_list_sm.h"
+#include "static_map_record_map_saved.h"
+#include "static_map_record_map_sm.h"
 #include "static_map_record_saved.h"
 #include "static_map_record_sm.h"
 #include "static_map_returned_saved.h"
@@ -3915,6 +3917,12 @@ static int a_payload_enum_field_is_written_as_the_name_its_enum_declares(void) {
 //     through a key that is absent raises error.execution and creates nothing. An inner map is
 //     taken whole into a variable of its type, which a key that is absent fails before the variable
 //     is written, and a walk of the outer map asks has and len of each inner map it binds.
+//   * `static_map_record_map` (docs/adr/0108, D13 item 2): a map whose value is a record that
+//     holds a map. The record variable is put whole, a copy whose map is its own, and the inner
+//     map is put, removed from, cleared, asked and walked through the place `m[k].field` where
+//     the outer map holds the record; a full inner map answers its own outcome, and a write
+//     through a key that is absent raises error.execution and creates nothing. The saved state
+//     writes the record as its object, its map field the array of its entries.
 //   * `linkstate_interest` (docs/adr/0108, D12): the table a router keeps by key expression and by
 //     peer, a map whose value is a map, the inner map taken out, written and put back whole, and the
 //     key expressions a purge empties kept in a list of texts (docs/adr/0086, section 7.3) and
@@ -4048,6 +4056,15 @@ static const variable_t map_record_list_variables[] = {
 };
 MAP_SCENARIO(static_map_record_list, map_record_list_states, map_record_list_variables, STATIC_MAP_RECORD_LIST_START_OK)
 
+VARIABLE_READER(static_map_record_map, errors)
+static const name_value_t map_record_map_states[] = {
+    {"wearing", STATIC_MAP_RECORD_MAP_STATE_WEARING},
+};
+static const variable_t map_record_map_variables[] = {
+    {"errors", static_map_record_map_read_errors},
+};
+MAP_SCENARIO(static_map_record_map, map_record_map_states, map_record_map_variables, STATIC_MAP_RECORD_MAP_START_OK)
+
 VARIABLE_READER(linkstate_interest, changes)
 static const name_value_t linkstate_interest_states[] = {
     {"routing", LINKSTATE_INTEREST_STATE_ROUTING},
@@ -4102,6 +4119,7 @@ int main(void) {
     bad |= static_map_nested_scenario("static_map_nested", 16);
     bad |= static_map_list_scenario("static_map_list", 9);
     bad |= static_map_record_list_scenario("static_map_record_list", 9);
+    bad |= static_map_record_map_scenario("static_map_record_map", 13);
     bad |= linkstate_interest_scenario("linkstate_interest", 15);
     bad |= static_record_list_index_scenario("static_record_list_index", 19);
     bad |= static_record_enum_scenario("static_record_enum", 29);

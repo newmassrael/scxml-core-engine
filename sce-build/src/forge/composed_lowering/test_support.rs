@@ -198,6 +198,99 @@ pub(super) fn kinds() -> BTreeMap<String, MachineEnum> {
     .into()
 }
 
+const HAT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="event-schema" name="hat" sce:event-name="hat.worn">
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="subs" sce:type="map&lt;uint8, uint16&gt;[2]" sce:direction="in"/>
+    <data id="seen" sce:type="set&lt;uint32&gt;[4]" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
+const WORN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="event-schema" name="worn" sce:event-name="worn.sent">
+  <sce:import kind="event-schema" src="hat.scxml" as="Top"/>
+  <datamodel>
+    <data id="by" sce:type="uint8" sce:direction="in"/>
+    <data id="hat" sce:type="record:Top" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A statechart that imports `hat` as `Hat`, a record that holds a map and a
+/// set (docs/adr/0108, D13 item 2), and `worn` as `Worn`, which holds a hat
+/// its own document names `Top`.
+pub(super) struct Hats {
+    hat: EventSchemaModel,
+    worn: EventSchemaModel,
+}
+
+impl RecordEnv for Hats {
+    fn record(&self, within: Option<&str>, alias: &str) -> Result<HeldRecord<'_>, String> {
+        match (within, alias) {
+            (None, "Hat") | (Some("Worn"), "Top") => Ok(HeldRecord {
+                alias: "Hat",
+                schema: &self.hat,
+            }),
+            (None, "Worn") => Ok(HeldRecord {
+                alias: "Worn",
+                schema: &self.worn,
+            }),
+            _ => Err(format!("no record `{alias}`")),
+        }
+    }
+    fn union(&self, _within: Option<&str>, alias: &str) -> Result<HeldUnion<'_>, String> {
+        Err(format!("no union `{alias}`"))
+    }
+    fn union_of_key(&self, key: &str) -> Result<HeldUnion<'_>, String> {
+        Err(format!("no union `{key}`"))
+    }
+    fn enum_name(&self, _within: &str, alias: &str) -> Result<String, String> {
+        Ok(alias.to_string())
+    }
+}
+
+pub(super) fn hats() -> Hats {
+    Hats {
+        hat: schema(HAT, "hat"),
+        worn: schema(WORN, "worn"),
+    }
+}
+
+/// A statechart whose `Worn` names itself as `Top`: a record no document may
+/// be, which a walk through the records a record holds must still end on.
+pub(super) struct Looped {
+    worn: EventSchemaModel,
+}
+
+impl RecordEnv for Looped {
+    fn record(&self, within: Option<&str>, alias: &str) -> Result<HeldRecord<'_>, String> {
+        match (within, alias) {
+            (None, "Worn") | (Some("Worn"), "Top") => Ok(HeldRecord {
+                alias: "Worn",
+                schema: &self.worn,
+            }),
+            _ => Err(format!("no record `{alias}`")),
+        }
+    }
+    fn union(&self, _within: Option<&str>, alias: &str) -> Result<HeldUnion<'_>, String> {
+        Err(format!("no union `{alias}`"))
+    }
+    fn union_of_key(&self, key: &str) -> Result<HeldUnion<'_>, String> {
+        Err(format!("no union `{key}`"))
+    }
+    fn enum_name(&self, _within: &str, alias: &str) -> Result<String, String> {
+        Ok(alias.to_string())
+    }
+}
+
+pub(super) fn looped() -> Looped {
+    Looped {
+        worn: schema(WORN, "worn"),
+    }
+}
+
 pub(super) fn held() -> TwoRecords {
     TwoRecords {
         batch: schema(BATCH, "batch"),

@@ -5513,7 +5513,8 @@ SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_issue_session_identity({
 {# The argument every entry but `_init_with_simulated_actions` gives the shared
    body for the opt-in: none. Empty for a machine that takes no opt-in. #}
 {% set simulated_refused = ', false' if takes_simulated_host else '' %}
-{# docs/adr/0108, D8: a machine that holds a map or a set, calls an algorithm that
+{# docs/adr/0108, D8: a machine that holds a map or a set, in a variable or in a record
+   variable that holds one (D13 item 2), calls an algorithm that
    takes its caller's seed, or starts a child that takes a seed, has no source of
    randomness of its own, so every construction of it takes the seed its maps hash
    their keys under as its last argument, and hands it to the construction they
@@ -5522,7 +5523,7 @@ SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_issue_session_identity({
    it starts one derived from it (`sce_map_seed_of_child`). Kept in step with the
    same `set`s in `state_machine.h.jinja2` and `saved.c.jinja2`. #}
 {% set ns_maps = namespace(any=false, holds=false) %}
-{% for field in static_fields %}{% if field.saved_kind in ["map", "set"] %}{% set ns_maps.holds = true %}{% endif %}{% endfor %}
+{% for field in static_fields %}{% if field.saved_kind in ["map", "set"] or field.starts_maps %}{% set ns_maps.holds = true %}{% endif %}{% endfor %}
 {% for invoke_info in model.invokes | scxml %}{% if invoke_info.child_takes_map_seed %}{% set ns_maps.any = true %}{% endif %}{% endfor %}
 {% for invoke_info in model.invokes | hybrid %}{% for candidate in invoke_info.candidates %}{% if candidate.child_takes_map_seed %}{% set ns_maps.any = true %}{% endif %}{% endfor %}{% endfor %}
 {% if ns_maps.holds or static_seeds_algorithms %}{% set ns_maps.any = true %}{% endif %}
@@ -5716,6 +5717,12 @@ SCE_SM_FN static sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_cons
     {{ field.init }}
 {% elif field.saved_kind != "list" and field.saved_kind != "record_list" %}
     sm->policy.{{ field.name }} = {{ field.init }};
+{% if field.starts_maps %}
+    /* docs/adr/0108, D13 item 2: each map the record holds starts empty where the record
+       stands, each under a seed of its own drawn from the next one drawn from the seed the
+       construction was given. Zero storage, which the value above left each, is no map. */
+    {{ field.starts_maps.function }}(&sm->policy.{{ field.name }}, sce_map_seed_derive(map_seed, {{ field.starts_maps.ordinal }}u));
+{% endif %}
 {% endif %}
 {% endfor %}
     {{ csym_prefix }}{{ model.name }}_issue_session_identity(sm, session_id);
@@ -7648,6 +7655,11 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_invoked_accept({{ csym_prefix }
     sce_map_clear(&sm->policy.{{ field.name }});
 {% elif field.saved_kind != "list" and field.saved_kind != "record_list" %}
     sm->policy.{{ field.name }} = {{ field.init }};
+{% if field.starts_maps %}
+    /* docs/adr/0108, D13 item 2: declared again, each map the record holds empty under the
+       seed `_invoked_begin` started it with. */
+    {{ field.starts_maps.function }}(&sm->policy.{{ field.name }}, sce_map_seed_derive(sm->map_seed, {{ field.starts_maps.ordinal }}u));
+{% endif %}
 {% endif %}
 {% endfor %}
 }
