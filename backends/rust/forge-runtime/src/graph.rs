@@ -18,9 +18,20 @@
 //! count of arcs, every tail a vertex, and each array lent the length the
 //! vertices or the arcs give it. An array of another length is a fault of the
 //! caller, found by a bound check, never by a wrong answer.
+//!
+//! The module `adapter` turns a graph's two tables into those numbers and
+//! rows, runs one of these searches in a working storage its caller lends, and
+//! writes each result back by key ([`Ranked`], D5 and D6).
 
+pub mod adapter;
 pub mod core;
 
+#[cfg(feature = "alloc")]
+pub use self::adapter::HeapGraphStore;
+pub use self::adapter::{
+    sweep, sweep_one_table, Distance, GraphLimits, GraphRuns, GraphScratch, GraphStore, GraphTable,
+    Marked, Numbering, PrunedTable, Ranked, ScratchRefused,
+};
 pub use self::core::{GraphWork, FOUND, NONE, SETTLED, UNSEEN};
 
 use self::core::{
