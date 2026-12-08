@@ -46,7 +46,23 @@
       "propertyNames": {
         "minLength": 1
       },
-      "description": "Values by their names: an event's data or a call's arguments. A value is held to the type the model gives it (docs/adr/0190, D4): an integer, a boolean, a text as a string, a byte string as an array of integers, a list as an array, a record as an object of exactly its fields, an optional value as null or its value, a value of an enumeration as the name of its case."
+      "description": "Values by their names: a call's arguments, or an event's data that is a record. A value is held to the type the model gives it (docs/adr/0190, D4): an integer, a boolean, a text as a string, a byte string as an array of integers, a list as an array, a record as an object of exactly its fields, an optional value as null or its value, a value of an enumeration as the name of its case."
+    },
+    "data": {
+      "description": "An event's data, one value held to the type the model gives the event's data (docs/adr/0190, D4 and the amendment of 2026-12-09): the object of a record's fields, or an integer, a boolean, a text as a string, a byte string as an array of integers or the name of an enumeration's case. null is no value: an event that carries none leaves data out.",
+      "oneOf": [
+        {
+          "$ref": "#/definitions/fields"
+        },
+        {
+          "type": [
+            "integer",
+            "boolean",
+            "string",
+            "array"
+          ]
+        }
+      ]
     },
     "at": {
       "type": "integer",
@@ -82,7 +98,7 @@
           "$ref": "#/definitions/eventName"
         },
         "data": {
-          "$ref": "#/definitions/fields"
+          "$ref": "#/definitions/data"
         },
         "at": {
           "$ref": "#/definitions/at"
@@ -123,7 +139,7 @@
         "event"
       ],
       "additionalProperties": false,
-      "description": "An event the chart sent out of its session. The model sends no event out of the session (a send to another session is not modelled), so the judge refuses a run at an observed send until it does.",
+      "description": "An event the chart sent out of its session, held to the next output of a model that tells its sends among its calls (docs/adr/0214, D11); the judge refuses a run at an observed send where the model tells none.",
       "properties": {
         "kind": {
           "const": "send"
@@ -132,7 +148,7 @@
           "$ref": "#/definitions/eventName"
         },
         "data": {
-          "$ref": "#/definitions/fields"
+          "$ref": "#/definitions/data"
         },
         "at": {
           "$ref": "#/definitions/at"
