@@ -5870,3 +5870,23 @@ name is additive, and no text is read, written or refused otherwise than before.
   `<Machine><Codec>TextBind`, so the codec's unit and the machine are regenerated together (`generate --with-imports`
   writes both). A machine generated before, beside a unit generated after, still compiles: the unit's `PLAN` is
   unchanged.
+## A Rust algorithm's failure carries a codec's: `AlgorithmError::Codec` (ADR 0205, step 2)
+
+Landing: the commit that adds this section. No generated tree or codec changes; the Rust runtime
+(`sce-forge-runtime`) gains a variant of each of two enums and three items of its `algorithm` module.
+
+- **`AlgorithmError` gains `Codec(CodecError)`**, the failure of a call of a codec an algorithm imports, whose
+  contract name is `codec`. The enum is not `#[non_exhaustive]`, so a consumer's `match` over it with no wildcard
+  arm stops compiling: add `AlgorithmError::Codec(failure) => ..`, where `failure` is the codec's own
+  `CodecError`. The enum stays `Copy`, `Eq` and `Debug`, and no algorithm generated before this landing answers
+  the new variant.
+- **`CodecError` gains `UnreadBytes`**: a decode handed the whole of a byte string read a frame and left octets
+  after it. `CodecError` is `#[non_exhaustive]`, so a consumer's `match` already has a wildcard arm. No generated
+  `decode` answers it: a `decode` reads one frame off the front of its cursor and leaves the rest to its caller, as
+  before. Only `sce_forge_runtime::algorithm::decode_whole` does.
+- **New in `sce_forge_runtime::algorithm`**: `decode_whole(bytes, Frame::decode)`, the value a codec reads from the
+  whole of `bytes`; `BufferSink::new(&mut buffer)`, an `SceSink` that appends to an `SceBytes<N, S>` and refuses
+  a write past its bound with `CapacityExceeded`; and `append_encoded(&mut buffer, |sink| frame.encode(sink))`,
+  which appends the frame of a codec that declares `sce:encode-may-fail` and answers `capacity-exceeded` for the
+  buffer's refusal and `codec` for the codec's own. A refused encode leaves in the buffer the octets it wrote
+  before the refusal.

@@ -190,6 +190,15 @@ pub enum CodecError {
     /// vocabulary every runtime declares (docs/adr/0099) and no reject vector
     /// names it. Why the hook refused is the hook's own to keep.
     ChainEntryRefused,
+    /// Decode-side (docs/adr/0205, D2; docs/adr/0102, section 2.3): a decode
+    /// handed the whole of its input left octets of it unread
+    /// ([`crate::algorithm::decode_whole`]). The frame the decode read is well
+    /// formed, and the byte string is not that frame alone. Only a read of a
+    /// whole byte string raises it, never a generated decode, which reads a
+    /// frame off the front of a cursor and leaves the rest to its caller: so it
+    /// is no kind of the decode vocabulary every runtime declares
+    /// (docs/adr/0099) and no reject vector names it.
+    UnreadBytes,
 }
 
 /// Project an owned list into the bounded inline list
