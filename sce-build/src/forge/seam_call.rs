@@ -512,27 +512,57 @@ fn read_imports(
                 .into(),
             ));
         }
-        // The one reading of an imported seam, a seam's above it as well: a
-        // defect of the seam is reported at the seam, in its own words, as its
-        // own check reports it.
-        let read = crate::forge::seam::read_import(import, base_dir, diag_label)?;
-        let enums = seam_enums(&read.parsed, &read.base_dir, &callers);
-        let records = crate::forge::seam::result_records(&read.parsed, &read.base_dir);
-        let ForgeDocument::Seam(seam) = read.parsed.document else {
-            unreachable!("read_import reads a seam alone");
-        };
         seams.insert(
             import.alias.clone(),
-            ImportedSeam {
-                alias: import.alias.clone(),
-                seam,
-                line: import.line,
-                enums,
-                records,
-            },
+            imported_seam(import, base_dir, diag_label, &callers)?,
         );
     }
     Ok(seams)
+}
+
+/// The seam `import` names, read from `base_dir`, with the enumerations it
+/// imports held to `callers`, the statechart's imports of enumerations
+/// ([`seam_enums`]). The one reading of an imported seam, a seam's above it
+/// as well: a defect of the seam is reported at the seam, in its own words, as
+/// its own check reports it.
+fn imported_seam(
+    import: &ForgeImport,
+    base_dir: &Path,
+    diag_label: &str,
+    callers: &[CallerEnum],
+) -> Result<ImportedSeam, Located<ForgeError>> {
+    let read = crate::forge::seam::read_import(import, base_dir, diag_label)?;
+    let enums = seam_enums(&read.parsed, &read.base_dir, callers);
+    let records = crate::forge::seam::result_records(&read.parsed, &read.base_dir);
+    let ForgeDocument::Seam(seam) = read.parsed.document else {
+        unreachable!("read_import reads a seam alone");
+    };
+    Ok(ImportedSeam {
+        alias: import.alias.clone(),
+        seam,
+        line: import.line,
+        enums,
+        records,
+    })
+}
+
+/// The standard seam `src` (`sce:std/...`), read as a statechart's import of
+/// it under `alias` is, with no enumeration of the statechart's held to the
+/// seam's: the seam a host feature's invocation is the call of where a model
+/// reads it (docs/adr/0170, the amendment of 2026-12-09;
+/// [`crate::forge::standard_host::StandardSeam`]), which no document imports.
+/// `diag_label` names the document whose invocation asks for it.
+pub(crate) fn read_standard(
+    src: &str,
+    alias: &str,
+    diag_label: &str,
+) -> Result<ImportedSeam, Located<ForgeError>> {
+    imported_seam(
+        &ForgeImport::written(ForgeKind::Seam, src, alias),
+        Path::new(""),
+        diag_label,
+        &[],
+    )
 }
 
 /// An enumeration a statechart imports, as the enumeration of a call is judged

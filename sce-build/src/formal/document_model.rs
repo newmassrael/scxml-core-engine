@@ -428,14 +428,24 @@ pub enum Construct {
     /// A test component (docs/SCE_TEST_PROFILE.md), whose profile the model
     /// does not run.
     TestComponent,
-    /// An `<invoke>` of another type than `sce:seam`: the model runs one
-    /// session, and calls a seam as its contract allows (docs/adr/0170, the
-    /// amendment in order step 8).
+    /// An `<invoke>` of a child session or of a peer (a `scxml` or hybrid
+    /// child, a Mesh request): the model runs one session, and calls a seam,
+    /// or a host feature a standard seam states, as its contract allows
+    /// (docs/adr/0170, the amendment in order step 8 and the amendment of
+    /// 2026-12-09).
     Invoke,
     /// An `<invoke>` of a child session the model composes with a part it
     /// has no translation for, and why (docs/adr/0214, the amendment of
     /// 2026-12-09, S21).
     ChildInvoke(&'static str),
+    /// A host-run `<invoke>` of the type `invoke_type` the model does not
+    /// read as the call of a standard seam, and why: no standard seam states
+    /// the feature, or the invocation writes what the call of the seam does
+    /// not carry (docs/adr/0170, the amendment of 2026-12-09).
+    HostInvoke { invoke_type: String, why: String },
+    /// An `<invoke>` of an observer, which is read by nothing but the
+    /// properties and invokes nothing.
+    ObserverInvoke,
     /// An `<sce:action>` of a statechart that imports a seam: a breach of the
     /// call ends its block, a choice of the environment's that the block's one
     /// effect does not hold (docs/adr/0170, the amendment in order step 8,
@@ -563,7 +573,18 @@ impl fmt::Display for Construct {
             Construct::TestComponent => {
                 f.write_str("a test component, whose profile the model does not run")
             }
-            Construct::Invoke => f.write_str("an <invoke>: the model runs one session"),
+            Construct::Invoke => f.write_str(
+                "an <invoke> of a child session or of a peer: the model runs one session",
+            ),
+            Construct::HostInvoke { invoke_type, why } => write!(
+                f,
+                "a host-run <invoke> of `{invoke_type}`, which the model reads as the call of \
+                 no standard seam: {why} (docs/adr/0170, the amendment of 2026-12-09)"
+            ),
+            Construct::ObserverInvoke => f.write_str(
+                "an <invoke> of an observer, which is read by nothing but the properties and \
+                 invokes nothing",
+            ),
             Construct::ChildInvoke(why) => write!(
                 f,
                 "an <invoke> of a child session {why} (docs/adr/0214, the amendment of \
@@ -4491,17 +4512,32 @@ impl<'m> Writer<'m> {
         for (id, state) in &model.states {
             let place = format!("state `{id}`");
             // A call of a seam is a step of the semantics (docs/adr/0170, the
-            // amendment in order step 8); an observer calls none, and no
-            // other invocation runs in the one session the model runs.
-            // A model that composes the children of its <invoke>s reads
-            // each in document order ([`Self::child_invokes`]).
-            let session = state.invokes.iter().any(|invoke| {
-                self.role == Role::Observer
-                    || (!self.composes
-                        && !matches!(invoke, Invoke::Unsupported(info) if info.seam_call.is_some()))
-            });
-            if session {
-                self.refuse(place.clone(), Construct::Invoke);
+            // amendment in order step 8), and so is a host feature's
+            // invocation a standard seam states (the amendment of
+            // 2026-12-09); an observer calls none, and no other invocation
+            // runs in the one session the model runs. A model that composes
+            // the children of its <invoke>s reads each in document order
+            // ([`Self::child_invokes`]).
+            for invoke in &state.invokes {
+                let refused = match invoke {
+                    _ if self.role == Role::Observer => Some(Construct::ObserverInvoke),
+                    _ if self.composes => None,
+                    Invoke::Unsupported(info) if info.seam_call.is_some() => None,
+                    Invoke::Unsupported(info) => {
+                        seam_calls::host_seam(info)
+                            .err()
+                            .map(|why| Construct::HostInvoke {
+                                invoke_type: info.invoke_type.clone(),
+                                why,
+                            })
+                    }
+                    Invoke::Scxml(_) | Invoke::Hybrid(_) | Invoke::MeshRpc(_) => {
+                        Some(Construct::Invoke)
+                    }
+                };
+                if let Some(construct) = refused {
+                    self.refuse(place.clone(), construct);
+                }
             }
             if state.donedata.is_some() {
                 self.refuse(place.clone(), Construct::DoneData);
@@ -5844,7 +5880,14 @@ impl<'m> Writer<'m> {
             let place = format!("state `{}`", row.id);
             for invoke in &state.invokes {
                 let info = match invoke {
-                    Invoke::Unsupported(info) if info.seam_call.is_some() => continue,
+                    // A call of a seam, and the invocation of a host feature a
+                    // standard seam states, is a step of its own (docs/adr/0170,
+                    // the amendment of 2026-12-09).
+                    Invoke::Unsupported(info)
+                        if info.seam_call.is_some() || seam_calls::host_seam(info).is_ok() =>
+                    {
+                        continue
+                    }
                     Invoke::Scxml(info) => info,
                     Invoke::Hybrid(_) => {
                         self.refuse(place.clone(), Construct::ChildInvoke(CHILD_COMPUTED));
@@ -12396,6 +12439,285 @@ topology:
         assert!(!text.contains("o.after"), "{text}");
     }
 
+    /// The documents of the host features `sce-host-random-bytes` and
+    /// `sce-host-mac` a host-run invocation is typed by, and a machine that
+    /// draws 16 bytes and tags them, each answer handled as a completion, a
+    /// failure and a refusal.
+    const DRAW_THEN_TAG: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="drawing">
+        <sce:import kind="event-schema" src="sce:std/host/random_bytes_request.scxml" as="RandomBytesRequest"/>
+        <sce:import kind="event-schema" src="sce:std/host/random_bytes_result.scxml" as="RandomBytesResult"/>
+        <sce:import kind="event-schema" src="sce:std/host/mac_request.scxml" as="MacRequest"/>
+        <sce:import kind="event-schema" src="sce:std/host/mac_result.scxml" as="MacResult"/>
+        <datamodel>
+            <data id="nonce" sce:type="bytes[random_bytes=256]" expr="''"/>
+            <data id="tag" sce:type="bytes[32]" expr="''"/>
+        </datamodel>
+        <state id="drawing">
+            <invoke type="sce-host-random-bytes" id="draw" sce:request="RandomBytesRequest"
+                    sce:result="RandomBytesResult">
+                <param name="length" expr="16"/>
+            </invoke>
+            <transition event="done.invoke.draw" cond="_event.data.error === ''" target="tagging">
+                <assign location="nonce" expr="_event.data.bytes"/>
+            </transition>
+            <transition event="done.invoke.draw" target="failed"/>
+            <transition event="error.execution" target="refused"/>
+        </state>
+        <state id="tagging">
+            <invoke type="sce-host-mac" id="mac" sce:request="MacRequest" sce:result="MacResult">
+                <param name="key_id" expr="'device-a'"/>
+                <param name="message" expr="nonce"/>
+            </invoke>
+            <transition event="done.invoke.mac" cond="_event.data.error === ''" target="tagged">
+                <assign location="tag" expr="_event.data.tag"/>
+            </transition>
+            <transition event="done.invoke.mac" target="failed"/>
+            <transition event="error.execution" target="refused"/>
+        </state>
+        <final id="tagged"/>
+        <final id="failed"/>
+        <final id="refused"/>
+    </scxml>"#;
+
+    /// The data of the completion of a host feature's call whose outcome's
+    /// variants are `variants`, `success` among them, and whose record's
+    /// other fields are `fields`, as `Writer::host_completion` writes it.
+    fn host_completion(success: &str, variants: &[&str], fields: &[&str]) -> String {
+        let arms: Vec<String> = variants
+            .iter()
+            .map(|variant| {
+                let code = if *variant == success { "" } else { *variant };
+                format!(
+                    "o.result.outcome = {} -> {}",
+                    tla_string(variant),
+                    static_terms::code_points(code)
+                )
+            })
+            .collect();
+        let mut written = vec![format!("error |-> (CASE {})", arms.join(" [] "))];
+        written.extend(
+            fields
+                .iter()
+                .map(|field| format!("{field} |-> o.result.{field}")),
+        );
+        format!("[{}]", written.join(", "))
+    }
+
+    /// docs/adr/0170, the amendment of 2026-12-09: a host-run invocation of a
+    /// feature a standard seam states is the call of the seam's operation,
+    /// its contract the host's promise. The draw and the tag are each modelled
+    /// with every outcome the seam allows: the completion carries the host's
+    /// result, `error` the empty text on the success and the outcome's name on
+    /// a failure; the refusal raises error.execution and completes nothing;
+    /// and the tag is the answer of `hmac`, held in the graph the model keeps
+    /// under `host_mac`. No clause is checked, so no breach is an outcome.
+    /// Turns red if `whole_document` refuses the invocation as a session
+    /// again, if `host_completion` drops `error` or writes the outcome's name
+    /// on the success, if the refusal completes the invocation
+    /// (`HostRefusal`), or if a clause of the seam is checked at the call.
+    #[test]
+    fn a_host_feature_a_standard_seam_states_is_the_call_of_the_seam() {
+        let written = seam_call_written(DRAW_THEN_TAG);
+        let text = format!("{}{}", written.text, written.flat);
+        let refused = format!("o.result.outcome = {}", tla_string("invalid_argument"));
+        let raised = format!("<<{}>>", event_value(ERROR_EXECUTION));
+        for (id, success, variants, fields) in [
+            (
+                "draw",
+                "drawn",
+                &["drawn", "invalid_argument", "unavailable"][..],
+                &["bytes"][..],
+            ),
+            (
+                "mac",
+                "tagged",
+                &[
+                    "tagged",
+                    "invalid_argument",
+                    "unknown_key",
+                    "key_retired",
+                    "unavailable",
+                ][..],
+                &["tag"][..],
+            ),
+        ] {
+            let done = format!(
+                "Variant({}, {})",
+                tla_string(&event_tag(&format!("done.invoke.{id}"))),
+                host_completion(success, variants, fields)
+            );
+            for expected in [
+                format!("[intq |-> IF {refused} THEN {raised} ELSE <<>>,"),
+                format!("extq |-> IF {refused} THEN <<>> ELSE <<{done}>>,"),
+            ] {
+                assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+            }
+        }
+        for expected in [
+            "\\* The invocation `draw` of the host feature `sce-host-random-bytes` in the state \
+             `drawing`, the call\n\\* of `draw` of the standard seam \
+             `sce:std/crypto/random_source.scxml`",
+            "\\* The seam `mac`, held for the host features it states as `host_mac`: what its \
+             contract reads.",
+            "@typeAlias: services = {host_mac: {functions: {hmac: \
+             Set(<<<<Seq(Int), Seq(Int)>>, Seq(Int)>>)}}};",
+            "result: [outcome : DocSeamHostMacMacOutcomeValues, tag : DocSeamHostMacBytes32]",
+            "(o.result.outcome # \"tagged\") \\/ (o.result.tag = o.applied.a1)",
+            "services |-> [sv EXCEPT !.host_mac.functions.hmac = @ \\cup \
+             {<<<<p.key_id, p.message>>, o.applied.a1>>}]",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        // The host runs the feature with no checked caller: no clause is
+        // checked at the call, and no outcome is a breach.
+        assert!(!text.contains("Checked(sv"), "{text}");
+        assert!(!text.contains(&tla_string("contract")), "{text}");
+        assert!(!text.contains("o.after"), "{text}");
+    }
+
+    /// docs/adr/0170, the amendment of 2026-12-09: the invocations of two
+    /// features one standard seam states are calls of that one seam, read
+    /// once and held under one name, and each completion carries its own
+    /// operation's record. Turns red if `host_seams` reads the seam once for
+    /// each invocation, or if an operation is completed with another's
+    /// record.
+    #[test]
+    fn two_host_features_of_one_standard_seam_call_it_alike() {
+        let written = seam_call_written(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="issuing">
+                <sce:import kind="event-schema" src="sce:std/host/credential_issue_request.scxml"
+                            as="IssueRequest"/>
+                <sce:import kind="event-schema" src="sce:std/host/credential_issue_result.scxml"
+                            as="IssueResult"/>
+                <sce:import kind="event-schema" src="sce:std/host/credential_revoke_request.scxml"
+                            as="RevokeRequest"/>
+                <sce:import kind="event-schema" src="sce:std/host/credential_revoke_result.scxml"
+                            as="RevokeResult"/>
+                <datamodel>
+                    <data id="name" sce:type="string[256]" expr="'door'"/>
+                    <data id="token" sce:type="string[64]" expr="''"/>
+                    <data id="revoked" sce:type="uint32" expr="0"/>
+                </datamodel>
+                <state id="issuing">
+                    <invoke type="sce-host-credential-issue" id="issue" sce:request="IssueRequest"
+                            sce:result="IssueResult">
+                        <param name="name" expr="name"/>
+                        <param name="ttl_s" expr="60"/>
+                    </invoke>
+                    <transition event="done.invoke.issue" cond="_event.data.error === ''"
+                                target="revoking">
+                        <assign location="token" expr="_event.data.token"/>
+                    </transition>
+                    <transition event="done.invoke.issue" target="failed"/>
+                    <transition event="error.execution" target="failed"/>
+                </state>
+                <state id="revoking">
+                    <invoke type="sce-host-credential-revoke" id="revoke" sce:request="RevokeRequest"
+                            sce:result="RevokeResult">
+                        <param name="name" expr="name"/>
+                    </invoke>
+                    <transition event="done.invoke.revoke" target="done">
+                        <assign location="revoked" expr="_event.data.revoked"/>
+                    </transition>
+                    <transition event="error.execution" target="failed"/>
+                </state>
+                <final id="done"/>
+                <final id="failed"/>
+            </scxml>"#,
+        );
+        let text = format!("{}{}", written.text, written.flat);
+        let read = "\\* The seam `credential`, held for the host features it states as \
+                    `host_credential`: what its contract reads.";
+        assert_eq!(text.matches(read).count(), 1, "{text}");
+        let variants = ["done", "invalid_argument", "key_retired", "unavailable"];
+        for (id, field) in [("issue", "token"), ("revoke", "revoked")] {
+            let done = format!(
+                "Variant({}, {})",
+                tla_string(&event_tag(&format!("done.invoke.{id}"))),
+                host_completion("done", &variants, &[field])
+            );
+            assert!(text.contains(&done), "missing {done:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0170, the amendment of 2026-12-09: a host-run invocation the
+    /// model reads as the call of no standard seam is refused by name, with
+    /// why: one that names sce:payload, whose host answers a record the seam
+    /// does not, and one of a feature no standard seam states. Turns red if
+    /// `host_seam` stops refusing either, or if `whole_document` refuses
+    /// them as a session.
+    #[test]
+    fn a_host_feature_no_standard_seam_reads_is_refused_by_name() {
+        let found = refused(
+            &static_fixture(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                        version="1.0" datamodel="sce-static" initial="verifying">
+                    <sce:import kind="event-schema" src="sce:std/host/cose_verify1_request.scxml"
+                                as="Verify1Request"/>
+                    <sce:import kind="event-schema" src="sce:std/host/cose_verify1_result.scxml"
+                                as="Verify1Result"/>
+                    <sce:import kind="event-schema" src="sce:std/host/mac_verify_request.scxml"
+                                as="MacVerifyRequest"/>
+                    <sce:import kind="event-schema" src="sce:std/host/mac_verify_result.scxml"
+                                as="MacVerifyResult"/>
+                    <sce:import kind="event-schema" src="schema_cose_note.scxml" as="Note"/>
+                    <datamodel>
+                        <data id="cose" sce:type="bytes[cose_signed=4352]" expr="''"/>
+                        <data id="message" sce:type="bytes[64]" expr="''"/>
+                        <data id="tag" sce:type="bytes[32]" expr="''"/>
+                    </datamodel>
+                    <state id="verifying">
+                        <invoke type="sce-host-cose-verify1" id="verify_note"
+                                sce:request="Verify1Request" sce:result="Verify1Result"
+                                sce:payload="Note">
+                            <param name="trust_set" expr="'device'"/>
+                            <param name="cose" expr="cose"/>
+                            <param name="external_aad" expr="''"/>
+                        </invoke>
+                        <transition event="done.invoke.verify_note" target="checking"/>
+                    </state>
+                    <state id="checking">
+                        <invoke type="sce-host-mac-verify" id="mac_verify"
+                                sce:request="MacVerifyRequest" sce:result="MacVerifyResult">
+                            <param name="key_id" expr="'device-a'"/>
+                            <param name="message" expr="message"/>
+                            <param name="tag" expr="tag"/>
+                        </invoke>
+                        <transition event="done.invoke.mac_verify" target="done"/>
+                    </state>
+                    <final id="done"/>
+                </scxml>"#,
+            ),
+            Options::default(),
+        );
+        let payload =
+            "state `verifying`: a host-run <invoke> of `sce-host-cose-verify1`, which the \
+                       model reads as the call of no standard seam: it names sce:payload";
+        assert!(
+            found.iter().any(|refusal| refusal.starts_with(payload)),
+            "missing {payload:?} in {found:#?}"
+        );
+        let unstated = format!(
+            "state `checking`: {}",
+            Construct::HostInvoke {
+                invoke_type: "sce-host-mac-verify".to_string(),
+                why: "no standard seam states the feature".to_string(),
+            }
+        );
+        assert!(
+            found.contains(&unstated),
+            "missing {unstated:?} in {found:#?}"
+        );
+        assert!(
+            !found
+                .iter()
+                .any(|refusal| refusal.ends_with(&Construct::Invoke.to_string())),
+            "{found:#?}"
+        );
+    }
+
     /// docs/adr/0170, the amendment in order step 8, item 6: each refusal of a
     /// call of a seam says what it refuses and why. Turns red if one is
     /// written as another's, or loses its why.
@@ -12414,7 +12736,21 @@ topology:
         );
         assert_eq!(
             Construct::Invoke.to_string(),
-            "an <invoke>: the model runs one session"
+            "an <invoke> of a child session or of a peer: the model runs one session"
+        );
+        assert_eq!(
+            Construct::HostInvoke {
+                invoke_type: "sce-host-t".to_string(),
+                why: "w".to_string(),
+            }
+            .to_string(),
+            "a host-run <invoke> of `sce-host-t`, which the model reads as the call of no \
+             standard seam: w (docs/adr/0170, the amendment of 2026-12-09)"
+        );
+        assert_eq!(
+            Construct::ObserverInvoke.to_string(),
+            "an <invoke> of an observer, which is read by nothing but the properties and \
+             invokes nothing"
         );
     }
 
