@@ -725,6 +725,59 @@ fn an_assumption_about_the_machine_itself_is_refused_by_name_with_exit_1() {
     );
 }
 
+/// A machine is judged as the deployment `--deploy` names places it, and a
+/// record names the documents a judgement is of and no deployment: beside
+/// `--deploy` each of `--record` and `--recorded` is refused by name before
+/// any tool is admitted, where a record made of the placed machine would else
+/// be read back as the judgement of the machine as written. With no record
+/// asked the judge reads the machine as each deployment of the fixture places
+/// it and goes on to its tool, which is not there. Turns red if the refusal
+/// in the arm of `formal properties` is taken away, if the command stops
+/// taking the flag (clap's refusal is `cli/usage`), or if a deployment of the
+/// fixture stops placing the machine (`document_model::placed` refuses it).
+#[test]
+fn a_record_of_a_machine_judged_as_deployed_is_refused_by_name_with_exit_1() {
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let properties = properties_fixture("volley_properties.scxml");
+    let exploration = properties_fixture("volley_exploration.scxml");
+    let record = repo_root().join("target/no-such-record.json");
+    let judged_under = |deployment: &str, asked: &[&str]| {
+        let deployment = properties_fixture(deployment);
+        let mut args = vec![
+            "properties",
+            "--properties",
+            shown(&properties),
+            "--exploration",
+            shown(&exploration),
+            "--deploy",
+            shown(&deployment),
+        ];
+        args.extend_from_slice(asked);
+        formal(&args, &missing)
+    };
+    for option in ["--record", "--recorded"] {
+        let (status, _, refused) = judged_under("volley_deploy.yaml", &[option, shown(&record)]);
+        assert_eq!(status, Some(1), "{option}");
+        let refused = refused.expect("a diagnostic record");
+        assert_eq!(refused["code"], "formal/declaration", "{refused}");
+        let message = refused["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("places it (`--deploy`)")
+                && message.contains(&format!("and {option} is of a record")),
+            "{refused}"
+        );
+    }
+    for deployment in ["volley_deploy.yaml", "volley_tight_deploy.yaml"] {
+        let (status, _, unavailable) = judged_under(deployment, &[]);
+        assert_eq!(status, Some(15), "{deployment}: {unavailable:?}");
+        let unavailable = unavailable.expect("a diagnostic record");
+        assert_eq!(
+            unavailable["code"], "formal/tool-unavailable",
+            "{unavailable}"
+        );
+    }
+}
+
 /// A recorded judgement is reported for the documents and the judge it was
 /// made of, and is none for any other: a verdict of another digest is not read
 /// (docs/adr/0115, D15). Neither needs TLC.

@@ -54,7 +54,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::document_index::Doc;
 use super::document_model::{
     done_event, event_tag, event_tokens, event_value, state_field, tla_string, wrapped, Capacities,
-    ModelTables, QueueBound, DOCUMENT_PREFIX, EXTENDED, PARTS, SEAMS_KEEP_CONTRACTS,
+    ModelTables, QueueBound, DEPLOYED_QUEUE_CAPACITY, DOCUMENT_PREFIX, EXTENDED, PARTS,
+    SEAMS_KEEP_CONTRACTS,
 };
 use super::houdini::Houdini;
 use super::seam_model::{BYTE_VALUES, INT_VALUES, MAX_BYTES_LENGTH};
@@ -1833,7 +1834,13 @@ impl<'a> Flat<'a> {
     fn assumptions(&self, head: &Head<'_>) -> String {
         let capacities = self.doc.tables.capacities;
         let source = |bound: QueueBound, declared_by: &str, runtime: &str| {
-            let capacity = if bound.declared {
+            let capacity = if bound.deployed {
+                format!(
+                    "{}, the deployment's {DEPLOYED_QUEUE_CAPACITY}: the document declares no \
+                     {declared_by}",
+                    bound.most
+                )
+            } else if bound.declared {
                 format!("{}, declared by {declared_by}", bound.most)
             } else {
                 format!(
@@ -3653,6 +3660,33 @@ mod tests {
         assert_eq!(
             capacity_constants(written(BARE).tables.capacities),
             "    QueueCapacity = 64\n    DelayedCapacity = 32\n"
+        );
+    }
+
+    /// The capacity a deployment gives the event queue of a machine whose
+    /// document declares none is written as the deployment's, with the key
+    /// that gives it, and the queue is held in as many slots. Turns red if
+    /// the module of the assumptions names it the document's `sce:capacity`
+    /// (the first arm of `source` in `assumptions`), or the runtime's.
+    #[test]
+    fn a_capacity_the_deployment_gives_is_written_as_the_deployment_s() {
+        let mut model = model_of(BARE);
+        model.event_queue_capacity = Some(3);
+        model.event_queue_capacity_deployed = true;
+        let placed = document_model::write(&model, "doc.scxml", Options::default())
+            .expect("a model")
+            .assumptions;
+        assert!(
+            placed.contains(
+                "\\* (docs/adr/0076): 3, the deployment's \
+                 scheduler.default_event_queue_capacity: the document declares no sce:capacity; \
+                 held in the slots s1..s3.\n"
+            ),
+            "{placed}"
+        );
+        assert!(
+            placed.contains("\nASSUME QueueCapacity \\in 0..3 /\\ DelayedCapacity \\in 0..32\n"),
+            "{placed}"
         );
     }
 

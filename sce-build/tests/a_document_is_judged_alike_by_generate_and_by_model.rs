@@ -20,7 +20,10 @@
 //! the directories a fragment is searched in (`--include-dir`), the variant
 //! (`--features`) and the types the host serves (`--host-processor`,
 //! `--host-invoker`). Each is given to `check`, to `model` and to a formal
-//! judge, and the three refuse and take the same documents under it.
+//! judge, and the three refuse and take the same documents under it. The
+//! deployment that places a machine (`--deploy`) is such an input too:
+//! `generate` and `model` given one read one machine, whose event queue holds
+//! what the deployment's scheduler gives it where the document declares none.
 //!
 //! A build of several commands writes its limits once, in a limits file each
 //! command is given (`--limits`; docs/adr/0050, the amendment of 2026-12-08),
@@ -454,6 +457,156 @@ fn the_commands_judge_a_document_alike_under_each_input_of_their_command_line() 
                 input.flag
             );
         }
+    }
+}
+
+/// A statechart that declares no capacity of its event queue: the machine
+/// `placed` of [`PLACED_BY`].
+const PLACED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" name="placed" datamodel="ecmascript" initial="idle">
+  <state id="idle">
+    <transition event="go" target="busy"/>
+  </state>
+  <state id="busy">
+    <transition event="rest" target="idle"/>
+  </state>
+</scxml>
+"#;
+
+/// A deployment of one machine, `placed`, whose scheduler gives its event
+/// queue a capacity of 5.
+const PLACED_BY: &str = r#"version: "1.0"
+topology:
+  dev1:
+    machines:
+      placed:
+        source: placed.scxml
+        platform:
+          class: ap
+          os: linux
+        scheduler:
+          kind: cooperative
+          worker_stack_budget: 1024
+          tick_period_us: 1000
+          worker_slot_budget_us: 100
+          keepalive_jitter_budget_us: 50
+          default_event_queue_capacity: 5
+"#;
+
+/// The line the Rust machine carries for an event queue of 5.
+const QUEUE_OF_5: &str = "pub const EVENT_QUEUE_CAPACITY: usize = 5;";
+
+/// `generate --deploy` and `model --deploy` read one machine: the capacity
+/// the deployment's scheduler gives the event queue of a document that
+/// declares none is the generated machine's and the model's, named the
+/// deployment's there, and with no deployment both are of the document as
+/// written. Turns red if `model` does not take the flag, or reads the
+/// document without the deployment's mutations (the call of
+/// `apply_deploy_model_mutations` in `read_document`), so the code holds the
+/// deployment's queue and the model the runtime's.
+#[test]
+fn a_deployed_machine_is_modelled_at_the_capacity_it_is_generated_with() {
+    let dir = tempdir().expect("a directory of the documents");
+    let path = dir.path().join("placed.scxml");
+    std::fs::write(&path, PLACED).expect("write the statechart");
+    let deployment = dir.path().join("deploy.yaml");
+    std::fs::write(&deployment, PLACED_BY).expect("write the deployment");
+    let deployed = [
+        "--deploy".to_string(),
+        deployment.to_string_lossy().into_owned(),
+    ];
+
+    let generated_into = |name: &str, given: &[String]| -> String {
+        let out = dir.path().join(name);
+        let mut inputs = given.to_vec();
+        inputs.extend([
+            "--language".to_string(),
+            "rust".to_string(),
+            "--output-dir".to_string(),
+            out.to_string_lossy().into_owned(),
+        ]);
+        let (succeeded, said) = run_given(&["generate"], &[], &inputs, &path);
+        assert!(succeeded, "generate under {given:?}:\n{said}");
+        std::fs::read_to_string(out.join("placed_sm.rs")).expect("the machine")
+    };
+    let assumed = |given: &[String]| -> String {
+        let mut inputs = vec!["--assumptions".to_string()];
+        inputs.extend(given.iter().cloned());
+        let (succeeded, said) = run_given(&["model"], &[], &inputs, &path);
+        assert!(succeeded, "model under {given:?}:\n{said}");
+        said
+    };
+
+    let machine = generated_into("deployed", &deployed);
+    assert!(machine.contains(QUEUE_OF_5), "{machine}");
+    let module = assumed(&deployed);
+    assert!(
+        module.contains(
+            "5, the deployment's scheduler.default_event_queue_capacity: the document declares \
+             no sce:capacity; held in the slots s1..s5."
+        ),
+        "{module}"
+    );
+
+    let machine = generated_into("written", &[]);
+    assert!(!machine.contains("EVENT_QUEUE_CAPACITY"), "{machine}");
+    let module = assumed(&[]);
+    assert!(
+        module
+            .contains("the runtime's MAX_EVENT_QUEUE_DEPTH: the document declares no sce:capacity"),
+        "{module}"
+    );
+}
+
+/// A document the deployment places no machine on has no build under it:
+/// `generate --deploy` refuses it where it makes the machine's transport, and
+/// `model` and a formal judge, which make none, refuse it with the same code
+/// and do not model it as written. Turns red if a judge given a deployment
+/// passes over a document the deployment does not place (the call of
+/// `find_machine_bindings` in `document_model::placed`), or does not take the
+/// flag (clap refuses it with a code of its own).
+#[test]
+fn a_document_the_deployment_does_not_place_is_refused_by_every_command() {
+    let dir = tempdir().expect("a directory of the documents");
+    let path = dir.path().join("stray.scxml");
+    std::fs::write(&path, PLACED.replace(r#"name="placed""#, r#"name="stray""#))
+        .expect("write the statechart");
+    // The machine the deployment does place, beside it: the deployment is one
+    // a build takes, and only the document given is not of it.
+    std::fs::write(dir.path().join("placed.scxml"), PLACED).expect("write the placed machine");
+    let deployment = dir.path().join("deploy.yaml");
+    std::fs::write(&deployment, PLACED_BY).expect("write the deployment");
+    let deployed = [
+        "--deploy".to_string(),
+        deployment.to_string_lossy().into_owned(),
+    ];
+    let mut generating = deployed.to_vec();
+    generating.extend([
+        "--language".to_string(),
+        "rust".to_string(),
+        "--output-dir".to_string(),
+        dir.path().join("out").to_string_lossy().into_owned(),
+    ]);
+
+    let mut refusals = Vec::new();
+    for (command, inputs) in [
+        (&["generate"][..], &generating[..]),
+        (&["model"][..], &deployed[..]),
+        (&["formal", "obligations"][..], &deployed[..]),
+    ] {
+        let (succeeded, said) = run_given(command, &[], inputs, &path);
+        let code = first_code(&said);
+        assert!(!succeeded && code.is_some(), "{command:?}:\n{said}");
+        refusals.push((command, code.expect("a code")));
+    }
+    let refused_as = refusals[0].1.clone();
+    assert!(!refused_as.starts_with("cli/"), "{refused_as}");
+    for (command, code) in &refusals {
+        assert_eq!(
+            code, &refused_as,
+            "{command:?} refuses the document with another code than generate"
+        );
     }
 }
 

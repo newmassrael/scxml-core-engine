@@ -216,6 +216,10 @@ topology:
     sce_build::populate_event_queue_capacity_from_deploy(&mut model, &deploy_path)
         .expect("populator must succeed");
     assert_eq!(model.event_queue_capacity, Some(64));
+    assert!(
+        model.event_queue_capacity_deployed,
+        "a capacity the deployment gives is marked the deployment's"
+    );
 }
 
 #[test]
@@ -252,6 +256,10 @@ topology:
         .expect("populator must succeed");
     // 32 from the instance attribute survives — not overwritten by 128.
     assert_eq!(model.event_queue_capacity, Some(32));
+    assert!(
+        !model.event_queue_capacity_deployed,
+        "a capacity the document declares is not marked the deployment's"
+    );
 }
 
 #[test]

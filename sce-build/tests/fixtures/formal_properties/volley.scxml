@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: a machine that answers a `go` by sending itself two
+     events at once, and is idle again when it has taken both. Its external
+     queue holds two events while it works and never more, and the document
+     declares no capacity for it: whether a volley fits is what the
+     deployment that places the machine says
+     (`scheduler.default_event_queue_capacity`, volley_deploy.yaml and
+     volley_tight_deploy.yaml). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+       datamodel="ecmascript" name="volley" initial="idle">
+  <state id="idle">
+    <transition event="go" target="busy"/>
+  </state>
+  <state id="busy">
+    <onentry>
+      <send event="first"/>
+      <send event="second"/>
+    </onentry>
+    <transition event="first" target="draining"/>
+  </state>
+  <state id="draining">
+    <transition event="second" target="idle"/>
+  </state>
+</scxml>
