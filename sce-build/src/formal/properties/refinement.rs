@@ -1075,7 +1075,7 @@ mod tests {
             "VARIABLES taking, obs, before, observers, prophecy_opening\n\n",
             "pvars == <<vars, taking, obs, before, observers, prophecy_opening>>\n\n",
             "    /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]\n    /\\ prophecy_opening \\in BOOLEAN\n\n",
-            "ProphecyWhen_opening == obs.event = Variant(\"Ev_coin\", UNIT)\n\n",
+            "ProphecyWhen_opening == Variant(VariantTag(obs.event), UNIT) = Variant(\"Ev_coin\", UNIT)\n\n",
             "ProphecyPredicts_opening == \"unlocked\" \\in obs.conf\n\n",
             "Prophesy ==\n    /\\ IF AtRest' /\\ ProphecyWhen_opening'\n       THEN prophecy_opening = ProphecyPredicts_opening' /\\ prophecy_opening' \\in BOOLEAN\n       ELSE UNCHANGED <<prophecy_opening>>\n\n",
             "PStart == Start /\\ taking' = Taking /\\ Observe /\\ Prophesy\n\n",
