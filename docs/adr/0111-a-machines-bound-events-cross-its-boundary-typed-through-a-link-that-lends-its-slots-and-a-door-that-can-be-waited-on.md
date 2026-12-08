@@ -828,6 +828,8 @@ The supported way for a build outside this repository to generate code is the `s
 7. The drive and the ask (D5): Rust and C11, then the other runtimes; ARCHITECTURE.md.
 8. The build entry (D6): the flags, `validate`, `--emit include`, `--check`, the interface version,
    `sce_add_forge`, and the `sce-codegen-build` crate, with this repository's build scripts moved onto its steps.
+   Amended (2026-12-08): the entry of a build that is Bazel's, and what it leaves in order, are the amendment of that
+   date at the end of this record.
 
 ## Open questions
 
@@ -2001,3 +2003,70 @@ decision is recorded here.
   in place, is what removes it, and is a decision of docs/adr/0086, section 8.1, not of the coupling. Then: a text
   lent as a counted view, which needs a reader of a counted text in every place a text is read; and a byte string
   inside an optional value, a record or a list lent, which needs the holder's type to hold a view.
+
+## Amendment, 2026-12-08: the build entry in Bazel
+
+A consumer builds with Bazel alone, and D6 named the command line, a CMake module and a build-script crate. The
+checkout's Bazel channel (`scripts/sce_repo.bzl`) gave such a build the C++ tiers and no way to generate: it wrapped
+`sce-codegen generate` in a rule of its own and wrote the names of the generated files into its build description, the
+second list the plan exists to end. The Bazel entry is written. Each decision is recorded here, and D6 and the
+amendments of 2026-12-06 and 2026-12-07 on the build entry are read with them.
+
+- **The C runtimes are targets of the checkout's channel.** `@sce//:sce_c_runtime`, `@sce//:sce_forge_runtime_c` and
+  `@sce//:sce_seam_runtime_c` have the names and the boundaries of their CMake targets: each is a package of the
+  repository `sce_local_repository` creates, whose include root holds that target's headers alone, as the install lays
+  them out under `include/sce-c`. Their headers are read through `strip_include_prefix`, as a project's own and not as a
+  system's, so the warnings a consumer compiles with judge them. A Bazel target states its own C standard; none is
+  given.
+- **A plan is asked when a repository is fetched.** Bazel declares an action's outputs when it analyses a package, and
+  analysis runs no program, so a rule cannot ask the generator what a generation writes. The fetch of a repository is
+  where Bazel runs one before that. `sce_codegen_plan`, a repository rule of `scripts/sce_repo.bzl`, takes the program
+  as a file, the documents, the language (`c11` or `cpp`) and the limits, asks `sce-codegen --plan --plan-requires
+  --plan-machines generate` for each generation as `cmake/SCECodegenPlan.cmake` asks it, and writes the answer as the
+  value `PLAN` of the `plan.bzl` of a repository of its own. A BUILD file loads it and names no generated file. A tree
+  artefact, a directory declared in place of its files, was the alternative; it names no file, so a file a generation
+  stops writing is found by the compiler that misses it and not by the build.
+- **A generation's run is spelled once.** The plan records each generation's arguments after the program, with a place
+  for the output directory and one for each document, which only the action knows. `sce_codegen_plan` fills the places
+  to ask, and the action fills them to run, so the run a plan answers for is the run the build makes. Both pass
+  `--no-format`: formatting changes bytes and never which files, and a formatter on the machine is no input an action
+  names.
+- **The generator reads the files compiled into it.** Every run the two rules make is given
+  `SCE_RUN_TIME_FILES=compiled-in` (ADR 0097, the amendment of 2026-11-29), so the program is the one input that names
+  the templates and the schemas, and an action reads nothing of a checkout. The repository is fetched again when another
+  variable the generator reads changes, the ones a kept CMake answer is keyed on.
+- **What a generation reads is declared, and the plan's read list holds the declaration.** A CMake command learns what
+  its run read from the depfile the run writes. A Bazel action is given the files it names before it runs and no others.
+  So the documents are labels of source files, what they import and include is the attribute `imports`, and the plan is
+  asked with `--reads`: a file of the workspace the generator read that neither attribute names is refused when the
+  repository is fetched, with its path, and every file the list names is watched, a path the run looked for and did not
+  find among them, so the plan is asked again when one changes or appears.
+- **Each generation is one action, and declares the files its plan names.** `sce_codegen_generation`, a rule of
+  `scripts/sce_codegen.bzl`, which the repository places at its root (`@sce//:sce_codegen.bzl`), declares each name of a
+  generation's answer in the directory `<name>_generated` of the package and runs the generator once. Without
+  `with_imports` each document is a generation of its own; with it the set and what it imports is one, as
+  `sce_add_forge` has them. A file two generations of a plan would write has the first as its one producer, as a claim
+  of the CMake module has it. The limits are the plan's `limits`, one `name=N` each, given to every generation.
+- **`sce_generated_library` compiles a plan's files, and the language decides what its dependents see.** It is a macro
+  over `cc_library`. For `c11` the generated headers and sources are the library's own, found on an include path given
+  as a compile option, which its dependents are not given, and the C forge runtime and the C seam runtime are its
+  `implementation_deps`: what depends on the library sees the headers the call names and nothing of SCE's. For `cpp` the
+  generated headers are the library's public headers, as a machine's header is included by the program that runs it, and
+  the runtime they include is the tier the call's `deps` names. Bazel 7 reads `implementation_deps` under
+  `--experimental_cc_implementation_deps`.
+- **The text of the two files is held to the plan module.**
+  `the_conformance_cmake_route_declares_what_the_generator_plans` reads them as it reads the CMake routes, since Bazel
+  is not run there either: the rule asks a plan with the flags `_sce_codegen_plan_arguments` sets, it is fetched again
+  for the environment a kept answer is keyed on, and the rules declare a file in one place, from the names of a plan,
+  and spell no fragment of a generated name.
+
+What the entry does not do yet, in order:
+
+1. Child generations. A statechart whose generation writes a child document (an inline `<invoke>`, a hybrid one's stub)
+   is refused when its plan is asked: the rule asks no `--plan-children` and declares no action for a child. Such a
+   document is built with CMake until it does.
+2. The compiled tiers of the C runtime. A C11 machine states what it needs linked beside it (`--plan-requires`), and
+   `sce_generated_library` refuses a C11 plan that states any: the tiers that implement them (`sce_c_base`,
+   `sce_c_text`, the POSIX tier) are no Bazel target. A seam, a codec and every other forge kind state none.
+3. The packaged tree. `scripts/package_embed.sh` packages the C++ tiers alone, so the module it writes has neither the C
+   runtimes nor these rules; a consumer that generates C11 takes the checkout's channel.

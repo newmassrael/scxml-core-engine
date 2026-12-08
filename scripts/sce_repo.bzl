@@ -80,6 +80,26 @@ sce_base is compiled with the options of the compiler the consumer's toolchain
 selects (rules_cc's `cc/compiler` settings): GCC and Clang force-include with
 `-include`; MSVC and clang-cl with `/FI`, at the C++17 their default C++14 is
 below, and read the sources as UTF-8.
+
+Generating from SCE documents (docs/adr/0111, the amendment of 2026-12-08).
+`sce_codegen_plan`, the second rule of this file, asks the sce-codegen program
+what the generations of a set of documents write, and holds the answer in a
+repository of its own. The consumer names the program it built or installed as
+a file, and the documents as files of its workspace:
+
+    sce_codegen_plan = use_repo_rule("//path/to:sce_repo.bzl", "sce_codegen_plan")
+
+    sce_codegen_plan(
+        name = "kiosk_seams",
+        codegen = "@sce_codegen//:sce-codegen",
+        documents = ["//kiosk:dispenser.scxml"],
+        language = "c11",
+        limits = ["label_max=16"],
+    )
+
+and a BUILD file compiles what the plan names with sce_generated_library of
+@sce//:sce_codegen.bzl, whose docstring says what a cc target is given for
+each language. The call names documents, never generated files.
 """
 
 _CC_LOAD = 'load("@rules_cc//cc:defs.bzl", "cc_library")\n'
@@ -502,6 +522,11 @@ def _sce_local_repository_impl(ctx):
 
     ctx.file("forge_runtime/BUILD.bazel", _CC_LOAD + _FORGE_RUNTIME_BUILD)
 
+    # The rules that generate from a plan and compile what is generated, at
+    # the root of this repository, where a consumer's BUILD file loads them
+    # (@sce//:sce_codegen.bzl) and they name this repository's targets.
+    ctx.symlink(root.get_child("scripts").get_child("sce_codegen.bzl"), "sce_codegen.bzl")
+
     # The C runtimes, each under an include root of its own. The standard
     # seams' headers are named `seams/generated/<seam>.h` from the directory
     # that holds `seams` in the checkout, so that directory alone is placed
@@ -568,4 +593,240 @@ sce_local_repository = repository_rule(
     doc = "Exposes the SCE C++ runtime (sce_core + sce_base, and sce_host_cose when " +
           "a libsodium is named) and the C runtimes (sce_c_runtime, " +
           "sce_forge_runtime_c, sce_seam_runtime_c) as a Bazel repository.",
+)
+
+# ── The plan of a generation ────────────────────────────────────────────────
+#
+# The files a generation writes are the generator's to name: a document can
+# write more than the file named after it, and a list of them kept in a build
+# description is a second copy that falls behind the document. A CMake build
+# asks the generator for a plan when it is configured (cmake/SCECodegenPlan.cmake)
+# and declares its outputs from the answer. Bazel declares an action's outputs
+# when it analyses a package, which runs no program, so the plan is asked where
+# Bazel does run one before that, the fetch of a repository, and its answer is
+# the data a BUILD file loads (docs/adr/0111, the amendment of 2026-12-08).
+
+# The environment every run of the generator is given, a plan and the
+# generation it plans alike: the generator reads the templates and the schemas
+# compiled into it, so the program is the one input that names them and a run
+# reads nothing of a checkout (docs/adr/0097, the amendment of 2026-11-29).
+_GENERATOR_ENVIRONMENT = {"SCE_RUN_TIME_FILES": "compiled-in"}
+
+# The places a generation's arguments keep for what only the run knows, which
+# the action of scripts/sce_codegen.bzl fills as the plan does here: the
+# directory the run writes into, and each of its documents.
+_OUT_PLACE = "{out}"
+_DOCUMENT_PLACE = "{document:%d}"
+
+# The source map every generation writes into its output directory, to the one
+# name, so no generation can own it (cmake/SCECodegenPlan.cmake leaves it out
+# of a plan's answer for the same reason).
+_SOURCE_MAP = "sce_sourcemap.json"
+
+# The languages a cc target compiles.
+_PLANNED_LANGUAGES = ("c11", "cpp")
+
+def _generation_arguments(count, with_imports, language, limits):
+    """The arguments of one generation after the program, in their one spelling.
+
+    A plan is asked with them and the generation is run with them, so the run
+    a plan answers for is the run the build makes. Formatting is left out of
+    both (`--no-format`): it changes bytes and never which files, and a
+    formatter on the machine is no input an action names.
+    """
+    arguments = ["generate"]
+    if with_imports:
+        arguments.append("--with-imports")
+    arguments += [_DOCUMENT_PLACE % index for index in range(count)]
+    arguments += ["-l", language, "-o", _OUT_PLACE, "--no-format"]
+    for limit in limits:
+        arguments += ["--limit", limit]
+    return arguments
+
+def _lines(text):
+    return [line for line in text.replace("\r\n", "\n").split("\n") if line]
+
+def _ask_plan(ctx, codegen, arguments, documents, index):
+    """Asks the generator what one generation writes, needs linked and read.
+
+    Returns the names of its files, the machine name it states, what it states
+    its machines require, and the paths of the file that lists what it read.
+    """
+    out = str(ctx.path("planned")).replace("\\", "/")
+    reads = ctx.path("reads_%d" % index)
+    filled = []
+    for argument in arguments:
+        if argument == _OUT_PLACE:
+            filled.append(out)
+        else:
+            filled.append(argument)
+    for at, document in enumerate(documents):
+        filled = [str(document) if argument == _DOCUMENT_PLACE % at else argument for argument in filled]
+    run = " ".join([str(document) for document in documents])
+    result = ctx.execute(
+        [str(codegen), "--plan", "--plan-requires", "--plan-machines", "--reads", str(reads)] + filled,
+        environment = _GENERATOR_ENVIRONMENT,
+    )
+    if result.return_code != 0:
+        fail("sce_codegen_plan: sce-codegen --plan generate failed for %s, so the outputs of its " % run +
+             "generation cannot be declared. A sce-codegen older than --plan-machines or --reads " +
+             "answers with a usage error.\n%s" % result.stderr)
+
+    files = []
+    machine = ""
+    requires = []
+    for line in _lines(result.stdout):
+        if line.startswith("\t"):
+            # A line that begins with a tab names no file: it states the
+            # machine the run writes or what its machines need linked, and
+            # the generation it states it of, empty for the run's own.
+            fields = line.split("\t")
+            if len(fields) != 4 or fields[1] not in ("machine", "requires") or fields[2] or not fields[3]:
+                fail("sce_codegen_plan: sce-codegen --plan generate for %s answers a line this " % run +
+                     "rule cannot read: %r" % line)
+            if fields[1] == "machine":
+                machine = fields[3]
+            else:
+                requires.append(fields[3])
+            continue
+        path = line.replace("\\", "/")
+        if "\t" in path or not path.startswith(out + "/") or "/" in path[len(out) + 1:]:
+            fail("sce_codegen_plan: sce-codegen --plan generate for %s names %r, which is no " % (run, line) +
+                 "file directly in the output directory %s" % out)
+        name = path[len(out) + 1:]
+        if name == _SOURCE_MAP:
+            continue
+        if name.endswith(".scxml"):
+            fail("sce_codegen_plan: the generation of %s writes the child document %s, which a " % (run, name) +
+                 "generation of its own is run on. This rule plans no child generation yet " +
+                 "(docs/adr/0111, the amendment of 2026-12-08): build such a document with CMake")
+        files.append(name)
+    if not files:
+        fail("sce_codegen_plan: sce-codegen --plan generate for %s names no file the run writes" % run)
+    return struct(files = files, machine = machine, requires = requires, reads = reads)
+
+def _sce_codegen_plan_impl(ctx):
+    if ctx.attr.language not in _PLANNED_LANGUAGES:
+        fail("sce_codegen_plan: language %s is compiled by no cc target; a plan generates " % ctx.attr.language +
+             "%s, and another language's build generates its own" % " or ".join(_PLANNED_LANGUAGES))
+    if not ctx.attr.documents:
+        fail("sce_codegen_plan: documents is required")
+    codegen = ctx.path(ctx.attr.codegen)
+    documents = [ctx.path(document) for document in ctx.attr.documents]
+    imports = [ctx.path(document) for document in ctx.attr.imports]
+
+    # One generation for the set with what it imports, or one for each
+    # document, as sce_add_forge runs them.
+    if ctx.attr.with_imports:
+        runs = [list(range(len(documents)))]
+    else:
+        runs = [[at] for at in range(len(documents))]
+
+    # What a generation reads beside its documents has to be named to Bazel
+    # before it runs: an action is given the files it declares, where a CMake
+    # command learns them from the depfile of the run. The generator's own
+    # list of what a plan read (`--reads`) holds the declaration to it. Every
+    # file the list names is watched, a path the run looked for and did not
+    # find among them (`?<path>`), so the plan is asked again when one changes
+    # or appears; a path of this repository itself is not, which Bazel refuses
+    # to watch.
+    declared = {str(path.realpath): True for path in documents + imports + [codegen]}
+    workspace = str(ctx.workspace_root.realpath) + "/"
+    here = str(ctx.path(".")) + "/"
+    generations = []
+    undeclared = {}
+    for index, run in enumerate(runs):
+        arguments = _generation_arguments(
+            len(run),
+            ctx.attr.with_imports,
+            ctx.attr.language,
+            ctx.attr.limits,
+        )
+        answer = _ask_plan(ctx, codegen, arguments, [documents[at] for at in run], index)
+        generations.append({
+            "documents": [str(ctx.attr.documents[at]) for at in run],
+            "arguments": arguments,
+            "files": answer.files,
+            "machine": answer.machine,
+            "requires": answer.requires,
+        })
+        if not answer.reads.exists:
+            continue
+        for line in _lines(ctx.read(answer.reads)):
+            # A tool the run shaped its output with is no file.
+            if line.startswith("!"):
+                continue
+            sought = line.startswith("?")
+            path = ctx.path(line[1:] if sought else line)
+            if hasattr(ctx, "watch") and not str(path).startswith(here):
+                ctx.watch(path)
+            if sought or not path.exists:
+                continue
+            real = str(path.realpath)
+            if real.startswith(workspace) and real not in declared:
+                undeclared[real] = True
+    if undeclared:
+        fail("sce_codegen_plan: the generations of this plan read files of the workspace that " +
+             "neither `documents` nor `imports` names, so their actions would run without them: " +
+             ", ".join(sorted(undeclared.keys())))
+
+    plan = {
+        "codegen": str(ctx.attr.codegen),
+        "language": ctx.attr.language,
+        "environment": _GENERATOR_ENVIRONMENT,
+        "imports": [str(document) for document in ctx.attr.imports],
+        "generations": generations,
+    }
+    ctx.file("plan.bzl", "\n".join([
+        '"""The plan of the generations this repository was declared for, as sce-codegen answered it."""',
+        "",
+        "PLAN = " + repr(plan),
+        "",
+    ]))
+    ctx.file("BUILD.bazel", "# Auto-generated by sce_codegen_plan: the package plan.bzl is loaded from.\n")
+    ctx.file("WORKSPACE", "")
+
+sce_codegen_plan = repository_rule(
+    implementation = _sce_codegen_plan_impl,
+    attrs = {
+        "codegen": attr.label(
+            mandatory = True,
+            allow_single_file = True,
+            doc = "The sce-codegen program, as a file: the one the generations are run with.",
+        ),
+        "documents": attr.label_list(
+            mandatory = True,
+            allow_files = True,
+            doc = "The documents to generate, each a source file: a forge document of any " +
+                  "kind, or a statechart that starts no child.",
+        ),
+        "language": attr.string(
+            mandatory = True,
+            doc = "c11 or cpp, the languages a cc target compiles.",
+        ),
+        "with_imports": attr.bool(
+            default = False,
+            doc = "Generate the documents and every document they import as one run " +
+                  "(`generate --with-imports`). Without it each document is a generation " +
+                  "of its own and what it imports is left to another plan.",
+        ),
+        "limits": attr.string_list(
+            doc = "The number a deployment gives each bound a type names, one `name=N` " +
+                  "per name (`--limit name=N`), given to every generation of the plan.",
+        ),
+        "imports": attr.label_list(
+            allow_files = True,
+            doc = "Every other file the generations read: what the documents import and " +
+                  "include. The plan refuses a file of the workspace it read that is " +
+                  "named neither here nor in `documents`.",
+        ),
+    },
+    # A plan is the generator's answer in the environment it is asked in, and
+    # is asked again when a variable the generator reads changes.
+    environ = ["SCE_FILE_ROOT", "SCE_SCHEMAS_DIR", "SCE_TEMPLATE_DIR", "SCE_WORKSPACE_ROOT"],
+    local = True,
+    doc = "Asks sce-codegen what the generations of a set of documents write " +
+          "(`sce-codegen --plan generate`), and holds the answer as the PLAN of the " +
+          "repository's plan.bzl, which sce_generated_library of @sce//:sce_codegen.bzl " +
+          "declares the generations from.",
 )
