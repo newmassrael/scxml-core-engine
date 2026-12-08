@@ -15,7 +15,7 @@
 //! | `a ? b : c` | immediately-called function | the `and/or` idiom loses `b` when it is `false` or `nil` |
 //! | `a == b` | `_scxml_eq(a, b)` | Lua's `==` is ECMAScript's `===` |
 //! | `a + b` | `_scxml_add(a, b)` | `+` concatenates when either side is a string |
-//! | `a % b` | `math.fmod(a, b)` | Lua's `%` is floor-mod; ECMAScript's truncates |
+//! | `a % b` | `_sce_engine.math.fmod(a, b)` | Lua's `%` is floor-mod; ECMAScript's truncates |
 //! | `a & b` | `_scxml_bitand(a, b)` | operands are ToInt32, not integers, and go-lua has no `&` |
 //! | `typeof a` | `_typeof(a)` | Lua's `type` names different things |
 //! | `a instanceof Array` | `_isArray(a)` | no prototype chain to walk |
@@ -25,6 +25,16 @@
 //! ecma_semantics.lua`, which every engine loads; `_typeof`, `_isArray`,
 //! `_indexOf` and `_concat` are the vocabulary each engine already
 //! installs natively.
+//!
+//! # The objects the emitter names
+//!
+//! What the emitter writes and the document never named is read as a member
+//! of [`ENGINE_OBJECTS`]: the `math` a `%` and a `Math` member become, the
+//! `table` a `push` and a `join` become, the `pairs` a `for-in` walks with,
+//! the `error` a refused expression raises with, and the `JSON` and `Object`
+//! namespaces, which [`builtins::Namespace::from_ident`] resolves without
+//! asking the document's scope. A document's variable is a global of the same
+//! Lua state under its id, and an id may be `math` or `table`.
 //!
 //! # Two contexts
 //!
@@ -49,6 +59,15 @@
 use super::builtins::{self, DOM_METHODS};
 use super::{BinOp, Expr, ExprKind, LogicalOp, Name, Refusal, Span, Stmt, UnaryOp, UpdateOp};
 use crate::forge::error::ExprError;
+
+/// The global the shared Lua runtime holds Lua's own library under, with the
+/// `JSON` and `Object` it makes (`sce/include/scripting/ecma_semantics.lua`).
+///
+/// It is taken when a session's state is made, before any document runs, and
+/// no variable's id begins with `_` (docs/adr/0213, step 5b), so a member of it
+/// is apart from every variable: `math.fmod` would read a variable named
+/// `math`, and `_sce_engine.math.fmod` cannot.
+pub const ENGINE_OBJECTS: &str = "_sce_engine";
 
 /// Emit an expression for its value.
 pub fn emit_value(expr: &Expr) -> Result<String, Refusal> {
@@ -304,8 +323,12 @@ fn binary(op: BinOp, left: &Expr, right: &Expr) -> Result<String, Refusal> {
         BinOp::Div => infix("/")?,
         // ECMAScript's `%` truncates toward zero; Lua's floors, so they
         // disagree on every negative operand. `math.fmod` is the truncating
-        // one.
-        BinOp::Mod => format!("math.fmod({}, {})", value(left)?, value(right)?),
+        // one, read where the runtime holds it.
+        BinOp::Mod => format!(
+            "{ENGINE_OBJECTS}.math.fmod({}, {})",
+            value(left)?,
+            value(right)?
+        ),
         BinOp::StrictEq => infix("==")?,
         BinOp::StrictNeq => infix("~=")?,
         BinOp::LooseEq => format!("_scxml_eq({}, {})", value(left)?, value(right)?),
@@ -413,14 +436,14 @@ fn member(node: &Expr, object: &Expr, property: &Name) -> Result<String, Refusal
             // is the membership — `every_math_constant_is_lowered` binds
             // the two so a constant cannot be listed and left unlowered.
             return match key {
-                "PI" => Ok("math.pi".to_string()),
-                "E" => Ok("math.exp(1)".to_string()),
-                "LN2" => Ok("math.log(2)".to_string()),
-                "LN10" => Ok("math.log(10)".to_string()),
-                "LOG2E" => Ok("(1 / math.log(2))".to_string()),
-                "LOG10E" => Ok("(1 / math.log(10))".to_string()),
-                "SQRT1_2" => Ok("math.sqrt(0.5)".to_string()),
-                "SQRT2" => Ok("math.sqrt(2)".to_string()),
+                "PI" => Ok(format!("{ENGINE_OBJECTS}.math.pi")),
+                "E" => Ok(format!("{ENGINE_OBJECTS}.math.exp(1)")),
+                "LN2" => Ok(format!("{ENGINE_OBJECTS}.math.log(2)")),
+                "LN10" => Ok(format!("{ENGINE_OBJECTS}.math.log(10)")),
+                "LOG2E" => Ok(format!("(1 / {ENGINE_OBJECTS}.math.log(2))")),
+                "LOG10E" => Ok(format!("(1 / {ENGINE_OBJECTS}.math.log(10))")),
+                "SQRT1_2" => Ok(format!("{ENGINE_OBJECTS}.math.sqrt(0.5)")),
+                "SQRT2" => Ok(format!("{ENGINE_OBJECTS}.math.sqrt(2)")),
                 // A member that is a function is a member this datamodel
                 // cannot hand out as a value: it has no first-class
                 // functions, so the reach is a construct rejection rather
@@ -452,7 +475,7 @@ fn member(node: &Expr, object: &Expr, property: &Name) -> Result<String, Refusal
             if let Some(refusal) = builtins::unknown_member(namespace, key) {
                 return Err(at(&node.span, refusal));
             }
-            return Ok(format!("{name}.{key}"));
+            return Ok(format!("{ENGINE_OBJECTS}.{name}.{key}"));
         }
     }
     // ECMAScript's `.length` is Lua's `#` for both strings and arrays,
@@ -565,8 +588,12 @@ fn call(node: &Expr, callee: &Expr, args: &[Expr]) -> Result<String, Refusal> {
                     return math_call(key, &emitted).map_err(|refusal| at(&callee.span, refusal));
                 }
                 // `JSON` and `Object` are ordinary Lua tables, so their
-                // members are ordinary field calls.
-                return Ok(format!("{name}.{key}({})", emitted.join(", ")));
+                // members are ordinary field calls, on the tables the runtime
+                // holds.
+                return Ok(format!(
+                    "{ENGINE_OBJECTS}.{name}.{key}({})",
+                    emitted.join(", ")
+                ));
             }
             // A field of a system variable, which the specification's
             // internal structure of events fills with a value, never
@@ -615,7 +642,7 @@ fn call(node: &Expr, callee: &Expr, args: &[Expr]) -> Result<String, Refusal> {
             "push" => {
                 let mut inserts = String::new();
                 for arg in &emitted {
-                    inserts.push_str(&format!("table.insert(__t, {arg}) "));
+                    inserts.push_str(&format!("{ENGINE_OBJECTS}.table.insert(__t, {arg}) "));
                 }
                 return Ok(format!(
                     "(function() local __t = {receiver} {inserts}return #__t end)()"
@@ -623,7 +650,9 @@ fn call(node: &Expr, callee: &Expr, args: &[Expr]) -> Result<String, Refusal> {
             }
             "join" => {
                 let separator = emitted.first().cloned().unwrap_or_else(|| "\",\"".into());
-                return Ok(format!("table.concat({receiver}, {separator})"));
+                return Ok(format!(
+                    "{ENGINE_OBJECTS}.table.concat({receiver}, {separator})"
+                ));
             }
             "toString" => return Ok(format!("_scxml_tostring({receiver})")),
             // ECMA-262 15.5.4 String.prototype, in the shared
@@ -701,7 +730,7 @@ fn math_call(name: &str, args: &[String]) -> Result<String, ExprError> {
         builtins::MATH_FUNCTIONS.contains(&name),
         "Math.{name} reached the emitter without passing the namespace check"
     );
-    Ok(format!("math.{name}({})", args.join(", ")))
+    Ok(format!("{ENGINE_OBJECTS}.math.{name}({})", args.join(", ")))
 }
 
 /// A binding named a Lua keyword, refused at the name — `what` says which
@@ -886,7 +915,7 @@ fn statement(stmt: &Stmt, scope: Scope, out: &mut String) -> Result<(), Refusal>
                 return Err(keyword_binding("loop variable", name));
             }
             out.push_str(&format!(
-                "{pad}for {} in pairs({}) do\n",
+                "{pad}for {} in {ENGINE_OBJECTS}.pairs({}) do\n",
                 name.text,
                 value(object)?
             ));

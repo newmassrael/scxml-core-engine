@@ -204,7 +204,7 @@ fn the_expr_attribute_still_raises_on_what_it_cannot_parse() {
     let lua = to_lua_expr(text.clone(), &scope)
         .expect("the expression form lowers to something in every case");
     assert!(
-        lua.starts_with("error("),
+        lua.starts_with("_sce_engine.error("),
         "an unparseable <content expr> lowered to {lua}, which does not raise"
     );
     // The same text through the inline filter is a string, which is the
@@ -212,7 +212,7 @@ fn the_expr_attribute_still_raises_on_what_it_cannot_parse() {
     // cannot share a variant.
     let inline = to_lua_data_content(text, &scope).expect("the inline filter answers every text");
     assert!(
-        !inline.starts_with("error("),
+        !inline.starts_with("_sce_engine.error("),
         "inline text lowered to {inline}, so the two readings have collapsed again"
     );
 }

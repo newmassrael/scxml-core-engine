@@ -629,8 +629,11 @@ fn lua_that_raises(what: &str, source: &str, err: crate::ecmascript::ExprError) 
     // that, so raising is how a codegen-time verdict reaches the runtime the
     // clause describes.
     let message = format!("SCXML {what} is not valid ECMAScript: {source}: {err}");
+    // `error` read where the runtime holds it: a document's variable may be
+    // named `error`, and the raise would then fail for a reason of its own.
     format!(
-        "error({})",
+        "{}.error({})",
+        crate::ecmascript::lua::ENGINE_OBJECTS,
         crate::ecmascript::lua::string_literal(&message)
     )
 }
