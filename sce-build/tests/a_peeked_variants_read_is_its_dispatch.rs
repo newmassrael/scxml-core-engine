@@ -27,7 +27,23 @@ fn resource_dir() -> PathBuf {
         .join("tests/forge/resources")
 }
 
-/// Every file `language` generates for `document`, named `name`, joined.
+/// What the conformance run's storing forms hold
+/// (`tests/forge/conformance/deploy.yaml`, docs/adr/0077 §7). C11 holds every
+/// list in an array of its capacity, so a list the protocol bounds by nothing
+/// generates there only where the deployment gives it one, as the conformance
+/// build and the goldens give it.
+fn conformance_capacities() -> sce_build::forge::model::CodecCapacities {
+    let path = resource_dir()
+        .parent()
+        .expect("the resources sit under tests/forge")
+        .join("conformance/deploy.yaml");
+    sce_build::mesh::deploy::parse_deploy(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        .codec_capacities()
+}
+
+/// Every file `language` generates for `document`, named `name`, joined:
+/// Go into [`GO_MODULE`], and C11 with [`conformance_capacities`].
 fn generate(document: &str, name: &str, language: Language, views: bool) -> String {
     let mut options = ForgeCompileOptions {
         views,
@@ -35,6 +51,9 @@ fn generate(document: &str, name: &str, language: Language, views: bool) -> Stri
     };
     if matches!(language, Language::Go) {
         options.go_module_prefix = Some(GO_MODULE.to_string());
+    }
+    if matches!(language, Language::C11) {
+        options.codec_capacities = conformance_capacities();
     }
     sce_build::compile_forge_with_imports(
         document,
