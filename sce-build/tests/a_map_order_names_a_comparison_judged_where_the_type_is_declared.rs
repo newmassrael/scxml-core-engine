@@ -898,14 +898,14 @@ fn an_algorithm_ordered_by_a_comparison_that_takes_a_seed_is_refused_by_name() {
         "bool",
         false,
         r#"<sce:var name="seen" type="set&lt;uint16&gt;[2]"/>
-    <sce:return expr="len(seen) == 0 &amp;&amp; a &lt; b"/>"#,
+    <sce:return expr="len(seen) === 0 &amp;&amp; a &lt; b"/>"#,
     );
     let sorting = algorithm_of(
         "sorting",
         &[("algorithm", "seen_before.scxml", "SeenBefore")],
         r#"<sce:return type="bool"/>"#,
         r#"<sce:var name="sorted" type="set&lt;uint16, order:SeenBefore&gt;[4]"/>
-    <sce:return expr="len(sorted) == 0"/>"#,
+    <sce:return expr="len(sorted) === 0"/>"#,
     );
     let (_dir, path) = written(&sorting, &[("seen_before.scxml", seen_before)]);
     for &language in sce_build::forge::codegen_matrix::ALGORITHM_MAP_ORDER_BACKENDS {
@@ -950,7 +950,7 @@ fn a_generics_algorithm_parameter_orders_the_maps_of_its_instance() {
   </sce:signature>
   <sce:body>
     <sce:var name="seen" type="set&lt;$K, order:before&gt;[2]"/>
-    <sce:return expr="len(seen) == 0 &amp;&amp; a === b"/>
+    <sce:return expr="len(seen) === 0 &amp;&amp; a === b"/>
   </sce:body>
 </scxml>
 "#;
@@ -1290,7 +1290,7 @@ fn rust_refuses_by_name_an_order_whose_comparison_takes_its_callers_seed() {
         "bool",
         false,
         r#"<sce:var name="seen" type="set&lt;uint16&gt;[2]"/>
-    <sce:return expr="len(seen) == 0 &amp;&amp; a &lt; b"/>"#,
+    <sce:return expr="len(seen) === 0 &amp;&amp; a &lt; b"/>"#,
     );
     let document = statechart(
         &[("algorithm", "seen_before.scxml", "SeenBefore")],
@@ -1491,7 +1491,7 @@ fn c11_refuses_by_name_an_order_whose_comparison_takes_its_callers_seed() {
         "bool",
         false,
         r#"<sce:var name="seen" type="set&lt;uint16&gt;[2]"/>
-    <sce:return expr="len(seen) == 0 &amp;&amp; a &lt; b"/>"#,
+    <sce:return expr="len(seen) === 0 &amp;&amp; a &lt; b"/>"#,
     );
     let document = statechart(
         &[("algorithm", "seen_before.scxml", "SeenBefore")],
