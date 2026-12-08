@@ -29861,6 +29861,18 @@ fn lower_static_argument_into(
     })
 }
 
+/// What `lang`'s machine reads the variable `id` of `scope` as, by the names
+/// every lowered expression takes ([`names`]): the place a call of a seam
+/// copies a list it hands over from, a list variable being no value an
+/// expression reads ([`StaticScope::list_read_as_value`]). `None` for a name
+/// of no variable, and for a backend that does not lower the model.
+pub(crate) fn held_variable(scope: &StaticScope, id: &str, lang: Language) -> Option<String> {
+    let target = target_for(lang)?;
+    names(scope, target)
+        .into_iter()
+        .find_map(|(name, read)| (name == id).then_some(read))
+}
+
 /// `statement` — a host call none of whose arguments can fail — as `lang`'s
 /// target makes it ([`StaticTarget::host_call`]): the statement as it is, or, on
 /// C11 where an argument is a byte string, the call with its arguments held first

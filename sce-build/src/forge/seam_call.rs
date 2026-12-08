@@ -638,8 +638,9 @@ fn plain(scalar: &SceType) -> bool {
 /// document the seam imports it from, by the alias of the statechart's import
 /// (the amendment for the first seam written above another, item 1); a byte
 /// string and a text as they are, at the seam's bound (the amendment for a call
-/// that carries a byte string and a text); and, of the values that may be
-/// absent, a `bool` and an integer either way and a text an operation answers
+/// that carries a byte string and a text); of the values that may be absent, a
+/// `bool` and an integer either way and a text an operation answers; and, of
+/// the lists of a count, one of integers and one of texts an operation takes
 /// (the amendment for a value that may be absent). Why a call carries no value
 /// of `ty`, as a refusal of one ends, for every other type.
 pub(crate) fn carried(
@@ -658,16 +659,36 @@ pub(crate) fn carried(
             (ValueType::Text { .. }, Carriage::Answered) => Ok(absent.clone()),
             _ => Err(ABSENT.to_string()),
         },
+        Some(list @ ValueType::List { elem, max }) if !crate::forge::seam::fixed(max) => {
+            if carriage == Carriage::Taken && listed(elem) {
+                Ok(list.clone())
+            } else {
+                Err(LISTED.to_string())
+            }
+        }
         _ => Err(CARRIED.to_string()),
+    }
+}
+
+/// Whether a call carries a list of a count of `elem` into an operation: a
+/// fixed-width integer or a text, the elements every lane hands over
+/// ([`crate::forge::generator::EntryCrossing::integer`]).
+fn listed(elem: &ValueType) -> bool {
+    match elem {
+        ValueType::Scalar(scalar) => crate::forge::generator::EntryCrossing::integer(scalar),
+        ValueType::Text { .. } => true,
+        _ => false,
     }
 }
 
 /// Whether the site of a call hands the operation a parameter of `ty`, a type
 /// a call carries ([`carried`]), in its own type, with no field of the
 /// request the build derives for it: a value that may be absent, which the
-/// text a request crosses as has no spelling for (docs/adr/0055, section 2).
+/// text a request crosses as has no spelling for (docs/adr/0055, section 2),
+/// and a list of a count, which no expression reads as a value and a request
+/// holds no field of.
 pub(crate) fn handed(ty: &ValueType) -> bool {
-    matches!(ty, ValueType::Optional { .. })
+    matches!(ty, ValueType::Optional { .. } | ValueType::List { .. })
 }
 
 /// `ty` as a seam document writes it.
@@ -684,8 +705,9 @@ fn written_type(ty: &SeamType) -> String {
 /// Why a call does not carry a value of a type it does not, as each refusal of
 /// one ends.
 const CARRIED: &str = "a call carries bool, the fixed-width integers, an enumeration, a byte \
-                       string and a text, a bool or an integer that may be absent, and a record \
-                       of them an operation answers, field by field: a handle is the world's \
+                       string and a text, a bool or an integer that may be absent, a list of a \
+                       count of integers or of texts an operation takes, and a record of the \
+                       values an operation answers, field by field: a handle is the world's \
                        alone, and a fixed array joins with the first seam that needs one";
 
 /// Why a call does not carry a value that may be absent of an element it does
@@ -694,6 +716,55 @@ const CARRIED: &str = "a call carries bool, the fixed-width integers, an enumera
 const ABSENT: &str = "of the values that may be absent a call carries a bool and an integer, \
                       and a text where an operation answers one: any other joins with the first \
                       seam that needs one";
+
+/// Why a call does not carry a list of a count of an element it does not, or
+/// one an operation answers, as each refusal of one ends: a list variable is
+/// filled by appends and taken whole from an algorithm alone, so no completion
+/// hands one back; and a list of `bool` is held by a C++ machine in a vector
+/// that lends no array of them.
+const LISTED: &str = "of the lists of a count a call carries one of fixed-width integers and \
+                      one of texts, where an operation takes one: any other joins with the \
+                      first seam that needs one";
+
+/// The list variable of `scope` the argument `written` names for the
+/// parameter `param` of a call of a seam, whose type `ty` is a list of a
+/// count a call carries ([`carried`]): a list is no value an expression reads
+/// ([`crate::forge::type_ctx::StaticScope::list_read_as_value`]), so the
+/// argument is the name of the list variable that holds it whole, and the
+/// variable's type fits the parameter's (docs/adr/0086, section 5.1), so the
+/// copy the site makes of it refuses nothing. Why the argument gives the
+/// parameter no list otherwise, as the detail of a `validation/seam-call`.
+pub(crate) fn list_argument<'s>(
+    scope: &'s crate::forge::type_ctx::StaticScope,
+    written: &str,
+    param: &str,
+    ty: &ValueType,
+) -> Result<&'s crate::model::Variable, String> {
+    let name = written.trim();
+    let held = scope.variables.iter().find_map(|var| {
+        let place = crate::forge::value_path::variable_place(var)?;
+        (var.id == name && matches!(place.ty, ValueType::List { .. })).then_some((var, place))
+    });
+    let Some((var, place)) = held else {
+        return Err(format!(
+            "the parameter '{param}' is `{ty}`, and a call of a seam is given a list by the \
+             name of the list variable that holds it whole: '{name}' names none"
+        ));
+    };
+    // The elements a call's list holds name no document, so no alias is read.
+    let names = crate::forge::static_datamodel::ScopedNames {
+        from: None,
+        to: None,
+    };
+    crate::forge::value_type::fits(&place.ty, ty, &names).map_err(|misfit| {
+        format!(
+            "the parameter '{param}' is `{ty}`, and {}: declare the variable within the \
+             parameter's bounds",
+            misfit.sentence(name)
+        )
+    })?;
+    Ok(var)
+}
 
 /// An operation of a seam a statechart imports, as a call of it names it
 /// (`<alias>.<operation>`), found: the import, the operation, and its
@@ -1288,16 +1359,135 @@ fn lowered_param(
     lang: Language,
     proven: &crate::forge::narrowing::Facts,
     held_enums: &BTreeMap<String, EnumModel>,
-) -> Option<crate::forge::static_lowering::StaticArgument> {
+) -> Option<SeamArgument> {
     let param = info.base.params.iter().find(|param| param.name == name)?;
     let mut written = param.clone();
     if written.expr.trim().is_empty() {
         written.expr = written.location.clone();
     }
-    crate::forge::static_lowering::lower_static_argument_as(
-        scope, None, &written, lang, proven, held_enums, ty,
-    )
+    lower_argument(scope, None, &written, lang, proven, held_enums, ty)
 }
+
+/// An argument of a call of a seam, lowered for one lane ([`lower_argument`]).
+#[derive(Debug, Clone)]
+pub(crate) struct SeamArgument {
+    /// The argument as the lane's code: the value an expression computes, or,
+    /// for a list of a count, the list variable as the machine reads it.
+    pub text: String,
+    /// Whether it reads the typed payload of the event the call's transition
+    /// takes, so the call sits under the payload's guard.
+    pub reads_payload: bool,
+    /// Whether computing it can fail.
+    pub can_fail: bool,
+    /// For a byte string or a text lent to the parameter, the bound the build
+    /// proves of it ([`sequence_argument_bound`]); `None` for any other.
+    pub bound: Option<u64>,
+}
+
+/// The argument `arg` gives a parameter of the type `ty`, a type a call
+/// carries ([`carried`]), lowered for `lang`: the one rule an argument of a
+/// call of a seam is lowered by, whichever form writes the call and whichever
+/// lane makes it. A list of a count is the list variable the argument names,
+/// as the machine reads it ([`list_argument`];
+/// [`crate::forge::static_lowering::held_variable`]), which reads no payload
+/// and cannot fail; every other value is lowered into the parameter's type
+/// as an action's argument is
+/// ([`crate::forge::static_lowering::lower_static_argument_as`]). `event` is
+/// the event of the transition the call stands on, as that lowering takes it.
+/// `None` for an argument validation refused, which never reaches here, and
+/// for a lane that does not lower the model.
+pub(crate) fn lower_argument(
+    scope: &crate::forge::type_ctx::StaticScope,
+    event: Option<(&str, Option<&crate::forge::model::EntrySchema>)>,
+    arg: &crate::model::Param,
+    lang: Language,
+    proven: &crate::forge::narrowing::Facts,
+    held_enums: &BTreeMap<String, EnumModel>,
+    ty: &ValueType,
+) -> Option<SeamArgument> {
+    if matches!(ty, ValueType::List { .. }) {
+        let text = crate::forge::static_lowering::held_variable(scope, arg.expr.trim(), lang)?;
+        return Some(SeamArgument {
+            text,
+            reads_payload: false,
+            can_fail: false,
+            bound: None,
+        });
+    }
+    let lowered = crate::forge::static_lowering::lower_static_argument_as(
+        scope, event, arg, lang, proven, held_enums, ty,
+    )?;
+    Some(SeamArgument {
+        text: lowered.text,
+        reads_payload: lowered.reads_payload,
+        can_fail: lowered.can_fail,
+        bound: lowered.bound,
+    })
+}
+
+/// How a Rust machine makes the list of a count a parameter of a seam takes
+/// from the list variable an argument names (the amendment for a value that
+/// may be absent): the copy of a list into a place of a larger bound
+/// (docs/adr/0086, section 5.1), which the build proved the variable fits
+/// ([`list_argument`]), so it refuses nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RustList {
+    /// The type the seam's unit takes the list in: the runtime's bounded
+    /// list held in place, of the parameter's element and bound.
+    ty: String,
+    /// For a list of texts, the function that copies one element into the
+    /// seam's own type of it; `None` for a list of integers, each cloned.
+    each: Option<String>,
+}
+
+impl RustList {
+    /// How a list of `ty` is made for the seam `seam`; `None` for a type
+    /// that is no list of a count a call carries ([`carried`]).
+    fn of(seam: &SeamModel, ty: &ValueType) -> Option<Self> {
+        let ValueType::List { elem, max } = ty else {
+            return None;
+        };
+        if crate::forge::seam::fixed(max) {
+            return None;
+        }
+        let (held, each) = match &**elem {
+            ValueType::Scalar(scalar)
+                if crate::forge::generator::EntryCrossing::integer(scalar) =>
+            {
+                (crate::forge::generator::rust_type(scalar).to_string(), None)
+            }
+            text @ ValueType::Text { .. } => {
+                let alias = rust_sequence_type(seam, text)?;
+                let each = format!("{alias}::widened");
+                (alias, Some(each))
+            }
+            _ => return None,
+        };
+        Some(Self {
+            ty: format!(
+                "{RUST_LIST_HOME}::BoundedList<{held}, {}, {RUST_LIST_HOME}::Inline>",
+                max.max
+            ),
+            each,
+        })
+    }
+
+    /// The statement that holds in `local` the list made from `from`, the
+    /// list variable as the machine reads it; the call lends it by reference.
+    pub(crate) fn held(&self, local: &str, from: &str) -> String {
+        let ty = &self.ty;
+        match &self.each {
+            Some(each) => format!(
+                "let {local}: {ty} = {RUST_LIST_HOME}::BoundedList::widened_map(&{from}, {each});"
+            ),
+            None => format!("let {local}: {ty} = {RUST_LIST_HOME}::BoundedList::widened(&{from});"),
+        }
+    }
+}
+
+/// The module of the runtime a Rust machine names the bounded list by, the
+/// one crate a seam's unit names it from too.
+const RUST_LIST_HOME: &str = crate::forge::composed_lowering::RUST_PORTABLE;
 
 /// What the Rust start site of each call of a seam `model` makes writes
 /// (items 4 to 6), by the invocation's id: `written`, the operation as
@@ -1355,8 +1545,19 @@ pub(crate) fn rust_call_sites(
                             "validated: an argument a call hands over is held to its \
                              parameter's type",
                         );
-                    bindings.push(format!("let {local} = {};", lowered.text));
-                    args.push(local);
+                    // A list of a count is copied into the seam's own type
+                    // of it and lent; a value that may be absent is held as
+                    // the value it is.
+                    match RustList::of(&imported.seam, ty) {
+                        Some(list) => {
+                            bindings.push(list.held(&local, &lowered.text));
+                            args.push(format!("&{local}"));
+                        }
+                        None => {
+                            bindings.push(format!("let {local} = {};", lowered.text));
+                            args.push(local);
+                        }
+                    }
                     continue;
                 }
                 requested.push(name.clone());
@@ -1463,6 +1664,10 @@ pub(crate) struct RustSeamAct {
     /// type a byte string or a text is held in and lent from
     /// ([`rust_sequence_type`]); `None` for a value passed as it is.
     pub held_in: Vec<Option<String>>,
+    /// For each parameter, in the order of [`Self::params`], how the list of
+    /// a count it takes is made from the list variable the argument names and
+    /// lent ([`RustList`]); `None` for a value of any other type.
+    pub listed: Vec<Option<RustList>>,
     /// The breach a fault named `fault` raises ([`rust_breach`]).
     pub breach: String,
 }
@@ -1491,6 +1696,11 @@ fn rust_act_sites(model: &SCXMLModel, machine_name: &str) -> BTreeMap<String, Ru
                     .params
                     .iter()
                     .map(|(_, ty)| rust_sequence_type(&imported.seam, ty))
+                    .collect(),
+                listed: found
+                    .params
+                    .iter()
+                    .map(|(_, ty)| RustList::of(&imported.seam, ty))
                     .collect(),
                 params: found.params,
                 breach: rust_breach(&imported.seam, "fault"),
@@ -1639,6 +1849,10 @@ pub(crate) enum C11Held {
     /// filled by `of` from the view or the characters the machine reads, and
     /// passed by its address.
     Lent { ty: String, of: String },
+    /// A list of a count, held in the seam's own struct of it
+    /// ([`crate::forge::generator::SeamCList`]), filled element by element
+    /// from the list variable the argument names, and passed by its address.
+    Listed(crate::forge::generator::SeamCList),
 }
 
 impl C11Held {
@@ -1661,6 +1875,9 @@ impl C11Held {
                 crate::forge::generator::c_type(scalar).to_string(),
             )),
             ValueType::Optional { elem } => c11_absent_type(elem).map(Self::Value),
+            ValueType::List { elem, .. } if listed(elem) => {
+                crate::forge::generator::seam_c_list(&imported.seam, ty).map(Self::Listed)
+            }
             _ => None,
         }
     }
@@ -1669,6 +1886,7 @@ impl C11Held {
     fn ty(&self) -> &str {
         match self {
             Self::Value(ty) | Self::Lent { ty, .. } => ty,
+            Self::Listed(list) => &list.ty,
         }
     }
 
@@ -1684,6 +1902,26 @@ impl C11Held {
                 format!("const {ty} {local} = {of}({text});"),
                 format!("&{local}"),
             ),
+            // The list variable holds `len` elements at `data`, a text in the
+            // buffer its bound gives it; the count the seam's struct holds is
+            // the count copied, which is the variable's, since its type fits
+            // the parameter's ([`list_argument`]).
+            Self::Listed(list) => {
+                let (ty, bound) = (&list.ty, list.bound);
+                let at = format!("sce_at_{position}");
+                let element = match &list.of {
+                    Some(of) => format!("{of}({text}.data[{at}].data)"),
+                    None => format!("{text}.data[{at}]"),
+                };
+                (
+                    format!(
+                        "{ty} {local} = {{ .len = 0u }}; \
+                         for (size_t {at} = 0u; {at} < {text}.len && {at} < {bound}u; ++{at}) \
+                         {{ {local}.items[{at}] = {element}; {local}.len = {at} + 1u; }}"
+                    ),
+                    format!("&{local}"),
+                )
+            }
         }
     }
 }
@@ -2109,6 +2347,13 @@ pub(crate) enum CppHeld {
     /// answers and never takes: taken back as whether it is present and a
     /// buffer of that many bytes and a terminator's.
     AbsentText { max: u32 },
+    /// A list of a count of integers, each in the type named, which an
+    /// entry takes and never answers: handed as its elements and their
+    /// count.
+    Listed(&'static str),
+    /// A list of a count of texts, which an entry takes and never answers:
+    /// handed as the characters of each, ended by a NUL, and their count.
+    ListedTexts,
 }
 
 impl CppHeld {
@@ -2130,6 +2375,8 @@ impl CppHeld {
             (EntryCrossing::Text, ValueType::Text { max }) => Self::Text { max: max.max },
             (EntryCrossing::Bytes, ValueType::Bytes { max }) => Self::Bytes { max: max.max },
             (EntryCrossing::Absent(spelled), _) => Self::Absent(spelled),
+            (EntryCrossing::Listed(spelled), _) => Self::Listed(spelled),
+            (EntryCrossing::ListedTexts, _) => Self::ListedTexts,
             (EntryCrossing::AbsentText, ValueType::Optional { elem }) => match &**elem {
                 ValueType::Text { max } => Self::AbsentText { max: max.max },
                 _ => return None,
@@ -2178,6 +2425,21 @@ impl CppHeld {
             Self::AbsentText { .. } => {
                 unreachable!("a call carries no text that may be absent as a parameter (carried)")
             }
+            // The elements are copied out of the list variable, which lends
+            // them through its iterators whatever it holds them in.
+            Self::Listed(spelled) => (
+                format!("const std::vector<{spelled}> {local}({text}.begin(), {text}.end());"),
+                format!(", {local}.data(), {local}.size()"),
+            ),
+            // The characters handed over are the list variable's own, which
+            // no statement writes while the call it stands before is made.
+            Self::ListedTexts => (
+                format!(
+                    "std::vector<const char *> {local}; \
+                     for (const auto &sce_item : {text}) {{ {local}.push_back(sce_item.inner().c_str()); }}"
+                ),
+                format!(", {local}.data(), {local}.size()"),
+            ),
         }
     }
 
@@ -2265,6 +2527,9 @@ impl CppHeld {
                     check: None,
                     fill: format!("if ({has}) {{ {filled} = std::string({out}); }}"),
                 }
+            }
+            Self::Listed(_) | Self::ListedTexts => {
+                unreachable!("a call carries no list of a count back from an operation (carried)")
             }
         }
     }
@@ -2950,6 +3215,192 @@ mod tests {
         assert_eq!(
             text.fill,
             "if (sce_outhas_label) { sce_record.label = std::string(sce_out_label); }"
+        );
+    }
+
+    /// The type of a list of a count of at most `most` values of `elem`.
+    fn list_of(elem: ValueType, most: u32) -> ValueType {
+        ValueType::List {
+            elem: Box::new(elem),
+            max: Bound::of(most),
+        }
+    }
+
+    /// Of the lists of a count a call carries one of integers and one of
+    /// texts into an operation, each handed over in its own type and a field
+    /// of no request; one an operation answers, and one of `bool`, of byte
+    /// strings or of an enumeration, are refused in words of their own. Red
+    /// if `carried` admits a list a lane hands over no value of, or `handed`
+    /// leaves one in the request.
+    #[test]
+    fn a_list_of_a_count_is_carried_into_an_operation_where_every_lane_hands_one() {
+        let seam = seam_importing(Some("tx"), None, true);
+        for elem in [
+            ValueType::Scalar(SceType::Uint32),
+            ValueType::Scalar(SceType::Int64),
+            ValueType::Text { max: Bound::of(16) },
+        ] {
+            let ty = list_of(elem, 8);
+            assert_eq!(
+                carried(&SeamType::Value(ty.clone()), &seam, Carriage::Taken),
+                Ok(ty.clone())
+            );
+            assert_eq!(
+                carried(&SeamType::Value(ty.clone()), &seam, Carriage::Answered),
+                Err(LISTED.to_string())
+            );
+            assert!(handed(&ty), "{ty}");
+        }
+        let variant = ValueType::Scalar(SceType::Enum(EnumRef {
+            alias: "tx_result".to_string(),
+        }));
+        for elem in [
+            ValueType::Scalar(SceType::Bool),
+            ValueType::Bytes { max: Bound::of(8) },
+            variant,
+        ] {
+            assert_eq!(
+                carried(&SeamType::Value(list_of(elem, 8)), &seam, Carriage::Taken),
+                Err(LISTED.to_string())
+            );
+        }
+    }
+
+    /// Each lane holds every list of a count a call carries in the form the
+    /// seam takes it in: Rust in the runtime's bounded list held in place, of
+    /// the seam's own type of a text; C11 in the struct the seam's header
+    /// names, a text filled through the function of its buffer; and C++ in
+    /// the form an entry takes. A list a call does not carry is held in none.
+    /// Red if a lane loses a form `carried` admits, which would leave a call
+    /// the judge passed with no site.
+    #[test]
+    fn each_lane_holds_a_list_of_a_count_a_call_carries() {
+        let seam = seam_importing(None, None, true);
+        let numbers = list_of(ValueType::Scalar(SceType::Uint32), 8);
+        let names = list_of(ValueType::Text { max: Bound::of(16) }, 4);
+        assert_eq!(
+            RustList::of(&seam.seam, &numbers),
+            Some(RustList {
+                ty: "::sce_rust_runtime::portable::BoundedList<u32, 8, \
+                     ::sce_rust_runtime::portable::Inline>"
+                    .to_string(),
+                each: None,
+            })
+        );
+        assert_eq!(
+            RustList::of(&seam.seam, &names),
+            Some(RustList {
+                ty: "::sce_rust_runtime::portable::BoundedList<super::link_tx::LinkTxText16, 4, \
+                     ::sce_rust_runtime::portable::Inline>"
+                    .to_string(),
+                each: Some("super::link_tx::LinkTxText16::widened".to_string()),
+            })
+        );
+        assert_eq!(
+            C11Held::of(&seam, &numbers),
+            Some(C11Held::Listed(crate::forge::generator::SeamCList {
+                ty: "link_tx_uint32_list_8_t".to_string(),
+                bound: 8,
+                of: None,
+            }))
+        );
+        assert_eq!(
+            C11Held::of(&seam, &names),
+            Some(C11Held::Listed(crate::forge::generator::SeamCList {
+                ty: "link_tx_string_16_list_4_t".to_string(),
+                bound: 4,
+                of: Some("sce_static_string_16_of".to_string()),
+            }))
+        );
+        assert_eq!(
+            CppHeld::of("Shop", &seam, &numbers),
+            Some(CppHeld::Listed("uint32_t"))
+        );
+        assert_eq!(
+            CppHeld::of("Shop", &seam, &names),
+            Some(CppHeld::ListedTexts)
+        );
+        let flags = list_of(ValueType::Scalar(SceType::Bool), 8);
+        assert_eq!(RustList::of(&seam.seam, &flags), None);
+        assert_eq!(C11Held::of(&seam, &flags), None);
+        assert_eq!(CppHeld::of("Shop", &seam, &flags), None);
+    }
+
+    /// A list of a count is copied from the list variable the argument names
+    /// into the form the seam takes it in, and lent: a Rust machine widens it
+    /// into the seam's type, a text through the seam's own type of one; a C11
+    /// machine fills the seam's struct element by element and counts what it
+    /// copied; and a C++ machine hands an entry the elements and their count,
+    /// a text as its characters. Red if a site reads past the count the
+    /// variable holds, passes a list by value, or copies a text as the struct
+    /// the machine holds it in.
+    #[test]
+    fn a_list_of_a_count_is_copied_from_its_variable_and_lent_on_each_lane() {
+        let seam = seam_importing(None, None, true);
+        let numbers = list_of(ValueType::Scalar(SceType::Uint32), 8);
+        let names = list_of(ValueType::Text { max: Bound::of(16) }, 4);
+        let home = "::sce_rust_runtime::portable";
+        assert_eq!(
+            RustList::of(&seam.seam, &numbers)
+                .expect("a list of integers is carried")
+                .held("sce_arg_0", "self.wanted"),
+            format!(
+                "let sce_arg_0: {home}::BoundedList<u32, 8, {home}::Inline> = \
+                 {home}::BoundedList::widened(&self.wanted);"
+            )
+        );
+        assert_eq!(
+            RustList::of(&seam.seam, &names)
+                .expect("a list of texts is carried")
+                .held("seam_arg_names", "self.known"),
+            format!(
+                "let seam_arg_names: {home}::BoundedList<super::link_tx::LinkTxText16, 4, \
+                 {home}::Inline> = {home}::BoundedList::widened_map(&self.known, \
+                 super::link_tx::LinkTxText16::widened);"
+            )
+        );
+
+        let held = |list: &ValueType| C11Held::of(&seam, list).expect("the list is carried");
+        assert_eq!(
+            held(&numbers).hold(0, "sm->policy.wanted"),
+            (
+                "link_tx_uint32_list_8_t sce_arg_0 = { .len = 0u }; \
+                 for (size_t sce_at_0 = 0u; sce_at_0 < sm->policy.wanted.len && sce_at_0 < 8u; \
+                 ++sce_at_0) { sce_arg_0.items[sce_at_0] = sm->policy.wanted.data[sce_at_0]; \
+                 sce_arg_0.len = sce_at_0 + 1u; }"
+                    .to_string(),
+                "&sce_arg_0".to_string()
+            )
+        );
+        assert_eq!(
+            held(&names).hold(1, "sm->policy.known"),
+            (
+                "link_tx_string_16_list_4_t sce_arg_1 = { .len = 0u }; \
+                 for (size_t sce_at_1 = 0u; sce_at_1 < sm->policy.known.len && sce_at_1 < 4u; \
+                 ++sce_at_1) { sce_arg_1.items[sce_at_1] = \
+                 sce_static_string_16_of(sm->policy.known.data[sce_at_1].data); \
+                 sce_arg_1.len = sce_at_1 + 1u; }"
+                    .to_string(),
+                "&sce_arg_1".to_string()
+            )
+        );
+
+        assert_eq!(
+            CppHeld::Listed("uint32_t").hold(0, "wanted_"),
+            (
+                "const std::vector<uint32_t> sce_arg_0(wanted_.begin(), wanted_.end());"
+                    .to_string(),
+                ", sce_arg_0.data(), sce_arg_0.size()".to_string()
+            )
+        );
+        assert_eq!(
+            CppHeld::ListedTexts.hold(1, "known_"),
+            (
+                "std::vector<const char *> sce_arg_1; for (const auto &sce_item : known_) \
+                 { sce_arg_1.push_back(sce_item.inner().c_str()); }"
+                    .to_string(),
+                ", sce_arg_1.data(), sce_arg_1.size()".to_string()
+            )
         );
     }
 

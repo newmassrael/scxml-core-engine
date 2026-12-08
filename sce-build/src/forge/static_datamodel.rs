@@ -7227,13 +7227,17 @@ impl<'a> Judge<'a> {
     /// argument in the parameter's own type, `ty`
     /// ([`crate::forge::seam_call::handed`]; docs/adr/0170, the amendment for a
     /// value that may be absent): a value that may be absent, which the text a
-    /// request crosses as has no spelling for. It is held to `ty` where it is
-    /// written, as the place an `<assign>` writes holds its value and as an
-    /// `<sce:arg>` of a call written as an action is held to its parameter:
-    /// a present value is lifted, `null` is the absent one, and a value of
-    /// another type is refused at its own range. An argument whose evaluation
-    /// can fail is refused as `validation/seam-call`, as an action's is: a
-    /// call of a seam is made whole or not at all.
+    /// request crosses as has no spelling for, and a list of a count, which no
+    /// expression reads as a value. A value that may be absent is held to
+    /// `ty` where it is written, as the place an `<assign>` writes holds its
+    /// value and as an `<sce:arg>` of a call written as an action is held to
+    /// its parameter: a present value is lifted, `null` is the absent one, and
+    /// a value of another type is refused at its own range. An argument whose
+    /// evaluation can fail is refused as `validation/seam-call`, as an
+    /// action's is: a call of a seam is made whole or not at all. A list is
+    /// given by the name of a list variable whose type fits `ty`
+    /// ([`crate::forge::seam_call::list_argument`]), and any other argument
+    /// is refused as `validation/seam-call` too.
     fn handed_param(
         &self,
         ctx: &TypeCtx<'_>,
@@ -7243,6 +7247,29 @@ impl<'a> Judge<'a> {
     ) -> Result<(), Located<ForgeError>> {
         let wire = WireParam::of_param(param);
         let written = wire.written;
+        let refused = |detail: String| -> Located<ForgeError> {
+            let at = wire.source_location;
+            Located::new(
+                crate::forge::error::ValidationError::SeamCall {
+                    construct: format!(
+                        "<invoke type=\"{}\" id=\"{}\">",
+                        crate::forge::seam_call::SEAM_INVOKE_TYPE,
+                        info.base.invoke_id
+                    ),
+                    observed: written.trim().to_string(),
+                    detail,
+                }
+                .into(),
+                self.diag_label,
+                at.and_then(|l| l.line),
+                at.and_then(|l| l.col),
+            )
+        };
+        if matches!(ty, crate::forge::value_type::ValueType::List { .. }) {
+            return crate::forge::seam_call::list_argument(self.scope, written, &param.name, ty)
+                .map(|_| ())
+                .map_err(refused);
+        }
         let want = InferredType::of_value(ty);
         self.expr(ctx, written, wire.spelling, Expected::Slot(want))?;
         let lowered = crate::forge::expr::transpile_into_receiving(
@@ -7261,28 +7288,13 @@ impl<'a> Judge<'a> {
         if !lowered.can_fail {
             return Ok(());
         }
-        let at = wire.source_location;
-        Err(Located::new(
-            crate::forge::error::ValidationError::SeamCall {
-                construct: format!(
-                    "<invoke type=\"{}\" id=\"{}\">",
-                    crate::forge::seam_call::SEAM_INVOKE_TYPE,
-                    info.base.invoke_id
-                ),
-                observed: written.trim().to_string(),
-                detail: format!(
-                    "the argument '{}' of the parameter '{}' can fail as it is evaluated, and a \
-                     call of a seam is made whole or not at all: assign it to a variable first, \
-                     and pass the variable",
-                    written.trim(),
-                    param.name
-                ),
-            }
-            .into(),
-            self.diag_label,
-            at.and_then(|l| l.line),
-            at.and_then(|l| l.col),
-        ))
+        Err(refused(format!(
+            "the argument '{}' of the parameter '{}' can fail as it is evaluated, and a call of \
+             a seam is made whole or not at all: assign it to a variable first, and pass the \
+             variable",
+            written.trim(),
+            param.name
+        )))
     }
 
     /// A `<param>` of a field the request record marks secret (docs/adr/0193,
