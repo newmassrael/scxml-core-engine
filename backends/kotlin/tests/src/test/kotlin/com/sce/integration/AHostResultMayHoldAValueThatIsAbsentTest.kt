@@ -101,7 +101,7 @@ class AHostResultMayHoldAValueThatIsAbsentTest {
     /** Ask, complete the lookup with [result] through the typed interface, and settle the machine. */
     private fun complete(result: StatechartHostInvokerOptionalLookupResult): Answer =
         asking { sm, token ->
-            assertTrue(sm.completeLookup(token, result), "a running invocation's typed completion was refused")
+            assertTrue(sm.completeInvokeLookup(token, result), "a running invocation's typed completion was refused")
             sm.tick()
             read(sm)
         }

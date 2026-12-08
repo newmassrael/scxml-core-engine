@@ -1084,12 +1084,12 @@ fn a_typed_request_reaches_its_invoker_as_its_record() {
             .any(|line| line == "START id=probe"),
         "the untyped `probe` reached the fallback",
     );
-    assert!(engine.complete_perm(token, PermResult { granted: true }));
+    assert!(engine.complete_invoke_perm(token, PermResult { granted: true }));
     engine.step();
     assert_eq!(counter(&engine, &script_engine, "granted"), 1);
     assert_eq!(counter(&engine, &script_engine, "unreadable"), 0);
     // A completion is accepted once: the token now names nothing running.
-    assert!(!engine.complete_perm(token, PermResult { granted: true }));
+    assert!(!engine.complete_invoke_perm(token, PermResult { granted: true }));
 }
 
 /// SCE Accepted Subset §2.12, W3C SCXML 6.4.1: a request value its record's

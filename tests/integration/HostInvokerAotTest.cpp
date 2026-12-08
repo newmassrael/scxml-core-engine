@@ -580,7 +580,7 @@ TEST_F(HostInvokerAotTest, ATypedCompletionIsReadAsItsRecord) {
 }
 
 // docs/adr/0084: a typed completion made on the host's own thread goes through
-// the machine's inbox (`postComplete<Id>`), typed as the direct one is, and the
+// the machine's inbox (`postCompleteInvoke<Id>`), typed as the direct one is, and the
 // owner applies it at its next macrostep boundary, where the token is checked.
 TEST_F(HostInvokerAotTest, ATypedCompletionPostedFromAnotherThreadIsReadAsItsRecord) {
     Machine sm;
@@ -592,7 +592,7 @@ TEST_F(HostInvokerAotTest, ATypedCompletionPostedFromAnotherThreadIsReadAsItsRec
     SCE::Generated::statechart_host_invoker::PermResult result;
     result.granted = true;
     bool taken = false;
-    std::thread host([&sm, &taken, token, &result] { taken = sm.postCompletePerm(token, result); });
+    std::thread host([&sm, &taken, token, &result] { taken = sm.postCompleteInvokePerm(token, result); });
     host.join();
     EXPECT_TRUE(taken) << "the machine's inbox refused the completion";
     EXPECT_EQ(sm.getPolicy().granted(), std::optional<int64_t>(0))
@@ -605,7 +605,7 @@ TEST_F(HostInvokerAotTest, ATypedCompletionPostedFromAnotherThreadIsReadAsItsRec
 
     // Ended once: a second post of the same start is taken by the inbox and refused
     // by the token check when the owner applies it.
-    std::thread again([&sm, &taken, token, &result] { taken = sm.postCompletePerm(token, result); });
+    std::thread again([&sm, &taken, token, &result] { taken = sm.postCompleteInvokePerm(token, result); });
     again.join();
     EXPECT_TRUE(taken);
     sm.step();
@@ -783,12 +783,12 @@ TEST_F(HostInvokerAotTest, ATypedRequestReachesItsInvokerAsItsRecord) {
     const uint64_t token = host->starts[0].second;
     PermResult granted;
     granted.granted = true;
-    EXPECT_TRUE(sm.completePerm(token, granted));
+    EXPECT_TRUE(sm.completeInvokePerm(token, granted));
     sm.step();
     EXPECT_EQ(sm.getPolicy().granted(), std::optional<int64_t>(1));
     EXPECT_EQ(sm.getPolicy().unreadable(), std::optional<int64_t>(0));
     // A completion is accepted once: the token now names nothing running.
-    EXPECT_FALSE(sm.completePerm(token, granted));
+    EXPECT_FALSE(sm.completeInvokePerm(token, granted));
 }
 
 // SCE Accepted Subset §2.12, W3C SCXML 6.4.1: a request value its record's

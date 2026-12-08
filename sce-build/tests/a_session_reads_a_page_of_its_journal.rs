@@ -690,7 +690,7 @@ fn main() {
         .cloned()
         .expect("the read was started");
     assert_eq!(stream, "rooms", "the request names the stream sce:journal names");
-    assert!(engine.complete_page(token, result), "the read's completion is taken");
+    assert!(engine.complete_invoke_page(token, result), "the read's completion is taken");
     engine.step();
     assert!(engine.is_active(view::ViewState::Idle), "the completion was taken");
     println!("opened {}", opened.len());

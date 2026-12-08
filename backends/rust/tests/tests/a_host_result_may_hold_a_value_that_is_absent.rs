@@ -98,7 +98,7 @@ fn read(engine: &Engine<Policy>) -> Answer {
 fn complete(result: LookupResult) -> Answer {
     let (mut engine, token) = asking();
     assert!(
-        engine.complete_lookup(token, result),
+        engine.complete_invoke_lookup(token, result),
         "a running invocation's typed completion was refused"
     );
     engine.step();

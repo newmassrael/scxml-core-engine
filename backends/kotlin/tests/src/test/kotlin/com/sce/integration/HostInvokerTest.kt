@@ -932,12 +932,12 @@ class HostInvokerTest {
         val (request, token) = host.starts[0]
         assertEquals(StatechartHostInvokerPermRequest(scope = "storage", level = 2u), request)
         assertTrue("START id=probe" in log, "the untyped `probe` never reached the fallback: $log")
-        assertTrue(sm.completePerm(token, StatechartHostInvokerPermResult(granted = true)))
+        assertTrue(sm.completeInvokePerm(token, StatechartHostInvokerPermResult(granted = true)))
         sm.tick()
         assertEquals(1L, counter(sm, "granted"))
         assertEquals(0L, counter(sm, "unreadable"))
         // A completion is accepted once: the token now names nothing running.
-        assertFalse(sm.completePerm(token, StatechartHostInvokerPermResult(granted = true)))
+        assertFalse(sm.completeInvokePerm(token, StatechartHostInvokerPermResult(granted = true)))
     }
 
     /**

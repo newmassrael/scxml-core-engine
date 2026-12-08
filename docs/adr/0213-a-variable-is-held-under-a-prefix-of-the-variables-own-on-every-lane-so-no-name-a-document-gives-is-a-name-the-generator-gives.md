@@ -141,6 +141,13 @@ sees.
   the lowering binds are spelled with a character no id has, and the `<data>` that installs the library takes
   an id the document writes nowhere. No variable is refused for its name there. "The Interpreter" below has what
   was read, the two ways weighed and what stays open.
+- **D12. A name built from a typed host-run invoke's id stands behind a half no fixed name begins.** Where the
+  typed completion stands among the engine's own functions it is `complete_invoke_<id>` (Rust, C11) or
+  `completeInvoke<Id>` and `postCompleteInvoke<Id>` (C++, Kotlin), and C11's records are
+  `<machine>_invoke_<id>_request_t` and `<machine>_invoke_<id>_result_t`. The runtime's names do not move.
+  `start_<id>`, `cancel_<id>`, the records of the other lanes and the completions of Go, Swift and Python, which
+  stand where nothing fixed begins as they do, keep their names. "What a lane builds from an invoke's id" has
+  the two ways weighed on the seven lanes.
 
 ## Two names a fold makes equal (D9)
 
@@ -433,27 +440,70 @@ identifier holds, would have kept the words in their order and written a member 
 every template of the tree, so the table is not kept by hand: more of a name behind an id, a fixed half that
 begins another, or a member that begins as a built name does turns it red.
 
-**Left open (step 8b): the typed host-invoke interface.** A document that types an invoke a host runs is given
-an interface spelled from the invoke's identifier: `start_<id>` and `cancel_<id>` for the host to implement,
-`complete_<id>` for it to call, and the records `<Machine><Id>Request` and `<Machine><Id>Result`, each in the
-lane's case. They follow the rule but for one fixed half: `complete_` also begins the runtime's
-`complete_host_invoke`. Read, not generated:
+**The typed host-invoke interface (step 8b).** A document that types an invoke a host runs is given an interface
+spelled from the invoke's identifier: `start_<id>` and `cancel_<id>` for the host to implement, a completion for
+it to call, and the records `<Machine><Id>Request` and `<Machine><Id>Result`, each in the lane's case. A record
+goes on behind the id, so the rule is read for a name with a tail: a name built as a half, the id and a tail is
+a fixed name where that name begins with the half and ends with the tail, and two built shapes whose halves
+begin one another are one name for some two ids where one tail ends the other. Read, not generated:
 
-- C11 writes `<machine>_complete_<id>` among the machine's functions, where `<machine>_complete_host_invoke`,
+- C11 wrote `<machine>_complete_<id>` among the machine's functions, where `<machine>_complete_host_invoke`,
   `_complete_host_invoke_from` and `_complete_host_invoke_in` stand: an invoke of one of those three ids, typed
-  with a result, defines a function twice. Its `<machine>_<id>_request_t` stands beside
-  `<machine>_host_request_t`, which an `<invoke id="host">` typed with a request spells.
-- C++ and Kotlin write `complete<Id>` as a member of the machine, whose engine has `completeHostInvoke` and
-  `completeHostInvokeIn`. On C++ the member hides the engine's function of that name, which its own body calls.
-- Rust writes `complete_<id>` as a function of a trait the engine implements, beside the engine's own
-  `complete_host_invoke`, which a call by method syntax then reaches first.
+  with a result, defined a function twice. Its `<machine>_<id>_request_t` stood beside
+  `<machine>_host_request_t`, which an `<invoke id="host">` typed with a request spelled, and the record of one
+  invoke was the completion of another: `<invoke id="complete_x">`'s request and `<invoke id="x_request_t">`'s
+  completion were both `<machine>_complete_x_request_t`.
+- C++ and Kotlin wrote `complete<Id>` and `postComplete<Id>` as members of the machine, whose engine has
+  `completeHostInvoke` and `completeHostInvokeIn`. On C++ the member hid the engine's function of that name,
+  which its own body calls.
+- Rust wrote `complete_<id>` as a function of a trait the engine implements, beside the engine's own
+  `complete_host_invoke`, `_from`, `_in` and `complete_seam_call`, and the `complete_link_dial` of the state
+  it derefs to, which a call by method syntax then reaches first.
 - Go, Swift and Python write the completion as a function of the package or module, with the machine's name in
-  it on Go and Swift; nothing fixed was found beside it.
+  it on Go and Swift; nothing fixed begins as it does. `start_<id>` and `cancel_<id>` are members of the
+  interface the host implements, whose other members are the type's own (C11's `user_data`, `fallback` and
+  `fallback_user_data`, none of which an id spells there). The records of every lane but C11 are types whose
+  name holds the machine's or stands in a namespace of the invokes' records alone.
 
-The separation moves a name a host writes, on seven lanes at once: `complete_<id>` under a half of its own
-(`complete_invoke_<id>`) and C11's record types likewise. That is a change to the host's side of every typed
-invoke for the sake of four ids no committed document uses, so it is recorded for a decision and not taken
-here.
+Two ways close it. One moves the runtime's names (`complete_host_invoke` and its like) under a half no
+completion begins, and C11's `<machine>_host_request_t` with them; the other moves the names built from the id.
+Each changes a name a host writes. Counted in the repository's own hosts and tests:
+
+| Lane | What meets | The runtime's names move: hosts that call them (files / calls) | The built names move: hosts that call them (calls) |
+|---|---|---|---|
+| Rust | `complete_<id>` and four functions of the engine | 11 / 30 | 4 |
+| C++ | `complete<Id>` and `completeHostInvoke`, `completeHostInvokeIn` | 12 / 60 | 5 |
+| Kotlin | the same | 19 / 52 | 3 |
+| C11 | `_complete_<id>` and three functions; `_<id>_request_t` and `_host_request_t`; a record and another invoke's completion | 8 / 35, and the record against a completion stays | 14 |
+| Go | nothing | none needed (22 / 49 for one spelling on every lane) | none |
+| Python | nothing | none needed (9 / 28) | none |
+| Swift | nothing | none needed (17 / 38) | none |
+
+The second is taken (D12). It changes three to fourteen calls on the four lanes where a name met, where the
+first changes thirty to sixty on each and leaves C11 with a record that is another invoke's completion: that
+meeting is between two built names, so no move of a fixed name closes it. The completion stands behind a half
+of its own, `complete_invoke_<id>` on Rust and C11 and `completeInvoke<Id>`, `postCompleteInvoke<Id>` on C++
+and Kotlin, and C11's records behind `invoke_` as `<machine>_invoke_<id>_request_t` and `_result_t`, with the
+record's writer `<machine>_invoke_<id>_result_wire` beside them. No fixed name of those lanes begins with
+`complete_invoke_`, `completeInvoke` or `postCompleteInvoke`, and the one fixed C11 name that begins with
+`invoke_` (`invoke_params_t`) ends in neither record's tail. `<machine>_host_request_t` keeps its name: no host
+writes it, and nothing built meets it now. Go, Swift and Python, `start_<id>` and `cancel_<id>`, and the
+records of the other lanes keep theirs. The halves are constants of `forge::host_invoker_interface`
+(`COMPLETION_HALF`, `COMPLETION_HALF_CAMEL`, `POSTED_COMPLETION_HALF`, `c11_record_stem`), which the
+renderers and the test below both read.
+
+`a_typed_host_invoke_is_named_apart_from_its_engine.rs` reads the ids off the engines and the machines, not off a
+list: every name a runtime or a machine has that begins as a completion once did gives the rest of it as an id,
+typed with a result, and every C11 type that ends as a record does gives what goes before the tail, typed with
+that record. With the two ids whose C11 names met each other and a probe, one document types them all, and
+each lane's interface is rendered from it and held to the rule.
+
+**Left open.** Names built from what a host-run invoke is besides its id are another kind's: the invoker table,
+the registration and the adapter are built from the invoke's `type` (`<machine>_<type>_invoker_t`,
+`register_<type>_invoker`), and C11 holds in its one namespace names built from other kinds of document name as
+well (an enum's `<name>_enum_t`, an algorithm's `<name>_result_t`). Whether a name of one kind meets a name of
+another is not the rule of this step, which holds the names of one kind apart from each other and from the
+fixed names.
 
 ## The Interpreter (D11)
 
@@ -627,6 +677,14 @@ refused for a name the language gives"). (a) is the one consistent with this rec
   `child_<id>_active`, `child_<id>_invoke_id` and `child_<id>_directory`. The child itself is still
   `sm->child_<id>`. A C11 machine is a build output, so only a host that read one of the three members by name
   changes; one test of the repository did.
+- **A host completes a typed host-run invoke through `complete_invoke_<id>` on Rust and C11 and
+  `completeInvoke<Id>` or `postCompleteInvoke<Id>` on C++ and Kotlin**, where it called `complete_<id>`,
+  `complete<Id>` and `postComplete<Id>` (D12, step 8b), and a C11 host names the records
+  `<machine>_invoke_<id>_request_t` and `<machine>_invoke_<id>_result_t` where it named
+  `<machine>_<id>_request_t` and `<machine>_<id>_result_t`. The rename is mechanical; Go, Swift and Python
+  hosts, the `start_<id>` and `cancel_<id>` a host implements, and the records of the other lanes change
+  nothing. `docs/SCE_CODEC_CONSUMER_MIGRATION.md` has the table. Every generated machine with a typed host-run
+  invoke changes text on those four lanes, and a committed tree that holds one is generated again.
 - **A generated procedure holds its data and helpers under the variables' prefix on every lane** (D10, step 6b).
   The members were private, so a host that calls the setters, or `execute` by position, changes nothing. What a
   host or a test could have written and now writes differently: a C++, Go, C11 or Swift caller cannot name a
@@ -709,7 +767,7 @@ refused for a name the language gives"). (a) is the one consistent with this rec
 | 6c | The unit of a stateful import a procedure or a validator holds is a member under the variables' prefix on all seven lanes, read through its holder; a host that named it by the alias (Rust, Python, a Go validator) reads it by a reader of that name (D1 form 3); an alias is a member of a procedure for D9; Swift's refusal by name is removed ("A forge Procedure", "A held import") | Landed |
 | 7 | The Rust `<assign>` and `<send idlocation>` arms, and the Kotlin `<assign>` arm, that wrote the location as a member of the machine where it has no script engine and no lowered statement: reached by no document, and removed ("The arms nothing reached") | Landed |
 | 8 | The names every lane builds from an invoke's id for the machine that holds the invoke (`child_<id>` and its like), against the lane's fixed members and against each other: read for all seven, and C11's three names that went on behind the id are written with the id last ("What a lane builds from an invoke's id") | Landed |
-| 8b | The typed host-invoke interface is spelled from an invoke's id too (`start_<id>`, `cancel_<id>`, `complete_<id>`, `<Machine><Id>Request`), in names a host writes. `complete_<id>` shares its fixed half with the runtime's `complete_host_invoke` on every lane that has one in the same scope, and C11's `<machine>_<id>_request_t` with `<machine>_host_request_t` ("What a lane builds from an invoke's id") | Left open |
+| 8b | The typed host-invoke interface, spelled from an invoke's id in names a host writes, under the same rule: the completion behind a half of its own on Rust, C++, Kotlin and C11 (`complete_invoke_<id>`, `completeInvoke<Id>`, `postCompleteInvoke<Id>`) and C11's records behind `invoke_`; the runtime's names, `start_<id>`, `cancel_<id>` and the other lanes keep theirs (D12, "What a lane builds from an invoke's id") | Landed |
 
 The tests, each of which reads the generator's names from the generator:
 
@@ -790,6 +848,14 @@ The tests, each of which reads the generator's names from the generator:
   (`sce-build/tests/a_static_datamodel_holds_every_variable_to_a_type.rs`): step 8. The first reads every
   lane's templates; the second generates a C11 machine of four invokes whose ids are one id and that id with
   each word C11 wrote behind it, and counts the declarations of each member.
+- `the_rust_engine_has_no_function_a_typed_completion_is_named`,
+  `no_member_of_a_cpp_or_kotlin_machine_is_named_as_a_typed_completion` and
+  `a_c11_machine_holds_every_name_of_its_typed_interface_once`
+  (`sce-build/tests/a_typed_host_invoke_is_named_apart_from_its_engine.rs`): step 8b. One document types an
+  invoke of every id that once spelled a name its engine or its machine has, read off the Rust runtime, the
+  members of the C++ and Kotlin machines and the fixed names of C11; each lane's interface is rendered from it,
+  and no name of it is a fixed name, no fixed name or other shape is one a shape spells, and C11 declares each
+  type and defines each function once.
 - `a_rust_machine_writes_a_location_only_to_the_member_of_its_variable`
   (`sce-build/tests/a_static_datamodel_holds_every_variable_to_a_type.rs`): two variables named as fields of the
   policy, written by an `<assign>` and a `<send idlocation>`, beside a twin named for nothing; the policy's own

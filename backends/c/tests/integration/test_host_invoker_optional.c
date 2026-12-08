@@ -45,7 +45,8 @@ typedef struct {
     uint64_t token;
 } lookup_host_t;
 
-static bool lookup_start(void *user_data, uint64_t token, statechart_host_invoker_optional_lookup_result_t *result) {
+static bool lookup_start(void *user_data, uint64_t token,
+                         statechart_host_invoker_optional_invoke_lookup_result_t *result) {
     (void)result;
     lookup_host_t *host = (lookup_host_t *)user_data;
     host->starts++;
@@ -164,7 +165,7 @@ static int expect_answer(const char *what, const statechart_host_invoker_optiona
 
 // Ask, complete the lookup with `result` through the typed interface, settle the
 // machine, and compare what it published with `want`.
-static int complete_and_expect(const char *what, const statechart_host_invoker_optional_lookup_result_t *result,
+static int complete_and_expect(const char *what, const statechart_host_invoker_optional_invoke_lookup_result_t *result,
                                const answer_t *want) {
     static statechart_host_invoker_optional_t sm;
     statechart_host_invoker_optional_x_sce_host_invoker_t table;
@@ -174,7 +175,7 @@ static int complete_and_expect(const char *what, const statechart_host_invoker_o
         return 1;
     }
     int bad = 0;
-    if (!statechart_host_invoker_optional_complete_lookup(&sm, host.token, result)) {
+    if (!statechart_host_invoker_optional_complete_invoke_lookup(&sm, host.token, result)) {
         (void)fprintf(stderr, "FAIL [%s]: a running invocation's typed completion was refused\n", what);
         bad = 1;
     }
@@ -187,7 +188,7 @@ static int complete_and_expect(const char *what, const statechart_host_invoker_o
 // Every field that may be absent is: the machine reads three absent values and the
 // count every answer carries.
 static int an_absent_field_is_read_as_absent(void) {
-    statechart_host_invoker_optional_lookup_result_t result;
+    statechart_host_invoker_optional_invoke_lookup_result_t result;
     memset(&result, 0, sizeof(result));
     result.rows = 3;
     result.total = 30;
@@ -200,7 +201,7 @@ static int an_absent_field_is_read_as_absent(void) {
 
 // Every field is present: the machine reads each value.
 static int a_present_field_is_read_as_its_value(void) {
-    statechart_host_invoker_optional_lookup_result_t result;
+    statechart_host_invoker_optional_invoke_lookup_result_t result;
     memset(&result, 0, sizeof(result));
     result.rows = 4;
     result.total = 40;
@@ -214,7 +215,7 @@ static int a_present_field_is_read_as_its_value(void) {
 // A zero, an empty text and a false flag are values, not absences: each is present,
 // and is read as itself.
 static int a_zero_an_empty_text_and_a_false_flag_are_values_and_not_absences(void) {
-    statechart_host_invoker_optional_lookup_result_t result;
+    statechart_host_invoker_optional_invoke_lookup_result_t result;
     memset(&result, 0, sizeof(result));
     result.rows = 1;
     result.total = 0;
@@ -227,7 +228,7 @@ static int a_zero_an_empty_text_and_a_false_flag_are_values_and_not_absences(voi
 
 // Each field is independent: a day with no label and a flag.
 static int each_field_is_absent_or_present_on_its_own(void) {
-    statechart_host_invoker_optional_lookup_result_t result;
+    statechart_host_invoker_optional_invoke_lookup_result_t result;
     memset(&result, 0, sizeof(result));
     result.rows = 2;
     result.total = 20;
@@ -242,7 +243,7 @@ static int each_field_is_absent_or_present_on_its_own(void) {
 // integer a double cannot hold, and the largest uint64 both reach the machine as
 // they were.
 static int a_64_bit_value_past_2_pow_53_arrives_exactly(void) {
-    statechart_host_invoker_optional_lookup_result_t result;
+    statechart_host_invoker_optional_invoke_lookup_result_t result;
     memset(&result, 0, sizeof(result));
     result.rows = 1;
     result.total = UINT64_MAX;
@@ -256,7 +257,7 @@ static int a_64_bit_value_past_2_pow_53_arrives_exactly(void) {
 // The two ends of the int64 range are each published exactly, beside a uint64 that
 // is past the int64 range.
 static int the_int64_extremes_arrive_exactly(void) {
-    statechart_host_invoker_optional_lookup_result_t result;
+    statechart_host_invoker_optional_invoke_lookup_result_t result;
     memset(&result, 0, sizeof(result));
     result.rows = 1;
     result.total = UINT64_C(9223372036854775808);
