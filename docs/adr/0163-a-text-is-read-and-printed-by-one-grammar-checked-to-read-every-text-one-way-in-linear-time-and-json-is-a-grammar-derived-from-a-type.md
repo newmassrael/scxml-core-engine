@@ -979,11 +979,39 @@ the first refusal it finds instead of the least.
 - **A record that holds a map** (D10) has no translation while a map has none, and is refused by the same `Construct`
   that refuses a map.
 - **As built, 2026-12-08.** The `sce-static` data model has its translation (ADR 0156 D17), a text, a list, a map and
-  a set among it, so a record that holds a map is held as its fields are. A `<sce:lift>` is refused by
-  `sce-codegen model` by a `Construct` of its own, `TextLift`, where it is written
-  (`a_lift_is_refused_by_name_by_the_model_generator`), and no partial model is written. What remains of the lift
-  above is the choice itself, the domain an exploration document names for it, and the replay that makes a violation
-  concrete; the two tests item 15 of the order names for it are not written yet.
+  a set among it, so a record that holds a map is held as its fields are, and a `<sce:lift>`, by a schema or through a
+  text codec, is the choice above (ADR 0156, "Amended: a lift is a choice made as a turn opens"). As built:
+  - **Where the choice is made.** A block of the model is a function of the datamodel (`Effects.tla`) and chooses
+    nothing, so the choice is the environment's and is made where an input's is, as each turn opens (`DocSample`).
+    It is held under a field of the model's own for each variable a lift writes, `_x_lift_<variable>`: whether a lift
+    of the turn took it, whether the text is read, the value it reads as and the refusal of it. A lift writes what the
+    field says: the value, present where the variable is optional, with the refusal absent, or the refusal present
+    with the variable as it was (ADR 0087, section 2.1).
+  - **The failure branch raises nothing.** A refused text is a value of the refusal variable and no failure of the
+    statement, so no branch of a lift reaches a transition on `error.execution`: the statements after it run either
+    way, and a document answers a refusal by testing the variable.
+  - **The domain.** The values are those the exploration names for the variable (`<sce:sampled data>` of it, each in
+    the saved form), and a lift into a variable it names none for is refused by name (`Construct::Lift`). The
+    refusals are those it names for the refusal variable or, where it names none, one of each code the record's enum
+    declares, with no path, no bound and no offset: a document that reads a refusal's bound has the exploration name
+    the refusals. Each set is a bound of the model, so a verdict that holds, holds within it and names it.
+  - **Every lift into one variable through one turn reads the one choice**, which is a bound every verdict names: a
+    turn that lifts into a variable twice (a `<foreach>` whose body lifts) is explored with both reading alike. The
+    second is not cut: `Effects.tla`'s `Cut` is the step TLC's integers cannot hold, never taken where `CutToTLC` is
+    false, and a recorded run is validated with it withheld.
+  - **A violation.** A run TLC finds that takes a lift's choice is not read as a scenario every lane replays
+    (`behaviour::scenario`), since no text is shown to read as the model chose: its verdict is *not judged*, never
+    *violated*. The replay that prints the value by the codec or writes a witness of the code, and reports as
+    spurious what it cannot make concrete, is not built; the second test item 15 of the order names waits for it.
+  - **Refused by name**: an observer's lift, since no environment gives an observer a text (ADR 0115 D15); the lifts
+    into one variable that write their refusals to more than one; and a `<data>` whose id begins `_x_lift_`.
+  - **Tests**, in `sce-build/src/formal/document_model.rs`:
+    `a_lift_is_a_choice_of_a_value_or_a_refusal_made_as_each_turn_opens`,
+    `a_lift_with_no_choice_is_refused_by_its_variable`,
+    `what_a_lift_reads_is_what_the_exploration_names_for_its_variables`,
+    `a_document_that_lifts_has_a_model_where_its_lifts_are_named_values`,
+    `a_lift_through_a_text_codec_is_a_choice_of_any_value_or_code` and `a_lift_of_an_observer_is_refused`; and in
+    `behaviour.rs`, `a_run_that_takes_a_lifts_choice_is_no_scenario`.
 - A plan has no TLA+ module of its own: a grammar is a function, not a protocol, and a function is judged by a theorem
   over every input (D14), where a model explores the states of a machine.
 
@@ -1309,9 +1337,10 @@ Each step lands with a test that fails without it.
 15. **The model** (D15): in the tests of `sce-build/src/formal/document_model.rs`,
     `refuses_c_names_every_place_a_text_codec_refuses` (the media type's places as disjuncts, `Printable`
     uninterpreted), once ADR 0156 D3 writes `Refuses_C`; `a_lift_through_a_text_codec_is_a_choice_of_any_value_or_code`
-    and `a_violation_through_a_lift_is_made_concrete_or_reported_spurious`, once the `sce-static` data model has its
-    translation; and `a_print_is_refused_by_name_by_the_model_generator` (`Construct::TextCodec`). Red without it: the
-    media type has no disjunct.
+    (written, D15 "As built, 2026-12-08") and `a_violation_through_a_lift_is_made_concrete_or_reported_spurious`, once
+    the replay that makes a run through a lift concrete is built; and
+    `a_print_is_refused_by_name_by_the_model_generator` (`Construct::TextCodec`). Red without it: the media type has no
+    disjunct.
 16. **The other lanes** (D16): `a_text_codec_is_refused_by_name_on_a_lane_that_does_not_serve_it`, one assertion per
     backend and the Interpreter, for a text codec, `<sce:lift codec>`, `<sce:print>` and a record that holds a map. Red
     without it: a lane generates a document it cannot run.

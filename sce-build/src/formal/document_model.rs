@@ -268,8 +268,11 @@ pub struct Options<'a> {
 /// (docs/adr/0115, D15), each set by the name it is given under, its values
 /// written as JSON in the saved form: the data of an event from outside
 /// (`payloads`), a value the deployment supplies, chosen once as the session
-/// starts (`deployed`, docs/adr/0109, D12), and an input of the host's,
-/// chosen again as each turn opens (`sampled`, docs/adr/0172, D6). A value
+/// starts (`deployed`, docs/adr/0109, D12), and what is chosen again as each
+/// turn opens (`sampled`): an input of the host's (docs/adr/0172, D6), the
+/// turn's instant, and what the lifts into a variable read, the values a
+/// text may read as by the variable and the refusals of one by the variable
+/// that holds them (docs/adr/0163, D15). A value
 /// that is no value of the kind it is given for is a problem of the
 /// exploration (`manifest`), and a set that names what the document does
 /// not hold is one too.
@@ -464,11 +467,12 @@ pub enum Construct {
     /// A text codec, a `<sce:print>` (docs/adr/0163, D15; docs/adr/0185, D9):
     /// the model holds no string, so no translation writes the text it makes.
     TextCodec,
-    /// A `<sce:lift>` (docs/adr/0087, section 2.1; docs/adr/0163, D15): the
-    /// value a text reads as, or the refusal of the text, which the model
-    /// would choose among every value of the schema and every code, and no
-    /// translation chooses yet.
-    TextLift,
+    /// A `<sce:lift>` into the variable `location` (docs/adr/0087, section
+    /// 2.1; docs/adr/0163, D15) the model chooses nothing for: it reads no
+    /// text, and holds what the text reads as, a value of the variable's
+    /// kind or the refusal of the text, as a choice the environment makes as
+    /// each turn opens (`Writer::lifted`). `why` is why it makes none here.
+    Lift { location: String, why: &'static str },
 }
 
 impl fmt::Display for Construct {
@@ -591,10 +595,11 @@ impl fmt::Display for Construct {
                 "a <sce:print>, a text codec: the model holds no string, so no translation \
                  writes the text it makes (docs/adr/0163, D15)",
             ),
-            Construct::TextLift => f.write_str(
-                "a <sce:lift>, a text read as a value of a schema: the model reads no text, \
-                 and no translation chooses the value or the refusal it answers yet \
-                 (docs/adr/0163, D15)",
+            Construct::Lift { location, why } => write!(
+                f,
+                "a <sce:lift> into `{location}`: the model reads no text and chooses what the \
+                 text reads as, a value or a refusal, as each turn opens (docs/adr/0163, D15), \
+                 and {why}"
             ),
             Construct::Inductive(id) => write!(
                 f,
@@ -1610,6 +1615,40 @@ const INSTANT: &str = "the turn's instant, which a model chooses as each turn op
 const INSTANT_TAKEN: &str = "the id of the field the model holds the turn's instant `_x.now_ms` \
      under (docs/adr/0172, D6)";
 
+/// What the id of each field the model holds the choice of a lift under
+/// begins with (docs/adr/0163, D15), the variable its lifts write following:
+/// no `<data>` of a document the model translates has such an id
+/// ([`LIFT_DATA_TAKEN`]).
+pub(super) const LIFT_DATA_PREFIX: &str = "_x_lift_";
+
+/// The field of a lift's choice that says whether a lift of the turn took it:
+/// a run that took one is no run a lane replays until a text is shown to read
+/// so (`super::behaviour::scenario`).
+pub(super) const LIFT_TAKEN_FIELD: &str = "taken";
+
+/// Why a `<data>` whose id begins as [`LIFT_DATA_PREFIX`] is refused: the
+/// model holds what a variable's lifts read under such a field of the
+/// datamodel.
+const LIFT_DATA_TAKEN: &str = "an id the model holds what a <sce:lift> reads under \
+     (docs/adr/0163, D15)";
+
+/// Why a `<sce:lift>` is refused where the exploration names no value for
+/// the variable it writes: a record a text reads as is of a kind no run
+/// explores whole.
+const LIFT_UNNAMED: &str = "the exploration names no value the text may read as \
+     (<sce:sampled data> of the variable)";
+
+/// Why an observer's `<sce:lift>` is refused, as a value the environment
+/// would give it is ([`OBSERVER_GIVEN`]).
+const LIFT_OBSERVED: &str = "no environment gives an observer a text: it reads the machine's \
+     observations alone (docs/adr/0115, D15)";
+
+/// Why the lifts into one variable are refused where they write their
+/// refusals to two: the model holds one choice a turn for the variable, a
+/// value or the refusal of one variable.
+const LIFT_REFUSALS: &str = "its lifts write their refusals to more than one variable, which \
+     the one choice of a turn does not hold";
+
 /// Why a `<data>` the deployment supplies (`sce:from="deployment"`,
 /// docs/adr/0109, D12) is refused: it holds a value of its type from the
 /// start that no document writes, which a model chooses when the session
@@ -1777,8 +1816,9 @@ pub struct ModelTables {
     /// Each `<data>` of a `sce-static` document whose value the environment
     /// gives (`DocSample`, docs/adr/0115, D15), by its id, in document
     /// order, then the turn's instant where the model holds it, under
-    /// [`INSTANT_DATA`]: a scenario says each apart from the data a step
-    /// writes.
+    /// [`INSTANT_DATA`], then what the lifts into each variable read, under
+    /// a field of the model's own (docs/adr/0163, D15): a scenario says each
+    /// apart from the data a step writes.
     pub chosen: Vec<(String, Chosen)>,
     /// The values of each event from outside that carries data, by its
     /// name, as values of the module's events: one for each record of its
@@ -1803,6 +1843,11 @@ pub enum Chosen {
     /// Again as each turn opens, never below the last turn's: the turn's
     /// instant, `_x.now_ms` (docs/adr/0172, D3 and D6).
     Instant,
+    /// Again as each turn opens: what the lifts into one variable read
+    /// through the turn, a value of the variable's kind or a refusal
+    /// (docs/adr/0163, D15), held under a field of the model's own
+    /// (`LIFT_DATA_PREFIX`) that no step of a lane says.
+    Lifted,
 }
 
 /// The most events a queue of a document holds (docs/adr/0156, D17),
@@ -2582,6 +2627,19 @@ fn spelled_key(text: &str) -> String {
     spelled
 }
 
+/// The choice the model holds for the lifts into one variable
+/// (docs/adr/0163, D15).
+#[derive(Debug, Clone)]
+struct Lifted {
+    /// The field of the datamodel the choice is held under.
+    field: String,
+    /// The variable its lifts write the refusal of a text to.
+    refusal: String,
+    /// Whether the variable holds an optional value, which the value a text
+    /// reads as is written to present.
+    optional: bool,
+}
+
 /// Collects the operators of the module and every refusal met on the way.
 struct Writer<'m> {
     model: &'m SCXMLModel,
@@ -2653,6 +2711,14 @@ struct Writer<'m> {
     /// its id, when it is given, and the set of TLA+ values it is chosen
     /// from (`DocSample`).
     choices: Vec<(String, Chosen, String)>,
+    /// What the lifts into each variable read (docs/adr/0163, D15), by the
+    /// variable: the choice the model holds for them, or why it holds none
+    /// ([`Self::lifted`]). A variable the model holds no form of, refused
+    /// where it is declared, is not here.
+    lifts: BTreeMap<String, Result<Lifted, &'static str>>,
+    /// Every variable a lift writes, a value to or a refusal to: what an
+    /// exploration names values of beside the inputs.
+    lift_places: BTreeSet<String>,
     /// What of the exploration's values is not as the document is: a value
     /// that is no value of the kind it is given for, or a set given for what
     /// the document does not hold.
@@ -2700,6 +2766,8 @@ impl<'m> Writer<'m> {
             services: seam_calls::NO_SERVICES.to_string(),
             given: Given::default(),
             choices: Vec::new(),
+            lifts: BTreeMap::new(),
+            lift_places: BTreeSet::new(),
             problems: Vec::new(),
             algorithm_text: String::new(),
             locals: Locals::new(),
@@ -4129,6 +4197,8 @@ impl<'m> Writer<'m> {
             }
             let refused = if variable.id == INSTANT_DATA {
                 Some(Construct::Data(INSTANT_TAKEN))
+            } else if variable.id.starts_with(LIFT_DATA_PREFIX) {
+                Some(Construct::Data(LIFT_DATA_TAKEN))
             } else if variable.is_input() || variable.from_deployment {
                 // docs/adr/0109, D12 and docs/adr/0172, D1: no value of the
                 // document's; the environment gives it (docs/adr/0115, D15).
@@ -4196,6 +4266,9 @@ impl<'m> Writer<'m> {
         // docs/adr/0172, D6: the moment each turn opens at, held after the
         // data where the document reads it and the exploration names it.
         let instant = self.instant();
+        // docs/adr/0163, D15: what the lifts into each variable read through
+        // a turn, held after the data and the instant.
+        let lifted = self.lifted(&held_data);
         if let Some(statics) = self.statics.as_mut() {
             for (variable, held) in &held_data {
                 statics.held.insert(variable.id.clone(), held.clone());
@@ -4204,6 +4277,10 @@ impl<'m> Writer<'m> {
             if let Some(held) = &instant {
                 statics.held.insert(INSTANT_DATA.to_string(), held.clone());
                 statics.order.push(INSTANT_DATA.to_string());
+            }
+            for (field, held) in &lifted {
+                statics.held.insert(field.clone(), held.clone());
+                statics.order.push(field.clone());
             }
         }
         for (variable, held) in &held_data {
@@ -4232,6 +4309,7 @@ impl<'m> Writer<'m> {
                         .iter()
                         .map(|held| (INSTANT_DATA.to_string(), held.clone())),
                 )
+                .chain(lifted.iter().cloned())
                 .collect(),
         );
         let bound = self.composed(
@@ -4254,6 +4332,11 @@ impl<'m> Writer<'m> {
                 instant
                     .iter()
                     .map(|held| format!("{INSTANT_DATA} |-> {}", held.start())),
+            )
+            .chain(
+                lifted
+                    .iter()
+                    .map(|(field, held)| format!("{field} |-> {}", held.start())),
             )
             .collect();
         if fields.is_empty() {
@@ -4388,18 +4471,7 @@ impl<'m> Writer<'m> {
             signed: false,
             bits: 64,
         });
-        let mut terms: Vec<String> = Vec::with_capacity(given.values.len());
-        for written in &given.values {
-            match self.explored_value(&held, written) {
-                Ok(term) => terms.push(term),
-                Err(why) => self.problems.push(format!(
-                    "the moments of `{instant}`{}: {why}",
-                    given_at(given)
-                )),
-            }
-        }
-        terms.sort();
-        terms.dedup();
+        let terms = self.explored_terms(&held, given, &format!("the moments of `{instant}`"));
         self.values.bounds.push(format!(
             "the moments of `{instant}` the exploration names ({})",
             terms.len()
@@ -4411,6 +4483,222 @@ impl<'m> Writer<'m> {
             .chosen
             .push((INSTANT_DATA.to_string(), Chosen::Instant));
         Some(held)
+    }
+
+    /// What the lifts into each variable read (docs/adr/0163, D15), as the
+    /// model holds it: a `<sce:lift>` reads a text the model holds no reader
+    /// of, so what the text reads as is the environment's to give, a value of
+    /// the variable's kind or the refusal of the text, and the statement
+    /// raises nothing either way (docs/adr/0087, section 2.1). A block is a
+    /// function of the datamodel (Effects.tla), so the choice is made where
+    /// the environment's are, as each turn opens (`DocSample`), and held
+    /// under a field of the model's own for each variable its lifts write
+    /// ([`LIFT_DATA_PREFIX`]): a record of whether a lift of the turn took
+    /// the choice, whether the text is read, the value it reads as and the
+    /// refusal of it. Each lift into the variable through one turn reads
+    /// that one choice, which every verdict names as a bound.
+    ///
+    /// The values are those the exploration names for the variable
+    /// (`<sce:sampled data>`), each of the kind the variable holds present,
+    /// and a variable it names none for has its lifts refused by name
+    /// ([`LIFT_UNNAMED`]); the refusals are [`Self::lift_refusals`]. An
+    /// observer's lifts are refused, as no environment gives it a text, and
+    /// so are the lifts into a variable that write their refusals to two.
+    ///
+    /// Each field the model holds so, with its kind, in the order the
+    /// document first lifts into its variable; its choice is recorded
+    /// ([`Self::choices`], [`Self::lifts`]).
+    fn lifted(&mut self, held_data: &[(&Variable, Held)]) -> Vec<(String, Held)> {
+        let model = self.model;
+        // Each variable a lift writes a value to, in document order, with
+        // the variables its lifts write their refusals to.
+        let mut sites: Vec<(&'m str, BTreeSet<&'m str>)> = Vec::new();
+        for block in model.content_blocks_in_document_order() {
+            for action in block.actions() {
+                action.walk(&mut |action: &'m Action| {
+                    if action.action_type != "sce_lift" {
+                        return;
+                    }
+                    let (location, refusal) = (action.location.trim(), action.lift_refusal.trim());
+                    match sites.iter_mut().find(|(known, _)| *known == location) {
+                        Some((_, refusals)) => {
+                            refusals.insert(refusal);
+                        }
+                        None => sites.push((location, BTreeSet::from([refusal]))),
+                    }
+                });
+            }
+        }
+        let kind_of = |id: &str| {
+            held_data
+                .iter()
+                .find(|(variable, _)| variable.id == id)
+                .map(|(_, held)| held.clone())
+        };
+        let sampled = self.given.sampled;
+        // The refusals each variable holds, read once however many
+        // variables' lifts write theirs to it.
+        let mut refusal_sets: BTreeMap<&'m str, Option<String>> = BTreeMap::new();
+        let mut fields = Vec::with_capacity(sites.len());
+        for (location, refusals) in sites {
+            self.lift_places.insert(location.to_string());
+            self.lift_places
+                .extend(refusals.iter().map(|refusal| (*refusal).to_string()));
+            if self.role == Role::Observer {
+                self.lifts.insert(location.to_string(), Err(LIFT_OBSERVED));
+                continue;
+            }
+            let mut refusals = refusals.into_iter();
+            let (Some(refusal), None) = (refusals.next(), refusals.next()) else {
+                self.lifts.insert(location.to_string(), Err(LIFT_REFUSALS));
+                continue;
+            };
+            // A variable the model holds no form of is refused where it is
+            // declared, and a lift that writes it there alone.
+            let (Some(place), Some(Held::Optional(refused))) =
+                (kind_of(location), kind_of(refusal))
+            else {
+                continue;
+            };
+            let (value, optional) = match place {
+                Held::Optional(present) => (*present, true),
+                whole => (whole, false),
+            };
+            let Some(given) = sampled.iter().find(|given| given.name == location) else {
+                self.lifts.insert(location.to_string(), Err(LIFT_UNNAMED));
+                continue;
+            };
+            let refusal_set = match refusal_sets.get(refusal) {
+                Some(known) => known.clone(),
+                None => {
+                    let read = self.lift_refusals(refusal, &refused);
+                    refusal_sets.insert(refusal, read.clone());
+                    read
+                }
+            };
+            let Some(refusal_set) = refusal_set else {
+                continue;
+            };
+            let values = self.explored_terms(
+                &value,
+                given,
+                &format!("the values a lift reads into `{location}`"),
+            );
+            self.values.bounds.push(format!(
+                "the values a lift reads into `{location}` the exploration names ({})",
+                values.len()
+            ));
+            self.values.bounds.push(format!(
+                "what the lifts into `{location}` read, chosen as each turn opens: every lift \
+                 into it through one turn reads alike"
+            ));
+            let field = format!("{LIFT_DATA_PREFIX}{location}");
+            let (read_as, refused_as) = (self.fresh_name("Lifted"), self.fresh_name("Refused"));
+            let choice = |read: &str, value: &str, refusal: &str| {
+                format!(
+                    "[{LIFT_TAKEN_FIELD} |-> FALSE, read |-> {read}, value |-> {value}, \
+                     refusal |-> {refusal}]"
+                )
+            };
+            let set = format!(
+                "({{{} : {read_as} \\in {{{}}}}} \\cup {{{} : {refused_as} \\in {refusal_set}}})",
+                choice("TRUE", &read_as, &refused.start()),
+                values.join(", "),
+                choice("FALSE", &value.start(), &refused_as),
+            );
+            self.choices.push((field.clone(), Chosen::Lifted, set));
+            self.values.chosen.push((field.clone(), Chosen::Lifted));
+            self.lifts.insert(
+                location.to_string(),
+                Ok(Lifted {
+                    field: field.clone(),
+                    refusal: refusal.to_string(),
+                    optional,
+                }),
+            );
+            let kind = Held::Record {
+                alias: field.clone(),
+                fields: vec![
+                    (LIFT_TAKEN_FIELD.to_string(), Held::Boolean),
+                    ("read".to_string(), Held::Boolean),
+                    ("value".to_string(), value),
+                    ("refusal".to_string(), *refused),
+                ],
+            };
+            fields.push((field, kind));
+        }
+        fields
+    }
+
+    /// The refusals a lift writes to the variable `refusal`, a record of
+    /// `kind`, as a TLA+ set (docs/adr/0163, D15): those the exploration
+    /// names for the variable (`<sce:sampled data>`), or, where it names
+    /// none, one of each code the record's `code` declares, every other
+    /// field as it starts, so naming no place and no bound. Either is a
+    /// bound every verdict names. None for a record that declares no code,
+    /// which the refusal record (docs/adr/0087, section 2.4) does.
+    fn lift_refusals(&mut self, refusal: &str, kind: &Held) -> Option<String> {
+        let sampled = self.given.sampled;
+        if let Some(given) = sampled.iter().find(|given| given.name == refusal) {
+            let terms = self.explored_terms(
+                kind,
+                given,
+                &format!("the refusals a lift writes to `{refusal}`"),
+            );
+            self.values.bounds.push(format!(
+                "the refusals a lift writes to `{refusal}` the exploration names ({})",
+                terms.len()
+            ));
+            return Some(format!("{{{}}}", terms.join(", ")));
+        }
+        let Held::Record { fields, .. } = kind else {
+            return None;
+        };
+        let code = crate::forge::lift::REFUSAL_CODE_FIELD;
+        let codes = fields.iter().find_map(|(name, held)| match held {
+            Held::Enum { variants, .. } if name == code => Some(variants),
+            _ => None,
+        })?;
+        let terms: Vec<String> = codes
+            .iter()
+            .map(|(variant, _)| {
+                let written: Vec<String> = fields
+                    .iter()
+                    .map(|(name, held)| {
+                        if name == code {
+                            format!("{name} |-> {}", tla_string(variant))
+                        } else {
+                            format!("{name} |-> {}", held.start())
+                        }
+                    })
+                    .collect();
+                format!("[{}]", written.join(", "))
+            })
+            .collect();
+        self.values.bounds.push(format!(
+            "the refusals a lift writes to `{refusal}`, one of each code, each naming no place \
+             and no bound ({})",
+            terms.len()
+        ));
+        Some(format!("{{{}}}", terms.join(", ")))
+    }
+
+    /// The values `given` names, each as the TLA+ value of the kind `held`
+    /// ([`Self::explored_value`]), sorted, each once. One that is no value of
+    /// the kind is a problem of the exploration, which names it as `what`.
+    fn explored_terms(&mut self, held: &Held, given: &ExploredValues, what: &str) -> Vec<String> {
+        let mut terms: Vec<String> = Vec::with_capacity(given.values.len());
+        for written in &given.values {
+            match self.explored_value(held, written) {
+                Ok(term) => terms.push(term),
+                Err(why) => self
+                    .problems
+                    .push(format!("{what}{}: {why}", given_at(given))),
+            }
+        }
+        terms.sort();
+        terms.dedup();
+        terms
     }
 
     /// A value the exploration names, `written` as JSON in the saved form,
@@ -4622,7 +4910,7 @@ impl<'m> Writer<'m> {
             excepts.push(format!("!.{id} = {name}"));
             let set = match when {
                 Chosen::Deployed => format!("(IF start THEN {values} ELSE {{d.{id}}})"),
-                Chosen::Sampled => values.clone(),
+                Chosen::Sampled | Chosen::Lifted => values.clone(),
                 // docs/adr/0172, D6: never below the moment of the last turn,
                 // the start's being 0, below every moment.
                 Chosen::Instant => {
@@ -4694,9 +4982,10 @@ impl<'m> Writer<'m> {
     }
 
     /// A problem for each set of values the exploration names for a value
-    /// the deployment supplies or an input that the document does not
-    /// declare so, and for moments of the turn's instant it names for a
-    /// document that reads none.
+    /// the deployment supplies that the document does not declare so, for
+    /// each it names as chosen when a turn opens that is neither an input of
+    /// the document nor a variable a lift of it writes, and for moments of
+    /// the turn's instant it names for a document that reads none.
     fn unclaimed(&mut self) {
         let declared = |chosen: Chosen| -> BTreeSet<String> {
             self.declared()
@@ -4704,7 +4993,7 @@ impl<'m> Writer<'m> {
                 .filter(|variable| match chosen {
                     Chosen::Deployed => variable.from_deployment,
                     Chosen::Sampled => variable.is_input(),
-                    Chosen::Instant => false,
+                    Chosen::Instant | Chosen::Lifted => false,
                 })
                 .map(|variable| variable.id.clone())
                 .collect()
@@ -4732,10 +5021,12 @@ impl<'m> Writer<'m> {
                 }
                 continue;
             }
-            if !inputs.contains(&given.name) {
+            // docs/adr/0163, D15: the values a text may read as and the
+            // refusals of one are named for the variable a lift writes.
+            if !inputs.contains(&given.name) && !self.lift_places.contains(&given.name) {
                 self.problems.push(format!(
                     "values are named for `{}`{}, which is no input of the document \
-                     (sce:direction=\"in\")",
+                     (sce:direction=\"in\") and no variable a <sce:lift> writes",
                     given.name,
                     given_at(given)
                 ));
@@ -5422,12 +5713,7 @@ impl<'m> Writer<'m> {
                 self.refuse(place, Construct::TextCodec);
                 None
             }
-            // docs/adr/0163, D15: a lift is refused as the reader of a text
-            // it is.
-            "sce_lift" => {
-                self.refuse(place, Construct::TextLift);
-                None
-            }
+            "sce_lift" => self.static_lift(place, action, d),
             "sce_append" => self.static_append(place, action, trigger, d),
             "sce_clear" => self.static_clear(place, action, d),
             "sce_put" => self.static_put(place, action, trigger, d),
@@ -5435,6 +5721,58 @@ impl<'m> Writer<'m> {
             "foreach" => self.static_foreach(place, action, trigger, d),
             other => {
                 self.refuse(place, Construct::Action(other.to_string()));
+                None
+            }
+        }
+    }
+
+    /// A `<sce:lift>` (docs/adr/0087, section 2.1; docs/adr/0163, D15) as
+    /// its effect over the datamodel `d`: what the choice of the turn held
+    /// for the variable says ([`Self::lifted`]). A text that is read writes
+    /// the value it reads as to the variable, present where the variable is
+    /// optional, and leaves the refusal absent; a text that is refused
+    /// writes the refusal present and leaves the variable as it was. Either
+    /// way the choice is marked taken and nothing is raised: the statement
+    /// fails in no way a document's error.execution answers. Refused by the
+    /// name of its variable where the model holds no choice for it, and
+    /// where its variable or its refusal's is refused as declared, there
+    /// alone.
+    fn static_lift(&mut self, place: &str, action: &Action, d: &str) -> Option<String> {
+        let location = action.location.trim();
+        let refused_where_declared = self.statics.as_ref().is_some_and(|statics| {
+            statics.unheld.contains(location) || statics.unheld.contains(action.lift_refusal.trim())
+        });
+        if refused_where_declared {
+            return None;
+        }
+        match self.lifts.get(location).cloned() {
+            Some(Ok(lifted)) => {
+                let (field, refusal) = (&lifted.field, &lifted.refusal);
+                let choice = format!("{d}.{field}");
+                let value = if lifted.optional {
+                    format!("Present({choice}.value)")
+                } else {
+                    format!("{choice}.value")
+                };
+                let taken = format!("!.{field} = [{choice} EXCEPT !.{LIFT_TAKEN_FIELD} = TRUE]");
+                Some(format!(
+                    "(IF {choice}.read\n THEN Unchanged([{d} EXCEPT !.{location} = {value}, \
+                     !.{refusal} = Absent, {taken}])\n ELSE Unchanged([{d} EXCEPT !.{refusal} = \
+                     Present({choice}.refusal), {taken}]))"
+                ))
+            }
+            Some(Err(why)) => {
+                self.refuse(
+                    place,
+                    Construct::Lift {
+                        location: location.to_string(),
+                        why,
+                    },
+                );
+                None
+            }
+            None => {
+                self.refuse(place, Construct::Action(action.action_type.clone()));
                 None
             }
         }
@@ -11302,23 +11640,566 @@ mod tests {
         }
     }
 
-    /// docs/adr/0163, D15, over the fixture every lane runs: a `<sce:lift>`
-    /// is refused by a `Construct` of its own where it is written, each one.
-    /// Turns red if it is refused as an element with no translation, or
-    /// dropped in silence.
+    /// One record of `lift_answer.scxml` in the saved form, and the TLA+
+    /// record it is.
+    const ANSWER: &str = r#"{"id": 7, "amount": "12", "title": "ab", "kind": "task", "note": null, "tag": {"hex": "0a"}, "priority": 3}"#;
+    const ANSWER_TERM: &str = "[id |-> 7, amount |-> 12, title |-> <<97, 98>>, kind |-> \"task\", \
+         note |-> Absent, tag |-> <<10>>, priority |-> 3]";
+
+    /// The values an exploration names under `name`.
+    fn named(name: &str, values: &[&str], line: Option<u32>) -> ExploredValues {
+        ExploredValues {
+            name: name.to_string(),
+            values: values.iter().map(|value| (*value).to_string()).collect(),
+            line,
+        }
+    }
+
+    /// What an exploration that names `sampled` gives a model.
+    fn exploring(sampled: &[ExploredValues]) -> Options<'_> {
+        Options {
+            given: Given {
+                manifest: "exploration.scxml",
+                payloads: &[],
+                deployed: &[],
+                sampled,
+            },
+            ..Options::default()
+        }
+    }
+
+    /// The text of the fixture `name` of the static data model.
+    fn static_text(name: &str) -> String {
+        let path = format!(
+            "{}/tests/fixtures/static_datamodel/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path}: {e}"))
+    }
+
+    /// Each `<sce:lift>` of `model`, in document order.
+    fn lifts_of<'a>(model: &'a SCXMLModel) -> Vec<&'a Action> {
+        let mut found = Vec::new();
+        for block in model.content_blocks_in_document_order() {
+            for action in block.actions() {
+                action.walk(&mut |action: &'a Action| {
+                    if action.action_type == "sce_lift" {
+                        found.push(action);
+                    }
+                });
+            }
+        }
+        found
+    }
+
+    /// The writer of the machine `model` once its data are read under what
+    /// the exploration names as chosen when a turn opens, with `DocData0`:
+    /// what its lifts read is held (`Writer::lifted`).
+    fn lifting<'m>(
+        model: &'m SCXMLModel,
+        tables: &'m DocumentTables,
+        sampled: &'m [ExploredValues],
+    ) -> (Writer<'m>, String) {
+        let mut writer = Writer::new(model, tables, Role::Machine, DOCUMENT_PREFIX);
+        writer.given = exploring(sampled).given;
+        writer.read_algorithms("doc.scxml");
+        writer.whole_document();
+        writer.state_ids();
+        let data0 = writer.data();
+        (writer, data0)
+    }
+
+    /// The refusal record the variable `refusal` of `writer` holds where it
+    /// is present.
+    fn refusal_record(writer: &Writer<'_>, refusal: &str) -> Held {
+        let typed = writer.values.typed.as_ref().expect("the data's kinds");
+        match typed.iter().find(|(id, _)| id == refusal) {
+            Some((_, Held::Optional(record))) => (**record).clone(),
+            other => panic!("`{refusal}` is {other:?}"),
+        }
+    }
+
+    /// The fields of [`refusal_record`], each with its kind.
+    fn refusal_fields(writer: &Writer<'_>, refusal: &str) -> Vec<(String, Held)> {
+        match refusal_record(writer, refusal) {
+            Held::Record { fields, .. } => fields,
+            other => panic!("`{refusal}` holds an optional {other:?}"),
+        }
+    }
+
+    /// docs/adr/0163, D15, over the fixture every lane runs: what the lifts
+    /// into a variable read is a choice made as each turn opens, held under
+    /// a field of the model's own: a value the exploration names, read, or
+    /// a refusal, one of each code where the exploration names none, with
+    /// the choice not yet taken. Each set and the one choice a turn are
+    /// bounds. A lift writes what the choice says: the value present and the
+    /// refusal absent, or the refusal present and the variable as it was,
+    /// marks the choice taken and raises nothing. Turns red if a lift reads
+    /// a value the exploration does not name or no refusal, if the choice
+    /// is made anywhere but as a turn opens, if a refused text writes the
+    /// variable or a read one leaves the refusal, if a lift raises, or if a
+    /// set is no bound.
     #[test]
-    fn a_lift_is_refused_by_name_by_the_model_generator() {
-        let found = refused(&static_file("static_lift.scxml"), Options::default());
+    fn a_lift_is_a_choice_of_a_value_or_a_refusal_made_as_each_turn_opens() {
+        let document = static_file("static_lift.scxml");
+        let tables = DocumentTables::of(&document).expect("the tables");
+        let sampled = [named("answer", &[ANSWER], None)];
+        let (mut writer, data0) = lifting(&document, &tables, &sampled);
+        let field = format!("{LIFT_DATA_PREFIX}answer");
+        assert!(writer.problems.is_empty(), "{:#?}", writer.problems);
+        assert!(
+            matches!(
+                writer.lifts.get("answer"),
+                Some(Ok(Lifted { field: held, refusal, optional: true }))
+                    if *held == field && refusal == "why"
+            ),
+            "{:?}",
+            writer.lifts
+        );
+        assert_eq!(
+            writer.values.chosen,
+            [(field.clone(), Chosen::Lifted)],
+            "the choice is the environment's"
+        );
+        let codes = refusal_fields(&writer, "why")
+            .into_iter()
+            .find_map(|(name, held)| match held {
+                Held::Enum { variants, .. } if name == "code" => Some(variants.len()),
+                _ => None,
+            })
+            .expect("the refusal record declares its code");
+        assert_eq!(
+            writer.values.bounds,
+            [
+                format!(
+                    "the refusals a lift writes to `why`, one of each code, each naming no \
+                     place and no bound ({codes})"
+                ),
+                "the values a lift reads into `answer` the exploration names (1)".to_string(),
+                "what the lifts into `answer` read, chosen as each turn opens: every lift into \
+                 it through one turn reads alike"
+                    .to_string(),
+            ]
+        );
+        let (id, when, set) = writer.choices.last().cloned().expect("a choice");
+        assert_eq!((id.as_str(), when), (field.as_str(), Chosen::Lifted));
+        let unread = "[taken |-> FALSE, read |-> FALSE, value |-> [id |-> 0, amount |-> 0, \
+                      title |-> <<>>, kind |-> \"meeting\", note |-> Absent, tag |-> <<>>, \
+                      priority |-> 0], refusal |-> Doc";
+        for expected in [
+            "({[taken |-> FALSE, read |-> TRUE, value |-> Doc",
+            "refusal |-> [code |-> \"notJson\", path |-> <<>>, bound |-> Absent",
+            &format!(" \\in {{{ANSWER_TERM}}}}} \\cup {{{unread}"),
+            " \\in {[code |-> \"notJson\", path |-> <<>>, bound |-> Absent",
+            "[code |-> \"tooLong\", path |-> <<>>, bound |-> Absent",
+        ] {
+            assert!(set.contains(expected), "missing {expected:?} in\n{set}");
+        }
+        assert_eq!(
+            set.matches("[code |-> ").count(),
+            codes + 1,
+            "one refusal of each code, and the one a read text leaves unread:\n{set}"
+        );
+        let sample = writer.sample();
+        assert!(
+            sample.contains(&format!("{{[d EXCEPT !.{field} = Doc")) && sample.contains(&set),
+            "{sample}"
+        );
+        assert!(
+            data0.contains(&format!(
+                "{field} |-> [taken |-> FALSE, read |-> FALSE, value |-> [id |-> 0"
+            )),
+            "{data0}"
+        );
+        let typed = writer.values.typed.clone().expect("the data's kinds");
+        let Some((_, Held::Optional(answer))) = typed.iter().find(|(id, _)| id == "answer") else {
+            panic!("`answer` is held optional: {typed:#?}");
+        };
+        assert_eq!(
+            typed.last(),
+            Some(&(
+                field.clone(),
+                Held::Record {
+                    alias: field.clone(),
+                    fields: vec![
+                        (LIFT_TAKEN_FIELD.to_string(), Held::Boolean),
+                        ("read".to_string(), Held::Boolean),
+                        ("value".to_string(), (**answer).clone()),
+                        ("refusal".to_string(), refusal_record(&writer, "why")),
+                    ],
+                }
+            ))
+        );
+        let lifts = lifts_of(&document);
+        assert_eq!(lifts.len(), 2);
+        let refused_before = writer.refusals.len();
+        let taken = format!("!.{field} = [d.{field} EXCEPT !.taken = TRUE]");
+        for lift in &lifts {
+            assert_eq!(
+                writer.static_lift("the block", lift, "d"),
+                Some(format!(
+                    "(IF d.{field}.read\n THEN Unchanged([d EXCEPT !.answer = \
+                     Present(d.{field}.value), !.why = Absent, {taken}])\n ELSE Unchanged([d \
+                     EXCEPT !.why = Present(d.{field}.refusal), {taken}]))"
+                ))
+            );
+        }
+        assert_eq!(
+            writer.refusals.len(),
+            refused_before,
+            "{:#?}",
+            writer.refusals
+        );
+    }
+
+    /// docs/adr/0163, D15: a lift into a variable that is not optional
+    /// writes the value itself; one whose variable or whose refusal's is
+    /// refused where it is declared is refused there alone; one the model
+    /// holds no choice for is refused by its variable and why; and one of a
+    /// variable the model never read a lift of is refused as an element with
+    /// no translation. Turns red if a whole record is written present, if a
+    /// lift of a refused variable is refused twice or modelled, or if a lift
+    /// with no choice is dropped in silence.
+    #[test]
+    fn a_lift_with_no_choice_is_refused_by_its_variable() {
+        let document = static_file("static_lift.scxml");
+        let tables = DocumentTables::of(&document).expect("the tables");
+        let sampled = [named("answer", &[ANSWER], None)];
+        let (mut writer, _) = lifting(&document, &tables, &sampled);
+        let lift = lifts_of(&document)[0];
+        let field = format!("{LIFT_DATA_PREFIX}answer");
+        writer.lifts.insert(
+            "answer".to_string(),
+            Ok(Lifted {
+                field: field.clone(),
+                refusal: "why".to_string(),
+                optional: false,
+            }),
+        );
+        let whole = writer
+            .static_lift("the block", lift, "d")
+            .expect("a lift into a whole record");
+        assert!(
+            whole.contains(&format!("!.answer = d.{field}.value, !.why = Absent")),
+            "{whole}"
+        );
+        let refused_before = writer.refusals.len();
+        writer
+            .lifts
+            .insert("answer".to_string(), Err(LIFT_REFUSALS));
+        assert_eq!(writer.static_lift("the block", lift, "d"), None);
+        writer.lifts.clear();
+        assert_eq!(writer.static_lift("the block", lift, "d"), None);
+        assert_eq!(
+            writer.refusals[refused_before..],
+            [
+                Refusal {
+                    place: "the block".to_string(),
+                    construct: Construct::Lift {
+                        location: "answer".to_string(),
+                        why: LIFT_REFUSALS,
+                    },
+                },
+                Refusal {
+                    place: "the block".to_string(),
+                    construct: Construct::Action("sce_lift".to_string()),
+                },
+            ]
+        );
+        for unheld in ["answer", "why"] {
+            let (mut writer, _) = lifting(&document, &tables, &sampled);
+            let refused_before = writer.refusals.len();
+            writer
+                .statics
+                .as_mut()
+                .expect("a sce-static document")
+                .unheld
+                .insert(unheld.to_string());
+            assert_eq!(writer.static_lift("the block", lift, "d"), None, "{unheld}");
+            assert_eq!(writer.refusals.len(), refused_before, "{unheld}");
+        }
+    }
+
+    /// docs/adr/0163, D15: the refusals a lift writes are those the
+    /// exploration names for the variable that holds them, a bound; a value
+    /// or a refusal it names that is none of the kind is a problem of the
+    /// exploration; a variable it names no value for has its lifts refused,
+    /// with no choice made; the lifts into one variable that write their
+    /// refusals to two are refused; and the variables a lift writes are the
+    /// ones an exploration may name. Turns red if a named refusal is
+    /// replaced by every code, a value of another kind is let through, a
+    /// choice is made of no value, or two refusal variables share one
+    /// choice.
+    #[test]
+    fn what_a_lift_reads_is_what_the_exploration_names_for_its_variables() {
+        let document = static_file("static_lift.scxml");
+        let tables = DocumentTables::of(&document).expect("the tables");
+        let (writer, _) = lifting(&document, &tables, &[]);
+        assert!(
+            matches!(writer.lifts.get("answer"), Some(Err(why)) if *why == LIFT_UNNAMED),
+            "{:?}",
+            writer.lifts
+        );
+        assert!(writer.choices.is_empty() && writer.values.chosen.is_empty());
+        assert!(
+            writer.values.bounds.is_empty(),
+            "{:#?}",
+            writer.values.bounds
+        );
+        assert_eq!(
+            writer.lift_places,
+            BTreeSet::from(["answer".to_string(), "why".to_string()])
+        );
+        // A refusal named by each field of the record: its code and its
+        // place, every other field absent.
+        let fields = refusal_fields(&writer, "why");
+        let (mut json, mut term) = (Vec::new(), Vec::new());
+        for (name, _) in &fields {
+            let (written, held) = match name.as_str() {
+                "code" => ("\"tooLong\"", "\"tooLong\"".to_string()),
+                "path" => ("\"/title\"", static_terms::code_points("/title")),
+                _ => ("null", "Absent".to_string()),
+            };
+            json.push(format!("\"{name}\": {written}"));
+            term.push(format!("{name} |-> {held}"));
+        }
+        let refusal = format!("{{{}}}", json.join(", "));
+        let sampled = [
+            named("why", &[refusal.as_str()], Some(4)),
+            named("answer", &[ANSWER, r#"{"id": 7}"#], Some(9)),
+        ];
+        let (writer, _) = lifting(&document, &tables, &sampled);
+        assert_eq!(
+            writer.problems,
+            [
+                "the values a lift reads into `answer` (line 9): the field `amount` of `Answer` \
+                 is given no value"
+            ]
+        );
+        assert_eq!(
+            writer.values.bounds[..2],
+            [
+                "the refusals a lift writes to `why` the exploration names (1)",
+                "the values a lift reads into `answer` the exploration names (1)",
+            ]
+        );
+        let (_, _, set) = writer.choices.last().cloned().expect("a choice");
+        assert!(
+            set.ends_with(&format!(" \\in {{[{}]}}}})", term.join(", "))),
+            "{set}"
+        );
+        assert_eq!(set.matches("[code |-> ").count(), 2, "{set}");
+        let misnamed = [
+            named("why", &[r#"{"code": "tooLong"}"#], Some(4)),
+            named("answer", &[ANSWER], Some(9)),
+        ];
+        let (writer, _) = lifting(&document, &tables, &misnamed);
+        assert_eq!(writer.problems.len(), 1, "{:#?}", writer.problems);
+        assert!(
+            writer.problems[0].starts_with("the refusals a lift writes to `why` (line 4): "),
+            "{:#?}",
+            writer.problems
+        );
+        // The second lift writes its refusal to a variable of its own.
+        let text = static_text("static_lift.scxml");
+        let two = static_fixture(
+            &text
+                .replacen(
+                    r#"<data id="said""#,
+                    r#"<data id="why_kept" sce:type="optional&lt;record:LiftRefusal&gt;" expr="null" sce:direction="out"/>
+    <data id="said""#,
+                    1,
+                )
+                .replacen(
+                    r#"text="said" schema="Answer" location="answer" refusal="why""#,
+                    r#"text="said" schema="Answer" location="answer" refusal="why_kept""#,
+                    1,
+                ),
+        );
+        let tables = DocumentTables::of(&two).expect("the tables");
+        let sampled = [named("answer", &[ANSWER], None)];
+        let (writer, _) = lifting(&two, &tables, &sampled);
+        assert!(
+            matches!(writer.lifts.get("answer"), Some(Err(why)) if *why == LIFT_REFUSALS),
+            "{:?}",
+            writer.lifts
+        );
+        assert!(writer.choices.is_empty());
+        assert_eq!(
+            writer.lift_places,
+            BTreeSet::from([
+                "answer".to_string(),
+                "why".to_string(),
+                "why_kept".to_string()
+            ])
+        );
+    }
+
+    /// docs/adr/0163, D15, through the generator's entry over the fixture
+    /// every lane runs: a document that lifts has a model where the
+    /// exploration names what its lifts read, its choice written in
+    /// `DocSample` and each lift in the block of its transition; with no
+    /// exploration each lift is refused by its variable, where it is
+    /// written. A set the exploration names for what is neither an input nor
+    /// a variable a lift writes is a problem of it, and a `<data>` of an id
+    /// the model holds a lift's choice under is refused by the id. Turns red
+    /// if a document that lifts is refused whatever the exploration names,
+    /// modelled with none, or if a set named for nothing is let through.
+    #[test]
+    fn a_document_that_lifts_has_a_model_where_its_lifts_are_named_values() {
+        let document = static_file("static_lift.scxml");
+        let found = refused(&document, Options::default());
         for transition in 0..2 {
             let expected = format!(
                 "transition {transition} of state `lifting`: {}",
-                Construct::TextLift
+                Construct::Lift {
+                    location: "answer".to_string(),
+                    why: LIFT_UNNAMED,
+                }
             );
             assert!(
                 found.contains(&expected),
                 "missing {expected:?} in {found:#?}"
             );
         }
+        let field = format!("{LIFT_DATA_PREFIX}answer");
+        let sampled = [named("answer", &[ANSWER], None)];
+        let model = write(&document, "doc.scxml", exploring(&sampled)).expect("a model");
+        assert_eq!(model.tables.chosen, [(field.clone(), Chosen::Lifted)]);
+        let text = format!("{}{}", model.text, model.flat);
+        for expected in [
+            format!("DocSample(start, d) ==\n    {{[d EXCEPT !.{field} = Doc"),
+            " \\in ({[taken |-> FALSE, read |-> TRUE, value |-> Doc".to_string(),
+            format!(" \\in {{{ANSWER_TERM}}}}} \\cup {{[taken |-> FALSE, read |-> FALSE, "),
+            format!(".{field}.read\n THEN Unchanged(["),
+            "EXCEPT !.answer = Present(".to_string(),
+            format!(".{field}.refusal), !.{field} = ["),
+            "TurnOpened == IF Settled THEN DocSample(FALSE, datamodel) ELSE {datamodel}"
+                .to_string(),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        let unnamed = [
+            named("answer", &[ANSWER], None),
+            named("lifts", &["1"], Some(3)),
+        ];
+        match write(&document, "doc.scxml", exploring(&unnamed)) {
+            Err(FormalError::Declaration { manifest, problems }) => {
+                assert_eq!(manifest, "exploration.scxml");
+                assert_eq!(
+                    problems,
+                    [
+                        "values are named for `lifts` (line 3), which is no input of the \
+                         document (sce:direction=\"in\") and no variable a <sce:lift> writes"
+                    ]
+                );
+            }
+            other => panic!("expected a problem of the exploration, got {other:?}"),
+        }
+        let taken = static_fixture(&static_text("static_lift.scxml").replacen(
+            r#"<data id="said""#,
+            r#"<data id="_x_lift_seen" sce:type="bool" expr="false"/>
+    <data id="said""#,
+            1,
+        ));
+        let found = refused(&taken, Options::default());
+        assert!(
+            found.contains(&format!(
+                "the <data> `_x_lift_seen`: a <data> with {LIFT_DATA_TAKEN}"
+            )),
+            "{found:#?}"
+        );
+    }
+
+    /// docs/adr/0163, D15, over the fixture every lane runs of a lift
+    /// through a text codec: it is a choice as a lift by schema is, of a
+    /// value the exploration names for its variable or of a refusal of any
+    /// code, the code of a text no grammar reads among them, and with no
+    /// exploration it is refused by its variable. Turns red if a lift
+    /// through a codec is refused where a lift by schema is modelled, or
+    /// reads no refusal of its own code.
+    #[test]
+    fn a_lift_through_a_text_codec_is_a_choice_of_any_value_or_code() {
+        let document = static_file("static_lift_version.scxml");
+        let found = refused(&document, Options::default());
+        let expected = format!(
+            "transition 0 of state `lifting`: {}",
+            Construct::Lift {
+                location: "version".to_string(),
+                why: LIFT_UNNAMED,
+            }
+        );
+        assert!(
+            found.contains(&expected),
+            "missing {expected:?} in {found:#?}"
+        );
+        let tables = DocumentTables::of(&document).expect("the tables");
+        let sampled = [named(
+            "version",
+            &[r#"{"major": 1, "minor": "2", "patch": 3, "pre": [], "build": []}"#],
+            None,
+        )];
+        let (mut writer, _) = lifting(&document, &tables, &sampled);
+        assert!(writer.problems.is_empty(), "{:#?}", writer.problems);
+        let field = format!("{LIFT_DATA_PREFIX}version");
+        assert_eq!(writer.values.chosen, [(field.clone(), Chosen::Lifted)]);
+        let (_, _, set) = writer.choices.last().cloned().expect("a choice");
+        for expected in [
+            " \\in {[major |-> 1, minor |-> 2, patch |-> 3, pre |-> <<>>, build |-> <<>>]}} \\cup {",
+            "[code |-> \"unexpected\", path |-> <<>>, bound |-> Absent",
+            "[code |-> \"notJson\", path |-> <<>>, bound |-> Absent",
+        ] {
+            assert!(set.contains(expected), "missing {expected:?} in\n{set}");
+        }
+        assert!(
+            writer.values.bounds.contains(
+                &"the values a lift reads into `version` the exploration names (1)".to_string()
+            ),
+            "{:#?}",
+            writer.values.bounds
+        );
+        let lift = lifts_of(&document)[0];
+        let written = writer
+            .static_lift("the block", lift, "d")
+            .expect("a lift through a codec");
+        assert!(
+            written.contains(&format!(
+                "!.version = Present(d.{field}.value), !.why = Absent"
+            )),
+            "{written}"
+        );
+    }
+
+    /// docs/adr/0115, D15 and docs/adr/0163, D15: no environment gives an
+    /// observer a text, so a lift of an observer is refused by its variable
+    /// as a value the environment would give it is. Turns red if an
+    /// observer's lift is given a choice, or refused as unnamed by an
+    /// exploration that names nothing for an observer.
+    #[test]
+    fn a_lift_of_an_observer_is_refused() {
+        let document = static_file("static_lift.scxml");
+        let refusals = observer_tables(&document, "Seen", &[])
+            .expect_err("an observer that lifts has no tables");
+        let expected = Construct::Lift {
+            location: "answer".to_string(),
+            why: LIFT_OBSERVED,
+        };
+        for transition in 0..2 {
+            let place = format!("transition {transition} of state `lifting`");
+            assert!(
+                refusals
+                    .iter()
+                    .any(|refusal| refusal.place == place && refusal.construct == expected),
+                "missing {place:?} in {refusals:#?}"
+            );
+        }
+        assert!(
+            refusals.iter().all(|refusal| !matches!(
+                &refusal.construct,
+                Construct::Lift { why, .. } if *why != LIFT_OBSERVED
+            )),
+            "{refusals:#?}"
+        );
     }
 
     /// docs/adr/0156, D17 and docs/adr/0086, section 15: a list of a lower

@@ -226,10 +226,21 @@ too (docs/adr/0156, "Amended: D17's lists, maps and sets, a limit as a cutoff an
 built"). A deployment that generates under a limit gives `model` and each formal judge the same one: the document is
 read by one judge whichever command reads it, so a document `generate` takes under `--limit NAME=N` is refused by a
 `model` given no limit exactly as a `generate` given none refuses it, and the refusal of a value whose bound a name
-carries names the limit (`sce-build/tests/a_document_is_judged_alike_by_generate_and_by_model.rs`). An algorithm a condition or a block calls is written into the machine's flat module as the operator its body
-is (docs/adr/0156, "Amended: D17's byte strings, values given and algorithms as built"). The fixture's
-`cantp.scxml`, a connection of ISO 15765-2 transport, is judged both ways: its
-four guarantees hold within its exploration, and the variant built with `relay-every-request` breaks CANTP-1.
+carries names the limit (`sce-build/tests/a_document_is_judged_alike_by_generate_and_by_model.rs`).
+
+What a `<sce:lift>` reads is the environment's too (docs/adr/0163, D15, "As built, 2026-12-08"): the model reads no
+text, and chooses as each turn opens whether the text is read and as what. `<sce:sampled data="V">` of the variable
+`V` a lift writes names the values a text may read as, each in the saved form, and a lift into a variable with none
+named is refused by name; `<sce:sampled data="W">` of the variable `W` its refusal is kept in names the refusals,
+and with none named a lift is refused once by each code, with no path, no bound and no offset. Every lift into `V`
+through one turn reads the one choice. Each choice multiplies the states a turn opens to by the values and the
+refusals it ranges over, so an exploration of a machine with several such variables names few of each. A run that
+breaks a property through a lift is *not judged* until a text is shown that reads as the model chose.
+
+An algorithm a condition or a block calls is written into the machine's flat module as the operator its body is
+(docs/adr/0156, "Amended: D17's byte strings, values given and algorithms as built"). The fixture's `cantp.scxml`, a
+connection of ISO 15765-2 transport, is judged both ways: its four guarantees hold within its exploration, and the
+variant built with `relay-every-request` breaks CANTP-1.
 
 ## A machine's paths as its tests (D16)
 

@@ -38,6 +38,7 @@ use serde_json::{Map, Value as Json};
 use super::document_flat::ACTIVE;
 use super::document_model::{
     call_of_tag, case_of_tag, event_of_tag, state_of_field, Chosen, Held, ModelTables,
+    LIFT_DATA_PREFIX, LIFT_TAKEN_FIELD,
 };
 use super::tla_value::UNIT;
 use crate::run_trace::{
@@ -229,8 +230,10 @@ fn action_of(header: &str) -> Option<String> {
 }
 
 /// `behaviour` as a scenario: its steps with what each says of the data, the
-/// inputs its environment gave and the cycle it ends in. `rows` is each row
-/// of the machine's transitions, from 1, as
+/// inputs its environment gave and the cycle it ends in. A behaviour in which
+/// a lift took what the model chose for it to read is none (docs/adr/0163,
+/// D15): its violation is not reported until a text is shown to read so.
+/// `rows` is each row of the machine's transitions, from 1, as
 /// [`super::properties::PropertiesModule::rows`] names it, and `tables` the
 /// machine's model, whose kinds the data are written by.
 pub fn scenario(
@@ -238,6 +241,16 @@ pub fn scenario(
     rows: &[Option<Fired>],
     tables: &ModelTables,
 ) -> Result<RunTrace, String> {
+    // docs/adr/0163, D15: what a lift read in the run is the model's choice
+    // of it, and no text is shown to read so, so a run that took one is no
+    // run a lane replays.
+    for (at, state) in behaviour.states.iter().enumerate() {
+        Reading {
+            state,
+            place: at + 1,
+        }
+        .lifts_untaken(tables)?;
+    }
     let mut steps: Vec<Step> = Vec::new();
     let mut said: Vec<Said> = Vec::new();
     let mut inputs: Vec<Input> = Vec::new();
@@ -386,6 +399,48 @@ impl Reading<'_> {
 
     fn refuse(&self, what: &str, value: &Value) -> String {
         format!("state {}: {what}, and TLC printed {value:?}", self.place)
+    }
+
+    /// That no lift has taken, by this state, what the model chose for it to
+    /// read (docs/adr/0163, D15): each choice the datamodel holds for a
+    /// variable's lifts (`Chosen::Lifted`) says whether a lift of the turn
+    /// took it. A run that took one reads a text as the model chose, a value
+    /// or a refusal no text is shown to read as, and is refused by the
+    /// variable; so is a datamodel that holds no such choice.
+    fn lifts_untaken(&self, tables: &ModelTables) -> Result<(), String> {
+        let lifted = || {
+            tables
+                .chosen
+                .iter()
+                .filter(|(_, chosen)| *chosen == Chosen::Lifted)
+                .map(|(id, _)| id)
+        };
+        if lifted().next().is_none() {
+            return Ok(());
+        }
+        let datamodel = self.value("datamodel")?;
+        for id in lifted() {
+            let taken =
+                field_of(&datamodel, id).and_then(|choice| field_of(choice, LIFT_TAKEN_FIELD));
+            match taken {
+                Some(Value::Bool(false)) => {}
+                Some(Value::Bool(true)) => {
+                    return Err(format!(
+                        "state {}: the run takes what a lift reads into `{}` as the model chose \
+                         it, and no text is shown to read so (docs/adr/0163, D15)",
+                        self.place,
+                        id.strip_prefix(LIFT_DATA_PREFIX).unwrap_or(id.as_str())
+                    ))
+                }
+                _ => {
+                    return Err(self.refuse(
+                        &format!("`datamodel.{id}` holds no choice of what a lift reads"),
+                        &datamodel,
+                    ))
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The values the datamodel holds of each `<data>` the environment gives
@@ -1692,6 +1747,81 @@ mod tests {
             Some(object(
                 serde_json::json!({"count": 0, "total": "0", "name": "hi"})
             ))
+        );
+    }
+
+    /// docs/adr/0163, D15: what a variable's lifts read is the model's choice,
+    /// held under a field of its own that says whether a lift took it. A run
+    /// in which none did is a scenario, which says the choice neither as an
+    /// input nor as data a step writes; a run in which one did reads a text
+    /// as no text is shown to read, and is no scenario, by the variable; and
+    /// a datamodel that holds no such choice is refused. Turns red if a run
+    /// through a lift is written as a scenario a lane would replay, if a run
+    /// through none is refused, or if the choice is said as an input or as
+    /// data.
+    #[test]
+    fn a_run_that_takes_a_lifts_choice_is_no_scenario() {
+        let field = format!("{LIFT_DATA_PREFIX}answer");
+        let logged = "[exited |-> <<>>, fired |-> <<5>>, entered |-> <<\"locked\">>, \
+                      called |-> <<[Call_log |-> [line |-> <<104, 105>>]]>>]";
+        let choice = |taken: &str| {
+            format!(
+                "name |-> <<104, 105>>, {field} |-> [{LIFT_TAKEN_FIELD} |-> {taken}, \
+                 read |-> TRUE, value |-> 7, refusal |-> 0]]"
+            )
+        };
+        let mut tables = typed_tables();
+        let int = Held::Integer(Width {
+            signed: false,
+            bits: 8,
+        });
+        if let Some(typed) = tables.typed.as_mut() {
+            typed.push((
+                field.clone(),
+                Held::Record {
+                    alias: field.clone(),
+                    fields: vec![
+                        (LIFT_TAKEN_FIELD.to_string(), Held::Boolean),
+                        ("read".to_string(), Held::Boolean),
+                        ("value".to_string(), int.clone()),
+                        ("refusal".to_string(), int),
+                    ],
+                },
+            ));
+        }
+        tables.chosen = vec![(field.clone(), Chosen::Lifted)];
+        let untaken = typed_report(logged).replace("name |-> <<104, 105>>]", &choice("FALSE"));
+        let run = scenario(&read(&untaken).expect("a behaviour"), &rows(), &tables)
+            .expect("a run through no lift is a scenario");
+        let object = |value: serde_json::Value| value.as_object().cloned().expect("an object");
+        assert!(run.given.deployed.is_empty() && run.given.sampled.is_empty());
+        assert_eq!(
+            run.said[0].datamodel,
+            Some(object(
+                serde_json::json!({"count": 0, "total": "0", "name": "hi"})
+            ))
+        );
+        let taken = typed_report(logged)
+            .replacen("name |-> <<104, 105>>]", &choice("FALSE"), 2)
+            .replace("name |-> <<104, 105>>]", &choice("TRUE"));
+        let why = scenario(&read(&taken).expect("a behaviour"), &rows(), &tables)
+            .expect_err("a run through a lift is no scenario");
+        assert_eq!(
+            why,
+            "state 3: the run takes what a lift reads into `answer` as the model chose it, and \
+             no text is shown to read so (docs/adr/0163, D15)"
+        );
+        let unheld = scenario(
+            &read(&typed_report(logged)).expect("a behaviour"),
+            &rows(),
+            &tables,
+        )
+        .expect_err("a datamodel that holds no choice is refused");
+        assert!(
+            unheld.starts_with(&format!(
+                "state 1: `datamodel.{field}` holds no choice of what a lift reads"
+            )),
+            "{unheld}"
         );
     }
 

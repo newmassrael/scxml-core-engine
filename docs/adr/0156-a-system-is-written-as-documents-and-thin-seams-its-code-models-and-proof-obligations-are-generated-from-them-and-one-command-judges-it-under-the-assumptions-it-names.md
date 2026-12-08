@@ -1530,8 +1530,9 @@ and two items are built otherwise than D17 wrote them.
   `on-full`, `limit` or `outcome` (ADR 0157 D4); a put with no key, of a value into a set, or with no `expr` into a
   map of values that are no list, map or set; an `outcome` that names no `<data>` of the standard enum; a host
   action's argument and a seam's parameter or result that holds a list, a map or a set; a send whose id the machine
-  generates inside a `<foreach>`; a `<sce:lift>` (`Construct::TextLift`, ADR 0163 D15); and, in an algorithm's body,
-  a list, a map or a set a local holds or the body returns, a walk's key, a union local and a `<sce:call>` statement.
+  generates inside a `<foreach>`; a `<sce:lift>` (ADR 0163 D15, lifted by the amendment below); and, in an
+  algorithm's body, a list, a map or a set a local holds or the body returns, a walk's key, a union local and a
+  `<sce:call>` statement.
 - **What a consumer's machine still waits for**: a `<send>` to another machine or to a journal (D3's second item and
   D8), which this amendment does not lift.
 - **Tests**, in `sce-build/src/formal/document_model.rs` unless named:
@@ -1548,6 +1549,39 @@ and two items are built otherwise than D17 wrote them.
   and in `algorithm_terms.rs`, `a_record_local_is_built_whole_and_written_by_field`,
   `a_list_a_parameter_takes_is_walked_by_a_fold_over_it` and
   `a_list_a_body_returns_is_refused_by_name_beside_the_ones_written`.
+
+## Amended: a lift is a choice made as a turn opens (2026-12-08)
+
+A consumer's machines read each text they are handed (a token, a request, an index of releases) by `<sce:lift>`, and
+the lift alone refused each of them whole. Two devices of this record could carry it, and one stands.
+
+- **The device that stands is the environment's choice.** A lift reads a text the model holds no reader of, so what
+  the text reads as is given as every value from outside the machine is: chosen from a finite domain the exploration
+  names, the device of an input, a value the deployment supplies and the turn's instant (ADR 0172 D6). It is ADR 0163
+  D15's nondeterministic choice of a value of the variable's type or of a refusal, and D15's "As built, 2026-12-08"
+  says what is built of it.
+- **An algorithm's operator does not carry it.** An operator is written from a body the build holds, statement by
+  statement (the amendment of 2026-12-07). A lift by a schema has no body: each lane's payload reader reads it. A lift
+  through a text codec is a plan a walker reads (ADR 0163 D8). The build holds no reader of a text to translate for
+  either, and a text of its bound ranges over more values than a run enumerates. The step that replaces the choice
+  is ADR 0163 D15's `Parse_C`, a function the model does not interpret, once it is written.
+- **The choice is made as a turn opens**, not where the lift is written: a block is a function of the datamodel
+  (`Effects.tla`), and `DocSample` is where the model chooses. It is held under a field of the model's own for each
+  variable a lift writes (`Chosen::Lifted`, `_x_lift_<variable>`), no `<data>` of the document and no part of what a
+  run's scenario states. Every lift into the variable through that turn reads it, which each verdict names as a
+  bound beside the values and the refusals the exploration names.
+- **The failure branch is the refusal variable.** A lift raises nothing (ADR 0087, section 2.1), so a refused text
+  reaches no transition on `error.execution`; the model writes the refusal present and leaves the variable.
+- **A run that takes a lift's choice is not judged** where TLC finds one that breaks a property: it is no scenario a
+  lane replays until a text is shown that reads as the model chose (ADR 0163 D15's replay, not built). The
+  validation of a lane's recorded run compares the datamodel whole, and a lane's holds no field of the choice, so a
+  recorded run of a document that lifts waits for the same step.
+- **A document is read as its build reads it.** `model` and each judge take the build's `--limit`, and one function
+  judges an argument against the bound of its parameter for the generator and for the model
+  (`forge::expr::judge_bounded_argument`); a refusal that rests on a bound a name carries says the name and the
+  option that moves it. `sce-build/tests/a_document_is_judged_alike_by_generate_and_by_model.rs` holds the two to one
+  answer over a bundle of documents and over every fixture of the static data model.
+- **Tests**: those ADR 0163 D15 names under "As built, 2026-12-08".
 
 ## Sources
 
