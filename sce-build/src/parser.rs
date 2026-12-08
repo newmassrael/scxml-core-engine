@@ -4685,6 +4685,11 @@ impl SCXMLParser {
             diag_label,
         )?;
 
+        // docs/adr/0111, D1: the open of an instance the host makes on its own
+        // is taken by some transition, or every instance it opens is closed as
+        // unclaimed. Judged once every statement is, since it reads them all.
+        crate::forge::link_dial::refuse_untaken_opens(&model, diag_label)?;
+
         // SCE script-engine requirement — single source of truth. See
         // [`crate::script_engine_analyzer`]. Must run before the
         // `needs_nonstatic_method` derivation below (which reads the

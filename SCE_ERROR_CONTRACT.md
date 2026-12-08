@@ -1155,6 +1155,7 @@ references against a real document and drift silently.
 | `validation/lift-path-bound` | `validation` | no | ADR 0087 §2.4 |
 | `validation/lift-text` | `validation` | no | ADR 0087 §2.1 |
 | `validation/link-dial-invoke` | `validation` | no | ADR 0111 D1 |
+| `validation/link-opened-untaken` | `validation` | no | ADR 0111 D1 |
 | `validation/link-row-typed-twice` | `validation` | no | ADR 0111 D1 |
 | `validation/lower-count-misplaced` | `validation` | `replace_with` | ADR 0086 §15 |
 | `validation/lower-count-past-bound` | `validation` | no | ADR 0086 §15 |

@@ -735,7 +735,8 @@
         "validation/host-handle-scope",
         "validation/host-handle-type",
         "validation/link-dial-invoke",
-        "validation/link-row-typed-twice"
+        "validation/link-row-typed-twice",
+        "validation/link-opened-untaken"
       ]
     },
     "stage": {

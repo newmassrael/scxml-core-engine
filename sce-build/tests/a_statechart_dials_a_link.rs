@@ -45,7 +45,9 @@ const LINKS: &[&str] = &[
 
 /// A `sce-static` document importing the two committed links as `dialed` and
 /// `datagram`, with `peer` a handle of the first and `spare` of the second,
-/// whose root carries `root` and whose one state `s0` carries `state`.
+/// whose root carries `root` and whose one state `s0` carries `state`, then a
+/// transition that claims each instance the host opens of `dialed`
+/// (`validation/link-opened-untaken` refuses a machine with none).
 fn document(root: &str, state: &str) -> String {
     format!(
         r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -58,7 +60,7 @@ fn document(root: &str, state: &str) -> String {
     <data id="spare" sce:type="link:datagram"/>
     <data id="count" sce:type="uint32" expr="0"/>
   </datamodel>
-  <state id="s0">{state}</state>
+  <state id="s0">{state}<transition event="dialed.opened"/></state>
 </scxml>"#
     )
 }

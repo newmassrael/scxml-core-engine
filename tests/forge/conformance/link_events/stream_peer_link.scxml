@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A TCP server link framed by its header's payload_length, holding up to four
+  peers. Its host opens each instance on its own and posts peer.opened, which
+  the machine that imports it claims (docs/adr/0111, D1); stream_peer_server.scxml
+  is that machine. The header refuses no value, so no frame is lost on the way
+  to a row.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="stream_peer_link" version="1.0">
+  <sce:import as="stream_peer_header" src="stream_peer_header.scxml" kind="codec"/>
+  <sce:import as="stream_peer_short" src="stream_peer_short.scxml" kind="codec"/>
+  <sce:import as="stream_peer_bulk" src="stream_peer_bulk.scxml" kind="codec"/>
+  <sce:link-class>tcp</sce:link-class>
+  <sce:framer ref="stream_peer_header" length-field="payload_length"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="4"/>
+  <sce:opened event="peer.opened"/>
+  <sce:closed event="peer.closed"/>
+  <sce:events>
+    <sce:inbound event="peer.keepalive" when="decoded.payload_type === 1"/>
+    <sce:inbound event="peer.short" when="decoded.payload_type === 2" decode="stream_peer_short"/>
+    <sce:inbound event="peer.bulk" when="decoded.payload_type === 3" decode="stream_peer_bulk"/>
+    <sce:inbound event="peer.other"
+                 when="decoded.payload_type !== 1 &amp;&amp; decoded.payload_type !== 2 &amp;&amp; decoded.payload_type !== 3"/>
+  </sce:events>
+</scxml>

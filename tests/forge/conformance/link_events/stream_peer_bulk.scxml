@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Payload of a type-3 frame: two addresses and one whole request, of a bound in
+  the size class a deployment of about 256 KiB allows.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="stream_peer_bulk">
+  <datamodel>
+    <sce:field id="source" sce:type="uint16" sce:byte="0" sce:bit-size="16"/>
+    <sce:field id="target" sce:type="uint16" sce:byte="2" sce:bit-size="16"/>
+    <sce:field id="body" sce:type="bytes" sce:byte="4" sce:bit-size="tail" sce:max-size="262140"/>
+  </datamodel>
+  <sce:test-vector hex="10000123CAFE">
+    <sce:decoded field="source" value="4096"/>
+    <sce:decoded field="target" value="291"/>
+    <sce:decoded field="body" hex="CAFE"/>
+  </sce:test-vector>
+</scxml>

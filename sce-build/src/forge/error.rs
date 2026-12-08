@@ -7345,6 +7345,21 @@ pub enum ValidationError {
         event: String,
         detail: String,
     },
+
+    /// A link a statechart imports that declares the event its host's own open
+    /// of an instance posts (`<sce:opened event>`, docs/adr/0111, D1), where no
+    /// transition of the statechart takes that event by any of its descriptors.
+    /// The open is the handle event of the instance it posts, and a handle event
+    /// no transition takes closes its instance as unclaimed, so every instance
+    /// the host opens is closed the moment it opens. `construct` is the link's
+    /// import as written, `event` the event, and `link` the name the link
+    /// document gives itself. Wire code: `validation/link-opened-untaken`.
+    #[error("{construct}: the link '{link}' posts {event} for each instance its host opens, and no transition of this machine takes {event}, so every instance the host opens is closed as unclaimed the moment it opens; a transition that takes {event} claims it (docs/adr/0111, D1)")]
+    LinkOpenedUntaken {
+        construct: String,
+        event: String,
+        link: String,
+    },
 }
 
 /// [`ValidationError::MalformedCodeIdentifier`]'s message: the token, the
