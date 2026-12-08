@@ -7135,3 +7135,33 @@ The C11 goldens of the codecs it adds to are regenerated (`tests/forge/expected/
   array for the capacity to be the size of. The bound (`sce:max-size`) is held by both.
 - **Nothing encodes a `{codec}_borrowed_t`.** To write one back, fill a `{codec}_t`, or present the view through the
   codec's source table (`{codec}_encode_source`) where the codec is printed from its plan.
+
+## A C11 link hands on the value that borrows where its row's codec lends (ADR 0111, amendment of 2026-12-08)
+
+Landing: the commit that adds this section. It changes a generated C11 link's header and the C11 machine that imports
+such a link; no Rust link or machine moves, and a link none of whose rows decodes by a codec that lends is written as
+it was. Of the committed links, the four whose message `stream_header_message.scxml` decodes change:
+`link_events_stream`, `link_events_stream_blocking`, `link_events_gathered` and `link_events_gathered_blocking`.
+
+- **Which events.** An event every `<sce:inbound>` row of which names a `decode` whose codec has
+  `{codec}_decode_borrowed` (the section above), and none of which names `each`. An event one of whose rows carries
+  the framer's own value, or an entry of a list, is handed on as before, whatever its other rows decode by: the rows
+  of one event carry one type.
+- **`{link}_received_t`: the member of such an event is `const {codec}_borrowed_t *`**, where it was
+  `const {codec}_t *`. A host's `inject` that read the byte string as `value->{field}` and `value->{field}_len` reads
+  `value->{field}.data` and `value->{field}.len`; every other member is read as it was. The view is of the frame
+  where the link received it (the room `{link}_link_pump` was handed, the driver's frame, or the slot of the receive
+  pool under `{link}_link_pump_over`), and stands for as long as that does: for the call, or for as long as a hold of
+  the slot is kept. The link copies no byte of the string, and its pump no longer keeps an array of the string's
+  bound on its stack.
+- **The framer's own value is not lent.** `{link}_deliver` decodes the frame by `{framer}_decode` as before, so a
+  framer that reads its payload holds a copy of it for the call. A link whose frames are long states a framer that is
+  its header alone and reads the payload by a row's codec.
+- **A capacity the deployment gives the byte string (docs/adr/0077 §7) no longer refuses a frame at such a row.** The
+  bound (`sce:max-size`) is held as before; the capacity sizes the array of `{codec}_t`, which the row no longer
+  fills.
+- **A C11 machine that imports the link** aims its record's view where the link's view points
+  (`_row->{field}.data = received->value.{member}->{field}.data`), so under the drive the event's data is read in the
+  frame itself. A post made through `{machine}_post_{link}` keeps the bytes in the slot of the inbox, as it keeps any
+  byte string a record lends. The record, the functions a host calls and what a statechart reads of `_event.data`
+  are unchanged.

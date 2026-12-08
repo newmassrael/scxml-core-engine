@@ -126,7 +126,10 @@ static inline const char *{{ snake_name }}_inbound_name({{ snake_name }}_inbound
 /* An event the receive path injects with the value its row carries
  * (docs/adr/0111, D1): the framer's frame, the value of the codec the row
  * decodes, or an entry of a list of either. `value` holds the member of
- * `event`, valid for the call only (it may view the received bytes). */
+ * `event`, valid for the call only. A member of a `_borrowed_t` type is the
+ * value of a codec that lends its byte string (docs/adr/0111, amendment of
+ * 2026-12-08): the string is a view of the received bytes where they lie, in
+ * the caller's room, the driver's frame or the slot of the receive pool. */
 typedef struct {
     {{ snake_name }}_inbound_t event;
     union {
@@ -367,7 +370,7 @@ static inline size_t {{ snake_name }}_deliver(const uint8_t *data, size_t len,
         size_t behind = 0u;
 {% endif %}
         {{ row.decode.codec_type }} value;
-        sce_forge_codec_status_t row_status = {{ row.decode.codec_prefix }}_decode(&body, &value{% for input in row.decode.inputs %}, {{ input }}{% endfor %});
+        sce_forge_codec_status_t row_status = {{ row.decode.decode_fn }}(&body, &value{% for input in row.decode.inputs %}, {{ input }}{% endfor %});
         if (row_status != SCE_FORGE_CODEC_OK) {
 {% if events.blocks %}
             if (at++ >= *done) {

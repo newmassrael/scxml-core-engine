@@ -751,3 +751,120 @@ fn a_refusing_framer_whose_length_counts_the_frame_keeps_both_refusals() {
         "SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE, read->len, &decoded, true);",
     );
 }
+
+/// docs/adr/0111, amendment of 2026-12-08, "a C11 decode lends the byte string
+/// it reads": the codec of the link's message ends in a byte string its C11
+/// decode lends, so the C11 link decodes the row's value by the decode that
+/// borrows and hands the event on as that value, whose body is a view of the
+/// frame where the link received it. The keepalive carries the framer's own
+/// value, which owns its bytes. The Rust link, whose codec borrows already,
+/// is written as it was.
+///
+/// Red if the row decodes by `stream_header_message_decode`, which copies the
+/// body into an array of its bound on the pump's stack, or if the member the
+/// event is handed on by is of one type and the value decoded of the other.
+#[test]
+fn the_c11_stream_link_decodes_a_message_by_the_decode_that_borrows() {
+    let code = stream_link(Language::C11);
+    assert_has(&code, "#include \"stream_header_message.h\"");
+    assert_has(
+        &code,
+        "        stream_header_message_borrowed_t value;\n        sce_forge_codec_status_t \
+         row_status = stream_header_message_decode_borrowed(&body, &value);",
+    );
+    assert_has(
+        &code,
+        "    const stream_header_message_borrowed_t *ev_stream_message;",
+    );
+    assert_has(
+        &code,
+        "    const stream_header_frame_t *ev_stream_keepalive;",
+    );
+    assert_lacks(&code, "stream_header_message_t");
+    assert_lacks(&code, "stream_header_message_decode(");
+    // The framer's own value is not lent.
+    assert_has(
+        &code,
+        "sce_forge_codec_status_t status = stream_header_frame_decode(&cursor, &decoded);",
+    );
+    assert_lacks(&code, "stream_header_frame_borrowed_t");
+
+    let rust = stream_link(Language::Rust);
+    assert_lacks(&rust, "borrowed_t");
+    assert_lacks(&rust, "decode_borrowed");
+}
+
+/// The committed link with the framer's codec imported a second time, as
+/// `inner`, and `rows` written after its keepalive's row.
+fn stream_link_with(rows: &str) -> String {
+    let edited = read("link_events_stream.scxml")
+        .replace(
+            "  <sce:link-class>tcp</sce:link-class>",
+            "  <sce:import as=\"inner\" src=\"stream_header_frame.scxml\" kind=\"codec\"/>\n  \
+             <sce:link-class>tcp</sce:link-class>",
+        )
+        .replace(
+            r#"    <sce:inbound event="stream.keepalive" when="decoded.payload_type === 1"/>"#,
+            &format!(
+                "    <sce:inbound event=\"stream.keepalive\" when=\"decoded.payload_type === \
+                 1\"/>\n{rows}"
+            ),
+        );
+    assert!(
+        edited.contains("as=\"inner\"") && edited.contains(rows),
+        "the committed link writes what the edit replaces"
+    );
+    let generated = generate_link(&[("link_events_stream.scxml", edited)], Language::C11)
+        .unwrap_or_else(|refused| panic!("the edited stream link generates: {refused}"));
+    let [(_, code)] = generated.files.as_slice() else {
+        panic!("a link with no transmit pool writes one file");
+    };
+    code.clone()
+}
+
+/// The rows of one event carry one type, and the framer's own value is not
+/// lent: an event one of whose rows carries the framer's value is handed on as
+/// the value that owns its bytes by every row, though another of its rows
+/// decodes by a codec that lends, here the framer's codec read again behind
+/// the header. An event whose every row decodes by that codec is handed on as
+/// the value that borrows.
+///
+/// Red if each row decides for itself (the link is then refused in the C11
+/// lane alone, its rows carrying two types), or if no row of the framer's
+/// codec borrows.
+#[test]
+fn an_event_a_row_of_which_carries_the_framer_s_value_is_handed_on_as_the_value_that_owns() {
+    let owned = stream_link_with(
+        "    <sce:inbound event=\"stream.nested\" when=\"decoded.payload_type === 3\"/>\n    \
+         <sce:inbound event=\"stream.nested\" when=\"decoded.payload_type === 4\" \
+         decode=\"inner\"/>",
+    );
+    assert_has(&owned, "    const stream_header_frame_t *ev_stream_nested;");
+    assert_has(
+        &owned,
+        "        stream_header_frame_t value;\n        sce_forge_codec_status_t row_status = \
+         stream_header_frame_decode(&body, &value);",
+    );
+    assert_lacks(&owned, "stream_header_frame_borrowed_t");
+    assert_lacks(&owned, "stream_header_frame_decode_borrowed(");
+    // The message, each row of which decodes by a codec that lends, borrows
+    // as it does in the committed link.
+    assert_has(
+        &owned,
+        "    const stream_header_message_borrowed_t *ev_stream_message;",
+    );
+
+    let lent = stream_link_with(
+        "    <sce:inbound event=\"stream.nested\" when=\"decoded.payload_type === 4\" \
+         decode=\"inner\"/>",
+    );
+    assert_has(
+        &lent,
+        "    const stream_header_frame_borrowed_t *ev_stream_nested;",
+    );
+    assert_has(
+        &lent,
+        "        stream_header_frame_borrowed_t value;\n        sce_forge_codec_status_t \
+         row_status = stream_header_frame_decode_borrowed(&body, &value);",
+    );
+}

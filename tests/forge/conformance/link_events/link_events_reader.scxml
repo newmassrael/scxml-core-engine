@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine that imports a link whose row carries a byte string its codec
+  lends (docs/adr/0111, D2, amendment of 2026-12-08): link_events_stream.scxml,
+  as `stream`. The message of a frame is an address and the body after it, as
+  stream_header_message.scxml decodes them, and the body reaches the machine
+  as a view of the frame where the link received it. The content of the
+  transition on stream.message keeps the address and a copy of the body in
+  variables of their own, which a later frame read where the first was does
+  not change; a keepalive is counted.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_reader" initial="reading">
+  <sce:import kind="link" src="link_events_stream.scxml" as="stream"/>
+  <datamodel>
+    <data id="messages" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="keepalives" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="address" sce:type="uint16" expr="0" sce:direction="out"/>
+    <data id="body" sce:type="bytes[4096]" expr="''" sce:direction="out"/>
+  </datamodel>
+  <state id="reading">
+    <transition event="stream.message">
+      <assign location="messages" expr="messages + 1"/>
+      <assign location="address" expr="_event.data.address"/>
+      <assign location="body" expr="_event.data.body"/>
+    </transition>
+    <transition event="stream.keepalive">
+      <assign location="keepalives" expr="keepalives + 1"/>
+    </transition>
+    <transition event="stop" target="stopped"/>
+  </state>
+  <final id="stopped"/>
+</scxml>

@@ -4776,14 +4776,16 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
-    # docs/adr/0111, D2, as amended 2026-12-08: two machines that receive the
+    # docs/adr/0111, D2, as amended 2026-12-08: three machines that receive the
     # events the rows of the links they import raise, under the drive
     # (`_receive_<link>`) and off it (`_post_<link>`), so the deployment
     # declares an inbox (SCE_MAX_INBOX), on the host's atomics. The documents are
-    # shared with the Rust arm
-    # (backends/rust/forge-conformance/tests/forge_link_events.rs), in
-    # tests/forge/conformance/link_events/, beside the links they import and the
-    # codecs those read. Each machine's header includes its link's by the sibling
+    # in tests/forge/conformance/link_events/, beside the links they import and
+    # the codecs those read, and the first two are shared with the Rust arm
+    # (backends/rust/forge-conformance/tests/forge_link_events.rs). The third,
+    # link_events_reader, imports a link whose row decodes by a codec that lends
+    # its byte string (the amendment's "a C11 decode lends the byte string it
+    # reads"). Each machine's header includes its link's by the sibling
     # convention, so the links and their codecs are generated as one set, in the
     # order that puts what a document imports before it, into a directory of
     # their own.
@@ -4797,11 +4799,16 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         SCXML_FILE "${_ROW_LINKS_FIXTURES}/link_events_notes.scxml"
         STAGE_ALSO link_events_noted.scxml link_events_frame.scxml link_events_note.scxml
     )
+    sce_generate_static_integration_c_test(link_events_reader "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${_ROW_LINKS_FIXTURES}/link_events_reader.scxml"
+        STAGE_ALSO link_events_stream.scxml stream_header_frame.scxml stream_header_message.scxml
+    )
     set(_ROW_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_row_links")
     file(MAKE_DIRECTORY "${_ROW_LINKS_DIR}")
     set(_ROW_LINKS_DOCUMENTS "")
     foreach(_document link_events_frame link_events_item link_events_batch link_events_greeting
-                      link_events_session link_events_note link_events_noted)
+                      link_events_session link_events_note link_events_noted
+                      stream_header_frame stream_header_message link_events_stream)
         list(APPEND _ROW_LINKS_DOCUMENTS "${_ROW_LINKS_FIXTURES}/${_document}.scxml")
     endforeach()
     sce_codegen_generation(_ROW_LINKS
@@ -4813,6 +4820,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         integration/test_a_machine_receives_the_rows_of_its_links.c
         ${INTEGRATION_C_TEST_link_events_sessions_SOURCES}
         ${INTEGRATION_C_TEST_link_events_notes_SOURCES}
+        ${INTEGRATION_C_TEST_link_events_reader_SOURCES}
         ${_ROW_LINKS_SOURCES}
         ${_ROW_LINKS_HEADERS}
         "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/tests/conformance/sce_atomic_host.c"

@@ -71,12 +71,16 @@ pub(super) struct LinkInboundRow {
 /// The codec an `<sce:inbound decode>` row decodes its value by.
 #[derive(Debug, Clone, serde::Serialize)]
 pub(super) struct LinkRowDecode {
-    /// The codec's value type: Rust `Pascal`, C11 `snake_t`.
+    /// The type the row's value is decoded into: Rust `Pascal`; C11 `snake_t`,
+    /// or `snake_borrowed_t` where the link hands the event's value on as the
+    /// value that borrows its byte string
+    /// ([`crate::forge::link_rows::c11_value_is_lent`]).
     codec_type: String,
     /// Where a value the codec refuses was refused ([`LinkRefusalPath`]).
     path: LinkRefusalPath,
-    /// The codec's function prefix in C11 (`snake`, for `snake_decode`).
-    codec_prefix: String,
+    /// The C11 function that decodes it into `codec_type`: `snake_decode`, or
+    /// `snake_decode_borrowed` for the value that borrows.
+    decode_fn: String,
     /// Each flag input its decode takes, in its order: the row's `<sce:input>`
     /// expression over the local `decoded`, in the target language.
     inputs: Vec<String>,
@@ -427,6 +431,15 @@ pub(super) fn resolve(
                 format!("its <sce:inbound event=\"{}\"> row: {why}", row.event),
             )
         })?;
+        // docs/adr/0111, amendment of 2026-12-08: a C11 link hands an event's
+        // value on as the value that borrows its byte string where every row
+        // of the event decodes by a codec that has that decode.
+        let lent = matches!(lang, Language::C11)
+            && crate::forge::link_rows::c11_value_is_lent(m, &row.event, |alias| {
+                imports
+                    .iter()
+                    .any(|import| import.alias == alias && import.c11_lends_bytes)
+            });
         let decode = if row.decode.is_some() {
             let mut inputs = Vec::with_capacity(judged.inputs.len());
             for input in &judged.inputs {
@@ -463,10 +476,21 @@ pub(super) fn resolve(
                 }
                 row_paths.push(path.clone());
             }
+            let (codec_type, decode_fn) = if lent {
+                (
+                    super::c11_borrowed_type(&codec.namespace),
+                    super::c11_decode_borrowed(&codec.namespace),
+                )
+            } else {
+                (
+                    codec.member_type.clone(),
+                    format!("{}_decode", codec.namespace),
+                )
+            };
             Some(LinkRowDecode {
-                codec_type: codec.member_type.clone(),
+                codec_type,
                 path,
-                codec_prefix: codec.namespace.clone(),
+                decode_fn,
                 inputs,
             })
         } else {
@@ -497,7 +521,11 @@ pub(super) fn resolve(
                 }
             }
             None => RowValue {
-                value_type: codec.member_type.clone(),
+                value_type: if lent {
+                    super::c11_borrowed_type(&codec.namespace)
+                } else {
+                    codec.member_type.clone()
+                },
                 borrowed: codec.codec_is_borrowed,
                 include: codec.include_stmt.clone(),
             },

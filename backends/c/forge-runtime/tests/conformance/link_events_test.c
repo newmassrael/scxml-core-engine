@@ -389,12 +389,22 @@ static sce_forge_link_t stream_on(stream_t *stream) {
 /* What a pump of a stream link read, in the order it read it: each event, or
  * each refusal with its path, reason, codec status, the framer's value of its
  * header where it read it (`header` -1 otherwise), how many bytes it had read
- * and, for a link whose header can be refused, whether it closes. */
+ * and, for a link whose header can be refused, whether it closes.
+ * `room` is where the pump reads its frames, where a test says it: a message's
+ * body is then looked for in it, and `viewed` says it lies there, `bodies`
+ * where, `body_lens` how long it is and `edges` its first byte and its
+ * last. */
 #define STREAM_HEARD 8
 
 typedef struct {
+    const uint8_t *room;
+    size_t room_len;
     char kinds[STREAM_HEARD]; /* 'e' an event, 'r' a refusal */
     int values[STREAM_HEARD]; /* an event's value; a refusal's header */
+    bool viewed[STREAM_HEARD];
+    size_t bodies[STREAM_HEARD];
+    size_t body_lens[STREAM_HEARD];
+    int edges[STREAM_HEARD]; /* a body's first byte, then its last */
     int paths[STREAM_HEARD];
     int reasons[STREAM_HEARD];
     sce_forge_codec_status_t statuses[STREAM_HEARD];
@@ -413,9 +423,20 @@ static void heard_stream(void *ctx, const link_events_stream_received_t *receive
     size_t at = stream_heard_next(heard);
     (void)decoded;
     heard->kinds[at] = 'e';
-    heard->values[at] = received->event == LINK_EVENTS_STREAM_INBOUND_STREAM_MESSAGE
-                            ? (int)received->value.ev_stream_message->address
-                            : -2;
+    heard->values[at] = -2;
+    if (received->event == LINK_EVENTS_STREAM_INBOUND_STREAM_MESSAGE) {
+        /* docs/adr/0111, amendment of 2026-12-08: the message's body is a view
+         * of the frame, where the link received it. */
+        const sce_forge_bytes_view_t body = received->value.ev_stream_message->body;
+        const uintptr_t start = (uintptr_t)(const void *)heard->room;
+        const uintptr_t where = (uintptr_t)(const void *)body.data;
+        heard->values[at] = (int)received->value.ev_stream_message->address;
+        heard->viewed[at] =
+            heard->room != NULL && body.data != NULL && where >= start && where - start < heard->room_len;
+        heard->bodies[at] = heard->viewed[at] ? (size_t)(where - start) : 0u;
+        heard->body_lens[at] = body.len;
+        heard->edges[at] = body.len != 0u ? ((int)body.data[0] << 8) | (int)body.data[body.len - 1u] : -1;
+    }
 }
 
 static void refused_stream(void *ctx, const link_events_stream_refusal_t *refusal) {
@@ -468,6 +489,8 @@ static void a_stream_is_read_by_the_length_its_framer_s_header_states(void) {
     len += header_frame(bytes + len, 2, 0x01, 1);  /* too short for its address */
     len += header_frame(bytes + len, 1, 0, 0);
     memset(&heard, 0, sizeof heard);
+    heard.room = slot;
+    heard.room_len = sizeof slot;
     stream.bytes = bytes;
     stream.len = len;
     stream.at = 0;
@@ -479,6 +502,8 @@ static void a_stream_is_read_by_the_length_its_framer_s_header_states(void) {
     CHECK(injected == 3 && heard.count == 6, "three events and three refusals, in the stream's order");
     CHECK(heard.kinds[0] == 'e' && heard.values[0] == -2, "the keepalive first");
     CHECK(heard.kinds[1] == 'e' && heard.values[1] == 0x0123, "the message, decoded behind the header");
+    CHECK(heard.viewed[1] && heard.bodies[1] == 10u && heard.body_lens[1] == 4u && heard.edges[1] == 0xAADD,
+          "its body is lent where the frame was read, behind the header and the address, and copied nowhere");
     CHECK(heard.kinds[2] == 'r' && heard.paths[2] == LINK_EVENTS_STREAM_REFUSAL_PATH_STREAM_HEADER_FRAME &&
               heard.reasons[2] == LINK_EVENTS_STREAM_REFUSAL_REASON_OVERSIZE && heard.values[2] == -1,
           "the oversize frame is read past, and the instance stays open");
@@ -1255,6 +1280,8 @@ typedef struct {
     sce_slot_index_t frames[GATHERED_HEARD];
     bool lent[GATHERED_HEARD];
     size_t offsets[GATHERED_HEARD];
+    size_t bodies[GATHERED_HEARD]; /* where in the test's storage a message's body lies; SIZE_MAX outside it */
+    size_t body_lens[GATHERED_HEARD];
     int paths[GATHERED_HEARD];
     int reasons[GATHERED_HEARD];
     sce_forge_codec_status_t statuses[GATHERED_HEARD];
@@ -1300,8 +1327,17 @@ static void heard_gathered(void *ctx, sce_slot_index_t frame, const link_events_
     gathered_heard_t *heard = (gathered_heard_t *)ctx;
     (void)decoded;
     if (received->event == LINK_EVENTS_GATHERED_INBOUND_GATHERED_MESSAGE) {
-        (void)gathered_heard_event(heard, frame, (int)received->event,
-                                   (int)received->value.ev_gathered_message->address);
+        /* docs/adr/0111, amendment of 2026-12-08: the message's body is a view
+         * of the frame, which lies in the slot the pool lent. */
+        const sce_forge_bytes_view_t body = received->value.ev_gathered_message->body;
+        const uintptr_t start = (uintptr_t)(const void *)heard->arena;
+        const uintptr_t where = (uintptr_t)(const void *)body.data;
+        const size_t at =
+            gathered_heard_event(heard, frame, (int)received->event, (int)received->value.ev_gathered_message->address);
+        heard->bodies[at] = body.data != NULL && where >= start && where - start < heard->arena_len
+                                ? (size_t)(where - start)
+                                : SIZE_MAX;
+        heard->body_lens[at] = body.len;
         if (heard->hold) {
             CHECK(link_events_rx_pool_over_hold(heard->pool, frame), "an event takes a hold of its frame's slot");
         }
@@ -1360,6 +1396,8 @@ static void a_stream_s_frames_are_handed_on_in_the_slots_of_its_receive_pool(voi
           "the keepalive first, in a slot the delivery holds");
     CHECK(heard.kinds[1] == 'e' && heard.values[1] == 0x0123 && heard.lent[1],
           "the message, decoded where the world wrote it");
+    CHECK(heard.bodies[1] == heard.offsets[1] + 10u && heard.body_lens[1] == 1u,
+          "its body is lent in the slot of the pool, behind the header and the address, and copied nowhere");
     CHECK(heard.kinds[2] == 'r' && heard.paths[2] == LINK_EVENTS_GATHERED_REFUSAL_PATH_STREAM_HEADER_FRAME &&
               heard.reasons[2] == LINK_EVENTS_GATHERED_REFUSAL_REASON_OVERSIZE &&
               heard.statuses[2] == SCE_FORGE_CODEC_OK && !heard.headers[2],
@@ -1422,6 +1460,9 @@ static void an_event_that_holds_its_frame_s_slot_keeps_it_until_its_release(void
     CHECK(heard.lent[2] && memcmp(arena + heard.offsets[1], bytes + 11, 11) == 0 &&
               memcmp(arena + heard.offsets[2], bytes + 22, 11) == 0,
           "each held frame lies in its slot as the wire carried it");
+    CHECK(heard.bodies[1] == heard.offsets[1] + 10u && heard.body_lens[1] == 1u && arena[heard.bodies[1]] == 0xA2 &&
+              heard.bodies[2] == heard.offsets[2] + 10u && heard.body_lens[2] == 1u && arena[heard.bodies[2]] == 0xA3,
+          "the body an event was handed is in the slot its hold keeps, for as long as it keeps it");
 
     CHECK(link_events_rx_pool_over_release(&pool, heard.frames[1]) &&
               link_events_rx_pool_over_release(&pool, heard.frames[2]) &&

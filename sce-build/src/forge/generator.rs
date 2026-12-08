@@ -829,6 +829,15 @@ pub struct ImportContext {
     #[serde(skip)]
     pub codec_may_exceed_capacity: bool,
 
+    /// docs/adr/0111, amendment of 2026-12-08: `true` when the generation is
+    /// for C11 and the imported codec has a byte string its decode lends
+    /// ([`CodecModel::c11_lent_bytes`]), so its header declares
+    /// `{codec}_borrowed_t` and `{codec}_decode_borrowed`, which a link decodes
+    /// a row's value by. `false` on every other backend and for non-codec
+    /// imports.
+    #[serde(skip)]
+    pub c11_lends_bytes: bool,
+
     /// ADR 0049: `true` when the imported codec's Rust view (`{Codec}View`)
     /// carries a `<'a>` lifetime — [`Self::codec_is_borrowed`] plus any bounded
     /// list, which a view holds as a span of the wire bytes. A parent that
@@ -2246,6 +2255,7 @@ fn resolve_single_import(
         kotlin_printed: false,
         c11_printed: false,
         codec_may_exceed_capacity: false,
+        c11_lends_bytes: false,
         codec_view_is_borrowed: false,
         codec_view_reaches_no_chain: false,
         codec_has_source: false,
@@ -60901,6 +60911,7 @@ mod tests {
             kotlin_printed: false,
             c11_printed: false,
             codec_may_exceed_capacity: false,
+            c11_lends_bytes: false,
             codec_view_is_borrowed: false,
             codec_view_reaches_no_chain: false,
             codec_has_source: false,
@@ -61868,6 +61879,7 @@ mod tests {
                 kotlin_printed: false,
                 c11_printed: false,
                 codec_may_exceed_capacity: false,
+                c11_lends_bytes: false,
                 codec_view_is_borrowed: false,
                 codec_view_reaches_no_chain: false,
                 codec_has_source: false,
@@ -61964,6 +61976,7 @@ mod tests {
                 kotlin_printed: false,
                 c11_printed: false,
                 codec_may_exceed_capacity: false,
+                c11_lends_bytes: false,
                 codec_view_is_borrowed: false,
                 codec_view_reaches_no_chain: false,
                 codec_has_source: false,

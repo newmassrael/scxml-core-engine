@@ -841,6 +841,9 @@ struct RowValue {
 struct LinkRows {
     rows: Vec<(String, Derived)>,
     events: Vec<String>,
+    /// The events of `events` whose value a C11 link hands on as the value
+    /// that borrows its byte string ([`c11_value_is_lent`]).
+    lent: Vec<String>,
     /// The name the document of the link's framer gives itself, where the link
     /// declares rows.
     framer: String,
@@ -886,6 +889,36 @@ struct LinkRefusal {
     path: (String, EnumModel),
 }
 
+/// Whether a C11 link hands the value of its event `event` on as the value
+/// that borrows its byte string (docs/adr/0111, amendment of 2026-12-08, "a
+/// C11 decode lends the byte string it reads"): every row of the event decodes
+/// its value by a codec whose C11 decode lends one, which `lends` answers of
+/// the alias the link imports the codec under
+/// ([`crate::forge::model::CodecModel::c11_lent_bytes`]).
+///
+/// The rows of one event carry one type, and the framer's own value is not
+/// lent, so an event one of whose rows carries the framer's value is handed on
+/// as the value that owns its bytes by every row, whatever codec another of
+/// its rows decodes by. An entry of a list is of a codec read by a moving
+/// cursor, which lends nothing.
+///
+/// The link's generation and the coupling of a machine that imports the link
+/// both read it here, so the member a link declares for an event and the
+/// member a machine reads are of one type.
+pub(crate) fn c11_value_is_lent(
+    link: &LinkModel,
+    event: &str,
+    lends: impl Fn(&str) -> bool,
+) -> bool {
+    let mut rows = link
+        .inbound
+        .iter()
+        .filter(|row| row.event == event)
+        .peekable();
+    rows.peek().is_some()
+        && rows.all(|row| row.each.is_none() && row.decode.as_deref().is_some_and(&lends))
+}
+
 /// What a machine's own imports give the typing of a link it imports: the
 /// record a handle is, under the alias it holds it by, and the records
 /// `sce:std/link/opened.scxml`, `sce:std/link/link_refusal.scxml` and
@@ -917,6 +950,7 @@ fn link_rows(
     let mut out = LinkRows {
         rows: Vec::new(),
         events: Vec::new(),
+        lent: Vec::new(),
         framer: String::new(),
         refusal: None,
         signal: None,
@@ -942,6 +976,10 @@ fn link_rows(
     })?;
     out.framer.clone_from(&framer.model.name);
     let mut values: Vec<(String, RowValue)> = Vec::new();
+    // docs/adr/0111, amendment of 2026-12-08: the codecs a row decodes by whose
+    // C11 decode lends a byte string, each by the alias the link imports it
+    // under.
+    let mut lending: Vec<&str> = Vec::new();
     for row in &link.inbound {
         let in_row = |why: String| {
             Untyped::Link(format!(
@@ -958,6 +996,11 @@ fn link_rows(
             })?),
             None => None,
         };
+        if let (Some(named), Some(read)) = (row.decode.as_deref(), decoded.as_ref()) {
+            if read.model.c11_lent_bytes().is_some() && !lending.contains(&named) {
+                lending.push(named);
+            }
+        }
         let codec = decoded.as_ref().unwrap_or(&framer);
         let alias = row.decode.as_deref().unwrap_or(&link.framer);
         let judged = judge(
@@ -1064,6 +1107,9 @@ fn link_rows(
             &crate::forge::sensitivity::FieldMarks::new(),
             scope,
         );
+        if c11_value_is_lent(link, &event, |codec| lending.contains(&codec)) {
+            out.lent.push(event.clone());
+        }
         out.events.push(event.clone());
         out.rows.push((event, record));
     }
@@ -1536,6 +1582,7 @@ pub fn type_rows(
             model.events.insert(event);
         }
         model.link_kinds[index].rows = read.events;
+        model.link_kinds[index].lent_rows = read.lent;
         model.link_kinds[index].framer = read.framer;
         if let Some(((path, held), codecs)) = named {
             model
@@ -1636,5 +1683,89 @@ fn refusal(link: &str, alias: &str, untyped: Untyped) -> ForgeError {
             ),
         }
         .into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::c11_value_is_lent;
+    use crate::forge::model::{ForgeDocument, LinkModel};
+
+    /// A link whose framer is `frame` and whose rows are `rows`.
+    fn link(rows: &str) -> LinkModel {
+        let text = format!(
+            r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="lending" version="1.0">
+  <sce:import as="frame" src="frame.scxml" kind="codec"/>
+  <sce:import as="message" src="message.scxml" kind="codec"/>
+  <sce:import as="note" src="note.scxml" kind="codec"/>
+  <sce:import as="batch" src="batch.scxml" kind="codec"/>
+  <sce:link-class>udp</sce:link-class>
+  <sce:framer ref="frame"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:events>
+{rows}
+  </sce:events>
+</scxml>"##
+        );
+        let label = crate::DocumentLabel {
+            identifier: "lending",
+            diagnostic_label: "lending.scxml",
+        };
+        match crate::forge::parser::parse_forge(&text, label) {
+            Ok(Some(ForgeDocument::Link(link))) => link,
+            other => panic!("the link parses: {other:?}"),
+        }
+    }
+
+    /// docs/adr/0111, amendment of 2026-12-08, "a C11 decode lends the byte
+    /// string it reads": an event's value is the one that borrows where every
+    /// row of the event decodes by a codec that lends. Red if one row of
+    /// several decides for the event (`any` for `all`), if a row that
+    /// carries the framer's own value or an entry of a list is taken for one
+    /// that lends, or if an event the link does not raise is.
+    #[test]
+    fn an_event_s_value_borrows_where_every_row_of_it_decodes_by_a_codec_that_lends() {
+        let lends = |codec: &str| codec == "message" || codec == "frame";
+        let rows = link(
+            r##"    <sce:inbound event="one.message" when="decoded.kind === 1" decode="message"/>
+    <sce:inbound event="two.message" when="decoded.kind === 2" decode="message"/>
+    <sce:inbound event="two.message" when="decoded.kind === 3" decode="message"/>
+    <sce:inbound event="one.note" when="decoded.kind === 4" decode="note"/>
+    <sce:inbound event="mixed" when="decoded.kind === 5" decode="message"/>
+    <sce:inbound event="mixed" when="decoded.kind === 6" decode="note"/>
+    <sce:inbound event="framed" when="decoded.kind === 7"/>
+    <sce:inbound event="nested" when="decoded.kind === 8"/>
+    <sce:inbound event="nested" when="decoded.kind === 9" decode="frame"/>
+    <sce:inbound event="each.item" when="decoded.kind === 10" decode="batch" each="items"/>"##,
+        );
+        assert!(c11_value_is_lent(&rows, "one.message", lends));
+        assert!(c11_value_is_lent(&rows, "two.message", lends));
+        assert!(
+            !c11_value_is_lent(&rows, "one.note", lends),
+            "a codec that lends nothing hands on the value that owns its bytes"
+        );
+        assert!(
+            !c11_value_is_lent(&rows, "mixed", lends),
+            "one row that lends does not decide for the event"
+        );
+        assert!(
+            !c11_value_is_lent(&rows, "framed", lends),
+            "the framer's own value is not lent"
+        );
+        assert!(
+            !c11_value_is_lent(&rows, "nested", lends),
+            "an event one of whose rows carries the framer's value is handed on as that value"
+        );
+        assert!(
+            !c11_value_is_lent(&rows, "each.item", |_| true),
+            "an entry of a list is of a codec read by a moving cursor"
+        );
+        assert!(
+            !c11_value_is_lent(&rows, "unraised", |_| true),
+            "an event no row raises has no value"
+        );
     }
 }
