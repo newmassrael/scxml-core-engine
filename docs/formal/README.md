@@ -373,7 +373,8 @@ judge runs, TLC's and Apalache's, is sized from that one memory (`auto` by defau
 memory available), never by the tool's launcher or the machine. The judge is
 one command of the code generator (docs/adr/0146), which another repository runs on its own manifest at the revision it
 pins, as this one does; `sce-build/tests/fixtures/formal_consumer` is a manifest shaped like a consumer's, judged by the
-same gate. The judge's own checks are the unit tests of `sce-build/src/formal`.
+same gate, and what such a repository writes is "A repository's own models and runs" below. The judge's own checks are
+the unit tests of `sce-build/src/formal`.
 
 A model's `symbolic` names runs that hold whose every reachable state Apalache checks again, at the run's parameters,
 for the invariants a configuration names (docs/adr/0156, D17): a run's configuration, whose module Apalache checks
@@ -591,8 +592,9 @@ refusal would show nothing the part does.
 declaration of the whole manifest. A unit of the parts is every run, recorded, observed or of a door, of one model
 under one of its configurations. A unit of a document weighs one: the seven lanes' runs of a document ask the
 checkers the same runs, which one judgement makes once, so a part holds every lane's run of its document and Apalache
-validates it once there (ADR 0156, "Decided in order step 2a (D17)", item 17). A unit of a door's runs alone weighs
-none, since TLC alone judges them in a second or two, and rides in a part beside a document's. Apalache's validation
+validates it once there (ADR 0156, "Decided in order step 2a (D17)", item 17). A unit of a door's runs alone, or of
+event runs alone, weighs none, since TLC alone judges them in a second or two, and rides in a part beside a
+document's. Apalache's validation
 is the judgement's time, up to about 1300 s for `W3CTest570`, so the gate `formal-traces` runs in one job of
 `formal-traces.yml` per unit of a document, eight today, and gives the judge 14000 megabytes, an Apalache heap of
 8400.
@@ -631,6 +633,15 @@ the run whose host dropped a handle is a behaviour under `HostHandle_with_drops.
 `HostHandle.cfg`, whose assumption `HostEndsExplicitly` lets no behaviour drop one. A step's `after`, its place
 among the machine's steps, is no state of the door's model, and the judge reads none.
 
+A run of code that is no document's is `traces.json`'s `events` (ADR 0211, D8 to D12): a file of the event run format
+(`schemas/sce-event-run.v1.schema.json`, `sce-build/src/formal/event_run.rs`), read as a behaviour of a model a person
+wrote through a map module its repository writes. The judge (`sce-build/src/formal/traces/events.rs`) knows nothing of
+the model: it writes the cursor every trace module has (`traces/cursor.rs`, which writes a door's and a link table's
+too), applies the map's step to the event at the cursor, and holds every step to the model's next-state relation, so
+no map makes it accept a run the model has not. This repository declares none in `docs/formal/traces.json`; the
+fixture `sce-build/tests/fixtures/formal_events` is judged by the first part of the gate, and "A repository's own
+models and runs" below is how one is written.
+
 The events that may come from outside a generated document's model are its `Outside`, a set of event values, each
 the variant tagged by its name (`Variant("Ev_session_2eopen", UNIT)`, the name's bytes kept where they are a letter or
 a digit and written in hex after `_` where not), which a configuration cannot write. A run of `traces.json` (and of
@@ -668,6 +679,224 @@ Each lane records its runs with the command below, and the same tests hold each 
 
 A lane's run of a document is judged against the one model of that document, and these documents leave a run's steps
 no choice, so the lanes' runs of one document differ only in their lane.
+
+## A repository's own models and runs (ADR 0211)
+
+Everything above is judged of this repository by commands another repository runs on its own files (ADR 0146). This
+section is what such a repository writes. It pins one thing, the revision of this repository whose `sce-codegen` it
+builds or installs; the tools are that revision's (`sce-codegen formal install` fetches them, and a manifest that
+names a tool is refused), and so are the modules of the semantics, which the judge stages into every run. A judge
+reads the manifest it is given, every `.tla` and `.cfg` of the manifest's directory, and nothing of this repository's
+tree.
+
+### One manifest is one judgement
+
+`--manifest` names one file. A repository that keeps its models in several directories keeps a manifest in each and
+runs the judge once for each; a directory is a universe of modules, and a manifest in a directory under another's
+reads nothing of the one above.
+
+```sh
+sce-codegen formal install
+for manifest in formal/models.json formal/*/models.json; do
+    sce-codegen formal models --manifest "$manifest" || exit $?
+done
+sce-codegen formal traces --manifest formal/trace/traces.json || exit $?
+```
+
+The judge's exit is its own, and a gate reads it and nothing TLC printed:
+
+| Exit | Record | It means |
+|---|---|---|
+| 0 | none | every run answered as the manifest declares |
+| 1 | `formal/declaration` | the manifest is not as its directory is; no tool was run |
+| 1 | `formal/verdict` | a tool ran, and a run answered otherwise than declared |
+| 15 | `formal/tool-unavailable`, `formal/tool-out-of-memory` | a tool could not run: nothing was judged, no pass |
+
+TLC's status is what the judge reads of each run, never what it leaves with: 0 for a run declared to hold, at the
+count of distinct states the run records; 12 naming the invariant for a run that names one; 13 for a run that names a
+property; 150, SANY refusing a module, reported with what SANY said of it and where. `--record` writes into the
+manifest the count each holding run's search measured, and the judgements after it hold the run to that count. With
+`--error-format=json` the standard error carries one record, whose lines are the runs that failed.
+
+### A models manifest, as it stands
+
+The keys are those of `schemas/sce-formal-models.v1.schema.json`, and the rules those listed under "Running them":
+every module and configuration of the directory declared, a holding run recording its states, each part taken out by a
+run. Three things are worth knowing before the first run.
+
+- **A violating run may share its configuration's properties with the holding run.** A run that names `property: P`
+  may check other properties beside it. The judge runs the configuration as written, which must answer that a
+  property is violated, and then `P` alone, which must be violated too; a `P` that holds alone is refused, since the
+  violation is another property's (D4). TLC names a violated action property by the place of its formula and a
+  temporal property by nothing, so no reading of its output says which it was.
+- **A generated model is regenerated when the pin moves.** Each module `sce-codegen model` writes names the modules
+  of the semantics it was written against (`\* sce-semantics-sha256: ...`). The judge refuses one written against
+  others than it carries before any tool runs, by name: `Transport.tla was written by sce-codegen model against
+  other semantics modules than this judge carries (...): regenerate it at this revision`. Run `sce-codegen model` on
+  the document again, with the options it was written with, and commit what it writes (D6).
+- **What a model refines may have runs of its own.** `refines` names any module the manifest declares, and that
+  module may refine a third; `abstract` says only that a module has no run. A holding run of the refining model
+  gives no part of a model it refines another value than the one that keeps the part in (D14).
+
+```json
+{
+  "v": 1,
+  "models": [
+    {
+      "module": "Service",
+      "decision": "docs/decisions/0007",
+      "parts": {"Gate": "TRUE"},
+      "no_progress": "a promise of what may not happen",
+      "runs": [
+        {"config": "Service.cfg", "expect": "holds", "states": 1280},
+        {"config": "Service_without_gate.cfg", "expect": "violates", "property": "OnceOnly", "without": "Gate"}
+      ]
+    },
+    {
+      "module": "Preset",
+      "decision": "docs/decisions/0009",
+      "refines": "Service",
+      "promise": "Refines",
+      "no_progress": "as Service",
+      "runs": [
+        {"config": "Preset.cfg", "expect": "holds", "states": 5412}
+      ]
+    }
+  ]
+}
+```
+
+Here `Service_without_gate.cfg` is `Service.cfg` with `Gate = FALSE`, its `PROPERTIES` unchanged: of the properties it
+checks, the run names the one the missing part breaks.
+
+### A run of code that is no document's: `events`
+
+A repository whose code is written by hand, a C interface say, reads its runs against a model it wrote by hand with
+the same command. It writes three things, and no cursor, no acceptance invariant, no program that runs TLC and no
+reader of TLC's output: those are the judge's, the same for every model (D7).
+
+**The run** is a file of JSON Lines (`schemas/sce-event-run.v1.schema.json`), which the repository's recorder writes.
+The first line is the header, `{"v": 1, "lost": 0}`, perhaps with `"constants"`, what the recorder knows of the
+model's constants before the run starts; a run whose recorder lost an event judges nothing and is refused. Every other
+line is one event: an object with `"event"`, its kind, and whatever fields the kind has, each a string of printable
+ASCII, a 32-bit integer, a boolean, a list or an object of them. Places count the events from 0.
+
+```jsonl
+{"v": 1, "lost": 0, "constants": {"Quota": 2}}
+{"event": "open", "who": "p1"}
+{"event": "want", "who": "p1", "token": "t1"}
+{"event": "take", "who": "p1"}
+{"event": "leave", "who": "p1"}
+```
+
+**The map module** is a module of TLA+ beside the manifest that extends the model and says what step of it each event
+is. The judge gives it one event at a time, as a record with the event's fields, and it answers with an action (the
+fixture's, in part):
+
+```tla
+---- MODULE DeskTrace ----
+EXTENDS Desk                      \* the model: Init, Next, vars, and its actions
+CONSTANT Events                   \* the run's events, given by the judge (map.events)
+VARIABLE wanted                   \* what the map remembers between two events
+
+Stocked == {Events[i].token : i \in {j \in DOMAIN Events : Events[j].event = "stock"}}
+
+MapInit == Init /\ wanted = [p \in Parties |-> "nothing"]
+
+Recorded(e) ==                    \* map.step: the step an event is
+    \/ /\ e.event = "open"
+       /\ OpenSession(e.who)
+       /\ UNCHANGED wanted
+    \/ /\ e.event = "want"         \* no step of the model: the map remembers it
+       /\ wanted' = [wanted EXCEPT ![e.who] = e.token]
+       /\ UNCHANGED vars
+    \/ /\ e.event = "take"         \* the model's step, with what was asked for
+       /\ TakeToken(e.who, wanted[e.who])
+       /\ wanted' = [wanted EXCEPT ![e.who] = "nothing"]
+    \/ /\ e.event = "leave"
+       /\ CloseSession(e.who)
+       /\ UNCHANGED wanted
+    \/ /\ e.event \in {"stock", "note"}   \* no step of the model, and nothing to remember
+       /\ UNCHANGED <<vars, wanted>>
+
+Unrecorded(e) ==                  \* map.hidden: steps the run does not record,
+    /\ e.event = "leave"           \* taken before the event that needs them
+    /\ AskToClose(e.who)
+    /\ UNCHANGED wanted
+====
+```
+
+An event that is no step of the model leaves the model's variables as they were. An event that is two steps of the
+model is a hidden step and a recorded one. What must be remembered from one event to a later one (a call's begin, read
+at its return) is a variable of the map, started in the map's `init`. What depends on the whole run (the tokens it
+stocked, the parties it names) is a definition over `Events`, which the map's configuration substitutes for a constant
+of the model (`Tokens <- Stocked`); the judge writes the rest of the configuration.
+
+Every step TLC takes is held to the model's next-state relation, or leaves the model's variables as they were (D10).
+So a mistake in a map makes the judge refuse a run the model has, and never accept one it has not: a map that names an
+action with an argument the model never quantifies over is refused where it does so.
+
+**The manifest** names the run, the map module, its configuration, the directories the model is read from where it is
+not beside the manifest (`library`, relative to the manifest's directory), and the map's operators:
+
+```json
+{
+  "v": 1,
+  "events": [
+    {
+      "trace": "runs/accept_two_parties.jsonl",
+      "module": "DeskTrace",
+      "config": "DeskTrace.cfg",
+      "library": [".."],
+      "map": {
+        "init": "MapInit", "step": "Recorded", "hidden": "Unrecorded",
+        "next": "Next", "vars": "vars", "events": "Events"
+      },
+      "altered": [
+        {"at": 3, "event": "open", "field": "who", "value": "p1"},
+        {"at": 7, "event": "want", "field": "token", "value": "t1", "refused_at": 8,
+         "why": "a want is the asking of a take: the desk takes its token at the take"}
+      ],
+      "unaltered": {"note": "a note is no step of the desk, and the map reads nothing of it"}
+    },
+    {
+      "trace": "runs/refuse_take_past_quota.jsonl",
+      "module": "DeskTrace",
+      "config": "DeskTrace.cfg",
+      "library": [".."],
+      "map": {
+        "init": "MapInit", "step": "Recorded", "hidden": "Unrecorded",
+        "next": "Next", "vars": "vars", "events": "Events"
+      },
+      "refused_at": 6
+    }
+  ]
+}
+```
+
+- A run with no `refused_at` must be accepted: some behaviour of the model takes every event in order. Every kind of
+  event it holds has an altered run, one field of one event given another value, which must be refused at that
+  event; or a line of `unaltered` that says why no change of the kind is refused. An event that says too little to
+  be checked is seen so (ADR 0115, D4).
+- An altered field that the model reads only at a later event names that event (`refused_at`, after `at`) and says
+  where it is read (`why`); it must be refused exactly there.
+- A run with `refused_at` is the run of a defect: it must be refused at that event, and takes no altered run.
+- Every `.jsonl` of the directory of a declared run is declared. A name of `map` no module defines, or defines of
+  another number of arguments, a constant given twice or declared by no module, and a module in two places are
+  refused as `formal/declaration`, before a tool runs.
+
+**A run of several sessions against a model of one** names `"project": {"field": "who", "constant": "Self"}`: the run
+is judged once for each value its events give the field, in the order they first appear, with the map's constant given
+that value. Every event is in every reading, and the map says what an event of another session is to this one (often
+nothing: `UNCHANGED`). The run is accepted when every reading accepts it, and refused at the earliest event any
+reading refuses (D11).
+
+The line of a run is `ok   <run> under <configuration>: a behaviour of <module> (<n> events), to TLC`, or `FAIL` with
+the event no behaviour explains, `events[n] (<kind>)`. TLC alone judges an event run; the traces judge admits the
+pinned Apalache as well before it reads a manifest's runs, so both are installed. The whole of this is
+`sce-build/tests/fixtures/formal_events`, a model composed of two services, two maps, an accepted run of each with its
+altered runs and three runs of defects, which the gate `formal-traces` judges and
+`the_events_fixture_is_judged_as_declared_and_within_its_model` judges from a copy outside this tree.
 
 ## The theorem of a view (ADR 0151, D7)
 
