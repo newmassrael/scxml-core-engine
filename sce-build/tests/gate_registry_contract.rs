@@ -2818,16 +2818,22 @@ fn code_lines(text: &str) -> impl Iterator<Item = &str> {
         .filter(|l| !l.starts_with("//") && !l.starts_with('#'))
 }
 
-/// Cargo test targets named on a command line, as `--test <name>`.
+/// Cargo test targets named on a command line, as `--test <name>` or
+/// `--test=<name>`.
 fn named_test_targets(text: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for line in code_lines(text) {
         let words: Vec<&str> = line.split_whitespace().collect();
-        for pair in words.windows(2) {
-            if pair[0] != "--test" {
+        for (at, word) in words.iter().enumerate() {
+            let named = if *word == "--test" {
+                words.get(at + 1).copied()
+            } else {
+                word.strip_prefix("--test=")
+            };
+            let Some(name) = named else {
                 continue;
-            }
-            let name = pair[1].trim_matches(['"', '\'', '\\'].as_slice());
+            };
+            let name = name.trim_matches(['"', '\'', '\\'].as_slice());
             if !name.is_empty() {
                 out.insert(name.to_string());
             }
@@ -2883,8 +2889,10 @@ fn targets_that_need_the_pinned_validator() -> Vec<String> {
     out
 }
 
-/// What a run script can execute: the test targets it names, plus whether it
-/// sweeps the workspace — which runs every target there is, named or not.
+/// What a run script can execute: the integration test targets it names, plus
+/// whether it sweeps the workspace, which runs every one of them, named or
+/// not. A `cargo test --workspace` sweeps only when its target selection takes
+/// the integration tests ([`selects_every_integration_target`]).
 #[derive(Default)]
 struct Reach {
     named: BTreeSet<String>,
@@ -2946,6 +2954,120 @@ fn corpus_oracle_targets(root: &Path) -> BTreeSet<String> {
     out
 }
 
+/// The options of `cargo test` whose value is their next word, as
+/// `cargo test --help` lists them.
+///
+/// Read so that a value the shell fills in (`--features "$features"`) is not
+/// taken for a selection this reader cannot see. An option missing here errs
+/// towards reach: its filled-in value reads as an open selection, and the
+/// lane is asked, out loud, for an install it may not need.
+const CARGO_TEST_OPTIONS_WITH_A_VALUE: &[&str] = &[
+    "-p",
+    "--package",
+    "--exclude",
+    "--bin",
+    "--example",
+    "--test",
+    "--bench",
+    "-F",
+    "--features",
+    "-j",
+    "--jobs",
+    "--profile",
+    "--target",
+    "--target-dir",
+    "--manifest-path",
+    "--lockfile-path",
+    "--message-format",
+    "--color",
+    "--config",
+    "-Z",
+];
+
+/// The words cargo itself reads of one `cargo test` command, given the text
+/// that follows `cargo test` on its line.
+///
+/// They end at `--`, after which every word is the test binary's, or at the
+/// operator that ends the command, so a failure label or a second command on
+/// the line lends this one nothing. Redirections are dropped and the quotes
+/// around a word are taken off.
+fn cargo_test_words(arguments: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut words = arguments.split_whitespace();
+    while let Some(raw) = words.next() {
+        let word = raw.trim_matches(['"', '\''].as_slice());
+        if matches!(word, "--" | "||" | "&&" | "|" | ";" | "&") {
+            break;
+        }
+        let redirection = raw.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&');
+        if redirection.starts_with(['>', '<']) {
+            // `> file` spells its target as the next word; `>file` carries it.
+            if redirection.trim_start_matches(['>', '<']).is_empty() {
+                words.next();
+            }
+            continue;
+        }
+        out.push(word);
+    }
+    out
+}
+
+/// Whether one `cargo test` command runs every integration test target of the
+/// packages it selects: its target selection, read as cargo defines it
+/// (`cargo test --help`, "Target Selection").
+///
+/// - No selector: every target of the package, the integration tests among
+///   them.
+/// - `--tests` and `--all-targets`: every integration test target.
+/// - `--lib`, `--bins`, `--bin`, `--examples`, `--example`, `--benches` and
+///   `--bench`: targets of another kind, and once a selector is given only
+///   what the selectors name is run.
+/// - `--test <name>`: that target, which [`named_test_targets`] reads. A name
+///   that is a glob, or one the shell fills in, can be any of them.
+/// - `--doc`: the documentation tests alone. Cargo refuses it beside another
+///   selector, so no other word of the command adds a target to it.
+///
+/// A word the shell fills in where cargo expects an option
+/// (`"${selection[@]}"`) may spell any selector, so it is read as every
+/// target. That errs towards reach, deliberately: a lane read as running a
+/// suite it does not run is told so by a failing check, and a lane read as
+/// not running one it does run is told nothing. A command that narrows its
+/// selection spells the selectors where this reader sees them.
+fn selects_every_integration_target(words: &[&str]) -> bool {
+    if words.contains(&"--doc") {
+        return false;
+    }
+    let mut narrowed = false;
+    let mut every = false;
+    let mut rest = words.iter().copied().peekable();
+    while let Some(word) = rest.next() {
+        let (option, inline) = match word.split_once('=') {
+            Some((option, value)) if option.starts_with('-') => (option, Some(value)),
+            _ => (word, None),
+        };
+        // An option's value is the text after its `=`, or else the next word
+        // unless that is an option itself (`--bin` and its kin may stand bare).
+        let value = if inline.is_none() && CARGO_TEST_OPTIONS_WITH_A_VALUE.contains(&option) {
+            rest.next_if(|next| !next.starts_with('-'))
+        } else {
+            inline
+        };
+        match option {
+            "--tests" | "--all-targets" => every = true,
+            "--lib" | "--bins" | "--bin" | "--examples" | "--example" | "--benches" | "--bench" => {
+                narrowed = true;
+            }
+            "--test" => {
+                narrowed = true;
+                every |= value.is_some_and(|name| name.contains(['*', '?', '[', '$']));
+            }
+            _ if option.contains('$') => every = true,
+            _ => {}
+        }
+    }
+    every || !narrowed
+}
+
 /// What the commands in `text` reach, following `scripts/gate <slug>` into the
 /// script it runs.
 ///
@@ -2960,8 +3082,14 @@ fn reach_of(text: &str, root: &Path, depth: usize) -> Reach {
     let commands = joined_commands(text);
     for line in code_lines(&commands) {
         reach.named.extend(named_test_targets(line));
-        if line.contains("cargo test") && line.contains("--workspace") {
-            reach.sweeps_the_workspace = true;
+        // Each `cargo test` the line spells is read as a command of its own:
+        // `--workspace` counts when it is that command's word, and the sweep
+        // reaches the integration targets only when its selection takes them.
+        for arguments in line.split("cargo test").skip(1) {
+            let words = cargo_test_words(arguments);
+            if words.contains(&"--workspace") && selects_every_integration_target(&words) {
+                reach.sweeps_the_workspace = true;
+            }
         }
         // A dry run enumerates what a real one would do and executes none of
         // it, so it needs nothing installed. Reading the switch rather than
@@ -2997,6 +3125,150 @@ fn reach_of(text: &str, root: &Path, depth: usize) -> Reach {
         }
     }
     reach
+}
+
+/// The reach reads a `cargo test` by the targets its selection takes.
+///
+/// Measured 2026-12-08: `scripts/gates/latest-dependencies.sh` runs
+/// `cargo test --workspace --lib --bins`, the unit tests alone, and the reach
+/// read `--workspace` as every target there is. So
+/// `every_job_that_runs_the_pinned_validator_installs_it` told a lane to
+/// install a validator that no test of its run resolves. Each row is one
+/// selector of `cargo test --help` and what cargo runs for it.
+#[test]
+fn a_cargo_test_takes_the_integration_targets_its_selection_names() {
+    for (arguments, every) in [
+        // No selector: cargo runs every target of the packages.
+        ("--workspace --features cli,sce-rust-mesh/wss", true),
+        ("--workspace --tests", true),
+        ("--workspace --all-targets", true),
+        // Selectors add up, and one of them takes the integration tests.
+        ("--workspace --lib --tests", true),
+        ("--workspace --lib", false),
+        ("--workspace --bins", false),
+        ("--workspace --lib --bins", false),
+        ("--workspace --bin sce-codegen", false),
+        ("--workspace --bin", false),
+        ("--workspace --examples", false),
+        ("--workspace --example step_server", false),
+        ("--workspace --benches", false),
+        ("--workspace --bench throughput", false),
+        ("--workspace --doc", false),
+        // One target by name is that target, not the sweep; a glob is any.
+        ("-p sce-build --test gate_registry_contract", false),
+        ("-p sce-build --test=gate_registry_contract", false),
+        ("-p sce-build --test 'gate_*'", true),
+        ("-p sce-build --test=*", true),
+        // Past `--` the words are the test binary's, not cargo's.
+        ("--workspace --lib -- --tests", false),
+        ("--workspace -- --lib", true),
+        // The command ends at its operator.
+        ("--workspace --lib || cargo build --all-targets", false),
+        ("--workspace || sce_gate_fail --lib", true),
+    ] {
+        assert_eq!(
+            selects_every_integration_target(&cargo_test_words(arguments)),
+            every,
+            "`cargo test {arguments}` was read as {} every integration test \
+             target. Cargo's own target selection says otherwise, and the \
+             reach of every lane is built on this reading.",
+            if every { "not running" } else { "running" }
+        );
+    }
+}
+
+/// A selection the shell fills in is one the file does not show, so it is read
+/// as every target; a filled-in value of an option is that option's value.
+#[test]
+fn a_selection_the_shell_fills_in_is_read_as_every_target() {
+    for (arguments, every) in [
+        // The shard line of `scripts/gates/workspace-tests.sh`: the array
+        // holds `--test` names the plan chose, any of them.
+        (r#"--workspace --features cli "${selection[@]}""#, true),
+        (r#"--workspace --lib "${more[@]}""#, true),
+        ("--workspace --lib $EXTRA", true),
+        (r#"--workspace --test "$name""#, true),
+        // Values, each after the option that takes one.
+        (
+            r#"--workspace --lib --bins --features "$features" --target-dir "$target_dir""#,
+            false,
+        ),
+        (r#"--workspace --lib --features="$features""#, false),
+        (r#"-p "$package" --bin "$name""#, false),
+        // A redirection's target is a file, not a word cargo reads.
+        (r#"--workspace --lib >"$LOG" 2>&1"#, false),
+        (r#"--workspace --lib > "$LOG" --bins"#, false),
+        // `--doc` stands alone or cargo refuses the command.
+        (r#"--workspace ${FAIL_FAST+"${FAIL_FAST[@]}"} --doc"#, false),
+    ] {
+        assert_eq!(
+            selects_every_integration_target(&cargo_test_words(arguments)),
+            every,
+            "`cargo test {arguments}` was read as {} every integration test \
+             target. A word the shell fills in where cargo expects an option \
+             can spell any selector; one that follows an option taking a \
+             value is that value and selects nothing.",
+            if every { "not running" } else { "running" }
+        );
+    }
+}
+
+/// What `reach_of` answers for the command shapes the gate scripts spell.
+#[test]
+fn the_reach_of_a_command_follows_its_target_selection() {
+    let root = repo_root();
+    let suite = "gate_registry_contract";
+    for (commands, reached) in [
+        // The workspace sweep, as `scripts/gates/workspace-tests.sh` spells it.
+        (
+            r#"sce_gate_run_suite "the workspace suite" \
+    cargo test --workspace --features cli,sce-rust-mesh/wss ${FAIL_FAST+"${FAIL_FAST[@]}"}"#,
+            true,
+        ),
+        // The unit tests alone, as `scripts/gates/latest-dependencies.sh`
+        // spells them: a workspace-wide run that reaches no integration target.
+        (
+            r#"sce_gate_run_suite "the unit tests, newest compatible dependencies" \
+    cargo test --workspace --lib --bins --features "$features" --target-dir "$target_dir""#,
+            false,
+        ),
+        (
+            r#"cargo test --workspace --features cli ${FAIL_FAST+"${FAIL_FAST[@]}"} --doc"#,
+            false,
+        ),
+        // A target by name is reached without a sweep, and only that one.
+        (
+            "cargo test -p sce-build --features cli --test gate_registry_contract",
+            true,
+        ),
+        (
+            "cargo test -p sce-build --features cli --test=gate_registry_contract",
+            true,
+        ),
+        (
+            "cargo test -p sce-build --features cli --test b9_drift_detection",
+            false,
+        ),
+        // A failure label that repeats its command selects what the command does.
+        (
+            r#"sce_gate_tested -- cargo test --workspace --lib \
+    || sce_gate_fail "cargo test --workspace --lib""#,
+            false,
+        ),
+        // `--workspace` is the word of the command that spells it.
+        (
+            "cargo test -p sce-rust-runtime && cargo build --workspace --all-targets",
+            false,
+        ),
+    ] {
+        assert_eq!(
+            reach_of(commands, &root, 0).runs(suite),
+            reached,
+            "the commands below were read as {} the integration test target \
+             `{suite}`:\n{commands}",
+            if reached { "not running" } else { "running" }
+        );
+    }
 }
 
 #[test]
