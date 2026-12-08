@@ -809,7 +809,7 @@ fn a_c11_post_keeps_a_lent_byte_string_as_its_bytes_in_the_slot() {
              memcpy(slot + at, _row->tag.data, _row->tag.len);\n        \
              at += _row->tag.len;\n    }\n    \
              _row->tag.data = NULL;\n    \
-             slot[at] = '\\0';"
+             slot[at] = '\\0';\n"
         ),
         "the bytes are copied into the slot, and the view names the poster's no longer:\n{keep}"
     );
@@ -850,7 +850,7 @@ fn a_c11_post_keeps_a_lent_byte_string_as_its_bytes_in_the_slot() {
              if (!link_events_notes_link_event_kept(src, &len)) {\n        return false;\n    }\n    \
              if (len >= sizeof(dst->data)) {\n        return false;\n    }\n"
         ) && holder.ends_with(
-            "    memcpy(dst->data, data, len);\n    dst->data[len] = '\\0';\n    return true;"
+            "    memcpy(dst->data, data, len);\n    dst->data[len] = '\\0';\n    return true;\n"
         ),
         "the entry copies the bytes counted, and ends them with a NUL:\n{holder}"
     );
@@ -869,7 +869,7 @@ fn a_c11_post_keeps_a_lent_byte_string_as_its_bytes_in_the_slot() {
              switch (sm->pending_payload.tag) {\n    \
              case LINK_EVENTS_NOTES_PAYLOAD_NOTED_NOTE:\n        \
              sm->pending_payload.as.noted_note.tag.data = at;\n        break;\n    \
-             default:\n        break;\n    }"
+             default:\n        break;\n    }\n"
         ),
         "the view is aimed at the slot of the machine's current external event:\n{aim}"
     );
@@ -1169,7 +1169,7 @@ fn a_c11_entry_keeps_the_byte_strings_a_record_lends_end_to_end() {
              memcpy(slot + at, _row->tag.data, _row->tag.len);\n        \
              at += _row->tag.len;\n    }\n    \
              _row->tag.data = NULL;\n    \
-             slot[at] = '\\0';"
+             slot[at] = '\\0';\n"
         ),
         "the bytes of each are copied after those before it:\n{keep}"
     );
@@ -1417,7 +1417,7 @@ fn a_save_leaves_out_an_entry_that_holds_the_record_of_a_row() {
         assert!(holds.contains(&case), "the save tells {case}:\n{holds}");
     }
     assert!(
-        holds.ends_with("        return true;\n    default:\n        return false;\n    }"),
+        holds.ends_with("        return true;\n    default:\n        return false;\n    }\n"),
         "an entry that holds the record of a row is told, and no other:\n{holds}"
     );
     let cases = |text: &str| {
