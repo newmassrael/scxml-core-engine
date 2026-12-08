@@ -309,13 +309,15 @@ among the values its `sce:targets` declare, by the text it computes: each value 
 written `target`, and a text that is none of them raises `error.communication` and sends nothing. An `eventexpr`
 that is a text or a choice among texts (`ok ? 'granted' : 'denied'`) is the send of each name under the condition
 that chooses it; a name the session sends itself that no transition of the document could take is put on no queue,
-as every lane drops it. A send out of the session that waits (`delay`, `delayexpr`) is pending among the session's
+as every lane drops it. One that reads a text `<data>` the document writes only with texts it writes (its `expr` and
+each `<assign>` to it, nothing else writing it) is the send of each name the place can hold, chosen by the name it
+holds. A send out of the session that waits (`delay`, `delayexpr`) is pending among the session's
 delayed sends, in the one list a send to its own queues waits in (`Effects.tla`'s `CalledLater`), under its id,
 which a `<cancel>` reaches as it reaches any; when it comes due the step tells the output (`Due`, the send's `out`)
 and gives the machine nothing. Where the machine is at rest then, the properties module makes an observation of
 that step, the states and the data as they were, no event taken (`ObserveDue`); inside a macrostep the send joins
 those the observation at its end holds. Refused by name, each as a part of the `<send>`: an `eventexpr` that reads
-its name from a place, a `targetexpr` that may name a peer of a deployment or an instance of an open machine, a
+its name from any other place, a `targetexpr` that may name a peer of a deployment or an instance of an open machine, a
 target that names a session by its id (`#_scxml_<id>`, `sce://scxml/<id>`), written or among the `sce:targets`,
 and a `<content>` that is no record a place holds. A `<send>` of a type the
 build declares its host serves (`generate --host-processor T`) is an output too, by that processor (`via` the type)
