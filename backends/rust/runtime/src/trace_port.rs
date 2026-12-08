@@ -297,6 +297,10 @@ pub fn door_step_json(after: usize, step: &DoorStep) -> String {
                 out.push_str(", \"cause\": ");
                 push_text(&mut out, cause.name());
             }
+            LinkOp::HostAccept { listener, .. } => {
+                out.push_str(", \"listener\": ");
+                push_text(&mut out, listener);
+            }
             _ => {}
         }
     }
@@ -1025,9 +1029,9 @@ mod tests {
     /// docs/adr/0111, D1: each step of a link's table is written as the run
     /// trace format's `handles` take it: the link as its table, the dial a step
     /// of a dial names, the handle a step of an instance names, and how a dial
-    /// ended or why the host closed, in the order the format lists them. Turns
-    /// red if a field is dropped, written for an op that does not say it, or
-    /// written out of its place.
+    /// ended, why the host closed or the listener it accepted on, in the order
+    /// the format lists them. Turns red if a field is dropped, written for an
+    /// op that does not say it, or written out of its place.
     #[test]
     fn each_step_of_a_link_table_writes_the_fields_its_op_says() {
         assert_eq!(
@@ -1065,6 +1069,17 @@ mod tests {
                 })
             ),
             r#"{"after": 3, "op": "host-close", "table": "dialed", "handle": {"slot": 0, "generation": 2}, "cause": "host"}"#
+        );
+        assert_eq!(
+            door_step_json(
+                4,
+                &link_step(LinkOp::HostAccept {
+                    slot: 1,
+                    generation: 0,
+                    listener: "legacy"
+                })
+            ),
+            r#"{"after": 4, "op": "host-accept", "table": "dialed", "handle": {"slot": 1, "generation": 0}, "listener": "legacy"}"#
         );
         for op in [
             LinkOp::HostOpen {

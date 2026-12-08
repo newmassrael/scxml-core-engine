@@ -30,7 +30,11 @@
 (* cancelled by the machine leaving its state. The completion is the one   *)
 (* step that adds an instance for a dial, its done.invoke the instance's   *)
 (* first event; a completion the token check refuses (after the dial       *)
-(* ended, or a second one) adds nothing, so it is no step here. A handle   *)
+(* ended, or a second one) adds nothing, so it is no step here. A link may *)
+(* name the listeners its host accepts instances on (D1, as amended        *)
+(* 2026-12-08): the host accepts an instance of such a link on one of them *)
+(* (HostAccept), and the listener is part of the instance from then on, as *)
+(* its handle is; an instance a dial added came in on none. A handle       *)
 (* event no transition takes (Unclaim) closes its instance as unclaimed.   *)
 (* A restore (the restart fault of docs/adr/0115, D4) closes every open    *)
 (* instance as restored, its pool a new one, and a dial running at the     *)
@@ -60,11 +64,14 @@ CONSTANTS N,                  \* the instances, 1..N
           TokenCheck,         \* a completion is taken only while its dial runs
           UnclaimedCloses,    \* a handle event no transition takes closes it
           RestoreCloses,      \* a restore closes every instance open at the save
-          HostEndsExplicitly  \* the host's assumption, above
+          HostEndsExplicitly, \* the host's assumption, above
+          P,                  \* the listeners the machine's links name, 1..P
+          DialNamesNone       \* an instance a dial adds came in on no listener
 
 Instances == 1..N
 Stages == 0..(S - 1)
 Dials == 1..D
+Listeners == 1..P
 DialEnds == {"done", "failed", "expired", "cancelled"}
 Causes == {"peer", "host"}
 Asks == {"asked", "discarded"}
@@ -94,11 +101,12 @@ VARIABLES inst,    \* each instance none (not in the table yet), open or closed
           held,    \* each instance's handle: none, pending, claimed, unclaimed
           by,      \* the dial whose completion added each instance, 0 for none
           born,    \* the restores before each instance entered the table
-          restores \* the restores so far
+          restores, \* the restores so far
+          via      \* the listener each instance came in on, 0 for none
 
-dialVars == <<dial, held, by, born, restores>>
+dialVars == <<dial, held, by, born, restores, via>>
 vars == <<inst, asked, lim, bid, blen, armed, made, busy, free, unsent, last, room,
-          posted, rose, broken, dial, held, by, born, restores>>
+          posted, rose, broken, dial, held, by, born, restores, via>>
 
 RECURSIVE SumOver(_, _)
 SumOver(f, Xs) == IF Xs = {} THEN 0
@@ -131,6 +139,7 @@ Init == /\ inst = [i \in Instances |-> "none"]
         /\ by = [i \in Instances |-> 0]
         /\ born = [i \in Instances |-> 0]
         /\ restores = 0
+        /\ via = [i \in Instances |-> 0]
 
 \* The instances told of a slot's return: each that asked for room, and, while
 \* nothing follows an end, is open, but the one that returns it by its end.
@@ -248,7 +257,7 @@ EndWith(i, r) ==
     /\ room' = [j \in Instances |->
                   IF j = i THEN (IF QuietAfterEnd THEN FALSE ELSE room[i])
                   ELSE IF j \in Told(i) /\ Lent(i) + Armed(i) > 0 THEN FALSE ELSE room[j]]
-    /\ UNCHANGED <<asked, lim, made, busy, last, rose, broken, dial, by, born, restores>>
+    /\ UNCHANGED <<asked, lim, made, busy, last, rose, broken, dial, by, born, restores, via>>
 
 \* The host ends instance i (docs/adr/0111, D3): its peer's loss or its own
 \* decision, or the completion of the close the machine asked, whose reason it is.
@@ -273,28 +282,31 @@ CompleteAsk(i) ==
 txVars == <<asked, lim, bid, blen, armed, made, busy, free, unsent, last, room, rose, broken>>
 
 \* An instance enters the table, its handle event k its first event, posted
-\* before any other of it.
-Enter(i, k, d) ==
+\* before any other of it, on listener l (0 for none), which it keeps.
+Enter(i, k, d, l) ==
     /\ inst[i] = "none"
     /\ inst' = [inst EXCEPT ![i] = "open"]
     /\ posted' = [posted EXCEPT ![i] = <<Handle(k)>>]
     /\ held' = [held EXCEPT ![i] = "pending"]
     /\ by' = [by EXCEPT ![i] = d]
     /\ born' = [born EXCEPT ![i] = restores]
+    /\ via' = [via EXCEPT ![i] = l]
 
 \* The machine starts a dial: its invocation's start (docs/adr/0111, D1).
 StartDial(d) ==
     /\ dial[d] = "idle"
     /\ dial' = [dial EXCEPT ![d] = "running"]
-    /\ UNCHANGED <<inst, posted, held, by, born, restores>>
+    /\ UNCHANGED <<inst, posted, held, by, born, restores, via>>
     /\ UNCHANGED txVars
 
 \* The host completes dial d with instance i. With TokenCheck only a running
 \* dial takes it; a completion after the dial ended is handed back and is no
-\* step. Without it, a late or a second completion adds an instance too.
+\* step. Without it, a late or a second completion adds an instance too. With
+\* DialNamesNone the instance came in on no listener: the machine reached out
+\* for it, and no host accepted it. Without it, it may name any.
 CompleteDial(d, i) ==
     /\ dial[d] = "running" \/ (~TokenCheck /\ dial[d] \in DialEnds)
-    /\ Enter(i, "done", d)
+    /\ \E l \in (IF DialNamesNone THEN {0} ELSE {0} \cup Listeners) : Enter(i, "done", d, l)
     /\ dial' = [dial EXCEPT ![d] = IF @ = "running" THEN "done" ELSE @]
     /\ UNCHANGED restores
     /\ UNCHANGED txVars
@@ -305,12 +317,21 @@ CompleteDial(d, i) ==
 EndDial(d, how) ==
     /\ dial[d] = "running" /\ how \in {"failed", "expired", "cancelled"}
     /\ dial' = [dial EXCEPT ![d] = how]
-    /\ UNCHANGED <<inst, posted, held, by, born, restores>>
+    /\ UNCHANGED <<inst, posted, held, by, born, restores, via>>
     /\ UNCHANGED txVars
 
-\* The host opens instance i on its own and posts its opened record.
+\* The host opens instance i, of a link that names no listener, on its own and
+\* posts its opened record.
 HostOpen(i) ==
-    /\ Enter(i, "opened", 0)
+    /\ Enter(i, "opened", 0, 0)
+    /\ UNCHANGED <<dial, restores>>
+    /\ UNCHANGED txVars
+
+\* The host accepts instance i, of a link that names its listeners, on listener
+\* l, and posts its opened record, which carries the listener.
+HostAccept(i, l) ==
+    /\ l \in Listeners
+    /\ Enter(i, "opened", 0, l)
     /\ UNCHANGED <<dial, restores>>
     /\ UNCHANGED txVars
 
@@ -318,7 +339,7 @@ HostOpen(i) ==
 Claim(i) ==
     /\ held[i] = "pending"
     /\ held' = [held EXCEPT ![i] = "claimed"]
-    /\ UNCHANGED <<inst, posted, dial, by, born, restores>>
+    /\ UNCHANGED <<inst, posted, dial, by, born, restores, via>>
     /\ UNCHANGED txVars
 
 \* No transition takes the handle event of instance i: the only copy of its
@@ -329,7 +350,7 @@ Unclaim(i) ==
     /\ held' = [held EXCEPT ![i] = "unclaimed"]
     /\ IF UnclaimedCloses
        THEN EndWith(i, "unclaimed")
-       ELSE UNCHANGED <<inst, posted, dial, by, born, restores>> /\ UNCHANGED txVars
+       ELSE UNCHANGED <<inst, posted, dial, by, born, restores, via>> /\ UNCHANGED txVars
 
 \* A restore of a saved state (the restart fault of docs/adr/0115, D4): no
 \* instance survives its process, so each open at the save is closed as
@@ -352,7 +373,7 @@ Restore ==
             /\ room' = [i \in Instances |-> FALSE]
             /\ free' = C
        ELSE UNCHANGED <<inst, posted, bid, blen, armed, busy, unsent, room, free>>
-    /\ UNCHANGED <<asked, lim, made, last, rose, broken, dial, held, by, born>>
+    /\ UNCHANGED <<asked, lim, made, last, rose, broken, dial, held, by, born, via>>
 
 Next == \/ Restore
         \/ \E d \in Dials :
@@ -360,6 +381,7 @@ Next == \/ Restore
               \/ \E how \in {"failed", "expired", "cancelled"} : EndDial(d, how)
               \/ \E i \in Instances : CompleteDial(d, i)
         \/ \E i \in Instances : HostOpen(i) \/ Claim(i) \/ Unclaim(i)
+        \/ \E i \in Instances : \E l \in Listeners : HostAccept(i, l)
         \/ \E i \in Instances :
           \/ \E s \in Stages : Open(i, s) \/ AppendMessage(i, s) \/ Arm(i, s)
           \/ \E n \in 1..L : LowerLimit(i, n)
@@ -408,6 +430,10 @@ OpenIsHeld == \A i \in Instances : inst[i] = "open" => held[i] \in {"pending", "
 
 \* No instance open at a save is open after the restore.
 RestoreLeavesNoneOpen == \A i \in Instances : inst[i] = "open" => born[i] = restores
+
+\* An instance a dial added came in on no listener: a listener is where a host
+\* accepts, and the machine reached out for this one.
+DialHasNoListener == \A i \in Instances : by[i] # 0 => via[i] = 0
 
 \* What an instance armed leaves it: the driver takes it, or its end returns it.
 ArmedLeaves == \A i \in Instances : Armed(i) > 0 ~> Armed(i) = 0

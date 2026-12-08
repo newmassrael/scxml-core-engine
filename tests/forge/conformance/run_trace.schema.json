@@ -113,6 +113,11 @@
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
     },
+    "listener": {
+      "description": "The listener the host accepted an instance on, by the name the link's `<sce:listener name>` declares it: a letter, then letters, digits or `_`.",
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
     "dial": {
       "description": "The dial a step of a link's table names: the id of the document's `<invoke type=\"sce:link-dial\">`.",
       "type": "string",
@@ -140,7 +145,7 @@
       }
     },
     "handle": {
-      "description": "A step of a door's tables: an action of `docs/formal/HostHandle.tla` (`take` Take, `release` Release, `let-go` LetGo, `end-delivery` EndDelivery, `machine-end` MachineEnd, `take-end` TakeEnd, `flush` Flush, `start-run` StartRun, `finish-run` FinishRun, `drop` HostDropHandle, `run-end` RunEnd), or `run-refused`, a run of an output the adapter did not start, the handle's delivery having ended; or a step of a machine's link table, an action of `docs/formal/LinkChannel.tla` (`start-dial` StartDial, `complete-dial` CompleteDial, `end-dial` EndDial, `host-open` HostOpen, `claim` Claim, `unclaim` Unclaim, `host-close` HostClose), whose `table` is the alias the document imports the link as. Each says every field its op has and no other.",
+      "description": "A step of a door's tables: an action of `docs/formal/HostHandle.tla` (`take` Take, `release` Release, `let-go` LetGo, `end-delivery` EndDelivery, `machine-end` MachineEnd, `take-end` TakeEnd, `flush` Flush, `start-run` StartRun, `finish-run` FinishRun, `drop` HostDropHandle, `run-end` RunEnd), or `run-refused`, a run of an output the adapter did not start, the handle's delivery having ended; or a step of a machine's link table, an action of `docs/formal/LinkChannel.tla` (`start-dial` StartDial, `complete-dial` CompleteDial, `end-dial` EndDial, `host-open` HostOpen, `host-accept` HostAccept, `claim` Claim, `unclaim` Unclaim, `host-close` HostClose), whose `table` is the alias the document imports the link as. Each says every field its op has and no other.",
       "type": "object",
       "required": [
         "after",
@@ -165,6 +170,7 @@
             "complete-dial",
             "end-dial",
             "host-open",
+            "host-accept",
             "claim",
             "unclaim",
             "host-close"
@@ -425,6 +431,33 @@
                 "peer",
                 "host"
               ]
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": [
+            "after",
+            "op",
+            "table",
+            "handle",
+            "listener"
+          ],
+          "properties": {
+            "after": {
+              "$ref": "#/definitions/after"
+            },
+            "op": {
+              "const": "host-accept"
+            },
+            "table": {
+              "$ref": "#/definitions/table"
+            },
+            "handle": {
+              "$ref": "#/definitions/index"
+            },
+            "listener": {
+              "$ref": "#/definitions/listener"
             }
           }
         },

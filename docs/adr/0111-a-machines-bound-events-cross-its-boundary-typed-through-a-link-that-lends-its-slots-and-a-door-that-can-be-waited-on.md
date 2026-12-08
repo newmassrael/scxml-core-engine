@@ -1836,9 +1836,24 @@ left the rest to the coupling. It is decided here.
   an endpoint, written as `bind` writes one. A link is bound at one endpoint (`bind`) or at one for each listener
   (`listeners`), not both. A name the link declares with no endpoint, and an endpoint for a name the link does not
   declare, are each refused where the deployment is held to its documents.
-- **The model.** `LinkChannel.tla` holds the listener as part of the instance: the host's open of an instance names
-  one of the link's listeners where it names any, a dial's completion names none, and the listener of an instance
-  does not change while it is open.
+- **The model.** `LinkChannel.tla` holds the listener as part of the instance (`via`, 0 for none), given at the one
+  step that enters it and by no step after. The model is of a machine's tables and knows no link, so it takes the
+  listeners the machine's links name as `1..P` and the host's two ways in as two actions: `HostOpen`, the open of an
+  instance of a link that names none, and `HostAccept`, the accept of one on a listener. A dial's completion names
+  none (`DialNamesNone`, a part of the protocol, with `DialHasNoListener` the invariant it keeps and
+  `LinkChannel_without_dial_names_none.cfg` the run that breaks it). With `P` 0 the model is the one it was, state
+  for state, so every run that takes a part out keeps its configuration's reach; `LinkChannel.cfg` holds with two
+  listeners and `LinkChannel_two.cfg` with one. Rejected: one `HostOpen` with a listener that may be none. The
+  host's open and its accept are two entries in the lanes (`open_link` and `accept_link`), and one action for both
+  would let a model of `P` listeners open an instance of a listened link on none.
+- **The run trace.** The host's accept is a step of its own, `host-accept`, which says the `listener` by the name
+  the link declares, beside its table and its handle; `host-open` stays as it was and says none. Rejected: a
+  `listener` on `host-open` that is `null` for a link that names none, which would change every run recorded
+  before it. The format's version stays 3, as it did when the link's steps were added: a reader before this refuses
+  the op as one it does not know, and reads no run wrongly. The judge of a link table's run knows the listeners from
+  the declaration (`listeners`, by table, in the traces manifest): it numbers them for the model, gives the model
+  `P`, and refuses with no checker an accept on a name the table's link does not declare, an accept of a table whose
+  link names none, and an open of a table whose link names its listeners.
 - **The lanes.** The names are judged once, in the language-neutral part of the build. The Rust and C11 lanes,
   which write the machines of links, take the listener at the host's open; every other lane refuses the import of
   the link, as before.
@@ -1847,8 +1862,10 @@ left the rest to the coupling. It is decided here.
   accepts of the instance just opened, and dials one instance, whose completion names no listener.
   `stream_header_link.scxml`, the link the request came with, names its two listeners.
 - **What is written**: the grammar, its refusals, the type of `opened` and the enum the machine holds
-  (`a_link_names_the_listeners_its_host_accepts_on`); and the open that names a listener, in Rust
+  (`a_link_names_the_listeners_its_host_accepts_on`); the open that names a listener, in Rust
   (`forge_link_dials`) and in C11 (`c11_integration_a_machine_reads_the_listener_an_instance_came_in_on`), over
-  the one document `link_events_server.scxml`.
-- **What remains**: the listener in `LinkChannel.tla` and in the run trace; the deployment's `listeners`; then, as
-  before, the send's lowering and the machine talking to itself over a loopback link.
+  the one document `link_events_server.scxml`; and the listener in the model and in the run trace, with the
+  recorded run `docs/formal/traces/LinkChannel.accepts.rust.json` of the same machine, which the Rust lane writes
+  and the model judges.
+- **What remains**: the deployment's `listeners`; then, as before, the send's lowering and the machine talking to
+  itself over a loopback link.

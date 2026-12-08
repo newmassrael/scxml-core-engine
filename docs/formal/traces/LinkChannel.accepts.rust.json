@@ -1,0 +1,16 @@
+{
+  "version": 3,
+  "lane": "rust",
+  "steps": [],
+  "handles": [
+    {"after": 0, "op": "host-accept", "table": "served", "handle": {"slot": 0, "generation": 0}, "listener": "legacy"},
+    {"after": 0, "op": "claim", "table": "served", "handle": {"slot": 0, "generation": 0}},
+    {"after": 0, "op": "host-accept", "table": "served", "handle": {"slot": 1, "generation": 0}, "listener": "current"},
+    {"after": 0, "op": "claim", "table": "served", "handle": {"slot": 1, "generation": 0}},
+    {"after": 0, "op": "host-close", "table": "served", "handle": {"slot": 0, "generation": 0}, "cause": "peer"},
+    {"after": 0, "op": "start-dial", "table": "served", "dial": "reach"},
+    {"after": 0, "op": "complete-dial", "table": "served", "dial": "reach", "handle": {"slot": 0, "generation": 1}},
+    {"after": 0, "op": "claim", "table": "served", "handle": {"slot": 0, "generation": 1}},
+    {"after": 0, "op": "host-close", "table": "served", "handle": {"slot": 1, "generation": 0}, "cause": "host"}
+  ]
+}

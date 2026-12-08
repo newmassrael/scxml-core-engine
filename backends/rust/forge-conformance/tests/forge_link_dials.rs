@@ -24,14 +24,16 @@
 //! 2026-12-08). The host here accepts an instance on each and the machine
 //! reads, from the event of each open, the listener it came in on.
 //!
-//! One run writes each step of the table into the run trace (`Tracing`) and
-//! holds it, byte for byte, to the run `docs/formal/traces.json` declares of
-//! the link, which `sce-codegen formal traces` judges a behaviour of
-//! `LinkChannel.tla`. Recording it again, after a change that moves the run on
+//! One run of each machine writes each step of its table into the run trace
+//! (`Tracing`) and holds it, byte for byte, to the run `docs/formal/traces.json`
+//! declares of the link, which `sce-codegen formal traces` judges a behaviour
+//! of `LinkChannel.tla`: `LinkChannel.dials` of the dialer, and
+//! `LinkChannel.accepts` of the server, whose host's accepts name their
+//! listeners. Recording them again, after a change that moves a run on
 //! purpose:
 //!   UPDATE_EXPECT=1 cargo test -p sce-forge-conformance --features alloc --test forge_link_dials
 //! then `sce-codegen formal traces --manifest docs/formal/traces.json`, and
-//! read the diff of the recorded run.
+//! read the diff of the recorded runs.
 
 // The statecharts of Step 13 and Step 18, written as the modules
 // `link_events_dialer_sm` and `link_events_server_sm` so the inner attributes
@@ -780,7 +782,33 @@ struct Server {
 }
 
 impl Server {
+    /// The machine, its table's reports counted by a [`Tally`].
     fn started() -> Self {
+        let tally: &'static Tally = Box::leak(Box::default());
+        let mut machine = Self::around(tally);
+        machine.engine.set_link_observer(tally);
+        machine
+    }
+
+    /// The machine, its table writing each step into the trace returned with
+    /// it and passing each report on to a [`Tally`].
+    fn recorded() -> (Self, &'static Mutex<RunTrace>) {
+        let tally: &'static Tally = Box::leak(Box::default());
+        let trace: &'static Mutex<RunTrace> = Box::leak(Box::default());
+        let mut machine = Self::around(tally);
+        let port: StepPort = Box::new(move |step: &DoorStep| {
+            trace
+                .lock()
+                .expect("the trace is not poisoned")
+                .push_door(step);
+        });
+        machine.engine.set_link_observer(Tracing::with(port, tally));
+        (machine, trace)
+    }
+
+    /// A new machine, started, with a dialer of its link that keeps each dial
+    /// it is handed.
+    fn around(tally: &'static Tally) -> Self {
         let mut engine = Engine::new(ServerPolicy::new());
         engine.set_clock(SceClock::Manual(0));
         let Ok(()) = engine.initialize();
@@ -794,13 +822,21 @@ impl Server {
                     .push(request);
             }
         });
-        let tally: &'static Tally = Box::leak(Box::default());
-        engine.set_link_observer(tally);
         Self {
             engine,
             dials,
             tally,
         }
+    }
+
+    /// The last dial the dialer of the link was handed.
+    fn dialed(&self) -> DialRequest {
+        self.dials
+            .lock()
+            .expect("the log is not poisoned")
+            .last()
+            .cloned()
+            .expect("the dialer of the link was handed the dial")
     }
 
     /// The instance of the stream the host hands the table.
@@ -914,13 +950,7 @@ fn an_instance_the_machine_dialed_came_in_on_no_listener() {
     let mut machine = Server::started();
     machine.engine.raise_external_by_name("reach", "");
     machine.engine.step();
-    let request = machine
-        .dials
-        .lock()
-        .expect("the log is not poisoned")
-        .last()
-        .cloned()
-        .expect("the dialer of the link was handed the dial");
+    let request = machine.dialed();
     assert_eq!(request.locator, "tcp/127.0.0.1:7450");
 
     let handle = machine
@@ -937,4 +967,57 @@ fn an_instance_the_machine_dialed_came_in_on_no_listener() {
         }
     );
     assert_eq!(machine.tally.count(Report::LinkUnclaimed), 0);
+}
+
+/// The run `LinkChannel.accepts`: the host's accept of an instance on each of
+/// the listeners the link names, each claimed, its close of the first, a dial
+/// that completes into the entry the close freed, and its close of the second,
+/// each step of the table written into the run trace and held to the recorded
+/// run, which the model checks (`DialHasNoListener` among its invariants).
+/// Turns red if an accept is told to the observer as an open, without its
+/// listener or with another's name than the link declares.
+#[test]
+fn a_run_of_accepts_is_written_as_the_steps_of_the_links_model() {
+    let (mut machine, trace) = Server::recorded();
+    let legacy = machine
+        .engine
+        .accept_link::<Served>(Server::instance(), Listener::Legacy)
+        .expect("an empty table takes an instance");
+    machine.engine.step();
+    let current = machine
+        .engine
+        .accept_link::<Served>(Server::instance(), Listener::Current)
+        .expect("a table of two takes a second");
+    machine.engine.step();
+
+    assert!(machine.engine.close_link::<Served>(legacy, HostCause::Peer));
+    machine.engine.step();
+
+    machine.engine.raise_external_by_name("reach", "");
+    machine.engine.step();
+    let token = machine.dialed().token;
+    let dialed = machine
+        .engine
+        .complete_link_dial::<Served>(token, Server::instance())
+        .expect("a running dial takes its instance");
+    assert_eq!(at(dialed), (0, 1));
+    machine.engine.step();
+
+    assert!(machine
+        .engine
+        .close_link::<Served>(current, HostCause::Host));
+    machine.engine.step();
+
+    assert_eq!(
+        machine.counted(),
+        Serving {
+            accepted: 3,
+            current_opens: 1,
+            legacy_opens: 1,
+            dialed: 1,
+            closes: 2,
+        }
+    );
+    assert_eq!(machine.tally.count(Report::LinkUnclaimed), 0);
+    holds_to_the_recorded_run("LinkChannel.accepts", trace);
 }

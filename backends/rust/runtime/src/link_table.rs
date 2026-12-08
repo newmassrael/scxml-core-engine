@@ -757,9 +757,16 @@ impl<P: StatePolicy> EngineState<P> {
         };
         self.link_step(
             K::AT,
-            LinkOp::HostOpen {
-                slot: handle.slot,
-                generation: handle.generation,
+            match listener {
+                Some(listener) => LinkOp::HostAccept {
+                    slot: handle.slot,
+                    generation: handle.generation,
+                    listener,
+                },
+                None => LinkOp::HostOpen {
+                    slot: handle.slot,
+                    generation: handle.generation,
+                },
             },
         );
         if let Some(event) = P::LINK_KINDS[K::AT].opened {

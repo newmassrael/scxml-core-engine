@@ -400,7 +400,31 @@ fn corpus() -> Vec<(&'static str, String)> {
         (
             "run_with_the_steps_of_its_link_tables",
             format!(
-                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "host-open", "table": "dialed", "handle": {{"slot": 0, "generation": 0}}}}, {{"after": 0, "op": "claim", "table": "dialed", "handle": {{"slot": 0, "generation": 0}}}}, {{"after": 1, "op": "start-dial", "table": "dialed", "dial": "dial"}}, {{"after": 1, "op": "complete-dial", "table": "dialed", "dial": "dial", "handle": {{"slot": 1, "generation": 18446744073709551614}}}}, {{"after": 1, "op": "unclaim", "table": "dialed", "handle": {{"slot": 1, "generation": 18446744073709551614}}}}, {{"after": 1, "op": "start-dial", "table": "datagram", "dial": "first"}}, {{"after": 1, "op": "end-dial", "table": "datagram", "dial": "first", "ended": "expired"}}, {{"after": 1, "op": "host-close", "table": "dialed", "handle": {{"slot": 0, "generation": 0}}, "cause": "host"}}]}}"#
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "host-open", "table": "dialed", "handle": {{"slot": 0, "generation": 0}}}}, {{"after": 0, "op": "claim", "table": "dialed", "handle": {{"slot": 0, "generation": 0}}}}, {{"after": 1, "op": "start-dial", "table": "dialed", "dial": "dial"}}, {{"after": 1, "op": "complete-dial", "table": "dialed", "dial": "dial", "handle": {{"slot": 1, "generation": 18446744073709551614}}}}, {{"after": 1, "op": "unclaim", "table": "dialed", "handle": {{"slot": 1, "generation": 18446744073709551614}}}}, {{"after": 1, "op": "start-dial", "table": "datagram", "dial": "first"}}, {{"after": 1, "op": "end-dial", "table": "datagram", "dial": "first", "ended": "expired"}}, {{"after": 1, "op": "host-close", "table": "dialed", "handle": {{"slot": 0, "generation": 0}}, "cause": "host"}}, {{"after": 1, "op": "host-accept", "table": "served", "handle": {{"slot": 0, "generation": 0}}, "listener": "legacy"}}]}}"#
+            ),
+        ),
+        (
+            "an_accept_on_no_listener",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "host-accept", "table": "served", "handle": {{"slot": 0, "generation": 0}}}}]}}"#
+            ),
+        ),
+        (
+            "an_accept_on_a_listener_of_no_name",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "host-accept", "table": "served", "handle": {{"slot": 0, "generation": 0}}, "listener": "a-b"}}]}}"#
+            ),
+        ),
+        (
+            "an_accept_on_a_listener_that_is_null",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "host-accept", "table": "served", "handle": {{"slot": 0, "generation": 0}}, "listener": null}}]}}"#
+            ),
+        ),
+        (
+            "an_open_that_names_a_listener",
+            format!(
+                r#"{{"version": 3, "lane": "rust", "steps": [{START}], "handles": [{{"after": 0, "op": "host-open", "table": "dialed", "handle": {{"slot": 0, "generation": 0}}, "listener": "legacy"}}]}}"#
             ),
         ),
         (
@@ -649,6 +673,19 @@ fn a_written_run_reads_back_the_same() {
                             generation: u64::MAX - 1,
                         },
                         cause: HostCloseCause::Peer,
+                    },
+                },
+            },
+            HandleStep {
+                after: 5,
+                step: DoorStep::Link {
+                    table: "served".to_string(),
+                    op: LinkOp::HostAccept {
+                        handle: HandleIndex {
+                            slot: 0,
+                            generation: 0,
+                        },
+                        listener: "legacy".to_string(),
                     },
                 },
             },

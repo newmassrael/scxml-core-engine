@@ -6394,3 +6394,21 @@ listeners.
 - **The slot of a C11 machine's `_event.data` holds that record** whether or not a transition takes the event, so
   `<MACHINE>_DATA_LEN_DECLARED` of a machine that imports such a link counts it.
 - **Every other lane refuses the import of a link**, as before.
+
+## The host's accept of an instance is a step of its own in a run's trace (ADR 0111, D1)
+
+Landing: the commit that adds this section. No generated tree changes. The states `docs/formal/models.json` records
+of `LinkChannel.cfg` and `LinkChannel_two.cfg` change, since both now hold with listeners.
+
+- **An observer that matches `sce_contract_observer::LinkOp` exhaustively gains an arm**: `LinkOp::HostAccept
+  { slot, generation, listener }`, told for `Engine::accept_link`. `LinkOp::HostOpen` is told for `open_link` alone,
+  as before. `LinkOp::listener()` gives the name.
+- **The run trace format gains the op `host-accept`**, which says `table`, `handle` and `listener`, the name the
+  link declares. Its version stays 3: no run written before changes, and a reader built before this refuses a run
+  that holds the op as one it does not know. `sce_build::run_trace::LinkOp` gains `HostAccept` and `listener()`.
+- **A traces manifest gives the listeners of a link table's link**: `links[].listeners`, an object from the table's
+  alias to the names in the order the link declares them. A run with a `host-accept` of a table the declaration
+  gives no listener, or with a `host-open` of a table it gives some, is refused at that step.
+- **A model of the link's shape a repository judges its own runs against** defines `HostAccept(i, l)` and gives
+  `P`, its listeners, in the configuration it names: the trace module names the action, and the judge replaces
+  `P`. `docs/formal/LinkChannel.tla` takes two more constants, `P` and `DialNamesNone`.

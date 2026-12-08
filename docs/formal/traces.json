@@ -666,7 +666,7 @@
       "module": "LinkChannel",
       "config": "LinkChannel.cfg",
       "tables": ["dialed", "datagram"],
-      "invariants": ["PoolKept", "EndIsLast", "NoDroppedEnd", "DialAddsOnce", "OpenIsHeld", "RestoreLeavesNoneOpen"],
+      "invariants": ["PoolKept", "EndIsLast", "NoDroppedEnd", "DialAddsOnce", "OpenIsHeld", "RestoreLeavesNoneOpen", "DialHasNoListener"],
       "altered": [
         {"step": 0, "op": "host-open", "field": "op", "value": "claim"},
         {"step": 2, "op": "start-dial", "field": "table", "value": "query"},
@@ -675,6 +675,23 @@
         {"step": 9, "op": "complete-dial", "field": "dial", "value": "dial"},
         {"step": 10, "op": "unclaim", "field": "handle", "value": {"slot": 1, "generation": 0}},
         {"step": 17, "op": "end-dial", "field": "dial", "value": "unheeded"}
+      ]
+    },
+    {
+      "trace": "traces/LinkChannel.accepts.rust.json",
+      "module": "LinkChannel",
+      "config": "LinkChannel.cfg",
+      "tables": ["served"],
+      "listeners": {"served": ["current", "legacy"]},
+      "invariants": ["PoolKept", "EndIsLast", "NoDroppedEnd", "DialAddsOnce", "OpenIsHeld", "RestoreLeavesNoneOpen", "DialHasNoListener"],
+      "altered": [
+        {"step": 0, "op": "host-accept", "field": "listener", "value": "other"},
+        {"step": 1, "op": "claim", "field": "op", "value": "host-open"},
+        {"step": 2, "op": "host-accept", "field": "handle", "value": {"slot": 0, "generation": 0}},
+        {"step": 3, "op": "claim", "field": "handle", "value": {"slot": 0, "generation": 0}},
+        {"step": 4, "op": "host-close", "field": "handle", "value": {"slot": 0, "generation": 1}},
+        {"step": 5, "op": "start-dial", "field": "table", "value": "query"},
+        {"step": 6, "op": "complete-dial", "field": "dial", "value": "other"}
       ]
     }
   ]
