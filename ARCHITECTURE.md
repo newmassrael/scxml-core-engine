@@ -313,12 +313,16 @@ also provides `@sce//:sce_host_cose`, the reference host's COSE operations, when
 both with MSVC. The checkout's channel also provides the header tiers generated C11 includes, each a target of its own
 with the name and the boundary of its CMake target: `@sce//:sce_c_runtime` (`sce/*.h`), `@sce//:sce_forge_runtime_c`
 (`sce/forge/*.h`) and `@sce//:sce_seam_runtime_c` (the standard seams' `seams/generated/*.h`).
-The packaged tree holds no C runtime. A Bazel build generates through the same channel (docs/adr/0111, the amendment of
-2026-12-08): the repository rule `sce_codegen_plan` of `scripts/sce_repo.bzl` asks `sce-codegen --plan generate` what
-the generations of a set of documents write when its repository is fetched, as `cmake/SCECodegenPlan.cmake` asks it when
-a tree is configured, and `sce_generated_library` of `@sce//:sce_codegen.bzl` declares one action for each generation
-from that answer and compiles the files it names: generated C11 as the library's own, with the C runtimes as its
-implementation dependencies, and generated C++ as its public headers. A BUILD file names documents and a plan, never a
+The packaged tree holds no C runtime. The three are no cc target: each carries its headers as a provider of its own
+(`SceCRuntimeInfo`), which the `deps` of a cc rule refuse, because ten of the C forge runtime's headers have the names
+of the C++ forge runtime's and an include path a Bazel target gives reaches everything that depends on it. A C library
+is compiled against them by `sce_c11_library` or `sce_generated_library` of `@sce//:sce_codegen.bzl`, which hand it
+their headers as implementation dependencies, so a C++ target that links it goes on reading the C++ runtime. A Bazel
+build generates through the same channel (docs/adr/0111, the amendments of 2026-12-08): the repository rule
+`sce_codegen_plan` of `scripts/sce_repo.bzl` asks `sce-codegen --plan generate` what the generations of a set of
+documents write when its repository is fetched, as `cmake/SCECodegenPlan.cmake` asks it when a tree is configured, and
+`sce_generated_library` declares one action for each generation from that answer and compiles the files it names:
+generated C11 as the library's own, and generated C++ as its public headers. A BUILD file names a plan, never a
 generated file.
 
 The embed payload ships source + cmake utilities + codegen templates, but **not** the `sce-codegen` binary (platform-specific). Consumers place `sce-codegen` on `PATH`; `SCECodegen.cmake` resolves it via `find_program` and auto-detects `SCE_TEMPLATE_DIR` relative to the shipped `tools/codegen/templates/` — no manual configuration required.

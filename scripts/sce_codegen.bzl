@@ -39,9 +39,82 @@ includes does:
        path its dependents are given, as a C++ machine's header is included
        by the program that runs it. The runtime they include comes from the
        tier `deps` names (@sce//:sce_base, @sce//:sce_core).
+
+The C runtimes are not cc targets. Ten of the C forge runtime's headers have
+the names of headers of the C++ forge runtime (`sce/forge/optional.h`,
+`sce/forge/codec.h` ...), and an include path a cc_library gives reaches
+every target that depends on it, however far: a C runtime among the `deps` of
+a library a C++ target links would put both roots on that target's include
+path, and their order would choose which header it reads, silently. So a C
+runtime's target carries its headers as a SceCRuntimeInfo and no CcInfo, which
+the `deps` of a cc target refuse, and the two macros here are the one way to
+compile against one: sce_generated_library for generated C11, and
+sce_c11_library for C written by hand against a runtime's headers (the body
+of a standard seam). Each takes the runtimes as implementation dependencies,
+through a target of the caller's package that only this file can declare, and
+that target refuses a library whose own dependencies bring the C++ forge
+runtime: one library reads one of the two.
 """
 
 load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
+
+SceCRuntimeInfo = provider(
+    doc = "The headers of one of SCE's C runtimes, for the libraries this file declares.",
+    fields = {
+        "cc_info": "The CcInfo of the runtime's headers and of the runtimes they include.",
+    },
+)
+
+def _sce_c_runtime_headers_impl(ctx):
+    return [SceCRuntimeInfo(cc_info = ctx.attr.library[CcInfo])]
+
+sce_c_runtime_headers = rule(
+    implementation = _sce_c_runtime_headers_impl,
+    attrs = {
+        "library": attr.label(
+            mandatory = True,
+            providers = [CcInfo],
+            doc = "The cc_library of the runtime's headers, which no target outside the " +
+                  "repository's C runtimes sees.",
+        ),
+    },
+    doc = "One of SCE's C runtimes as a consumer names it (@sce//:sce_forge_runtime_c): " +
+          "its headers, carried as a SceCRuntimeInfo and not as a CcInfo, so no cc target " +
+          "takes it among its deps and gives its include root to what depends on it.",
+)
+
+# The C++ forge runtime, whose headers have the names of the C forge runtime's.
+_CPP_FORGE_RUNTIME = Label("//forge_runtime:sce_forge_runtime")
+
+def _c_runtime_of_one_library_impl(ctx):
+    # One target reads one forge runtime: a library that is handed the C
+    # runtime's headers has the C++ runtime's on no include path of its own.
+    for dep in ctx.attr.beside:
+        for header in dep[CcInfo].compilation_context.headers.to_list():
+            owner = header.owner
+            if (owner and owner.package == _CPP_FORGE_RUNTIME.package and
+                owner.workspace_root == _CPP_FORGE_RUNTIME.workspace_root):
+                fail(("%s is given %s, and %s among what it depends on brings the C++ forge " +
+                      "runtime: their headers share names (sce/forge/*.h), so one library " +
+                      "reads one of the two") % (ctx.attr.library_name, ctx.attr.runtime.label, dep.label))
+    return [ctx.attr.runtime[SceCRuntimeInfo].cc_info]
+
+# Private to this file: a consumer's BUILD file cannot load it, so the one
+# place a C runtime's headers become a CcInfo is an implementation dependency
+# the macros below declare.
+_c_runtime_of_one_library = rule(
+    implementation = _c_runtime_of_one_library_impl,
+    attrs = {
+        "runtime": attr.label(mandatory = True, providers = [SceCRuntimeInfo]),
+        "library_name": attr.string(mandatory = True),
+        "beside": attr.label_list(
+            providers = [CcInfo],
+            doc = "What the library depends on, which brings no header of the C++ forge runtime.",
+        ),
+    },
+    doc = "The headers of a C runtime, for the one library whose implementation includes them.",
+)
 
 # The places a plan leaves in a generation's arguments for what only an action
 # knows (scripts/sce_repo.bzl writes them): the directory the action writes
@@ -160,6 +233,47 @@ def _declare_generations(name, plan, out_dir, testonly, tags):
         labels.append(":" + target)
     return labels
 
+def sce_c11_library(
+        name,
+        runtimes = ["sce_forge_runtime_c", "sce_seam_runtime_c"],
+        deps = [],
+        implementation_deps = [],
+        **kwargs):
+    """A cc_library of C11 that includes SCE's C runtimes, which no dependent of it sees.
+
+    Args:
+      name: The library.
+      runtimes: The C runtimes its sources include, by the names of their
+        targets at the root of the SCE repository. The default is what
+        generated C11 includes: the C forge runtime and the C seam runtime,
+        each of which brings the header tier below it.
+      deps: What the library depends on. None of it brings the C++ forge
+        runtime (@sce//:sce_core and what links it), which is refused.
+      implementation_deps: What else only the library's own compilation
+        depends on, held to the same.
+      **kwargs: Every other attribute of cc_library. The C standard is the
+        consumer's to state among its copts (`-std=c11`).
+    """
+    headers = []
+    for runtime in runtimes:
+        target = "%s_%s" % (name, runtime)
+        _c_runtime_of_one_library(
+            name = target,
+            runtime = Label("//:" + runtime),
+            library_name = name,
+            beside = deps + implementation_deps,
+            testonly = kwargs.get("testonly", False),
+            tags = kwargs.get("tags", []),
+            visibility = ["//visibility:private"],
+        )
+        headers.append(":" + target)
+    cc_library(
+        name = name,
+        deps = deps,
+        implementation_deps = implementation_deps + headers,
+        **kwargs
+    )
+
 def sce_generated_library(
         name,
         plan,
@@ -213,15 +327,12 @@ def sce_generated_library(
         # `includes` is not.
         label = native.package_relative_label(":" + name)
         generated_dir = "/".join([part for part in [label.workspace_root, label.package, out_dir] if part])
-        cc_library(
+        sce_c11_library(
             name = name,
             srcs = srcs + generated,
             hdrs = hdrs,
             copts = ["-I$(BINDIR)/" + generated_dir] + copts,
-            implementation_deps = implementation_deps + [
-                Label("//:sce_forge_runtime_c"),
-                Label("//:sce_seam_runtime_c"),
-            ],
+            implementation_deps = implementation_deps,
             includes = includes,
             deps = deps,
             **kwargs
