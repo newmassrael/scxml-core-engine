@@ -1,0 +1,135 @@
+# Mutation cases for "a C++ codec holds a frame to the values its document
+# fixes" (docs/adr/0100 §3).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_cpp_codec_holds_a_frame_to_its_fixed_values.cases`.
+#
+# A codec states the one value every frame holds in a flag (`fixed`) or in a
+# whole field (`sce:fixed`). The C++ decode refuses a frame that holds another
+# with `CodecError::FixedValueMismatch`, where it reads the element; the
+# encode writes the value whatever its source presents; a value made by
+# default holds the fixed bits of a carrier; and the value presents no element
+# of a field fixed whole.
+#
+# The oracle is
+# `sce-build/tests/a_fixed_value_is_written_checked_and_presented_by_no_one.rs`:
+# a C++ program compiled as C++17 with `-Wall -Wextra -Werror` against the
+# printed headers of the `codec_fixed*` fixtures, which encodes values whose
+# carriers hold other bits than the fixed ones and decodes frames one bit off
+# each fixed value (`a_cpp_program_reads_and_writes_frames_of_fixed_values`),
+# beside the tests that read the printed text. Each case takes the check off
+# one shape of the decode (fields at their declared bytes: `codec_fixed_other`,
+# `codec_fixed_sync`; a streamed layout: `codec_fixed`; the fields ahead of a
+# variant: `codec_fixed_tagged`), weakens it, or takes the value out of the
+# encode or of the default.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --test a_fixed_value_is_written_checked_and_presented_by_no_one
+mutation_targets tools/codegen/templates/forge/cpp/codec.h.jinja2
+mutation_targets sce-build/src/forge/generator.rs
+mutation_targets sce-build/src/forge/generator/cpp_source.rs
+mutation_oracles sce-build/tests/a_fixed_value_is_written_checked_and_presented_by_no_one.rs
+
+# The positional decode reads a fixed field and a carrier and compares neither.
+# Killed by the frames of codec_fixed_other and codec_fixed_sync one bit off.
+mutation_case "a C++ decode of fields at their bytes holds none to its fixed value" <<'PY'
+edit("tools/codegen/templates/forge/cpp/codec.h.jinja2",
+     r'''{%- if field.fixed_check is defined %}
+
+        {{ field.fixed_check }}
+{%- endif %}
+{% endmacro %}''',
+     r'''{% endmacro %}''')
+PY
+
+# The streamed decode of a codec with no variant. Killed by the frames of
+# codec_fixed one bit off.
+mutation_case "a C++ streamed decode holds no field to its fixed value" <<'PY'
+edit("tools/codegen/templates/forge/cpp/codec.h.jinja2",
+     r'''{% if field.fixed_check is defined %}
+        {{ field.fixed_check }}
+{% endif %}
+{% endif %}
+{% endfor %}
+{{ cpp_source.decoded }}''',
+     r'''{% endif %}
+{% endfor %}
+{{ cpp_source.decoded }}''')
+PY
+
+# The fields a streamed decode reads ahead of a variant's tag. Killed by the
+# frames of codec_fixed_tagged whose epoch is another number.
+mutation_case "a C++ decode ahead of a variant holds no field to its fixed value" <<'PY'
+edit("tools/codegen/templates/forge/cpp/codec.h.jinja2",
+     r'''{% if field.fixed_check is defined %}
+        {{ field.fixed_check }}
+{% endif %}
+{% endif %}
+{% endfor %}
+{% if variant.has_peek_byte %}''',
+     r'''{% endif %}
+{% endfor %}
+{% if variant.has_peek_byte %}''')
+PY
+
+# A carrier of two fixed flags is compared on the lowest bit alone. Killed by
+# the frame of codec_fixed whose magic is 0xB.
+mutation_case "a C++ carrier is held to one of its fixed flags alone" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''                format!("({local} & 0x{:X}) != 0x{:X}", bits.mask, bits.value)''',
+     r'''                format!("({local} & 0x1) != 0x{:X}", bits.value & 0x1)''')
+PY
+
+# Killed by the frames whose fixed field is one more than its value (version
+# 301, marker 0xCAFF, sync 0xA55B, epoch 301).
+mutation_case "a C++ field fixed whole is held to its value less its lowest bit" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''        Some(value) => format!("{local} != 0x{value:X}"),''',
+     r'''        Some(value) => format!("({local} | 0x1) != 0x{:X}", value | 0x1),''')
+PY
+
+# Killed by the frames the driver compares: a carrier that holds every bit
+# clear is written with its fixed flags clear.
+mutation_case "the C++ encode writes zero in a carrier's fixed bits" <<'PY'
+edit("sce-build/src/forge/generator/cpp_source.rs",
+     r'''                    bits: format!("0x{value:X}ull"),''',
+     r'''                    bits: format!("0x{:X}ull", value & 0),''')
+PY
+
+# Killed by the frames the driver compares: the fixed field holds the number
+# beside the one the document states.
+mutation_case "the C++ encode writes another number for a field fixed whole" <<'PY'
+edit("sce-build/src/forge/generator/cpp_source.rs",
+     r'''                    "        const {ty} _d_{} = 0x{value:X};\n",''',
+     r'''                    "        const {ty} _d_{} = 0x{value:X} ^ 1;\n",''')
+PY
+
+# A value made by default holds a carrier's `value=` constants alone. Killed
+# by `a_cpp_default_holds_the_bits_the_document_fixes`.
+mutation_case "a C++ value made by default leaves a carrier's fixed bits clear" <<'PY'
+edit("sce-build/src/forge/generator/cpp_source.rs",
+     r'''                _ if !e.optional && e.field.flags.iter().any(|fl| fl.constant().is_some()) => {''',
+     r'''                _ if !e.optional && e.field.flags.iter().any(|fl| fl.value.is_some()) => {''')
+PY
+
+# A fixed field of an enum is written through the enum's conversion, handed the
+# number its local holds. Killed where the driver compiles, and by the text of
+# codec_fixed_sync, which names no conversion.
+mutation_case "the C++ encode writes a fixed field of an enum through its conversion" <<'PY'
+edit("sce-build/src/forge/generator/cpp_source.rs",
+     r'''        l.codec_carrier_expr(&fixed_field_as_read(l, f).sce_type, &value)''',
+     r'''        l.codec_carrier_expr(&f.sce_type, &value)''')
+PY
+
+# A fixed field of an enum is bound to a local of the enum's type, which no
+# number initializes. Killed where the driver compiles, and by the text of
+# codec_fixed_sync.
+mutation_case "a C++ decode binds a fixed field of an enum to a local of the enum" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''                    crate::generator::Language::Cpp => {
+                        if f.fixed.is_some() {''',
+     r'''                    crate::generator::Language::Cpp => {
+                        if false {''')
+PY
