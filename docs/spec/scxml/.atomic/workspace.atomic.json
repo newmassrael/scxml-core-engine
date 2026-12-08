@@ -9336,11 +9336,6 @@
           "kind": "implements"
         },
         {
-          "file": "backends/c/runtime/include/sce/types.h",
-          "symbol": "sce_delay_ticks_ms",
-          "kind": "implements"
-        },
-        {
           "file": "sce/include/common/SendSchedulingHelper.h",
           "symbol": "schedulerTicks",
           "kind": "implements"
@@ -23025,6 +23020,12 @@
       "target_kind": "section",
       "target_id": "scxml-3.13",
       "reason": "Renamed to engineElapsedUs: the scheduler clock reads microseconds"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2",
+      "reason": "The C11 clock counts microseconds, so a delay is its own deadline offset and no tick conversion remains"
     }
   ],
   "frames": {},

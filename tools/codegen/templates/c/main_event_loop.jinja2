@@ -715,7 +715,7 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_tick({{ csym_pref
        signal arrives first — delivers the event it was told to cancel
        (measured 2026-08-19 on the rust, go and python backends, whose
        scheduler this one mirrors). */
-    uint64_t now_ms = sched_now_ms(sm);
+    uint64_t now_us = sched_now_us(sm);
     /* docs/adr/0086, section 8.5 (d): the entry taken off the queue is held in
        the machine, not on this stack. */
     {{ csym_prefix }}{{ model.name }}_scheduled_entry_t *const ready = &sm->ready_entry;
@@ -738,7 +738,7 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_tick({{ csym_pref
        the external drain. */
     uint32_t popped_due_at_reading = 0u;
     while (true) {
-        if (sm->scheduled_queue.count != 0u && sm->scheduled_queue.buf[0].fire_time_ms == now_ms) {
+        if (sm->scheduled_queue.count != 0u && sm->scheduled_queue.buf[0].fire_time_us == now_us) {
             if (popped_due_at_reading >= external_event_budget(sm)) {
                 const {{ csym_prefix }}{{ model.name }}_scheduled_entry_t *head = &sm->scheduled_queue.buf[0];
                 /* Only an entry that delivers an event of this machine's own
@@ -758,7 +758,7 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_tick({{ csym_pref
             }
             ++popped_due_at_reading;
         }
-        if (!scheduled_pop_ready(sm, now_ms, ready)) {
+        if (!scheduled_pop_ready(sm, now_us, ready)) {
             break;
         }
 {% if model.has_delayed_host_send %}
@@ -956,8 +956,8 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_tick({{ csym_pref
 
         /* The macrostep this entry drives may `<cancel>` a later one, so the
            queue is re-consulted after it rather than before. The reading is
-           not: `now_ms` is this turn's instant, so a tick cannot chase the
-           deadlines its own slowness created (see `sched_now_ms`). */
+           not: `now_us` is this turn's instant, so a tick cannot chase the
+           deadlines its own slowness created (see `sched_now_us`). */
         {{ walk.fn }}run_main_event_loop(sm);
         if (!sm->is_running || {{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
             break;
@@ -975,7 +975,7 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_tick({{ csym_pref
     end_turn(sm, _turn_opened);
 }
 
-SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_advance_time_ms({{ csym_prefix }}{{ model.name }}_t *sm, uint64_t ms) {
+SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_advance_time_us({{ csym_prefix }}{{ model.name }}_t *sm, uint64_t us) {
     if (!sm->clock.manual) {
         /* Not a no-op with a shrug: the caller believes it owns time and does
            not, so the events it is waiting for would arrive on a schedule it
@@ -986,7 +986,7 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_advance_time_ms({
         if (!_said) {
             _said = true;
             /* A warning of the runtime's, through the log seam (sce/log.h). */
-            static const char _why[] = "[sce] {{ model.name }}_advance_time_ms: this machine's clock is not "
+            static const char _why[] = "[sce] {{ model.name }}_advance_time_us: this machine's clock is not "
                                        "sce_clock_manual, so the host does not own its time. Start it with "
                                        "_init_with_clock(sm, sce_clock_manual(0)), or drive it with _tick and "
                                        "_time_until_next_scheduled_ms";
@@ -994,8 +994,14 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_advance_time_ms({
         }
         return;
     }
-    sm->clock.now_ms += ms;
+    /* docs/adr/0134: the clock counts microseconds, held at its largest count
+       rather than wrapped into the past. */
+    sm->clock.now_us = sce_clock_deadline(sm->clock.now_us, us);
     {{ csym_prefix }}{{ model.name }}{{ walk.api }}_tick(sm);
+}
+
+SCE_SM_FN void {{ csym_prefix }}{{ model.name }}{{ walk.api }}_advance_time_ms({{ csym_prefix }}{{ model.name }}_t *sm, uint64_t ms) {
+    {{ csym_prefix }}{{ model.name }}{{ walk.api }}_advance_time_us(sm, sce_clock_us_of_ms(ms));
 }
 {% endif %}
 

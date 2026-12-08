@@ -392,15 +392,6 @@ SCE_C_UNUSED static inline bool sce_parse_delay_us(const char *text, uint64_t *o
     return true;
 }
 
-/* The whole milliseconds of the scheduler's clock a delay of `us`
-   microseconds (sce_parse_delay_us) waits: rounded up to the next tick, never
-   down, since §scxml-6.2 delivers a delayed event no earlier than its delay.
-   The machine's clock ticks in milliseconds, coarser than a delay is read to,
-   so a delay of "0.3ms" waits one tick rather than none. */
-SCE_C_UNUSED static inline uint64_t sce_delay_ticks_ms(uint64_t us) {
-    return us / 1000u + (us % 1000u != 0u ? 1u : 0u);
-}
-
 /* A `<send>`'s delay where the send runs: its microseconds when it is a
    time, and `is_time` false when it is none, the argument error of
    §scxml-6.2. */

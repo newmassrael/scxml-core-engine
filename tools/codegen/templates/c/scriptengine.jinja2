@@ -1116,14 +1116,14 @@
    by the same `_w` every other value crossing takes, then read by
    `sce_parse_delay_us` — the runtime's one duration reader, held to
    tests/durations/css2_time.json like every engine's (ARCHITECTURE.md,
-   "Durations"). `out_ms` is the wait in the clock's ticks, its microseconds
-   rounded up (`sce_delay_ticks_ms`). `out_eval_ok` says the expression
+   "Durations"). `out_us` is the wait in the clock's microseconds, the
+   delay's own count (docs/adr/0134). `out_eval_ok` says the expression
    evaluated; `out_is_time` says its value is a time. A value too long for the buffer is not one: it is
    refused rather than truncated into some other text. #}
-{% macro lua_eval_delayexpr(expr, out_ms, out_eval_ok, out_is_time) %}
+{% macro lua_eval_delayexpr(expr, out_us, out_eval_ok, out_is_time) %}
     {{ out_eval_ok }} = false;
     {{ out_is_time }} = false;
-    {{ out_ms }} = 0;
+    {{ out_us }} = 0;
     if (luaL_dostring(sm->L,
 {{ lua_wire_string_fn() }}
         "return _w(({{ expr | to_lua_expr | escape_c }}))") == 0) {
@@ -1135,9 +1135,7 @@
             if (_delay_len < sizeof(_delay_text) && strlen(_delay_str) == _delay_len) {
                 memcpy(_delay_text, _delay_str, _delay_len);
                 _delay_text[_delay_len] = '\0';
-                uint64_t _delay_us = 0u;
-                {{ out_is_time }} = sce_parse_delay_us(_delay_text, &_delay_us);
-                {{ out_ms }} = sce_delay_ticks_ms(_delay_us);
+                {{ out_is_time }} = sce_parse_delay_us(_delay_text, &{{ out_us }});
             }
         }
     }

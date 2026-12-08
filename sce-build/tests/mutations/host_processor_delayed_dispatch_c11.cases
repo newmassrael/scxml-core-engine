@@ -36,8 +36,8 @@ mutation_oracles backends/c/tests/integration/test_delayed_host_send.c
 
 mutation_case "C11 performs a host-served send with a literal delay at once" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     "{% else %}\n                scheduled_push_host(sm, sched_now_ms(sm) + _host_delay_ms,\n                                    _host_req.send_id, &_host_req);\n{% endif %}",
-     "{% else %}\n                (void)_host_delay_ms;\n                {{ host_perform }}(sm, &_host_req);\n{% endif %}")
+     "{% else %}\n                scheduled_push_host(sm, sce_clock_deadline(sched_now_us(sm), _host_delay_us),\n                                    _host_req.send_id, &_host_req);\n{% endif %}",
+     "{% else %}\n                (void)_host_delay_us;\n                {{ host_perform }}(sm, &_host_req);\n{% endif %}")
 PY
 
 # ── The id: `<cancel>` can no longer name the queued act ───────────────────
@@ -50,8 +50,8 @@ PY
 
 mutation_case "C11 queues a literal-delay host-served send under an empty send id" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     "{% else %}\n                scheduled_push_host(sm, sched_now_ms(sm) + _host_delay_ms,\n                                    _host_req.send_id, &_host_req);\n{% endif %}",
-     "{% else %}\n                scheduled_push_host(sm, sched_now_ms(sm) + _host_delay_ms,\n                                    \"\", &_host_req);\n{% endif %}")
+     "{% else %}\n                scheduled_push_host(sm, sce_clock_deadline(sched_now_us(sm), _host_delay_us),\n                                    _host_req.send_id, &_host_req);\n{% endif %}",
+     "{% else %}\n                scheduled_push_host(sm, sce_clock_deadline(sched_now_us(sm), _host_delay_us),\n                                    \"\", &_host_req);\n{% endif %}")
 PY
 
 # ── The deadline: the queued act is handed to no handler ───────────────────

@@ -168,7 +168,14 @@ static const char *sim_reason_name(sce_sim_outcome_t outcome) {
 
 void sce_sim_init(sce_sim_t *sim, uint64_t start_ms) {
     memset(sim, 0, sizeof(*sim));
-    sim->clock = sce_clock_manual(start_ms);
+    /* The machines' clock counts microseconds; the schedule's, milliseconds. */
+    sim->clock = sce_clock_manual(sce_clock_us_of_ms(start_ms));
+}
+
+/* What time it is on the schedule, in milliseconds: the whole ones of the
+ * machines' clock, which only a whole millisecond of the schedule moves. */
+static uint64_t sim_now_ms_(const sce_sim_t *sim) {
+    return sim->clock.now_us / 1000u;
 }
 
 const sce_clock_t *sce_sim_clock(const sce_sim_t *sim) {
@@ -293,7 +300,7 @@ static bool sim_earliest_due_(const sce_sim_t *sim, uint64_t *at) {
         if (until < 0) {
             continue;
         }
-        const uint64_t due = sim->clock.now_ms + (uint64_t)until;
+        const uint64_t due = sim_now_ms_(sim) + (uint64_t)until;
         if (!any || due < *at) {
             *at = due;
             any = true;
@@ -486,7 +493,7 @@ static void sim_end_(sce_sim_t *sim, sce_sim_result_t *result) {
     sim->ended = true;
     result->steps = sim->steps;
     result->entries = sim->entries;
-    result->now_ms = sim->clock.now_ms;
+    result->now_ms = sim_now_ms_(sim);
     result->written = sim->writing;
 }
 
@@ -647,7 +654,7 @@ static bool sim_replay_(sce_sim_t *sim, sce_sim_result_t *result) {
     const size_t n = sim_runnable_actors_(sim, runnable);
     if (e->kind == SCE_SIM_KIND_TIME) {
         uint64_t due = 0u;
-        if (n != 0u || !sim_earliest_due_(sim, &due) || e->to_ms <= sim->clock.now_ms || e->to_ms > due) {
+        if (n != 0u || !sim_earliest_due_(sim, &due) || e->to_ms <= sim_now_ms_(sim) || e->to_ms > due) {
             return sim_refused_(result, at, SCE_SIM_TIME_NOT_OFFERED);
         }
         if (sim->run->bounds.time_ms != 0u && e->to_ms > sim->run->bounds.time_ms) {
@@ -656,7 +663,7 @@ static bool sim_replay_(sce_sim_t *sim, sce_sim_result_t *result) {
             result->limit = sim->run->bounds.time_ms;
             return false;
         }
-        sim->clock.now_ms = e->to_ms;
+        sim->clock.now_us = sce_clock_us_of_ms(e->to_ms);
         sim_write_time_entry_(sim, e->to_ms);
         sim->replayed++;
         return true;
@@ -770,7 +777,7 @@ static bool sim_step_(sce_sim_t *sim, sce_sim_result_t *result) {
             result->limit = run->bounds.time_ms;
             return false;
         }
-        sim->clock.now_ms = due;
+        sim->clock.now_us = sce_clock_us_of_ms(due);
         sim_write_time_entry_(sim, due);
         return true;
     }

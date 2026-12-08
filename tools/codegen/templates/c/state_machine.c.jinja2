@@ -801,7 +801,9 @@ SCE_SM_FN static bool establish_script_session({{ csym_prefix }}{{ model.name }}
    macrostep as a chain of those, so "now" is a property of the turn the machine
    is in rather than of the statement asking for it. Between turns there is no
    turn for it to be a property of, and the host's queries
-   (`_time_until_next_scheduled_ms`, `_now_ms`) read the clock live.
+   (`_time_until_next_scheduled_us`, `_now_us` and their millisecond forms)
+   read the clock live. The reading is in microseconds, the clock's count, so a
+   deadline is held to the microsecond its delay names (docs/adr/0134).
 
    §scxml-6.2.2 is why it matters: a delay is the wait the DOCUMENT asks for —
    "how long the processor should wait before dispatching the message". Time the
@@ -818,8 +820,8 @@ SCE_SM_FN static bool establish_script_session({{ csym_prefix }}{{ model.name }}
      - The dispatch loop in `_tick` re-read it on every pass, so a tick slow
        enough to cross the next fire time dispatched that entry too, then the
        one after it — the machine chasing deadlines its own slowness created. */
-SCE_SM_FN static SCE_C_UNUSED uint64_t sched_now_ms(const {{ csym_prefix }}{{ model.name }}_t *sm) {
-    return sm->in_turn ? sm->turn_now_ms : sce_clock_read(&sm->clock);
+SCE_SM_FN static SCE_C_UNUSED uint64_t sched_now_us(const {{ csym_prefix }}{{ model.name }}_t *sm) {
+    return sm->in_turn ? sm->turn_now_us : sce_clock_read(&sm->clock);
 }
 {% endif %}
 {% if takes_turns %}
@@ -836,7 +838,7 @@ SCE_SM_FN static SCE_C_UNUSED bool begin_turn({{ csym_prefix }}{{ model.name }}_
         return false;
     }
 {% if model.needs_event_scheduler %}
-    sm->turn_now_ms = sce_clock_read(&sm->clock);
+    sm->turn_now_us = sce_clock_read(&sm->clock);
 {% endif %}
 {% if turn_sample and turn_sample.inputs %}
 {% for input in turn_sample.inputs %}
@@ -867,7 +869,7 @@ SCE_SM_FN static SCE_C_UNUSED void scheduled_cancel({{ csym_prefix }}{{ model.na
    `scheduled_queue_t`, so `_tick`'s pop-by-fire-time ordering stays unified
    and `scheduled_cancel`'s send_id walk reaches them alike. */
 SCE_SM_FN static SCE_C_UNUSED void scheduled_push_routed({{ csym_prefix }}{{ model.name }}_t *sm,
-                                  uint64_t fire_time_ms,
+                                  uint64_t fire_time_us,
                                   {{ csym_prefix }}{{ model.name }}_sched_route_t route,
                                   {{ csym_prefix }}{{ model.name }}_event_t event,
                                   const char *event_name,
@@ -883,7 +885,7 @@ SCE_SM_FN static SCE_C_UNUSED void scheduled_push_routed({{ csym_prefix }}{{ mod
    `scheduled_queue_t`, so `_tick`'s pop-by-fire-time ordering stays unified
    and `scheduled_cancel`'s send_id walk reaches every kind of entry alike. */
 SCE_SM_FN static SCE_C_UNUSED void scheduled_push_host({{ csym_prefix }}{{ model.name }}_t *sm,
-                                  uint64_t fire_time_ms,
+                                  uint64_t fire_time_us,
                                   const char *send_id,
                                   const sce_host_send_request_t *request);
 {% endif %}
@@ -1507,15 +1509,15 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                    this send's id, so a `<cancel>` reaches it and the host
                    never sees the act. */
 {% if resolved_delay %}
-                const uint64_t _host_delay_ms = {{ resolved_delay }};
+                const uint64_t _host_delay_us = {{ resolved_delay }};
 {% elif action.native_delay_us %}
                 /* docs/adr/0134: the wait is the microseconds the machine
                    computed from its own fields (`Action::native_delay_us`), an
                    integer joined to its unit from the integer, any other delay
                    its text read by the same duration reader, in the clock's
-                   ticks rounded up; an operation that fails, or a value that
-                   is not a CSS2 time, is the W3C SCXML 6.2 argument error. */
-                uint64_t _host_delay_ms = 0u;
+                   microseconds; an operation that fails, or a value that is
+                   not a CSS2 time, is the W3C SCXML 6.2 argument error. */
+                uint64_t _host_delay_us = 0u;
                 {
                     sce_forge_algorithm_failure_t sce_failure_ = {0};
                     const sce_delay_t _host_delay = {{ action.native_delay_us }};
@@ -1527,17 +1529,17 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                             _host_req.send_id);
                         return;
                     }
-                    _host_delay_ms = sce_delay_ticks_ms(_host_delay.us);
+                    _host_delay_us = _host_delay.us;
                 }
 {% elif action.delayexpr %}
                 /* The wait is read by the one duration reader every engine
                    shares (ARCHITECTURE.md, "Durations"); an expression that
                    fails, or a value that is not a CSS2 time, is the W3C
                    SCXML 6.2 argument error and nothing is scheduled. */
-                uint64_t _host_delay_ms;
+                uint64_t _host_delay_us;
                 bool _host_delay_evaluated;
                 bool _host_delay_is_time;
-{{ se.lua_eval_delayexpr(action.delayexpr, '_host_delay_ms', '_host_delay_evaluated', '_host_delay_is_time') }}
+{{ se.lua_eval_delayexpr(action.delayexpr, '_host_delay_us', '_host_delay_evaluated', '_host_delay_is_time') }}
                 if (!_host_delay_evaluated || !_host_delay_is_time) {
                     {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
                         sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_EXECUTION, _host_delay_evaluated ? ERROR_REASON_SEND_DELAY_INVALID : ERROR_REASON_EXPRESSION_FAILED,
@@ -1547,21 +1549,21 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                     return;
                 }
 {% else %}
-                const uint64_t _host_delay_ms = sce_delay_ticks_ms({{ host_delay_us }}u);
+                const uint64_t _host_delay_us = (uint64_t){{ host_delay_us }}u;
 {% endif %}
 {% if resolved_delay or action.delayexpr %}
                 /* W3C SCXML 6.2.4: a wait that came out zero is no deferral.
                    A literal `0s` is finished at codegen time and never reaches
                    here; one an expression computed is the same wait and is
                    performed at the same instant, before this call returns. */
-                if (_host_delay_ms == 0u) {
+                if (_host_delay_us == 0u) {
                     {{ host_perform }}(sm, &_host_req);
                 } else {
-                    scheduled_push_host(sm, sched_now_ms(sm) + _host_delay_ms,
+                    scheduled_push_host(sm, sce_clock_deadline(sched_now_us(sm), _host_delay_us),
                                         _host_req.send_id, &_host_req);
                 }
 {% else %}
-                scheduled_push_host(sm, sched_now_ms(sm) + _host_delay_ms,
+                scheduled_push_host(sm, sce_clock_deadline(sched_now_us(sm), _host_delay_us),
                                     _host_req.send_id, &_host_req);
 {% endif %}
 {% else %}
@@ -1846,11 +1848,10 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
             /* docs/adr/0134: the wait is the microseconds the machine computed
                from its own fields (`Action::native_delay_us`), an integer joined
                to its unit from the integer, any other delay its text read by the
-               same duration reader, in the clock's ticks rounded up; an
-               operation that fails, and a value that is not a CSS2 time, are
-               both the argument error: nothing is scheduled under some default
-               wait. */
-            uint64_t _send_delay_ms = 0u;
+               same duration reader, in the clock's microseconds; an operation
+               that fails, and a value that is not a CSS2 time, are both the
+               argument error: nothing is scheduled under some default wait. */
+            uint64_t _send_delay_us = 0u;
             {
                 sce_forge_algorithm_failure_t sce_failure_ = {0};
                 const sce_delay_t _send_delay = {{ action.native_delay_us }};
@@ -1862,7 +1863,7 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                         {{ send_id_c }});
                     return;
                 }
-                _send_delay_ms = sce_delay_ticks_ms(_send_delay.us);
+                _send_delay_us = _send_delay.us;
             }
 {% elif action.delayexpr %}
             /* W3C SCXML 6.2 (test175): the wait is named by an expression
@@ -1870,10 +1871,10 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                shares (ARCHITECTURE.md, "Durations"). An expression that
                fails, and a value that is not a CSS2 time, are both the
                argument error: nothing is scheduled under some default wait. */
-            uint64_t _send_delay_ms;
+            uint64_t _send_delay_us;
             bool _send_delay_evaluated;
             bool _send_delay_is_time;
-{{ se.lua_eval_delayexpr(action.delayexpr, '_send_delay_ms', '_send_delay_evaluated', '_send_delay_is_time') }}
+{{ se.lua_eval_delayexpr(action.delayexpr, '_send_delay_us', '_send_delay_evaluated', '_send_delay_is_time') }}
             if (!_send_delay_evaluated || !_send_delay_is_time) {
                 {{ P }}_raise_platform_error_with_send_id(
                     sm, {{ PU }}_EVENT_ERROR_EXECUTION, _send_delay_evaluated ? ERROR_REASON_SEND_DELAY_INVALID : ERROR_REASON_EXPRESSION_FAILED,
@@ -1883,9 +1884,10 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                 return;
             }
 {% endif %}
-{# The wait in the clock's ticks: a delay's microseconds rounded up to the
-   next whole millisecond, never down (ARCHITECTURE.md, "Durations"). #}
-{% set delay_c = '_send_delay_ms' if action.delayexpr else 'sce_delay_ticks_ms((uint64_t)' ~ (action.delay_us | default(0, true)) ~ 'u)' %}
+{# The wait in the clock's microseconds, the delay's own count: the clock
+   counts what a delay is read to, so no rounding stands between them
+   (ARCHITECTURE.md, "Durations"; docs/adr/0134). #}
+{% set delay_c = '_send_delay_us' if action.delayexpr else '((uint64_t)' ~ (action.delay_us | default(0, true)) ~ 'u)' %}
 {# ── The refusals a build-time value decides ── W3C SCXML 6.2: a type or a
    target the processor cannot use is one of the element's own arguments, so
    it is refused before the payload is read — one error, nothing delivered,
@@ -2022,7 +2024,7 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                    terminates first drops it — the entry the parent's queue
                    would otherwise hold past the child's end. The payload
                    rides on the entry, as it would on the send made now. */
-                scheduled_push_routed(sm, sched_now_ms(sm) + {{ delay_c }},
+                scheduled_push_routed(sm, sce_clock_deadline(sched_now_us(sm), {{ delay_c }}),
                                       {{ PU }}_SCHED_ROUTE_PARENT, {{ PU }}_EVENT_NONE,
                                       {{ event_name_c }}, NULL, {{ send_id_c }}{{ scheduled_payload_arg(has_payload) }});
 {% elif route == 'parent' %}
@@ -2049,7 +2051,7 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                 /* W3C SCXML 6.2.4 + 6.4: delayed to an invoked child. Whether
                    it is still running is judged when the entry comes due; if
                    not, this session hears error.communication then (C.1). */
-                scheduled_push_routed(sm, sched_now_ms(sm) + {{ delay_c }},
+                scheduled_push_routed(sm, sce_clock_deadline(sched_now_us(sm), {{ delay_c }}),
                                       {{ PU }}_SCHED_ROUTE_INVOCATION, {{ PU }}_EVENT_NONE,
                                       {{ event_name_c }}, "{{ child_ns.invoke.invoke_id | escape_c }}",
                                       {{ send_id_c }}{{ scheduled_payload_arg(has_payload) }});
@@ -2121,7 +2123,7 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                             break;
                         }
 {% if has_delay %}
-                        scheduled_push_routed(sm, sched_now_ms(sm) + {{ delay_c }},
+                        scheduled_push_routed(sm, sce_clock_deadline(sched_now_us(sm), {{ delay_c }}),
                                               {{ PU }}_SCHED_ROUTE_PARENT, {{ PU }}_EVENT_NONE,
                                               {{ event_name_c }}, NULL, {{ send_id_c }}{{ scheduled_payload_arg(has_payload) }});
 {% else %}
@@ -2143,7 +2145,7 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                         }
                         if (_send_invoke != NULL) {
 {% if has_delay %}
-                            scheduled_push_routed(sm, sched_now_ms(sm) + {{ delay_c }},
+                            scheduled_push_routed(sm, sce_clock_deadline(sched_now_us(sm), {{ delay_c }}),
                                                   {{ PU }}_SCHED_ROUTE_INVOCATION, {{ PU }}_EVENT_NONE,
                                                   {{ event_name_c }}, _send_invoke,
                                                   {{ send_id_c }}{{ scheduled_payload_arg(has_payload) }});
@@ -2234,12 +2236,12 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                     {{ P }}_event_t _send_delayed = {{ PU }}_EVENT_NONE;
                     char _send_arrival[SCE_MAX_ID_LEN];
                     if ({{ P }}_arrive(_send_evt_name, sce_text_length(_send_evt_name), &_send_delayed, _send_arrival)) {
-                        scheduled_push_routed(sm, sched_now_ms(sm) + {{ delay_c }}, {{ route_c }},
+                        scheduled_push_routed(sm, sce_clock_deadline(sched_now_us(sm), {{ delay_c }}), {{ route_c }},
                                               _send_delayed, _send_arrival[0] != '\0' ? _send_evt_name : NULL, NULL,
                                               {{ send_id_c }}{{ scheduled_payload_arg(has_payload) }});
                     }
 {% else %}
-                    scheduled_push_routed(sm, sched_now_ms(sm) + {{ delay_c }}, {{ route_c }},
+                    scheduled_push_routed(sm, sce_clock_deadline(sched_now_us(sm), {{ delay_c }}), {{ route_c }},
                                           {{ PU }}_EVENT_{{ action.event | to_c11_upper_ident }}, NULL, NULL,
                                           {{ send_id_c }}{{ scheduled_payload_arg(has_payload) }});
 {% endif %}
@@ -4653,7 +4655,7 @@ SCE_SM_FN static void scheduled_entry_release({{ csym_prefix }}{{ model.name }}_
 }
 {% endif %}
 
-{# Sorted insert keyed on `fire_time_ms`. cpp `SchedulerQueueCore` uses a
+{# Sorted insert keyed on `fire_time_us`. cpp `SchedulerQueueCore` uses a
    `std::map` whose ordering key is `(fireTime, sequenceNum)`; the C11
    mirror keeps the same fire-time ordering and breaks ties by insertion
    order (the linear scan stops at the first strictly-greater entry, so
@@ -4669,7 +4671,7 @@ SCE_SM_FN static void scheduled_entry_release({{ csym_prefix }}{{ model.name }}_
    clear, the route the external queue — because a slot a shifted entry of
    another kind left behind must not lend this one its fields. #}
 SCE_SM_FN static {{ csym_prefix }}{{ model.name }}_scheduled_entry_t *scheduled_reserve(
-    {{ csym_prefix }}{{ model.name }}_t *sm, uint64_t fire_time_ms, const char *overflow_message) {
+    {{ csym_prefix }}{{ model.name }}_t *sm, uint64_t fire_time_us, const char *overflow_message) {
     if (sm->scheduled_queue.count >= (uint8_t)SCE_MAX_SCHEDULED) {
 {% if 'error.execution' in model.events %}
         {{ csym_prefix }}{{ model.name }}_raise_platform_error(
@@ -4680,10 +4682,10 @@ SCE_SM_FN static {{ csym_prefix }}{{ model.name }}_scheduled_entry_t *scheduled_
         return NULL;
     }
 
-    /* Find insertion index keeping the array sorted by fire_time_ms. */
+    /* Find insertion index keeping the array sorted by fire_time_us. */
     uint8_t pos = sm->scheduled_queue.count;
     for (uint8_t i = 0; i < sm->scheduled_queue.count; ++i) {
-        if (fire_time_ms < sm->scheduled_queue.buf[i].fire_time_ms) {
+        if (fire_time_us < sm->scheduled_queue.buf[i].fire_time_us) {
             pos = i;
             break;
         }
@@ -4696,7 +4698,7 @@ SCE_SM_FN static {{ csym_prefix }}{{ model.name }}_scheduled_entry_t *scheduled_
 
     {{ csym_prefix }}{{ model.name }}_scheduled_entry_t *slot = &sm->scheduled_queue.buf[pos];
     memset(slot, 0, sizeof(*slot));
-    slot->fire_time_ms = fire_time_ms;
+    slot->fire_time_us = fire_time_us;
     slot->route = (uint8_t){{ csym_prefix | upper }}{{ model.name | upper }}_SCHED_ROUTE_EXTERNAL;
     sm->scheduled_queue.count++;
     return slot;
@@ -4719,7 +4721,7 @@ SCE_SM_FN static void scheduled_unreserve({{ csym_prefix }}{{ model.name }}_t *s
 {% endif %}
 
 SCE_SM_FN static SCE_C_UNUSED void scheduled_push_routed({{ csym_prefix }}{{ model.name }}_t *sm,
-                                  uint64_t fire_time_ms,
+                                  uint64_t fire_time_us,
                                   {{ csym_prefix }}{{ model.name }}_sched_route_t route,
                                   {{ csym_prefix }}{{ model.name }}_event_t event,
                                   const char *event_name,
@@ -4743,7 +4745,7 @@ SCE_SM_FN static SCE_C_UNUSED void scheduled_push_routed({{ csym_prefix }}{{ mod
     }
 {% endif %}
     {{ csym_prefix }}{{ model.name }}_scheduled_entry_t *slot = scheduled_reserve(
-        sm, fire_time_ms, {{ reason("scheduled_queue_full_send") }});
+        sm, fire_time_us, {{ reason("scheduled_queue_full_send") }});
     if (slot == NULL) {
 {% if model.needs_script_engine %}
         event_text_free(sm, &text, &text_size);
@@ -4820,13 +4822,13 @@ SCE_SM_FN static SCE_C_UNUSED void scheduled_push_routed({{ csym_prefix }}{{ mod
    machine's scratch of that same size, so they are never cut here. */
 {% endif %}
 SCE_SM_FN static SCE_C_UNUSED void scheduled_push_host({{ csym_prefix }}{{ model.name }}_t *sm,
-                           uint64_t fire_time_ms,
+                           uint64_t fire_time_us,
                            const char *send_id,
                            const sce_host_send_request_t *request) {
     /* docs/adr/0086, section 8.5 (d): the entry is built in the place the
        queue reserves for it, never on this stack. */
     {{ csym_prefix }}{{ model.name }}_scheduled_entry_t *slot = scheduled_reserve(
-        sm, fire_time_ms, {{ reason("scheduled_queue_full_send") }});
+        sm, fire_time_us, {{ reason("scheduled_queue_full_send") }});
     if (slot == NULL) {
         return;
     }
@@ -4877,17 +4879,17 @@ SCE_SM_FN static SCE_C_UNUSED void scheduled_push_host({{ csym_prefix }}{{ model
 {% endif %}
 
 
-/* Pop the head entry iff its fire time has elapsed (compared against `now_ms`).
+/* Pop the head entry iff its fire time has elapsed (compared against `now_us`).
    Returns true and writes the matured entry into `out` when ready, false otherwise.
    Mirrors cpp `SchedulerQueueCore::popReadyEvent(now, …)` — the head element
    is always the earliest-firing thanks to `scheduled_reserve`'s sorted insert. */
 SCE_SM_FN static bool scheduled_pop_ready({{ csym_prefix }}{{ model.name }}_t *sm,
-                                uint64_t now_ms,
+                                uint64_t now_us,
                                 {{ csym_prefix }}{{ model.name }}_scheduled_entry_t *out) {
     if (sm->scheduled_queue.count == 0u) {
         return false;
     }
-    if (sm->scheduled_queue.buf[0].fire_time_ms > now_ms) {
+    if (sm->scheduled_queue.buf[0].fire_time_us > now_us) {
         return false;
     }
 
@@ -5403,14 +5405,15 @@ SCE_SM_FN static void settle_link_claim({{ csym_prefix }}{{ model.name }}_t *sm,
 {% if model.needs_event_scheduler %}
 
 /* W3C SCXML 6.2: how long until this machine next needs `_tick`, in
-   milliseconds; 0 when an entry is due now and -1 when nothing is scheduled.
+   microseconds, the clock's count; 0 when an entry is due now and -1 when
+   nothing is scheduled.
 
    `{{ csym_prefix }}{{ model.name }}_needs_event_scheduler` (the generated
    policy constant) says *which* entry point to drive the machine with. This
    says *when*, and a host that cannot ask has only one move left: pick a poll
    interval — which cannot straddle two fire times it was never told about.
    The queue is sorted by fire time, so the answer is its head. */
-SCE_SM_FN int64_t {{ csym_prefix }}{{ model.name }}_time_until_next_scheduled_ms(const {{ csym_prefix }}{{ model.name }}_t *sm) {
+SCE_SM_FN int64_t {{ csym_prefix }}{{ model.name }}_time_until_next_scheduled_us(const {{ csym_prefix }}{{ model.name }}_t *sm) {
 {% if static_saved_shape and model.host_invoker_types %}
     /* SCE Accepted Subset §2.15: an invocation a restore re-armed starts at the top of the next
        drive, so the machine needs one now. */
@@ -5421,16 +5424,28 @@ SCE_SM_FN int64_t {{ csym_prefix }}{{ model.name }}_time_until_next_scheduled_ms
     if (sm->scheduled_queue.count == 0u) {
         return -1;
     }
-    uint64_t now_ms = sched_now_ms(sm);
-    uint64_t due = sm->scheduled_queue.buf[0].fire_time_ms;
-    if (due <= now_ms) {
+    uint64_t now_us = sched_now_us(sm);
+    uint64_t due = sm->scheduled_queue.buf[0].fire_time_us;
+    if (due <= now_us) {
         return 0;
     }
-    return (int64_t)(due - now_ms);
+    const uint64_t wait = due - now_us;
+    return wait > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)wait;
+}
+
+/* The wait above in whole milliseconds, rounded up: a host that sleeps in
+   milliseconds wakes no earlier than the deadline (docs/adr/0134). */
+SCE_SM_FN int64_t {{ csym_prefix }}{{ model.name }}_time_until_next_scheduled_ms(const {{ csym_prefix }}{{ model.name }}_t *sm) {
+    const int64_t wait = {{ csym_prefix }}{{ model.name }}_time_until_next_scheduled_us(sm);
+    return wait < 0 ? wait : (int64_t)sce_clock_ms_ceil((uint64_t)wait);
+}
+
+SCE_SM_FN uint64_t {{ csym_prefix }}{{ model.name }}_now_us(const {{ csym_prefix }}{{ model.name }}_t *sm) {
+    return sched_now_us(sm);
 }
 
 SCE_SM_FN uint64_t {{ csym_prefix }}{{ model.name }}_now_ms(const {{ csym_prefix }}{{ model.name }}_t *sm) {
-    return sched_now_ms(sm);
+    return sched_now_us(sm) / 1000u;
 }
 {% endif %}
 
@@ -5944,12 +5959,12 @@ SCE_SM_FN void {{ _t }}_core_queue_external({{ _t }}_t *sm, const {{ _t }}_event
 }
 {% if model.needs_event_scheduler %}
 
-SCE_SM_FN uint64_t {{ _t }}_core_now_ms(const {{ _t }}_t *sm) {
-    return sched_now_ms(sm);
+SCE_SM_FN uint64_t {{ _t }}_core_now_us(const {{ _t }}_t *sm) {
+    return sched_now_us(sm);
 }
 
-SCE_SM_FN {{ _t }}_scheduled_entry_t *{{ _t }}_core_arm_send({{ _t }}_t *sm, uint64_t ready_at_ms, const char *full) {
-    return scheduled_reserve(sm, ready_at_ms, full);
+SCE_SM_FN {{ _t }}_scheduled_entry_t *{{ _t }}_core_arm_send({{ _t }}_t *sm, uint64_t ready_at_us, const char *full) {
+    return scheduled_reserve(sm, ready_at_us, full);
 }
 {% endif %}
 
@@ -6270,13 +6285,13 @@ SCE_SM_FN static bool deliver_host_invoke_cancel({{ csym_prefix }}{{ model.name 
    the same fire-time order as every other, with no send id — no `<cancel>`
    reaches it. The fire time is held at the clock's maximum rather than
    wrapped, since the largest deadline the grammar admits would otherwise land
-   in the past and end the invocation at once. */
+   in the past and end the invocation at once. `deadline_ms` is the host's
+   milliseconds, counted in the clock's microseconds. */
 SCE_SM_FN static void schedule_host_invoke_deadline({{ csym_prefix }}{{ model.name }}_t *sm, const char *processor_type,
                                                     const char *invoke_id, uint64_t token, uint64_t deadline_ms) {
-    const uint64_t now_ms = sched_now_ms(sm);
-    const uint64_t fire_time_ms = deadline_ms > UINT64_MAX - now_ms ? UINT64_MAX : now_ms + deadline_ms;
+    const uint64_t fire_time_us = sce_clock_deadline(sched_now_us(sm), sce_clock_us_of_ms(deadline_ms));
     {{ csym_prefix }}{{ model.name }}_scheduled_entry_t *slot = scheduled_reserve(
-        sm, fire_time_ms, {{ reason("scheduled_queue_full_deadline") }});
+        sm, fire_time_us, {{ reason("scheduled_queue_full_deadline") }});
     if (slot == NULL) {
         return;
     }

@@ -560,7 +560,7 @@ fn every_lane_lowers_an_input_and_the_instant() {
         let (asks, instant) = match language {
             Language::Rust => ("heard_ms", "sce_now_ms"),
             Language::Cpp => ("heardMs", "sce_now_ms_"),
-            Language::C11 => ("heard_ms", "turn_now_ms"),
+            Language::C11 => ("heard_ms", "(sm->turn_now_us / 1000u)"),
             Language::Go => ("HeardMs", "sceNowMs"),
             Language::Python => ("heard_ms", "_sce_now_ms"),
             Language::Kotlin | Language::Swift => ("heardMs", "sceNowMs"),
@@ -623,7 +623,7 @@ fn a_c11_machine_samples_its_inputs_and_the_instant_as_a_turn_opens() {
         "uint64_t (*heard_ms)(void *user_data);",
         "typedef struct probe_turn_inputs {\n    uint64_t v_heard_ms;\n} probe_turn_inputs_t;",
         "probe_turn_inputs_t sce_inputs;",
-        "sm->turn_now_ms = sce_clock_read(&sm->clock);",
+        "sm->turn_now_us = sce_clock_read(&sm->clock);",
         "sm->sce_inputs.v_heard_ms = sm->actions.heard_ms(sm->actions.user_data);",
     ] {
         assert!(c.contains(held), "no `{held}` in:\n{c}");
@@ -631,7 +631,10 @@ fn a_c11_machine_samples_its_inputs_and_the_instant_as_a_turn_opens() {
     // The guard reads the sample, besides the line that takes it, and the instant is
     // read by the guard besides the scheduler's clock and the line that takes it.
     assert!(count(&c, "sm->sce_inputs.v_heard_ms") >= 2, "{c}");
-    assert!(count(&c, "sm->turn_now_ms") >= 3, "{c}");
+    assert!(count(&c, "sm->turn_now_us") >= 3, "{c}");
+    // The instant a guard reads is the whole milliseconds of the turn's reading,
+    // which the clock counts in microseconds (docs/adr/0134).
+    assert!(c.contains("(sm->turn_now_us / 1000u)"), "{c}");
 }
 
 /// docs/adr/0172, D1a and D4: a C11 host answers an input that declares a range in a type
@@ -677,14 +680,14 @@ fn a_c11_machine_opens_turns_for_the_sample_it_reads() {
     ] {
         assert!(c.contains(held), "no `{held}` in:\n{c}");
     }
-    for absent in ["turn_now_ms", "scheduled_queue"] {
+    for absent in ["turn_now_us", "scheduled_queue"] {
         assert!(!c.contains(absent), "`{absent}` in:\n{c}");
     }
 
     let (ok, out, c) = generate("c11", &instant_without_a_timer());
     assert!(ok, "C11 generates the machine:\n{out}");
     for held in [
-        "sm->turn_now_ms = sce_clock_read(&sm->clock);",
+        "sm->turn_now_us = sce_clock_read(&sm->clock);",
         "_init_with_clock(",
     ] {
         assert!(c.contains(held), "no `{held}` in:\n{c}");

@@ -23705,12 +23705,12 @@ impl StaticTarget for CTarget {
         "C11"
     }
     // The machine holds the turn's sample, which `begin_turn` takes as the turn opens
-    // (docs/adr/0172, D2 and D3): the instant in `turn_now_ms`, the clock reading the
-    // scheduler times its sends by, and each input in the field of its name of
-    // `sce_inputs`.
+    // (docs/adr/0172, D2 and D3): the instant as the whole milliseconds of
+    // `turn_now_us`, the clock reading in microseconds the scheduler times its sends
+    // by (docs/adr/0134), and each input in the field of its name of `sce_inputs`.
     fn turn_sample(&self) -> TurnSamplePlaces {
         TurnSamplePlaces {
-            instant: "sm->turn_now_ms",
+            instant: "(sm->turn_now_us / 1000u)",
             inputs: "sm->sce_inputs",
         }
     }

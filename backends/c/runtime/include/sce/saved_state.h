@@ -26,6 +26,7 @@
 #ifndef SCE_SAVED_STATE_H
 #define SCE_SAVED_STATE_H
 
+#include "sce/clock.h"
 #include "sce/link_table.h"
 #include "sce/saved_json.h"
 #include "sce/saved_values.h"
@@ -1875,21 +1876,22 @@ static inline int64_t sce_saved_saturating_add(int64_t base, int64_t add) {
 }
 
 /* The wall-clock moment, in milliseconds since the Unix epoch, a thing that comes due at
- * `ready_at_ms` of the engine's clock comes due at, given that `wall_now_ms` is what time it is
- * on the wall now and `now_ms` on the engine's clock: none earlier than now, for one already
- * past. */
-static inline int64_t sce_saved_due_on(int64_t wall_now_ms, uint64_t now_ms, uint64_t ready_at_ms) {
-    const uint64_t wait = ready_at_ms > now_ms ? ready_at_ms - now_ms : 0u;
+ * `ready_at_us` of the engine's clock, in microseconds, comes due at, given that `wall_now_ms` is
+ * what time it is on the wall now and `now_us` on the engine's clock: none earlier than now, for
+ * one already past. The wait left is rounded up to the wall's next whole millisecond, so a restore
+ * never makes it come due early (docs/adr/0134). */
+static inline int64_t sce_saved_due_on(int64_t wall_now_ms, uint64_t now_us, uint64_t ready_at_us) {
+    const uint64_t wait = sce_clock_ms_ceil(ready_at_us > now_us ? ready_at_us - now_us : 0u);
     return sce_saved_saturating_add(wall_now_ms, wait > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)wait);
 }
 
-/* The moment of the engine's clock a thing saved as coming due at `due` comes due at, given that
- * `wall_now_ms` is what time it is on the wall clock the `due`s were written against and `now_ms`
- * on the engine's: `due - wall_now_ms` after now, and now for one that came due while the machine
- * was away. */
-static inline uint64_t sce_saved_ready_at(int64_t wall_now_ms, uint64_t now_ms, int64_t due) {
-    const uint64_t wait = due > wall_now_ms ? (uint64_t)(due - wall_now_ms) : 0u;
-    return now_ms > UINT64_MAX - wait ? UINT64_MAX : now_ms + wait;
+/* The moment of the engine's clock, in microseconds, a thing saved as coming due at `due` comes
+ * due at, given that `wall_now_ms` is what time it is on the wall clock the `due`s were written
+ * against and `now_us` on the engine's: `due - wall_now_ms` after now, and now for one that came
+ * due while the machine was away. */
+static inline uint64_t sce_saved_ready_at(int64_t wall_now_ms, uint64_t now_us, int64_t due) {
+    const uint64_t wait_ms = due > wall_now_ms ? (uint64_t)(due - wall_now_ms) : 0u;
+    return sce_clock_deadline(now_us, sce_clock_us_of_ms(wait_ms));
 }
 
 /* ── Writing ──────────────────────────────────────────────────────────────── */

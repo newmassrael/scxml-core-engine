@@ -101,6 +101,7 @@ SCE_WARN_UNUSED
 {{ init_rc }} {{ _t }}_compiled_init_with_clock({{ _t }}_compiled_t *sm, sce_clock_t clock{% if has_native_actions %},
                                   const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }});
 void {{ _t }}_compiled_tick({{ _t }}_compiled_t *sm);
+void {{ _t }}_compiled_advance_time_us({{ _t }}_compiled_t *sm, uint64_t us);
 void {{ _t }}_compiled_advance_time_ms({{ _t }}_compiled_t *sm, uint64_t ms);
 {% endif %}
 void {{ _t }}_compiled_step({{ _t }}_compiled_t *sm);
@@ -171,8 +172,11 @@ SCE_C_UNUSED static inline void {{ _t }}_machine_process_event({{ _t }}_t *sm, {
 {% if model.needs_event_scheduler %}
 #define {{ _t }}_machine_init_with_clock {{ _form }}_init_with_clock
 #define {{ _t }}_machine_tick {{ _form }}_tick
+#define {{ _t }}_machine_advance_time_us {{ _form }}_advance_time_us
 #define {{ _t }}_machine_advance_time_ms {{ _form }}_advance_time_ms
+#define {{ _t }}_machine_time_until_next_scheduled_us {{ _t }}_time_until_next_scheduled_us
 #define {{ _t }}_machine_time_until_next_scheduled_ms {{ _t }}_time_until_next_scheduled_ms
+#define {{ _t }}_machine_now_us {{ _t }}_now_us
 #define {{ _t }}_machine_now_ms {{ _t }}_now_ms
 {% endif %}
 {% endif %}

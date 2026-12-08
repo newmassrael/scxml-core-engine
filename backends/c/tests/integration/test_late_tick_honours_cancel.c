@@ -59,11 +59,12 @@ static uint64_t stepping_now_ms;
 static uint64_t stepping_step_ms;
 static int stepping_readings;
 
+// Read in the microseconds the machine's clock counts.
 static uint64_t stepping_now(void *user_data) {
     (void)user_data;
     ++stepping_readings;
     stepping_now_ms += stepping_step_ms;
-    return stepping_now_ms;
+    return stepping_now_ms * 1000u;
 }
 
 static void stepping_reset(uint64_t step_ms) {
@@ -223,7 +224,7 @@ int main(void) {
         for (size_t i = 0; i < sizeof(stalls) / sizeof(stalls[0]); ++i) {
             late_tick_honours_cancel_t sm;
             stepping_reset(stalls[i]);
-            REQUIRE_STARTED(late_tick_honours_cancel_init_with_clock(&sm, sce_clock_source(stepping_now, NULL)),
+            REQUIRE_STARTED(late_tick_honours_cancel_init_with_clock(&sm, sce_clock_source_us(stepping_now, NULL)),
                             LATE_TICK_HONOURS_CANCEL_START_OK);
 
             if (late_tick_honours_cancel_ended_in(&sm, LATE_TICK_HONOURS_CANCEL_STATE_CANCELLOST)) {
@@ -263,7 +264,7 @@ int main(void) {
     {
         late_tick_honours_cancel_t sm;
         stepping_reset(150u);
-        REQUIRE_STARTED(late_tick_honours_cancel_init_with_clock(&sm, sce_clock_source(stepping_now, NULL)),
+        REQUIRE_STARTED(late_tick_honours_cancel_init_with_clock(&sm, sce_clock_source_us(stepping_now, NULL)),
                         LATE_TICK_HONOURS_CANCEL_START_OK);
         if (stepping_readings != 1) {
             fprintf(stderr,
@@ -368,7 +369,7 @@ int main(void) {
     // for would arrive on a schedule it did not choose.
     //
     // The reading is not where that shows. `_now_ms` goes through
-    // `sce_clock_read`, which returns `clock.now_ms` ONLY for a manual clock —
+    // `sce_clock_read`, which returns `clock.now_us` ONLY for a manual clock —
     // for a source clock it calls the host's function instead. So the field the
     // refusal protects and the value read back here are two different places,
     // and a refusal that stopped working moves the first while the second sits
@@ -376,21 +377,21 @@ int main(void) {
     {
         late_tick_honours_cancel_t sm;
         stepping_reset(0u);
-        REQUIRE_STARTED(late_tick_honours_cancel_init_with_clock(&sm, sce_clock_source(stepping_now, NULL)),
+        REQUIRE_STARTED(late_tick_honours_cancel_init_with_clock(&sm, sce_clock_source_us(stepping_now, NULL)),
                         LATE_TICK_HONOURS_CANCEL_START_OK);
         uint64_t before = late_tick_honours_cancel_now_ms(&sm);
-        uint64_t before_field = sm.clock.now_ms;
+        uint64_t before_field = sm.clock.now_us;
         late_tick_honours_cancel_advance_time_ms(&sm, 5000u);
         if (late_tick_honours_cancel_now_ms(&sm) != before) {
             fprintf(stderr, "late_tick_honours_cancel: FAIL - _advance_time_ms moved a "
                             "clock the host does not own.\n");
             rc = 1;
         }
-        if (sm.clock.now_ms != before_field) {
+        if (sm.clock.now_us != before_field) {
             fprintf(stderr,
                     "late_tick_honours_cancel: FAIL - _advance_time_ms moved the clock of a "
-                    "machine whose time the host does not own: %llu -> %llu ms.\n",
-                    (unsigned long long)before_field, (unsigned long long)sm.clock.now_ms);
+                    "machine whose time the host does not own: %llu -> %llu us.\n",
+                    (unsigned long long)before_field, (unsigned long long)sm.clock.now_us);
             rc = 1;
         }
         late_tick_honours_cancel_destroy(&sm);
@@ -398,19 +399,60 @@ int main(void) {
 
     // ...and that field does move when the host DOES own the clock, so the
     // assertion above is about the refusal rather than about a field nothing
-    // writes. Without this pair, dropping `now_ms` from the manual path would
+    // writes. Without this pair, dropping `now_us` from the manual path would
     // leave the check above passing for the wrong reason.
     {
         late_tick_honours_cancel_t sm;
         REQUIRE_STARTED(late_tick_honours_cancel_init_with_clock(&sm, sce_clock_manual(0u)),
                         LATE_TICK_HONOURS_CANCEL_START_OK);
         late_tick_honours_cancel_advance_time_ms(&sm, 250u);
-        if (sm.clock.now_ms != 250u) {
+        if (sm.clock.now_us != 250000u) {
             fprintf(stderr,
                     "late_tick_honours_cancel: FAIL - a host-owned clock did not take the "
-                    "250 ms it was given; it reads %llu. The refusal check above cannot "
+                    "250 ms it was given; it reads %llu us. The refusal check above cannot "
                     "tell a working guard from a field nobody writes.\n",
-                    (unsigned long long)sm.clock.now_ms);
+                    (unsigned long long)sm.clock.now_us);
+            rc = 1;
+        }
+        // docs/adr/0134: a move below a millisecond is the clock's own, held to
+        // the microsecond, and the millisecond reading is its whole ones.
+        late_tick_honours_cancel_advance_time_us(&sm, 1500u);
+        if (sm.clock.now_us != 251500u || late_tick_honours_cancel_now_us(&sm) != 251500u ||
+            late_tick_honours_cancel_now_ms(&sm) != 251u) {
+            fprintf(stderr,
+                    "late_tick_honours_cancel: FAIL - a 1500 us move from 250 ms reads %llu us "
+                    "and %llu ms; want 251500 us and 251 ms.\n",
+                    (unsigned long long)late_tick_honours_cancel_now_us(&sm),
+                    (unsigned long long)late_tick_honours_cancel_now_ms(&sm));
+            rc = 1;
+        }
+        late_tick_honours_cancel_destroy(&sm);
+    }
+
+    // docs/adr/0134: the scheduler holds a deadline to its microsecond. `poke`
+    // is due 100 ms after the start: a microsecond before it nothing is due, the
+    // wait left is that one microsecond (a whole millisecond to a host that
+    // sleeps in them, rounded up so it wakes no earlier), and the microsecond
+    // after it delivers `poke`.
+    {
+        late_tick_honours_cancel_t sm;
+        REQUIRE_STARTED(late_tick_honours_cancel_init_with_clock(&sm, sce_clock_manual(0u)),
+                        LATE_TICK_HONOURS_CANCEL_START_OK);
+        late_tick_honours_cancel_advance_time_us(&sm, 99999u);
+        if (!late_tick_honours_cancel_in_state(&sm, LATE_TICK_HONOURS_CANCEL_STATE_WAITING) ||
+            late_tick_honours_cancel_time_until_next_scheduled_us(&sm) != 1 ||
+            late_tick_honours_cancel_time_until_next_scheduled_ms(&sm) != 1) {
+            fprintf(stderr,
+                    "late_tick_honours_cancel: FAIL - a microsecond before `poke` is due the "
+                    "machine must still wait, 1 us (1 ms rounded up); it waits %lld us, %lld ms.\n",
+                    (long long)late_tick_honours_cancel_time_until_next_scheduled_us(&sm),
+                    (long long)late_tick_honours_cancel_time_until_next_scheduled_ms(&sm));
+            rc = 1;
+        }
+        late_tick_honours_cancel_advance_time_us(&sm, 1u);
+        if (!late_tick_honours_cancel_in_state(&sm, LATE_TICK_HONOURS_CANCEL_STATE_ACTIVE)) {
+            fprintf(stderr, "late_tick_honours_cancel: FAIL - `poke` is due at 100000 us, and the "
+                            "clock reached it without delivering it.\n");
             rc = 1;
         }
         late_tick_honours_cancel_destroy(&sm);

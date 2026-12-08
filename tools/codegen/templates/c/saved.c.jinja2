@@ -861,9 +861,9 @@ SCE_SM_FN static bool {{ _t }}_saved_sends(const sce_saved_session_t *s, {{ _t }
     sce_jiter_t it;
     sce_jv_t item;
     const size_t held = sce_jv_count(s->pending);
-    const uint64_t now_ms = sm != NULL ? {{ _t }}_core_now_ms(sm) : 0u;
+    const uint64_t now_us = sm != NULL ? {{ _t }}_core_now_us(sm) : 0u;
     (void)wall_now_ms;
-    (void)now_ms;
+    (void)now_us;
     if (held > (size_t)SCE_MAX_SCHEDULED) {
         return sce_saved_refuse(err, "'pending' holds %lu sends, past the %lu this build queues", (unsigned long)held,
                                 (unsigned long)SCE_MAX_SCHEDULED);
@@ -954,7 +954,7 @@ SCE_SM_FN static bool {{ _t }}_saved_sends(const sce_saved_session_t *s, {{ _t }
         }
 {% endif %}
         if (sm != NULL) {
-            slot = {{ _t }}_core_arm_send(sm, sce_saved_ready_at(wall_now_ms, now_ms, send.due),
+            slot = {{ _t }}_core_arm_send(sm, sce_saved_ready_at(wall_now_ms, now_us, send.due),
                                           {{ reason("scheduled_queue_full_send") }});
             if (slot == NULL) {
                 return sce_saved_refuse(err, "%s could not be armed: the scheduled-send queue is full", what);
@@ -1655,7 +1655,7 @@ bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *
     sce_jw_begin_array(w);
 {% if model.needs_event_scheduler %}
     {
-        const uint64_t now_ms = {{ _t }}_core_now_ms(sm);
+        const uint64_t now_us = {{ _t }}_core_now_us(sm);
         /* docs/adr/0090, section 7: a `raise`, `parent` or `child` act is this session's own send,
            and it carries the pair and the sender the event built when it comes due carries: the
            ones this session's SCXML processor stamps on it, written here by the same stamp. */
@@ -1685,7 +1685,7 @@ bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *
             }
 {% endif %}
             memset(&send, 0, sizeof(send));
-            send.due = sce_saved_due_on(wall_now_ms, now_ms, entry->fire_time_ms);
+            send.due = sce_saved_due_on(wall_now_ms, now_us, entry->fire_time_us);
             send.send_id = entry->send_id;
             send.origin = &own;
             send.sender = own_from_session != 0u ? sm->session_id : NULL;
@@ -1804,14 +1804,14 @@ bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *
         typedef struct {
             const {{ _t }}_host_request_t *request;
             bool has_due;
-            uint64_t ready_at_ms;
+            uint64_t ready_at_us;
         } host_view_t;
         host_view_t views[2u * (size_t)SCE_MAX_HOST_INVOCATIONS];
         size_t shown = 0u;
 {% if model.needs_event_scheduler %}
-        const uint64_t now_ms = {{ _t }}_core_now_ms(sm);
+        const uint64_t now_us = {{ _t }}_core_now_us(sm);
 {% else %}
-        const uint64_t now_ms = 0u;
+        const uint64_t now_us = 0u;
 {% endif %}
         for (int j = 0; j < sm->started_host_invokes.count; ++j) {
             const {{ _t }}_host_request_t *found = NULL;
@@ -1828,13 +1828,13 @@ bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *
             }
             view.request = found;
             view.has_due = false;
-            view.ready_at_ms = 0u;
+            view.ready_at_us = 0u;
 {% if model.has_host_invoke_deadline %}
             for (uint8_t i = 0u; i < sm->scheduled_queue.count; ++i) {
                 const {{ _t }}_scheduled_entry_t *entry = &sm->scheduled_queue.buf[i];
                 if (entry->host_invoke_deadline && entry->deadline_token == found->token) {
                     view.has_due = true;
-                    view.ready_at_ms = entry->fire_time_ms;
+                    view.ready_at_us = entry->fire_time_us;
                     break;
                 }
             }
@@ -1845,7 +1845,9 @@ bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *
             host_view_t view;
             view.request = &sm->restored_host_invokes[j].request;
             view.has_due = sm->restored_host_invokes[j].deadline != 0u;
-            view.ready_at_ms = sm->restored_host_invokes[j].deadline == 1u ? now_ms + sm->restored_host_invokes[j].remaining_ms : now_ms;
+            view.ready_at_us = sm->restored_host_invokes[j].deadline == 1u
+                                  ? sce_clock_deadline(now_us, sce_clock_us_of_ms(sm->restored_host_invokes[j].remaining_ms))
+                                  : now_us;
             views[shown++] = view;
         }
         for (size_t a = 1u; a < shown; ++a) {
@@ -1870,7 +1872,7 @@ bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *
             host.data = request->event_data;
             host.content = request->content;
             host.has_due = views[a].has_due;
-            host.due = sce_saved_due_on(wall_now_ms, now_ms, views[a].ready_at_ms);
+            host.due = sce_saved_due_on(wall_now_ms, now_us, views[a].ready_at_us);
             host.param_count = request->param_count;
             host.param_names = &request->param_names[0][0];
             host.param_name_stride = sizeof(request->param_names[0]);

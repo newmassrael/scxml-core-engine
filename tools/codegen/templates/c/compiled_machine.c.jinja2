@@ -325,7 +325,7 @@ SCE_SM_FN bool {{ _t }}_compiled_last_unseen_event(const {{ _t }}_compiled_t *sm
 {% include 'c/compiled_walk.jinja2' %}
 {# The main event loop, the host's doors and the starts of the tables' machine,
    over the printed walk: `_compiled_step`, `_compiled_run`, `_compiled_stop`,
-   `_compiled_tick` and `_compiled_advance_time_ms` where the machine keeps
+   `_compiled_tick`, `_compiled_advance_time_us` and `_compiled_advance_time_ms` where the machine keeps
    time, and the starts `_compiled_init*`, each the door of the same name
    without `_compiled` taken through the printed walk. #}
 {% with walk = {'fn': 'compiled_', 'api': '_compiled', 'selected': _t ~ '_compiled_selected_t', 'capacity': _u ~ '_COMPILED_MAX_SELECTED'} %}

@@ -111,8 +111,8 @@ PY
 
 mutation_case "the same-instant bound counts entries that came due earlier" <<'PY'
 edit("tools/codegen/templates/c/main_event_loop.jinja2",
-     "        if (sm->scheduled_queue.count != 0u && sm->scheduled_queue.buf[0].fire_time_ms == now_ms) {",
-     "        if (sm->scheduled_queue.count != 0u && sm->scheduled_queue.buf[0].fire_time_ms <= now_ms) {")
+     "        if (sm->scheduled_queue.count != 0u && sm->scheduled_queue.buf[0].fire_time_us == now_us) {",
+     "        if (sm->scheduled_queue.count != 0u && sm->scheduled_queue.buf[0].fire_time_us <= now_us) {")
 PY
 
 # ── What a host may set ─────────────────────────────────────────────

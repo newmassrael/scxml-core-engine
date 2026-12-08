@@ -1026,12 +1026,16 @@ static void the_features_of_a_saved_state_are_a_sorted_set(void) {
 }
 
 static void a_wall_clock_moment_converts_to_the_engines_clock_and_back(void) {
-    CHECK(sce_saved_due_on(1000, 50u, 80u) == 1030, "30 ms from now");
-    CHECK(sce_saved_due_on(1000, 50u, 20u) == 1000, "none earlier than now, for one already past");
-    CHECK(sce_saved_due_on(INT64_MAX - 5, 0u, 100u) == INT64_MAX, "held to what a signed count says");
-    CHECK(sce_saved_ready_at(1000, 50u, 1030) == 80u, "30 ms after the engine's now");
-    CHECK(sce_saved_ready_at(1000, 50u, 900) == 50u, "one that came due while the machine was away is due now");
+    // The engine's clock counts microseconds and the wall milliseconds (docs/adr/0134).
+    CHECK(sce_saved_due_on(1000, 50000u, 80000u) == 1030, "30 ms from now");
+    CHECK(sce_saved_due_on(1000, 50000u, 20000u) == 1000, "none earlier than now, for one already past");
+    CHECK(sce_saved_due_on(1000, 50000u, 51500u) == 1002, "a wait of 1.5 ms is saved as the next whole one");
+    CHECK(sce_saved_due_on(1000, 50000u, 50001u) == 1001, "a wait of one microsecond is saved as a whole ms");
+    CHECK(sce_saved_due_on(INT64_MAX - 5, 0u, 100000u) == INT64_MAX, "held to what a signed count says");
+    CHECK(sce_saved_ready_at(1000, 50000u, 1030) == 80000u, "30 ms after the engine's now");
+    CHECK(sce_saved_ready_at(1000, 50000u, 900) == 50000u, "one that came due while the machine was away is due now");
     CHECK(sce_saved_ready_at(0, UINT64_MAX - 1u, 100) == UINT64_MAX, "held to what an unsigned count says");
+    CHECK(sce_saved_ready_at(0, 0u, INT64_MAX) == UINT64_MAX, "a wait past the clock's count is held at its largest");
 }
 
 // docs/adr/0107, D4: a host-run invocation of format 3 is read as the first start of its `<invoke>`

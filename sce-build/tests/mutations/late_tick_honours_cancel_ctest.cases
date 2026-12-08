@@ -69,8 +69,8 @@ mutation_case "the c11 tick promotes every elapsed entry before running a macros
 edit("tools/codegen/templates/c/main_event_loop.jinja2",
      """        /* The macrostep this entry drives may `<cancel>` a later one, so the
            queue is re-consulted after it rather than before. The reading is
-           not: `now_ms` is this turn's instant, so a tick cannot chase the
-           deadlines its own slowness created (see `sched_now_ms`). */
+           not: `now_us` is this turn's instant, so a tick cannot chase the
+           deadlines its own slowness created (see `sched_now_us`). */
         {{ walk.fn }}run_main_event_loop(sm);
         if (!sm->is_running || {{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
             break;
@@ -91,12 +91,13 @@ edit("tools/codegen/templates/c/state_machine.c.jinja2",
      """    if (sm->scheduled_queue.count == 0u) {
         return -1;
     }
-    uint64_t now_ms = sched_now_ms(sm);
-    uint64_t due = sm->scheduled_queue.buf[0].fire_time_ms;
-    if (due <= now_ms) {
+    uint64_t now_us = sched_now_us(sm);
+    uint64_t due = sm->scheduled_queue.buf[0].fire_time_us;
+    if (due <= now_us) {
         return 0;
     }
-    return (int64_t)(due - now_ms);""",
+    const uint64_t wait = due - now_us;
+    return wait > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)wait;""",
      """    (void)sm;
     return -1;""")
 PY
@@ -105,14 +106,14 @@ PY
 # and sends the host into a spin that never sleeps.
 mutation_case "the c11 deadline query always answers due-now" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     """    if (due <= now_ms) {
+     """    if (due <= now_us) {
         return 0;
     }
-    return (int64_t)(due - now_ms);""",
-     """    if (due >= now_ms) {
+    const uint64_t wait = due - now_us;""",
+     """    if (due >= now_us) {
         return 0;
     }
-    return (int64_t)(due - now_ms);""")
+    const uint64_t wait = due - now_us;""")
 PY
 
 # ── §scxml-6.2.2: the clock is read once per turn ──────────────────
@@ -165,7 +166,7 @@ PY
 
 mutation_case "the c11 machine reads its clock per statement instead of once per turn" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     """    return sm->in_turn ? sm->turn_now_ms : sce_clock_read(&sm->clock);""",
+     """    return sm->in_turn ? sm->turn_now_us : sce_clock_read(&sm->clock);""",
      """    return sce_clock_read(&sm->clock);""")
 PY
 
@@ -185,14 +186,14 @@ edit("tools/codegen/templates/c/state_machine.c.jinja2",
     (void)opened;""")
 PY
 
-mutation_case "the c11 advance_time_ms moves the clock without running what it made due" <<'PY'
+mutation_case "the c11 advance_time_us moves the clock without running what it made due" <<'PY'
 edit("tools/codegen/templates/c/main_event_loop.jinja2",
-     """    sm->clock.now_ms += ms;
+     """    sm->clock.now_us = sce_clock_deadline(sm->clock.now_us, us);
     {{ csym_prefix }}{{ model.name }}{{ walk.api }}_tick(sm);""",
-     """    sm->clock.now_ms += ms;""")
+     """    sm->clock.now_us = sce_clock_deadline(sm->clock.now_us, us);""")
 PY
 
-mutation_case "the c11 advance_time_ms moves a clock the host does not own" <<'PY'
+mutation_case "the c11 advance_time_us moves a clock the host does not own" <<'PY'
 edit("tools/codegen/templates/c/main_event_loop.jinja2",
      """    if (!sm->clock.manual) {""",
      """    if (false) {""")
