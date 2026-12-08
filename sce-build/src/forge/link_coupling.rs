@@ -29,7 +29,11 @@
 //! the machine's inbox that holds the event until the machine takes it
 //! (docs/adr/0084). Both copy a text and a byte string into the record's
 //! buffers, since a C machine reads a text as a buffer that ends in a NUL. The
-//! machine holds the handle to the link's table where it takes the event.
+//! machine holds the handle to the link's table where it takes the event. A
+//! refusal reaches it the same two ways, through `<machine>_refused_<link>`
+//! and `<machine>_post_refused_<link>`, its record made of the refusal the
+//! link's header declares: the path and the reason each matched to the
+//! machine's own enumerator for it, a codec's refusal by its status.
 
 use std::collections::BTreeMap;
 
@@ -849,6 +853,45 @@ pub struct C11CouplingRow {
     pub writes: String,
 }
 
+/// The refusals of a link, as a C11 machine's coupling makes the record of the
+/// event they are posted as (docs/adr/0111, D2).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct C11CouplingRefusal {
+    /// The event, as the link's document names it.
+    pub name: String,
+    /// The event's constant in the machine's event enum.
+    pub event: String,
+    /// The struct the machine holds the event's data in.
+    pub payload: String,
+    /// The member of the machine's payload, event data and storage of received
+    /// rows the event's record is held in.
+    pub member: String,
+    /// The tag of the event's data.
+    pub tag: String,
+    /// The machine's function that processes the event with its record lent
+    /// ([`crate::forge::generator::c11_row_lend`]).
+    pub lend: String,
+    /// The machine's function that writes the record as the JSON its event
+    /// carries ([`crate::forge::generator::c11_payload_wire_fn`]).
+    pub wire: String,
+    /// The type the link's pump hands a refusal in.
+    pub refusal: String,
+    /// The machine's function that answers whether the record holds the
+    /// refusal the pump handed on.
+    pub fits: String,
+    /// The machine's function that makes the record of that refusal, once
+    /// `fits` answered that the record holds it.
+    pub make: String,
+    /// The statements of `fits`: the path held to those the link declares, and
+    /// each bound of the record at `_row`, which they read by `sizeof` alone,
+    /// held against the framer's value where `refusal` holds it, a value past
+    /// one a `return false;`.
+    pub checks: String,
+    /// The statements of `make`: the record at `_row`, zeroed by its holder,
+    /// written of the handle `instance` and of `refusal`. None of them fails.
+    pub writes: String,
+}
+
 /// One link a C11 machine imports whose rows raise events, as its coupling
 /// receives them.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -869,6 +912,8 @@ pub struct C11CouplingKind {
     /// The type of its framer's value.
     pub framer: String,
     pub rows: Vec<C11CouplingRow>,
+    /// Its refusals, where the link names the event they are posted as.
+    pub refusal: Option<C11CouplingRefusal>,
 }
 
 /// The coupling of a C11 machine to the links it imports, as its templates
@@ -934,9 +979,16 @@ struct C11Maker<'a> {
 /// so a post holds the value before it posts and its writer writes alone; the
 /// drive makes its record by the same two. A record the coupling cannot make
 /// is refused by name.
+///
+/// A link that names the event its refusals are posted as hands the machine
+/// each of them the same two ways ([`C11CouplingRefusal`]): the record is made
+/// of the link's own refusal, its path and its reason each the machine's value
+/// for it, among `static_enums`, the enums the machine's static lowering
+/// declared.
 pub fn c11_coupling(
     model: &SCXMLModel,
     csym_prefix: &str,
+    static_enums: &[StaticEnumType],
 ) -> Result<Option<C11Coupling>, GenerateError> {
     let sm = format!("{csym_prefix}{}", model.name);
     let maker = C11Maker { sm: &sm, model };
@@ -961,12 +1013,6 @@ pub fn c11_coupling(
                 model.name, kind.alias
             ))
         };
-        if let Some(event) = &kind.refused {
-            return Err(unmade(format!(
-                "its refusals are posted as {event}, and a C11 coupling makes the record of no \
-                 refusal"
-            )));
-        }
         let link = crate::filters::to_snake_case(kind.link.clone());
         let link_upper = link.to_uppercase();
         let mut rows = Vec::with_capacity(kind.rows.len());
@@ -989,19 +1035,8 @@ pub fn c11_coupling(
                     // The handle of the instance, whose record is the runtime's
                     // index field for field.
                     LINK_FIELD => {
-                        let ValueType::Record { alias: slot } = ty else {
-                            return Err(unmade(format!(
-                                "the field '{LINK_FIELD}' of the record {alias} is no record"
-                            )));
-                        };
-                        let slot =
-                            model.imported_type_scope.records.get(slot).ok_or_else(|| {
-                                unmade(format!("the record {slot} of a handle is not derived"))
-                            })?;
-                        for (field, _) in &slot.fields {
-                            made.writes
-                                .push_str(&format!("    {out}.{field} = instance.{field};\n"));
-                        }
+                        made.writes
+                            .push_str(&maker.handle(&alias, ty, &out).map_err(unmade)?);
                     }
                     HEADER_FIELD => {
                         made.push(
@@ -1034,6 +1069,15 @@ pub fn c11_coupling(
                 member,
             });
         }
+        let refusal = match &kind.refused {
+            Some(event) => {
+                let (refusal, holds_text) =
+                    maker.refusal(kind, event, static_enums).map_err(unmade)?;
+                texts |= holds_text;
+                Some(refusal)
+            }
+            None => None,
+        };
         kinds.push(C11CouplingKind {
             alias: kind.alias.clone(),
             name: crate::filters::to_c11_lower_ident(kind.alias.as_str().into()),
@@ -1042,6 +1086,7 @@ pub fn c11_coupling(
             received: format!("{link}_received_t"),
             framer: sibling(&kind.framer).member_type,
             rows,
+            refusal,
         });
     }
     Ok((!kinds.is_empty()).then_some(C11Coupling {
@@ -1052,6 +1097,214 @@ pub fn c11_coupling(
 }
 
 impl C11Maker<'_> {
+    /// The statements that write the handle `instance` into `out`, the field
+    /// `link` of the record `alias`, whose type is `ty`: the record of the
+    /// runtime's index, field for field.
+    fn handle(&self, alias: &str, ty: &ValueType, out: &str) -> Result<String, String> {
+        let ValueType::Record { alias: slot } = ty else {
+            return Err(format!(
+                "the field '{LINK_FIELD}' of the record {alias} is no record"
+            ));
+        };
+        let slot = self
+            .model
+            .imported_type_scope
+            .records
+            .get(slot)
+            .ok_or_else(|| format!("the record {slot} of a handle is not derived"))?;
+        Ok(slot
+            .fields
+            .iter()
+            .map(|(field, _)| format!("    {out}.{field} = instance.{field};\n"))
+            .collect())
+    }
+
+    /// The refusals of `kind`, posted as `event`, as the C11 coupling makes
+    /// their record, and whether a text of the framer's value is copied into
+    /// it. The record's `path` and `reason` are values of the enums the
+    /// machine declared for them, among `static_enums`: each path of the link
+    /// is matched to the machine's value for it, each of the link's own two
+    /// reasons to its, and a codec's refusal, the link's third reason, by its
+    /// status, one outside the vocabulary a decode answers
+    /// ([`CodecFailure::ALL`]) being the enum's `other`. How many bytes were
+    /// read is held to the 32 bits of the record's, and the framer's value is
+    /// made where the link's refusal points at one.
+    fn refusal(
+        &self,
+        kind: &LinkKind,
+        event: &str,
+        static_enums: &[StaticEnumType],
+    ) -> Result<(C11CouplingRefusal, bool), String> {
+        use crate::forge::generator::{
+            c11_event_const, c11_event_token, c11_payload_struct, c11_payload_tag,
+            c11_payload_wire_fn, c11_row_lend,
+        };
+        let (sm, model) = (self.sm, self.model);
+        // A refusal is posted through `_post_refused_<link>`, which the rows of
+        // a link imported under that very name would be posted through too.
+        let ident = |alias: &str| crate::filters::to_c11_lower_ident(alias.into());
+        let name = ident(&kind.alias);
+        if let Some(other) = model
+            .link_kinds
+            .iter()
+            .find(|other| ident(&other.alias) == format!("refused_{name}"))
+        {
+            return Err(format!(
+                "its refusals are posted through `_post_refused_{name}`, the name the rows of the \
+                 link imported as '{}' are posted through",
+                other.alias
+            ));
+        }
+        let alias = row_alias(event);
+        let record = model
+            .imported_type_scope
+            .records
+            .get(&alias)
+            .ok_or_else(|| format!("the event {event} carries no record {alias}"))?;
+        refusal_fields_are_made(&alias, record)?;
+        let spelling = crate::forge::composed_lowering::C11Composed::new(
+            sm,
+            static_enums
+                .iter()
+                .map(|held| (held.alias.clone(), held.ty.clone()))
+                .collect(),
+        );
+        let RefusalEnums { path, reason } = refusal_enums(model, &alias, static_enums, &spelling)?;
+        let field = |id: &str| {
+            record
+                .fields
+                .iter()
+                .find(|(held, _)| held == id)
+                .map(|(_, ty)| ty)
+        };
+        let link = crate::filters::to_snake_case(kind.link.clone());
+        let link_upper = link.to_uppercase();
+
+        let mut writes = field(LINK_FIELD)
+            .ok_or_else(|| format!("the record {alias} holds no `{LINK_FIELD}`"))
+            .and_then(|ty| self.handle(&alias, ty, &format!("_row->{LINK_FIELD}")))?;
+
+        // Where: each path of the link's own, the framer's first and a frame no
+        // row holds for last, as the link's header numbers them.
+        let paths = kind
+            .refusal_codecs
+            .iter()
+            .map(|codec| {
+                (
+                    crate::filters::to_upper_snake_case(codec.clone()),
+                    codec.as_str(),
+                )
+            })
+            .chain(std::iter::once(("NO_ROW".to_string(), NO_ROW_VARIANT)));
+        let mut checks = String::from("    switch (refusal->path) {\n");
+        writes.push_str("    switch (refusal->path) {\n");
+        for (constant, declared) in paths {
+            let from = format!("{link_upper}_REFUSAL_PATH_{constant}");
+            checks.push_str(&format!("    case {from}:\n"));
+            writes.push_str(&format!(
+                "    case {from}:\n        _row->{PATH_FIELD} = {};\n        break;\n",
+                variant_of(path, declared)?
+            ));
+        }
+        checks.push_str("        break;\n    default:\n        return false;\n    }\n");
+        writes.push_str(
+            "    default:\n        /* The path is one the link declares, which the record was \
+             held to. */\n        break;\n    }\n",
+        );
+
+        // Why: the link's own two reasons, and a codec's refusal by its status.
+        writes.push_str("    switch (refusal->reason) {\n");
+        for (constant, declared) in [
+            ("OVERSIZE", REASON_OVERSIZE),
+            ("UNMATCHED", REASON_UNMATCHED),
+        ] {
+            writes.push_str(&format!(
+                "    case {link_upper}_REFUSAL_REASON_{constant}:\n        _row->{REASON_FIELD} = \
+                 {};\n        break;\n",
+                variant_of(reason, declared)?
+            ));
+        }
+        writes.push_str(
+            "    default:\n        /* A codec's own refusal, which `status` names. */\n        \
+             switch (refusal->status) {\n",
+        );
+        for failure in CodecFailure::ALL {
+            writes.push_str(&format!(
+                "        case {}:\n            _row->{REASON_FIELD} = {};\n            break;\n",
+                failure.symbol(Language::C11),
+                variant_of(reason, &failure.refusal_reason())?
+            ));
+        }
+        writes.push_str(&format!(
+            "        default:\n            _row->{REASON_FIELD} = {};\n            break;\n        \
+             }}\n        break;\n    }}\n",
+            variant_of(reason, REASON_OTHER)?
+        ));
+
+        // How far the frame was read, a `size_t` held to the record's 32 bits
+        // by the function that compares a length of any width
+        // (sce/forge/codec.h), and whether the instance closes.
+        writes.push_str(&format!(
+            "    _row->{OFFSET_FIELD} = sce_forge_length_within_bound(refusal->offset, UINT32_MAX) \
+             ? (uint32_t)refusal->offset : UINT32_MAX;\n    \
+             _row->{CLOSES_FIELD} = refusal->closes;\n"
+        ));
+
+        // The framer's value, where the framer read it: the link's refusal
+        // points at it, or at nothing.
+        let mut texts = false;
+        match field(HEADER_FIELD) {
+            None => {}
+            Some(ValueType::Optional { elem }) => {
+                let made = self.made(
+                    elem,
+                    &format!("_row->{HEADER_FIELD}.value"),
+                    "(*refusal->header)",
+                    0,
+                    "        ",
+                )?;
+                if !made.checks.is_empty() {
+                    checks.push_str(&format!(
+                        "    if (refusal->header != NULL) {{\n{}    }}\n",
+                        made.checks
+                    ));
+                }
+                writes.push_str(&format!(
+                    "    _row->{HEADER_FIELD}.present = refusal->header != NULL;\n    \
+                     if (refusal->header != NULL) {{\n{}    }}\n",
+                    made.writes
+                ));
+                texts = made.texts;
+            }
+            Some(other) => {
+                return Err(format!(
+                    "the field '{HEADER_FIELD}' of the record {alias} is of the type {other}, \
+                     and a refusal holds its framer's value where the framer read it, an \
+                     optional"
+                ))
+            }
+        }
+
+        let member = c11_event_token(event).to_lowercase();
+        Ok((
+            C11CouplingRefusal {
+                name: event.to_string(),
+                event: c11_event_const(sm, event),
+                payload: c11_payload_struct(&model.name, event),
+                tag: c11_payload_tag(&model.name, event),
+                lend: c11_row_lend(sm, event),
+                wire: c11_payload_wire_fn(sm, event),
+                refusal: format!("{link}_refusal_t"),
+                fits: format!("{sm}_refusal_fits_{member}"),
+                make: format!("{sm}_refusal_make_{member}"),
+                checks,
+                writes,
+                member,
+            },
+            texts,
+        ))
+    }
+
     /// What makes the machine's value of `ty` at `out` of the link's value at
     /// `input`, each statement written after `pad`: a number copied, a text
     /// and a byte string copied into the buffer of their bound, a record field

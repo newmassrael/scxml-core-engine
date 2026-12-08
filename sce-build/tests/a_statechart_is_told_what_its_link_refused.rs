@@ -140,6 +140,40 @@ fn rust_of(mut m: SCXMLModel) -> Result<String, GenerateError> {
     )
 }
 
+/// The statechart `m`, as the C11 lane writes it from the tree of every
+/// lane's templates, its header and its source one after the other, or its
+/// refusal.
+fn c11_of(mut m: SCXMLModel) -> Result<String, GenerateError> {
+    sce_build::host_processor_analyzer::declare_host_surfaces(&mut m, &[], &[])
+        .expect("nothing of the host's own is declared");
+    let stem = m.name.clone();
+    let output = sce_build::generator::generate_c11(
+        &m,
+        &repository().join("tools/codegen/templates"),
+        &stem,
+        None,
+    )?;
+    Ok(output
+        .files
+        .iter()
+        .map(|(_, text)| text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+/// The definition in `c11` of the function whose head starts with `head`, to
+/// the line that closes its body.
+fn c11_function<'c>(c11: &'c str, head: &str) -> &'c str {
+    let start = c11
+        .find(head)
+        .unwrap_or_else(|| panic!("the C11 machine writes {head}:\n{c11}"));
+    let end = start
+        + c11[start..]
+            .find("\n}\n")
+            .unwrap_or_else(|| panic!("{head} ends"));
+    &c11[start..end]
+}
+
 fn field(id: &str, ty: ValueType) -> (String, ValueType) {
     (id.to_string(), ty)
 }
@@ -225,7 +259,7 @@ fn the_enum_of_a_path_numbers_the_codecs_in_their_order_and_no_row_last() {
     assert_eq!(refusal_path_alias("far_peer"), "FarPeerRefusalPath");
     let codecs = ["frame".to_string(), "greeting".to_string()];
     let path = refusal_path_enum("link_events_audited", &codecs);
-    assert_eq!(path.name, "link_events_audited_refusal_path");
+    assert_eq!(path.name, "refusal_path_of_link_events_audited");
     assert_eq!(path.underlying_type, SceType::Uint8);
     assert!(path.strict_variants, "a path is one of the link's own");
     assert_eq!(
@@ -579,20 +613,155 @@ fn a_codec_named_as_a_frame_no_row_holds_for_is_refused_in_the_link_s_words() {
 
 /// A refusal is posted through `post_refused_<link>`: a link imported under
 /// that very name would post its rows through it too, so the coupling is
-/// refused by name. Red if the Rust coupling writes both.
+/// refused by name, in each lane that writes one. Red if a coupling writes
+/// both.
 #[test]
 fn a_link_imported_under_the_name_a_refusal_is_posted_through_is_refused() {
     let root = format!(
         "{AUDITED}\n  <sce:import kind=\"link\" src=\"link_events_session.scxml\" as=\"refused_audited\"/>"
     );
-    let m = read_beside(&document(&root, ""), &[])
-        .unwrap_or_else(|error| panic!("the document parses: {error:?}"));
-    match rust_of(m) {
-        Err(GenerateError::UnsupportedFeature { detail, .. }) => {
-            assert!(detail.contains("post_refused_audited"), "{detail}");
-            assert!(detail.contains("'refused_audited'"), "{detail}");
+    let read = || {
+        read_beside(&document(&root, ""), &[])
+            .unwrap_or_else(|error| panic!("the document parses: {error:?}"))
+    };
+    for (lane, written) in [("Rust", rust_of(read())), ("C11", c11_of(read()))] {
+        match written {
+            Err(GenerateError::UnsupportedFeature { detail, .. }) => {
+                assert!(detail.contains("post_refused_audited"), "{lane}: {detail}");
+                assert!(detail.contains("'refused_audited'"), "{lane}: {detail}");
+            }
+            Err(other) => panic!("{lane}: refused, but not as the coupling refuses it: {other:?}"),
+            Ok(_) => panic!("{lane}: two posts of one name are refused"),
         }
-        Err(other) => panic!("refused, but not as the coupling refuses it: {other:?}"),
-        Ok(_) => panic!("two posts of one name are refused"),
     }
+}
+
+/// docs/adr/0111, D2, as amended 2026-12-08: the C11 machine is told each
+/// refusal through the coupling it writes beside the link's header: under the
+/// drive by `_refused_audited`, off it by `_post_refused_audited`. The record
+/// is made in two steps, as a row's is: the refusal is held to the record,
+/// its path one the link declares, and the record is written of it, each path
+/// and reason the machine's own value for it, a codec's refusal named by its
+/// status and one outside the vocabulary a decode answers the enum's `other`,
+/// the bytes read held to 32 bits, and the framer's value made where the
+/// link's refusal points at one. The machine holds the handle to the link's
+/// table where it takes the event.
+#[test]
+fn the_c11_machine_is_told_each_refusal_through_its_coupling() {
+    let c11 = c11_of(auditor()).unwrap_or_else(|refused| panic!("it is written: {refused:?}"));
+    for written in [
+        "#include \"link_events_audited.h\"",
+        "bool link_events_auditor_refused_audited(link_events_auditor_t *sm, sce_slot_index_t instance,",
+        "sce_link_post_t link_events_auditor_post_refused_audited(link_events_auditor_t *sm, sce_slot_index_t instance,",
+        "const link_events_audited_refusal_t *refusal);",
+        "        link_events_auditor_audited_refused_payload_t audited_refused;\n",
+        "SCE_SM_FN static bool link_events_auditor_refusal_fits_audited_refused(\
+         const link_events_audited_refusal_t *refusal) {\n    \
+         const link_events_auditor_audited_refused_payload_t *const _row = NULL;\n",
+        "SCE_SM_FN static void link_events_auditor_refusal_make_audited_refused(\
+         link_events_auditor_audited_refused_payload_t *_row, sce_slot_index_t instance,\n",
+        "    _row->link.slot = instance.slot;\n    _row->link.generation = instance.generation;\n    \
+         switch (refusal->path) {\n    \
+         case LINK_EVENTS_AUDITED_REFUSAL_PATH_LINK_EVENTS_FRAME:\n        \
+         _row->path = REFUSAL_PATH_OF_LINK_EVENTS_AUDITED_LINK_EVENTS_FRAME;\n        break;\n",
+        "    case LINK_EVENTS_AUDITED_REFUSAL_PATH_NO_ROW:\n        \
+         _row->path = REFUSAL_PATH_OF_LINK_EVENTS_AUDITED_NO_ROW;\n        break;\n",
+        "    case LINK_EVENTS_AUDITED_REFUSAL_REASON_OVERSIZE:\n        \
+         _row->reason = REFUSAL_REASON_OVERSIZE;\n        break;\n    \
+         case LINK_EVENTS_AUDITED_REFUSAL_REASON_UNMATCHED:\n        \
+         _row->reason = REFUSAL_REASON_UNMATCHED;\n        break;\n    default:\n",
+        "        case SCE_FORGE_CODEC_NEED_MORE_BYTES:\n            \
+         _row->reason = REFUSAL_REASON_NEED_MORE_BYTES;\n            break;\n",
+        "        case SCE_FORGE_CODEC_LINE_BAD_VALUE:\n            \
+         _row->reason = REFUSAL_REASON_LINE_BAD_VALUE;\n            break;\n        \
+         default:\n            _row->reason = REFUSAL_REASON_OTHER;\n            break;\n",
+        "    _row->offset = sce_forge_length_within_bound(refusal->offset, UINT32_MAX) \
+         ? (uint32_t)refusal->offset : UINT32_MAX;\n    _row->closes = refusal->closes;\n    \
+         _row->header.present = refusal->header != NULL;\n    \
+         if (refusal->header != NULL) {\n        \
+         _row->header.value.msg_id = (*refusal->header).msg_id;\n        \
+         _row->header.value.payload_len = (*refusal->header).payload_len;\n    }\n",
+        "    if (!link_events_auditor_refusal_fits_audited_refused(refusal)) {\n        \
+         return false;\n    }\n    \
+         memset(&sm->received.audited_refused, 0, sizeof(sm->received.audited_refused));\n    \
+         link_events_auditor_refusal_make_audited_refused(&sm->received.audited_refused, instance, \
+         refusal);\n    \
+         return link_events_auditor_lend_audited_refused(sm, &sm->received.audited_refused);\n",
+        "SCE_SM_FN static bool link_events_auditor_lend_audited_refused(link_events_auditor_t *sm, \
+         const link_events_auditor_audited_refused_payload_t *payload) {",
+        "    case LINK_EVENTS_AUDITOR_PAYLOAD_AUDITED_REFUSED:\n        \
+         return sce_link_holds(sm->links.audited_entries, 1u,",
+        "    input->as.event.event = LINK_EVENTS_AUDITOR_EVENT_AUDITED_REFUSED;\n    \
+         input->as.event.payload.tag = LINK_EVENTS_AUDITOR_PAYLOAD_AUDITED_REFUSED;\n    \
+         link_events_auditor_refusal_make_audited_refused(&input->as.event.payload.as.audited_refused, \
+         posted->instance, posted->refusal);\n",
+        "    if (sm == NULL || refusal == NULL || !link_events_auditor_refusal_fits_audited_refused(refusal)) {\n        \
+         return SCE_LINK_POST_UNFIT;\n",
+    ] {
+        assert!(c11.contains(written), "the C11 machine writes {written}:\n{c11}");
+    }
+    // A refusal is held to the paths the link declares, and its header, of
+    // numbers alone, to no bound.
+    let fits = c11_function(
+        &c11,
+        "SCE_SM_FN static bool link_events_auditor_refusal_fits_audited_refused(",
+    );
+    assert!(
+        fits.ends_with(
+            "    switch (refusal->path) {\n    \
+             case LINK_EVENTS_AUDITED_REFUSAL_PATH_LINK_EVENTS_FRAME:\n    \
+             case LINK_EVENTS_AUDITED_REFUSAL_PATH_LINK_EVENTS_GREETING:\n    \
+             case LINK_EVENTS_AUDITED_REFUSAL_PATH_LINK_EVENTS_BATCH:\n    \
+             case LINK_EVENTS_AUDITED_REFUSAL_PATH_NO_ROW:\n        break;\n    \
+             default:\n        return false;\n    }\n    return true;"
+        ),
+        "a refusal is held to the link's paths:\n{fits}"
+    );
+    for seam in [
+        "link_events_auditor_raise_audited_refused_typed(",
+        "link_events_auditor_process_audited_refused_with(",
+    ] {
+        assert!(
+            !c11.contains(seam),
+            "no inject seam or lend of a host raises a refusal: {seam}"
+        );
+    }
+    let sessions = c11_of(committed("link_events_sessions.scxml"))
+        .unwrap_or_else(|refused| panic!("it is written: {refused:?}"));
+    assert!(
+        !sessions.contains("link_events_sessions_refused_session("),
+        "a link that posts no refusal is told none"
+    );
+}
+
+/// docs/adr/0086, section 8.1: a post writes the JSON of a refusal's record
+/// into the slot of the input it posts, so the slot of `_event.data` holds the
+/// record whether or not a transition takes the refused event, and says how it
+/// arrives. Red if the event is sized as a row's, or left out where no
+/// transition takes it.
+#[test]
+fn the_c11_slot_of_event_data_holds_a_refusal_no_transition_takes() {
+    let input = |c11: &str| -> String {
+        let opening = format!("`{REFUSED}` (");
+        c11.lines()
+            .find(|line| line.trim_start().starts_with(&opening))
+            .unwrap_or_else(|| panic!("{REFUSED} is an input of the slot:\n{c11}"))
+            .to_string()
+    };
+    let taken = c11_of(auditor()).unwrap_or_else(|refused| panic!("it is written: {refused:?}"));
+    assert!(
+        input(&taken).contains("), which a transition takes: "),
+        "{}",
+        input(&taken)
+    );
+    let untaken = c11_of(
+        read_beside(&document(AUDITED, ""), &[])
+            .unwrap_or_else(|error| panic!("the document parses: {error:?}")),
+    )
+    .unwrap_or_else(|refused| panic!("it is written: {refused:?}"));
+    assert!(
+        input(&untaken).contains("), which the refusals of a link are posted as: "),
+        "{}",
+        input(&untaken)
+    );
 }

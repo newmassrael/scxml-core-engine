@@ -4803,6 +4803,62 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0111, D2, as amended 2026-12-08: a machine that is told what the
+    # link it imports refused, under the drive (`_refused_<link>`) and off it
+    # (`_post_refused_<link>`), so the deployment declares an inbox
+    # (SCE_MAX_INBOX), on the host's atomics. The documents are shared with the
+    # Rust arm (backends/rust/forge-conformance/tests/forge_link_events.rs). The
+    # link and its codecs are generated as one set into a directory of their
+    # own, as the links whose rows a machine receives are.
+    sce_generate_static_integration_c_test(link_events_auditor "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${_ROW_LINKS_FIXTURES}/link_events_auditor.scxml"
+        STAGE_ALSO link_events_audited.scxml link_events_frame.scxml link_events_greeting.scxml
+                   link_events_batch.scxml link_events_item.scxml
+    )
+    set(_REFUSAL_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_refusal_links")
+    file(MAKE_DIRECTORY "${_REFUSAL_LINKS_DIR}")
+    set(_REFUSAL_LINKS_DOCUMENTS "")
+    foreach(_document link_events_frame link_events_item link_events_batch link_events_greeting
+                      link_events_audited)
+        list(APPEND _REFUSAL_LINKS_DOCUMENTS "${_ROW_LINKS_FIXTURES}/${_document}.scxml")
+    endforeach()
+    sce_codegen_generation(_REFUSAL_LINKS
+        DOCUMENTS ${_REFUSAL_LINKS_DOCUMENTS}
+        OUTPUT_DIR "${_REFUSAL_LINKS_DIR}"
+        LANGUAGE c11
+        COMMENT "Generating the C11 link whose refusals a machine is told, with its codecs")
+    add_executable(sce_c_integration_a_machine_is_told_what_its_link_refused
+        integration/test_a_machine_is_told_what_its_link_refused.c
+        ${INTEGRATION_C_TEST_link_events_auditor_SOURCES}
+        ${_REFUSAL_LINKS_SOURCES}
+        ${_REFUSAL_LINKS_HEADERS}
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/tests/conformance/sce_atomic_host.c"
+    )
+    # No script engine: the link excludes `lua` and `dom`, so the configure
+    # refuses the target the day the generator states either.
+    sce_c_link_runtime(sce_c_integration_a_machine_is_told_what_its_link_refused EXCLUDES lua dom)
+    target_include_directories(sce_c_integration_a_machine_is_told_what_its_link_refused PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${_REFUSAL_LINKS_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    target_compile_definitions(sce_c_integration_a_machine_is_told_what_its_link_refused PRIVATE
+        SCE_MAX_INBOX=16
+        SCE_INBOX_ATOMIC_RMW_WIDTH=64
+    )
+    set_target_properties(sce_c_integration_a_machine_is_told_what_its_link_refused PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_machine_is_told_what_its_link_refused
+        COMMAND sce_c_integration_a_machine_is_told_what_its_link_refused
+    )
+    set_tests_properties(c11_integration_a_machine_is_told_what_its_link_refused PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # SCE Accepted Subset §2.15: a delayed `<send>` the host serves, in a
     # `datamodel="sce-static"` machine — typed `<param>`s read from the machine's
     # own fields when the send is made, and carried by the wait. The document the

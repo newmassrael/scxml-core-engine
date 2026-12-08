@@ -9213,6 +9213,11 @@ pub enum C11DataArrival {
     /// whether or not a transition takes it: the record's JSON is written
     /// beside it where the machine's own readers or its run trace read it.
     LinkRow,
+    /// The event is the one the refusals of a link the statechart imports are
+    /// posted as, which the machine's coupling hands it with the record of a
+    /// refusal (docs/adr/0111, D2) whether or not a transition takes it, as it
+    /// hands it a row's.
+    LinkRefusal,
 }
 
 /// One input of a C11 machine's slot of `_event.data` that the build sizes
@@ -9320,11 +9325,12 @@ impl C11DataSlot {
 
 /// The slot of `_event.data` of the C11 machine `model` (docs/adr/0086,
 /// section 8.1), its symbols prefixed by `csym_prefix`: every schema the
-/// statechart imports that declares a field, whose event a transition takes
-/// or a row of a link raises, or whose record a host-run invocation completes
-/// with, is an input, at its `DATA_MAX_LEN`, in the order of the aliases the
-/// schemas are imported by. A schema whose largest payload has no size is
-/// refused, in the words the schema's own unit refuses it in.
+/// statechart imports that declares a field, whose event a transition takes,
+/// a row of a link raises or the refusals of a link are posted as, or whose
+/// record a host-run invocation completes with, is an input, at its
+/// `DATA_MAX_LEN`, in the order of the aliases the schemas are imported by. A
+/// schema whose largest payload has no size is refused, in the words the
+/// schema's own unit refuses it in.
 pub fn c11_data_slot(
     model: &crate::model::SCXMLModel,
     csym_prefix: &str,
@@ -9360,8 +9366,10 @@ pub fn c11_data_slot(
             C11DataArrival::Transition
         } else if host_results.contains(alias.as_str()) {
             C11DataArrival::HostResult
-        } else if model.link_raised_by(&schema.event_name).is_some() {
+        } else if model.is_link_row(&schema.event_name) {
             C11DataArrival::LinkRow
+        } else if model.link_refused_by(&schema.event_name).is_some() {
+            C11DataArrival::LinkRefusal
         } else {
             continue;
         };

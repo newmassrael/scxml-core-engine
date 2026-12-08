@@ -6249,7 +6249,8 @@ fn render_c11(
     // docs/adr/0111, D2: the coupling of the links whose rows raise events,
     // through which a host hands the machine each event a pump raises; none
     // for a document that imports no such link.
-    let link_coupling = crate::forge::link_coupling::c11_coupling(model, &csym_prefix)?;
+    let link_coupling =
+        crate::forge::link_coupling::c11_coupling(model, &csym_prefix, &static_lowering.enums)?;
     // An event carries the token of what posted it where a host-run
     // invocation's completion is checked by it, or a link's handle event is
     // claimed by it (docs/adr/0111, D1).

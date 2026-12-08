@@ -1477,3 +1477,44 @@ decision is recorded here.
 - **What remains**: the C11 coupling of a refusal, which a C11 machine of such a link is refused by name until it is
   written. Then the rest of step 5's order: the refusal latch, the inbox's backpressure policies, the send, the
   listeners, and the machine talking to itself over a loopback link.
+
+## Amendment, 2026-12-08: the C11 machine is told what its link refused
+
+The C11 coupling now makes the record of a refusal, so a C11 machine of a link that declares `<sce:refused>` is
+generated and no longer refused by name. Writing it decided the following.
+
+- **Two functions for such a link, beside the rows' two.** `<machine>_refused_<link>(sm, instance, refusal)` processes
+  the event within the call, its record made in the machine's own storage and lent (ADR 0124, D2), and
+  `<machine>_post_refused_<link>(sm, instance, refusal)` makes it in the slot of the inbox (ADR 0084) and answers a
+  `sce_link_post_t`, as a row's post does. Both take the `<link>_refusal_t` the link's header declares, so a host
+  passes the pump's `refused` on with the handle of the instance and nothing more.
+- **The record is made in two steps, as a row's is.** One function holds the refusal to the record and one writes
+  it, since the inbox's writer cannot give a slot back. What the first holds: the path is one the link declares, and
+  each text and byte string of the framer's value fits its buffer. A refusal it does not hold is answered `false`
+  under the drive and `SCE_LINK_POST_UNFIT` off it, and is not counted as a post the inbox refused.
+- **The machine's enum of a path is named `refusal_path_of_<link>`, the link's name last.** A C11 machine declares
+  each enum it holds itself, its enumerators the enum's name and the variant's in upper case, and it includes the
+  link's header, whose own path is `<link>_refusal_path_t` with enumerators of that very spelling. An enum named
+  `<link>_refusal_path` would declare them a second time. The name is the enum's alone: a statechart's text still
+  names the enum `<Link>RefusalPath`, and the Rust machine's type is spelled from that alias.
+- **A path and a reason are matched by name, never by number.** Each of the link's enumerators is a `case` that
+  assigns the machine's enumerator for the variant, so the two enums are held together where the code is written
+  and not by the order of their values. The link's reason `CODEC` is read through `status`: each failure of the
+  vocabulary of ADR 0099 is its variant of `sce:std/link/refusal_reason.scxml`, and any other status is `other`.
+- **`offset` is held to the record's 32 bits.** The link counts bytes in a `size_t`. One past `UINT32_MAX` is
+  written as `UINT32_MAX`, compared by the function that compares a length of any width
+  (`sce_forge_length_within_bound`), so a target whose `size_t` is 32 bits compiles the same line without a
+  comparison that is always true.
+- **`header` is present where the refusal points at a value.** The link's refusal holds a pointer to the framer's
+  value, NULL where the framer itself refused; the record's optional is present exactly where it is not NULL, and
+  its value is made as a row's header is.
+- **The slot of `_event.data` is sized for the event.** A post writes the record's JSON beside it, whether or not a
+  transition takes the event, so the event is an input of the slot (ADR 0086, section 8.1) and says so, as a row's
+  does.
+- **Codecs are held to both lanes' spellings where the link is imported.** A codec the link imports under a name
+  either lane spells as `noRow`, and two either lane spells alike (`wide_body` and `wideBody`), are refused, since
+  each would give one enumerator to two paths.
+- **What is refused where the coupling is written**: a link imported as `refused_<link>` beside the link whose
+  refusals `_post_refused_<link>` posts, as in Rust.
+- **What remains**: the rest of step 5's order. The refusal latch, the inbox's backpressure policies, the send, the
+  listeners, and the machine talking to itself over a loopback link.
