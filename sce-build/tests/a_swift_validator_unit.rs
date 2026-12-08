@@ -110,11 +110,11 @@ fn a_validator_holds_the_unit_of_a_filter_it_imports_as_a_member() {
     let code = swift_of("tests/forge/resources/crossfile_validator_filter.scxml")
         .expect("an import of a filter is written");
     assert!(
-        code.contains("private let smoother = FilterLowPass()"),
+        code.contains("private let vSmoother = FilterLowPass()"),
         "the filter is a member of the validator: {code}"
     );
     assert!(
-        code.contains("smoother.update("),
+        code.contains("self.vSmoother.update("),
         "the member is called by its name: {code}"
     );
 }
@@ -126,11 +126,12 @@ fn a_validator_holds_the_unit_of_a_codec_it_imports_as_a_member() {
     let code = swift_of("tests/forge/resources/crossfile_validator_codec.scxml")
         .expect("an import of a codec is written");
     assert!(
-        code.contains("private let frame = CodecSimpleFrame()"),
+        code.contains("private let vFrame = CodecSimpleFrame()"),
         "the codec is a member of the validator: {code}"
     );
     assert!(
-        code.contains("frame.msgId == msgId") && code.contains("frame.payload == payload"),
+        code.contains("self.vFrame.msgId == msgId")
+            && code.contains("self.vFrame.payload == payload"),
         "a field of the member is read by the member's name: {code}"
     );
 }

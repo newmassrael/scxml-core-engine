@@ -953,7 +953,7 @@ pub(crate) struct ImportLowering {
     /// import by (e.g. `frame`). Matched against the bare-Ident object of
     /// every `Call{Member{Ident(alias), method}, args}` site.
     pub alias: String,
-    /// Pre-rendered first-argument expression (e.g. `&_st->frame_`). The
+    /// Pre-rendered first-argument expression (e.g. `&_st->v_frame`). The
     /// rewrite installs it as a `Raw` node at index 0 of the rewritten
     /// Call's args, so the existing emit_c walker stamps it out verbatim
     /// without further coercion. Identical for every method on a given
@@ -21584,51 +21584,51 @@ mod tests {
 
     #[test]
     fn lvalue_field_rename_cpp() {
-        // C++: member_name = "frame_", field verbatim
-        let (ctx, renames) = codec_field_ctx_and_renames("frame_", "frame_.msgId");
+        // C++: the member through `this`, field verbatim
+        let (ctx, renames) = codec_field_ctx_and_renames("this->v_frame", "this->v_frame.msgId");
         let (emitted, ty) =
             transpile_lvalue("frame.msgId", ExprTarget::Cpp, &ctx, &renames).unwrap();
-        assert_eq!(emitted, "frame_.msgId");
+        assert_eq!(emitted, "this->v_frame.msgId");
         assert_eq!(ty, int(false, 32));
     }
 
     #[test]
     fn lvalue_field_rename_kotlin() {
-        // Kotlin: member_name = "frame", field verbatim
-        let (ctx, renames) = codec_field_ctx_and_renames("frame", "frame.msgId");
+        // Kotlin: the member through `this`, field verbatim
+        let (ctx, renames) = codec_field_ctx_and_renames("this.vFrame", "this.vFrame.msgId");
         let (emitted, ty) =
             transpile_lvalue("frame.msgId", ExprTarget::Kotlin, &ctx, &renames).unwrap();
-        assert_eq!(emitted, "frame.msgId");
+        assert_eq!(emitted, "this.vFrame.msgId");
         assert_eq!(ty, int(false, 32));
     }
 
     #[test]
     fn lvalue_field_rename_rust() {
         // Rust: "self." + member_name + snake_case field
-        let (ctx, renames) = codec_field_ctx_and_renames("self.frame", "self.frame.msg_id");
+        let (ctx, renames) = codec_field_ctx_and_renames("self.v_frame", "self.v_frame.msg_id");
         let (emitted, ty) =
             transpile_lvalue("frame.msgId", ExprTarget::Rust, &ctx, &renames).unwrap();
-        assert_eq!(emitted, "self.frame.msg_id");
+        assert_eq!(emitted, "self.v_frame.msg_id");
         assert_eq!(ty, int(false, 32));
     }
 
     #[test]
     fn lvalue_field_rename_go() {
-        // Go: "p." + PascalCase member + PascalCase field
-        let (ctx, renames) = codec_field_ctx_and_renames("p.Frame", "p.Frame.MsgId");
+        // Go: "p." + member_name + PascalCase field
+        let (ctx, renames) = codec_field_ctx_and_renames("p.vFrame", "p.vFrame.MsgId");
         let (emitted, ty) =
             transpile_lvalue("frame.msgId", ExprTarget::Go, &ctx, &renames).unwrap();
-        assert_eq!(emitted, "p.Frame.MsgId");
+        assert_eq!(emitted, "p.vFrame.MsgId");
         assert_eq!(ty, int(false, 32));
     }
 
     #[test]
     fn lvalue_field_rename_python() {
         // Python: "self." + member_name + snake_case field
-        let (ctx, renames) = codec_field_ctx_and_renames("self.frame", "self.frame.msg_id");
+        let (ctx, renames) = codec_field_ctx_and_renames("self.v_frame", "self.v_frame.msg_id");
         let (emitted, ty) =
             transpile_lvalue("frame.msgId", ExprTarget::Python, &ctx, &renames).unwrap();
-        assert_eq!(emitted, "self.frame.msg_id");
+        assert_eq!(emitted, "self.v_frame.msg_id");
         assert_eq!(ty, int(false, 32));
     }
 

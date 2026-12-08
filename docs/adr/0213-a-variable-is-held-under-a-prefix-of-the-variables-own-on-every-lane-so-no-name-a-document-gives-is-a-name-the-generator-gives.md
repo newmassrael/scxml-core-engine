@@ -208,8 +208,8 @@ What a document names, and the rule that keeps two of each apart:
 | A variable: `<data id>` of a `sce-static` statechart | the members and the readers of one machine | **D9**, scope the owning `<scxml>` |
 | A host action: `<sce:action name>` where no seam is imported | the methods of one host interface. `doIt` beside `do_it` was one method declared twice on a snake_case lane, and an overload nobody wrote on C++, Kotlin and Swift where the arguments differed: the table of signatures is keyed by the name as written | **D9**, scope the owning `<scxml>`; a name at several calls is one action |
 | An argument: `<sce:arg name>` | the parameters of one method | **D9**, scope the `<sce:action>` |
-| An import's alias: `<sce:import as>` | the types a machine names from it (`<Machine><Alias>Enum`, `<Machine><Alias>Record`, C11's `<machine>_record_<alias>_t`). The aliases of a document are one namespace whatever each imports, as the refusal of one alias written twice has it | **D9**, scope the document |
-| A member of a procedure: `<data id>` and `<sce:helper name>` of a forge procedure | the members of one record (`v_<snake_case name>`, `v<PascalCase name>`, D10), the parameters of the function that builds it and the setters a host calls (`set_<snake_case name>`, `set<PascalCase name>`). A datum and a helper are one kind: both are members of the one record. `seedKey` beside `seed_key` is refused before this rule is asked, by the table of `forge/declared_names.rs` (`validation/colliding-code-identifier`: Python's named parameter is the snake_case fold, the one column that table still claims for a procedure's member). `x1` beside `x_1` is one member `vX1` and one setter `setX1` on the PascalCase lanes and two parameters to Python; only Swift refused it, when Swift was generated | **D9**, scope the procedure, for what the table does not claim |
+| An import's alias: `<sce:import as>` | the types a machine names from it (`<Machine><Alias>Enum`, `<Machine><Alias>Record`, C11's `<machine>_record_<alias>_t`), and the members a procedure or a validator holds the units of its imports in (`v_<snake_case alias>`, `v<PascalCase alias>`, step 6c). The aliases of a document are one namespace whatever each imports, as the refusal of one alias written twice has it | **D9**, scope the document |
+| A member of a procedure: `<data id>`, `<sce:helper name>` and `<sce:import as>` of a forge procedure | the members of one record (`v_<snake_case name>`, `v<PascalCase name>`, D10), the parameters of the function that builds it and the setters a host calls (`set_<snake_case name>`, `set<PascalCase name>`). A datum, a helper and the unit of an import are one kind: all are members of the one record, so an alias `Frame` beside a datum `frame` is one `v_frame` (step 6c; an alias is asked as an import's alias too, the row above, and a declaration two kinds hold is asked of both). `seedKey` beside `seed_key` is refused before this rule is asked, by the table of `forge/declared_names.rs` (`validation/colliding-code-identifier`: Python's named parameter is the snake_case fold, the one column that table still claims for a procedure's member). `x1` beside `x_1` is one member `vX1` and one setter `setX1` on the PascalCase lanes and two parameters to Python; only Swift refused it, when Swift was generated | **D9**, scope the procedure, for what the table does not claim |
 | An enum's variant: `<sce:variant name>` of an enum document | the enumerators of one type (PascalCase on Rust, C++ and Go, `UPPER_SNAKE` on Kotlin, Python and C11, camelCase on Swift) and the cases of every union over the enum. An exact duplicate stays `validation/enum-variant-duplicate-name`. A pair a fold joins passed `check`; the enum's own unit declared one enumerator twice, and each lane's union refused the pair in its own words where a union held the enum | **D9**, scope the enum, whichever `<data>` holds the variant. The refusals of a union's cases are removed |
 | A state, a history state, an event | the members of the state and event types | `scxml/generated-name-collision` (section 2.14.1), by each lane's own spelling |
 | An invoke's id | the fields a parent builds from it | `model::invoke_identifier`: injective, so nothing is refused. Against the members a lane fixes, and against each other: "What a lane builds from an invoke's id" |
@@ -294,9 +294,9 @@ has on the same lane. What each lane does with the other names a document's name
 
 Two refusals Swift gave for itself are gone with the move. A variable or a helper named for a member of the
 class is now a property of its own. Two variables that share a setter (`x1` beside `x_1`) share a member on every
-PascalCase lane, so the pair is D9's, refused where the document is read and for every lane. What Swift still
-asks is whether the alias of a held import is a member of the class or the property of a datum, which is step
-6c.
+PascalCase lane, so the pair is D9's, refused where the document is read and for every lane. The third, whether
+the alias of a held import is a member of the class or the property of a datum, went with step 6c ("A held
+import", below).
 
 An internal datum's initial value is written where the record is built, and it can read another datum only
 where one is in reach there. Three lanes had one in reach and keep it, each by the renames that reach it: a
@@ -316,9 +316,58 @@ overload, or one function defined twice where the input is text), and Rust keeps
 document of the catalog declares one. It is not a member and is not moved by this step; refusing the name for
 every lane is the same rule with one more row, and is recorded here as open.
 
-A stateful import (a codec, a filter) is a public member of the struct under its alias, `pub <alias>`, on
-every kind that holds one, so an alias `done_data` is a field declared twice there too. It is the host's name
-(D1 form 3), not a private one, and it is the same on a validator: step 6c.
+**A held import (step 6c).** A procedure or a validator that imports a kind that keeps state (a codec, a filter)
+holds one unit of it. An earlier text of this record said the unit was a public member under its alias on every
+kind that holds one, and so the host's name (D1 form 3). Read from the templates, lane by lane, that was true of
+three places, and in two more a host wrote a spelling that was the generator's:
+
+| Lane | The unit of `<sce:import as="frame">` was | A host could name it | It is |
+|---|---|---|---|
+| Rust | `pub frame`, a field of a procedure's and a validator's struct, beside the template's `service_handler`, `done_data` and `pending_event_data` | by the alias: `sm.frame.msg_id = 7` | `v_frame`, private, read as `self.v_frame`; the host's reader is `frame()` |
+| Python | `self.frame`, an attribute beside those of the class and its base (`_done_data`, `_service_handler`) and beside `self.v_<name>` | by the alias: `sm.frame.msg_id = 7` | `self.v_frame`; the host's reader is the property `frame` |
+| Go | `Frame`: a field of a procedure's unexported `policy`, beside `doneData` and the method `DoneData`; an exported field of a validator's struct | of a validator, by the alias in PascalCase: `v.Frame` | `vFrame`, read as `p.vFrame` and `sceSelf.vFrame`; a validator's host reads `v.Frame()` |
+| C++ | `frame_`: a private member of a procedure's class, beside `doneData_`, `serviceHandler_` and `pendingEventData_`; a member of a validator's `struct` | of a validator, by the generator's spelling: `v.frame_` | `v_frame`, read as `this->v_frame`; a validator's host writes `v.v_frame` |
+| C11 | `frame_`, a member of the state: a local of the function that runs a procedure; a struct the host declares and hands to a validator | of a validator, by the generator's spelling: `st.frame_` | `v_frame`, read as `_st->v_frame`; a validator's host writes `st.v_frame` |
+| Kotlin | `private val frame`, in a class whose base holds `doneData`, `serviceHandler` and `pendingEventData` | nowhere | `private val vFrame`, read as `this.vFrame` |
+| Swift | `private var frame`; an alias named for a member of the class or for the property of a datum was refused when Swift was generated | nowhere | `private var vFrame`, read as `self.vFrame`; the refusal is removed |
+
+So an alias `doneData` was a second `doneData_` of a C++ procedure, a field beside the method `DoneData` of a
+Go one and a property that hid the base's on Kotlin; `_done_data` replaced the attribute of the Python base;
+`service_handler` was a second field of a Rust procedure; and Swift refused what the others took.
+
+- **The member is the variables'.** One function spells it for all seven lanes and both kinds
+  (`procedure_member`, in `ImportContext::member_name`), and no template names anything in that prefix
+  (`no_procedure_template_names_anything_in_the_variables_prefix` and its twin for a validator).
+- **It is read through the object that holds it** (`forge::generator::held_import`: `self.`, `this->`, `this.`,
+  the Go receiver, `_st->`). A validator's `validate` takes the document's inputs under the names the document
+  gave them, and an input may be spelled as the member (`v_frame`, `vFrame`): where a method reads a member
+  without its holder (C++, Kotlin, Swift) the bare member would be the parameter.
+- **A host that named the unit by its alias reads it by a reader of that name** (D1 form 3): a function
+  `frame(&mut self) -> &mut T` of a Rust struct, a property `frame` of a Python class, a method `Frame() *T` of
+  a Go validator. The reader is not written where the type has the name for something else: a function of the
+  Rust struct (`RUST_PROCEDURE_FUNCTIONS`, `RUST_VALIDATOR_FUNCTIONS`, read off the templates) or a setter the
+  document names; a name of the Python class (one that begins with `_`, a method of the class or its base, an
+  attribute or a setter spelled from the document, or `property`); the Go validator's `Validate`, or an alias
+  PascalCase leaves no exported name of. On Go and Python such a document did not compile or replaced the
+  method before. On Rust it compiled, since a field and a function of one name are apart there, and its host
+  could name the field: an alias `validate`, `new` or `run_to_completion` has no reader now, and no tracked
+  document imports under one (28 procedures and validators, 13 imports, read from the documents).
+- **Where a host wrote the generator's spelling, it writes the new one.** The member of a C++ validator's
+  `struct` and of the state a C11 validator is handed was `<alias>_`, which is no name the document gave. It is
+  `v_<snake_case alias>`, a public member as before; nothing of the host's own stands where it could be kept.
+- **An alias is a member of a procedure for D9**, compared with the data and the helpers: every alias, a
+  stateless import's too, since whether an import keeps state is known only once the imported document is
+  read, and the rule is asked of the one document. A validator declares no other name under the prefix, so the
+  rule of the aliases is what keeps two of its units apart, and it has no row.
+- **Two names are still built from an alias**, each behind a half of its own: the method a Swift procedure asks
+  a codec for its bytes by (`sceEncode<PascalCase alias>`) and the function a C11 procedure wraps a codec's
+  encode in (`<machine>__<alias>_encode`). `a_held_import_is_a_member_under_the_variables_prefix.rs` exchanges
+  both with the member.
+
+The words a lane reserves are still asked of an alias as it was spelled before (`IMPORT_AS`: as written on
+Rust, Kotlin, Python and Swift, in PascalCase on Go). For a held unit that is stricter than the member needs
+on Kotlin, Swift and Go; an alias is also the name of every other kind of import, which those columns are
+for, and they are left as they are.
 
 ## The arms nothing reached
 
@@ -585,6 +634,21 @@ refused for a name the language gives"). (a) is the one consistent with this rec
   Kotlin caller that passed an input named `handler` or `sm` by name (such a document did not compile) writes
   `handler_` or `sm_`. The committed procedure output of C++, Go, Kotlin, C11, Python and Swift is generated
   again.
+- **A generated procedure or validator holds the unit of a stateful import under the variables' prefix** (D10,
+  step 6c), on every lane. A Rust host that wrote `sm.frame` writes `sm.frame()` (a function that answers
+  `&mut` of the unit, so the procedure or the validator is held mutably); a Python host writes `sm.frame` as
+  before (a property; to replace the unit it assigns `sm.v_frame`); a host of a Go validator writes
+  `v.Frame()` for `v.Frame`; a host of a C++ or a C11 validator writes `v.v_frame` for `v.frame_`. Nothing
+  else could name the unit. The reader is not written for an alias the type has for something else (a function
+  of the Rust struct, a name of the Python class, the Go validator's `Validate`); no tracked document imports
+  under one. `docs/SCE_CODEC_CONSUMER_MIGRATION.md` has the table. The committed procedure and validator
+  output of all seven lanes that holds an import is generated again.
+- **A procedure whose import's alias and whose datum or helper a fold spells alike is refused where the document
+  is read** (D9): `<sce:import as="Frame">` beside `<data id="frame">`. Before, the two were two members on
+  every lane (the alias as written or in PascalCase, the datum under the prefix). No tracked procedure declares
+  such a pair. Rename one.
+- **Swift takes an import whose alias is a member of the procedure's class or the property of a datum**, where
+  it was refused with `generate/unsupported-feature`. A consumer that matched that text no longer sees it.
 - **A procedure with two data or helpers a fold spells alike is refused where the document is read** (D9), for
   every lane, and so is one a fold leaves no name of. A pair snake_case joins was refused already
   (`validation/colliding-code-identifier`). A pair only PascalCase joins (`x1` beside `x_1`) was two inputs of
@@ -642,7 +706,7 @@ refused for a name the language gives"). (a) is the one consistent with this rec
 | 5c | The Interpreter: the objects of the language the engine's own script reads by name while a document runs (`JSON`, `Array`, `Proxy`), behind the script seam every engine answers ("The Interpreter", "Still open") | Left open |
 | 6 | A forge Procedure on Rust: its data and helpers held under the variables' prefix, in the struct and among the parameters of `execute` (D10) | Landed |
 | 6b | A forge Procedure on C++, Go, Kotlin and C11 holds its data and helpers under the variables' prefix, as Rust does; Python's shift off a list and Swift's refusal by name are replaced by the same member; a procedure's data and helpers are one kind of D9 ("A forge Procedure") | Landed |
-| 6c | A stateful import of a forge document is a public member under its alias on every kind that holds one (a procedure, a validator), beside the template's members | Left open |
+| 6c | The unit of a stateful import a procedure or a validator holds is a member under the variables' prefix on all seven lanes, read through its holder; a host that named it by the alias (Rust, Python, a Go validator) reads it by a reader of that name (D1 form 3); an alias is a member of a procedure for D9; Swift's refusal by name is removed ("A forge Procedure", "A held import") | Landed |
 | 7 | The Rust `<assign>` and `<send idlocation>` arms, and the Kotlin `<assign>` arm, that wrote the location as a member of the machine where it has no script engine and no lowered statement: reached by no document, and removed ("The arms nothing reached") | Landed |
 | 8 | The names every lane builds from an invoke's id for the machine that holds the invoke (`child_<id>` and its like), against the lane's fixed members and against each other: read for all seven, and C11's three names that went on behind the id are written with the id last ("What a lane builds from an invoke's id") | Landed |
 | 8b | The typed host-invoke interface is spelled from an invoke's id too (`start_<id>`, `cancel_<id>`, `complete_<id>`, `<Machine><Id>Request`), in names a host writes. `complete_<id>` shares its fixed half with the runtime's `complete_host_invoke` on every lane that has one in the same scope, and C11's `<machine>_<id>_request_t` with `<machine>_host_request_t` ("What a lane builds from an invoke's id") | Left open |
@@ -700,6 +764,27 @@ The tests, each of which reads the generator's names from the generator:
   wrappers. `two_members_of_one_procedure_are_refused_whichever_element_declares_them` (`name_folds.rs`) and
   `two_variables_that_would_share_a_setter_are_refused_when_the_document_is_validated`
   (`sce-build/tests/a_swift_procedure_unit.rs`): the rule on a procedure's members.
+- `a_rust_unit_takes_every_name_its_templates_give_for_an_alias` and its six like, for C++, Kotlin, Go, Python,
+  C11 and Swift (`sce-build/tests/a_held_import_is_a_member_under_the_variables_prefix.rs`): step 6c. Every
+  identifier the lane's procedure template and validator template write, and the names the runtime's base
+  holds, are given to a catalog procedure and a catalog validator as the alias of the codec each imports. Each
+  is refused where the document is validated, or generates code whose identifiers are the catalog document's,
+  as often, with the member and the two names built from the alias exchanged, and with a reader only where no
+  function of the generated type has the reader's name. `a_procedure_holds_the_unit_of_a_codec_under_the_prefix_on_every_backend`,
+  its twin for a filter and `a_validator_holds_the_unit_of_an_import_under_the_prefix_on_every_backend` read the
+  spellings off the catalog; `an_input_spelled_as_the_member_of_a_held_unit_is_read_as_the_input` gives a
+  validator an input `v_frame` or `vFrame`; `a_host_reads_a_held_unit_by_its_alias_where_it_did_before` and
+  `no_reader_is_written_under_a_name_the_type_already_has` are the reader.
+  `a_held_import_is_a_member_under_the_prefix_read_through_its_holder`,
+  `no_validator_template_names_anything_in_the_variables_prefix`,
+  `a_reader_is_withheld_for_every_function_a_unit_has`,
+  `a_go_validators_reader_is_an_exported_name_the_validator_has_not` and
+  `a_python_property_is_withheld_for_every_name_the_class_has` (`forge/generator.rs`): the member and its
+  holder on all seven lanes, D5 for a validator's template, and the lists a reader is withheld for against the
+  templates. `the_names_a_generated_procedure_keeps_for_itself_are_the_ones_its_output_shows`
+  (`sce-build/tests/a_python_kind_keeps_an_authors_names_apart_from_its_own.rs`) holds
+  `PYTHON_PROCEDURE_PUBLIC_METHODS` to the runtime's base class.
+  `an_import_alias_is_a_member_of_a_procedure_and_an_alias_of_any_document` (`name_folds.rs`): the rule.
 - `a_name_built_from_an_invokes_id_ends_in_the_id_behind_a_half_of_its_own` (`reader_names.rs`) and
   `a_c11_machine_holds_invokes_whose_ids_differ_by_a_word_the_generator_writes`
   (`sce-build/tests/a_static_datamodel_holds_every_variable_to_a_type.rs`): step 8. The first reads every

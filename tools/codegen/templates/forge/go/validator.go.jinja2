@@ -80,6 +80,18 @@ func New{{ struct_name }}() *{{ struct_name }} {
 {% endfor %}
 	}
 }
+{% for r in import_readers %}
+{# The unit of an import the validator holds is the field `v<PascalCase alias>`,
+   under the variables' prefix (docs/adr/0213, D1 and D5), which a host of
+   another package does not reach; it reads the unit by a method named as the
+   exported field was, written where the type has no method of that name (D1
+   form 3). #}
+
+// {{ r.name }} answers the `{{ r.alias }}` the document imports, which the validator holds.
+func ({{ go_receiver }} *{{ struct_name }}) {{ r.name }}() *{{ r.type }} {
+	return &{{ go_receiver }}.{{ r.member }}
+}
+{% endfor %}
 
 // Validate checks all validation rules and returns the result.
 {# The receiver and the rate-of-change temporary carry the `sce` prefix, the

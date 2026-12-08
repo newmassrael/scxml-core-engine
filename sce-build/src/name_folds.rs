@@ -35,9 +35,11 @@
 //! **A kind and a scope, not a document.** Two names meet only where the
 //! document declares them side by side: the variables of one machine, the
 //! acts of one machine, the arguments of one act, the aliases of one
-//! document's imports, the variants of one enum, the data and the helpers of
-//! one procedure ([`KINDS`]). A variable and an act of one spelling are two
-//! kinds, and an input beside an act is held by
+//! document's imports, the variants of one enum, the data, the helpers and
+//! the import aliases of one procedure ([`KINDS`]). A declaration two kinds
+//! hold is asked of both: the alias of a procedure's import is an alias of the
+//! document and a member of the procedure. A variable and an act of one
+//! spelling are two kinds, and an input beside an act is held by
 //! [`crate::forge::declared_names::reject_input_named_as_an_act`].
 //!
 //! What the rule does not hold has a rule of its own, and the table of
@@ -169,8 +171,9 @@ pub enum Declared {
     /// enumerator. A codec's `<sce:variant>` states its framing and names
     /// none.
     InAnEnum,
-    /// A forge document of the procedure kind, whose `<data id>` and
-    /// `<sce:helper name>` are the members of one generated record.
+    /// A forge document of the procedure kind, whose `<data id>`,
+    /// `<sce:helper name>` and `<sce:import as>` are the members of one
+    /// generated record.
     InAProcedure,
     /// Every document.
     Anywhere,
@@ -228,7 +231,13 @@ fn is_of_kind(node: &roxmltree::Node, kind: crate::forge::model::ForgeKind) -> b
 /// camelCase in Swift) and a case of every union over the enum, and a datum
 /// or a helper of a procedure is a member of its record (`v_<snake>`,
 /// `v<Pascal>`) and names the setter a host calls (`set_<snake>`,
-/// `set<Pascal>`).
+/// `set<Pascal>`), and the unit of an import a procedure or a validator holds
+/// is a member under the same spelling.
+///
+/// A validator holds nothing under that spelling but the units of its
+/// imports, which the import alias kind keeps apart in every document, so it
+/// has no row of its own: its inputs are parameters, as written, and its
+/// previous values are named from them behind a half of their own.
 pub const KINDS: &[Kind] = &[
     Kind {
         noun: "variable",
@@ -283,7 +292,11 @@ pub const KINDS: &[Kind] = &[
         declared: Declared::InAnEnum,
     },
     // A datum and a helper are members of one record and parameters of the
-    // one function that builds it, so the two elements declare one kind.
+    // one function that builds it, and the unit of an import is a member
+    // beside them, so the three elements declare one kind. Which imports a
+    // procedure holds is known once they are resolved, and this rule reads
+    // the document alone: every alias is asked, as the rule that refuses one
+    // name declared twice asks every alias (`forge::namespace`).
     Kind {
         noun: "procedure member",
         rows: &[
@@ -297,6 +310,11 @@ pub const KINDS: &[Kind] = &[
                 element: "helper",
                 attr: "name",
             },
+            Row {
+                ns: Ns::Sce,
+                element: "import",
+                attr: "as",
+            },
         ],
         scope: Scope::Document,
         declared: Declared::InAProcedure,
@@ -304,7 +322,8 @@ pub const KINDS: &[Kind] = &[
 ];
 
 /// Refuse the first declaration, in document order, that a fold spells as an
-/// earlier name of its kind and scope, or as no name.
+/// earlier name of its kind and scope, or as no name. A declaration is asked
+/// of every kind that holds it, in the order of [`KINDS`].
 ///
 /// `root` is the post-expansion tree, as for
 /// [`crate::scxml_identifier::reject_malformed`], which has held every name
@@ -325,37 +344,36 @@ pub fn reject_folded(
             if attribute.namespace().is_some() {
                 continue;
             }
-            let Some((index, kind)) = KINDS
+            for (index, kind) in KINDS
                 .iter()
                 .enumerate()
-                .find(|(_, kind)| kind.declares(&node, attribute.name(), dialect))
-            else {
-                continue;
-            };
-            let Some(folded) = scopes
-                .entry((index, kind.scope.of(&node)))
-                .or_default()
-                .take(attribute.value())
-            else {
-                continue;
-            };
-            let document = node.document();
-            let pos = document.text_pos_at(attribute.range_value().start);
-            return Err(Located::new(
-                ValidationError::FoldedCodeIdentifier {
-                    element: crate::scxml_identifier::spelled_tag(&node),
-                    attr: attribute.name().to_string(),
-                    value: document.input_text()[attribute.range_value()].to_string(),
-                    noun: kind.noun,
-                    other: folded.other,
-                    fold: folded.fold,
-                    spelled: folded.spelled,
-                }
-                .into(),
-                doc_name,
-                Some(pos.row),
-                Some(pos.col),
-            ));
+                .filter(|(_, kind)| kind.declares(&node, attribute.name(), dialect))
+            {
+                let Some(folded) = scopes
+                    .entry((index, kind.scope.of(&node)))
+                    .or_default()
+                    .take(attribute.value())
+                else {
+                    continue;
+                };
+                let document = node.document();
+                let pos = document.text_pos_at(attribute.range_value().start);
+                return Err(Located::new(
+                    ValidationError::FoldedCodeIdentifier {
+                        element: crate::scxml_identifier::spelled_tag(&node),
+                        attr: attribute.name().to_string(),
+                        value: document.input_text()[attribute.range_value()].to_string(),
+                        noun: kind.noun,
+                        other: folded.other,
+                        fold: folded.fold,
+                        spelled: folded.spelled,
+                    }
+                    .into(),
+                    doc_name,
+                    Some(pos.row),
+                    Some(pos.col),
+                ));
+            }
         }
     }
     Ok(())
@@ -770,5 +788,64 @@ mod tests {
                 "{other}"
             );
         }
+    }
+
+    /// The alias of an import is a member of a procedure beside its data and
+    /// its helpers, and of no other kind of document; two aliases stay the
+    /// import alias kind's to refuse, in a procedure and in a validator, whose
+    /// imports' units are all it holds under the members' spelling. Turns red
+    /// where a procedure's `<sce:import as>` is left out of the kind, where a
+    /// declaration is asked of the first kind that holds it alone, or where
+    /// the kind is asked of a document that is no procedure.
+    #[test]
+    fn an_import_alias_is_a_member_of_a_procedure_and_an_alias_of_any_document() {
+        let datum = r#"<sce:import kind="codec" src="frame.scxml" as="Frame"/>
+<datamodel><data id="frame" sce:type="int32" sce:direction="in"/></datamodel>"#;
+        let (message, line) = swept(&procedure("procedure", datum), Dialect::Forge)
+            .expect_err("one member, an alias and a datum");
+        assert!(
+            message.starts_with(
+                "<data id=\"frame\">: procedure member 'frame' and procedure member 'Frame' are \
+                 two names of this document, and both are 'frame' in snake_case"
+            ),
+            "{message}"
+        );
+        assert_eq!(line, Some(3));
+        let helper = r#"<sce:import kind="filter" src="low_pass.scxml" as="seed_key"/>
+<sce:helper name="seedKey" returns="int32"/>"#;
+        let (message, line) = swept(&procedure("procedure", helper), Dialect::Forge)
+            .expect_err("one member, an alias and a helper");
+        assert!(
+            message.starts_with(
+                "<sce:helper name=\"seedKey\">: procedure member 'seedKey' and procedure member \
+                 'seed_key' are two names of this document, and both are 'seed_key' in snake_case"
+            ),
+            "{message}"
+        );
+        assert_eq!(line, Some(3));
+        for other in ["validator", "condition"] {
+            assert_eq!(
+                swept(&procedure(other, datum), Dialect::Forge),
+                Ok(()),
+                "{other}"
+            );
+        }
+        let aliases = r#"<sce:import kind="codec" src="a.scxml" as="frameA"/>
+<sce:import kind="codec" src="b.scxml" as="frame_a"/>"#;
+        for kind in ["procedure", "validator"] {
+            let (message, line) =
+                swept(&procedure(kind, aliases), Dialect::Forge).expect_err("two aliases");
+            assert!(
+                message.contains("import alias 'frame_a' and import alias 'frameA'"),
+                "{kind}: {message}"
+            );
+            assert_eq!(line, Some(3));
+        }
+        let apart = r#"<sce:import kind="codec" src="frame.scxml" as="frame"/>
+<datamodel><data id="frameId" sce:type="int32" sce:direction="in"/></datamodel>"#;
+        assert_eq!(
+            swept(&procedure("procedure", apart), Dialect::Forge),
+            Ok(())
+        );
     }
 }

@@ -6,8 +6,9 @@
 // `ProcedureStateMachine`, with the states and events as enumerations nested in it. What the
 // class cannot spell is refused by name and not written as something else: an import of a kind
 // that holds state, a state or an event Swift reserves and two names that would be one case. A
-// variable or a helper is a property under the variables' prefix (docs/adr/0213, D10), so one
-// named for a member the class already has is a property of its own.
+// variable, a helper or the unit of an import the class holds is a property under the variables'
+// prefix (docs/adr/0213, D10), so one named for a member the class already has is a property of
+// its own.
 
 use std::path::{Path, PathBuf};
 
@@ -179,12 +180,12 @@ fn a_codec_is_a_value_the_class_holds_and_asks_for_the_bytes_it_writes() {
         .expect("a procedure that holds a codec is written");
     // A value, so the procedure may set its fields.
     assert!(
-        code.contains("\n    private var frame = CodecSimpleFrame()\n"),
+        code.contains("\n    private var vFrame = CodecSimpleFrame()\n"),
         "{code}"
     );
     // Its `encode` writes into a sink and throws; the class asks it once, and a refusal is no payload.
     assert!(
-        code.contains("private func sceEncodeFrame() -> [UInt8]? {\n        encodeToBytes { try frame.encode(into: &$0) }\n    }"),
+        code.contains("private func sceEncodeFrame() -> [UInt8]? {\n        encodeToBytes { try vFrame.encode(into: &$0) }\n    }"),
         "{code}"
     );
     assert!(code.contains("sceEncodeFrame()"), "{code}");
@@ -194,7 +195,7 @@ fn a_codec_is_a_value_the_class_holds_and_asks_for_the_bytes_it_writes() {
 fn a_field_of_a_held_codec_is_set_as_a_member_of_the_class_is() {
     let code = swift_of("tests/forge/resources/crossfile_procedure_codec_mutate.scxml")
         .expect("a procedure that sets a field of a codec is written");
-    assert!(code.contains("frame.msgId = vMsgId"), "{code}");
+    assert!(code.contains("self.vFrame.msgId = vMsgId"), "{code}");
 }
 
 #[test]
@@ -202,10 +203,10 @@ fn a_filter_is_a_property_of_the_class_built_with_it_and_called_by_its_alias() {
     let code = swift_of("tests/forge/resources/crossfile_procedure_filter.scxml")
         .expect("a procedure that holds a filter is written");
     assert!(
-        code.contains("\n    private let smoother = FilterLowPass()\n"),
+        code.contains("\n    private let vSmoother = FilterLowPass()\n"),
         "{code}"
     );
-    assert!(code.contains("smoother.update(vRawSample)"), "{code}");
+    assert!(code.contains("self.vSmoother.update(vRawSample)"), "{code}");
 }
 
 #[test]

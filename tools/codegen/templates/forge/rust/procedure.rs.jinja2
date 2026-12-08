@@ -77,12 +77,14 @@ type {{ h.closure_alias }} = {{ h.closure_type }};
 // keeps them pub so embedders can inspect transitions; the conformance
 // harness only ever observes the run_procedure() entrypoint, leaving the
 // other items dead from the test binary's perspective.
-{# What the document names (a datum, a helper) is held as `v_<snake_case name>`,
-   the member a statechart's variable is held as, and is a parameter of
+{# What the document names (a datum, a helper, the alias of an import whose
+   unit the procedure holds) is held as `v_<snake_case name>`, the member a
+   statechart's variable is held as, and a datum or a helper is a parameter of
    `execute` under the same spelling; the fields and the bindings the template
    names itself (`service_handler`, `done_data`, `pending_event_data`, `handler`,
    `sm`) are never spelled so (docs/adr/0213, D1 and D5). The setter keeps the
-   author's name, which is what a host calls. #}
+   author's name, which is what a host calls, and so does the reader of a held
+   unit, written where the struct has no function of that name (D1 form 3). #}
 #[allow(dead_code)]
 pub struct {{ struct_name }} {
 {% for f in input_fields %}
@@ -94,7 +96,7 @@ pub struct {{ struct_name }} {
 {% if has_imports %}
     // Imported kinds (cross-file composition)
 {% for imp in imports %}
-    pub {{ imp.member_name }}: {{ imp.member_type }},
+    {{ imp.member_name }}: {{ imp.member_type }},
 {% endfor %}
 {% endif %}
     service_handler: Option<BoxedServiceHandler>,
@@ -150,6 +152,14 @@ impl {{ struct_name }} {
 {% for f in input_fields %}
     pub fn set_{{ f.setter_name }}(&mut self, value: {{ f.rs_param_type }}) {
         self.{{ f.member }} = {{ f.setter_conv }};
+    }
+
+{% endfor %}
+{% for r in import_readers %}
+    /// The `{{ r.name }}` the document imports, which the procedure holds.
+    #[allow(non_snake_case)]
+    pub fn {{ r.name }}(&mut self) -> &mut {{ r.type }} {
+        &mut self.{{ r.member }}
     }
 
 {% endfor %}

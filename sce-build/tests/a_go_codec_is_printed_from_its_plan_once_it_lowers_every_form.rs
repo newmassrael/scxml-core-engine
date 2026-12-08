@@ -345,18 +345,18 @@ fn a_procedure_makes_a_printed_codec_again_and_a_validator_reads_it_by_method() 
     holds(
         "crossfile_procedure_codec_mutate",
         &procedure,
-        &["p.Frame = codec_simple_frame.MakeCodecSimpleFrame(p.vMsgId, p.Frame.Length(), p.Frame.Payload())"],
+        &["p.vFrame = codec_simple_frame.MakeCodecSimpleFrame(p.vMsgId, p.vFrame.Length(), p.vFrame.Payload())"],
     );
     holds_none(
         "crossfile_procedure_codec_mutate",
         &procedure,
-        &["p.Frame.MsgId ="],
+        &["p.vFrame.MsgId ="],
     );
     let validator = resource_go("crossfile_validator_codec");
     holds(
         "crossfile_validator_codec",
         &validator,
-        &["sceSelf.Frame.MsgId() == msgId"],
+        &["sceSelf.vFrame.MsgId() == msgId"],
     );
 }
 
@@ -718,13 +718,13 @@ fn a_procedure_makes_a_byte_string_of_a_printed_codec_within_its_bound() {
             "sceValue := p.vBlob\n",
             "sceMade, err := codec.MakeBytes[codec_length_ref.CodecLengthRefPayloadBound](sceValue)\n",
             "\t\t\t\tif err != nil {\n\t\t\t\t\treturn eventErrorExecution, true\n\t\t\t\t}\n",
-            "p.Frame = codec_length_ref.MakeCodecLengthRef(p.Frame.MsgId(), sceMade)\n",
+            "p.vFrame = codec_length_ref.MakeCodecLengthRef(p.vFrame.MsgId(), sceMade)\n",
         ],
     );
     holds_none(
         name,
         &procedure,
-        &["p.Frame.Len()", "p.Frame.Payload =", "p.Frame.Len ="],
+        &["p.vFrame.Len()", "p.vFrame.Payload =", "p.vFrame.Len ="],
     );
 }
 
@@ -743,7 +743,7 @@ fn a_procedure_hands_an_integer_of_a_printed_codec_as_it_is() {
     holds(
         name,
         &procedure,
-        &["p.Frame = codec_length_ref.MakeCodecLengthRef(p.vN, p.Frame.Payload())\n"],
+        &["p.vFrame = codec_length_ref.MakeCodecLengthRef(p.vN, p.vFrame.Payload())\n"],
     );
     holds_none(
         name,
@@ -802,8 +802,8 @@ fn a_validator_reads_a_derived_length_of_a_printed_codec_from_what_it_measures()
 "#,
     )
     .unwrap_or_else(|e| panic!("{name} generates on Go: {e}"));
-    holds(name, &validator, &["sceSelf.Frame.WireLen()"]);
-    holds_none(name, &validator, &["sceSelf.Frame.Len"]);
+    holds(name, &validator, &["sceSelf.vFrame.WireLen()"]);
+    holds_none(name, &validator, &["sceSelf.vFrame.Len"]);
 }
 
 /// A codec named `name` that holds `codec_chain_handed_entry`, which takes

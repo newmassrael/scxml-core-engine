@@ -302,7 +302,8 @@ private:
    `execute` under the same spelling; the members and the bindings the template
    names itself (`serviceHandler_`, `doneData_`, `pendingEventData_`, `handler`,
    `sm`) are never spelled so (docs/adr/0213, D1 and D5). The setter keeps the
-   author's name, which is what a host calls. #}
+   author's name, which is what a host calls. The unit of an import the
+   procedure holds is a member of the same spelling, from the import's alias. #}
     // ── Datamodel members ────────────────────────────────────────
 {% for f in input_fields %}
     {{ f.cpp_type }} {{ f.member }}{};
