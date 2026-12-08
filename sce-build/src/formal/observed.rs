@@ -55,8 +55,24 @@ impl ModelTypes {
             parse_type(text)
                 .map_err(|why| format!("the type of the {name}s of {module} cannot be read: {why}"))
         };
+        let call = read("call")?;
+        // docs/adr/0214, D11: a model that tells its sends out of the
+        // session among its calls says more than a run does, whose calls
+        // are the host's alone. A run of it is refused by name, never held
+        // to calls it does not say.
+        if matches!(
+            &call,
+            Snowcat::Variants(alternatives)
+                if alternatives.iter().any(|(tag, _)| tag == document_model::SEND_TAG)
+        ) {
+            return Err(format!(
+                "{module} tells the sends out of its session among its calls \
+                 (docs/adr/0214, D1), which a run does not say: a run of such a model has no \
+                 judge"
+            ));
+        }
         Ok(Self {
-            call: read("call")?,
+            call,
             event: read("event")?,
         })
     }
@@ -796,6 +812,25 @@ mod tests {
         assert_eq!(ModelTypes::of("M", &text), Ok(types()));
         let none = ModelTypes::of("M", "@typeAlias: event = Ev_(UNIT);").expect_err("no calls");
         assert!(none.contains("M declares no type of its calls"), "{none}");
+    }
+
+    /// docs/adr/0214, D11: a model that tells its sends out of the session
+    /// among its calls is refused by name, since a run says the host's calls
+    /// alone. Turns red if a run is written against such a model, which
+    /// would hold each step to calls the run does not say.
+    #[test]
+    fn a_model_that_tells_its_sends_has_no_run_judged() {
+        let text = format!(
+            "(*\n  @typeAlias: data = {{n: Int}};\n  @typeAlias: event =\n          Ev_(UNIT)\n        \
+             | Ev_go(UNIT);\n  @typeAlias: call =\n          {CALLS}\n        \
+             | {}({{to: Str, via: Str, event: $event}});\n*)\n",
+            document_model::SEND_TAG
+        );
+        let refused = ModelTypes::of("M", &text).expect_err("a model that sends");
+        assert!(
+            refused.contains("M tells the sends out of its session among its calls"),
+            "{refused}"
+        );
     }
 
     /// D4. Turns red if a value is written as another type's, or a value

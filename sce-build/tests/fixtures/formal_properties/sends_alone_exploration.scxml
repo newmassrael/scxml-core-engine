@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D3: the desk searched with one request from outside and no
+     answer of the ledger: `ledger.reserved`, which the desk takes, is given
+     by no run, and a verdict that holds names it as a bound. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="sends_alone_exploration">
+  <sce:machine src="sends_desk.scxml" features=""/>
+  <sce:outside most="1">
+    <sce:event name="desk.request">
+      <sce:value>{"seat": 0}</sce:value>
+      <sce:value>{"seat": 1}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>

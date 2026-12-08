@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D4 and ADR 0057: the features sends_desk.scxml is written
+     against. `silent-request` builds the desk with a defect, a request it
+     takes without telling the ledger, so a property that reads what the desk
+     sent is judged of the variant that has it as well as of the one that
+     does not. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="feature-model" name="sends_features">
+  <sce:feature name="silent-request"/>
+</scxml>

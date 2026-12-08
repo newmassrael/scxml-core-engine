@@ -38,7 +38,7 @@ use serde_json::{Map, Value as Json};
 use super::document_flat::ACTIVE;
 use super::document_model::{
     call_of_tag, case_of_tag, event_of_tag, state_of_field, Chosen, Held, LiftReadings,
-    ModelTables, LIFT_DATA_PREFIX, LIFT_READ_FIELD, LIFT_REFUSAL_FIELD, LIFT_TAKEN_FIELD,
+    ModelTables, LIFT_DATA_PREFIX, LIFT_READ_FIELD, LIFT_REFUSAL_FIELD, LIFT_TAKEN_FIELD, SEND_TAG,
 };
 use super::tla_value::UNIT;
 use crate::run_trace::{
@@ -664,8 +664,12 @@ impl Reading<'_> {
         let Value::Seq(calls) = called else {
             return Err(self.refuse("`told.called` is no sequence of calls", called));
         };
+        // docs/adr/0214, D11: a scenario says the calls of the host a lane's
+        // run makes; a send out of the session is an output of the model
+        // that no lane's run trace says, and is left out of it.
         let called = calls
             .iter()
+            .filter(|call| !variant_of(call).is_some_and(|(tag, _)| tag == SEND_TAG))
             .map(|call| self.called(tables, call))
             .collect::<Result<Vec<Called>, String>>()?;
         Ok(Said {
@@ -2017,6 +2021,32 @@ mod tests {
         assert!(
             refused.contains("the call beep takes an argument"),
             "{refused}"
+        );
+    }
+
+    /// docs/adr/0214, D11: a send out of the session is an output a step
+    /// tells among its calls, and a scenario, which says the calls of the
+    /// host a lane's run makes, leaves it out. Turns red if a scenario says
+    /// a send as a call, or is refused for one.
+    #[test]
+    fn a_scenario_leaves_out_a_send_out_of_the_session() {
+        let logged = "[exited |-> <<>>, fired |-> <<5>>, entered |-> <<\"locked\">>, \
+                      called |-> <<[Send |-> [to |-> \"#ledger\", via |-> \"\", \
+                      event |-> [Ev_coin |-> \"U_OF_UNIT\"]]], \
+                      [Call_log |-> [line |-> <<104, 105>>]]>>]";
+        let run = scenario(
+            &read(&typed_report(logged)).expect("a behaviour"),
+            &rows(),
+            &typed_tables(),
+        )
+        .expect("a scenario");
+        let object = |value: serde_json::Value| value.as_object().cloned().expect("an object");
+        assert_eq!(
+            run.said[0].called,
+            vec![Called {
+                name: "log".to_string(),
+                arguments: Some(object(serde_json::json!({"line": "hi"}))),
+            }]
         );
     }
 

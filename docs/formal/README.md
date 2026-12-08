@@ -123,7 +123,7 @@ search of it is made over in another, `sce:kind="exploration"`; neither is part 
 reads and an author edits. `sce-codegen formal properties --properties <document> --exploration <document>` writes the
 machine's model as `sce-codegen model` does, and beside it a module of the properties
 (`sce-build/src/formal/properties.rs`): an observation at the end of each macrostep (the event it took, the states the
-machine is in and the data it publishes), each observer a statechart of its own over Appendix D that takes every
+machine is in, the data it publishes and the sends out of its session the macrostep told), each observer a statechart of its own over Appendix D that takes every
 observation's event as its event, and each guarantee as the formula of its form. Appendix D is compiled into the
 generator (`document_model::SEMANTICS_MODULES`), so the judge stages the semantics the model was written against. An
 observer calls no host: an `<sce:action>` of one is refused.
@@ -272,6 +272,26 @@ An algorithm a condition or a block calls is written into the machine's flat mod
 (docs/adr/0156, "Amended: D17's byte strings, values given and algorithms as built"). The fixture's `cantp.scxml`, a
 connection of ISO 15765-2 transport, is judged both ways: its four guarantees hold within its exploration, and the
 variant built with `relay-every-request` breaks CANTP-1.
+
+**A machine that sends out of its session** (docs/adr/0214). A machine's model is an open system: an event from outside
+is its input, and a `sce-static` machine's `<send>` to another machine (`target="#_parent"`, `"#_<invokeid>"`,
+`"#<peer>"`) is its output. The step that makes the send tells it among its calls (`told.called`) as the variant
+`Send`, a record of where it goes (`to`, the target as written), the processor it goes by (`via`) and its event with
+the data it carries; a `<content expr>` that names a record a place holds (the payload a transition is on,
+`_event.data`, among them) carries each field of that record, so a relayed value is in the model. The properties
+module gathers the sends the steps of a macrostep tell (`sending`) and the observation at its end holds them (`sent`):
+a condition reads one as `sent('<destination>', '<event>')`, with the fields its data must have after them where it
+names any (`sent('#ledger', 'ledger.reserve', {seat: seat})`, a field an integer or a boolean). A `sent()` of a send
+the machine never makes is refused by name, since it would pass for nothing. Whoever the machine sends to is its
+environment, and the weakest one: nothing is assumed of what it answers or when, an answer is an event from outside
+like any other, and each event the machine takes that the exploration gives none of is named as a bound of every
+verdict that holds (`the events the machine takes that the exploration gives none of`). Refused by name, each as a
+part of the `<send>`: a `targetexpr`, a target that names a session by its id (`#_scxml_<id>`, `sce://scxml/<id>`),
+a delay on a send out of the session, and a `<content>` that is no record a place holds. A scenario leaves the sends
+out (it says the calls of the host a lane's run makes), and a model that tells sends has no recorded or observed run
+judged against it yet (`sce-codegen formal traces` refuses it by name). The fixture's `sends_desk.scxml` asks a ledger
+to reserve a seat and hands the answer on to a clerk: SENDS-1 and SENDS-2 read what it sent, the variant built with
+`silent-request` breaks SENDS-1, and judged with no answer explored its verdict names the answer as a bound.
 
 ## A machine's paths as its tests (D16)
 

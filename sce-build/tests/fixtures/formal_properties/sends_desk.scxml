@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D1 and D2: a desk that takes a request, asks a ledger to
+     reserve the seat, and hands the ledger's answer on to a clerk. The
+     ledger and the clerk are other machines: each `<send>` to one leaves the
+     session, and the model tells it as an output of the step that makes it,
+     where it goes and the event it carries, data and all. Nothing here says
+     what the ledger answers, or when: it is the desk's environment.
+
+     `desk.request` in idle keeps the seat asked for (`seat`, which the desk
+     publishes), sends `ledger.reserve` for it to `#ledger` and waits in
+     reserving. `ledger.reserved` there is handed on whole to `#clerk` as
+     `desk.answer`, its `<content>` the payload it arrived with, and the
+     desk is idle again.
+
+     Built with `silent-request` the desk takes a request for seat 0 without
+     telling the ledger, the defect SENDS-1 of sends_properties.scxml finds. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="sends_desk" initial="idle">
+  <sce:import kind="feature-model" src="sends_features.scxml" as="features"/>
+  <sce:import kind="event-schema" src="sends_request.scxml" as="Request"/>
+  <sce:import kind="event-schema" src="sends_reserve.scxml" as="Reserve"/>
+  <sce:import kind="event-schema" src="sends_reserved.scxml" as="Reserved"/>
+  <sce:import kind="event-schema" src="sends_answer.scxml" as="Answer"/>
+  <datamodel>
+    <data id="seat" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="desk.request" sce:requires="silent-request"
+                cond="_event.data.seat === 0" target="reserving"/>
+    <transition event="desk.request" target="reserving">
+      <assign location="seat" expr="_event.data.seat"/>
+      <send target="#ledger" event="ledger.reserve">
+        <param name="seat" expr="_event.data.seat"/>
+      </send>
+    </transition>
+  </state>
+  <state id="reserving">
+    <transition event="ledger.reserved" target="idle">
+      <send target="#clerk" event="desk.answer">
+        <content expr="_event.data"/>
+      </send>
+    </transition>
+  </state>
+</scxml>

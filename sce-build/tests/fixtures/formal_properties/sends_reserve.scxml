@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D2: what sends_desk.scxml sends the ledger for a request, the
+     seat to reserve. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="sends_reserve"
+       sce:event-name="ledger.reserve">
+  <datamodel>
+    <data id="seat" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

@@ -30,6 +30,12 @@
 //! declare, each expression the computation every lane's judge types, which
 //! answers its value, its failure or `Beyond` (`super::static_terms`).
 //!
+//! A machine's model is an open system (docs/adr/0214, D1): an event from
+//! outside is its input, and a `sce-static` document's `<send>` out of its
+//! session is its output, which the step that makes it tells among its calls
+//! ([`SEND_TAG`]) with where it goes and the event it carries, data and all.
+//! Whoever it sends to is its environment, of which the model says nothing.
+//!
 //! What has no translation into that domain is refused by name, every such
 //! construct of the document at once, and the document then has no model:
 //! never a model of part of it (D7). The constructs translated, and the ones
@@ -145,6 +151,12 @@ pub const CALL_TAG: &str = "Call_";
 /// What the tag of the variant of a union's value begins with
 /// ([`case_tag`]).
 pub const CASE_TAG: &str = "Case_";
+
+/// The tag of the variant of a send out of the session among the outputs a
+/// step tells (docs/adr/0214, D1): a value of the document's calls, as a
+/// call of the host is, whose tag begins with [`CALL_TAG`] and so is never
+/// this one.
+pub const SEND_TAG: &str = "Send";
 
 /// The value of a variant that carries none, Variants.tla's `UNIT`, as TLC
 /// prints it.
@@ -1722,6 +1734,21 @@ const NO_SCHEMA_FIELD: &str =
 const UNHELD_DATA: &str =
     "data of a kind whose form (docs/adr/0156, D17) no translation writes yet";
 
+/// Why a `sce-static` document's `<send>` is refused whose `<content>`
+/// names no record a place holds (docs/adr/0214, D2): a body, or an
+/// expression that computes one value.
+const NO_RECORD_CONTENT: &str = "a <content> that is no record a place holds";
+
+/// Why a `sce-static` document's `<send>` out of its session is refused
+/// where it waits (docs/adr/0214, D2): the pending sends of the semantics
+/// are the session's own.
+const OUTPUT_DELAY: &str = "a delay on a send out of the session";
+
+/// Why a `sce-static` document's `<send>` is refused whose target names a
+/// session by its id or its location (docs/adr/0214, D2): whether it is the
+/// session itself is not known where the document is read.
+const SESSION_TARGET: &str = "a target that names a session by its id";
+
 /// How [`Writer::composed`] composes a statement onto the ones before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Composition {
@@ -1862,6 +1889,11 @@ pub struct ModelTables {
     /// variable's choice is held under: what a run that takes the choice is
     /// told when it is not judged.
     pub lifts: BTreeMap<String, LiftReadings>,
+    /// Each send out of the session a `sce-static` document makes
+    /// (docs/adr/0214, D1): an output its steps tell among their calls, which
+    /// a property reads by where it goes and its event, and a product of
+    /// machines wires to the machine it names.
+    pub sends: BTreeSet<Sent>,
 }
 
 /// What the build knows of the texts the lifts into one variable read
@@ -1892,6 +1924,31 @@ pub struct CodecTexts {
     /// How many texts more the exploration itself names, in the data of an
     /// event or a value the deployment supplies, each read as it stands.
     pub named: usize,
+}
+
+/// One send out of the session a document makes (docs/adr/0214, D1): where
+/// it goes, the processor it goes by and the event it carries, as the output
+/// `[to, via, event]` a step tells says them.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Sent {
+    /// The `target` as written; empty for a send that names none.
+    pub to: String,
+    /// The `type` as written; empty for the SCXML Event I/O Processor.
+    pub via: String,
+    /// The event's name.
+    pub event: String,
+}
+
+impl Sent {
+    /// What a condition names where the send goes by (docs/adr/0214, D4):
+    /// its target, or its processor for a send with none.
+    pub fn destination(&self) -> &str {
+        if self.to.is_empty() {
+            &self.via
+        } else {
+            &self.to
+        }
+    }
 }
 
 /// When the environment gives a `<data>` its value (docs/adr/0115, D15).
@@ -2507,6 +2564,39 @@ impl Queue {
             format!("{}({d}, {event})", self.operator())
         }
     }
+}
+
+/// Where a `sce-static` document's `<send>` puts its event, by its `target`
+/// (docs/adr/0214, D2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Destination<'a> {
+    /// No target: the session's own external queue.
+    Own,
+    /// `#_internal`: the session's internal queue.
+    Internal,
+    /// Any other target, as written: out of the session.
+    Out(&'a str),
+}
+
+impl<'a> Destination<'a> {
+    fn of(action: &'a Action) -> Self {
+        match action.target.trim() {
+            "" => Destination::Own,
+            INTERNAL_TARGET => Destination::Internal,
+            target => Destination::Out(target),
+        }
+    }
+}
+
+/// The statement that tells the send of `event` out of the session over the
+/// datamodel `d` (docs/adr/0214, D1): an output among the step's calls, to
+/// `to` by the processor `via`, each a TLA+ string. It changes nothing of
+/// the machine (Effects.tla's `Called`).
+fn told_send(d: &str, to: &str, via: &str, event: &str) -> String {
+    format!(
+        "Called({d}, Variant({}, [to |-> {to}, via |-> {via}, event |-> {event}]))",
+        tla_string(SEND_TAG)
+    )
 }
 
 /// The delay of a send, as the model reads it ([`Writer::delay_read`]).
@@ -3726,7 +3816,7 @@ impl<'m> Writer<'m> {
                 format!("{}({data})", event_tag(name))
             })
             .collect();
-        let calls: Vec<String> = self
+        let mut calls: Vec<String> = self
             .calls
             .iter()
             .map(|name| {
@@ -3743,6 +3833,11 @@ impl<'m> Writer<'m> {
                 format!("{}({data})", call_tag(name))
             })
             .collect();
+        // docs/adr/0214, D1: a send out of the session is an output among
+        // the calls, where it goes, the processor it goes by and its event.
+        if !self.values.sends.is_empty() {
+            calls.push(format!("{SEND_TAG}({{to: Str, via: Str, event: $event}})"));
+        }
         let variant = |alternatives: &[String], none: &str| {
             if alternatives.is_empty() {
                 none.to_string()
@@ -4032,11 +4127,40 @@ impl<'m> Writer<'m> {
                 .iter()
                 .map(|name| tla_string(&call_tag(name)))
                 .collect();
-            let call_ok = if calls.is_empty() {
+            let mut outputs: Vec<String> = Vec::new();
+            if !calls.is_empty() {
+                outputs.push(format!("{} \\in {{{}}}", tag("c"), calls.join(", ")));
+            }
+            // docs/adr/0214, D1: a send out of the session is one the
+            // document writes, to where it writes it, of an event of its own.
+            if !self.values.sends.is_empty() {
+                let send = tla_string(SEND_TAG);
+                let told = format!("VariantGetUnsafe({send}, c)");
+                let event = tag(&format!("{told}.event"));
+                let written: Vec<String> = self
+                    .values
+                    .sends
+                    .iter()
+                    .map(|sent| {
+                        format!(
+                            "({told}.to = {} /\\ {told}.via = {} /\\ {event} = {})",
+                            tla_string(&sent.to),
+                            tla_string(&sent.via),
+                            tla_string(&event_tag(&sent.event))
+                        )
+                    })
+                    .collect();
+                outputs.push(format!(
+                    "({} = {send} /\\ ({}) /\\ {prefix}EventOK({told}.event))",
+                    tag("c"),
+                    written.join(" \\/ ")
+                ));
+            }
+            let call_ok = if outputs.is_empty() {
                 text.push_str("\\* The document makes no call of the host.\n");
                 "FALSE".to_string()
             } else {
-                format!("{} \\in {{{}}}", tag("c"), calls.join(", "))
+                outputs.join(" \\/ ")
             };
             define(&mut text, "CallOK(c)", "$call => Bool", &call_ok);
         }
@@ -6820,11 +6944,12 @@ impl<'m> Writer<'m> {
     }
 
     /// A `<send>` to the session's own external queue or to `#_internal`, at
-    /// once or after a delay, its `<param>`s and its `namelist` the
-    /// event's data: the record of the fields its schema declares, each the
-    /// value of the pair of its name. A delayed send is made under its `id`,
-    /// under the id the machine generates for its `idlocation`, or under none
-    /// (docs/adr/0156, D17).
+    /// once or after a delay, or out of the session, at once
+    /// (docs/adr/0214, D2); its `<param>`s, its `namelist` and the fields of
+    /// the record its `<content>` names the event's data: the record of the
+    /// fields its schema declares, each the value of the pair of its name. A
+    /// delayed send is made under its `id`, under the id the machine
+    /// generates for its `idlocation`, or under none (docs/adr/0156, D17).
     fn static_send(
         &mut self,
         place: &str,
@@ -6833,7 +6958,7 @@ impl<'m> Writer<'m> {
         d: &str,
     ) -> Option<String> {
         let refused = untranslated_send_parts(action, true);
-        let internal = action.target.trim() == INTERNAL_TARGET;
+        let internal = matches!(Destination::of(action), Destination::Internal);
         let delayed = !action.delay.trim().is_empty() || !action.delayexpr.trim().is_empty();
         if !refused.is_empty() {
             for part in refused {
@@ -6841,6 +6966,9 @@ impl<'m> Writer<'m> {
             }
             return None;
         }
+        // A send out of the session is put on no queue of the session's: it
+        // is made at once, one that waits being refused above, and
+        // `send_made` tells it as an output.
         let queue = match (internal, delayed) {
             (true, false) => Queue::Internal,
             (true, true) => Queue::InternalLater,
@@ -6937,7 +7065,9 @@ impl<'m> Writer<'m> {
     /// The send itself over the datamodel `d`, made under `id` where it is
     /// delayed: its delay read first ([`Self::delay_read`]), then its
     /// event's data, and the send made with the event and the delay each
-    /// computed.
+    /// computed. A send out of the session is told as the output it is
+    /// (docs/adr/0214, D1), and named among the document's
+    /// ([`ModelTables::sends`]).
     fn send_made(
         &mut self,
         place: &str,
@@ -6950,7 +7080,32 @@ impl<'m> Writer<'m> {
         let name = action.event.as_str();
         self.named_event(place, name);
         let tag = tla_string(&event_tag(name));
-        let pairs = action.payload_pairs(None);
+        // docs/adr/0214, D2: a `<content>` that names a record a place holds
+        // carries each field of it as the pair of its name, read from the
+        // place, as every lane's send does ([`Action::payload_pairs`]).
+        let content = action.contentexpr.trim();
+        let content_fields = if content.is_empty() {
+            None
+        } else {
+            let Some(fields) = self
+                .typed_here(trigger, |scope, ctx| {
+                    crate::forge::static_datamodel::content_record_of(
+                        ctx,
+                        &scope.type_scope,
+                        &[],
+                        &BTreeMap::new(),
+                        content,
+                    )
+                    .map(|record| record.fields)
+                })
+                .flatten()
+            else {
+                self.refuse(place, Construct::Send(NO_RECORD_CONTENT));
+                return None;
+            };
+            Some(fields)
+        };
+        let pairs = action.payload_pairs(content_fields.as_deref());
         let schema = self
             .statics
             .as_ref()
@@ -7030,7 +7185,18 @@ impl<'m> Writer<'m> {
         };
         let event = self.bound_name(&record);
         let delay = self.delay_read(place, action, trigger, d, queue)?;
-        let sent = queue.made(d, &event, id, delay.text());
+        let sent = match Destination::of(action) {
+            Destination::Out(target) => {
+                let to = self.string(place, target);
+                self.values.sends.insert(Sent {
+                    to: target.to_string(),
+                    via: String::new(),
+                    event: name.to_string(),
+                });
+                told_send(d, &to, &tla_string(""), &event)
+            }
+            Destination::Own | Destination::Internal => queue.made(d, &event, id, delay.text()),
+        };
         let sent = self.binding(&record, d, &event, sent);
         Some(self.delayed_by(delay, d, sent))
     }
@@ -7757,18 +7923,31 @@ fn cancel_timer(id: &str) -> String {
 /// `sce-static` document's `<send>` (`typed`) may also carry data, its
 /// `<param>`s and its `namelist`, go to the internal queue, compute its
 /// delay (`delayexpr`) and have the machine generate its id
-/// (`idlocation`) (docs/adr/0156, D17).
+/// (`idlocation`) (docs/adr/0156, D17); and it may leave the session, at
+/// once, and carry the record its `<content>` names (docs/adr/0214, D2).
 fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<&'static str> {
-    let parts: [(bool, &'static str); 11] = [
+    let output = match Destination::of(action) {
+        Destination::Out(target) if typed => Some(target),
+        _ => None,
+    };
+    let delayed = !action.delay.trim().is_empty() || !action.delayexpr.trim().is_empty();
+    let content = !action.content.trim().is_empty() || !action.contentexpr.is_empty();
+    let parts: [(bool, &'static str); 15] = [
         (
             action.event.is_empty() && action.eventexpr.is_empty(),
             "no event",
         ),
         (!action.eventexpr.is_empty(), "an eventexpr"),
         (
-            !action.targetexpr.is_empty()
-                || !(action.target.is_empty() || (typed && action.target == INTERNAL_TARGET)),
+            !typed && (!action.targetexpr.is_empty() || !action.target.is_empty()),
             "a target",
+        ),
+        (typed && !action.targetexpr.is_empty(), "a targetexpr"),
+        (
+            output.is_some_and(|target| {
+                target.starts_with("#_scxml_") || target.starts_with("sce://scxml/")
+            }),
+            SESSION_TARGET,
         ),
         (
             !(action.send_type.is_empty()
@@ -7778,12 +7957,14 @@ fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<&'static str> {
         ),
         (!typed && !action.delayexpr.is_empty(), "a delayexpr"),
         (action.delay_invalid, "a delay that is no time"),
+        (output.is_some() && delayed, OUTPUT_DELAY),
         (!typed && !action.idlocation.is_empty(), "an idlocation"),
         (!typed && !action.namelist.is_empty(), "a namelist"),
         (!typed && !action.params.is_empty(), "a <param>"),
+        (!typed && content, "a <content>"),
         (
-            !action.content.trim().is_empty() || !action.contentexpr.is_empty(),
-            "a <content>",
+            typed && !action.content.trim().is_empty(),
+            NO_RECORD_CONTENT,
         ),
         (
             action.target_unsupported || action.send_type_unsupported,
@@ -11010,6 +11191,156 @@ mod tests {
         let count = |expected: &str| found.iter().filter(|refusal| *refusal == expected).count();
         assert_eq!((count(&unset), count(&unnamed)), (2, 2), "{found:#?}");
         assert_eq!(found.len(), 4, "{found:#?}");
+    }
+
+    /// A desk that asks a ledger to reserve a seat and hands the ledger's
+    /// answer on to a clerk, whole: the shape of
+    /// `tests/fixtures/formal_properties/sends_desk.scxml`, whose schemas it
+    /// imports.
+    const DESK: &str = r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="idle">
+        <sce:import kind="event-schema" src="sends_request.scxml" as="Request"/>
+        <sce:import kind="event-schema" src="sends_reserve.scxml" as="Reserve"/>
+        <sce:import kind="event-schema" src="sends_reserved.scxml" as="Reserved"/>
+        <sce:import kind="event-schema" src="sends_answer.scxml" as="Answer"/>
+        <datamodel>
+            <data id="seat" sce:type="uint8" expr="0"/>
+        </datamodel>
+        <state id="idle">
+            <transition event="desk.request" target="reserving">
+                <send target="#ledger" event="ledger.reserve">
+                    <param name="seat" expr="_event.data.seat"/>
+                </send>
+            </transition>
+        </state>
+        <state id="reserving">
+            <transition event="ledger.reserved" target="idle">
+                <send target="#clerk" event="desk.answer">
+                    <content expr="_event.data"/>
+                </send>
+            </transition>
+        </state>
+    </scxml>"##;
+
+    /// docs/adr/0214, D1 and D2: a `sce-static` document's `<send>` to
+    /// another machine is an output the step tells among its calls, where it
+    /// goes, the processor it goes by and its event with the data it
+    /// carries; a `<content>` that names the payload the transition is on
+    /// carries each field of it; the type of the calls gains the output, the
+    /// type invariant holds one to the sends the document writes, and the
+    /// tables name each. Turns red if a target or such a `<content>` is
+    /// refused again, a send out of the session is put on the session's own
+    /// queue, a field of a relayed payload is dropped, or an output is typed
+    /// as a call of the host.
+    #[test]
+    fn a_send_out_of_the_session_is_an_output_the_step_tells() {
+        let written = write(
+            &fixture_text("formal_properties", DESK),
+            "doc.scxml",
+            Options::default(),
+        )
+        .expect("a model");
+        let sent = |to: &str, event: &str| Sent {
+            to: to.to_string(),
+            via: String::new(),
+            event: event.to_string(),
+        };
+        assert_eq!(
+            written.tables.sends,
+            BTreeSet::from([
+                sent("#clerk", "desk.answer"),
+                sent("#ledger", "ledger.reserve")
+            ])
+        );
+        let text = format!("{}{}", written.text, written.flat);
+        let told = r#"VariantGetUnsafe("Send", c)"#;
+        for expected in [
+            "Called(data, Variant(\"Send\", [to |-> \"#ledger\", via |-> \"\", event |-> "
+                .to_string(),
+            "Variant(\"Ev_ledger_2ereserve\", [seat |-> ".to_string(),
+            "block = \"states.reserving.transitions[0]\" -> Called(data, Variant(\"Send\", [to \
+             |-> \"#clerk\", via |-> \"\", event |-> Variant(\"Ev_desk_2eanswer\", [seat |-> "
+                .to_string(),
+            ".seat, granted |-> ".to_string(),
+            ".granted])]))".to_string(),
+            "Send({to: Str, via: Str, event: $event})".to_string(),
+            format!(
+                "DocCallOK(c) == (VariantTag(c) = \"Send\" /\\ (({told}.to = \"#clerk\" /\\ \
+                 {told}.via = \"\" /\\ VariantTag({told}.event) = \"Ev_desk_2eanswer\") \\/ \
+                 ({told}.to = \"#ledger\" /\\ {told}.via = \"\" /\\ VariantTag({told}.event) = \
+                 \"Ev_ledger_2ereserve\")) /\\ DocEventOK({told}.event))\n"
+            ),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        for queued in [
+            "Sent(data, Variant(\"Ev_ledger_2ereserve\"",
+            "Sent(data, Variant(\"Ev_desk_2eanswer\"",
+        ] {
+            assert!(!text.contains(queued), "{queued:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0214, D2's table: each part of a `sce-static` document's
+    /// `<send>` out of its session that the model writes no output for is
+    /// refused by its name. The parser refuses some of these shapes first,
+    /// so they are made here on a parsed document. Turns red if a
+    /// `targetexpr`, a target that names a session by its id, a delay on a
+    /// send out of the session, a `<content>` body or a `<content>` that
+    /// names no record is written as an output, or refused under another
+    /// part's name.
+    #[test]
+    fn a_part_of_a_send_out_of_the_session_with_no_output_is_refused_by_name() {
+        let refusal = |alter: &dyn Fn(&mut Action)| {
+            let mut model = fixture_text("formal_properties", DESK);
+            alter(
+                &mut model
+                    .states
+                    .get_mut("idle")
+                    .expect("the state idle")
+                    .transitions[0]
+                    .actions[0],
+            );
+            refused(&model, Options::default())
+        };
+        let named =
+            |part: &'static str| format!("transition 0 of state `idle`: {}", Construct::Send(part));
+        let cases: [(&dyn Fn(&mut Action), &'static str); 6] = [
+            (
+                &|send: &mut Action| {
+                    send.target.clear();
+                    send.targetexpr = "seat".to_string();
+                },
+                "a targetexpr",
+            ),
+            (
+                &|send: &mut Action| send.target = "#_scxml_other".to_string(),
+                SESSION_TARGET,
+            ),
+            (
+                &|send: &mut Action| send.target = "sce://scxml/other".to_string(),
+                SESSION_TARGET,
+            ),
+            (
+                &|send: &mut Action| send.delay = "1s".to_string(),
+                OUTPUT_DELAY,
+            ),
+            (
+                &|send: &mut Action| send.content = "seat".to_string(),
+                NO_RECORD_CONTENT,
+            ),
+            (
+                &|send: &mut Action| {
+                    send.params.clear();
+                    send.contentexpr = "seat".to_string();
+                },
+                NO_RECORD_CONTENT,
+            ),
+        ];
+        for (alter, part) in cases {
+            let found = refusal(alter);
+            assert_eq!(found, [named(part)], "{part}");
+        }
     }
 
     /// An event the environment gives that carries data is refused where the

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D3: the desk judged with no answer of the ledger explored.
+     Whenever it waits in reserving it told the ledger so in the macrostep
+     that brought it there (ALONE-1), which holds of the one request
+     sends_alone_exploration.scxml lets come; the verdict names the event the
+     desk takes that the exploration gives none of, never as an answer
+     assumed not to come. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="sends_alone_properties">
+  <sce:machine src="sends_desk.scxml"/>
+  <sce:guarantee>
+    <sce:always req="ALONE-1"
+                cond="!In('reserving') || sent('#ledger', 'ledger.reserve')"/>
+  </sce:guarantee>
+</scxml>

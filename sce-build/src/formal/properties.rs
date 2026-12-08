@@ -42,6 +42,14 @@
 //! module its user writes (docs/adr/0156, D6): the module then instantiates
 //! the promise under a map of each of its names, and judges `Refines` as one
 //! more guarantee (its child module `refinement`).
+//!
+//! Where the machine sends out of its session (docs/adr/0214, D4), one more
+//! history variable, `sending`, gathers the sends the steps of a macrostep
+//! tell, and the observation at its end holds them as `sent`, which a
+//! condition reads through `sent(...)`. Whoever the machine sends to is its
+//! environment: an answer is an event from outside like any other, and each
+//! event the machine takes that the exploration gives none of is a bound a
+//! verdict that holds names (D3), never an answer assumed not to come.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -55,8 +63,9 @@ use crate::run_trace::Fired;
 
 use super::document_flat::{capacity_constants, NO_OVERFLOW};
 use super::document_model::{
-    self, event_value, push_substitutions, table_substitutions, tla_string, Binding, DocumentModel,
-    Facts, Scope, Term, Tla, Ty, Typed, CUT_TO_TLC, DOCUMENT_PREFIX, PARTS, SEMANTICS, VALUE_PARTS,
+    self, event_tag, event_value, push_substitutions, table_substitutions, tla_string, Binding,
+    DocumentModel, Facts, Held, Scope, Sent, Term, Tla, Ty, Typed, CUT_TO_TLC, DOCUMENT_PREFIX,
+    PARTS, SEMANTICS, SEND_TAG, VALUE_PARTS,
 };
 use super::FormalError;
 
@@ -601,7 +610,7 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
     // The events the exploration lets come from outside are events of the
     // machine's table of names, which `NameMatch` reads them by; the values
     // it names are those the environment gives (docs/adr/0115, D15).
-    let (machine, facts) = document_model::write_with_facts(
+    let (mut machine, facts) = document_model::write_with_facts(
         &documents.machine.model,
         &machine_label,
         document_model::Options {
@@ -615,6 +624,21 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
             ..document_model::Options::default()
         },
     )?;
+    // docs/adr/0214, D3: whoever a machine sends to is its environment, and
+    // may answer with any event the machine takes. The events the
+    // exploration gives are the ones searched, so each the machine takes
+    // and the exploration gives none of is a bound a verdict that holds
+    // names: never an answer assumed not to come.
+    if !machine.tables.sends.is_empty() {
+        let ungiven = ungiven_events(&documents.machine.model, &exploration.outside);
+        if !ungiven.is_empty() {
+            let named: Vec<String> = ungiven.iter().map(|name| format!("`{name}`")).collect();
+            machine.tables.bounds.push(format!(
+                "the events the machine takes that the exploration gives none of ({})",
+                named.join(", ")
+            ));
+        }
+    }
     let mut writer = Writer {
         refusals: Vec::new(),
         refused: Vec::new(),
@@ -731,6 +755,8 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
         facts: &facts,
         readable: &readable,
         observers: &observers,
+        sends: &machine.tables.sends,
+        payloads: &machine.tables.payloads,
     };
 
     let mut assumed = Vec::new();
@@ -930,6 +956,7 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
         refinement: refined.as_ref(),
         met,
         cuts,
+        sends: !machine.tables.sends.is_empty(),
     });
     Ok(PropertiesModule {
         machine,
@@ -963,6 +990,31 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
             .collect(),
         refinement: refined.map(|written| written.refinement),
     })
+}
+
+/// The events `machine` takes that the exploration gives none of
+/// (docs/adr/0214, D3), each as the descriptor of a transition names it and
+/// `*` for one that takes every event, in order of name: a descriptor none of
+/// the events `given` matches. The events the platform raises, under `error`
+/// and `done`, are the machine's own doing and are not among them.
+fn ungiven_events(machine: &SCXMLModel, given: &[String]) -> Vec<String> {
+    let mut ungiven = BTreeSet::new();
+    for transition in machine
+        .states
+        .values()
+        .flat_map(|state| state.transitions.iter())
+    {
+        for descriptor in crate::event_descriptor::descriptors(&transition.event) {
+            if given.iter().any(|event| descriptor.matches(event)) {
+                continue;
+            }
+            let name = descriptor.prefix().unwrap_or("*");
+            if !matches!(name.split('.').next(), Some("error" | "done")) {
+                ungiven.insert(name.to_string());
+            }
+        }
+    }
+    ungiven.into_iter().collect()
 }
 
 /// Facts of an observer that has no tables: its own refusals name why, and
@@ -1042,6 +1094,9 @@ struct ModuleParts<'a> {
     /// Whether a step of the machine can be withheld because what it would
     /// compute leaves TLC's integers ([`PropertiesModule::cuts`]).
     cuts: bool,
+    /// Whether the machine makes a send out of its session, so that an
+    /// observation holds those its macrostep told (docs/adr/0214, D4).
+    sends: bool,
 }
 
 /// A kind of goal a path of the machine is chosen to meet (docs/adr/0156,
@@ -1179,11 +1234,29 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
         .refinement
         .map(|written| written.variables.as_slice())
         .unwrap_or_default();
+    // docs/adr/0214, D4: where the machine sends out of its session, the
+    // history variable `sending` gathers the sends the steps of a macrostep
+    // tell, which the observation at its end holds. A set: a condition asks
+    // whether a send was told, and a macrostep that does not end and keeps
+    // sending still has a finite search.
     let unchanged: Vec<&str> = ["taking", "obs", "before", "observers"]
         .into_iter()
         .chain(prophecies.iter().map(String::as_str))
+        .chain(parts.sends.then_some("sending"))
         .collect();
     let unchanged = unchanged.join(", ");
+    let (no_sent, sent_at_rest, sent_reset, sent_kept, sending_at_start) = if parts.sends {
+        (
+            ", sent |-> {}",
+            ", sent |-> sending \\cup StepSends",
+            "\n         /\\ sending' = {}",
+            "/\\ UNCHANGED <<obs, before, observers>>\n         \
+             /\\ sending' = sending \\cup StepSends",
+            "\n    /\\ sending = {}",
+        )
+    } else {
+        ("", "", "", "UNCHANGED <<obs, before, observers>>", "")
+    };
     // docs/adr/0156, D16: where paths are chosen, the history variable `met`
     // keeps what the steps since the machine was last quiet met. An arrival
     // takes a step of it too, so it is not among the variables one leaves.
@@ -1195,7 +1268,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     text.push_str(&format!(
         "VARIABLES {history}\n\n\
          pvars == <<vars, {history}>>\n\n\
-         NoObservation == [made |-> FALSE, event |-> {DOCUMENT_PREFIX}NoEvent, conf |-> {{}}, data |-> {DOCUMENT_PREFIX}Data0]\n\n\
+         NoObservation == [made |-> FALSE, event |-> {DOCUMENT_PREFIX}NoEvent, conf |-> {{}}, data |-> {DOCUMENT_PREFIX}Data0{no_sent}]\n\n\
          ObserversAtStart == <<{}>>\n\n\
          ObserversTaking(os, e) == <<{}>>\n\n",
         starts.join(", "),
@@ -1220,6 +1293,19 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     };
     let kept = format!("{kept}{meet}");
     let (meeting, met_at_start) = meeting_text(parts.met);
+    let step_sends = if parts.sends {
+        let send = tla_string(SEND_TAG);
+        format!(
+            "\\* The sends out of the session the step of the interpreter tells among its\n\
+             \\* calls, each as where it goes, the processor it goes by and its event\n\
+             \\* (docs/adr/0214, D4).\n\
+             StepSends ==\n    \
+             {{VariantGetUnsafe({send}, told'.called[i]) :\n        \
+             i \\in {{j \\in DOMAIN told'.called : VariantTag(told'.called[j]) = {send}}}}}\n\n"
+        )
+    } else {
+        String::new()
+    };
     text.push_str(&format!(
         "\\* The interpreter is at rest: about to leave, or with no eventless\n\
          \\* transition enabled and nothing on its internal queue. A step that brings\n\
@@ -1229,13 +1315,14 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          \\* The event the macrostep a step of the interpreter is in took: the one it\n\
          \\* takes from the external queue, none when the interpreter starts.\n\
          Taking == IF CanStart THEN {DOCUMENT_PREFIX}NoEvent ELSE IF CanExternal THEN externalQueue.s1 ELSE taking\n\n\
+         {step_sends}\
          Observe ==\n    \
          IF AtRest'\n    \
          THEN /\\ before' = [observation |-> obs, observers |-> observers]\n         \
          /\\ obs' = [made |-> TRUE, event |-> taking', conf |-> configuration',\n                    \
-         data |-> datamodel']\n         \
-         /\\ observers' = ObserversTaking(observers, taking')\n    \
-         ELSE UNCHANGED <<obs, before, observers>>\n\n",
+         data |-> datamodel'{sent_at_rest}]\n         \
+         /\\ observers' = ObserversTaking(observers, taking'){sent_reset}\n    \
+         ELSE {sent_kept}\n\n",
     ));
     text.push_str(&meeting);
     if let Some(written) = parts.refinement {
@@ -1251,7 +1338,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          /\\ taking = {DOCUMENT_PREFIX}NoEvent\n    \
          /\\ obs = NoObservation\n    \
          /\\ observers = ObserversAtStart\n    \
-         /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]{met_at_start}\n{guessed}\n\
+         /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]{met_at_start}{sending_at_start}\n{guessed}\n\
          \\* Each kind of step of the interpreter, by a name of its own: TLC names each\n\
          \\* step of a behaviour it reports by the action it took, and a scenario is\n\
          \\* read from those names (sce-build/src/formal/behaviour.rs).\n\
@@ -1535,11 +1622,14 @@ struct Slot {
 }
 
 /// What a condition may read: the machine's states and the data it
-/// publishes, and the observers.
+/// publishes, the sends out of its session it makes with the data their
+/// events carry (docs/adr/0214, D4), and the observers.
 struct World<'a> {
     facts: &'a Facts,
     readable: &'a BTreeSet<String>,
     observers: &'a [(String, Facts)],
+    sends: &'a BTreeSet<Sent>,
+    payloads: &'a BTreeMap<String, Vec<(String, Held)>>,
 }
 
 /// Collects every refusal: a construct with no translation, and a property
@@ -1620,6 +1710,7 @@ impl Writer {
             integers: false,
             prophecies: None,
             undeclared: Vec::new(),
+            sends_read: 0,
         };
         let translated = document_model::translate(expr, &mut scope);
         self.integers |= scope.integers;
@@ -1646,6 +1737,7 @@ impl Writer {
             integers: false,
             prophecies: None,
             undeclared: Vec::new(),
+            sends_read: 0,
         };
         let translated = document_model::translate(&expr, &mut scope);
         self.integers |= scope.integers;
@@ -1711,6 +1803,9 @@ struct PropertyScope<'a> {
     prophecies: Option<&'a [String]>,
     /// Each prophecy read that is not among `prophecies`.
     undeclared: Vec<String>,
+    /// How many `sent()` the condition has read: each binds a name of its
+    /// own, since one may stand in a field of another.
+    sends_read: usize,
 }
 
 /// What a refusal of a condition says where an assumption reads the machine:
@@ -1748,6 +1843,106 @@ impl<'a> PropertyScope<'a> {
             .iter()
             .position(|(name, _)| name == id)
             .map(|at| (at + 1, &observers[at].1))
+    }
+
+    /// `sent('<destination>', '<event>')`, with the fields the event's data
+    /// must have after them where the condition names any (docs/adr/0214,
+    /// D4): whether the macrostep the observation ends told such a send out
+    /// of the session. The destination is the send's `target` as written,
+    /// or its `type` for a send that names none; a field is one of the
+    /// event's schema that is an integer or a boolean, held to the
+    /// expression written for it.
+    fn sent(&mut self, args: &[Expr]) -> Result<Typed<Tla>, String> {
+        const TAKES: &str = "sent() takes where a send goes and its event, each written as a \
+                             string, and after them the fields its data must have, written as \
+                             an object";
+        let no_fields: &[(String, Expr)] = &[];
+        let (destination, event, fields) = match args {
+            [Expr {
+                kind: ExprKind::Str(destination),
+                ..
+            }, Expr {
+                kind: ExprKind::Str(event),
+                ..
+            }] => (destination.as_str(), event.as_str(), no_fields),
+            [Expr {
+                kind: ExprKind::Str(destination),
+                ..
+            }, Expr {
+                kind: ExprKind::Str(event),
+                ..
+            }, Expr {
+                kind: ExprKind::Object(fields),
+                ..
+            }] => (destination.as_str(), event.as_str(), fields.as_slice()),
+            _ => return Err(TAKES.to_string()),
+        };
+        if self.of_the_machine(format!("sent('{destination}', '{event}')")) {
+            return Err(OF_THE_MACHINE.to_string());
+        }
+        let world = self.world;
+        let made: Vec<String> = world
+            .sends
+            .iter()
+            .filter(|sent| sent.destination() == destination && sent.event == event)
+            .map(|sent| format!("<<{}, {}>>", tla_string(&sent.to), tla_string(&sent.via)))
+            .collect();
+        if made.is_empty() {
+            return Err(format!(
+                "the machine makes no send of `{event}` to `{destination}`, so sent() of it \
+                 reads nothing"
+            ));
+        }
+        let (observation, _) = self.records();
+        self.sends_read += 1;
+        let bound = format!("sentOut{}", self.sends_read);
+        let tag = tla_string(&event_tag(event));
+        let mut holds = vec![
+            format!("<<{bound}.to, {bound}.via>> \\in {{{}}}", made.join(", ")),
+            format!("VariantTag({bound}.event) = {tag}"),
+        ];
+        for (field, value) in fields {
+            let held = world
+                .payloads
+                .get(event)
+                .and_then(|declared| declared.iter().find(|(name, _)| name == field))
+                .map(|(_, held)| held);
+            let expected = match held {
+                Some(Held::Integer(_)) => Ty::Int,
+                Some(Held::Boolean) => Ty::Bool,
+                Some(_) => {
+                    return Err(format!(
+                        "the field `{field}` of the event `{event}` is neither an integer nor \
+                         a boolean, and sent() reads those alone of what a send carries"
+                    ))
+                }
+                None => {
+                    return Err(format!(
+                        "`{field}` is no field of the data the event `{event}` carries"
+                    ))
+                }
+            };
+            let given = document_model::translate(value, self)?;
+            if given.ty != expected {
+                return Err(format!(
+                    "the field `{field}` of the event `{event}` is {}, and sent() holds it to \
+                     {}",
+                    expected.word(),
+                    given.ty.word()
+                ));
+            }
+            holds.push(format!(
+                "VariantGetUnsafe({tag}, {bound}.event).{field} = ({})",
+                given.term.written().text
+            ));
+        }
+        Ok(reads(
+            Tla::atom(format!(
+                "(\\E {bound} \\in {observation}.sent : {})",
+                holds.join(" /\\ ")
+            )),
+            Ty::Bool,
+        ))
     }
 
     /// The one state id `args` holds, as a string literal.
@@ -1894,8 +2089,10 @@ impl Scope for PropertyScope<'_> {
                 }
                 Ok(reads(Tla::atom(format!("prophecy_{id}")), Ty::Bool))
             }
+            ExprKind::Ident(name) if name == "sent" => self.sent(args),
             _ => Err(
-                "a call other than In(), previous() and prophecy(), which has no translation"
+                "a call other than In(), previous(), sent() and prophecy(), which has no \
+                 translation"
                     .to_string(),
             ),
         }
@@ -2705,6 +2902,232 @@ mod tests {
         assert!(model.contains(relayed), "missing {relayed:?} in\n{model}");
     }
 
+    /// The module of the fixture's `properties`, read with `exploration`.
+    fn written_of(properties: &str, exploration: &str) -> PropertiesModule {
+        write(&read(&fixture(properties), &fixture(exploration)).expect("the documents"))
+            .expect("a module")
+    }
+
+    /// The desk of the fixture read with its exploration, judged by the
+    /// properties whose guarantees and assumptions are `body`.
+    fn desk_with(body: &str) -> Documents {
+        let mut documents = read(
+            &fixture("sends_properties.scxml"),
+            &fixture("sends_exploration.scxml"),
+        )
+        .expect("the documents");
+        let text = format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="properties"
+                name="sends_properties">
+            <sce:machine src="sends_desk.scxml"/>
+            {body}
+            </scxml>"#
+        );
+        let ForgeDocument::Properties(properties) = forge(&text, "sends_properties") else {
+            panic!("a properties document");
+        };
+        documents.properties.model = properties;
+        documents.properties.text = text;
+        documents
+    }
+
+    /// docs/adr/0214, D1 and D4: a machine that sends out of its session
+    /// tells each send as an output of the step that makes it, the history
+    /// variable `sending` gathers those the steps of a macrostep tell, the
+    /// observation at its end holds them (`sent`), and `sent()` reads one by
+    /// where it goes, its event and a field of its data. Turns red if the
+    /// desk's sends are refused or put on its own queue, an arrival or a
+    /// delayed send coming due moves what was gathered, a macrostep's sends
+    /// are carried into the next, or `sent()` reads a send by less than its
+    /// destination, its event and the field written.
+    #[test]
+    fn an_observation_holds_the_sends_its_macrostep_told() {
+        let desk = written_of("sends_properties.scxml", "sends_exploration.scxml");
+        let sent = |to: &str, event: &str| Sent {
+            to: to.to_string(),
+            via: String::new(),
+            event: event.to_string(),
+        };
+        assert_eq!(
+            desk.machine.tables.sends,
+            BTreeSet::from([
+                sent("#clerk", "desk.answer"),
+                sent("#ledger", "ledger.reserve")
+            ])
+        );
+        let model = format!("{}{}", desk.machine.text, desk.machine.flat);
+        for expected in [
+            "Variant(\"Send\", [to |-> \"#ledger\", via |-> \"\", event |-> ",
+            "Variant(\"Send\", [to |-> \"#clerk\", via |-> \"\", event |-> ",
+            "Send({to: Str, via: Str, event: $event})",
+        ] {
+            assert!(model.contains(expected), "missing {expected:?} in\n{model}");
+        }
+        let text = &desk.text;
+        for expected in [
+            "VARIABLES taking, obs, before, observers, sending\n",
+            "pvars == <<vars, taking, obs, before, observers, sending>>\n",
+            "NoObservation == [made |-> FALSE, event |-> DocNoEvent, conf |-> {}, data |-> \
+             DocData0, sent |-> {}]\n",
+            "StepSends ==\n    {VariantGetUnsafe(\"Send\", told'.called[i]) :\n        i \\in {j \
+             \\in DOMAIN told'.called : VariantTag(told'.called[j]) = \"Send\"}}\n",
+            "                    data |-> datamodel', sent |-> sending \\cup StepSends]\n         \
+             /\\ observers' = ObserversTaking(observers, taking')\n         /\\ sending' = \
+             {}\n    ELSE /\\ UNCHANGED <<obs, before, observers>>\n         /\\ sending' = \
+             sending \\cup StepSends\n",
+            "    /\\ sending = {}\n",
+            "PArrive(e) == Arrive(e) /\\ Assumed(e) /\\ UNCHANGED <<taking, obs, before, \
+             observers, sending>>\n",
+            "PDue(i) == Due(i) /\\ UNCHANGED <<taking, obs, before, observers, sending>>\n",
+            "(\\E sentOut1 \\in obs.sent : <<sentOut1.to, sentOut1.via>> \\in {<<\"#ledger\", \
+             \"\">>} /\\ VariantTag(sentOut1.event) = \"Ev_ledger_2ereserve\" /\\ \
+             VariantGetUnsafe(\"Ev_ledger_2ereserve\", sentOut1.event).seat = (obs.data.seat))",
+            "(\\E sentOut1 \\in obs.sent : <<sentOut1.to, sentOut1.via>> \\in {<<\"#clerk\", \
+             \"\">>} /\\ VariantTag(sentOut1.event) = \"Ev_desk_2eanswer\" /\\ \
+             VariantGetUnsafe(\"Ev_desk_2eanswer\", sentOut1.event).seat = (1))",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        // The control: a machine that sends nothing out keeps no such
+        // variable, and its observation is as it was.
+        let shapes = written_of(
+            "static_shapes_properties.scxml",
+            "static_shapes_exploration.scxml",
+        );
+        assert!(shapes.machine.tables.sends.is_empty());
+        assert!(
+            shapes
+                .text
+                .contains("VARIABLES taking, obs, before, observers\n"),
+            "{}",
+            shapes.text
+        );
+        assert!(!shapes.text.contains("sending"), "{}", shapes.text);
+    }
+
+    /// docs/adr/0214, D4: `sent()` reads a send the machine makes, by a
+    /// field of its data that is an integer or a boolean, in a guarantee;
+    /// each other use is refused by what is wrong with it. Turns red if a
+    /// send the machine never makes is read as one never told (which would
+    /// pass for nothing), a field the event does not carry or of another
+    /// kind is read, or an assumption reads what the machine sent.
+    #[test]
+    fn sent_reads_a_send_the_machine_makes_and_nothing_else() {
+        let always = |conds: &[&str]| {
+            let properties: Vec<String> = conds
+                .iter()
+                .enumerate()
+                .map(|(at, cond)| format!(r#"<sce:always req="S-{}" cond="{cond}"/>"#, at + 1))
+                .collect();
+            format!("<sce:guarantee>{}</sce:guarantee>", properties.join(""))
+        };
+        let granted = write(&desk_with(&always(&[
+            "!In('idle') || !sent('#clerk', 'desk.answer', {granted: true}) || seat &lt;= 1",
+        ])))
+        .expect("a module");
+        assert!(
+            granted.text.contains(
+                "VariantGetUnsafe(\"Ev_desk_2eanswer\", sentOut1.event).granted = (TRUE))"
+            ),
+            "{}",
+            granted.text
+        );
+        let (kind, refusals) = refusals_of(write(&desk_with(&always(&[
+            "sent('#nobody', 'ledger.reserve')",
+            "sent('#ledger', 'ledger.reserve', {row: 1})",
+            "sent('#ledger', 'ledger.reserve', {seat: true})",
+            "sent('#ledger')",
+        ]))));
+        assert_eq!(kind, "no-translation");
+        assert_eq!(
+            refusals,
+            [
+                "`S-1` (<sce:always>): the machine makes no send of `ledger.reserve` to \
+                 `#nobody`, so sent() of it reads nothing",
+                "`S-2` (<sce:always>): `row` is no field of the data the event \
+                 `ledger.reserve` carries",
+                "`S-3` (<sce:always>): the field `seat` of the event `ledger.reserve` is an \
+                 integer, and sent() holds it to a boolean",
+                "`S-4` (<sce:always>): sent() takes where a send goes and its event, each \
+                 written as a string, and after them the fields its data must have, written \
+                 as an object",
+            ]
+        );
+        let assumed = format!(
+            r#"<sce:assume><sce:always req="ENV-1" cond="sent('#ledger', 'ledger.reserve')"/></sce:assume>{}"#,
+            always(&["seat &lt;= 1"])
+        );
+        let (kind, refusals) = refusals_of(write(&desk_with(&assumed)));
+        assert_eq!(kind, "property-refused");
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        assert!(
+            refusals[0].contains(
+                "an assumption about the machine itself: it reads sent('#ledger', \
+                 'ledger.reserve')"
+            ),
+            "{refusals:?}"
+        );
+    }
+
+    /// docs/adr/0214, D3: whoever a machine sends to is its environment and
+    /// may answer with any event the machine takes, so each event the
+    /// machine takes that the exploration gives none of is a bound a verdict
+    /// that holds names. Turns red if such an event is passed over in
+    /// silence, as an answer assumed not to come, if an event the
+    /// exploration gives or one the platform raises is named, or if a
+    /// machine that sends nothing out gains the bound.
+    #[test]
+    fn an_event_the_exploration_gives_none_of_is_a_bound_of_a_machine_that_sends() {
+        let alone = written_of(
+            "sends_alone_properties.scxml",
+            "sends_alone_exploration.scxml",
+        );
+        assert_eq!(
+            alone.machine.tables.bounds,
+            [
+                "the data of the event `desk.request` the exploration names (2)",
+                "the events the machine takes that the exploration gives none of \
+                 (`ledger.reserved`)",
+            ]
+        );
+        let desk = written_of("sends_properties.scxml", "sends_exploration.scxml");
+        assert_eq!(
+            desk.machine.tables.bounds,
+            [
+                "the data of the event `desk.request` the exploration names (2)",
+                "the data of the event `ledger.reserved` the exploration names (2)",
+            ]
+        );
+        let takes = statechart(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+                    datamodel="null" name="takes" initial="s">
+                <state id="s">
+                    <transition event="a b.*" target="s"/>
+                    <transition event="error.execution done.invoke.x" target="s"/>
+                    <transition event="*" target="s"/>
+                </state>
+            </scxml>"#,
+            "takes",
+        )
+        .model;
+        assert_eq!(ungiven_events(&takes, &["b.c".to_string()]), ["a"]);
+        assert_eq!(ungiven_events(&takes, &[]), ["*", "a", "b"]);
+        // The control: the turnstile sends nothing out, and names no such
+        // bound though its exploration could give fewer events than it takes.
+        let quiet = write(&documents(
+            r#"<sce:guarantee><sce:always req="TURN-1" cond="!In('unlocked')"/></sce:guarantee>"#,
+            false,
+            &EXPLORATION.replace(r#"<sce:event name="push"/>"#, ""),
+        ))
+        .expect("a module");
+        assert!(
+            quiet.machine.tables.bounds.is_empty(),
+            "{:?}",
+            quiet.machine.tables.bounds
+        );
+    }
+
     /// docs/adr/0115, D15: a machine written against a feature model is
     /// judged only as a variant its exploration names, and a feature its
     /// model does not declare names none. Turns red if an exploration that
@@ -3223,6 +3646,12 @@ mod tests {
             ),
             ("cantp_properties.scxml", "cantp_exploration.scxml"),
             ("cantp_properties.scxml", "cantp_relay_exploration.scxml"),
+            ("sends_properties.scxml", "sends_exploration.scxml"),
+            ("sends_properties.scxml", "sends_silent_exploration.scxml"),
+            (
+                "sends_alone_properties.scxml",
+                "sends_alone_exploration.scxml",
+            ),
         ] {
             let documents = read(
                 &fixture(properties),

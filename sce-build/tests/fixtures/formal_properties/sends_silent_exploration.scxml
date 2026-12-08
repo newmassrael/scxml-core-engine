@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D4: the desk built with `silent-request`, searched as
+     sends_exploration.scxml searches the one built with no feature on. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="sends_silent_exploration">
+  <sce:machine src="sends_desk.scxml" features="silent-request"/>
+  <sce:outside most="3">
+    <sce:event name="desk.request">
+      <sce:value>{"seat": 0}</sce:value>
+      <sce:value>{"seat": 1}</sce:value>
+    </sce:event>
+    <sce:event name="ledger.reserved">
+      <sce:value>{"seat": 1, "granted": true}</sce:value>
+      <sce:value>{"seat": 1, "granted": false}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>

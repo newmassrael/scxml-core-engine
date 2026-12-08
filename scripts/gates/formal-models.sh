@@ -341,6 +341,25 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "every property holds as judged"
     judge_properties cantp_properties.scxml cantp_relay_exploration.scxml 1 \
         "CANTP-1 (<sce:always>): violated"
+    # docs/adr/0214: a desk that asks a ledger to reserve a seat and hands the
+    # ledger's answer on to a clerk. Each send out of its session is an output
+    # the observation at the end of its macrostep holds, which SENDS-1 and
+    # SENDS-2 read; the variant built with its defect takes a request without
+    # telling the ledger, which SENDS-1 finds. Judged with no answer of the
+    # ledger explored, the verdict that holds names the event the desk takes
+    # that the exploration gives none of: an answer is never assumed not to
+    # come.
+    SENDS_WITHIN="holds within: the most events from outside (3); the data of the event \`desk.request\` the exploration names (2); the data of the event \`ledger.reserved\` the exploration names (2) reached"
+    judge_properties sends_properties.scxml sends_exploration.scxml 0 \
+        "every macrostep ends: $SENDS_WITHIN" \
+        "SENDS-1 (<sce:step>): $SENDS_WITHIN" \
+        "SENDS-2 (<sce:step>): $SENDS_WITHIN" \
+        "every property holds as judged"
+    judge_properties sends_properties.scxml sends_silent_exploration.scxml 1 \
+        "SENDS-1 (<sce:step>): violated"
+    judge_properties sends_alone_properties.scxml sends_alone_exploration.scxml 0 \
+        "ALONE-1 (<sce:always>): holds within: the most events from outside (1); the data of the event \`desk.request\` the exploration names (2); the events the machine takes that the exploration gives none of (\`ledger.reserved\`) reached" \
+        "every property holds as judged"
     SUITE="$(mktemp -d)"
     judge_paths turnstile_properties.scxml turnstile_exploration.scxml "$SUITE/turnstile" \
         "row \`locked\` 0: taken by row-locked-0, 3 steps, a shortest path to it" \

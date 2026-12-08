@@ -369,6 +369,7 @@ fn scope<'a>(
         integers: false,
         prophecies,
         undeclared: Vec::new(),
+        sends_read: 0,
     }
 }
 

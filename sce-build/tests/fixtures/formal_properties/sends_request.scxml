@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D2: a request as it comes to sends_desk.scxml from outside,
+     the seat it asks for. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="sends_request"
+       sce:event-name="desk.request">
+  <datamodel>
+    <data id="seat" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

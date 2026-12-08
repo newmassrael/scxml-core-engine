@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D4: what the desk promises of what it sends. A request
+     taken in idle is told to the ledger in the same macrostep, for the seat
+     the desk then publishes (SENDS-1); the ledger's answer is handed on to
+     the clerk in the macrostep that takes it, for the seat the answer names
+     (SENDS-2). Each reads the sends the macrostep an observation ends told,
+     `sent()`. An event the desk does not take where it is ends a macrostep
+     that sends nothing, so neither passes for nothing. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="sends_properties">
+  <sce:machine src="sends_desk.scxml"/>
+  <sce:guarantee>
+    <sce:step req="SENDS-1"
+              cond="!(In('reserving') &amp;&amp; previous(In('idle'))) || sent('#ledger', 'ledger.reserve', {seat: seat})"/>
+    <sce:step req="SENDS-2"
+              cond="!(In('idle') &amp;&amp; previous(In('reserving'))) || sent('#clerk', 'desk.answer', {seat: 1})"/>
+  </sce:guarantee>
+</scxml>

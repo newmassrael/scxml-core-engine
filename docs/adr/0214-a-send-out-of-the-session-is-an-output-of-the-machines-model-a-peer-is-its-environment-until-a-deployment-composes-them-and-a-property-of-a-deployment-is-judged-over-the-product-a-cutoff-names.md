@@ -122,7 +122,7 @@ the session, and every other refused by name.
 | `<content expr="P">`, `P` a place that holds a record (`_event.data`, a record `<data>`) | each field of the event's schema read from the field of `P` of its name: the value that came is the value that goes, field by field, so what is handed on is in the model as a flow of values and not as an opaque payload |
 | `<content>` of another form (a body, an expression that is no record place) | refused: `a <content> that is no record a place holds` |
 | `delay`, `delayexpr` on a send that stays in the session | pending, and due, as before; `<cancel>` removes it |
-| `delay`, `delayexpr` on an output | refused: `a delay on a send out of the session` (order step 6) |
+| `delay`, `delayexpr` on an output | refused: `a delay on a send out of the session` (order step 7) |
 | `id` on an output | nothing: an id names a pending send to `<cancel>`, and an output made at once is never pending |
 | `idlocation` | the id the machine generates is stored, as before, whatever the send is |
 | `type` the SCXML Event I/O Processor, or none | `via` empty |
@@ -149,10 +149,14 @@ Two things keep this from being silently stronger than it reads.
   not listed: no sender is addressed to make them, and the model raises each where the document's own statements
   do.
 - **A stronger assumption is written.** `<sce:assume>` of the machine's properties document already restricts what
-  may come by a condition over the last observation; with D4 the condition can read what the machine sent. Each is
-  named by its `req` and reported as `assumed and not discharged` until a composition discharges it (D9). A
-  binding's promise (`ordering:`, `receipt:`, ADR 0169 D3) is read where the channel is modelled, in the product
-  (D6); a machine judged alone is not given it, because alone there is no channel.
+  may come by a condition of the event that comes. Each is named by its `req` and reported as `assumed and not
+  discharged` until a composition discharges it (D9). An assumption that ties what comes to what the machine sent
+  (an answer comes only to a question) is a condition over the interface, the outputs as well as the inputs (Abadi
+  and Lamport 1995), and it needs the history of the outputs not yet answered, which the last observation alone
+  does not hold. The judge of one machine still refuses an assumption that reads the machine, `sent()` included;
+  that form is built with the judge that discharges it (order step 5). A binding's promise (`ordering:`,
+  `receipt:`, ADR 0169 D3) is read where the channel is modelled, in the product (D6); a machine judged alone is
+  not given it, because alone there is no channel.
 
 What the platform does with an output it cannot deliver (`error.communication`) is the environment's: the event,
 where the machine takes it, is one the exploration names. It is under `error`, so the bound does not list it; an
@@ -161,8 +165,13 @@ exploration of a machine that handles it names it.
 ### D4. An observation says what the macrostep sent
 
 The properties module (ADR 0115, D15) observes the machine at the end of each macrostep. For a machine that makes an
-output, the observation gains `sent`: the outputs that are sends, of every step of the macrostep, in order, each the
-record `[to, via, event]` of D1. A history variable of the module gathers them, as `taking` gathers the event.
+output, the observation gains `sent`: the outputs that are sends, of every step of the macrostep, each the record
+`[to, via, event]` of D1. A history variable of the module, `sending`, gathers them, as `taking` gathers the event.
+It is a set. A condition asks whether a send was told, which a set answers; and a macrostep that does not end and
+sends in each step, a defect the judge must report (`every macrostep ends`), would make a sequence grow without
+bound and the search with it, where the set leaves the search as finite as the machine's own. The order of the
+sends and how many there were are the wire's to keep, in a product (D6), which reads each step's `told` and not
+the observation.
 
 A condition reads it by one more call:
 
@@ -190,7 +199,7 @@ is both: `Effects.tla`'s `Raised` of the event, whose calls are the one output w
 `"sce:journal"` and the event. The entry's valid time and revision are no part of the event and are not modelled.
 
 The output is an `Extend` of `docs/formal/JournalService.tla` by the session that says it: in a product the two
-are one action (order step 5). To a machine that follows a journal (`follows:` of its deployment), an entry is an
+are one action (order step 6). To a machine that follows a journal (`follows:` of its deployment), an entry is an
 event from outside like any other: alone, the environment gives it, under the exploration's names; composed, the
 journal's model gives it in the order the journal promises.
 
@@ -215,7 +224,7 @@ The product of a set of machines of one deployment (ADR 0156, D8) is the paralle
 
 Each wire is given the weakest channel its binding allows, so a safety property of the product holds of every
 deployment with those bindings. A progress property over a wire that may drop needs the fairness the binding
-promises, which is order step 5.
+promises, which is order step 6.
 
 ### D7. The cutoff of a product is named by an exploration of the deployment
 
@@ -242,7 +251,7 @@ first.sent('#claim', 'claim.reserve')    the member's last observation sent it
 Each member is observed as it is alone, at the end of each of its macrosteps, and a condition reads the last
 observation of each: a state inside a macrostep is no state a user of the machine sees (ADR 0115, D15).
 `<sce:always>` is judged as an invariant of the product. The other forms, `<sce:assume>`, observers and
-`<sce:refines>` are refused by name on a deployment's properties until order steps 4 and 5.
+`<sce:refines>` are refused by name on a deployment's properties until order steps 5 and 6.
 
 The judge is the one command, `sce-codegen formal properties`, given the two documents; it reads which it is given
 from the documents.
@@ -260,10 +269,10 @@ and outputs, and the model never refuses an input (D1): these are Abadi and Lamp
 discharge may be circular. A `<sce:leads-to>` or `<sce:recurs>` is never discharged in a circle.
 
 What is built of this route is each machine's side: the open model, the weakest environment and its named bound,
-assumptions that read what was sent, guarantees and refinements over what was sent, and the line that names every
-assumption not discharged. The discharge itself, a judge that reads two machines' properties documents and a
-binding and checks the implication, is order step 4; until then an assumption about a peer stays on that line, and
-route (b) is what checks it.
+guarantees and refinements over what was sent, and the line that names every assumption not discharged. An
+assumption that reads what was sent (D3), and the discharge itself, a judge that reads two machines' properties
+documents and a binding and checks the implication, are order step 5; until then an assumption about a peer is one
+of the event that comes, it stays on that line, and route (b) is what checks it.
 
 **(b) The product at a named cutoff, the cross-check.** D6 to D8. It needs no contract, so it is the first thing to
 run on a pair of machines and the thing that shows a contract wrong. It proves nothing past its cutoff and does not
@@ -286,13 +295,16 @@ members, within the counts, is a behaviour of the product.
 
 ### D11. A run of the code against a model that sends
 
-A lane's trace port writes the calls of the host a step made and not the sends that left the session, so the judge
-of a run trace compares a step's `called` with the host calls among `told.called`. A scenario a verdict writes
-says host calls, for the same reason.
+A lane's trace port writes the calls of the host a step made and not the sends that left the session. A scenario a
+verdict writes says what a lane's run says, so it says the host calls among `told.called` and leaves the sends
+out; every lane replays it as before.
 
-A run seen from outside does see sends (ADR 0190, D1), and D4 of that record is now built: a `send` observation is
-held to the next output of the step as a `call` is, matched by its event and data, the observed run format
-carrying no destination. A model that makes no send still has no value for one, and refuses the run there.
+The judges of runs are held to the same rule and are not built for such a model yet (order step 4). The judge of a
+run trace is to compare a step's `called` with the host calls among `told.called`. A run seen from outside does
+see sends (ADR 0190, D1), and its `send` observation is to be held to the next output of the step as a `call` is,
+matched by its event and data, the observed run format carrying no destination. Until then a model whose `$call`
+has the alternative `Send` is refused by name by both (`sce-codegen formal traces`), where the model's types are
+read: a run held to calls it does not say would be refused step by step for the wrong reason.
 
 ## Consequences
 
@@ -301,8 +313,8 @@ carrying no destination. A model that makes no send still has no value for one, 
 - `$call` of a document that sends out of its session has one more alternative, so its generated modules change
   when it is regenerated. No document under `docs/formal` makes such a send, so no committed module changes.
 - A verdict of a machine that makes an output may name one more bound. The fixtures that make none read as before.
-- The observed-run judge accepts a run that shows a send where the model makes it. No committed observed run shows
-  one that its model makes.
+- A model that tells sends has no run judged against it until order step 4. No committed declaration of runs names
+  such a model, since no such document had a model before this record.
 - A properties and an exploration document have two subjects. A reader that knows only `<sce:machine>` is given an
   empty `machine` for a document of a deployment, and the judge of one machine refuses such a document by name.
 
@@ -328,19 +340,22 @@ carrying no destination. A model that makes no send still has no value for one, 
 ## Order of work
 
 1. This record. *(landed with it)*
-2. D1 to D4 and D11: the open model of one `sce-static` machine, the weakest environment and its bound, the
-   observation's `sent`, and the judges of runs. *(landed with it)*
-3. D5: the journal send. *(landed with it)*
-4. D6 to D8, route (b): the product of a deployment's machines, its two documents and their judge, for
-   `<sce:always>`. *(landed with it)* Then route (a)'s discharge: a judge that reads two machines' properties and
-   the binding between them and checks that the sender's guarantee and the wire's promise imply the receiver's
-   assumption; the obligation is a kind of ADR 0169 D3 (`composition`), keyed by the two documents and the binding.
-5. Progress over a product: the fairness a binding's promise gives a wire, and `<sce:leads-to>` of a deployment.
+2. D1 to D4, and D11's scenario: the open model of one `sce-static` machine, the weakest environment and its
+   bound, the observation's `sent` and `sent()`. *(landed with it)*
+3. D5: the journal send.
+4. D11's judges of runs: a recorded run's `called` held to the host calls among `told.called`, and an observed
+   `send` held to the next output. Until it lands a run of a model that sends is refused by name.
+5. D6 to D8, route (b): the product of a deployment's machines, its two documents and their judge, for
+   `<sce:always>`. Then route (a)'s discharge: an assumption that reads what the machine sent (D3), and a judge
+   that reads two machines' properties and the binding between them and checks that the sender's guarantee and the
+   wire's promise imply the receiver's assumption; the obligation is a kind of ADR 0169 D3 (`composition`), keyed
+   by the two documents and the binding.
+6. Progress over a product: the fairness a binding's promise gives a wire, and `<sce:leads-to>` of a deployment.
    The journal's model (`JournalService.tla`) and the causal group's as members of a product (D5, D6).
-6. A delayed output: one pending list for every delayed send, whose due step tells the output where the send was
+7. A delayed output: one pending list for every delayed send, whose due step tells the output where the send was
    made out of the session. It changes `$pending` and `Due` of the semantics modules, and with them every
    committed model, so it is taken when a document needs it.
-7. `targetexpr` over a finite set of destinations; an output through a processor a build declares, with the
+8. `targetexpr` over a finite set of destinations; an output through a processor a build declares, with the
    declaration given to the model's reader; a keyed pool as a family of sessions in a product.
 
 ## Sources

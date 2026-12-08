@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D3: the desk built with no feature on, searched with at
+     most three events from outside: a request for seat 0 or 1, and the
+     ledger's answer about seat 1, granted or not, at any moment. The ledger
+     is the desk's environment, so its answer is an event from outside like
+     any other, and comes whether or not the desk asked. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="sends_exploration">
+  <sce:machine src="sends_desk.scxml" features=""/>
+  <sce:outside most="3">
+    <sce:event name="desk.request">
+      <sce:value>{"seat": 0}</sce:value>
+      <sce:value>{"seat": 1}</sce:value>
+    </sce:event>
+    <sce:event name="ledger.reserved">
+      <sce:value>{"seat": 1, "granted": true}</sce:value>
+      <sce:value>{"seat": 1, "granted": false}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>
