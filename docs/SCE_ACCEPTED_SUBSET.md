@@ -13560,8 +13560,17 @@ to the link's driver before the statement ends.
   instance under the drive holds it for the pump's call, so it answers a send
   over that same instance there as backpressure, or posts the row's event
   instead of handing it on.
-- **Refused by name** on every other backend, the C11 backend among them until
-  it lowers the statement: `generate/unsupported-feature`.
+- **C11** lowers it. The host registers one sender for each link the document
+  sends over, `<machine>_register_link_sender_<alias>(sm, sender, user_data)`,
+  which is handed the handle of the instance and the link's own
+  `<link>_sent_t`, the event with its value, and answers the link's
+  `<link>_send_result_t`: what `<link>_link_send(instance, sent)` answers. The
+  statement asks the machine's table first, and makes the value before it
+  calls, as in Rust. The link's send is called in the host's translation unit
+  and never in the machine's, since a pool over its header's own storage is
+  one in each translation unit. No answer of a C11 driver is `pastLimit`: a
+  frame past the instance's limit is `sendFailed`.
+- **Refused by name** on every other backend: `generate/unsupported-feature`.
 - **Validation**, each `scxml/static-datamodel-rule`: the statement under any
   other data model; a `target`, an `eventexpr`, a `typeexpr`, a `delay`, a
   `delayexpr`, an `idlocation`, a `namelist`, a `sce:targets`, a `sce:types` or

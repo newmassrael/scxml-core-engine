@@ -6287,6 +6287,11 @@ fn render_c11(
         // docs/adr/0111, D3: the prefix the symbols of a link's header carry.
         |link| crate::filters::to_snake_case(link.to_string()),
     )?;
+    // docs/adr/0111, D3: the links the document sends over, each with the rows
+    // it sends, as the machine writes the sender its host registers for the
+    // link and the function each send of a row calls; none for a document that
+    // sends over no link.
+    let link_sends = crate::forge::link_send::c11_senders(model, &csym_prefix)?;
     // docs/adr/0111, D2: the coupling of the links whose rows raise events,
     // through which a host hands the machine each event a pump raises; none
     // for a document that imports no such link.
@@ -6452,6 +6457,7 @@ fn render_c11(
         event_payload_lift_def => &payload.lift_def,
         host_door => minijinja::Value::from_serialize(&host_door),
         links => minijinja::Value::from_serialize(&links),
+        link_sends => minijinja::Value::from_serialize(&link_sends),
         link_coupling => minijinja::Value::from_serialize(&link_coupling),
         event_tokens => event_tokens,
         has_native_actions => native.any,
@@ -6534,6 +6540,7 @@ fn render_c11(
         event_payload_lift_storage => &payload.lift_storage,
         host_door => minijinja::Value::from_serialize(&host_door),
         links => minijinja::Value::from_serialize(&links),
+        link_sends => minijinja::Value::from_serialize(&link_sends),
         link_coupling => minijinja::Value::from_serialize(&link_coupling),
         event_tokens => event_tokens,
         has_native_actions => native.any,

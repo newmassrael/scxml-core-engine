@@ -6466,7 +6466,8 @@ A consumer's Rust link that declares such a row gains a type alias when it is ge
   run trace and `sce_contract_observer::LinkOp` are as they were.
 - **A Rust crate that calls `sce_build::forge::link_dial::table_context`** passes one more argument, the name of
   the types of a link's module, and `LinkKindContext` gains `sends`.
-- **The C11 lane still refuses the statement by name.**
+- **The C11 lane lowers the statement too**, in the section "The C11 machine sends over a link, through a sender its
+  host registers" below.
 
 ## A C11 machine is lent a row's byte string as a view (ADR 0111, D2)
 
@@ -6625,3 +6626,45 @@ changes: over the 2,344 tracked `.scxml` documents the rule refuses none.
   document, for every backend. An exact duplicate stays `validation/enum-variant-duplicate-name`.
 - **Two names of two kinds are not compared**, and a `<data id>` under `ecmascript` or `null` is not asked:
   it is the script engine's name.
+## The C11 machine sends over a link, through a sender its host registers (ADR 0111, D3)
+
+Landing: the commit that adds this section. No committed tree changes: this repository commits no generated C11 link
+that declares an `<sce:outbound>` row, and no generated C11 machine that imports a link. A consumer's C11 link that
+declares such a row gains declarations when it is generated again and loses none.
+
+- **A generated C11 link with an outbound row gains** `<link>_outbound_t`, an enumerator
+  `<LINK>_OUTBOUND_<EVENT>` for each row; `<link>_sent_t`, the event with a union of one `const <codec>_t *` for each
+  row, `value.ev_<event>`; and `<link>_link_send(self, sent)`, which calls the row's own
+  `<link>_link_send_<event>`. A link that declares `<link>_established_session_t` gains
+  `<link>_established_session_send` the same way, and `<link>_over.h` of a link that sends through a pool gains
+  `<link>_link_over_send(self, pool, sent)`. Every send of a row keeps its name and its parameters. A value whose
+  event names no row sends nothing and is answered with `link_status == SCE_FORGE_LINK_ERR_DRIVER`.
+- **A C11 machine that writes `<send type="sce:link">` is generated**, where it was refused as
+  `generate/unsupported-feature`. Its header includes the header of each link it sends over, by the sibling
+  convention (`#include "<link>.h"`), and `<machine>_links_t` gains a sender and its `user_data` for each.
+- **The host registers a sender for each such link**, once the machine is initialised and again after a restore:
+
+  ```c
+  static <link>_send_result_t send(void *user_data, sce_slot_index_t instance, const <link>_sent_t *sent) {
+      return <link>_link_send(the_instance(user_data, instance), sent);
+  }
+
+  <machine>_register_link_sender_<alias>(&sm, send, instances);
+  ```
+
+  A machine whose host registers none raises `error.execution` (`ERROR_REASON_PROCESSOR_UNREGISTERED`) at each send,
+  where its document names the event. A registration replaces the one before it, and `NULL` registers none.
+- **The sender calls the link's send in the host's translation unit.** A pool over the pool header's own storage is
+  `static`, one in each translation unit that includes the header, so the machine's source includes the link's
+  header for its types and calls no send of it.
+- **The sender is called inside the step the statement runs in**, so it does not wait. Under
+  `<machine>_receive_<link>` that step runs inside the pump's call; a host whose driver cannot be asked to send inside
+  its own receive answers `SCE_FORGE_LINK_ERR_BACKPRESSURE`, or posts the row's event (`<machine>_post_<link>`) so the
+  send runs at the machine's next step.
+- **What a failed send raises**, each `error.communication` under the id the statement writes: a handle the machine's
+  table no longer holds, `ERROR_REASON_STALE_LINK`, for which the sender is not called; `pool_exhausted`,
+  `ERROR_REASON_POOL_EXHAUSTED`; a codec status other than `SCE_FORGE_CODEC_OK`, `ERROR_REASON_ENCODE_REFUSED`;
+  `SCE_FORGE_LINK_ERR_BACKPRESSURE`, `ERROR_REASON_BACKPRESSURE_DROP`; any other status of the driver,
+  `ERROR_REASON_SEND_FAILED`. No answer of a C11 driver raises `ERROR_REASON_PAST_LIMIT`.
+- **A Rust crate that calls `sce_build::forge::link_send`** finds `rows_sent_over`, `c11_senders`,
+  `C11LinkSender` and `C11LinkSentRow` added; `kinds_sent_over` answers what it did.

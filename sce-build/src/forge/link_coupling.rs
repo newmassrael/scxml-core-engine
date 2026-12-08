@@ -1223,8 +1223,8 @@ pub fn c11_coupling(
                 .records
                 .get(&alias)
                 .ok_or_else(|| unmade(format!("the event {event} carries no record {alias}")))?;
-            let constant = crate::filters::to_upper_snake_case(event.clone());
-            let value_member = format!("ev_{}", constant.to_ascii_lowercase());
+            let constant = crate::forge::generator::c11_link_event_constant(event);
+            let value_member = crate::forge::generator::c11_link_value_member(&constant);
             let member = crate::forge::generator::c11_event_token(event).to_lowercase();
             let mut made = C11Made::default();
             let mut lends = false;

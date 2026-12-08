@@ -913,17 +913,220 @@ fn a_machine_that_sends_over_no_link_declares_no_sender() {
     );
 }
 
-/// The C11 lane, which writes the machines of links too, does not lower the
-/// statement yet and refuses the committed document by the statement's name.
-/// Red if the lane writes a machine that drops the send.
+/// The C11 lane hands each send to the machine's function of its row: the
+/// id the statement writes, or the empty text where it writes none, the
+/// handle read field by field from the variable or from the event, and the
+/// value its row's codec declares, each field named, made before the function
+/// is called. A send that was not made ends its block. Red if the lowering
+/// names another row's function, drops the id, or lets the block go on after
+/// a send that failed.
 #[test]
-fn a_lane_that_does_not_lower_the_send_refuses_it_by_name() {
-    match c11_of(speaker()).map_err(|refused| *refused) {
+fn the_c11_lane_hands_each_send_to_the_machine_s_function_of_its_row() {
+    let c11 = c11_of(speaker()).unwrap_or_else(|e| panic!("the machine generates: {e:?}"));
+    for written in [
+        // `ask`, over the variable `peer`, under the id it writes.
+        "{ const link_events_query_t sce_value = { .query_id = ",
+        "if (!link_events_speaker_link_send_spoken_spoken_query_send(sm, \"ask\", sce_slot_index(",
+        // The answer to a frame, over the handle the event carries, with no id.
+        "{ const link_events_frame_t sce_value = { .msg_id = ",
+        "if (!link_events_speaker_link_send_spoken_spoken_frame_send(sm, \"\", sce_slot_index(",
+        // `tell`, over the variable `lane`, of the other link.
+        "if (!link_events_speaker_link_send_pooled_pooled_query_send(sm, \"tell\", sce_slot_index(",
+        ", &sce_value)) { return; } }",
+    ] {
+        assert!(c11.contains(written), "the machine writes {written}");
+    }
+    assert!(
+        !c11.contains("lowering yet"),
+        "the lane lowers the statement and refuses nothing of it"
+    );
+}
+
+/// In C11 a field's value that can fail, the window `tell` gives as one more
+/// than a `uint8`, is evaluated before the machine's function is called, and
+/// its failure is read before the call: the statement raises
+/// `error.execution`, naming itself, and ends its block with nothing sent. Red
+/// if the value is made after the call, or a value that failed is sent as the
+/// zero the failed operation left.
+#[test]
+fn a_c11_value_that_can_fail_is_read_before_the_send_is_handed_it() {
+    let c11 = c11_of(speaker()).unwrap_or_else(|e| panic!("the machine generates: {e:?}"));
+    let made = c11
+        .find(
+            "{ sce_forge_algorithm_failure_t sce_failure_ = {0}; const link_events_query_t \
+             sce_value = { .query_id = ",
+        )
+        .expect("the value of the fallible send is made where its failure is recorded");
+    let statement = &c11[made..];
+    let read = statement
+        .find("if (sce_failure_.failed) { ")
+        .expect("the failure of the value is read");
+    let handed = statement
+        .find("if (!link_events_speaker_link_send_pooled_pooled_query_send(sm, \"tell\", ")
+        .expect("the send is made of the value");
+    assert!(read < handed, "the failure is read before the send is made");
+    assert!(
+        statement[read..handed].contains("ERROR_REASON_EXPRESSION_FAILED")
+            && statement[read..handed].contains(
+                "event=\\\"pooled.query.send\\\">: an integer operation overflowed or failed"
+            )
+            && statement[read..handed].contains(" return; }"),
+        "the failure of the value raises error.execution, naming the statement, and ends the \
+         block: {}",
+        &statement[read..handed]
+    );
+    // A send whose values cannot fail records no failure.
+    assert_eq!(
+        c11.matches("sce_failure_ = {0}; const link_events_query_t sce_value")
+            .count(),
+        1,
+        "only the send whose value can fail reads a failure"
+    );
+}
+
+/// The C11 machine declares, for each link it sends over, the sender its host
+/// registers, in the link's own types, and each row's function asks the
+/// machine's table before the sender and names what each failure raises:
+/// `error.communication` with the reason the outcome is, the pool's only for
+/// a link that names one, and `error.execution` for a send no host serves,
+/// each under the id the statement writes. Red if the sender is asked before
+/// the table, a reason is dropped or given to another outcome, or a link with
+/// no pool names the pool's refusal.
+#[test]
+fn the_c11_machine_names_what_each_failure_of_a_send_raises() {
+    let c11 = c11_of(speaker()).unwrap_or_else(|e| panic!("the machine generates: {e:?}"));
+    for written in [
+        "typedef link_events_spoken_send_result_t (*link_events_speaker_link_sender_spoken_fn)(void \
+         *user_data, sce_slot_index_t instance,",
+        "const link_events_spoken_sent_t *sent);",
+        "typedef link_events_spoken_pooled_send_result_t \
+         (*link_events_speaker_link_sender_pooled_fn)(void *user_data, sce_slot_index_t instance,",
+        "    link_events_speaker_link_sender_spoken_fn spoken_sender;\n    void *spoken_sender_data;",
+        "    link_events_speaker_link_sender_pooled_fn pooled_sender;\n    void *pooled_sender_data;",
+        "void link_events_speaker_register_link_sender_spoken(link_events_speaker_t *sm,",
+        "void link_events_speaker_register_link_sender_pooled(link_events_speaker_t *sm,",
+        "    sm->links.spoken_sender = sender;\n    sm->links.spoken_sender_data = user_data;",
+        "ERROR_REASON_STALE_LINK,",
+        "ERROR_REASON_PROCESSOR_UNREGISTERED,",
+        "ERROR_REASON_ENCODE_REFUSED,",
+        "ERROR_REASON_BACKPRESSURE_DROP,",
+        "ERROR_REASON_SEND_FAILED,",
+        "    sent.event = LINK_EVENTS_SPOKEN_OUTBOUND_SPOKEN_QUERY_SEND;\n    \
+         sent.value.ev_spoken_query_send = value;",
+        "    sent.event = LINK_EVENTS_SPOKEN_OUTBOUND_SPOKEN_FRAME_SEND;\n    \
+         sent.value.ev_spoken_frame_send = value;",
+        "    sent.event = LINK_EVENTS_SPOKEN_POOLED_OUTBOUND_POOLED_QUERY_SEND;\n    \
+         sent.value.ev_pooled_query_send = value;",
+        "sm, LINK_EVENTS_SPEAKER_EVENT_ERROR_COMMUNICATION, ERROR_REASON_STALE_LINK,",
+        "sm, LINK_EVENTS_SPEAKER_EVENT_ERROR_EXECUTION, ERROR_REASON_PROCESSOR_UNREGISTERED,",
+        "\"<send type=\\\"sce:link\\\" event=\\\"spoken.query.send\\\">: no host serves a sender for the \
+         link spoken\", send_id);",
+        "\"<send type=\\\"sce:link\\\" event=\\\"pooled.query.send\\\">: every slot of the link's \
+         transmit pool is in use\", send_id);",
+    ] {
+        assert!(c11.contains(written), "the machine writes {written}");
+    }
+    // The function of a row: the table, then the sender, then the value.
+    let function = c11
+        .find("const link_events_query_t *value) {")
+        .map(|at| &c11[at..])
+        .expect("the function of the first row the machine sends is defined");
+    let table = function
+        .find("if (!sce_link_holds(sm->links.spoken_entries, 2u, instance)) {")
+        .expect("the table of the link is asked");
+    let unserved = function
+        .find("if (sm->links.spoken_sender == NULL) {")
+        .expect("a link with no sender is unserved");
+    let handed = function
+        .find("result = sm->links.spoken_sender(sm->links.spoken_sender_data, instance, &sent);")
+        .expect("the sender is handed the value");
+    assert!(
+        table < unserved && unserved < handed,
+        "the table is asked before it is known whether a sender is registered, and both before \
+         the sender"
+    );
+    assert_eq!(
+        c11.matches("if (result.pool_exhausted) {").count(),
+        1,
+        "the pool's refusal is read of the one row of the one link that names a pool"
+    );
+    assert_eq!(
+        c11.matches("ERROR_REASON_POOL_EXHAUSTED,").count(),
+        1,
+        "and raised for it alone"
+    );
+}
+
+/// A C11 machine that sends over none of the links it imports declares no
+/// sender of one. Red if a machine is given the sender of a link some other
+/// document sends over.
+#[test]
+fn a_c11_machine_that_sends_over_no_link_declares_no_sender() {
+    let path = fixtures().join("link_events_sessions.scxml");
+    let sessions = SCXMLParser::new()
+        .parse_file(path.to_str().expect("a utf-8 path"))
+        .unwrap_or_else(|e| panic!("the document parses: {:?}", e.error));
+    let c11 = c11_of(sessions).unwrap_or_else(|e| panic!("the machine generates: {e:?}"));
+    assert!(c11.contains("link_events_sessions_open_link_session("));
+    assert!(
+        !c11.contains("_link_sender_") && !c11.contains("_link_send_"),
+        "a link nothing is sent over has no sender to register"
+    );
+}
+
+/// A C11 machine names the function of a row by the alias of its link and the
+/// row's event, so two sends whose names spell one function are refused by
+/// name, with the function, before a machine that defines it twice is written:
+/// the row `spoken.query.send` of the link `a`, and the row `query.send` of
+/// the link `a_spoken`. Red if `c11_senders` stops holding each function's
+/// name against the ones before it.
+#[test]
+fn two_sends_a_c11_machine_would_name_alike_are_refused() {
+    let committed = std::fs::read_to_string(fixtures().join("link_events_spoken.scxml"))
+        .expect("read the link");
+    let tail = committed
+        .replace("name=\"link_events_spoken\"", "name=\"link_events_tail\"")
+        .replace("spoken.query.send", "query.send")
+        .replace("spoken.frame.send", "frame.send")
+        .replace("\"spoken.frame\"", "\"tail.frame\"")
+        .replace("\"spoken.opened\"", "\"tail.opened\"");
+    assert!(
+        tail.contains("<sce:outbound event=\"query.send\"") && !tail.contains("\"spoken."),
+        "the copy declares rows and events of its own:\n{tail}"
+    );
+    let value = r#"<param name="query_id" expr="7"/><param name="window" expr="4"/>"#;
+    let text = format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="speaker" initial="s0">
+  <sce:import kind="link" src="link_events_spoken.scxml" as="a"/>
+  <sce:import kind="link" src="link_events_tail.scxml" as="a_spoken"/>
+  <datamodel>
+    <data id="near" sce:type="link:a"/>
+    <data id="far" sce:type="link:a_spoken"/>
+  </datamodel>
+  <state id="s0">{}{}</state>
+</scxml>"#,
+        on(
+            "ask",
+            &send(r#"targetexpr="near" event="spoken.query.send""#, value)
+        ),
+        on(
+            "tell",
+            &send(r#"targetexpr="far" event="query.send""#, value)
+        ),
+    );
+    let read = read_beside(&text, &[("link_events_tail.scxml", &tail)])
+        .unwrap_or_else(|refused| panic!("the document is read: {refused:?}"));
+    match c11_of(read).map_err(|refused| *refused) {
         Err(GenerateError::UnsupportedFeature { detail, .. }) => assert!(
-            detail.contains("<send type=\"sce:link\" event=\"") && detail.contains("lowering yet"),
+            detail.contains(
+                "<send type=\"sce:link\" event=\"spoken.query.send\"> over the link a and <send \
+                 type=\"sce:link\" event=\"query.send\"> over the link a_spoken: a C11 machine \
+                 names the function of both speaker_link_send_a_spoken_query_send"
+            ),
             "{detail}"
         ),
-        Err(other) => panic!("refused, but not for the send: {other:?}"),
-        Ok(_) => panic!("a machine that drops its sends is refused"),
+        Err(other) => panic!("refused, but not for the two sends: {other:?}"),
+        Ok(_) => panic!("a machine that defines one function twice is refused"),
     }
 }

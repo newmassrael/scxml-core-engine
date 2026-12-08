@@ -2134,3 +2134,57 @@ holds until then.
 The order of what the Bazel entry leaves, continued from the amendment before this one:
 
 4. A prefix of its own for one forge runtime's headers, which ends the collision and both builds' refusals.
+
+## Amendment, 2026-12-08: the C11 machine sends over a link
+
+The C11 lane writes the statement's lowering now, to the decisions of the Rust one: the host holds the instances and
+registers one sender for each link, the machine's table is asked before the sender, a value is made before the sender
+is asked, and a send is no step of the table. What C leaves to decide is what a host registers, and what a link's
+header says a value of a row is.
+
+- **A link's header says one value of a row, and one send takes it.** A link with outbound rows declares
+  `<link>_outbound_t`, an enumerator for each row; `<link>_sent_t`, the event with a union of one pointer for each
+  row, to the value its codec declares; and `<link>_link_send(self, sent)`, which hands the value to the row's own
+  `<link>_link_send_<row>`. A link that sends through a pool has `<link>_link_over_send(self, pool, sent)` in
+  `<link>_over.h`, for a host that lends its pool (D4). A value that names no row sends nothing and is answered as a
+  frame the driver did not send. This is what Rust's `Outbound` and `send` are, and what the receive side's
+  `<link>_received_t` is to the rows a link raises. Rejected: a sender for each row, which lets a host serve one row
+  of a link and forget another; and a sender handed the event's name and a `void *`, which no compiler holds to the
+  row's codec.
+- **The host registers one sender for each link the document sends over.**
+  `<machine>_register_link_sender_<link>(sm, sender, user_data)`, `sender` a
+  `<machine>_link_sender_<link>_fn`: handed `user_data`, the handle of the instance and the `<link>_sent_t`, valid
+  for the call, and answering the link's `<link>_send_result_t`. A registration replaces the one before it. A restore
+  builds the machine again, so a host registers again after it, as it registers its dialers. A machine that sends over
+  no link declares none of it.
+- **The machine's translation unit never sends.** A pool over the pool header's own storage is `static`, one in each
+  translation unit that includes the header. A send made in the machine's source would take a slot of a pool no host
+  sees. So the machine includes a link's header for its types, and the link's send is called in the host's translation
+  unit, by the sender: the registration is how the statement reaches the one pool there is.
+- **A function for each row the document sends.** `<machine>_link_send_<link>_<row>`, in the machine's source, is
+  what a statement of the row calls. It asks the table: a handle the table no longer holds is `staleLink`, and the
+  sender is not called. Then a link no sender is registered for is the send no host serves, `error.execution`
+  (`processorUnregistered`). Then the sender, whose answer is the outcome: `pool_exhausted` is `poolExhausted`,
+  read only of a link that names a pool; a codec status other than `SCE_FORGE_CODEC_OK` is `encodeRefused`;
+  `SCE_FORGE_LINK_ERR_BACKPRESSURE` is `backpressureDrop`; any other status of the driver is `sendFailed`. Each is
+  raised where the document names the event, under the id the statement writes, with the sentence the Rust machine
+  raises, a row of the table of C11 reasons. Two sends whose functions would be named alike, by aliases and events that
+  spell one identifier, are refused by name.
+- **`pastLimit` has no cause in C11.** The C driver contract answers a frame it did not send as
+  `SCE_FORGE_LINK_ERR_DRIVER` or `SCE_FORGE_LINK_ERR_BACKPRESSURE` (`sce/forge/link.h`) and has no answer for a frame
+  past the instance's limit, so such a frame is `sendFailed`. A status for it is an addition to that contract and to
+  every driver, and is not made here.
+- **The statement makes the value, then calls.** The value is the struct the row's codec declares, each field what its
+  `<param>` gives, made in a block of the statement's own and handed by pointer. Where a field's value can fail, its
+  failure is read before the call and raises `error.execution`, as in Rust. A send that was not made ends its block.
+- **Under the drive, whether a send may be made inside the pump is the driver's to say.** No owner stops a C host
+  from handing a frame to the instance it is pumping: the link's send encodes into a buffer of its own, or a slot of
+  the pool, and calls the driver's `tx`. A driver that cannot be asked to send inside its own `rx` has its host answer
+  backpressure, as a Rust host does, or post the row's event. The test's host does the first, so the two lanes are
+  held to one scenario.
+- **What is written**: the sent value and the one send of a C11 link (`link_event_paths`); the sender, its
+  registration, the function of each row and the statement's lowering (`a_statechart_sends_over_a_link_it_holds`);
+  the reasons; and `link_events_speaker` compiled and run as its host serves it, each failure by its cause
+  (`backends/c/tests/integration/test_a_machine_sends_over_the_links_it_imports.c`).
+- **What remains**: the slot of `_event.data` sized by what can enter the queue (docs/adr/0086, section 8.1); and
+  the machine talking to itself over a loopback link, in both lanes.
