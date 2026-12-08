@@ -293,14 +293,15 @@ DecimalText(n) ==
 \* @type: (Int, Seq(Int)) => Bool;
 CountIsTime(n, unit) == n >= 0 /\ IsDuration(DecimalText(n) \o unit)
 
-\* The microseconds of the time t (IsDuration) as every lane counts them
-\* (tests/durations/css2_time.json): its whole digits and the first six
-\* digits of its fraction, read in the unit's microseconds, one more where a
-\* digit the count does not take is not zero. It is read a code point at a
-\* time, as TimeRead reads it, and a count past cap is read as cap + 1, so
-\* no count past TLC's integers is formed where cap is below a tenth of them.
-\* @type: (Seq(Int), Int) => Int;
-MicrosUpTo(t, cap) ==
+\* The time t (IsDuration) in the parts every lane counts its microseconds
+\* from (tests/durations/css2_time.json): its whole digits, the microseconds
+\* one of its unit is, and the microseconds below one of the unit that the
+\* first six digits of its fraction name, one more where a digit the count
+\* does not take is not zero. It is read a code point at a time, as TimeRead
+\* reads it, and whole digits past cap are read as cap + 1, so no count past
+\* TLC's integers is formed where cap is below a tenth of them.
+\* @type: (Seq(Int), Int) => {whole: Int, perUnit: Int, below: Int};
+MicrosParts(t, cap) ==
     LET \* @type: Int => Int;
         CappedAt(n) == IF n > cap THEN cap + 1 ELSE n
         \* @type: ($microsReading, Int) => $microsReading;
@@ -334,8 +335,29 @@ MicrosUpTo(t, cap) ==
         perUnit == IF microsRead.unit = 1 THEN 1000 ELSE 1000000
         fractionMicros == IF microsRead.unit = 1 THEN millionths \div 1000 ELSE millionths
         partial == microsRead.up \/ (microsRead.unit = 1 /\ millionths % 1000 # 0)
-    IN IF microsRead.whole > cap \div perUnit THEN cap + 1
-       ELSE CappedAt(microsRead.whole * perUnit + fractionMicros + (IF partial THEN 1 ELSE 0))
+    IN [whole |-> microsRead.whole, perUnit |-> perUnit,
+        below |-> fractionMicros + (IF partial THEN 1 ELSE 0)]
+
+\* The microseconds of the time t (IsDuration) as every lane counts them
+\* (MicrosParts), a count past cap read as cap + 1.
+\* @type: (Seq(Int), Int) => Int;
+MicrosUpTo(t, cap) ==
+    LET parts == MicrosParts(t, cap)
+        micros == parts.whole * parts.perUnit + parts.below
+    IN IF parts.whole > cap \div parts.perUnit THEN cap + 1
+       ELSE IF micros > cap THEN cap + 1 ELSE micros
+
+\* The whole milliseconds of the time t (IsDuration), a count past cap read
+\* as cap + 1: its microseconds as every lane counts them (MicrosParts), the
+\* part of a millisecond dropped. A clock read in milliseconds that has
+\* reached a moment has passed no fewer of them since (docs/adr/0172, D3).
+\* @type: (Seq(Int), Int) => Int;
+MillisUpTo(t, cap) ==
+    LET parts == MicrosParts(t, cap)
+        perMilli == parts.perUnit \div 1000
+        millis == parts.whole * perMilli + parts.below \div 1000
+    IN IF parts.whole > cap \div perMilli THEN cap + 1
+       ELSE IF millis > cap THEN cap + 1 ELSE millis
 
 \* The time t (IsDuration) as a count of units of unit milliseconds, of at
 \* most horizon units (docs/adr/0115, D15, the timed module): -1 where it is

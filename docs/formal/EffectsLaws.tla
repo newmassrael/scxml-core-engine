@@ -101,7 +101,10 @@ MadeOf(n, t) == [mark |-> n, delay |-> t]
 \* due onto; and a delay is read
 \* as a whole number of units no more than a horizon, of seconds and of
 \* milliseconds, its case, its spaces and the digits of a fraction past
-\* the third as every lane reads them, and as none past the horizon.
+\* the third as every lane reads them, and as none past the horizon; the
+\* delay a clock reads of a mark is that of the last send made under it,
+\* and none of a mark no send was made under; and a delay's whole
+\* milliseconds drop the part of one, and are one past a cap beyond it.
 TimerContract ==
     LET once == <<PendingOf("e", IdA, 1)>>
         three == <<PendingOf("e", IdA, 1), PendingOf("f", IdB, 2), PendingOf("g", IdA, 3)>>
@@ -174,5 +177,19 @@ TimerContract ==
        /\ DelayIn(<<50, 77, 83>>, 1, 5) = 2
        /\ DelayIn(Nines \o <<115>>, 1000, 3) = -1
        /\ DelayIn(Nines \o <<109, 115>>, 1, 3) = -1
+       /\ PendingMarks(three) = {1, 2, 3}
+       /\ MadeDelay(<<MadeOf(1, OneSecond), MadeOf(2, ThreeSeconds)>>, 2) = ThreeSeconds
+       /\ MadeDelay(<<MadeOf(1, OneSecond), MadeOf(1, ThreeSeconds)>>, 1) = ThreeSeconds
+       /\ MadeDelay(<<MadeOf(1, OneSecond)>>, 2) = <<>>
+       /\ MillisUpTo(OneSecond, 5000) = 1000
+       /\ MillisUpTo(<<48, 109, 115>>, 5) = 0
+       /\ MillisUpTo(<<49, 46, 53, 109, 115>>, 5) = 1
+       /\ MillisUpTo(<<48, 46, 51, 109, 115>>, 5) = 0
+       /\ MillisUpTo(<<49, 46, 50, 51, 52, 53, 115>>, 2000) = 1234
+       /\ MillisUpTo(<<50, 77, 83>>, 5) = 2
+       /\ MillisUpTo(ThreeSeconds, 3000) = 3000
+       /\ MillisUpTo(ThreeSeconds, 2999) = 3000
+       /\ MillisUpTo(ThreeSeconds, 2000) = 2001
+       /\ MillisUpTo(Nines \o <<109, 115>>, 3) = 4
 
 =============================================================================

@@ -210,6 +210,19 @@ TimedMade(pending, timers, armed) ==
                       ELSE acc.made]
     IN ApaFoldSeqLeft(MadeOn, [now |-> pending, made |-> <<>>], timers).made
 
+\* The marks of the sends pending.
+\* @type: Seq($pending) => Set(Int);
+PendingMarks(pending) == {pending[i].mark : i \in DOMAIN pending}
+
+\* The delay of the last send made under the mark n among the sends made
+\* (TimedMade): what a clock beside a step reads of a send the step left
+\* pending under a mark no send held as it began.
+\* @type: (Seq($made), Int) => Seq(Int);
+MadeDelay(made, n) ==
+    LET \* @type: (Seq(Int), $made) => Seq(Int);
+        LaterMade(found, sent) == IF sent.mark = n THEN sent.delay ELSE found
+    IN ApaFoldSeqLeft(LaterMade, <<>>, made)
+
 \* The id the machine gives a send that names none of its own and has an
 \* idlocation: prefix, which no text the document writes begins with,
 \* followed by the digits of the least n from 1 that no send of pending
