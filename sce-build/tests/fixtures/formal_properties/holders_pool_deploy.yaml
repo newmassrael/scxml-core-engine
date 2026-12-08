@@ -1,0 +1,27 @@
+# docs/adr/0214, the amendment of 2026-12-09, S1: the desks and the ledger of
+# holders_deploy.yaml, the ledger served as a pool keyed by the client, a
+# session for each desk that asks. An exploration that names how many sessions
+# of the ledger the product holds makes it a family of that many.
+version: "1.0"
+topology:
+  hall:
+    machines:
+      first:
+        source: holders_desk.scxml
+        bindings:
+          "#ledger":
+            transport: local
+            ordering: required
+      second:
+        source: holders_desk.scxml
+        bindings:
+          "#ledger":
+            transport: local
+      ledger:
+        source: holders_ledger.scxml
+        sessions: { key_from: client, idle_ms: 60000 }
+        bindings:
+          "#first":
+            transport: local
+          "#second":
+            transport: local
