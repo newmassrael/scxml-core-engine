@@ -8465,6 +8465,15 @@ return false;\n    }}\n",
     }
 }
 
+/// Whether the own readers of the C11 machine `model` read an event's data
+/// as JSON, a script engine or an autoforwarded child: such a machine keeps its
+/// own copy of the data of every event, so what hands it an event's typed data
+/// writes the JSON beside it, a lend (docs/adr/0124, D2) and the post of a
+/// link's row (docs/adr/0111, D2) alike.
+pub(crate) fn c11_reads_event_wire(model: &crate::model::SCXMLModel) -> bool {
+    model.needs_script_engine || model.invokes.iter().any(|i| i.autoforward())
+}
+
 /// The lend of the data of one event of a C11 machine to the call that
 /// processes it (docs/adr/0124, D2), as [`build_c11_event_payload`] writes it:
 /// the names its body is written of.
@@ -8649,7 +8658,7 @@ pub fn build_c11_event_payload(
     // A machine whose own readers read `_event.data` from the wire, a script
     // engine or an autoforwarded child, keeps its own copy of it: the data a
     // host lends is written there too, as the inject seam writes it.
-    let wire_read = model.needs_script_engine || model.invokes.iter().any(|i| i.autoforward());
+    let wire_read = c11_reads_event_wire(model);
     let mut entry_decls = String::new();
     let mut entry_defs = String::new();
     // The lift: one reader per payload event, the buffers a lifted string
@@ -8864,10 +8873,15 @@ sm->pending_payload.as.{member} = _payload;\n        return {sm_upper}_DOOR_ADMI
             continue;
         }
         let wire_fn = c11_payload_wire_fn(&sm, event);
+        // The writer of a row's event is called where the machine's own
+        // readers or its run trace read the data, and by a post into the
+        // inbox: a build with none of the three leaves it uncalled.
+        let row_of_a_link = model.is_link_row(event);
+        let uncalled = if row_of_a_link { " SCE_C_UNUSED" } else { "" };
         entry_defs.push_str(&format!(
             "/* The JSON `{event}` carries `payload` as, into `out` of `cap` bytes; false when\n   \
 it does not fit. */\n\
-SCE_SM_FN static bool {wire_fn}(const {struct_name} *payload, char *out, size_t cap) {{\n\
+SCE_SM_FN static{uncalled} bool {wire_fn}(const {struct_name} *payload, char *out, size_t cap) {{\n\
 {wire_body}    return true;\n}}\n\n"
         ));
         // An end of a host handle has no inject seam either: the door's table
@@ -8896,11 +8910,7 @@ SCE_SM_FN static bool {wire_fn}(const {struct_name} *payload, char *out, size_t 
         // link's pump raises it, and the machine's coupling makes its record of
         // what the pump hands on and lends it to the call that processes it
         // (docs/adr/0111, D2).
-        if model
-            .link_kinds
-            .iter()
-            .any(|kind| kind.rows.iter().any(|row| row == event))
-        {
+        if row_of_a_link {
             lends = true;
             entry_defs.push_str(&format!(
                 "/* docs/adr/0111, D2: `{event}`, which a row of a link this machine imports\n   \
@@ -9186,6 +9196,11 @@ pub enum C11DataArrival {
     /// the record `handle_end` (docs/adr/0111, D3) whether or not a
     /// transition takes it.
     HostHandleEnd,
+    /// The event is a row's of a link the statechart imports, which the
+    /// machine's coupling hands it with the row's record (docs/adr/0111, D2)
+    /// whether or not a transition takes it: the record's JSON is written
+    /// beside it where the machine's own readers or its run trace read it.
+    LinkRow,
 }
 
 /// One input of a C11 machine's slot of `_event.data` that the build sizes
@@ -9294,10 +9309,10 @@ impl C11DataSlot {
 /// The slot of `_event.data` of the C11 machine `model` (docs/adr/0086,
 /// section 8.1), its symbols prefixed by `csym_prefix`: every schema the
 /// statechart imports that declares a field, whose event a transition takes
-/// or whose record a host-run invocation completes with, is an input, at its
-/// `DATA_MAX_LEN`, in the order of the aliases the schemas are imported by. A
-/// schema whose largest payload has no size is refused, in the words the
-/// schema's own unit refuses it in.
+/// or a row of a link raises, or whose record a host-run invocation completes
+/// with, is an input, at its `DATA_MAX_LEN`, in the order of the aliases the
+/// schemas are imported by. A schema whose largest payload has no size is
+/// refused, in the words the schema's own unit refuses it in.
 pub fn c11_data_slot(
     model: &crate::model::SCXMLModel,
     csym_prefix: &str,
@@ -9333,6 +9348,8 @@ pub fn c11_data_slot(
             C11DataArrival::Transition
         } else if host_results.contains(alias.as_str()) {
             C11DataArrival::HostResult
+        } else if model.is_link_row(&schema.event_name) {
+            C11DataArrival::LinkRow
         } else {
             continue;
         };

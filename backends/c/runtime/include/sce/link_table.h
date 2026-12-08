@@ -207,6 +207,23 @@ typedef enum {
     SCE_LINK_FULL = 2
 } sce_link_answer_t;
 
+// What a post of the event a row of a link raised did
+// (`<machine>_post_<alias>`, docs/adr/0111, D2): the machine's inbox holds it
+// from another context until the machine takes it.
+typedef enum {
+    // The inbox took the event with its record.
+    SCE_LINK_POST_TAKEN = 0,
+    // The inbox holds no free slot, and counted the refusal. The poster still
+    // holds the frame, and the same post may be taken once the machine has
+    // drained its inbox.
+    SCE_LINK_POST_FULL = 1,
+    // The value fits no record of the machine: a text past its bound or
+    // holding a NUL, a byte string or a list past its bound, or an event the
+    // link does not declare. Nothing was posted, and the same post is never
+    // taken.
+    SCE_LINK_POST_UNFIT = 2
+} sce_link_post_t;
+
 // What the machine tells the dialer of one link.
 typedef enum {
     // Make one attempt at `locator`, and complete or fail the dial with

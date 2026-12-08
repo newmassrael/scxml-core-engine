@@ -4737,6 +4737,72 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0111, D2, as amended 2026-12-08: two machines that receive the
+    # events the rows of the links they import raise, under the drive
+    # (`_receive_<link>`) and off it (`_post_<link>`), so the deployment
+    # declares an inbox (SCE_MAX_INBOX), on the host's atomics. The documents are
+    # shared with the Rust arm
+    # (backends/rust/forge-conformance/tests/forge_link_events.rs), in
+    # tests/forge/conformance/link_events/, beside the links they import and the
+    # codecs those read. Each machine's header includes its link's by the sibling
+    # convention, so the links and their codecs are generated as one set, in the
+    # order that puts what a document imports before it, into a directory of
+    # their own.
+    set(_ROW_LINKS_FIXTURES "${CMAKE_SOURCE_DIR}/tests/forge/conformance/link_events")
+    sce_generate_static_integration_c_test(link_events_sessions "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${_ROW_LINKS_FIXTURES}/link_events_sessions.scxml"
+        STAGE_ALSO link_events_session.scxml link_events_frame.scxml link_events_greeting.scxml
+                   link_events_batch.scxml link_events_item.scxml
+    )
+    sce_generate_static_integration_c_test(link_events_notes "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${_ROW_LINKS_FIXTURES}/link_events_notes.scxml"
+        STAGE_ALSO link_events_noted.scxml link_events_frame.scxml link_events_note.scxml
+    )
+    set(_ROW_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_row_links")
+    file(MAKE_DIRECTORY "${_ROW_LINKS_DIR}")
+    set(_ROW_LINKS_DOCUMENTS "")
+    foreach(_document link_events_frame link_events_item link_events_batch link_events_greeting
+                      link_events_session link_events_note link_events_noted)
+        list(APPEND _ROW_LINKS_DOCUMENTS "${_ROW_LINKS_FIXTURES}/${_document}.scxml")
+    endforeach()
+    sce_codegen_generation(_ROW_LINKS
+        DOCUMENTS ${_ROW_LINKS_DOCUMENTS}
+        OUTPUT_DIR "${_ROW_LINKS_DIR}"
+        LANGUAGE c11
+        COMMENT "Generating the C11 links whose rows a machine receives, with their codecs")
+    add_executable(sce_c_integration_a_machine_receives_the_rows_of_its_links
+        integration/test_a_machine_receives_the_rows_of_its_links.c
+        ${INTEGRATION_C_TEST_link_events_sessions_SOURCES}
+        ${INTEGRATION_C_TEST_link_events_notes_SOURCES}
+        ${_ROW_LINKS_SOURCES}
+        ${_ROW_LINKS_HEADERS}
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/tests/conformance/sce_atomic_host.c"
+    )
+    # No script engine: the link excludes `lua` and `dom`, so the configure
+    # refuses the target the day the generator states either.
+    sce_c_link_runtime(sce_c_integration_a_machine_receives_the_rows_of_its_links EXCLUDES lua dom)
+    target_include_directories(sce_c_integration_a_machine_receives_the_rows_of_its_links PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${_ROW_LINKS_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    target_compile_definitions(sce_c_integration_a_machine_receives_the_rows_of_its_links PRIVATE
+        SCE_MAX_INBOX=16
+        SCE_INBOX_ATOMIC_RMW_WIDTH=64
+    )
+    set_target_properties(sce_c_integration_a_machine_receives_the_rows_of_its_links PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_machine_receives_the_rows_of_its_links
+        COMMAND sce_c_integration_a_machine_receives_the_rows_of_its_links
+    )
+    set_tests_properties(c11_integration_a_machine_receives_the_rows_of_its_links PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # SCE Accepted Subset §2.15: a delayed `<send>` the host serves, in a
     # `datamodel="sce-static"` machine — typed `<param>`s read from the machine's
     # own fields when the send is made, and carried by the wait. The document the

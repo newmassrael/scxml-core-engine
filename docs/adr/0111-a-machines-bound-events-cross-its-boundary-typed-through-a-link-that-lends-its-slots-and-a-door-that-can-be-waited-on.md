@@ -1396,3 +1396,37 @@ is recorded here.
   writer that cannot fail (`sce_inbox_post_with`), and a row's record can fail to be made, so the post waits on a
   writer that can give its slot back. Then, before the rest of step 5's order, the refusal record crossing into the
   machine as `sce:std/link/refusal.scxml`.
+
+## Amendment, 2026-12-08: the post off the drive, in C11
+
+The C11 coupling posts a row's event off the drive. The amendment above left it waiting on a writer of the inbox that
+can give its slot back. It is written without one, and the decisions are recorded here.
+
+- **The inbox's writer stays one that cannot fail.** `sce_inbox_post_with` hands its writer a slot the queue has
+  already taken, and the queue's rows are the ones held to their models with a writer that always fills its slot
+  (docs/adr/0084). A writer that gives a slot back is a second way out of every one of those rows, for one caller.
+  The post holds the value to the record before it takes a slot, as `_inbox_post_ending` holds an ending's data to
+  the slot before it posts.
+- **A record is made in two steps, each a function of the machine's source.** `<machine>_row_fits_<event>` holds the
+  value the pump handed on to every bound of the record (a text to its buffer and to holding no NUL, a byte string
+  and a list to theirs) and writes nothing; `<machine>_row_make_<event>` writes the record and cannot fail. The drive
+  calls both and lends what the second made in the machine's own storage. The post calls the first, and its writer
+  calls the second on the record in the inbox's slot, so no record of an event's size is made on the poster's stack,
+  which may be an interrupt handler's (docs/adr/0086, section 8.5 (d)).
+- **The post is one function per link, where the deployment declares an inbox.**
+  `<machine>_post_<link>(sm, instance, received, header)`, beside `<machine>_receive_<link>` and of its parameters,
+  under `SCE_MAX_INBOX > 0`. A machine built with no inbox has no context to be posted from and has only the drive.
+- **The post answers which of three happened** (`sce_link_post_t`, sce/link_table.h): the inbox took the event
+  (`SCE_LINK_POST_TAKEN`), the inbox had no room (`SCE_LINK_POST_FULL`), or no record holds the value
+  (`SCE_LINK_POST_UNFIT`). They are told apart because what follows differs: a full inbox is the backpressure
+  policy's to answer, and one that waits may post again, while a value no record holds is one no later post takes.
+  The inbox counts the second among the posts it refused (`_refused_inbox_posts`) and not the third, which never
+  reached it, as the Rust post makes no input of a record it cannot make.
+- **The slot of `_event.data` holds every row's record.** A schema whose event a row of a link raises is an input of
+  the slot (`<MACHINE>_DATA_LEN`, docs/adr/0086, section 8.1) whether or not a transition takes it, as an end of a
+  host handle is. The post's writer writes the record's JSON beside the record where something reads it: always for
+  a machine whose own readers read the wire (a script engine, an autoforwarded child), and otherwise in a build with
+  the machine's trace port, whose run trace says an event's data in that text. With the slot so sized the JSON of a
+  record always fits it.
+- **What remains**, before the rest of step 5's order: the refusal record crossing into the machine as
+  `sce:std/link/refusal.scxml`, with the link's own path enum and its framer's view as `header`.

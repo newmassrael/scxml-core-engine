@@ -6668,6 +6668,15 @@ impl SCXMLModel {
         })
     }
 
+    /// Whether a row of a link kind the document imports raises `event`
+    /// (docs/adr/0111, D1): the link's pump hands it on, and the machine's
+    /// coupling makes its record.
+    pub fn is_link_row(&self, event: &str) -> bool {
+        self.link_kinds
+            .iter()
+            .any(|kind| kind.rows.iter().any(|row| row == event))
+    }
+
     /// Whether `event` is one the link table posts and no other producer may:
     /// a dial's completion or failure, a kind's `opened` or `closed`, or the
     /// event of a row of a kind, which carries the handle of the instance it

@@ -4624,11 +4624,11 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_raise_external({{ csym_prefix }
 {% set _sm = csym_prefix ~ model.name %}
 {% if link_coupling.texts %}
 
-/* docs/adr/0111, D2: copy the text of `len` bytes at `text`, which a codec
-   holds with its count and no NUL, into `out` of `cap` bytes, ending it in
+/* docs/adr/0111, D2: whether a buffer of `cap` bytes holds the text of `len`
+   bytes at `text`, which a codec holds with its count and no NUL, ended in
    one: false where it does not fit, or holds a NUL, which a text a C machine
    reads as ending in one cannot hold. */
-SCE_SM_FN static bool {{ _sm }}_received_text(char *out, size_t cap, const char *text, size_t len) {
+SCE_SM_FN static bool {{ _sm }}_received_text_fits(size_t cap, const char *text, size_t len) {
     if (len >= cap) {
         return false;
     }
@@ -4636,12 +4636,47 @@ SCE_SM_FN static bool {{ _sm }}_received_text(char *out, size_t cap, const char 
         if (text[at] == '\0') {
             return false;
         }
+    }
+    return true;
+}
+
+/* Copy the text of `len` bytes at `text` into `out`, ending it in a NUL:
+   `_received_text_fits` held it to the buffer. */
+SCE_SM_FN static void {{ _sm }}_received_text(char *out, const char *text, size_t len) {
+    for (size_t at = 0u; at < len; ++at) {
         out[at] = text[at];
     }
     out[len] = '\0';
-    return true;
 }
 {% endif %}
+{% for k in link_coupling.kinds %}
+{% for row in k.rows %}
+
+/* docs/adr/0111, D2: whether the record of `{{ row.event }}` holds what the
+   pump of the link `{{ k.alias }}` handed on, the value in `received` and the
+   framer's value `header`: each text, byte string and list of the value held
+   to the bound of the record's. `_row` names the record for those bounds
+   alone, which `sizeof` reads of its type. */
+SCE_SM_FN static bool {{ row.fits }}(const {{ k.received }} *received, const {{ k.framer }} *header) {
+    const {{ row.payload }} *const _row = NULL;
+    (void)_row;
+    (void)received;
+    (void)header;
+{{ row.checks }}    return true;
+}
+
+/* Make the record of `{{ row.event }}` at `_row`, which its holder zeroed, of
+   the handle `instance` and of what `{{ row.fits }}` held to its bounds.
+   Nothing here fails, so the inbox's writer, which cannot, makes a record by
+   it as the drive does. */
+SCE_SM_FN static void {{ row.make }}({{ row.payload }} *_row, sce_slot_index_t instance,
+        const {{ k.received }} *received, const {{ k.framer }} *header) {
+    (void)instance;
+    (void)received;
+    (void)header;
+{{ row.writes }}}
+{% endfor %}
+{% endfor %}
 
 /* docs/adr/0111, D2: whether the link's table still holds the instance the
    data of the event being processed came from, where a row of a link raised
@@ -4668,16 +4703,15 @@ SCE_SM_FN bool {{ _sm }}_receive_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t 
     if (sm == NULL || received == NULL || header == NULL || sm->lend.tag != {{ model.name | upper }}_PAYLOAD_NONE) {
         return false;
     }
-{% if not k.reads_header %}
-    (void)header;
-{% endif %}
     switch (received->event) {
 {% for row in k.rows %}
-    case {{ row.inbound }}: {
-        {{ row.payload }} *const _row = &sm->received.{{ row.member }};
-        memset(_row, 0, sizeof(*_row));
-{{ row.made }}        return {{ row.lend }}(sm, _row);
-    }
+    case {{ row.inbound }}:
+        if (!{{ row.fits }}(received, header)) {
+            return false;
+        }
+        memset(&sm->received.{{ row.member }}, 0, sizeof(sm->received.{{ row.member }}));
+        {{ row.make }}(&sm->received.{{ row.member }}, instance, received, header);
+        return {{ row.lend }}(sm, &sm->received.{{ row.member }});
 {% endfor %}
     default:
         break;
@@ -8415,6 +8449,88 @@ SCE_SM_FN uint32_t {{ csym_prefix }}{{ model.name }}_refused_inbox_posts(const {
 {% endfor %}
     return refused;
 }
+{% if link_coupling %}
+{% set _sm = csym_prefix ~ model.name %}
+{% for k in link_coupling.kinds %}
+
+/* docs/adr/0111, D2: what `_post_{{ k.name }}` hands its writer: the handle of
+   the instance and what its pump handed on, each the poster's and read until
+   the post returns. */
+typedef struct {
+    sce_slot_index_t instance;
+    const {{ k.received }} *received;
+    const {{ k.framer }} *header;
+} {{ _sm }}_posted_{{ k.name }}_t;
+
+/* Write `context`, an event a row of the link `{{ k.alias }}` raised, into the
+   inbox slot `slot` as the external event of the row, its record made where
+   the inbox keeps it, never on the poster's stack, which may be an interrupt
+   handler's. `_post_{{ k.name }}` held the value to the record's bounds before
+   it posted, so nothing here fails.{% if link_coupling.wire %} The record's JSON is written beside it,
+   which this machine's own readers of an event's data read{% else %} Where the machine is built
+   with its trace port, the record's JSON is written beside it, the text the
+   run trace says the event's data in{% endif %}: the build sized the slot
+   for every row's record (`_DATA_LEN`), so the writer, which answers false
+   only for a text past its buffer, writes all of it. */
+SCE_SM_FN static void {{ _sm }}_post_write_{{ k.name }}(void *slot, const void *context) {
+    {{ _sm }}_inbox_input_t *const input = ({{ _sm }}_inbox_input_t *)slot;
+    const {{ _sm }}_posted_{{ k.name }}_t *const posted = (const {{ _sm }}_posted_{{ k.name }}_t *)context;
+    memset(input, 0, sizeof(*input));
+    input->kind = {{ csym_prefix | upper }}{{ model.name | upper }}_INBOX_EXTERNAL_EVENT;
+    switch (posted->received->event) {
+{% for row in k.rows %}
+    case {{ row.inbound }}:
+        input->as.event.event = {{ row.event }};
+        input->as.event.payload.tag = {{ row.tag }};
+        {{ row.make }}(&input->as.event.payload.as.{{ row.member }}, posted->instance, posted->received,
+                posted->header);
+{% if not link_coupling.wire %}
+#if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
+{% endif %}
+        (void){{ row.wire }}(&input->as.event.payload.as.{{ row.member }}, input->as.event.data,
+                sizeof(input->as.event.data));
+{% if not link_coupling.wire %}
+#endif
+{% endif %}
+        break;
+{% endfor %}
+    default:
+        /* `_post_{{ k.name }}` posts no event the link does not declare. */
+        break;
+    }
+}
+
+SCE_SM_FN sce_link_post_t {{ _sm }}_post_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t instance,
+        const {{ k.received }} *received, const {{ k.framer }} *header) {
+    {{ _sm }}_posted_{{ k.name }}_t posted;
+    if (sm == NULL || received == NULL || header == NULL) {
+        return SCE_LINK_POST_UNFIT;
+    }
+    /* The inbox's writer fills the slot it is handed and cannot give it back, so
+       the value is held to the record's bounds here, before a slot is taken, as
+       `_inbox_post_ending` holds an ending's data to the slot. A value no record
+       holds is not the inbox's refusal, and is not counted as one. */
+    switch (received->event) {
+{% for row in k.rows %}
+    case {{ row.inbound }}:
+        if (!{{ row.fits }}(received, header)) {
+            return SCE_LINK_POST_UNFIT;
+        }
+        break;
+{% endfor %}
+    default:
+        return SCE_LINK_POST_UNFIT;
+    }
+    posted.instance = instance;
+    posted.received = received;
+    posted.header = header;
+    return sce_inbox_post_with(&sm->inbox, (unsigned char *)sm->inbox_slots, sizeof(sm->inbox_slots[0]),
+                               {{ _sm }}_post_write_{{ k.name }}, &posted)
+               ? SCE_LINK_POST_TAKEN
+               : SCE_LINK_POST_FULL;
+}
+{% endfor %}
+{% endif %}
 {% if static_datamodel %}
 
 SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_invoked_end({{ csym_prefix }}{{ model.name }}_t *sm) {
