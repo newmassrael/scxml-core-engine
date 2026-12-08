@@ -6493,7 +6493,7 @@ mod tests {
         let out = build_interface(
             Language::Rust,
             "MActions",
-            Some("MSeams"),
+            Some(SeamHosts::Supertrait("MSeams")),
             &BTreeMap::new(),
             &[],
             false,

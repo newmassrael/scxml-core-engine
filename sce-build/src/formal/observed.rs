@@ -395,11 +395,14 @@ pub fn values(run: &ObservedRun, types: &ModelTypes) -> Result<Vec<Option<String
             let value = match &observation.observed {
                 Observed::Call {
                     name, arguments, ..
-                } => variant_value(
-                    &types.call,
-                    &document_model::call_tag(name),
-                    arguments.as_ref(),
-                ),
+                } => {
+                    let arguments = arguments.clone().map(Value::Object);
+                    variant_value(
+                        &types.call,
+                        &document_model::call_tag(name),
+                        arguments.as_ref(),
+                    )
+                }
                 Observed::Receive { event, data } => variant_value(
                     &types.event,
                     &document_model::event_tag(event),
