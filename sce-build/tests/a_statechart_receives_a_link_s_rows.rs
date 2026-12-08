@@ -1469,6 +1469,70 @@ fn a_rust_post_holds_no_slot_for_a_row_that_views_nothing_or_a_pool_that_is_not_
     }
 }
 
+/// docs/adr/0111, amendment of 2026-12-09, "A copy holds the bytes it has":
+/// where a link leaves a Rust machine's post no slot to view, a link that
+/// receives into no pool and one whose pool is an `owner`'s, the record the
+/// post copies a row's value into holds each text and byte string on the
+/// heap, at the bound the codec states. The record is then a few words
+/// whatever that bound, and so is the machine's payload of every event, which
+/// the drive's maker of a row with no byte string, an inbox entry and every
+/// step of the engine hold. The post over a shared pool keeps its views and
+/// copies nothing. Every reader reads the record through its borrowed form.
+///
+/// Red if a copied record holds a member in the storage the machine keeps in
+/// place (`SceStorage`): every event of the machine would be the size of its
+/// largest row, on every stack that holds one. Red, too, if a record that
+/// views its frame is given a copy.
+#[test]
+fn a_rust_post_that_copies_a_row_holds_its_text_and_byte_string_on_the_heap() {
+    const COPIED: [&str; 2] = [
+        "pub name: ::sce_rust_runtime::portable::SceString<8, ::sce_rust_runtime::portable::Heap>,",
+        "pub tag: ::sce_rust_runtime::portable::SceBytes<4, ::sce_rust_runtime::portable::Heap>,",
+    ];
+    const IN_PLACE: [&str; 2] = [
+        "pub name: ::sce_rust_runtime::portable::SceString<8, SceStorage>,",
+        "pub tag: ::sce_rust_runtime::portable::SceBytes<4, SceStorage>,",
+    ];
+    let owner = keeper_with(&[(
+        "link_events_rx_pool.scxml",
+        "  <sce:sharing>shared</sce:sharing>\n",
+        "",
+    )]);
+    for (what, rust) in [
+        ("no receive pool", rust_of(notes())),
+        ("an owner's pool", rust_of(owner)),
+    ] {
+        for written in COPIED {
+            assert!(
+                rust.contains(written),
+                "a post over {what} copies onto the heap: {written}\n{rust}"
+            );
+        }
+        for unwritten in IN_PLACE {
+            assert!(
+                !rust.contains(unwritten),
+                "a post over {what} holds no array of the bound: {unwritten}\n{rust}"
+            );
+        }
+        for read in ["name: &self.name,", "tag: &self.tag,"] {
+            assert!(
+                rust.contains(read),
+                "the copy is read as the borrowed form ({what}): {read}\n{rust}"
+            );
+        }
+    }
+
+    let shared = rust_of(keeper());
+    assert!(
+        shared.contains("pub tag: ::sce_rust_runtime::portable::FrameBytes,"),
+        "a post over a shared pool views its frame:\n{shared}"
+    );
+    assert!(
+        !shared.contains("::sce_rust_runtime::portable::Heap>,"),
+        "and copies nothing onto the heap:\n{shared}"
+    );
+}
+
 /// docs/adr/0111, amendment of 2026-12-08, "where a C11 entry holds its
 /// frame's slot, and where it lets go": the post takes the one hold of an
 /// event, which moves with the entry and is released once where the entry
