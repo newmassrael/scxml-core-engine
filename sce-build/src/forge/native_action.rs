@@ -1703,6 +1703,73 @@ fn param_ident(lang: Language, name: &str) -> String {
     }
 }
 
+/// The word that opens every name the generator gives in a scope a parameter of
+/// a host operation is in ([`in_the_generators_space`]).
+const GENERATOR_WORD: &str = "sce";
+
+/// Whether `spelled`, a parameter's identifier, is in the space of the names
+/// the generator gives beside the parameters of a host operation: `sce`, or a
+/// name whose first word is `sce` (`sce_user_data`, `_sce_tell`,
+/// `sceArguments`). Every name the generator gives in such a scope is one: a
+/// C11 table's `sce_user_data` and a traced thunk's `sce_sm`, the
+/// `sceTraced` receiver and `sceArguments` of a traced Go host, the
+/// `sceArguments` of a traced Kotlin or C++ host, the `sceHost` and `sceTell`
+/// of a traced Kotlin or Swift host, the `_sce_` names of a traced Python
+/// host, the Kotlin recorder's `sceRecorded`, the Rust recorder's `sce_tell`
+/// and `sce_arguments`, and the runtime package `sce` a Go machine reads.
+fn in_the_generators_space(spelled: &str) -> bool {
+    spelled
+        .trim_start_matches('_')
+        .strip_prefix(GENERATOR_WORD)
+        .is_some_and(|rest| {
+            rest.is_empty()
+                || rest.starts_with('_')
+                || rest.starts_with(|c: char| c.is_ascii_uppercase())
+        })
+}
+
+/// The names of its runtime a body the generator writes in `lang` reads,
+/// unqualified, in the scope of a host operation's parameters: what a traced
+/// host writes an argument with (Go's `optional` package, Kotlin's and Swift's
+/// `SavedValues`, Kotlin's `Json` and `LinkedHashMap`, Swift's `writeJSON`),
+/// and the type of a call the Kotlin recorder records, `Call`, which a test
+/// names. They are the runtime's and the test's names, and no name of the
+/// generator's own space can stand for them; a qualified name reads a first
+/// word a parameter could be named too. C11 and C++ read their runtime by a
+/// qualified or a `sce_` name, Rust by an absolute path, and Python under
+/// `_sce_` aliases, so none of them reads one.
+fn runtime_names_beside_parameters(lang: Language) -> &'static [&'static str] {
+    match lang {
+        Language::Go => &["optional"],
+        Language::Kotlin => &["Call", "Json", "LinkedHashMap", "SavedValues"],
+        Language::Swift => &["SavedValues", "writeJSON"],
+        Language::Rust | Language::Cpp | Language::Python | Language::C11 => &[],
+    }
+}
+
+/// The first backend, in [`Language::ALL`] order, whose host operation could not
+/// take a parameter the document names `name`, with the parameter's identifier
+/// there; `None` for a name every backend takes.
+///
+/// A parameter of a host operation shares its scope with names the generator
+/// gives: the first parameter of a C11 act (the `user_data` the table hands
+/// back), the locals of a traced host's body, the members a recorder writes.
+/// Those are held in the generator's own space ([`in_the_generators_space`]),
+/// so a document's name meets none of them unless it is in that space too,
+/// and such a name is refused here. A name of the runtime a body reads
+/// ([`runtime_names_beside_parameters`]) cannot be moved into that space, and
+/// is refused as it is. Either is refused for every backend at once, as a
+/// reserved word is (`validation/reserved-code-identifier`): the parameter
+/// is named alike in the interface, in its traced host and in its recorder.
+pub(crate) fn host_parameter_taken(name: &str) -> Option<(Language, String)> {
+    Language::ALL.iter().copied().find_map(|lang| {
+        let spelled = param_ident(lang, name);
+        let bare = spelled.trim_matches('`');
+        (in_the_generators_space(bare) || runtime_names_beside_parameters(lang).contains(&bare))
+            .then(|| (lang, bare.to_string()))
+    })
+}
+
 /// `ident` as a Swift declaration and a use of it spell it: itself, or in backticks
 /// where Swift reserves the word. An act is named by its author, so one called
 /// `default` or `in` is a method of the host interface, a case of its recording and a
@@ -2229,9 +2296,9 @@ fn c11_trace_calls(
     for (name, sig) in sigs {
         let method = method_name(lang, name);
         let thunk = format!("trace_port_act_{method}");
-        let mut params = vec!["void *user_data".to_string()];
+        let mut params = vec![format!("void *{C11_USER_DATA}")];
         params.extend(sig.iter().flat_map(|(n, t)| params_for(lang, n, t)));
-        let mut args = vec!["sm->trace_host.user_data".to_string()];
+        let mut args = vec![format!("{C11_THUNK_MACHINE}->trace_host.user_data")];
         let mut told = String::new();
         for (n, t) in sig {
             let id = param_ident(lang, n);
@@ -2247,9 +2314,9 @@ fn c11_trace_calls(
         out.push_str(&format!(
             "/* The act `{name}`, told to the open step and handed on to the host. */\n\
              SCE_SM_FN static void {thunk}({}) {{\n    \
-             {machine} *sm = ({machine} *)user_data;\n    \
-             sce_trace_called(&sm->trace, \"{}\", {});\n\
-             {told}    sm->trace_host.{method}({});\n}}\n\n",
+             {machine} *{C11_THUNK_MACHINE} = ({machine} *){C11_USER_DATA};\n    \
+             sce_trace_called(&{C11_THUNK_MACHINE}->trace, \"{}\", {});\n\
+             {told}    {C11_THUNK_MACHINE}->trace_host.{method}({});\n}}\n\n",
             params.join(", "),
             filters::escape_c(name.clone()),
             !sig.is_empty(),
@@ -2262,9 +2329,9 @@ fn c11_trace_calls(
         let thunk = format!("trace_port_child_{method}");
         out.push_str(&format!(
             "/* The host of a child, which is no act: handed on untold. */\n\
-             SCE_SM_FN static const {} *{thunk}(void *user_data) {{\n    \
-             {machine} *sm = ({machine} *)user_data;\n    \
-             return sm->trace_host.{method}(sm->trace_host.user_data);\n}}\n\n",
+             SCE_SM_FN static const {} *{thunk}(void *{C11_USER_DATA}) {{\n    \
+             {machine} *{C11_THUNK_MACHINE} = ({machine} *){C11_USER_DATA};\n    \
+             return {C11_THUNK_MACHINE}->trace_host.{method}({C11_THUNK_MACHINE}->trace_host.user_data);\n}}\n\n",
             child.child_interface
         ));
         install.push_str(&format!("    sm->actions.{method} = {thunk};\n"));
@@ -2274,9 +2341,9 @@ fn c11_trace_calls(
         let thunk = format!("trace_port_input_{method}");
         out.push_str(&format!(
             "/* An input, which is no act: handed on untold. */\n\
-             SCE_SM_FN static {ty} {thunk}(void *user_data) {{\n    \
-             {machine} *sm = ({machine} *)user_data;\n    \
-             return sm->trace_host.{method}(sm->trace_host.user_data);\n}}\n\n"
+             SCE_SM_FN static {ty} {thunk}(void *{C11_USER_DATA}) {{\n    \
+             {machine} *{C11_THUNK_MACHINE} = ({machine} *){C11_USER_DATA};\n    \
+             return {C11_THUNK_MACHINE}->trace_host.{method}({C11_THUNK_MACHINE}->trace_host.user_data);\n}}\n\n"
         ));
         install.push_str(&format!("    sm->actions.{method} = {thunk};\n"));
     }
@@ -2297,7 +2364,7 @@ fn c11_told_argument(key: &str, id: &str, ty: &EntryType) -> String {
     match ty {
         EntryType::Scalar(scalar) => c11_told_value(key, id, scalar),
         EntryType::Optional { elem } => format!(
-            "if ({id}.present) {{ {} }} else {{ sce_trace_argument_null(&sm->trace, \"{key}\"); }}",
+            "if ({id}.present) {{ {} }} else {{ sce_trace_argument_null(&{C11_THUNK_MACHINE}->trace, \"{key}\"); }}",
             c11_told_value(key, &format!("{id}.value"), elem)
         ),
     }
@@ -2308,7 +2375,7 @@ fn c11_told_argument(key: &str, id: &str, ty: &EntryType) -> String {
 /// `<id>_len`.
 fn c11_told_value(key: &str, expr: &str, ty: &SceType) -> String {
     let told = |kind: &str, value: String| {
-        format!("sce_trace_argument_{kind}(&sm->trace, \"{key}\", {value});")
+        format!("sce_trace_argument_{kind}(&{C11_THUNK_MACHINE}->trace, \"{key}\", {value});")
     };
     match ty {
         SceType::Bool => told("bool", expr.to_string()),
@@ -2328,6 +2395,16 @@ fn c11_told_value(key: &str, expr: &str, ty: &SceType) -> String {
         ),
     }
 }
+
+/// The name a C11 traced thunk's first parameter and a host's act in the table
+/// of acts are given for the `user_data` they are handed back: in the space of
+/// the generator's own names ([`host_parameter_taken`]), as a parameter the
+/// document names sits beside it in one parameter list.
+const C11_USER_DATA: &str = "sce_user_data";
+
+/// The machine a C11 traced thunk reads its `user_data` as, a local beside the
+/// act's parameters, in the space of the generator's own names.
+const C11_THUNK_MACHINE: &str = "sce_sm";
 
 /// docs/adr/0156, D17: the host a Go machine whose trace port is on calls in
 /// place of its own, so the step that makes a call of the host is told it, as a
@@ -2355,7 +2432,7 @@ fn go_trace_calls(
     let mut methods = String::new();
     if has_duty {
         methods.push_str(&format!(
-            "func (a *{traced}) Realization() sce.ActionRealization {{\n\treturn a.host.Realization()\n}}\n\n"
+            "func (sceTraced *{traced}) Realization() sce.ActionRealization {{\n\treturn sceTraced.host.Realization()\n}}\n\n"
         ));
     }
     for (name, sig) in sigs {
@@ -2369,19 +2446,19 @@ fn go_trace_calls(
         let told = if sig.is_empty() {
             "\"\"".to_string()
         } else {
-            body.push_str("\targuments := sce.NewJSONObject()\n");
+            body.push_str("\tsceArguments := sce.NewJSONObject()\n");
             for (n, t) in sig {
                 body.push_str(&format!(
-                    "\targuments.Set(\"{}\", {})\n",
+                    "\tsceArguments.Set(\"{}\", {})\n",
                     filters::escape_go(n.clone()),
                     go_told_argument(&param_ident(lang, n), t)
                 ));
             }
-            "sce.WriteJSON(arguments)".to_string()
+            "sce.WriteJSON(sceArguments)".to_string()
         };
         methods.push_str(&format!(
-            "func (a *{traced}) {method}({}) {{\n{body}\ta.tell(\"{}\", {told})\n\
-             \ta.host.{method}({})\n}}\n\n",
+            "func (sceTraced *{traced}) {method}({}) {{\n{body}\tsceTraced.tell(\"{}\", {told})\n\
+             \tsceTraced.host.{method}({})\n}}\n\n",
             params.join(", "),
             filters::escape_go(name.clone()),
             args.join(", ")
@@ -2390,14 +2467,14 @@ fn go_trace_calls(
     for child in children {
         let method = method_name(lang, &child.operation);
         methods.push_str(&format!(
-            "func (a *{traced}) {method}() {} {{\n\treturn a.host.{method}()\n}}\n\n",
+            "func (sceTraced *{traced}) {method}() {} {{\n\treturn sceTraced.host.{method}()\n}}\n\n",
             child.child_interface
         ));
     }
     for input in inputs {
         let HostInput { method, ty, .. } = input;
         methods.push_str(&format!(
-            "func (a *{traced}) {method}() {ty} {{\n\treturn a.host.{method}()\n}}\n\n"
+            "func (sceTraced *{traced}) {method}() {ty} {{\n\treturn sceTraced.host.{method}()\n}}\n\n"
         ));
     }
     format!(
@@ -2602,15 +2679,15 @@ fn kotlin_trace_calls(
         let told = if sig.is_empty() {
             "null".to_string()
         } else {
-            body.push_str("        val arguments = LinkedHashMap<String, Any?>()\n");
+            body.push_str("        val sceArguments = LinkedHashMap<String, Any?>()\n");
             for (n, t) in sig {
                 body.push_str(&format!(
-                    "        arguments[\"{}\"] = {}\n",
+                    "        sceArguments[\"{}\"] = {}\n",
                     filters::escape_kotlin(n.clone()),
                     kotlin_told_argument(&param_ident(lang, n), t)
                 ));
             }
-            "Json.write(arguments)".to_string()
+            "Json.write(sceArguments)".to_string()
         };
         methods.push_str(&format!(
             "\n    override fun {method}({}) {{\n{body}        sceTell(\"{}\", {told})\n        \
@@ -2851,16 +2928,16 @@ fn cpp_trace_calls(
         let tell = if sig.is_empty() {
             format!("        tell_(\"{act}\", std::nullopt);\n")
         } else {
-            let mut body = "        ::SCE::Saved::JsonObject arguments;\n".to_string();
+            let mut body = "        ::SCE::Saved::JsonObject sceArguments;\n".to_string();
             for (n, t) in sig {
                 body.push_str(&format!(
-                    "        arguments.set(\"{}\", {});\n",
+                    "        sceArguments.set(\"{}\", {});\n",
                     filters::escape_cpp(n.clone()),
                     cpp_told_argument(&param_ident(lang, n), t)
                 ));
             }
             body.push_str(&format!(
-                "        tell_(\"{act}\", ::SCE::Saved::writeJson(::SCE::Saved::JsonValue(std::move(arguments))));\n"
+                "        tell_(\"{act}\", ::SCE::Saved::writeJson(::SCE::Saved::JsonValue(std::move(sceArguments))));\n"
             ));
             body
         };
@@ -4011,7 +4088,7 @@ fn build_interface(
             // host-processor registry already uses, so a C host meets one
             // convention rather than two.
             for (name, sig) in sigs {
-                let mut params = vec!["void *user_data".to_string()];
+                let mut params = vec![format!("void *{C11_USER_DATA}")];
                 params.extend(plist(sig));
                 methods.push_str(&format!(
                     "    void (*{})({});\n",
@@ -4158,7 +4235,7 @@ fn swift_recording_host(
         source_inits.push_str(&format!("        self.{source} = {source}\n"));
         cases.push_str(&format!("        case {method}\n"));
         methods.push_str(&format!(
-            "\n    public func {method}() -> any {} {{\n        calls.append(.{method})\n        \
+            "\n    public func {method}() -> any {} {{\n        self.calls.append(.{method})\n        \
              return {source}()\n    }}\n",
             child.child_interface
         ));
@@ -4181,7 +4258,7 @@ fn swift_recording_host(
         };
         cases.push_str(&case);
         methods.push_str(&format!(
-            "\n    public func {method}({}) {{\n        calls.append({recorded})\n    }}\n",
+            "\n    public func {method}({}) {{\n        self.calls.append({recorded})\n    }}\n",
             params.join(", ")
         ));
     }
@@ -4284,7 +4361,7 @@ fn kotlin_recording_host(
         ));
         variants.push_str(&format!("        data object {variant} : Call\n"));
         overrides.push_str(&format!(
-            "    override fun {method}(): {} {{\n        recorded += Call.{variant}\n        \
+            "    override fun {method}(): {} {{\n        sceRecorded += Call.{variant}\n        \
              return {source}()\n    }}\n",
             child.child_interface
         ));
@@ -4330,7 +4407,7 @@ fn kotlin_recording_host(
         if params.is_empty() {
             variants.push_str(&format!("        data object {variant} : Call\n"));
             overrides.push_str(&format!(
-                "    override fun {method}() {{\n        recorded += Call.{variant}\n    }}\n"
+                "    override fun {method}() {{\n        sceRecorded += Call.{variant}\n    }}\n"
             ));
         } else {
             variants.push_str(&format!(
@@ -4338,7 +4415,7 @@ fn kotlin_recording_host(
                 fields.join(", ")
             ));
             overrides.push_str(&format!(
-                "    override fun {method}({}) {{\n        recorded += Call.{variant}({})\n    }}\n",
+                "    override fun {method}({}) {{\n        sceRecorded += Call.{variant}({})\n    }}\n",
                 params.join(", "),
                 args.join(", ")
             ));
@@ -4368,11 +4445,11 @@ fn kotlin_recording_host(
          * has run; each call is compared by value.\n */\n\
          class Recording{interface_name}{constructor} : {interface_name} {{\n    \
          /** One recorded host call. */\n    sealed interface Call {{\n{variants}    }}\n\n    \
-         private val recorded = mutableListOf<Call>()\n\n    \
+         private val sceRecorded = mutableListOf<Call>()\n\n    \
          /** Every call so far, oldest first. */\n    \
-         val calls: List<Call>\n        get() = recorded.toList()\n\n    \
+         val calls: List<Call>\n        get() = sceRecorded.toList()\n\n    \
          /** Forget the calls recorded so far. */\n    \
-         fun clear() {{\n        recorded.clear()\n    }}\n\n{held}{overrides}}}\n"
+         fun clear() {{\n        sceRecorded.clear()\n    }}\n\n{held}{overrides}}}\n"
     )
 }
 
@@ -4470,7 +4547,7 @@ fn rust_recording_host(
         if sig.is_empty() {
             variants.push_str(&format!("    {variant},\n"));
             told_arms.push_str(&format!(
-                "                {interface_name}Call::{variant} => tell(\"{told_name}\", None),\n"
+                "                {interface_name}Call::{variant} => sce_tell(\"{told_name}\", None),\n"
             ));
             methods.push_str(&format!(
                 "    fn {method}(&mut self) {{\n        self.calls.push({interface_name}Call::{variant});\n    }}\n"
@@ -4527,9 +4604,9 @@ fn rust_recording_host(
         let bound: Vec<String> = sig.iter().map(|(n, _)| param_ident(lang, n)).collect();
         told_arms.push_str(&format!(
             "                {interface_name}Call::{variant} {{ {} }} => {{\n                    \
-             let arguments = ::sce_rust_runtime::json::write(&::sce_rust_runtime::json::Value::Object(vec![\n\
+             let sce_arguments = ::sce_rust_runtime::json::write(&::sce_rust_runtime::json::Value::Object(vec![\n\
              {}                    ]));\n                    \
-             tell(\"{told_name}\", Some(&arguments));\n                }}\n",
+             sce_tell(\"{told_name}\", Some(&sce_arguments));\n                }}\n",
             bound.join(", "),
             saved.concat()
         ));
@@ -4543,7 +4620,7 @@ fn rust_recording_host(
     // yet, told once, oldest first.
     if !sigs.is_empty() {
         methods.push_str(&format!(
-            "    fn told_calls(&mut self, tell: &mut dyn FnMut(&'static str, Option<&str>)) {{\n        \
+            "    fn told_calls(&mut self, sce_tell: &mut dyn FnMut(&'static str, Option<&str>)) {{\n        \
              for call in self.calls.iter().skip(self.told) {{\n            \
              match call {{\n{told_arms}            }}\n        }}\n        \
              self.told = self.calls.len();\n    }}\n"
@@ -5357,7 +5434,7 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains("recorded += Call.AppendFragment(payload.toList(), offset)"),
+            out.contains("sceRecorded += Call.AppendFragment(payload.toList(), offset)"),
             "{out}"
         );
         assert!(out.contains("data object ResetSlot : Call"), "{out}");
@@ -5399,7 +5476,7 @@ mod tests {
         assert!(
             out.contains(
                 "override fun actionsForWorker(): WorkerActions {\n        \
-                 recorded += Call.ActionsForWorker\n        return actionsForWorkerSource()\n    }"
+                 sceRecorded += Call.ActionsForWorker\n        return actionsForWorkerSource()\n    }"
             ),
             "the question is recorded, then answered:\n{out}"
         );
@@ -5509,7 +5586,7 @@ mod tests {
             &[],
         );
         let act = out
-            .find("void (*reset_slot)(void *user_data);")
+            .find("void (*reset_slot)(void *sce_user_data);")
             .expect(&out);
         let factory = out
             .find("const worker_actions_t *(*actions_for_worker)(void *user_data);")
@@ -5660,15 +5737,15 @@ mod tests {
         }];
         let out = rust_recording_host("MActions", &sigs, &children, false, &[]);
         for needle in [
-            "fn told_calls(&mut self, tell: &mut dyn FnMut(&'static str, Option<&str>)) {\n        \
+            "fn told_calls(&mut self, sce_tell: &mut dyn FnMut(&'static str, Option<&str>)) {\n        \
              for call in self.calls.iter().skip(self.told) {",
             "MActionsCall::AppendFragment { payload, offset } => {",
             "(\"payload\".to_string(), ::sce_rust_runtime::saved_state::bytes_to_saved(payload)),",
             "(\"offset\".to_string(), ::sce_rust_runtime::saved_state::SavedValue::to_saved(offset)),",
-            "tell(\"append_fragment\", Some(&arguments));",
+            "sce_tell(\"append_fragment\", Some(&sce_arguments));",
             "(\"blob\".to_string(), ::sce_rust_runtime::saved_state::optional_to_saved(blob.as_deref(), \
              ::sce_rust_runtime::saved_state::bytes_to_saved)),",
-            "MActionsCall::ResetSlot => tell(\"reset_slot\", None),",
+            "MActionsCall::ResetSlot => sce_tell(\"reset_slot\", None),",
             "MActionsCall::ActionsForWorker => {}",
             "self.told = self.calls.len();",
             "self.calls.clear();\n        self.told = 0;",
@@ -5685,6 +5762,182 @@ mod tests {
         );
         let idle = rust_recording_host("MActions", &BTreeMap::new(), &children, false, &[]);
         assert!(!idle.contains("fn told_calls"), "{idle}");
+    }
+
+    /// A C11 act takes the table's `user_data` back first, in the parameter list
+    /// the document's arguments are declared in, so the generator names that
+    /// parameter, and the machine its traced thunk reads it as, in its own space
+    /// (`C11_USER_DATA`, `C11_THUNK_MACHINE`): an argument the document names
+    /// `user_data`, or `sm`, is one more parameter of the act, in the table and
+    /// in the thunk, and no list declares a name twice. Turns red if the act's
+    /// first parameter, or the thunk's, is named `user_data` again, or the thunk
+    /// reads the machine as `sm`.
+    #[test]
+    fn a_c11_act_takes_an_argument_named_as_the_user_data_its_table_hands_back() {
+        let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
+        sigs.insert(
+            "forward".to_string(),
+            vec![
+                ("sm".to_string(), EntryType::Scalar(SceType::Uint16)),
+                ("user_data".to_string(), EntryType::Scalar(SceType::Bytes)),
+            ],
+        );
+        let declared_once = |list: &str| {
+            let names: Vec<&str> = list
+                .split(", ")
+                .map(|param| {
+                    param
+                        .rsplit(|c: char| c == ' ' || c == '*')
+                        .next()
+                        .expect("a named parameter")
+                })
+                .collect();
+            let distinct: BTreeSet<&str> = names.iter().copied().collect();
+            assert_eq!(distinct.len(), names.len(), "each name once in ({list})");
+        };
+        let interface = build_interface(Language::C11, "m_actions_t", None, &sigs, &[], false, &[]);
+        let member =
+            "    void (*forward)(void *sce_user_data, uint16_t sm, const uint8_t *user_data, \
+                      size_t user_data_len);\n";
+        assert!(interface.contains(member), "{interface}");
+        declared_once(&member["    void (*forward)(".len()..member.len() - ");\n".len()]);
+        let traced = c11_trace_calls("m", &sigs, &[], &[]);
+        let thunk =
+            "SCE_SM_FN static void trace_port_act_forward(void *sce_user_data, uint16_t sm, \
+                     const uint8_t *user_data, size_t user_data_len) {\n    \
+                     m_t *sce_sm = (m_t *)sce_user_data;\n";
+        assert!(traced.contains(thunk), "{traced}");
+        declared_once(
+            &thunk["SCE_SM_FN static void trace_port_act_forward(".len()
+                ..thunk
+                    .find(") {")
+                    .expect("the thunk's parameter list closes")],
+        );
+        for needle in [
+            "sce_trace_argument_uint(&sce_sm->trace, \"sm\", (uint64_t)sm);",
+            "sce_trace_argument_bytes(&sce_sm->trace, \"user_data\", user_data, user_data_len);",
+            "sce_sm->trace_host.forward(sce_sm->trace_host.user_data, sm, user_data, user_data_len);",
+        ] {
+            assert!(traced.contains(needle), "`{needle}` in:\n{traced}");
+        }
+    }
+
+    /// The names the generator gives in the body of a traced host and of a
+    /// recorder, beside an act's parameters, are in its own space, so an act may
+    /// take a parameter named as each name those bodies used to give: the Go
+    /// receiver `a`, the `arguments` a traced Go, Kotlin and C++ host builds, the
+    /// Rust recorder's `tell`, the Kotlin recorder's `recorded` and the Swift
+    /// recorder's `calls`. Each body reads the parameter as the argument and its
+    /// own name as its own. Turns red if one of them is given its old name back.
+    #[test]
+    fn a_traced_host_and_a_recorder_hold_their_own_names_apart_from_an_acts_parameters() {
+        let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
+        sigs.insert(
+            "forward".to_string(),
+            vec![
+                ("a".to_string(), EntryType::Scalar(SceType::Uint32)),
+                ("arguments".to_string(), EntryType::Scalar(SceType::Uint32)),
+                ("tell".to_string(), EntryType::Scalar(SceType::Uint32)),
+                ("recorded".to_string(), EntryType::Scalar(SceType::Uint32)),
+                ("calls".to_string(), EntryType::Scalar(SceType::Uint32)),
+            ],
+        );
+        let go = go_trace_calls("M", "MActions", &sigs, &[], false, &[]);
+        for needle in [
+            "func (sceTraced *tracedMActions) Forward(a uint32, arguments uint32, tell uint32, \
+             recorded uint32, calls uint32) {\n\tsceArguments := sce.NewJSONObject()\n",
+            "\tsceArguments.Set(\"a\", sce.SavedWriteUint32(a))\n",
+            "\tsceArguments.Set(\"arguments\", sce.SavedWriteUint32(arguments))\n",
+            "\tsceTraced.tell(\"forward\", sce.WriteJSON(sceArguments))\n\
+             \tsceTraced.host.Forward(a, arguments, tell, recorded, calls)\n}",
+        ] {
+            assert!(go.contains(needle), "`{needle}` in:\n{go}");
+        }
+        let kotlin = kotlin_trace_calls("MActions", &sigs, &[], false, &[]);
+        for needle in [
+            "        val sceArguments = LinkedHashMap<String, Any?>()\n",
+            "        sceArguments[\"arguments\"] = SavedValues.of(arguments)\n",
+            "        sceTell(\"forward\", Json.write(sceArguments))\n",
+        ] {
+            assert!(kotlin.contains(needle), "`{needle}` in:\n{kotlin}");
+        }
+        let cpp = cpp_trace_calls("MActions", &sigs, &[], false, &[], "");
+        for needle in [
+            "        ::SCE::Saved::JsonObject sceArguments;\n",
+            "        sceArguments.set(\"arguments\", ::SCE::Saved::savedWriteUint32(arguments));\n",
+            "::SCE::Saved::writeJson(::SCE::Saved::JsonValue(std::move(sceArguments))));\n",
+        ] {
+            assert!(cpp.contains(needle), "`{needle}` in:\n{cpp}");
+        }
+        let rust = rust_recording_host("MActions", &sigs, &[], false, &[]);
+        for needle in [
+            "fn told_calls(&mut self, sce_tell: &mut dyn FnMut(&'static str, Option<&str>)) {",
+            "MActionsCall::Forward { a, arguments, tell, recorded, calls } => {",
+            "(\"tell\".to_string(), ::sce_rust_runtime::saved_state::SavedValue::to_saved(tell)),",
+            "sce_tell(\"forward\", Some(&sce_arguments));",
+        ] {
+            assert!(rust.contains(needle), "`{needle}` in:\n{rust}");
+        }
+        let kotlin = kotlin_recording_host("MActions", &sigs, &[], false, &[]);
+        assert!(
+            kotlin.contains(
+                "        sceRecorded += Call.Forward(a, arguments, tell, recorded, calls)\n"
+            ),
+            "{kotlin}"
+        );
+        let swift = swift_recording_host("MActions", &sigs, &[], false, &[]);
+        assert!(
+            swift.contains(
+                "        self.calls.append(.forward(a, arguments, tell, recorded, calls))\n"
+            ),
+            "{swift}"
+        );
+    }
+
+    /// A document's argument is refused where the generator could not hold it
+    /// apart (`host_parameter_taken`): a name in the generator's own space, in
+    /// any backend's spelling, and a name of the runtime a lane's body reads
+    /// unqualified, in that lane's spelling; every other name, the ones the
+    /// generator once gave beside the parameters among them, is taken. Turns red
+    /// if the space or a lane's runtime names are dropped, or if a name outside
+    /// them is refused.
+    #[test]
+    fn a_host_parameter_is_refused_only_where_the_generator_cannot_hold_it_apart() {
+        for (name, language, spelled) in [
+            ("sce", Language::Rust, "sce"),
+            ("sce_host", Language::Rust, "sce_host"),
+            ("_sce_tell", Language::Rust, "_sce_tell"),
+            ("sceArguments", Language::Rust, "sce_arguments"),
+            ("optional", Language::Go, "optional"),
+            ("Json", Language::Kotlin, "Json"),
+            ("LinkedHashMap", Language::Kotlin, "LinkedHashMap"),
+            ("SavedValues", Language::Kotlin, "SavedValues"),
+            ("Call", Language::Kotlin, "Call"),
+            ("writeJSON", Language::Swift, "writeJSON"),
+        ] {
+            assert_eq!(
+                host_parameter_taken(name),
+                Some((language, spelled.to_string())),
+                "a parameter `{name}`"
+            );
+        }
+        for name in [
+            "user_data",
+            "sm",
+            "a",
+            "arguments",
+            "tell",
+            "recorded",
+            "calls",
+            "host",
+            "scene",
+            "sceptre",
+            "json",
+            "call",
+            "saved_values",
+        ] {
+            assert_eq!(host_parameter_taken(name), None, "a parameter `{name}`");
+        }
     }
 
     /// docs/adr/0156, D17: a C11 machine with its trace port on calls, in place
@@ -5729,20 +5982,20 @@ mod tests {
         }];
         let out = c11_trace_calls("m", &sigs, &children, &inputs);
         for needle in [
-            "SCE_SM_FN static void trace_port_act_append_fragment(void *user_data, const uint8_t *payload, \
-             size_t payload_len, uint32_t offset, int64_t total) {\n    m_t *sm = (m_t *)user_data;",
-            "sce_trace_called(&sm->trace, \"append_fragment\", true);",
-            "sce_trace_argument_bytes(&sm->trace, \"payload\", payload, payload_len);",
-            "sce_trace_argument_uint(&sm->trace, \"offset\", (uint64_t)offset);",
-            "sce_trace_argument_int64(&sm->trace, \"total\", total);",
-            "sm->trace_host.append_fragment(sm->trace_host.user_data, payload, payload_len, offset, total);",
-            "sce_trace_called(&sm->trace, \"reset_slot\", false);\n    \
-             sm->trace_host.reset_slot(sm->trace_host.user_data);",
-            "if (day.present) { sce_trace_argument_int(&sm->trace, \"day\", (int64_t)day.value); } \
-             else { sce_trace_argument_null(&sm->trace, \"day\"); }",
-            "return sm->trace_host.actions_for_worker(sm->trace_host.user_data);",
-            "SCE_SM_FN static uint8_t trace_port_input_level(void *user_data) {",
-            "return sm->trace_host.level(sm->trace_host.user_data);",
+            "SCE_SM_FN static void trace_port_act_append_fragment(void *sce_user_data, const uint8_t *payload, \
+             size_t payload_len, uint32_t offset, int64_t total) {\n    m_t *sce_sm = (m_t *)sce_user_data;",
+            "sce_trace_called(&sce_sm->trace, \"append_fragment\", true);",
+            "sce_trace_argument_bytes(&sce_sm->trace, \"payload\", payload, payload_len);",
+            "sce_trace_argument_uint(&sce_sm->trace, \"offset\", (uint64_t)offset);",
+            "sce_trace_argument_int64(&sce_sm->trace, \"total\", total);",
+            "sce_sm->trace_host.append_fragment(sce_sm->trace_host.user_data, payload, payload_len, offset, total);",
+            "sce_trace_called(&sce_sm->trace, \"reset_slot\", false);\n    \
+             sce_sm->trace_host.reset_slot(sce_sm->trace_host.user_data);",
+            "if (day.present) { sce_trace_argument_int(&sce_sm->trace, \"day\", (int64_t)day.value); } \
+             else { sce_trace_argument_null(&sce_sm->trace, \"day\"); }",
+            "return sce_sm->trace_host.actions_for_worker(sce_sm->trace_host.user_data);",
+            "SCE_SM_FN static uint8_t trace_port_input_level(void *sce_user_data) {",
+            "return sce_sm->trace_host.level(sce_sm->trace_host.user_data);",
             "sm->trace_host = sm->actions;\n",
             "    sm->actions.append_fragment = trace_port_act_append_fragment;\n",
             "    sm->actions.actions_for_worker = trace_port_child_actions_for_worker;\n",
@@ -5752,8 +6005,8 @@ mod tests {
             assert!(out.contains(needle), "`{needle}` in:\n{out}");
         }
         assert!(
-            !out.contains("sce_trace_called(&sm->trace, \"actions_for_worker")
-                && !out.contains("sce_trace_called(&sm->trace, \"level"),
+            !out.contains("sce_trace_called(&sce_sm->trace, \"actions_for_worker")
+                && !out.contains("sce_trace_called(&sce_sm->trace, \"level"),
             "a question that is no act is not told:\n{out}"
         );
         assert_eq!(
@@ -5809,17 +6062,17 @@ mod tests {
         let out = go_trace_calls("M", "MActions", &sigs, &children, true, &inputs);
         for needle in [
             "type tracedMActions struct {\n\thost MActions\n\ttell func(name, arguments string)\n}",
-            "func (a *tracedMActions) Realization() sce.ActionRealization {\n\treturn a.host.Realization()\n}",
-            "func (a *tracedMActions) AppendFragment(payload []byte, offset uint32, total int64) {\n\
-             \targuments := sce.NewJSONObject()\n\
-             \targuments.Set(\"payload\", sce.SavedWriteBytes(payload))\n\
-             \targuments.Set(\"offset\", sce.SavedWriteUint32(offset))\n\
-             \targuments.Set(\"total\", sce.SavedWriteInt64(total))\n\
-             \ta.tell(\"append_fragment\", sce.WriteJSON(arguments))\n\
-             \ta.host.AppendFragment(payload, offset, total)\n}",
-            "func (a *tracedMActions) ResetSlot() {\n\ta.tell(\"reset_slot\", \"\")\n\ta.host.ResetSlot()\n}",
-            "\targuments.Set(\"day\", optional.Wire(day, sce.SavedWriteInt32))\n",
-            "func (a *tracedMActions) Level() uint8 {\n\treturn a.host.Level()\n}",
+            "func (sceTraced *tracedMActions) Realization() sce.ActionRealization {\n\treturn sceTraced.host.Realization()\n}",
+            "func (sceTraced *tracedMActions) AppendFragment(payload []byte, offset uint32, total int64) {\n\
+             \tsceArguments := sce.NewJSONObject()\n\
+             \tsceArguments.Set(\"payload\", sce.SavedWriteBytes(payload))\n\
+             \tsceArguments.Set(\"offset\", sce.SavedWriteUint32(offset))\n\
+             \tsceArguments.Set(\"total\", sce.SavedWriteInt64(total))\n\
+             \tsceTraced.tell(\"append_fragment\", sce.WriteJSON(sceArguments))\n\
+             \tsceTraced.host.AppendFragment(payload, offset, total)\n}",
+            "func (sceTraced *tracedMActions) ResetSlot() {\n\tsceTraced.tell(\"reset_slot\", \"\")\n\tsceTraced.host.ResetSlot()\n}",
+            "\tsceArguments.Set(\"day\", optional.Wire(day, sce.SavedWriteInt32))\n",
+            "func (sceTraced *tracedMActions) Level() uint8 {\n\treturn sceTraced.host.Level()\n}",
             "func (p *MPolicy) TellTraceCalls(tell func(name, arguments string)) {\n\
              \ttraced, wrapped := p.actions.(*tracedMActions)\n",
             "\tcase tell == nil && wrapped:\n\t\tp.actions = traced.host\n",
@@ -5830,12 +6083,13 @@ mod tests {
         }
         assert!(
             out.contains(&format!(
-                "func (a *tracedMActions) ActionsForWorker() {worker} {{\n\treturn a.host.ActionsForWorker()\n}}"
+                "func (sceTraced *tracedMActions) ActionsForWorker() {worker} {{\n\treturn sceTraced.host.ActionsForWorker()\n}}"
             )),
             "{out}"
         );
         assert!(
-            !out.contains("a.tell(\"actions_for_worker") && !out.contains("a.tell(\"level"),
+            !out.contains("sceTraced.tell(\"actions_for_worker")
+                && !out.contains("sceTraced.tell(\"level"),
             "a question that is no act is not told:\n{out}"
         );
         assert_eq!(
@@ -5973,15 +6227,15 @@ mod tests {
              private val sceTell: (String, String?) -> Unit,\n) : MActions {\n",
             "    override val realization: ActionRealization\n        get() = sceHost.realization\n",
             "    override fun appendFragment(payload: ",
-            "        val arguments = LinkedHashMap<String, Any?>()\n        \
-             arguments[\"payload\"] = SavedValues.of(payload)\n        \
-             arguments[\"offset\"] = SavedValues.of(offset)\n        \
-             arguments[\"total\"] = SavedValues.of(total)\n        \
-             sceTell(\"append_fragment\", Json.write(arguments))\n        \
+            "        val sceArguments = LinkedHashMap<String, Any?>()\n        \
+             sceArguments[\"payload\"] = SavedValues.of(payload)\n        \
+             sceArguments[\"offset\"] = SavedValues.of(offset)\n        \
+             sceArguments[\"total\"] = SavedValues.of(total)\n        \
+             sceTell(\"append_fragment\", Json.write(sceArguments))\n        \
              sceHost.appendFragment(payload, offset, total)\n    }\n",
             "    override fun resetSlot() {\n        sceTell(\"reset_slot\", null)\n        \
              sceHost.resetSlot()\n    }\n",
-            "        arguments[\"day\"] = SavedValues.optional(day) { SavedValues.of(it) }\n",
+            "        sceArguments[\"day\"] = SavedValues.optional(day) { SavedValues.of(it) }\n",
             "    override fun level(): UByte = sceHost.level()\n",
             "        fun told(actions: MActions, tell: ((String, String?) -> Unit)?): MActions {\n            \
              val host = if (actions is TracedMActions) actions.sceHost else actions\n            \
@@ -6128,12 +6382,12 @@ mod tests {
             "    SCE::ActionRealization realization() const override {\n        \
              return host_.realization();\n    }\n",
             "    void appendFragment(",
-            ") override {\n        ::SCE::Saved::JsonObject arguments;\n        \
-             arguments.set(\"payload\", ::SCE::Saved::savedWriteBytes(payload));\n        \
-             arguments.set(\"offset\", ::SCE::Saved::savedWriteUint32(offset));\n        \
-             arguments.set(\"total\", ::SCE::Saved::savedWriteInt64(total));\n        \
+            ") override {\n        ::SCE::Saved::JsonObject sceArguments;\n        \
+             sceArguments.set(\"payload\", ::SCE::Saved::savedWriteBytes(payload));\n        \
+             sceArguments.set(\"offset\", ::SCE::Saved::savedWriteUint32(offset));\n        \
+             sceArguments.set(\"total\", ::SCE::Saved::savedWriteInt64(total));\n        \
              tell_(\"append_fragment\", \
-             ::SCE::Saved::writeJson(::SCE::Saved::JsonValue(std::move(arguments))));\n        \
+             ::SCE::Saved::writeJson(::SCE::Saved::JsonValue(std::move(sceArguments))));\n        \
              host_.appendFragment(payload, offset, total);\n    }\n",
             "    void resetSlot() override {\n        tell_(\"reset_slot\", std::nullopt);\n        \
              host_.resetSlot();\n    }\n",
@@ -6321,7 +6575,7 @@ mod tests {
         let out = build_interface(Language::C11, "m_actions_t", None, &sigs, &[], false, &[]);
         assert!(
             out.contains(
-                "    void (*show)(void *user_data, sce_optional_int32_t day, \
+                "    void (*show)(void *sce_user_data, sce_optional_int32_t day, \
                  sce_optional_bool_t urgent, sce_optional_float64_t ratio);\n"
             ),
             "{out}"
@@ -6349,7 +6603,7 @@ mod tests {
         for needle in [
             "data class Show(val day: Int?, val note: String?, val blob: List<Byte>?, \
              val urgent: Boolean?) : Call",
-            "recorded += Call.Show(day, note, blob?.toList(), urgent)",
+            "sceRecorded += Call.Show(day, note, blob?.toList(), urgent)",
         ] {
             assert!(kotlin.contains(needle), "`{needle}` in:\n{kotlin}");
         }

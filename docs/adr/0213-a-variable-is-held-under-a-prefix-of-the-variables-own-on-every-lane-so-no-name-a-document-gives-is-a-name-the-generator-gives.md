@@ -901,3 +901,47 @@ The tests, each of which reads the generator's names from the generator:
   (`tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp`): the one of these that runs the
   engine. Variables named `SceStatic`, `SceStaticInstalled`, `SceTurn`, `sceWrote` and `sceOutcome` are
   counted, appended to and read back, with the library beside them.
+
+## Amendment, 2026-12-09: the parameters of a host operation (D13)
+
+- Requested by: a fixture of a link that lends its frame's slot to a duty. The duty `forward` takes an argument
+  `user_data`, and the C11 machine generated from it does not compile: the table's member declares
+  `void (*forward)(void *user_data, uint16_t source, uint16_t target, const uint8_t *user_data, size_t
+  user_data_len)`, two parameters of one name. The document was accepted.
+- What each lane writes in the scope of a host operation's parameters, read off `forge/native_action.rs`:
+  - C11: the first parameter of an act, which the table's `user_data` is handed back in, and the machine a
+    traced thunk reads it as, `sm`;
+  - Go: the receiver `a` and the local `arguments` of the traced host, the packages `sce` and `optional`;
+  - Kotlin: the local `arguments` of the traced host and `Json`, `SavedValues`, `LinkedHashMap` of its runtime;
+    the recorder's `recorded` and the type of its calls, `Call`;
+  - C++: the local `arguments` of the traced host (its runtime is read under `::SCE::`, its members end in `_`,
+    which no parameter's spelling does);
+  - Python: `self` (a word Rust reserves, so refused already) and the `_sce_` names of the traced host;
+  - Swift: `SavedValues` and `writeJSON` of its runtime; the recorder's `calls`, read unqualified;
+  - Rust: the recorder's `tell`, which a variant's fields, bound by their names, hid, and its `arguments`.
+- **D13. A host operation's parameter keeps the document's name; the generator's names beside it are in a space
+  of the generator's own, and that space is refused to a parameter.** The space is `sce` and every name whose
+  first word is `sce`: `sce_user_data` and `sce_sm` in C11, `sceTraced` and `sceArguments` in Go,
+  `sceArguments` and `sceRecorded` in Kotlin, `sceArguments` in C++, `sce_tell` and `sce_arguments` in Rust, as
+  the traced Kotlin, Swift and Python hosts already held `sceHost`, `sceTell` and `_sce_host`. The Swift
+  recorder reads its calls as `self.calls`. A name of a runtime a body reads unqualified cannot be moved into
+  that space, since it is the runtime's name, and a qualified one reads a first word a parameter could be named
+  too: the few there are (Go `optional`, Kotlin `Call`, `Json`, `LinkedHashMap`, `SavedValues`, Swift
+  `SavedValues`, `writeJSON`) are refused as they are. Either is refused at parse for every backend at once,
+  as `validation/reserved-code-identifier` with the reason in the message, where `<sce:arg name>` is written
+  (`scxml_identifier::host_operation_parameter`, `native_action::host_parameter_taken`). An argument of a call
+  of a seam names its seam's parameter and is not held to this.
+- Why not D1's form for a variable: a variable's member is the generator's to name, so it is moved under the
+  variables' prefix and nothing is refused (D8). A parameter of a host operation is a name the host writes: the
+  parameter of the method a Kotlin, Swift or Python host overrides, which Kotlin and Python callers may name, and
+  the field of a recorded call a test compares. Prefixing it would change what every host writes, so the
+  document's name is kept and the generator's moves, which is the other textbook form (a reserved spelling, as
+  ISO C reserves `_X` to the implementation). D8 is unchanged for every name but a host operation's parameter.
+- Tests: `a_c11_act_takes_an_argument_named_as_the_user_data_its_table_hands_back`,
+  `a_traced_host_and_a_recorder_hold_their_own_names_apart_from_an_acts_parameters` and
+  `a_host_parameter_is_refused_only_where_the_generator_cannot_hold_it_apart` (`forge/native_action.rs`),
+  `a_host_acts_parameter_is_no_name_the_generator_gives_beside_it` (`scxml_identifier.rs`). The fixture
+  `tests/forge/conformance/link_events/link_events_carrier.scxml` names its argument `user_data`, and its Rust
+  and C11 tests hand the host the payload under that name.
+- Migration: the generated Go, Kotlin and Swift trees that hold a traced host or a recorder are generated again;
+  a C11 host's function takes its table's `user_data` under any name it chooses, so no host changes.

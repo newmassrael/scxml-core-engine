@@ -48,7 +48,7 @@ PY
 
 mutation_case "the recording host does not record the question" <<'PY'
 edit("sce-build/src/forge/native_action.rs",
-     "            \"    override fun {method}(): {} {{\\n        recorded += Call.{variant}\\n        \\\n             return {source}()\\n    }}\\n\",",
+     "            \"    override fun {method}(): {} {{\\n        sceRecorded += Call.{variant}\\n        \\\n             return {source}()\\n    }}\\n\",",
      "            \"    override fun {method}(): {} {{\\n        \\\n             return {source}()\\n    }}\\n\",")
 PY
 
