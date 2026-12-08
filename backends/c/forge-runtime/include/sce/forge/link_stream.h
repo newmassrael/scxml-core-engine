@@ -37,6 +37,14 @@
  * the piece is the caller's to hand it again. sce_link_deframe_feed is the
  * steps of a whole piece. The Rust reader has the whole piece alone, since the
  * inbox a Rust machine's link is pumped into takes every event.
+ *
+ * The reader is one, whichever way its bytes come (docs/adr/0111, amendment of
+ * 2026-12-08). It says what it asks its stream for next (sce_link_deframe_ask):
+ * the bytes that end the header it is reading, then those that end the frame
+ * the header states, so nothing it is given passes a frame's end; and it says
+ * what the bytes it was given ended (sce_link_deframe_stored). A step is that
+ * over a piece, copied into the slot; a world that writes where it is told is
+ * asked for the same bytes and copies none.
  */
 
 #ifndef SCE_FORGE_LINK_STREAM_H
@@ -149,6 +157,91 @@ static inline void sce_link_deframe_lose(sce_link_deframe_t *stream) {
     stream->skip = 0u;
 }
 
+/* What a stream's reader asks its stream for next (sce_link_deframe_ask):
+ * `len` bytes, at least one. With `skip` false they are the slot's bytes
+ * `at .. at + len`, the rest of the header being read or the rest of the frame
+ * its header states; with `skip` true they are bytes of an oversize frame,
+ * stored nowhere. */
+typedef struct {
+    bool skip;
+    size_t at;
+    size_t len;
+} sce_link_ask_t;
+
+/* What the reader asks its stream for next: no more than these bytes are its
+ * to take, so nothing it is given passes a frame's end. A lost stream is asked
+ * for nothing, which its caller sees first (`stream->lost`). */
+static inline sce_link_ask_t sce_link_deframe_ask(const sce_link_deframe_t *stream,
+                                                  const sce_link_header_length_t *length) {
+    sce_link_ask_t ask;
+    size_t goal;
+    if (stream->skip > 0u) {
+        ask.skip = true;
+        ask.at = 0u;
+        ask.len = stream->skip;
+        return ask;
+    }
+    goal = stream->held < length->header ? length->header : stream->want;
+    ask.skip = false;
+    ask.at = stream->held;
+    ask.len = goal > stream->held ? goal - stream->held : 0u;
+    return ask;
+}
+
+/* The reader was given `n` bytes of the oversize frame it reads past. */
+static inline void sce_link_deframe_skipped(sce_link_deframe_t *stream, size_t n) {
+    stream->skip = n < stream->skip ? stream->skip - n : 0u;
+}
+
+/* The reader was given the next `n` of the bytes it asked for, which are in
+ * `slot` where it asked for them: true, and what they ended in `*read`, or
+ * false while the header or the frame is not whole. `slot` is the room the
+ * instance receives into, at least a header long, whose length `slot_len` is
+ * the most a frame holds, and `header_ok` judges a header once it is whole,
+ * or none where it is NULL. */
+static inline bool sce_link_deframe_stored(sce_link_deframe_t *stream, const sce_link_header_length_t *length,
+                                           const uint8_t *slot, size_t slot_len, size_t n,
+                                           sce_link_header_ok_fn header_ok, void *ctx, sce_link_read_t *read) {
+    size_t header = length->header;
+    stream->held += n;
+    if (stream->want == 0u) {
+        size_t total = 0u;
+        if (stream->held < header) {
+            return false;
+        }
+        if (!sce_link_frame_length(length, slot, &total) || (header_ok != NULL && !header_ok(ctx, slot, header))) {
+            sce_link_deframe_lose(stream);
+            read->kind = SCE_LINK_READ_LOST;
+            read->bytes = slot;
+            read->len = header;
+            read->length = 0u;
+            return true;
+        }
+        if (total > slot_len) {
+            stream->held = 0u;
+            stream->skip = total - header;
+            read->kind = SCE_LINK_READ_OVERSIZE;
+            read->bytes = slot;
+            read->len = header;
+            read->length = total;
+            return true;
+        }
+        stream->want = total;
+        if (total > header) {
+            return false;
+        }
+    } else if (stream->held < stream->want) {
+        return false;
+    }
+    read->kind = SCE_LINK_READ_FRAME;
+    read->bytes = slot;
+    read->len = stream->want;
+    read->length = stream->want;
+    stream->held = 0u;
+    stream->want = 0u;
+    return true;
+}
+
 /* Read `piece`, the next bytes of the stream, into `slot`, the room the
  * instance receives into, whose length is the most a frame holds, up to the
  * first thing handed to `each`: a whole frame, an oversize frame or a lost
@@ -174,56 +267,19 @@ static inline size_t sce_link_deframe_step(sce_link_deframe_t *stream, const sce
         return at;
     }
     while (at < piece_len && !stream->lost) {
-        size_t goal;
-        size_t n;
-        if (stream->skip > 0u) {
-            n = stream->skip < piece_len - at ? stream->skip : piece_len - at;
-            stream->skip -= n;
+        sce_link_ask_t ask = sce_link_deframe_ask(stream, length);
+        size_t n = ask.len < piece_len - at ? ask.len : piece_len - at;
+        if (ask.skip) {
+            sce_link_deframe_skipped(stream, n);
             at += n;
             continue;
         }
-        goal = stream->held < header ? header : stream->want;
-        n = goal - stream->held < piece_len - at ? goal - stream->held : piece_len - at;
-        memcpy(slot + stream->held, piece + at, n);
-        stream->held += n;
+        memcpy(slot + ask.at, piece + at, n);
         at += n;
-        if (stream->held < goal) {
-            break;
+        if (sce_link_deframe_stored(stream, length, slot, slot_len, n, header_ok, ctx, &read)) {
+            each(ctx, &read);
+            return at;
         }
-        if (goal == header && stream->want == 0u) {
-            size_t total = 0u;
-            if (!sce_link_frame_length(length, slot, &total) || (header_ok != NULL && !header_ok(ctx, slot, header))) {
-                sce_link_deframe_lose(stream);
-                read.kind = SCE_LINK_READ_LOST;
-                read.bytes = slot;
-                read.len = header;
-                read.length = 0u;
-                each(ctx, &read);
-                return at;
-            }
-            if (total > slot_len) {
-                stream->held = 0u;
-                stream->skip = total - header;
-                read.kind = SCE_LINK_READ_OVERSIZE;
-                read.bytes = slot;
-                read.len = header;
-                read.length = total;
-                each(ctx, &read);
-                return at;
-            }
-            stream->want = total;
-            if (total > header) {
-                continue;
-            }
-        }
-        read.kind = SCE_LINK_READ_FRAME;
-        read.bytes = slot;
-        read.len = stream->want;
-        read.length = stream->want;
-        stream->held = 0u;
-        stream->want = 0u;
-        each(ctx, &read);
-        return at;
     }
     return at;
 }
