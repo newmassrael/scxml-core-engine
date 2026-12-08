@@ -182,10 +182,44 @@ fn a_closed_enum_in_the_header_can_refuse_it() {
         closed.loses_boundary(),
         "a refused header loses the boundary"
     );
-    let open = frame_length(&framer, &following("payload_len"), &["kind".to_string()])
-        .expect("the framer's header states the length");
+    // An open enum is named by the alias its codec imports it under, which
+    // is not the field's name: one document declares a name once.
+    let open = frame_length(
+        &framer,
+        &following("payload_len"),
+        &["frame_kind".to_string()],
+    )
+    .expect("the framer's header states the length");
     assert_eq!(open.judge, HeaderJudge::Total);
     assert!(!open.loses_boundary());
+}
+
+/// The framer the judged link reads is a codec a build generates on its own,
+/// as the conformance drivers do, and one document declares a name once: the
+/// alias its enum is imported under is not the name of the field that holds
+/// it. A link that imports the framer reads its fields and never asks, so
+/// only the framer's own generation says so. Red if the alias and a field of
+/// the framer share a name.
+#[test]
+fn the_judged_link_s_framer_generates_on_its_own() {
+    for language in [Language::Rust, Language::C11] {
+        let generated = sce_build::compile_forge_file(
+            &fixtures().join("link_events_kinded_frame.scxml"),
+            language,
+            &[],
+            &sce_build::ForgeCompileOptions::default(),
+        )
+        .unwrap_or_else(|refused| {
+            panic!(
+                "the judged link's framer generates for {language:?}: {}",
+                refused.error
+            )
+        });
+        assert!(
+            !generated.files.is_empty(),
+            "the framer writes its unit for {language:?}"
+        );
+    }
 }
 
 /// A framer whose fields are all placed by its header but that reads a
