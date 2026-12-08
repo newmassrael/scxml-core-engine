@@ -4901,7 +4901,7 @@ impl CodecModel {
             return None;
         }
         self.fields.last().filter(|field| {
-            matches!(field.bit_size, BitSize::Tail | BitSize::LengthRef)
+            matches!(field.bit_size, BitSize::Tail | BitSize::LengthRef { .. })
                 && matches!(field.sce_type, SceType::Bytes)
         })
     }
