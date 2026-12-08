@@ -777,10 +777,13 @@ fn holds_in_order(source: &str, expected: &[&str]) {
 /// string as its bytes and their count, each held in the seam's own type and
 /// lent to the checked call; the answer is cleared before the call and handed
 /// back through the buffer the caller gave; a breach is answered as its kind,
-/// with its clause and its times. Red if the entry is defined wherever the
-/// header is included (two sources of one program would define it twice), if
-/// it names a type of the header in its prototype, if it passes the caller's
-/// pointers on unheld, or if it answers before it has judged the call.
+/// with its clause and its times. Where no checked call is compiled, a source
+/// that asks for the entries stops its compilation by name. Red if the entry is
+/// defined wherever the header is included (two sources of one program would
+/// define it twice), if it names a type of the header in its prototype, if it
+/// passes the caller's pointers on unheld, if it answers before it has judged
+/// the call, or if a compiler with no 128-bit integer is left to find the
+/// entries missing where the program links.
 #[test]
 fn a_c11_header_declares_an_entry_over_each_checked_call() {
     let operation = r#"  <sce:operation name="title" result="string[16]">
@@ -822,6 +825,11 @@ fn a_c11_header_declares_an_entry_over_each_checked_call() {
              sizeof(sce_seam_answer.data) - 1u);",
             "    return (int)SCE_SEAM_FAULT_NONE;",
             "#endif  /* PROBE_SEAM_ENTRIES */",
+            "#else  /* SCE_SEAM_CHECKED_CALLS */",
+            "#ifdef PROBE_SEAM_ENTRIES",
+            "#error \"PROBE_SEAM_ENTRIES asks for the entries of the seam probe, and \
+             sce/seam_call.h checks a call only where the compiler has a 128-bit integer\"",
+            "#endif",
             "#endif  /* SCE_SEAM_CHECKED_CALLS */",
         ],
     );

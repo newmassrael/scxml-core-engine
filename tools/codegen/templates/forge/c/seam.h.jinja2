@@ -251,6 +251,13 @@ static inline bool {{ item.function }}({{ caller_type }} *sce_seam_caller{{ item
 #endif  /* {{ entries_macro }} */
 {% endif %}
 
+{% if entry_items %}
+#else  /* SCE_SEAM_CHECKED_CALLS */
+{# A source that asks for the entries where no checked call is compiled is
+   told so here, by name, and not where the program that calls them links. #}#ifdef {{ entries_macro }}
+#error "{{ entries_macro }} asks for the entries of the seam {{ seam_name }}, and sce/seam_call.h checks a call only where the compiler has a 128-bit integer"
+#endif
+{% endif %}
 #endif  /* SCE_SEAM_CHECKED_CALLS */
 
 #ifdef __cplusplus
