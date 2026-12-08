@@ -6120,7 +6120,7 @@ mod tests {
             ty: "uint8_t".to_string(),
             ty_def: None,
         }];
-        let out = cpp_trace_calls("MActions", &sigs, &children, true, &inputs);
+        let out = cpp_trace_calls("MActions", &sigs, &children, true, &inputs, "");
         for needle in [
             "struct TracedMActions final : MActions {\n    \
              TracedMActions(MActions &host, ::SCE::Core::TraceCallTeller tell) : host_(host), \
@@ -6159,7 +6159,7 @@ mod tests {
             "a question that is no act is not told:\n{out}"
         );
         assert_eq!(
-            cpp_trace_calls("MActions", &BTreeMap::new(), &children, true, &inputs),
+            cpp_trace_calls("MActions", &BTreeMap::new(), &children, true, &inputs, ""),
             "",
             "a machine of no act calls its host as it is"
         );
