@@ -8164,11 +8164,12 @@ mod tests {
 
     /// docs/adr/0170, the amendment of 2026-12-08, item 1: a call that
     /// carries a byte string and answers a text is modelled, the byte string
-    /// as its bytes and the text as its code points, each explored over the
-    /// constants `ByteValues` and `MaxBytesLength` the assumptions module
-    /// declares. Turns red if `site_text` refuses a byte string or a text
-    /// again, if a text is explored as the byte string of its UTF-8 bytes
-    /// (`Writer::domain`), or if the constants are not declared.
+    /// as its bytes and the text as its code points. The argument is the
+    /// value the chart computes, so it has no domain; the answer is explored
+    /// over the constants `ByteValues` and `MaxBytesLength` the assumptions
+    /// module declares. Turns red if `site_text` refuses a byte string or a
+    /// text again, if a text is explored as the byte string of its UTF-8
+    /// bytes (`Writer::domain`), or if the constants are not declared.
     #[test]
     fn a_call_that_carries_a_byte_string_and_a_text_is_modelled() {
         let written = seam_call_written(
@@ -8207,17 +8208,18 @@ mod tests {
         for expected in [
             "DocSeamStampBytesUpTo(n) ==\n    UNION {{FunAsSeq(f, k, k) : f \\in [1..k -> ByteValues]} :\n        \
              k \\in 0..(IF n < MaxBytesLength THEN n ELSE MaxBytesLength)}",
-            "DocSeamStampBytes4 == DocSeamStampBytesUpTo(4)",
             "DocSeamStampText8 == {t \\in DocSeamStampBytesUpTo(8) : IsText(t, 8)}",
             "DocInvoke1Outcomes == [tag: {\"done\"}, result: DocSeamStampText8]",
             "Set({tag: Str, result: Seq(Int)})",
-            "[frame |-> ",
+            "(Set($fanswer), {frame: Seq(Int)}) => Set($fanswer);",
+            "[frame |-> data.raw]",
             "[result |-> o.result]",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
-        // The parameter is the byte string of 4 the seam declares, not a
-        // text of 8.
+        // The parameter is the byte string the chart holds, read where the
+        // call is made, and the answer a text of 8: neither is explored as
+        // the other.
         assert!(!text.contains("DocSeamStampText4"), "{text}");
         assert!(!text.contains("DocSeamStampBytes8"), "{text}");
     }
