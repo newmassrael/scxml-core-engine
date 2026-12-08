@@ -180,6 +180,8 @@
 #include "static_composed_relay_sm.h"
 #include "static_counter_sm.h"
 #include "static_deployed_frames_sm.h"
+#include "static_deployed_table_saved.h"
+#include "static_deployed_table_sm.h"
 #include "static_deployment_saved.h"
 #include "static_deployment_sm.h"
 #include "static_donedata_content_sm.h"
@@ -3628,23 +3630,26 @@ static bool deployment_start(void *sm) {
     return static_deployment_init((static_deployment_t *)sm, &deployment_values) == STATIC_DEPLOYMENT_START_OK;
 }
 
-static bool static_deployment_save_and_restore(void *sm) {
-    static char text[16384];
-    size_t len = 0u;
-    sce_saved_error_t err;
-    if (!static_deployment_save((const static_deployment_t *)sm, DEPLOYMENT_SAVED_AT_MS, text, sizeof(text), &len,
-                                &err)) {
-        (void)fprintf(stderr, "static_deployment: the machine was not saved: %s\n", err.message);
-        return false;
+// The driver's `restore` of the machine `M`: saved, discarded and restored in the storage it stood
+// in, from the text and from `VALUES`, the values it was built from, which the text does not hold.
+#define DEPLOYMENT_SAVE_AND_RESTORE(M, VALUES)                                                                         \
+    static bool M##_save_and_restore(void *sm) {                                                                       \
+        static char text[16384];                                                                                       \
+        size_t len = 0u;                                                                                               \
+        sce_saved_error_t err;                                                                                         \
+        if (!M##_save((const M##_t *)sm, DEPLOYMENT_SAVED_AT_MS, text, sizeof(text), &len, &err)) {                    \
+            (void)fprintf(stderr, #M ": the machine was not saved: %s\n", err.message);                                \
+            return false;                                                                                              \
+        }                                                                                                              \
+        M##_destroy((M##_t *)sm);                                                                                      \
+        if (!M##_restore((M##_t *)sm, text, len, DEPLOYMENT_SAVED_AT_MS, &VALUES, &err)) {                             \
+            (void)fprintf(stderr, #M ": the machine was not restored: %s\n%s\n", err.message, text);                   \
+            return false;                                                                                              \
+        }                                                                                                              \
+        return true;                                                                                                   \
     }
-    static_deployment_destroy((static_deployment_t *)sm);
-    if (!static_deployment_restore((static_deployment_t *)sm, text, len, DEPLOYMENT_SAVED_AT_MS, &deployment_values,
-                                   &err)) {
-        (void)fprintf(stderr, "static_deployment: the machine was not restored: %s\n%s\n", err.message, text);
-        return false;
-    }
-    return true;
-}
+
+DEPLOYMENT_SAVE_AND_RESTORE(static_deployment, deployment_values)
 
 // The machine's saved text, ended by its terminator, or NULL for one it could not save.
 static const char *static_deployment_saved(void *sm) {
@@ -3760,6 +3765,114 @@ static const variable_t frames_variables[] = {
 STATIC_SCENARIO_CORE_DEPLOYED(static_deployed_frames, frames_states, frames_variables, NULL, no_lists, no_records, NULL,
                               NULL, NULL, NULL, frames_prepare(), static_deployed_frames_advance_clock, host_call_heard,
                               NULL, NULL, NULL, NULL, NULL, NULL, NULL, frames_start, static_deployed_frames_deploy)
+
+// static_deployed_table (docs/adr/0109, D12): a machine built from a table its deployment supplies,
+// a list of records under a named bound, which it reads a row at a time by an index: a field of the
+// row under a cursor in an assignment, an operand and a guard, the row whole into a record, and every
+// row as the item of a loop and by the loop's index. An index that is not below the table's length
+// reads nothing and raises error.execution. The table is read out of the scenario's `deployment` by
+// the machine's own reader, and a restored machine is built from the same table, since a saved state
+// holds no row of it. `static_deployed_table_empty` is the same machine over a table of no rows.
+static static_deployed_table_deployment_t table_values;
+
+/* The table of no run before this one. */
+static void table_prepare(void) {
+    memset(&table_values, 0, sizeof(table_values));
+}
+
+DEPLOYMENT_READER(static_deployed_table, STATIC_DEPLOYED_TABLE, table_values)
+DEPLOYMENT_SAVE_AND_RESTORE(static_deployed_table, table_values)
+
+static bool table_start(void *sm) {
+    return static_deployed_table_init((static_deployed_table_t *)sm, &table_values) == STATIC_DEPLOYED_TABLE_START_OK;
+}
+
+#define I2C_ROW_FIELDS(N, E) N(chip) N(reg) N(bits) N(wait_ms)
+VARIABLE_READER(static_deployed_table, row_count)
+VARIABLE_READER(static_deployed_table, cursor)
+VARIABLE_READER(static_deployed_table, chip)
+VARIABLE_READER(static_deployed_table, reg)
+VARIABLE_READER(static_deployed_table, bits)
+VARIABLE_READER(static_deployed_table, waited_ms)
+VARIABLE_READER(static_deployed_table, written)
+VARIABLE_READER(static_deployed_table, total_wait_ms)
+VARIABLE_READER(static_deployed_table, checksum)
+VARIABLE_READER(static_deployed_table, waits)
+VARIABLE_READER(static_deployed_table, no_waits)
+VARIABLE_READER(static_deployed_table, errors)
+RECORD_READER(static_deployed_table, row, static_deployed_table_record_row_t, I2C_ROW_FIELDS)
+
+static const name_value_t table_states[] = {
+    {"writing", STATIC_DEPLOYED_TABLE_STATE_WRITING},
+};
+static const variable_t table_variables[] = {
+    {"row_count", static_deployed_table_read_row_count}, {"cursor", static_deployed_table_read_cursor},
+    {"chip", static_deployed_table_read_chip},           {"reg", static_deployed_table_read_reg},
+    {"bits", static_deployed_table_read_bits},           {"waited_ms", static_deployed_table_read_waited_ms},
+    {"written", static_deployed_table_read_written},     {"total_wait_ms", static_deployed_table_read_total_wait_ms},
+    {"checksum", static_deployed_table_read_checksum},   {"waits", static_deployed_table_read_waits},
+    {"no_waits", static_deployed_table_read_no_waits},   {"errors", static_deployed_table_read_errors},
+};
+static const record_variable_t table_records[] = {RECORD_ROW(static_deployed_table, row), {NULL, NULL, NULL, NULL}};
+STATIC_SCENARIO_CORE_DEPLOYED(static_deployed_table, table_states, table_variables, NULL, no_lists, table_records, NULL,
+                              NULL, NULL, NULL, table_prepare(), NULL, NULL, NULL, NULL, NULL, NULL,
+                              static_deployed_table_save_and_restore, NULL, NULL, table_start,
+                              static_deployed_table_deploy)
+
+// A configuration the machine's own reader refuses builds no machine: a table of one row more than
+// its bound is refused before any row is read, with the sentence of a list past its count, the
+// place and the bound it broke; a row that is no value of its record is refused at its index; and
+// either way the values the host would have built from are left as they were.
+static int a_table_past_its_bound_is_refused_by_the_machines_reader(void) {
+    enum { ROWS_BOUND = 32 };
+
+    static char text[4096];
+    int bad = 0;
+    size_t at = (size_t)snprintf(text, sizeof(text), "{\"rows\":[");
+    for (int row = 0; row <= ROWS_BOUND && at < sizeof(text); ++row) {
+        at += (size_t)snprintf(text + at, sizeof(text) - at, "%s{\"chip\":72,\"reg\":%d,\"bits\":1,\"wait_ms\":0}",
+                               row == 0 ? "" : ",", row);
+    }
+    if (at >= sizeof(text) - 2u) {
+        (void)fprintf(stderr, "static_deployed_table: FAIL - the table of the test does not fit its text\n");
+        return 1;
+    }
+    memcpy(text + at, "]}", 3u);
+
+    static static_deployed_table_deployment_t untouched;
+    memset(&untouched, 0, sizeof(untouched));
+    char pointer[STATIC_DEPLOYED_TABLE_DEPLOYMENT_POINTER_CAP];
+    pointer[0] = '\0';
+    uint32_t bound = 0u;
+    const char *refused = static_deployed_table_deployment_read(text, &untouched, pointer, sizeof(pointer), &bound);
+    if (refused == NULL || sce_payload_refusal_code(refused) != SCE_PAYLOAD_CODE_TOO_MANY) {
+        (void)fprintf(stderr, "static_deployed_table: FAIL - %d rows are %s, want a list past its count\n",
+                      ROWS_BOUND + 1, refused == NULL ? "read" : refused);
+        bad = 1;
+    }
+    if (strcmp(pointer, "/rows") != 0 || bound != (uint32_t)ROWS_BOUND) {
+        (void)fprintf(stderr, "static_deployed_table: FAIL - refused at '%s' with the bound %u, want '/rows' and %d\n",
+                      pointer, (unsigned)bound, ROWS_BOUND);
+        bad = 1;
+    }
+
+    static const char wide[] = "{\"rows\":[{\"chip\":1,\"reg\":2,\"bits\":3,\"wait_ms\":4},"
+                               "{\"chip\":1,\"reg\":65536,\"bits\":3,\"wait_ms\":4}]}";
+    pointer[0] = '\0';
+    refused = static_deployed_table_deployment_read(wide, &untouched, pointer, sizeof(pointer), &bound);
+    if (refused == NULL || sce_payload_refusal_code(refused) != SCE_PAYLOAD_CODE_OUT_OF_RANGE ||
+        strcmp(pointer, "/rows/1/reg") != 0) {
+        (void)fprintf(stderr, "static_deployed_table: FAIL - a register past sixteen bits is %s at '%s'\n",
+                      refused == NULL ? "read" : refused, pointer);
+        bad = 1;
+    }
+    if (untouched.v_rows.len != 0u) {
+        (void)fprintf(stderr, "static_deployed_table: FAIL - a refused table left %zu rows behind\n",
+                      untouched.v_rows.len);
+        bad = 1;
+    }
+    return bad;
+}
 
 // todo_peer: replayed through the readers `todo_peer_scenario.h` declares, which
 // `test_static_large.c` replays it through at the bounds of a team.
@@ -4375,6 +4488,8 @@ int main(void) {
     bad |= static_union_scenario("static_union", 47);
     bad |= static_deployment_scenario("static_deployment", 4);
     bad |= static_deployed_frames_scenario("static_deployed_frames", 7);
+    bad |= static_deployed_table_scenario("static_deployed_table", 23);
+    bad |= static_deployed_table_scenario("static_deployed_table_empty", 5);
     bad |= static_map_scenario("static_map", 14);
     bad |= static_map_full_scenario("static_map_full", 9);
     bad |= static_map_record_scenario("static_map_record", 10);
@@ -4477,6 +4592,7 @@ int main(void) {
     bad |= content_that_reads_a_payload_does_not_run_for_another_event_its_descriptor_matches();
     bad |= a_payload_enum_field_is_written_as_the_name_its_enum_declares();
     bad |= the_wire_writer_escapes_text_and_refuses_a_full_buffer();
+    bad |= a_table_past_its_bound_is_refused_by_the_machines_reader();
     if (bad != 0) {
         return 1;
     }

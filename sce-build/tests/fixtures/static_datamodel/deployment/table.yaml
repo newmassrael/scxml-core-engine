@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The deployment of `static_deployed_table.scxml` (docs/adr/0109, D12;
+# docs/SCE_ACCEPTED_SUBSET.md §2.8.4): its table written under the machine, a row a
+# line, the fields of a row in an order of their own. `generate --deploy` checks it
+# against the list the document declares, its bound among the rest, and writes it
+# beside the machine as `static_deployed_table.config.json`, which this directory
+# keeps as the text the build writes and the Rust, C++ and C11 machines read.
+version: "1.0"
+topology:
+  board:
+    machines:
+      static_deployed_table:
+        source: ../static_deployed_table.scxml
+        config:
+          rows:
+            - { reg: 16, chip: 72, bits: 241, wait_ms: 0 }
+            - { reg: 787, chip: 72, bits: 0, wait_ms: 10 }
+            - { reg: 1, chip: 72, bits: 2, wait_ms: 0 }
+            - { reg: 12288, chip: 72, bits: 1, wait_ms: 5 }
+            - { reg: 12289, chip: 72, bits: 128, wait_ms: 0 }
+            - { reg: 65535, chip: 72, bits: 255, wait_ms: 0 }
+            - { reg: 774, chip: 72, bits: 64, wait_ms: 0 }
+            - { reg: 775, chip: 72, bits: 3, wait_ms: 100 }
+            - { reg: 2, chip: 64, bits: 51, wait_ms: 0 }
+            - { reg: 3, chip: 64, bits: 16, wait_ms: 0 }
+            - { reg: 1024, chip: 64, bits: 7, wait_ms: 0 }
+            - { reg: 1025, chip: 64, bits: 200, wait_ms: 0 }
+            - { reg: 1026, chip: 64, bits: 9, wait_ms: 20 }
+            - { reg: 4096, chip: 64, bits: 85, wait_ms: 0 }
+            - { reg: 4097, chip: 64, bits: 170, wait_ms: 0 }
+            - { reg: 4098, chip: 64, bits: 33, wait_ms: 250 }
+            - { reg: 256, chip: 26, bits: 1, wait_ms: 0 }
+            - { reg: 257, chip: 26, bits: 0, wait_ms: 0 }
+            - { reg: 258, chip: 26, bits: 127, wait_ms: 0 }
+            - { reg: 513, chip: 26, bits: 4, wait_ms: 0 }
+            - { reg: 514, chip: 26, bits: 8, wait_ms: 0 }
+            - { reg: 515, chip: 26, bits: 12, wait_ms: 1 }
+            - { reg: 768, chip: 26, bits: 99, wait_ms: 0 }
+            - { reg: 12290, chip: 26, bits: 254, wait_ms: 65535 }

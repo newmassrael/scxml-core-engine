@@ -706,7 +706,8 @@ sce_add_static_scenario_suite(
 # ARecordIsGrownAtAnyDepthItIsHeldTest. The machine built from the values its
 # deployment supplies (docs/adr/0109, D12) is a scenario's machine
 # (scenarios/static_deployment.json, whose `deployment` it is built from), which the
-# suite above generates, and AMachineReadsItsDeploymentsValuesTest drives the same machine.
+# suite above generates, and AMachineReadsItsDeploymentsValuesTest drives the same machine;
+# so is the one built from a table of rows (scenarios/static_deployed_table.json).
 foreach(_STATIC_CPP_MACHINE static_send_http static_invoke_hybrid static_invoke_hybrid_saved static_schema_pending
                             static_composed_send static_migration_1 static_migration_2
                             static_grow_1 static_grow_2)
