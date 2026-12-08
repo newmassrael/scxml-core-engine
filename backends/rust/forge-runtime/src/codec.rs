@@ -199,6 +199,16 @@ pub enum CodecError {
     /// is no kind of the decode vocabulary every runtime declares
     /// (docs/adr/0099) and no reject vector names it.
     UnreadBytes,
+    /// Decode-side (docs/adr/0100 §3): the frame holds, in a field or a flag
+    /// the document fixes (`sce:fixed`, `fixed`), another value than the one
+    /// the document states. The element holds that one value in every frame of
+    /// the codec, which the encode writes whatever its source presents, so a
+    /// frame that holds another is not a frame of the codec. A field of a
+    /// variable-length integer is compared by its value, however many bytes
+    /// spell it, and a field of an enum by its number, so a number no variant
+    /// declares is refused as this and not as
+    /// [`CodecError::UndeclaredEnumValue`].
+    FixedValueMismatch,
 }
 
 /// Project an owned list into the bounded inline list

@@ -17050,13 +17050,27 @@ fn render_codec(
                     )
                     .into(),
                 );
+                // docs/adr/0100 §3: a field the document fixes is read as the
+                // number its frame holds, which the decode then holds to the
+                // one value, and is a member of no form
+                // (`fixed_field_as_read`, `rust_fixed_check`).
+                let read_as = fixed_field_as_read(&l, f);
+                if f.fixed.is_some() {
+                    obj.insert("fixed_whole".into(), true.into());
+                }
+                let fixed_check = matches!(lang, crate::generator::Language::Rust)
+                    .then(|| rust_fixed_check(f, &l.codec_field_decode_local(&f.id)))
+                    .flatten();
+                if let Some(check) = fixed_check {
+                    obj.insert("fixed_check".into(), check.into());
+                }
                 // An enum-typed field is carried on the wire as the enum's
                 // carrier, so `decode_expr` reads that carrier and the template
                 // turns it into a value of the type. Which is a per-language
                 // shape — a closed enum's conversion can fail, and each backend
                 // fails its own way — so the template gets the conversion's
                 // NAME and writes the call itself.
-                if let SceType::Enum(r) = &f.sce_type {
+                if let SceType::Enum(r) = &read_as.sce_type {
                     obj.insert("is_enum".into(), serde_json::Value::Bool(true));
                     obj.insert(
                         "enum_from_underlying".into(),
@@ -18278,7 +18292,9 @@ fn render_codec(
                 );
                 // RFC variant-default-uniformity: precompute the
                 // carrier's Default-time initializer from any `<sce:flag
-                // value="N"/>` declarations. Each declared value contributes
+                // value="N"/>` declarations, and from each value a flag is
+                // fixed to (`fixed="N"`, docs/adr/0100 §3), which a decode
+                // of the default's frame reads. Each declared value contributes
                 // `(N & ((1 << width) - 1)) << bit` ORed into the carrier;
                 // undeclared flags contribute 0 (preserving derive(Default)
                 // semantics for codecs that don't opt in). `None` ⇒ no
@@ -18287,7 +18303,7 @@ fn render_codec(
                 // goldens. Carrier-typed literal includes the language-
                 // specific suffix (`0x01u8`, `0x05u16`, etc.) so the Rust
                 // template can drop it verbatim into the manual impl.
-                let any_declared_value = f.flags.iter().any(|fl| fl.value.is_some());
+                let any_declared_value = f.flags.iter().any(|fl| fl.constant().is_some());
                 if any_declared_value {
                     let acc: u64 = flag_default_carrier_value(f);
                     // Rust derives `Default` (the all-zero value) for free, so a
@@ -18403,7 +18419,7 @@ fn render_codec(
                         "present_if_decode_stmt".into(),
                         present_if_streaming_decode_stmt(
                             &l,
-                            f,
+                            &read_as,
                             &m.fields,
                             m.default_endian,
                             &c11_derived_numbers,
@@ -18769,15 +18785,20 @@ fn render_codec(
     }
     // The fields each form holds and the fields the wire reads: on Rust a group
     // of fields one gate decides is held as one entry (docs/adr/0065 §6 R4b),
-    // and every other backend holds the wire's fields as they are.
+    // and a field the document fixes is read off the wire and held by no form
+    // (docs/adr/0100 §3); every other backend holds the wire's fields as they
+    // are.
     let stored_and_wire = |fields: Vec<serde_json::Value>| -> Result<FieldsAndWire, ForgeError> {
-        let (stored, mut wire) = if matches!(lang, crate::generator::Language::Rust)
+        let (mut stored, mut wire) = if matches!(lang, crate::generator::Language::Rust)
             && m.encoding == CodecEncoding::Positional
         {
             rust_group_storage(m, imports, &l, fields, emit_views)?
         } else {
             (fields.clone(), fields)
         };
+        if matches!(lang, crate::generator::Language::Rust) {
+            stored.retain(|field| field.get("fixed_whole").is_none());
+        }
         if emit_views
             && matches!(lang, crate::generator::Language::Rust)
             && m.encoding == CodecEncoding::Positional
@@ -18803,7 +18824,8 @@ fn render_codec(
     let has_flags = m.fields.iter().any(|f| !f.flags.is_empty());
     ctx.insert("has_flags".into(), has_flags.into());
     // RFC variant-default-uniformity: codec-level rollup
-    // that fires when at least one field declares `<sce:flag value=>`,
+    // that fires when at least one field declares `<sce:flag value=>` or
+    // `<sce:flag fixed=>` (docs/adr/0100 §3),
     // i.e. when this codec needs a manual wire-MID-baked default. Go
     // template gates `NewT()` ctor emission on this; languages with a
     // native Default analog (Rust impl Default, C++ member-init,
@@ -18812,7 +18834,7 @@ fn render_codec(
     let has_flag_default = m
         .fields
         .iter()
-        .any(|f| f.flags.iter().any(|fl| fl.value.is_some()));
+        .any(|f| f.flags.iter().any(|fl| fl.constant().is_some()));
     ctx.insert("has_flag_default".into(), has_flag_default.into());
     // Physical-quantity codec-level rollup so the template
     // can short-circuit the raw↔physical accessor block when no field
@@ -20227,10 +20249,14 @@ fn render_codec(
     // profile or none, `{Codec}Owned<S>`, `{Codec}View` and `{Codec}Wire`, and
     // never as its lent form at `Inline`, which a codec with a list of no bound
     // does not have (docs/adr/0077 §7). So the bare name is not imported.
+    // Nor is an enum whose every field the document fixes (docs/adr/0100 §3):
+    // the unit reads and writes such a field as the enum's carrier and names
+    // the enum nowhere (`rust_enum_import_unnamed`).
     if matches!(l.lang, crate::generator::Language::Rust) {
         let named: Vec<&ImportContext> = imports
             .iter()
             .filter(|i| !(i.kind == "codec" && i.codec_is_borrowed))
+            .filter(|i| !(i.kind == "enum" && rust_enum_import_unnamed(m, &i.alias)))
             .collect();
         ctx.insert(
             "all_imports".into(),
@@ -27070,8 +27096,80 @@ fn cpp_flag_default_init(field: &CodecField) -> String {
     }
 }
 
+/// Whether the Rust unit of `m` names the enum it imports as `alias` nowhere:
+/// the enum types a field, and every field it types is one the document fixes
+/// (docs/adr/0100 §3), which the unit reads and writes as the enum's carrier
+/// ([`fixed_field_as_read`]) and no form of the value holds. Its import line
+/// would bring in a module the unit does not use.
+fn rust_enum_import_unnamed(m: &CodecModel, alias: &str) -> bool {
+    let mut typed = m
+        .fields
+        .iter()
+        .filter(|f| matches!(&f.sce_type, SceType::Enum(r) if r.alias == alias))
+        .peekable();
+    typed.peek().is_some() && typed.all(|f| f.fixed.is_some())
+}
+
+/// A field the document fixes, as its decode reads it (docs/adr/0100 §3): the
+/// number the frame holds, which the decode then holds to the one value. A
+/// field of an enum is read as the enum's carrier, so that a number no variant
+/// declares is refused as any other number but the fixed one is
+/// (`fixed-value-mismatch`), and no value of the enum is made that no form of
+/// the codec's value holds. Every other field is read as it is.
+fn fixed_field_as_read<'f>(l: &LangCtx, field: &'f CodecField) -> std::borrow::Cow<'f, CodecField> {
+    let carrier = match (&field.fixed, &field.sce_type) {
+        (Some(_), SceType::Enum(r)) => l.enum_import(&r.alias).carrier.clone(),
+        _ => None,
+    };
+    match carrier {
+        Some(carrier) => {
+            let mut read = field.clone();
+            read.sce_type = carrier;
+            std::borrow::Cow::Owned(read)
+        }
+        None => std::borrow::Cow::Borrowed(field),
+    }
+}
+
+/// The statement a Rust decode holds a frame to what the document fixes of
+/// `field` by (docs/adr/0100 §3), once its read has bound `local`; `None`
+/// where the document fixes nothing of it. A field fixed whole is held to its
+/// one value, and a carrier to the bits its fixed flags hold together
+/// ([`crate::forge::codec_constraints::fixed_flag_bits`]), in one comparison.
+/// Neither is gated: a carrier takes no gate, and a gated field no fixed
+/// value. The reader records the refusal and reads on (docs/adr/0128), so a
+/// frame that ended before the element keeps that verdict.
+fn rust_fixed_check(field: &CodecField, local: &str) -> Option<String> {
+    use crate::forge::codec_failure::CodecFailure;
+    let differs = match field.fixed {
+        Some(value) => format!("{local} != 0x{value:X}"),
+        None => {
+            let bits = crate::forge::codec_constraints::fixed_flag_bits(field)?;
+            // A mask of the carrier's every bit is the carrier itself
+            // (clippy::identity_op).
+            let every_bit = match field.sce_type.int_bit_width() {
+                Some(width) if width < 64 => (1u64 << width) - 1,
+                _ => u64::MAX,
+            };
+            if bits.mask == every_bit {
+                format!("{local} != 0x{:X}", bits.value)
+            } else {
+                format!("({local} & 0x{:X}) != 0x{:X}", bits.mask, bits.value)
+            }
+        }
+    };
+    Some(format!(
+        "if {differs} {{\n            {}\n        }}",
+        CodecFailure::FixedValueMismatch.raise_stmt(crate::generator::Language::Rust)
+    ))
+}
+
+/// What a default instance holds in the carrier `field`: each flag's constant
+/// at its place, the value the document fixes it to (docs/adr/0100 §3) or the
+/// one its `value=` seeds ([`FlagDef::constant`]), and zero in every other
+/// bit. A default instance so holds what a decode of its own frame reads.
 fn flag_default_carrier_value(field: &CodecField) -> u64 {
-    field.flags.iter().fold(0u64, |a, fl| match fl.value {
+    field.flags.iter().fold(0u64, |a, fl| match fl.constant() {
         Some(v) => {
             let mask: u64 = if fl.width >= 64 {
                 u64::MAX
@@ -27124,6 +27222,11 @@ fn flag_getter_name(flag_name: &str, lang: crate::generator::Language) -> String
     }
 }
 
+/// The accessors of the flags of the carrier `field_id`, one entry for each
+/// flag a value holds: its getter, its setter and the masks they read and
+/// write by. A flag the document fixes has none (docs/adr/0100 §3): the
+/// encode writes its value whatever the carrier holds, the decode holds a
+/// frame to it, and no form of the value has a member of it.
 fn build_flag_ctx(
     field_id: &str,
     flags: &[FlagDef],
@@ -27140,6 +27243,7 @@ fn build_flag_ctx(
     };
     flags
         .iter()
+        .filter(|f| f.fixed.is_none())
         .map(|f| {
             let snake = filters::to_snake_case(f.name.clone());
             let pascal = filters::to_pascal_case(f.name.clone());
@@ -32332,12 +32436,12 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
 /// Whether the backend of `lang` prints a fixed value (docs/adr/0100 §3): an
 /// element the document fixes, which the encode writes from the declaration,
 /// the decode holds a frame to, and no member of the backend's value holds.
-/// No backend prints one yet: each refuses a codec that fixes a value by name
-/// until its step of the record's landing order.
+/// The Rust printer prints one; every other backend refuses a codec that fixes
+/// a value by name until its step of the record's landing order.
 pub(crate) fn prints_fixed_value(lang: crate::generator::Language) -> bool {
     match lang {
-        crate::generator::Language::Rust
-        | crate::generator::Language::Cpp
+        crate::generator::Language::Rust => true,
+        crate::generator::Language::Cpp
         | crate::generator::Language::C11
         | crate::generator::Language::Go
         | crate::generator::Language::Kotlin

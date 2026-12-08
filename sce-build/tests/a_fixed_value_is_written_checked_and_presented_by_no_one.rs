@@ -9,8 +9,10 @@
 //! held to the flag its body fixes. The roles derive a fixed element from its
 //! declaration alone, the encode plan writes it and holds no element of it,
 //! and no refusal of the encode names it; an element another declaration
-//! derives takes no fixed value. Every backend refuses a codec that fixes a
-//! value by name until it prints one.
+//! derives takes no fixed value, a field a gate decides takes none, and a chain
+//! tells its entries apart by nothing its entry fixes. The Rust printer writes
+//! the value, holds a frame to it and gives no form a member of it; every other
+//! backend refuses a codec that fixes a value by name until it prints one.
 
 use sce_build::forge::codec_roles::{self, Derivation, ElementId};
 use sce_build::forge::codec_totality;
@@ -522,10 +524,14 @@ fn a_peek_byte_arm_is_held_to_the_flag_its_body_fixes() {
 /// printer writes no fixed value, or `codec_construct_refusal` stops asking
 /// `own_fixed_value_refusal`.
 #[test]
-fn every_backend_refuses_a_fixed_value_by_name() {
+fn a_backend_that_prints_no_fixed_value_refuses_it_by_name() {
     let only_field = r#"<sce:field id="start" sce:type="uint8" sce:byte="0" sce:bit-size="8" sce:fixed="0x7E"/>
     <sce:field id="payload" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>"#;
     for &lang in Language::ALL {
+        // Rust prints a fixed value (`a_rust_decode_holds_a_frame_to_each_fixed_value`).
+        if matches!(lang, Language::Rust) {
+            continue;
+        }
         // The first fixed element in wire order names the refusal: here the
         // flag of the header.
         let detail = unsupported(refused(&codec(FRAME), "fixed_frame", lang, &resources()));
@@ -1168,4 +1174,212 @@ fn a_chain_tells_its_entries_apart_by_nothing_its_entry_fixes() {
         &docs.0,
     );
     assert!(!is_derived_twice(&error), "{error:?}");
+}
+
+/// The Rust unit the codec fixture `name` generates.
+fn rust_unit(name: &str) -> String {
+    let path = resources().join(format!("{name}.scxml"));
+    let xml = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{} is readable: {e}", path.display()));
+    let output = sce_build::compile_forge_with_imports(
+        &xml,
+        sce_build::DocumentLabel::symmetric(name),
+        Language::Rust,
+        &resources(),
+        &options(Language::Rust),
+    )
+    .unwrap_or_else(|e| panic!("{name} generates for Rust: {:?}", e.error));
+    output
+        .files
+        .into_iter()
+        .next()
+        .map(|(_, code)| code)
+        .unwrap_or_else(|| panic!("{name} generates a unit"))
+}
+
+/// Turns red where `stored_and_wire` keeps a field fixed whole among the
+/// fields a form holds, or `build_flag_ctx` gives a fixed flag an accessor.
+#[test]
+fn no_form_of_a_rust_value_holds_a_member_of_a_fixed_element() {
+    let code = rust_unit("codec_fixed");
+    for absent in [
+        "pub version:",
+        "fn version(",
+        "fn kind(&self)",
+        "fn magic(&self)",
+        "fn set_kind(",
+        "fn set_magic(",
+    ] {
+        assert!(!code.contains(absent), "{absent:?} is in:\n{code}");
+    }
+    // What the value states keeps its members: the carrier, the flag that is
+    // its own, and the field after the fixed one.
+    for present in [
+        "pub header: u8,",
+        "pub payload: u8,",
+        "fn ack(&self) -> bool",
+        "fn set_ack(&mut self, v: bool)",
+    ] {
+        assert!(code.contains(present), "{present:?} is not in:\n{code}");
+    }
+
+    let other = rust_unit("codec_fixed_other");
+    for absent in [
+        "pub marker:",
+        "fn marker(",
+        "fn kind(&self)",
+        "fn set_kind(",
+    ] {
+        assert!(!other.contains(absent), "{absent:?} is in:\n{other}");
+    }
+    assert!(other.contains("fn urgent(&self) -> bool"), "{other}");
+}
+
+/// Turns red where the decode body drops `fixed_check` after a read, reads a
+/// fixed field off `fields` and not `wire_fields`, or `rust_fixed_check`
+/// compares another mask or value. The three shapes of a decode each hold one:
+/// a streamed layout, a layout at declared bytes and the fields ahead of a
+/// variant.
+#[test]
+fn a_rust_decode_holds_a_frame_to_each_fixed_value() {
+    // A streamed layout: the carrier's fixed flags in one comparison, kind 0
+    // at bit 0 and magic 0xA at bits 1 to 4, and the VLE by its value.
+    let code = rust_unit("codec_fixed");
+    for held in [
+        "if (header & 0x1F) != 0x14 {",
+        "if version != 0x12C {",
+        "cursor.fail(CodecError::FixedValueMismatch);",
+    ] {
+        assert!(code.contains(held), "{held:?} is not in:\n{code}");
+    }
+    // A layout whose fields lie at their declared bytes.
+    let other = rust_unit("codec_fixed_other");
+    for held in [
+        "if (header & 0x1) != 0x1 {",
+        "if marker != 0xCAFE {",
+        "cursor.fail(CodecError::FixedValueMismatch);",
+    ] {
+        assert!(other.contains(held), "{held:?} is not in:\n{other}");
+    }
+    // The fields ahead of a variant, read before its tag.
+    let tagged = rust_unit("codec_fixed_tagged");
+    for held in [
+        "if epoch != 0x12C {",
+        "cursor.fail(CodecError::FixedValueMismatch);",
+        "let _d_epoch: u16 = 0x12C;",
+    ] {
+        assert!(tagged.contains(held), "{held:?} is not in:\n{tagged}");
+    }
+    assert!(!tagged.contains("pub epoch:"), "{tagged}");
+}
+
+/// Turns red where the template takes a peek-byte parent for the head of a
+/// sequence of records by the fields its forms hold (`fields`) and not by the
+/// fields its wire holds (`wire_fields`): a parent that opens with a fixed
+/// field has none of the first and one of the second, and a record that began
+/// at the peeked byte would skip it.
+#[test]
+fn a_peek_parent_behind_a_fixed_field_is_not_the_head_of_a_record() {
+    let views = sce_build::ForgeCompileOptions {
+        views: true,
+        ..Default::default()
+    };
+    let unit = |xml: &str, name: &str| {
+        sce_build::compile_forge_with_imports(
+            xml,
+            sce_build::DocumentLabel::symmetric(name),
+            Language::Rust,
+            &resources(),
+            &views,
+        )
+        .unwrap_or_else(|e| panic!("{name} generates for Rust: {:?}", e.error))
+        .files
+        .into_iter()
+        .next()
+        .map(|(_, code)| code)
+        .unwrap_or_else(|| panic!("{name} generates a unit"))
+    };
+    let path = resources().join("codec_fixed_parent.scxml");
+    let parent = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{} is readable: {e}", path.display()));
+    // The parent as the resources hold it has no field of its own.
+    let plain = unit(&parent, "codec_fixed_parent");
+    assert!(
+        plain.contains("pub struct CodecFixedParentRecords<'f>("),
+        "{plain}"
+    );
+
+    let opened = "<datamodel>";
+    assert_eq!(parent.matches(opened).count(), 1, "{parent}");
+    let synced = parent.replace(
+        opened,
+        r#"<datamodel>
+    <sce:field id="sync" sce:type="uint8" sce:byte="0" sce:bit-size="8" sce:fixed="0x7E"/>"#,
+    );
+    let synced = unit(&synced, "codec_fixed_parent");
+    assert!(synced.contains("if sync != 0x7E {"), "{synced}");
+    assert!(!synced.contains("pub sync:"), "{synced}");
+    assert!(!synced.contains("Records"), "{synced}");
+}
+
+/// Turns red where `derive_fixed` stops making the local a fixed field is
+/// written from, or `Derived::close` stops folding a carrier's fixed bits.
+#[test]
+fn a_rust_encode_writes_each_fixed_value_whatever_its_source_presents() {
+    let code = rust_unit("codec_fixed");
+    for written in [
+        "_c_header: u8 = (src.header() & !0x1F) | 0x14;",
+        "let _d_version: u16 = 0x12C;",
+    ] {
+        assert!(code.contains(written), "{written:?} is not in:\n{code}");
+    }
+    assert!(!code.contains("src.version()"), "{code}");
+
+    let other = rust_unit("codec_fixed_other");
+    for written in [
+        "_c_header: u8 = (src.header() & !0x1) | 0x1;",
+        "let _d_marker: u16 = 0xCAFE;",
+    ] {
+        assert!(other.contains(written), "{written:?} is not in:\n{other}");
+    }
+    assert!(!other.contains("src.marker()"), "{other}");
+}
+
+/// Turns red where `flag_default_carrier_value` reads a flag's `value=` and
+/// not what the document fixes it to.
+#[test]
+fn a_rust_default_holds_the_bits_the_document_fixes() {
+    let code = rust_unit("codec_fixed");
+    assert!(code.contains("header: 0x14u8,"), "{code}");
+    let other = rust_unit("codec_fixed_other");
+    assert!(other.contains("header: 0x01u8,"), "{other}");
+}
+
+/// Turns red where `fixed_field_as_read` reads a fixed field of an enum as the
+/// enum, `rust_enum_import_unnamed` keeps the import the unit no longer names,
+/// or `write_body` leaves the source of a codec that reads none unnamed.
+#[test]
+fn a_rust_codec_of_fixed_elements_alone_reads_no_source_and_names_no_enum() {
+    let code = rust_unit("codec_fixed_sync");
+    for held in [
+        "if sync != 0xA55A {",
+        "if mode != 0x2 {",
+        "let _ = src;",
+        "let _d_sync: u16 = 0xA55A;",
+        "let _d_mode: u8 = 0x2;",
+    ] {
+        assert!(code.contains(held), "{held:?} is not in:\n{code}");
+    }
+    for absent in [
+        "use super::enum_session_state",
+        "from_underlying",
+        "to_underlying",
+        "pub sync:",
+        "pub mode:",
+    ] {
+        assert!(!code.contains(absent), "{absent:?} is in:\n{code}");
+    }
+    // A codec that holds a value of the enum still names it.
+    let named = rust_unit("codec_group_enum");
+    assert!(named.contains("use super::enum_session_state;"), "{named}");
 }
