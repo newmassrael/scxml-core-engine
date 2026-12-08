@@ -69,8 +69,9 @@ model. Without a selection such a document is refused by name (`formal/no-transl
 conditions name. An exploration names the variant as the `features` of its `<sce:machine>`, and a model of
 `quantities.json` as its `features`; neither commits a projected copy of the document, so the model is still written
 from the source. The Event I/O Processors a build declares its host serves are named the same way, `--host-processor
-<type>` and the `host-processors` of an exploration's `<sce:machine>` (docs/adr/0214, D2); `quantities.json` and
-`formal obligations` name none yet, so a document that sends by one has no model there.
+<type>` and the `host-processors` of an exploration's `<sce:machine>` (docs/adr/0214, D2); `formal quantities` and
+`formal obligations` have no document that names them, and take the flag as every command that reads a statechart
+does.
 
 `CheckpointWrite` instantiates `OpenInstances` and `EventJournal` and copies neither: every step of each but the
 run that takes an effect and the transaction, and in place of both the one write, which the store refuses whole by the

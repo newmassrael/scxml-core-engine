@@ -839,9 +839,11 @@ const MODEL_FLAGS: &[(&str, ModelReach, &str)] = &[
         "--deploy",
         ModelReach::Build,
         "a deployment places the machine among others and gives it transports, \
-         a partition and a queue capacity; the model is of one statechart in \
-         one session and reads no deployment (the gap docs/adr/0156 records \
-         beside the table of these inputs)",
+         a partition and a queue capacity; the model of a statechart is of it \
+         in one session and reads no deployment (the gap docs/adr/0156 records \
+         beside the table of these inputs). A judgement of a deployment is of \
+         its own documents, which name the deployment themselves \
+         (docs/adr/0214, D6 to D8), and takes no flag for it",
     ),
     (
         "--error-format",

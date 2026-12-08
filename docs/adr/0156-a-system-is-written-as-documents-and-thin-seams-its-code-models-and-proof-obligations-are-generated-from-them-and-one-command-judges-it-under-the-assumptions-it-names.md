@@ -1608,19 +1608,27 @@ the lift alone refused each of them whole. Two devices of this record could carr
   | `--limits`, the build's limits file (ADR 0050) | flag | flag | flag | flag |
   | `--features` | flag | flag | the exploration's `<sce:machine features>` | the manifest's `features` |
   | `-I/--include-dir` | flag | flag, from 2026-12-08 | flag, from 2026-12-08 | flag, from 2026-12-08 |
-  | `--host-processor` | flag | flag, from 2026-12-08 | flag, from 2026-12-08 | flag, from 2026-12-08 |
+  | `--host-processor` | flag | flag, from 2026-12-08 | flag, from 2026-12-08, and the exploration's `<sce:machine host-processors>` (ADR 0214, D2) | flag, from 2026-12-08 |
   | `--host-invoker` | flag | flag, from 2026-12-08 | flag, from 2026-12-08 | flag, from 2026-12-08 |
   | `--error-format` | flag | flag | flag | flag |
 
-  A `<send>` of a host's type and an `<invoke>` of another type than `sce:seam` stay refused by name, declared or
-  not: the declaration is read so the refusal is of the construct and never of the flag. What moves a verdict of
+  An `<invoke>` of another type than `sce:seam` stays refused by name, declared or not: the declaration is read so
+  the refusal is of the construct and never of the flag. A `<send>` of a host's type was refused the same way until
+  ADR 0214 (D2): a `sce-static` document's `<send>` of a type the build declares its host serves is an output of the
+  model by that processor, and one of a type no processor of the build serves is refused, naming the type. The
+  command line's declaration and the exploration's are of one build and reach the statechart as one
+  (`Reading`, `HostDeclaration::declare`), so a type either names is served. What moves a verdict of
   `generate` and is not the statechart's is left to the build, by its reason in `MODEL_FLAGS`: the lane and what a
   lane is given (`--language`, `--script-engine`, `--no-std`, `--platform-class`, `--extern`,
   `--go-module-prefix`, `--const-fold-budget`), the gates a build adds over the design (`--lint`, `--profile`,
   `--strict-unresolved`), and the instance of a generic document (`--type-arg`, `--bound-arg`,
   `--algorithm-arg`), which no statechart is. **One gap stands**: a deployment (`--deploy`, `--target-machine`,
   `--partition`, `--transport-only`) gives the machine transports, a partition and a queue capacity, and the model
-  is of the statechart in one session as written; a judge of the machine as deployed reads none of it.
+  of a statechart is of it in one session as written: `model` and a judge of one machine read none of it. What a
+  judge reads of a deployment is its documents' to name and no flag's: a properties document and an exploration of
+  a deployment (ADR 0214, D6 to D8) are judged over the product of its machines, which reads the deployment for the
+  machine each member is and for what each sender's binding promises of a wire (`ordering:`, `receipt:`), and
+  nothing else of it.
   `formal seams` reads the statecharts its manifest names for the premises no seam covers, by their own
   directories alone. `the_commands_judge_a_document_alike_under_each_input_of_their_command_line` gives each input
   of the table to `check`, `model` and `formal obligations` and holds the three to one refusal.
