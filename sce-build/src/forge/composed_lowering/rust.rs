@@ -370,6 +370,21 @@ pub(crate) fn rust_bounded_list(elem: &str, max: u32) -> String {
     format!("{RUST_PORTABLE}::BoundedList<{elem}, {max}, {RUST_STORAGE}>")
 }
 
+/// The runtime's reader of the text of at most `max` UTF-8 bytes at `value`,
+/// a JSON value, answered as the portable `SceString` held in `storage`: the
+/// machine's own ([`RUST_STORAGE`]) where a value is read into a place of the
+/// machine, and the heap where a link's row is lifted into the record a post
+/// would copy it into (docs/adr/0111, amendment of 2026-12-09).
+pub(crate) fn rust_read_text(max: u32, value: &str, storage: &str) -> String {
+    format!("{value}.text::<{max}, {storage}>()")
+}
+
+/// [`rust_read_text`] for a byte string of at most `max` bytes, answered as
+/// the portable `SceBytes` held in `storage`.
+pub(crate) fn rust_read_bytes(max: u32, value: &str, storage: &str) -> String {
+    format!("{value}.bytes::<{max}, {storage}>()")
+}
+
 /// The runtime's map of `key` and `value`, or its set of `key` where `value` is
 /// `None`, of the bound `bound`, a number or the name of a bound a function
 /// takes (docs/adr/0108, D8): one spelling for a machine's variable
@@ -634,13 +649,13 @@ impl ComposedSpelling for RustComposed<'_> {
         )
     }
     // The runtime's reader answers the portable `SceString<N>` itself, the one
-    // text type (docs/adr/0086, section 7.4).
+    // text type (docs/adr/0086, section 7.4), in the machine's storage.
     fn read_text(&self, max: u32, value: &str) -> String {
-        format!("{value}.text::<{max}, {RUST_STORAGE}>()")
+        rust_read_text(max, value, RUST_STORAGE)
     }
     // The runtime's reader answers the portable `SceBytes<N>` itself.
     fn read_bytes(&self, max: u32, value: &str) -> String {
-        format!("{value}.bytes::<{max}, {RUST_STORAGE}>()")
+        rust_read_bytes(max, value, RUST_STORAGE)
     }
     // A Rust closure's types are inferred, so the element's type is not
     // spelled.

@@ -2733,9 +2733,9 @@ the stack, more than one in a debug build. A host on threads with small stacks c
   record is a few words whatever its row's bound, and so is the machine's payload. `link_coupling::rust_row_held`
   names the types, and the typed channel declares the record by it.
 - **Where it applies.** A row whose record has a borrowed form (`lent_row`, the amendment "the receive coupling, in
-  Rust"), in a machine whose own readers read typed data, whose post holds no slot of its frame: a link pumped into
-  a room its caller holds, and one pumped over an `owner`'s pool, which no inbox takes a value of (the amendment
-  "in Rust a view of the frame holds its slot", "Which link holds").
+  Rust"), whose post holds no slot of its frame: a link pumped into a room its caller holds, one pumped over an
+  `owner`'s pool, which no inbox takes a value of (the amendment "in Rust a view of the frame holds its slot",
+  "Which link holds"), and any link of a machine that reads text (below).
 - **Why not a view of the slot.** A view needs a slot that outlives the pump's call. A link with no rx-pool reads
   each frame into the room its caller hands `pump`, which the next frame writes over, and an `owner`'s pool lends
   its slots to the holder of the drive alone. The record a post queues outlives the call, so it holds a copy, and
@@ -2759,8 +2759,14 @@ the stack, more than one in a debug build. A host on threads with small stacks c
   `link_events_copier` imports it; `a_machine_receives_a_row_far_larger_than_its_stack` runs that machine on a
   thread whose stack is 128 KiB, half the bound, under the drive and off it, with user data of the whole bound and
   rows of the header alone, and holds the machine's payload to a few words.
-- **What remains**: a machine whose own readers read the text of every event lifts a row's record out of that text
-  into the storage it keeps in place, so its payload is still the size of its largest row; and an `<assign>` of a
-  text or a byte string into a variable builds the value at the variable's bound and moves it, a temporary of that
-  bound on the stack, which writing the variable where it stands removes (docs/adr/0175) for every statement, not
-  for a link's rows alone.
+- **A machine that reads text.** A machine whose own readers read the text of every event (a script engine, an
+  autoforwarded child: `reads_event_wire`) views no frame, so its post copies, and its door lifts a row's record out
+  of the text of the event. It holds the record as a post that copies does, and its lift reads each text and byte
+  string, present or optional, out of that text onto the heap, by the runtime's reader of the bound in the heap's
+  storage (`link_coupling::rust_heap_reads`). Neither the post nor the lift makes a value of the bound on the stack,
+  and its payload is a few words too.
+  `a_rust_machine_that_reads_text_lifts_a_row_s_text_and_byte_string_onto_the_heap` and the unit tests of
+  `link_coupling` hold it.
+- **What remains**: an `<assign>` of a text or a byte string into a variable builds the value at the variable's
+  bound and moves it, a temporary of that bound on the stack, which writing the variable where it stands removes
+  (docs/adr/0175) for every statement, not for a link's rows alone.
