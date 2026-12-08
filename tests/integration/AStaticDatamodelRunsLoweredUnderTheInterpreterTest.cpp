@@ -26,6 +26,7 @@
 // constructs have no lowering yet is refused with a typed diagnostic naming
 // the construct, and starts being replayed the day the lowering covers it.
 
+#include "common/DataModelReadHelper.h"
 #include "common/SendHelper.h"
 #include "events/EventDispatcherImpl.h"
 #include "events/EventSchedulerImpl.h"
@@ -37,7 +38,9 @@
 #include "runtime/IChildMeshRouter.h"
 #include "runtime/INativeActionHost.h"
 #include "runtime/StateMachine.h"
+#include "scripting/ScriptDialect.h"
 #include "scripting/ScriptEngineProvider.h"
+#include "scripting/ScriptResultUtils.h"
 
 #include <algorithm>
 #include <atomic>
@@ -575,8 +578,13 @@ protected:
 
     /// A variable of the running machine, as the JSON the script engine
     /// writes for it. Undefined (`JSON.stringify` of nothing) reads as null.
+    /// Asked as the engine asks it (`ScriptDialect::stringify`), so a variable
+    /// named `JSON` is read too.
     nlohmann::json variable(const StateMachine &machine, const std::string &name) {
-        auto result = engine_->evaluateExpression(machine.getSessionId(), "JSON.stringify(" + name + ")").get();
+        auto result = engine_
+                          ->evaluateExpression(machine.getSessionId(),
+                                               ScriptDialect::stringify(*engine_, ScriptSource::ecmascript(name)))
+                          .get();
         if (!result.isSuccess()) {
             ADD_FAILURE() << "reading `" << name << "`: " << result.getErrorMessage();
             return nullptr;
@@ -1552,6 +1560,70 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AVariableMayBeNamedAs
     EXPECT_EQ("ordered", machine->getCurrentState()) << "the guard that orders two 64-bit variables was false";
     EXPECT_EQ(nlohmann::json(5), variable(*machine, "Number"));
     EXPECT_EQ(nlohmann::json(7), variable(*machine, "BigInt"));
+}
+
+// docs/adr/0213, "The Interpreter": a variable may be named as an object of the
+// language the engine's own script reads while the document runs. The engine
+// takes `JSON`, `Array`, `Proxy` and `console` when the session is created
+// and reads them only as it holds them: `_event` is built on the first event,
+// after the variables, from `Proxy`; a list is handed out as `JSON` writes it,
+// for a host's read and for a `<log>`; and a `<foreach>` asks `Array`. A text
+// that read an object by its name would read the variable: `_event` would not
+// be built, and the list would not be written.
+TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AVariableMayBeNamedAsAnObjectTheEngineReads) {
+    const auto dir =
+        std::filesystem::temp_directory_path() / ("sce-lower-engine-objects-" + std::to_string(::getpid()));
+    std::filesystem::create_directories(dir);
+    const auto path = dir / "engine_objects.scxml";
+    {
+        std::ofstream out(path);
+        out << R"(<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="s" datamodel="sce-static" name="engine_objects">
+  <sce:import kind="enum" src="sce:std/collection/append_outcome.scxml" as="AppendOutcome"/>
+  <datamodel>
+    <data id="JSON" sce:type="uint8" expr="1"/>
+    <data id="Array" sce:type="uint8" expr="2"/>
+    <data id="Proxy" sce:type="uint8" expr="3"/>
+    <data id="console" sce:type="uint8" expr="4"/>
+    <data id="items" sce:type="list&lt;uint8&gt;[2]"/>
+    <data id="appended" sce:type="enum:AppendOutcome" expr="AppendOutcome.appended"/>
+  </datamodel>
+  <state id="s">
+    <transition event="go" type="internal">
+      <sce:append target="items" expr="Proxy" on-full="refuse" outcome="appended"/>
+    </transition>
+  </state>
+</scxml>)";
+    }
+    const Lowered lowered = lower(path);
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    ASSERT_TRUE(lowered.ok) << "a variable is refused for its name: " << lowered.refusal.dump();
+    const auto machine = std::make_shared<StateMachine>(*engine_);
+    ASSERT_TRUE(machine->loadSCXMLFromString(lowered.document)) << "the Interpreter does not load the document";
+    ASSERT_TRUE(machine->start());
+
+    machine->processEvent("go", "");
+    EXPECT_EQ(nlohmann::json("go"), variable(*machine, "_event.name"))
+        << "_event was not built from the Proxy the engine holds";
+    EXPECT_EQ(nlohmann::json::array({3}), variable(*machine, "items"));
+
+    const std::string session = machine->getSessionId();
+    EXPECT_EQ(std::optional<std::string>("[3]"), DataModelReadHelper::readJson(*engine_, session, "items"))
+        << "a host's read of the list asked the variable named JSON";
+    const ScriptSource items = ScriptSource::ecmascript("items");
+    EXPECT_EQ("[3]", ScriptResultUtils::resultToString(engine_->evaluateExpression(session, items).get(), engine_,
+                                                       session, items))
+        << "the list a <log> writes asked the variable named JSON";
+    const auto arrayProbe = engine_->evaluateExpression(session, ScriptDialect::isArray(*engine_, items)).get();
+    ASSERT_TRUE(arrayProbe.isSuccess()) << "the probe of a <foreach> asked the variable named Array: "
+                                        << arrayProbe.getErrorMessage();
+    EXPECT_TRUE(arrayProbe.getValue<bool>());
+
+    EXPECT_EQ(nlohmann::json(1), variable(*machine, "JSON"));
+    EXPECT_EQ(nlohmann::json(2), variable(*machine, "Array"));
+    EXPECT_EQ(nlohmann::json(3), variable(*machine, "Proxy"));
+    EXPECT_EQ(nlohmann::json(4), variable(*machine, "console"));
 }
 
 // The door holds wherever an event's type is known, whatever the data model

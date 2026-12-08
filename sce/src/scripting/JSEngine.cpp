@@ -603,9 +603,9 @@ std::optional<std::string> JSEngine::setupSCXMLBuiltins(JSContext *ctx, [[maybe_
     if (!installProperty(ctx, global, "In", JS_NewCFunction(ctx, inFunctionWrapper, "In", 1))) {
         notInstalled = "the In() predicate did not install";
     } else if (!setupConsoleObject(ctx)) {
-        // NOTE: QuickJS already has Math object built-in, no need to set it up
-        // Removing setupMathObject() improves session creation performance by ~10-15%
         notInstalled = "the console object did not install";
+    } else if (!holdLanguageObjects(ctx)) {
+        notInstalled = "the objects of the language the engine reads did not install";
     } else if (!setupSystemVariables(ctx)) {
         notInstalled = "the system variables' placeholders did not install";
     } else {
@@ -655,9 +655,13 @@ void JSEngine::defineReadOnlyView(JSContext *ctx, const std::string &sessionId) 
     //
     // The session id reaches the script as a value, not as source text, for
     // the reason setupSystemVariablesInternal stashes its values.
+    //
+    // `Object`, `Proxy`, `Error` and `String` are the ones the session took
+    // when it was created (holdLanguageObjects): the view is first built
+    // when an event arrives, after a document's variables are, and its traps
+    // run whenever a script writes.
     JS_SetPropertyStr(ctx, global, "__scxmlReadOnlyViewSession", JS_NewString(ctx, sessionId.c_str()));
-    static const char *const kSetup = R"(
-        (function() {
+    static const std::string kSetup = withLanguageObjects({"Object", "Proxy", "Error", "String"}, R"(
             var sessionId = this.__scxmlReadOnlyViewSession;
             delete this.__scxmlReadOnlyViewSession;
             Object.defineProperty(this, '_scxmlReadOnlyView', {
@@ -679,9 +683,8 @@ void JSEngine::defineReadOnlyView(JSContext *ctx, const std::string &sessionId) 
                 writable: false,
                 configurable: false
             });
-        }).call(this);
-    )";
-    ::JSValue result = JS_Eval(ctx, kSetup, strlen(kSetup), "<read_only_view_setup>", JS_EVAL_TYPE_GLOBAL);
+    )");
+    ::JSValue result = JS_Eval(ctx, kSetup.c_str(), kSetup.length(), "<read_only_view_setup>", JS_EVAL_TYPE_GLOBAL);
     if (JS_IsException(result)) {
         ::JSValue exception = JS_GetException(ctx);
         const char *errorStr = JS_ToCString(ctx, exception);
@@ -704,11 +707,12 @@ void JSEngine::setupEventObject(JSContext *ctx, const std::string &sessionId) {
     defineReadOnlyView(ctx, sessionId);
 
     // Create a SCXML W3C compliant read-only _event object using JavaScript
-    // This approach uses Object.defineProperty with getters to enforce read-only behavior
-    std::string eventSetupCode = R"(
-        (function() {
+    // This approach uses Object.defineProperty with getters to enforce read-only behavior.
+    // It runs on the first event, after a document's variables are initialised,
+    // so the objects it reads are the ones the session held (holdLanguageObjects).
+    std::string eventSetupCode = withLanguageObjects({"Object", "Error", "console"}, R"(
             var sessionId = ')" + sessionId +
-                                 R"(';
+                                                                                         R"(';
             // Global event data object that C++ can access directly. A
             // field the Processor leaves blank reads as ECMAScript
             // undefined, never as the empty string, as
@@ -757,8 +761,7 @@ void JSEngine::setupEventObject(JSContext *ctx, const std::string &sessionId) {
             // C++ directly accesses __eventData, no helper function needed
 
             return true;
-        }).call(this);
-    )";
+    )");
 
     ::JSValue result =
         JS_Eval(ctx, eventSetupCode.c_str(), eventSetupCode.length(), "<event_setup>", JS_EVAL_TYPE_GLOBAL);
@@ -795,35 +798,56 @@ bool JSEngine::setupConsoleObject(JSContext *ctx) {
     return installed;
 }
 
-void JSEngine::setupMathObject(JSContext *ctx) {
-    // Add basic Math object support through JavaScript
-    const char *mathCode = R"(
-        if (typeof Math === 'undefined') {
-            Math = {
-                max: function() {
-                    var max = arguments[0];
-                    for (var i = 1; i < arguments.length; i++) {
-                        if (arguments[i] > max) max = arguments[i];
-                    }
-                    return max;
-                },
-                min: function() {
-                    var min = arguments[0];
-                    for (var i = 1; i < arguments.length; i++) {
-                        if (arguments[i] < min) min = arguments[i];
-                    }
-                    return min;
-                },
-                PI: 3.141592653589793,
-                abs: function(x) { return x < 0 ? -x : x; },
-                floor: function(x) { return Math.floor ? Math.floor(x) : parseInt(x); },
-                ceil: function(x) { return Math.ceil ? Math.ceil(x) : parseInt(x) + (x > parseInt(x) ? 1 : 0); }
-            };
-        }
-    )";
+namespace {
 
-    ::JSValue result = JS_Eval(ctx, mathCode, strlen(mathCode), "<math>", JS_EVAL_TYPE_GLOBAL);
+/// What `holdLanguageObjects` holds: the objects of the language the engine's
+/// own script reads while a document runs, and SCE's `console`.
+constexpr const char *HELD_LANGUAGE_OBJECTS[] = {"JSON", "Array", "Object", "Proxy", "Error", "String", "console"};
+
+}  // namespace
+
+bool JSEngine::holdLanguageObjects(JSContext *ctx) {
+    // docs/adr/0213, "The Interpreter": a document's variable is a global of
+    // this scope under its id, and an id may be any of these names. Read here,
+    // when the session is created and before any text of a document, each is
+    // still the language's object; from here on the engine's own script reads
+    // it only as held, a member of a name that holds a `$`, which no
+    // `<data id>` does. The holder is read-only and frozen, so a script that
+    // writes the name or a member changes nothing the engine reads.
+    std::string held;
+    for (const char *object : HELD_LANGUAGE_OBJECTS) {
+        held += std::string(held.empty() ? "" : ", ") + object + ": " + object;
+    }
+    const std::string script = std::string("(function(Object, held) {\n"
+                                           "    Object.defineProperty(this, '") +
+                               LANGUAGE_OBJECTS +
+                               "', {value: Object.freeze(held), enumerable: false, writable: false, "
+                               "configurable: false});\n"
+                               "}).call(this, Object, {" +
+                               held + "});";
+    ::JSValue result = JS_Eval(ctx, script.c_str(), script.length(), "<language_objects>", JS_EVAL_TYPE_GLOBAL);
+    const bool installed = !JS_IsException(result);
+    if (!installed) {
+        ::JSValue exception = JS_GetException(ctx);
+        const char *errorStr = JS_ToCString(ctx, exception);
+        SCE_LOG_ERROR("JSEngine: the language objects did not install: {}", errorStr ? errorStr : "unknown");
+        if (errorStr) {
+            JS_FreeCString(ctx, errorStr);
+        }
+        JS_FreeValue(ctx, exception);
+    }
     JS_FreeValue(ctx, result);
+    return installed;
+}
+
+std::string JSEngine::withLanguageObjects(std::initializer_list<const char *> objects, const std::string &body) {
+    std::string parameters;
+    std::string arguments;
+    for (const char *object : objects) {
+        parameters += std::string(parameters.empty() ? "" : ", ") + object;
+        arguments += std::string(", ") + LANGUAGE_OBJECTS + "." + object;
+    }
+    return "(function(" + parameters + ") {" + body + "}).call(this" + arguments + ");";
 }
 
 bool JSEngine::setupSystemVariables(JSContext *ctx) {

@@ -95,6 +95,10 @@ public:
         return inner_.acceptsLanguage(language);
     }
 
+    std::string heldLanguageObjects() const override {
+        return inner_.heldLanguageObjects();
+    }
+
     bool registerGlobalFunction(const std::string &functionName,
                                 std::function<::ScriptValue(const std::vector<::ScriptValue> &)> callback) override {
         return inner_.registerGlobalFunction(functionName, std::move(callback));
