@@ -5209,23 +5209,27 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # document (SCE_LINK_EVENTS_DIR), which sce-build's
     # a_machine_talks_to_itself_the_same_in_every_lane holds to the Rust arm's
     # (backends/rust/forge-conformance/tests/forge_link_loopback.rs). The link
-    # and its codecs are generated as one set into a directory of their own.
+    # receives into link_events_rx_pool, and the host pumps it over a pool of
+    # that pool's lending type, on the host's atomics, which the shared pool's
+    # book moves through too. The link, its codecs and its pool are generated
+    # as one set into a directory of their own.
     sce_generate_static_integration_c_test(link_events_talker "${SCE_C_INTEGRATION_GENERATED_DIR}"
         SCXML_FILE "${_ROW_LINKS_FIXTURES}/link_events_talker.scxml"
         STAGE_ALSO link_events_talked.scxml link_events_frame.scxml link_events_turn.scxml
-                   link_events_turn_frame.scxml
+                   link_events_turn_frame.scxml link_events_rx_pool.scxml
     )
     set(_TALKED_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_talked_links")
     file(MAKE_DIRECTORY "${_TALKED_LINKS_DIR}")
     set(_TALKED_LINKS_DOCUMENTS "")
-    foreach(_document link_events_frame link_events_turn link_events_turn_frame link_events_talked)
+    foreach(_document link_events_frame link_events_turn link_events_turn_frame link_events_rx_pool
+                      link_events_talked)
         list(APPEND _TALKED_LINKS_DOCUMENTS "${_ROW_LINKS_FIXTURES}/${_document}.scxml")
     endforeach()
     sce_codegen_generation(_TALKED_LINKS
         DOCUMENTS ${_TALKED_LINKS_DOCUMENTS}
         OUTPUT_DIR "${_TALKED_LINKS_DIR}"
         LANGUAGE c11
-        COMMENT "Generating the C11 link a machine talks to itself over, with its codecs")
+        COMMENT "Generating the C11 link a machine talks to itself over, with its codecs and pool")
     add_executable(sce_c_integration_a_machine_talks_to_itself_over_a_loopback_link
         integration/test_a_machine_talks_to_itself_over_a_loopback_link.c
         ${INTEGRATION_C_TEST_link_events_talker_SOURCES}

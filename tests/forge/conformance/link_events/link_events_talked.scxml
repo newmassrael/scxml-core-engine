@@ -11,16 +11,25 @@
   machine keeps two instances of it, which the host opens, posting
   talked.opened. link_events_talker.scxml imports it and talks to itself over
   a wire that brings back what it sends.
+
+  It receives into its receive pool, link_events_rx_pool.scxml (docs/adr/0111,
+  D2 and D4, amendment of 2026-12-08): pumped over a pool of that pool's
+  lending type, it asks the world below it for one datagram at a time, which
+  the world writes whole in a slot of the pool, and hands each event of the
+  frame on with the index of the slot. A turn's record is a count, which views
+  nothing of the slot, so a turn that is posted is copied and holds no slot.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        sce:kind="link" name="link_events_talked" version="1.0">
   <sce:import as="link_events_frame" src="link_events_frame.scxml" kind="codec"/>
+  <sce:import as="link_events_rx_pool" src="link_events_rx_pool.scxml" kind="buffer-pool"/>
   <sce:link-class>udp</sce:link-class>
   <sce:framer ref="link_events_frame"/>
   <sce:backpressure>drop</sce:backpressure>
   <sce:instances capacity="2"/>
   <sce:opened event="talked.opened"/>
+  <sce:rx-pool ref="link_events_rx_pool"/>
   <sce:import as="link_events_turn" src="link_events_turn.scxml" kind="codec"/>
   <sce:import as="link_events_turn_frame" src="link_events_turn_frame.scxml" kind="codec"/>
   <sce:events>

@@ -660,10 +660,10 @@ fn main() {
     // and speaks over. `link_events_gathered` and `link_events_gathered_datagram`
     // receive into the pool `link_events_rx_pool`, a slot for each frame, which
     // is lent to the frame's events (docs/adr/0111, D2 and D4, amendment of
-    // 2026-12-08), and so does `link_events_gathered_notes`, whose notes the
-    // machine of Step 22 views in their slots. The documents are shared with
-    // the C11 arm, in
-    // `tests/forge/conformance/link_events/`.
+    // 2026-12-08), and so do `link_events_gathered_notes`, whose notes the
+    // machine of Step 22 views in their slots, and `link_events_talked`, whose
+    // frames the machine of Step 20 is handed in theirs. The documents are
+    // shared with the C11 arm, in `tests/forge/conformance/link_events/`.
     let link_fixtures = Path::new(&manifest_dir)
         .join("../../../tests/forge/conformance/link_events")
         .canonicalize()
@@ -881,9 +881,10 @@ fn main() {
     // step 5). `link_events_talker` imports `link_events_talked` of Step 9,
     // sends a turn over an instance of it and answers each turn it hears;
     // `forge_link_loopback.rs` stands the instances on a wire that brings
-    // back what they send, so the receive coupling and the send hold each
-    // other end to end, and records the run its trace port tells, which the
-    // C11 machine of the same document is held to
+    // back what they send, pumping each over the link's receive pool, so the
+    // receive coupling and the send hold each other end to end, and records
+    // the run its trace port tells, which the C11 machine of the same document
+    // is held to
     // (backends/c/tests/integration/test_a_machine_talks_to_itself_over_a_loopback_link.c,
     // sce-build/tests/a_machine_talks_to_itself_the_same_in_every_lane.rs).
     generate_statechart_module(

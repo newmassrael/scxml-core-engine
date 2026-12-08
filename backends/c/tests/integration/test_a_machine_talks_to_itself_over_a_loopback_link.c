@@ -24,6 +24,16 @@
 //     answers a send over that same instance as backpressure
 //     (test_a_machine_sends_over_the_links_it_imports.c).
 //
+// The link receives into its receive pool, `link_events_rx_pool`
+// (docs/adr/0111, D2 and D4, amendment of 2026-12-08, order step (d)): each
+// instance the machine hears on is pumped over a pool of the pool's lending
+// type, over storage the test holds, and its world writes each datagram where
+// the pump tells it. Each event is handed on with the index of the slot its
+// frame was read into, which the frame's delivery holds for the call: under the
+// drive the machine processes the event within it, and off the drive a turn's
+// record, a count, views nothing of the slot, so its post copies it and the
+// slot is the pool's again when the pump returns.
+//
 // This target builds the machine with `SCE_TRACE_PORT=1`, so it tells the hook
 // below every step it takes. Each run is held, byte for byte, to the run
 // recorded beside the document, `link_events_talker.<run>.c11.json`
@@ -35,8 +45,9 @@
 //
 // Fixtures: tests/forge/conformance/link_events/link_events_talker.scxml,
 // generated at build time by `sce_generate_static_integration_c_test(...)` in
-// `backends/c/tests/CMakeLists.txt`, beside the link it imports and the codecs
-// that reads, generated as one set, with an inbox of sixteen inputs.
+// `backends/c/tests/CMakeLists.txt`, beside the link it imports, the codecs
+// that reads and its receive pool, generated as one set, with an inbox of
+// sixteen inputs.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -44,6 +55,7 @@
 #include <string.h>
 
 #include "../require_started.h"
+#include "link_events_talked_over.h"
 #include "link_events_talker_saved.h"
 #include "link_events_talker_sm.h"
 #include "run_trace_recording.h"
@@ -161,26 +173,36 @@ typedef struct {
 
 /* What a host holds of an instance of `talked`: the wire it reads from and
    the wire it sends onto, which are one wire where the instance's own wire
-   loops back, the frame its pump is reading, the link, and whether the host is
-   inside a pump of it. */
+   loops back, the link, and whether the host is inside a pump of it. */
 typedef struct {
     wire_t *hears;
     wire_t *speaks;
-    frame_t current;
     link_events_talked_link_t link;
     bool pumping;
 } instance_t;
 
+/* It hands out no piece of its own: the link is pumped over its receive pool,
+   which asks for each datagram by `end_fill`. */
 static bool end_rx(void *self, sce_forge_link_rx_frame_t *out) {
-    instance_t *instance = (instance_t *)self;
-    wire_t *wire = instance->hears;
+    (void)self;
+    (void)out;
+    return false;
+}
+
+/* The next datagram waiting on the wire the instance reads from, written whole
+   where the pump tells it, and answered by its own length. */
+static bool end_fill(void *self, uint8_t *room, size_t room_len, size_t *len) {
+    wire_t *wire = ((instance_t *)self)->hears;
+    const frame_t *datagram;
+    size_t kept;
     if (wire->head == wire->tail) {
         return false;
     }
-    instance->current = wire->waiting[wire->head % WIRE_FRAMES];
+    datagram = &wire->waiting[wire->head % WIRE_FRAMES];
     ++wire->head;
-    out->data = instance->current.bytes;
-    out->len = instance->current.len;
+    kept = datagram->len < room_len ? datagram->len : room_len;
+    memcpy(room, datagram->bytes, kept);
+    *len = datagram->len;
     return true;
 }
 
@@ -229,11 +251,18 @@ static bool carried_the_turns(const wire_t *wire, size_t count) {
     return true;
 }
 
-/* The machine, in static storage, since it holds its inbox, the two wires, and
-   the instances its host holds, each at its slot of the machine's table. */
+/* The machine, in static storage, since it holds its inbox, the two wires, the
+   instances its host holds, each at its slot of the machine's table, and the
+   pool the instances receive into, two slots of 64 bytes over storage the test
+   holds. */
+#define SLOTS 2u
+#define SLOT_LEN 64u
+
 static link_events_talker_t talker;
 static wire_t wires[2];
 static instance_t instances[2];
+static _Alignas(32) uint8_t arena[SLOTS * SLOT_LEN];
+static link_events_rx_pool_over_t pool;
 
 /* The sender of `talked`: the instance a handle names is the one the host
    holds at the handle's slot, and a send over an instance the host is inside a
@@ -266,11 +295,12 @@ static void stand(size_t slot, wire_t *hears, wire_t *speaks) {
 
 /* The machine `link_events_talker`, started, its trace begun, with the sender
    of `talked` registered, over wires nothing was sent on and no instance
-   stood on them. */
+   stood on them, and the receive pool emptied. */
 static link_events_talker_t *started(void) {
     memset(reports, 0, sizeof(reports));
     memset(wires, 0, sizeof(wires));
     memset(instances, 0, sizeof(instances));
+    CHECK(link_events_rx_pool_init_over(&pool, arena, sizeof(arena), SLOTS, SLOT_LEN), "two slots of 64 bytes");
     memset(taken, 0, sizeof(taken));
     taken_count = 0u;
     run_trace_begin();
@@ -317,8 +347,9 @@ static bool counted_is(const link_events_talker_t *sm, counted_t want) {
 }
 
 /* What the rows of `talked` were handed to: the machine and the handle of
-   the instance, and what the machine had counted as said when each event
-   handed on under the drive returned. */
+   the instance, how many events were handed on in a slot the pool holds lent,
+   and what the machine had counted as said when each event handed on under
+   the drive returned. */
 #define EVENTS_KEPT 8
 
 typedef struct {
@@ -327,13 +358,25 @@ typedef struct {
     unsigned taken;
     unsigned untaken;
     unsigned refused;
+    unsigned in_their_slots;
     uint32_t said_in_the_call[EVENTS_KEPT];
     size_t seen;
 } heard_t;
 
-/* Off the drive: the event is posted with its record. */
-static void post_talked(void *ctx, const link_events_talked_received_t *received, const link_events_frame_t *header) {
+/* Whether `frame` names a slot the pool holds lent, as the delivery of the
+   frame it names does. */
+static void count_the_slot(heard_t *heard, sce_slot_index_t frame) {
+    if (link_events_rx_pool_over_lent(&pool, frame).ptr != NULL) {
+        ++heard->in_their_slots;
+    }
+}
+
+/* Off the drive: the event is posted with its record, a copy, since a turn's
+   record views nothing of the slot. */
+static void post_talked(void *ctx, sce_slot_index_t frame, const link_events_talked_received_t *received,
+                        const link_events_frame_t *header) {
     heard_t *heard = (heard_t *)ctx;
+    count_the_slot(heard, frame);
     if (link_events_talker_post_talked(heard->sm, heard->instance, received, header) == SCE_LINK_POST_TAKEN) {
         ++heard->taken;
     } else {
@@ -341,10 +384,12 @@ static void post_talked(void *ctx, const link_events_talked_received_t *received
     }
 }
 
-/* Under the drive: the event is processed within the call. */
-static void receive_talked(void *ctx, const link_events_talked_received_t *received,
+/* Under the drive: the event is processed within the call, in the slot the
+   frame's delivery holds. */
+static void receive_talked(void *ctx, sce_slot_index_t frame, const link_events_talked_received_t *received,
                            const link_events_frame_t *header) {
     heard_t *heard = (heard_t *)ctx;
+    count_the_slot(heard, frame);
     if (link_events_talker_receive_talked(heard->sm, heard->instance, received, header)) {
         ++heard->taken;
     } else {
@@ -361,14 +406,22 @@ static void refused_talked(void *ctx, const link_events_talked_refusal_t *refusa
     ++((heard_t *)ctx)->refused;
 }
 
-/* The host pumps the instance of `talked` at `slot`, each event of its rows
-   to `inject`; how many events the link raised. */
-static size_t pump_talked(size_t slot, link_events_talked_inject_fn inject, heard_t *heard) {
+/* The host pumps the instance of `talked` at `slot` over the receive pool,
+   each event of its rows to `inject` with the index of its frame's slot; how
+   many events the link raised. */
+static size_t pump_talked(size_t slot, link_events_talked_inject_over_fn inject, heard_t *heard) {
     size_t raised;
     instances[slot].pumping = true;
-    raised = link_events_talked_link_pump(&instances[slot].link, 0u, inject, refused_talked, heard);
+    raised =
+        link_events_talked_link_pump_over(&instances[slot].link, &pool, end_fill, 0u, inject, refused_talked, heard);
     instances[slot].pumping = false;
     return raised;
+}
+
+/* Every slot of the receive pool is the pool's, and none was released twice. */
+static bool the_pool_is_whole(void) {
+    return link_events_rx_pool_over_free_count(&pool) == SLOTS &&
+           link_events_rx_pool_over_ownership_violations(&pool) == 0u;
 }
 
 /* Off the drive, over one instance whose wire loops back, each frame the
@@ -393,11 +446,13 @@ static void a_machine_talks_to_itself_over_a_wire_that_loops_back_off_the_drive(
             break;
         }
         CHECK(raised == 2u, "a turn and the frame it came in");
+        CHECK(the_pool_is_whole(), "a turn's record views nothing of the slot, so its post holds none");
         ++rounds;
         link_events_talker_step(sm);
     }
     CHECK(rounds == 4u, "the machine is quiet after the turn with none left");
     CHECK(heard.taken == 8u && heard.untaken == 0u && heard.refused == 0u, "the inbox took each event");
+    CHECK(heard.in_their_slots == 8u, "each event was handed on with the slot its frame's delivery holds");
     CHECK(carried_the_turns(&wires[0], TURNS), "the four turns, each one fewer left");
     CHECK(counted_is(sm, FOUR_TURNS), "four turns said and heard, and the frame of each");
     raise_event(sm, LINK_EVENTS_TALKER_EVENT_STOP);
@@ -435,6 +490,8 @@ static void a_machine_talks_to_itself_over_crossed_wires_under_the_drive(void) {
 
     CHECK(pump_talked(1u, receive_talked, &heard) == 8u, "the four turns and the frame of each, within the one call");
     CHECK(heard.taken == 8u && heard.untaken == 0u && heard.refused == 0u, "the machine processed each event");
+    CHECK(heard.in_their_slots == 8u, "each event was processed in the slot its frame's delivery holds");
+    CHECK(the_pool_is_whole(), "every slot is the pool's again when the pump returns, each released once");
     CHECK(heard.seen == EVENTS_KEPT && memcmp(heard.said_in_the_call, SAID, sizeof(SAID)) == 0,
           "each answer was sent before the pump handed on the next event");
     CHECK(carried_the_turns(out, TURNS), "the four turns, each one fewer left");
