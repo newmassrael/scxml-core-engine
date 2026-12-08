@@ -133,15 +133,37 @@ impl RefusalCodecs {
 
 /// Hold `codecs`, the codecs a refusal of a link names ([`RefusalCodecs`]), to
 /// the enum its path is a value of ([`refusal_path_enum`]): no codec is
-/// imported under the name a frame no row holds for has there, and the enum,
-/// a `uint8`, has a value for each of them and for that frame. The refusal is
-/// the clause a reader places after the link it names.
+/// imported under a name a machine spells as it spells a frame no row holds
+/// for, no two under names it spells alike, and the enum, a `uint8`, has a
+/// value for each of them and for that frame. A machine spells a variant as
+/// the backend that writes it does
+/// ([`crate::forge::enum_naming::variant_ident`]), and a coupling is written
+/// for Rust and for C11. The refusal is the clause a reader places after the
+/// link it names.
 pub fn judge_refusal_codecs(codecs: &[String]) -> Result<(), String> {
-    if codecs.iter().any(|codec| codec == NO_ROW_VARIANT) {
-        return Err(format!(
-            "a codec it imports as '{NO_ROW_VARIANT}' would name the path of a refusal as a frame \
-             no row holds for is named"
-        ));
+    use crate::generator::Language;
+    let spelled = |variant: &str| {
+        [Language::Rust, Language::C11]
+            .map(|lang| crate::forge::enum_naming::variant_ident(lang, "", variant))
+    };
+    let alike = |a: &[String; 2], b: &[String; 2]| a.iter().zip(b).any(|(a, b)| a == b);
+    let no_row = spelled(NO_ROW_VARIANT);
+    let mut named: Vec<(&str, [String; 2])> = Vec::with_capacity(codecs.len());
+    for codec in codecs {
+        let names = spelled(codec);
+        if alike(&names, &no_row) {
+            return Err(format!(
+                "a codec it imports as '{codec}' would name the path of a refusal as a frame no \
+                 row holds for is named ('{NO_ROW_VARIANT}')"
+            ));
+        }
+        if let Some((other, _)) = named.iter().find(|(_, given)| alike(given, &names)) {
+            return Err(format!(
+                "the codecs it imports as '{other}' and '{codec}' would name one path of a \
+                 refusal, which generated code spells alike"
+            ));
+        }
+        named.push((codec.as_str(), names));
     }
     if codecs.len() > usize::from(u8::MAX) {
         return Err(format!(

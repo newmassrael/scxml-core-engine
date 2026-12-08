@@ -236,21 +236,42 @@ fn the_enum_of_a_path_numbers_the_codecs_in_their_order_and_no_row_last() {
 }
 
 /// A path is a value of a `uint8` named after its codec: a codec imported
-/// under the name of a frame no row holds for is refused, and so are more
-/// codecs than the enum has values for beside that frame's. Red if either
-/// bound moves.
+/// under a name a machine spells as it spells a frame no row holds for is
+/// refused, two codecs a machine spells alike are, and so are more codecs than
+/// the enum has values for beside that frame's. Red if a bound moves, or if
+/// the names are compared as the link writes them and not as a machine spells
+/// them: `no_row` and `noRow` are one variant of a Rust enum and one
+/// enumerator of a C11 one.
 #[test]
 fn the_codecs_a_refusal_names_are_held_to_the_enum_of_its_path() {
     let named = |count: usize| -> Vec<String> { (0..count).map(|i| format!("c{i}")).collect() };
+    let of =
+        |aliases: &[&str]| -> Vec<String> { aliases.iter().map(|a| (*a).to_string()).collect() };
     assert_eq!(judge_refusal_codecs(&named(255)), Ok(()));
     let over = judge_refusal_codecs(&named(256)).expect_err("256 codecs and a frame no row holds");
     assert!(
         over.contains("its refusals name 256 codecs") && over.contains("holds 255"),
         "{over}"
     );
-    let taken = judge_refusal_codecs(&["frame".to_string(), NO_ROW_VARIANT.to_string()])
+    let taken = judge_refusal_codecs(&of(&["frame", NO_ROW_VARIANT]))
         .expect_err("a codec named as a frame no row holds for");
     assert!(taken.contains("a codec it imports as 'noRow'"), "{taken}");
+    let spelled = judge_refusal_codecs(&of(&["frame", "no_row"]))
+        .expect_err("a codec a machine spells as a frame no row holds for");
+    assert!(
+        spelled.contains("a codec it imports as 'no_row'"),
+        "{spelled}"
+    );
+    let alike = judge_refusal_codecs(&of(&["frame", "wide_body", "wideBody"]))
+        .expect_err("two codecs a machine spells alike");
+    assert!(
+        alike.contains("the codecs it imports as 'wide_body' and 'wideBody'"),
+        "{alike}"
+    );
+    assert_eq!(
+        judge_refusal_codecs(&of(&["frame", "wide_body", "wide"])),
+        Ok(())
+    );
 }
 
 /// The standard enum of a refusal's reason names the link's own two reasons,
