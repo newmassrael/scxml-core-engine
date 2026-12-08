@@ -632,7 +632,10 @@ features are standard seams"): `sce-host-random-bytes` (`sce:std/crypto/random_s
 (`sce:std/crypto/cose_verify.scxml`, `verify1`), `sce-host-password-verify` (`sce:std/auth/password.scxml`,
 `verify`), and `sce-host-credential-issue` and `sce-host-credential-revoke` (`sce:std/auth/credential.scxml`,
 `issue` and `revoke`). The host gives each body over its own key store, random source and issuer, and the move from
-the host feature is in docs/SCE_CODEC_CONSUMER_MIGRATION.md. A statechart that imports a seam is
+the host feature is in docs/SCE_CODEC_CONSUMER_MIGRATION.md. A statechart that invokes one of these six features
+itself is modelled as the call of the seam's operation, its contract the host's promise (section 7; ADR 0170,
+"Amended 2026-12-09: a host feature's invocation is the call of the standard seam that states it"). A statechart that
+imports a seam is
 generated for Rust, for C11 and for C++ over a C11 body; Kotlin, Swift, Go, Python and the Interpreter refuse it by
 name at the import (item 11; "Amended for a C++ machine that calls a seam", item 9).
 
@@ -1408,11 +1411,21 @@ over the constants `ByteValues` and `MaxBytesLength` of the document's assumptio
 within; a record an operation answers, as a completion that carries its fields; and a function of the world as the
 graph of its answers so far, fixed at its first application to each argument.
 
-**What the model refuses by name** (`formal/no-translation`, item 6; that amendment, item 5): an `<invoke>` of another
-type than `sce:seam`; an `<sce:action>` of a statechart that imports a seam, whose breach ends its block; a seam whose
-state or world state holds a fixed array or a seam below; a parameter, a result or a record field that is a list, a
-map or a set; a precondition or an init's contract that applies a function of the world; and a statechart a
-properties document observes. `shop.scxml`, which also calls an `<sce:action>`, has no model yet.
+**A host feature's invocation** (ADR 0170, "Amended 2026-12-09: a host feature's invocation is the call of the
+standard seam that states it"): a host-run `<invoke>` of one of the six features section 3.6 lists is the call of the
+seam's operation, read under the name `host_<seam>` (`host_mac`), every precondition the chart's obligation and no
+clause checked at the call. The completion carries the host's result, `error` the empty text where the outcome is the
+feature's success and the outcome's name where it is a failure, and the outcome `invalid_argument` is the refusal,
+`error.execution` and no completion. The completion is put on the queue at the call, as the reference hosts answer
+in the start; a verdict holds of a host that does.
+
+**What the model refuses by name** (`formal/no-translation`, item 6; that amendment, item 5): an `<invoke>` of a
+child session or of a peer; a host-run `<invoke>` of a feature no standard seam states, or one that names
+`sce:payload`, gives `_sce_deadline_ms` or writes `src`, `namelist`, `<content>` or `idlocation` (ADR 0170, the
+amendment of 2026-12-09, item 7); an `<sce:action>` of a statechart that imports a seam, whose breach ends its
+block; a seam whose state or world state holds a fixed array or a seam below; a parameter, a result or a record field
+that is a list, a map or a set; a precondition or an init's contract that applies a function of the world; and a
+statechart a properties document observes. `shop.scxml`, which also calls an `<sce:action>`, has no model yet.
 
 ## 8. Testing under the simulation host
 

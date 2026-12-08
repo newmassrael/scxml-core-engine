@@ -46,6 +46,9 @@
   value that may be absent and a list of a count").
 - Amended 2026-12-09: a seam's C11 header names the C forge runtime as `sce/c/forge/*.h` under the guard
   `SCE_C_GENERATED_<NAME>_H`, so a C++ unit includes it beside the C++ runtime's headers (ADR 0111, order step 4).
+- Amended 2026-12-09: a statechart's host-run invocation of a feature a standard seam states is modelled as the call of
+  the seam's operation, and an invocation of a child session or a peer stays refused, by name (section "Amended
+  2026-12-09: a host feature's invocation is the call of the standard seam that states it").
 - Amended by: ADR 0197 (2026-12-07): D5 clause 5's shared seam is declared, placed by the deployment and judged by
   linearizability to its contract module, by a monitor the generator writes or a body proved as ADR 0147 proves the
   door.
@@ -2076,3 +2079,66 @@ type at every place a seam takes it and a contract of every word that reads them
 `a_seam_s_simulated_world_answers_what_its_contract_admits.rs`, `a_seam_has_the_contract_module_tlc_explores.rs` and
 `a_pure_seam_s_specification_is_written_from_its_contracts.rs`. No body of a seam that holds either type is proved
 yet: the first is the identity seam's (ADR 0212).
+
+## Amended 2026-12-09: a host feature's invocation is the call of the standard seam that states it
+
+The amendment of 2026-12-07 wrote six host features as operations of standard seams, and the amendment of 2026-12-08
+gave the document model the calls of those seams. A statechart that invokes the feature itself
+(`<invoke type="sce-host-mac">`, docs/SCE_HOST_FEATURES.md) was still refused as an `<invoke>` of another session
+("the model runs one session"): the model read an invocation as the call of a seam only where `type="sce:seam"`
+named one, and a host-run invocation names none. Item 7 of the amendment of 2026-12-07 already decided what such an
+invocation is, a contracted call of the seam; items 1 to 6 decide how the model reads it, by the owner's standing rule
+for what no record has decided (the most long-term correct structure, textbook in its academic foundations, cost
+ignored), and item 7 is what stays refused. Code cites this section as "the amendment of 2026-12-09".
+
+1. **The reading.** A host-run invocation of a feature the table of item 1 of the amendment of 2026-12-07 lists is the
+   call of the operation that row names, its contract the host's promise. The invocation's `<param>`s are the
+   operation's parameters, by name, as the request's fields are; the model chooses the outcome among every record the
+   contract allows, as it chooses a seam call's (the Call step of AppendixD.tla, the amendment in order step 8, items
+   2 and 3). The table is `SEAMS` in `sce-build/src/forge/standard_host.rs`, and a test there holds each row to the
+   library's request, result, seam and record.
+2. **The answer is the host's result.** The host answers the record the seam answers with `error` in place of
+   `outcome` (docs/SCE_HOST_FEATURES.md, section 1), so the model writes the outcome back into it. The variant of the
+   feature's success is the completion whose `error` is the empty text; `invalid_argument` is the refusal, which
+   raises `error.execution` on the internal queue and completes nothing; every other variant is the failure whose
+   `error` is the variant's name. The other fields are the record's. The completion `done.invoke.<id>` carries the
+   fields of the invocation's `sce:result`, which are the host result's, or the call is refused.
+3. **No clause is checked at the call.** A host has no checked caller (item 5 of the amendment in order step 6 is a
+   generated unit's): every precondition is the chart's obligation and every postcondition the guarantee under
+   `SeamsKeepContracts`, so no breach (`error.seam.contract`) is an outcome. No `<sce:returns within>` is read
+   either: the time a host takes is the engine's deadline's (item 7).
+4. **One seam, one state.** The model reads each standard seam a document's invocations call once, under the name
+   `host_<seam>` (`host_mac`, `host_credential`), and every invocation of a feature the seam states shares its
+   record in `services`: the graph of `hmac` answers two tags of one key and one message alike, whichever invocation
+   asked. A document that imports a seam under that name is refused at the invocation.
+5. **The premise: a host answers in the start.** The model puts the completion on the external queue at the Call step,
+   as it puts a seam call's, and the reference hosts answer these six features in the start
+   (`start_host_invoke`). A host that answers later lets external events come first, which no run of the model has,
+   so a verdict holds of a document under a host that answers in the start. The model reads the document as one a host
+   serves the feature for: where no host is declared for it, the engine refuses the invocation with
+   `error.execution`, which the model does not hold.
+6. **An error code is a literal of the document.** The text of each failure is a text the model writes, among the
+   literals no id the machine generates begins as (docs/adr/0156, D17).
+7. **What stays refused,** by name (`formal/no-translation`):
+   - a host-run invocation of a feature no standard seam states (the COSE signing, sealing and opening, a tag's
+     verification, the key operations, a password's hash, the clock, the store, the notifications, the fetch and the
+     audit log): "a host-run `<invoke>` of `T`, which the model reads as the call of no standard seam: no standard
+     seam states the feature";
+   - one that names `sce:payload`, whose host decodes the verified payload into a record the seam does not answer,
+     since the seam answers the payload's bytes;
+   - one that gives `_sce_deadline_ms`, the engine's deadline, which ends a start with `error.invoke.<id>`, an end
+     no call of a seam has;
+   - one that writes `src`, `srcexpr`, `namelist`, `<content>` or `idlocation`, none a parameter of the operation;
+   - an `<invoke>` of a child session or of a peer (a `scxml` or hybrid child, a Mesh request): another session,
+     which only a model of a family of sessions holds ("an `<invoke>` of a child session or of a peer: the model runs
+     one session", the text that replaces "an `<invoke>`: the model runs one session" of the amendment in order step
+     8, item 6);
+   - an observer's `<invoke>`, since an observer is read by the properties alone and invokes nothing.
+
+**Progress (2026-12-09).** Items 1 to 7 are in the generator: `Writer::whole_document` and
+`sce-build/src/formal/document_model/seam_calls.rs` (`host_seam`, `host_seams`, `host_completion`), the seam read as
+an import of it is (`read_standard` in `sce-build/src/forge/seam_call.rs`) and the type of an operation's result in the
+seam's own scope (`CallReader::result_type`). The tests are
+`a_host_feature_a_standard_seam_states_is_the_call_of_the_seam` (a draw of 16 bytes and a tag of them),
+`two_host_features_of_one_standard_seam_call_it_alike` (a credential issued and revoked) and
+`a_host_feature_no_standard_seam_reads_is_refused_by_name`, in `sce-build/src/formal/document_model.rs`.

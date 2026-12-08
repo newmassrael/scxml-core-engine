@@ -5775,6 +5775,13 @@ Rust moves one invocation at a time:
   seam's header), and the formal judge's model of a machine refuses the call by name
   until it reads a record, a byte string and a text (ADR 0170, the amendment of 2026-12-07, item 8): the move gives a
   contracted body, a checked caller and a harness now, and a modelled call when the model reads one.
+- **A statechart that keeps the host-run invocation** has a model as well (ADR 0170, the amendment of
+  2026-12-09): the formal judge reads each of the six invocations as the call of the seam's operation, its contract
+  the host's promise and no clause checked at the call, so the move to `sce:seam` is not needed for a model. What the
+  move adds is the checked caller, the outcome `error.seam.contract` and a body proved against the contract. The
+  refusal of an `<invoke>` the model does not read now names its kind: "an `<invoke>` of a child session or of a
+  peer" for a `scxml` or hybrid child and a Mesh request, and "a host-run `<invoke>` of `T`, which the model reads
+  as the call of no standard seam: ..." for any other host feature and for one that names `sce:payload`.
 - **A Rust crate that builds `sce_build::forge::model::SeamCall` or `sce_build::forge::seam_call::SeamCallInvoke` by
   a literal** names the new fields, `function` (`false` for a call) and `result_fields`; one that reads
   `SeamCallInvoke::result_type` finds `None` for an operation that answers a record and reads `result_fields`.
