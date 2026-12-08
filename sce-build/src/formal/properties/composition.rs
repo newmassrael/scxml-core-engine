@@ -1093,7 +1093,10 @@ mod tests {
     #[test]
     fn each_guarantee_of_a_deployment_is_kept_by_the_machine_it_reads() {
         let written = write(&yard("guard_composed_exploration.scxml")).expect("a composition");
-        let members: Vec<(&str, Vec<&str>, Vec<&str>, Vec<&str>)> = written
+        // A member's name, its assumptions, its guarantees and the guarantees
+        // of the deployment placed on it.
+        type MemberAsWritten<'a> = (&'a str, Vec<&'a str>, Vec<&'a str>, Vec<&'a str>);
+        let members: Vec<MemberAsWritten> = written
             .members
             .iter()
             .map(|member| {

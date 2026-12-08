@@ -12476,7 +12476,9 @@ topology:
         };
         let named =
             |part: &'static str| format!("transition 0 of state `idle`: {}", Construct::Send(part));
-        let cases: [(&dyn Fn(&mut Action), &'static str); 10] = [
+        // A change made to the send, and the part of it the refusal names.
+        type SendChange<'a> = (&'a dyn Fn(&mut Action), &'static str);
+        let cases: [SendChange; 10] = [
             (
                 &|send: &mut Action| computed(send, &["#_parent", "#ledger"]),
                 COMPUTED_PEER,
@@ -13286,7 +13288,9 @@ topology:
         };
         let named =
             |part: &'static str| format!("transition 0 of state `idle`: {}", Construct::Send(part));
-        let cases: [(&dyn Fn(&mut Action), &'static str); 4] = [
+        // A change made to the send, and the part of it the refusal names.
+        type SendChange<'a> = (&'a dyn Fn(&mut Action), &'static str);
+        let cases: [SendChange; 4] = [
             (
                 &|send: &mut Action| send.target = "#ledger".to_string(),
                 JOURNAL_PART,

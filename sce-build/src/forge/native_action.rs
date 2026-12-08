@@ -5785,12 +5785,7 @@ mod tests {
         let declared_once = |list: &str| {
             let names: Vec<&str> = list
                 .split(", ")
-                .map(|param| {
-                    param
-                        .rsplit(|c: char| c == ' ' || c == '*')
-                        .next()
-                        .expect("a named parameter")
-                })
+                .map(|param| param.rsplit([' ', '*']).next().expect("a named parameter"))
                 .collect();
             let distinct: BTreeSet<&str> = names.iter().copied().collect();
             assert_eq!(distinct.len(), names.len(), "each name once in ({list})");

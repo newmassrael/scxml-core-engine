@@ -95,19 +95,19 @@ impl Apart {
     /// calls), which this rule says nothing about.
     pub fn take(&mut self, name: &str) -> Option<Folded> {
         let spelled = FOLDS.map(|(fold, _)| fold.spell(name));
-        for ((_, label), spelled) in FOLDS.iter().zip(&spelled) {
+        for (&(_, label), spelled) in FOLDS.iter().zip(&spelled) {
             if !is_code_identifier(spelled) {
                 return Some(Folded {
-                    fold: *label,
+                    fold: label,
                     spelled: spelled.clone(),
                     other: None,
                 });
             }
         }
-        for (((_, label), spelled), taken) in FOLDS.iter().zip(&spelled).zip(&self.taken) {
+        for ((&(_, label), spelled), taken) in FOLDS.iter().zip(&spelled).zip(&self.taken) {
             if let Some(first) = taken.get(spelled).filter(|first| first.as_str() != name) {
                 return Some(Folded {
-                    fold: *label,
+                    fold: label,
                     spelled: spelled.clone(),
                     other: Some(first.clone()),
                 });
