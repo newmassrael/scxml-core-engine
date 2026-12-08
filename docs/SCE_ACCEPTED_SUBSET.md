@@ -13063,13 +13063,20 @@ document imports whether its text does or not, as the machine holds it:
 
 No host injects the event: the link's pump hands its refusal to the machine's
 coupling, `refused_<link>` under the drive and `post_refused_<link>` off it
-(Rust). An event another producer posts, a `<Link>RefusalPath` the document
+(Rust; `<machine>_refused_<link>` and `<machine>_post_refused_<link>` in C11,
+which take the link header's `<link>_refusal_t`). The C11 coupling holds a
+refusal to the record before it makes one: a path the link does not declare is
+answered `false` under the drive and `SCE_LINK_POST_UNFIT` off it, a codec's
+status outside the failures a decode answers is the reason `other`, and an
+`offset` past 32 bits is held to the largest the record's `uint32` holds. A
+link imported under the name `refused_<link>` of another whose refusals are
+posted is refused by name (`generate/unsupported-feature`), since its rows
+would be posted through the function the other's refusals are. An event
+another producer posts, a `<Link>RefusalPath` the document
 already imports something under, a codec the link imports under a name
 generated code spells as `noRow`, and two it spells alike (`wide_body` and
 `wideBody`) are refused at the import (`validation/duplicate-id`,
 `generate/invalid-config`).
-A C11 machine of such a link is refused by name until its coupling makes the
-record.
 
 A link's rows (`<sce:inbound>`) are events of the machine that imports it. Each
 row's event carries the record view of the value its row decodes (ADR 0102,

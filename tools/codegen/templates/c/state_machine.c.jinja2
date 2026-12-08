@@ -4676,12 +4676,37 @@ SCE_SM_FN static void {{ row.make }}({{ row.payload }} *_row, sce_slot_index_t i
     (void)header;
 {{ row.writes }}}
 {% endfor %}
+{% if k.refusal %}
+
+/* docs/adr/0111, D2: whether the record of `{{ k.refusal.name }}` holds the
+   refusal the pump of the link `{{ k.alias }}` handed on: its path one the
+   link declares, and each text and byte string of the framer's value, where
+   the framer read it, held to the bound of the record's. `_row` names the
+   record for those bounds alone, which `sizeof` reads of its type. */
+SCE_SM_FN static bool {{ k.refusal.fits }}(const {{ k.refusal.refusal }} *refusal) {
+    const {{ k.refusal.payload }} *const _row = NULL;
+    (void)_row;
+{{ k.refusal.checks }}    return true;
+}
+
+/* Make the record of `{{ k.refusal.name }}` at `_row`, which its holder
+   zeroed, of the handle `instance` and of the refusal `{{ k.refusal.fits }}`
+   held to it: where the frame was refused and why, each as this machine's
+   value for it, a codec's refusal outside the vocabulary a decode answers as
+   the reason `other`; how many bytes of the frame were read, held to the 32
+   bits the record gives them; whether the instance closes; and the framer's
+   value where the framer read it. Nothing here fails, so the inbox's writer,
+   which cannot, makes a record by it as the drive does. */
+SCE_SM_FN static void {{ k.refusal.make }}({{ k.refusal.payload }} *_row, sce_slot_index_t instance,
+        const {{ k.refusal.refusal }} *refusal) {
+{{ k.refusal.writes }}}
+{% endif %}
 {% endfor %}
 
 /* docs/adr/0111, D2: whether the link's table still holds the instance the
    data of the event being processed came from, where a row of a link raised
-   it; true of any other event. A handle outlives its instance, and every read
-   of it is checked. */
+   it or a link's refusal was posted as it; true of any other event. A handle
+   outlives its instance, and every read of it is checked. */
 SCE_SM_FN static bool {{ _sm }}_row_held(const {{ _sm }}_t *sm) {
     switch (sm->event_data.tag) {
 {% for k in link_coupling.kinds %}
@@ -4691,6 +4716,12 @@ SCE_SM_FN static bool {{ _sm }}_row_held(const {{ _sm }}_t *sm) {
                               sce_slot_index(sm->event_data.as.{{ row.member }}->link.slot,
                                              sm->event_data.as.{{ row.member }}->link.generation));
 {% endfor %}
+{% if k.refusal %}
+    case {{ k.refusal.tag }}:
+        return sce_link_holds(sm->links.{{ k.name }}_entries, {{ k.capacity }}u,
+                              sce_slot_index(sm->event_data.as.{{ k.refusal.member }}->link.slot,
+                                             sm->event_data.as.{{ k.refusal.member }}->link.generation));
+{% endif %}
 {% endfor %}
     default:
         return true;
@@ -4718,6 +4749,21 @@ SCE_SM_FN bool {{ _sm }}_receive_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t 
     }
     return false;
 }
+{% if k.refusal %}
+
+SCE_SM_FN bool {{ _sm }}_refused_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t instance,
+                                  const {{ k.refusal.refusal }} *refusal) {
+    if (sm == NULL || refusal == NULL || sm->lend.tag != {{ model.name | upper }}_PAYLOAD_NONE) {
+        return false;
+    }
+    if (!{{ k.refusal.fits }}(refusal)) {
+        return false;
+    }
+    memset(&sm->received.{{ k.refusal.member }}, 0, sizeof(sm->received.{{ k.refusal.member }}));
+    {{ k.refusal.make }}(&sm->received.{{ k.refusal.member }}, instance, refusal);
+    return {{ k.refusal.lend }}(sm, &sm->received.{{ k.refusal.member }});
+}
+{% endif %}
 {% endfor %}
 {% endif %}
 {% endif %}
@@ -8529,6 +8575,58 @@ SCE_SM_FN sce_link_post_t {{ _sm }}_post_{{ k.name }}({{ _sm }}_t *sm, sce_slot_
                ? SCE_LINK_POST_TAKEN
                : SCE_LINK_POST_FULL;
 }
+{% if k.refusal %}
+
+/* docs/adr/0111, D2: what `_post_refused_{{ k.name }}` hands its writer: the
+   handle of the instance and the refusal its pump handed on, each the
+   poster's and read until the post returns. */
+typedef struct {
+    sce_slot_index_t instance;
+    const {{ k.refusal.refusal }} *refusal;
+} {{ _sm }}_posted_refused_{{ k.name }}_t;
+
+/* Write `context`, a refusal of the link `{{ k.alias }}`, into the inbox slot
+   `slot` as the external event `{{ k.refusal.name }}`, its record made where
+   the inbox keeps it, never on the poster's stack, which may be an interrupt
+   handler's. `_post_refused_{{ k.name }}` held the refusal to the record
+   before it posted, so nothing here fails. The record's JSON is written
+   beside it as a row's is, into the slot the build sized for it
+   (`_DATA_LEN`). */
+SCE_SM_FN static void {{ _sm }}_post_write_refused_{{ k.name }}(void *slot, const void *context) {
+    {{ _sm }}_inbox_input_t *const input = ({{ _sm }}_inbox_input_t *)slot;
+    const {{ _sm }}_posted_refused_{{ k.name }}_t *const posted =
+        (const {{ _sm }}_posted_refused_{{ k.name }}_t *)context;
+    memset(input, 0, sizeof(*input));
+    input->kind = {{ csym_prefix | upper }}{{ model.name | upper }}_INBOX_EXTERNAL_EVENT;
+    input->as.event.event = {{ k.refusal.event }};
+    input->as.event.payload.tag = {{ k.refusal.tag }};
+    {{ k.refusal.make }}(&input->as.event.payload.as.{{ k.refusal.member }}, posted->instance, posted->refusal);
+{% if not link_coupling.wire %}
+#if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
+{% endif %}
+    (void){{ k.refusal.wire }}(&input->as.event.payload.as.{{ k.refusal.member }}, input->as.event.data,
+            sizeof(input->as.event.data));
+{% if not link_coupling.wire %}
+#endif
+{% endif %}
+}
+
+SCE_SM_FN sce_link_post_t {{ _sm }}_post_refused_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t instance,
+        const {{ k.refusal.refusal }} *refusal) {
+    {{ _sm }}_posted_refused_{{ k.name }}_t posted;
+    /* The refusal is held to the record before a slot is taken, as a row's
+       value is: the inbox's writer cannot give a slot back. */
+    if (sm == NULL || refusal == NULL || !{{ k.refusal.fits }}(refusal)) {
+        return SCE_LINK_POST_UNFIT;
+    }
+    posted.instance = instance;
+    posted.refusal = refusal;
+    return sce_inbox_post_with(&sm->inbox, (unsigned char *)sm->inbox_slots, sizeof(sm->inbox_slots[0]),
+                               {{ _sm }}_post_write_refused_{{ k.name }}, &posted)
+               ? SCE_LINK_POST_TAKEN
+               : SCE_LINK_POST_FULL;
+}
+{% endif %}
 {% endfor %}
 {% endif %}
 {% if static_datamodel %}

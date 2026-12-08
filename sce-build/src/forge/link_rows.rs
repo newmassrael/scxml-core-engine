@@ -190,10 +190,16 @@ pub fn refusal_path_alias(link: &str) -> String {
 /// refusals name `codecs` ([`RefusalCodecs`]): a variant named after each
 /// codec's alias, numbered from 0 in their order, and [`NO_ROW_VARIANT`] last,
 /// the numbers a C11 link gives its own.
+///
+/// It is named `refusal_path_of_<link>`, the link's name last: a C11 machine
+/// declares each enum it holds by the enum's name, in the one scope C has, and
+/// includes the header of the link, whose own path is `<link>_refusal_path_t`
+/// with an enumerator `<LINK>_REFUSAL_PATH_<CODEC>` for each codec. An enum
+/// named `<link>_refusal_path` would declare those enumerators a second time.
 pub fn refusal_path_enum(link: &str, codecs: &[String]) -> EnumModel {
     EnumModel {
         name: format!(
-            "{}_refusal_path",
+            "refusal_path_of_{}",
             crate::filters::to_snake_case(link.to_string())
         ),
         underlying_type: SceType::Uint8,
