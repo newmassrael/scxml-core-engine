@@ -331,7 +331,9 @@ with them.
 - **The door.** The lent struct meets the lift's bounds: a text past its bound, or NULL, and a byte string past its
   capacity are refused in the lift's words, answered as the lift's refusal is (`error.execution` where the document
   declares it, else discarded and counted). An optional value is held in the buffer of its bound, and a record of a
-  schema that holds a composition by the types it is made of.
+  schema that holds a composition by the types it is made of. The one value of such a record no type holds is a byte
+  string a row of a link lends as a view, which the link's coupling holds to the bound of its field before it lends
+  (docs/adr/0111, the amendment "a C11 machine is lent a row's byte string").
 - **The call says when it took nothing.** It answers false, and queues nothing, for a NULL struct, for a call made
   while another lends, for a machine that is not running (counted among the events it never looked at), and, for a
   machine whose script engine or autoforwarded child reads the wire, when the JSON of the data does not fit. That

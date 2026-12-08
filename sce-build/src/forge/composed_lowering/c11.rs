@@ -82,6 +82,14 @@ pub(crate) const C11_UNION_CASES: &str = "as";
 /// The wire writer a C11 writer writes through, a `sce_forge_wire_t *`.
 pub(crate) const C11_WIRE: &str = "sce_wire";
 
+/// The type a C11 machine holds a byte string it is lent in: the runtime's
+/// view of bytes another holder keeps (`sce/forge/bytes.h`), whose `data` and
+/// `len` are the members a reader names in the buffer of a bound too
+/// ([`ComposedSpelling::bytes_type`]), so a reader reads either by one
+/// spelling. A record of a row of a link holds a byte string of its own as
+/// one (docs/adr/0111, D2, as amended 2026-12-08).
+pub(crate) const C11_LENT_BYTES: &str = "sce_forge_bytes_view_t";
+
 /// The name a C11 writer binds a pointer to an element, a present value or the
 /// record of a union's case to, numbered by the depth it is bound at
 /// (`write_local`), so the binding never reads itself: the value it points into
@@ -259,6 +267,20 @@ impl<'a> C11Composed<'a> {
     /// where the writer stands.
     fn put(value: &str) -> String {
         format!("sce_forge_wire_put_value({C11_WIRE}, {value});\n")
+    }
+
+    /// The JSON of the byte string the record at `record` holds lent as its
+    /// field `field` ([`C11_LENT_BYTES`]): its byte-exact Latin-1 text, as
+    /// [`ComposedSpelling::write_bytes`] writes one held in a buffer. A view
+    /// has no room of its own to hold its length to, so the length is held to
+    /// `max`, the bound of the field's type, and one past it refuses the
+    /// object.
+    pub(crate) fn write_lent_bytes(&self, max: u32, record: &Held, field: &str) -> String {
+        let value = value_of(&record.part(self.write_field(record, field)));
+        format!(
+            "if ({value}.len > {max}u) {{\n    sce_forge_wire_refuse({C11_WIRE});\n}} else {{\n    {}}}\n",
+            Self::put(&format!("sce_forge_wire_bytes({value})"))
+        )
     }
 }
 
@@ -2433,6 +2455,21 @@ mod tests {
             pairs,
             "sce_forge_wire_pair_key(sce_wire, \"\\\"a\\\"\");\nA;\n\
              sce_forge_wire_pair_key(sce_wire, \"\\\"b\\\"\");\nB;\n"
+        );
+    }
+
+    /// docs/adr/0111, D2, as amended 2026-12-08: a byte string a record holds
+    /// lent is written as the view it is, its length held to the bound of the
+    /// field's type, since a view has no buffer whose size could hold it. Red
+    /// if the length is held to `sizeof` of the view's pointer, which refuses
+    /// every byte string longer than a pointer, or to nothing.
+    #[test]
+    fn a_c11_writer_holds_a_lent_byte_string_to_the_bound_of_its_type() {
+        let spelling = c11();
+        assert_eq!(
+            spelling.write_lent_bytes(4, &Held::reference("payload"), "tag"),
+            "if (((*payload).tag).len > 4u) {\n    sce_forge_wire_refuse(sce_wire);\n} else {\n    \
+             sce_forge_wire_put_value(sce_wire, sce_forge_wire_bytes(((*payload).tag)));\n}\n"
         );
     }
 

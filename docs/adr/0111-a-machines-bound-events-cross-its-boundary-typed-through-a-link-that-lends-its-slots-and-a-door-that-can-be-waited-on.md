@@ -1377,13 +1377,16 @@ is recorded here.
   closed when the call returns. The lend of a row's event is a function of the machine's source alone
   (`<machine>_lend_<event>`): a host reaches a row's event only through its link's coupling, as it reaches no row
   through an inject seam.
-- **A text and a byte string are copied into the record's buffers of their bound.** Every reader of a C machine's text
-  reads a buffer that ends in a NUL (`sce_static_string_<N>_t`), and the codec's text in the slot ends in none, so a
-  borrowed form would need a reader of its own for every place a text is read. The copy is bounded by the record's
+- **A text is copied into the record's buffer of its bound, and a byte string is lent.** Every reader of a C machine's
+  text reads a buffer that ends in a NUL (`sce_static_string_<N>_t`), and the codec's text in the slot ends in none, so
+  a borrowed form would need a reader of its own for every place a text is read. The copy is bounded by the record's
   type, which is the codec's bound, and allocates nothing. A text that holds a NUL is refused: a text that ends in a
   NUL cannot hold one. This is where the C11 lane differs from Rust's, which lends a row's text borrowed from the slot.
-- **What the coupling makes.** A number and a truth value are copied, a text and a byte string as above, a record
-  field by field, an optional number, text or byte string where it is present, and a list of records entry by entry.
+  A byte string was copied the same way when this amendment was written. It is lent now, as Rust lends it, and the
+  amendment "a C11 machine is lent a row's byte string" below records how.
+- **What the coupling makes.** A number and a truth value are copied, a text as above, a byte string the row carries
+  as a field of its own lent, a record field by field, an optional number, text or byte string where it is present,
+  and a list of records entry by entry.
   An optional record is refused where the coupling is written, by name: the C11 codec does not hold an embedded
   record in an optional value. A value that does not fit its record (a text past its bound or holding a NUL, a byte
   string or a list past its bound) processes nothing, and the call answers false; so does a call while another
@@ -1412,7 +1415,9 @@ can give its slot back. It is written without one, and the decisions are recorde
   and a list to theirs) and writes nothing; `<machine>_row_make_<event>` writes the record and cannot fail. The drive
   calls both and lends what the second made in the machine's own storage. The post calls the first, and its writer
   calls the second on the record in the inbox's slot, so no record of an event's size is made on the poster's stack,
-  which may be an interrupt handler's (docs/adr/0086, section 8.5 (d)).
+  which may be an interrupt handler's (docs/adr/0086, section 8.5 (d)). The slot keeps that record, but for a row
+  whose record holds a byte string lent, which it keeps as the record's JSON (the amendment "a C11 machine is lent a
+  row's byte string" below).
 - **The post is one function per link, where the deployment declares an inbox.**
   `<machine>_post_<link>(sm, instance, received, header)`, beside `<machine>_receive_<link>` and of its parameters,
   under `SCE_MAX_INBOX > 0`. A machine built with no inbox has no context to be posted from and has only the drive.
@@ -1427,7 +1432,8 @@ can give its slot back. It is written without one, and the decisions are recorde
   host handle is. The post's writer writes the record's JSON beside the record where something reads it: always for
   a machine whose own readers read the wire (a script engine, an autoforwarded child), and otherwise in a build with
   the machine's trace port, whose run trace says an event's data in that text. With the slot so sized the JSON of a
-  record always fits it.
+  record always fits it. For a row whose record holds a byte string lent the JSON is what the slot keeps, in every
+  build.
 - **What remains**, before the rest of step 5's order: the refusal record crossing into the machine as
   `sce:std/link/refusal.scxml`, with the link's own path enum and its framer's view as `header`.
 
@@ -1933,3 +1939,58 @@ reaches it.
   (`a_statechart_sends_over_a_link_it_holds`, `link_event_paths`); and the machine compiled and run as its host
   serves it, each failure by its cause (`forge_link_sends`).
 - **What remains**: the statement's lowering in C11, and the machine talking to itself over a loopback link.
+
+## Amendment, 2026-12-08: a C11 machine is lent a row's byte string
+
+The C11 receive coupling copied a row's byte string into a buffer of its bound in the record, once an event, where the
+Rust coupling borrows the slot. A consumer's row carries a body of up to 262140 bytes: the record of its event was
+that large, and so was every place of the machine that holds a payload (the storage of received rows, the payload of
+the event being processed, each entry of the queues and of the inbox). The byte string is lent now, with the meaning it
+has in Rust: read in the slot while the row is processed, copied nowhere, and let go when the call returns. Each
+decision is recorded here.
+
+- **The record holds a view.** A byte string a row carries as a field of its own is, in the C11 record of the row's
+  event, a `sce_forge_bytes_view_t` (`sce/forge/bytes.h`): a pointer and a count, and no buffer. Its members are
+  `data` and `len`, the names of the members of the buffer of a bound (`sce_static_bytes_<N>_t`), so a guard, an
+  assignment and the argument of a host action read it by the spelling they read the buffer by,
+  `(*sm->event_data.as.<event>).<field>.data` and `.len` (docs/adr/0124, D1). The record's size no longer depends on
+  the bound.
+- **Under the drive the view is of the bytes the pump decoded.** `<machine>_row_fits_<event>` holds the count to the
+  bound the field's type declares, which it names, since a view has no buffer whose `sizeof` is the bound.
+  `<machine>_row_make_<event>` then aims the view at the bytes in the value the pump handed on. Nothing is copied.
+  The event is processed within the pump's call (`<machine>_receive_<link>`), so every reader reads the slot in
+  place, and the record is unmade when the call returns: the machine holds no pointer to bytes that are the pump's
+  again. A statechart that keeps the bytes assigns them to a variable of its own, which copies them under the
+  variable's bound, as in Rust.
+- **A text is still copied.** What the amendment of the receive coupling says of a text stands: a C machine's readers
+  and a host action's `const char *` read a text that ends in a NUL, and the codec's text in the slot ends in none.
+- **A byte string inside a record, a list or an optional value is still copied, with its holder.** Each is held in
+  the type the machine declares for the holder, which every other place of the machine that holds one shares, and
+  that type holds the buffer. The handle and the framer's value are such records.
+- **A posted row is copied, in the inbox's slot.** A post returns before the machine takes the event, and the slot
+  the bytes were decoded in is the pump's again when the pump's call returns (D1), so a view posted would be read
+  after its bytes were given back. The copy is unavoidable, and it is made where the inbox already keeps an event's
+  data: the post's writer makes the record in the slot, writes its JSON into the slot's data, in every build and not
+  under the trace port alone, and unmakes the record, so the slot keeps the bytes as text and no view. The machine
+  lifts the record out of that text where it takes the event, as it lifts every delivery that carries its data as
+  text (docs/adr/0086, section 4.2): the byte string is read into a buffer of the machine's own, one for each such
+  field (`lifted_<event>_<field>`, of the field's bound), and the record's view is aimed at that buffer until the
+  next event of the row is lifted. So a posted byte string is written twice, as text into the slot and as bytes out
+  of it, and between the two its text moves with its entry as any event's data does. A row whose record holds no
+  byte string lent is posted as before, its record kept in the slot.
+- **Why the slot keeps text and not a record that owns its bytes.** A record that owns them is a second type for the
+  one event, a view under the drive and a buffer off it, and every reader of the machine reads the event's data
+  through one (docs/adr/0124, D1). The slot's data is sized for the record's JSON already. And a composed payload
+  that reaches a C11 machine through an inject seam is queued as its JSON and lifted where it is taken, so the post
+  of such a row is that path and no new one.
+- **The JSON's writer holds the view to its bound.** The writer of a byte string in a buffer holds its count to the
+  buffer's size. The writer of a view holds it to the bound the field's type declares, and refuses the object past
+  it.
+- **What remains.** The slot of `_event.data` (`<MACHINE>_DATA_LEN`) is still sized for the JSON of every row's
+  record, a byte string at up to six bytes of text for each of its own (`\u00XX`), and every place that holds an
+  event's data is that large: each entry of the queues and of the inbox, and the scratch. For a body of 262140 bytes
+  that is about 1.5 MB an entry, even in a machine that is only driven and is built without its trace port, which
+  writes none of that text. Sizing the slot by what a build writes into it, or an inbox whose slot the machine reads
+  in place, is what removes it, and is a decision of docs/adr/0086, section 8.1, not of the coupling. Then: a text
+  lent as a counted view, which needs a reader of a counted text in every place a text is read; and a byte string
+  inside an optional value, a record or a list lent, which needs the holder's type to hold a view.
