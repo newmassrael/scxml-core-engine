@@ -8,7 +8,11 @@
 //! reader as the document wrote them; what the grammar cannot state is refused
 //! where the element is read, and what the types and the bounds do not prove
 //! is refused where the document is judged, each by a code of its own
-//! (`graph/*`).
+//! (`graph/*`). Rust lowers what is accepted (D7): each statement a block that
+//! holds no error path, over a working storage the machine keeps (D6).
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use sce_build::forge::diagnostic::SingleDiagnostic;
 use sce_build::forge::error::{ForgeError, ValidationError, XmlError};
@@ -16,6 +20,7 @@ use sce_build::forge::graph::{ResultRole, Search};
 use sce_build::forge::model::ForgeDocument;
 use sce_build::forge::page::{normalise_page, write_page, Word, EN, LEXICONS, SHAPES};
 use sce_build::forge::pseudo::{render, render_nodes, Deployment};
+use sce_build::internal_queue_bound::InternalQueueBound;
 use sce_build::model::{Action, GraphStatement, SCXMLModel};
 use sce_build::parser::SCXMLParser;
 use sce_build::scxml_semantic::ScxmlSemanticError;
@@ -985,11 +990,308 @@ fn a_distance_that_may_pass_its_type_is_refused() {
 /// over records, and is judged and accepted whole.
 #[test]
 fn the_router_fixture_is_judged_and_accepted() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/graph_machine/router_table.scxml");
     let model = SCXMLParser::new()
-        .parse_file(path.to_str().expect("a utf-8 path"))
+        .parse_file(router_fixture().to_str().expect("a utf-8 path"))
         .unwrap_or_else(|e| panic!("the router's table is accepted: {:?}", e.error));
     let ids: Vec<&str> = model.graphs.iter().map(|graph| graph.id.as_str()).collect();
     assert_eq!(ids, ["net", "mesh", "family"]);
+}
+
+/// The committed machine of the router's table.
+fn router_fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/graph_machine/router_table.scxml")
+}
+
+/// The Rust `sce-codegen generate` writes for the statechart at `path`:
+/// whether it passed, what it printed, and every Rust file it wrote, joined.
+fn rust_of(path: &Path) -> (bool, String, String) {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent");
+    let out_dir = tempfile::tempdir().expect("an output directory");
+    let out = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .arg("--workspace-root")
+        .arg(repo_root)
+        .arg("--error-format=json")
+        .args(["generate", "-l", "rust", "-o"])
+        .arg(out_dir.path())
+        .arg(path)
+        .output()
+        .expect("invoke sce-codegen");
+    let printed =
+        String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
+    let mut code = String::new();
+    for entry in std::fs::read_dir(out_dir.path()).expect("read the output") {
+        let file = entry.expect("an output file").path();
+        if file.extension().is_some_and(|ext| ext == "rs") {
+            code.push_str(&std::fs::read_to_string(&file).expect("read a generated file"));
+        }
+    }
+    (out.status.success(), printed, code)
+}
+
+/// [`rust_of`] the `sce-static` document over [`TABLES`] that carries `graphs`
+/// and runs `statements`, which Rust must generate.
+fn generated(graphs: &str, statements: &str) -> String {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let path = dir.path().join("routes.scxml");
+    std::fs::write(&path, document("sce-static", TABLES, graphs, statements))
+        .expect("write the statechart");
+    let (ok, printed, code) = rust_of(&path);
+    assert!(ok, "Rust generates the document:\n{printed}");
+    code
+}
+
+/// The block `<sce:{element} graph="{graph}">` is lowered to in `code`, which
+/// stands bare after the comment that names it: nothing receives a failure
+/// from it.
+fn lowered<'a>(code: &'a str, element: &str, graph: &str) -> &'a str {
+    let named = format!("// docs/adr/0165: <sce:{element} graph=\"{graph}\">");
+    let at = code
+        .find(&named)
+        .unwrap_or_else(|| panic!("no `{named}` in:\n{code}"));
+    let rest = &code[at + named.len()..];
+    let open = rest.find('{').expect("the statement is a block");
+    assert!(
+        rest[..open].trim().is_empty(),
+        "`{named}` is received by `{}`:\n{code}",
+        rest[..open].trim()
+    );
+    let mut depth = 0usize;
+    for (offset, character) in rest[open..].char_indices() {
+        match character {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &rest[open..open + offset + 1];
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("the block of `{named}` does not end in:\n{code}")
+}
+
+/// docs/adr/0165, D3, D6 and D7: Rust generates each statement as a block over
+/// the machine's own tables, in the one working storage the machine keeps,
+/// made for the widest of its graphs (eight routers, sixteen links, and the
+/// thirty-two arcs `mesh` reads them as) and written where the machine is
+/// built. The block holds no error path (docs/adr/0133, D1): no value says
+/// whether it failed, nothing ends its block, and nothing in it is tried.
+#[test]
+fn each_statement_is_generated_for_rust_as_a_block_that_holds_no_error_path() {
+    let code = generated(GRAPHS, STATEMENTS);
+    for held in [
+        "sce_graph_store: <SceStorage as ::sce_forge_runtime::graph::GraphWorking>::Store<8, 16, \
+         32>,",
+        " as ::sce_forge_runtime::graph::WorkingStore>::write_new(::core::ptr::addr_of_mut!((*\
+         sce_policy).sce_graph_store));",
+    ] {
+        assert!(
+            code.contains(held),
+            "no `{held}` in the generated Rust:\n{code}"
+        );
+    }
+    let net = "::sce_forge_runtime::graph::WorkingStore::lend(&mut self.sce_graph_store, \
+               &self.routers, &self.links, false);";
+    let mesh = "::sce_forge_runtime::graph::WorkingStore::lend(&mut self.sce_graph_store, \
+                &self.routers, &self.links, true);";
+    let from_origin = "let sce_root = &";
+    let statements: [(&str, &str, &[&str]); 5] = [
+        (
+            "prune",
+            "net",
+            &[
+                net,
+                from_origin,
+                "::sce_forge_runtime::graph::Ranked::new(&self.routers, &self.links, ",
+                "sce_graph.breadth_first(::core::iter::once(sce_root));",
+                "sce_graph.into_marks()",
+                "self.dropped = ::sce_forge_runtime::graph::sweep(&mut self.routers, &mut \
+                 self.links, sce_marked);",
+            ],
+        ),
+        (
+            "reach",
+            "net",
+            &[
+                net,
+                from_origin,
+                "sce_graph.breadth_first(::core::iter::once(sce_root));",
+                "sce_graph.write_reached(&mut self.seen);",
+            ],
+        ),
+        (
+            "breadth-first",
+            "mesh",
+            &[
+                mesh,
+                "sce_graph.breadth_first(::core::iter::once(sce_root));",
+                "sce_graph.write_hops(&mut self.hops);",
+                "sce_graph.write_parent(&mut self.up);",
+                "sce_graph.write_first(&mut self.hop);",
+                "sce_graph.write_via(&mut self.through);",
+            ],
+        ),
+        (
+            "shortest-paths",
+            "net",
+            &[
+                net,
+                "sce_graph.shortest_paths(::core::iter::once(sce_root));",
+                "sce_graph.write_distance(&mut self.cost);",
+            ],
+        ),
+        (
+            "topological-order",
+            "net",
+            &[
+                net,
+                "sce_graph.topological_order();",
+                "sce_graph.write_rank(&mut self.rank);",
+                "sce_graph.write_cycle(&mut self.ring);",
+            ],
+        ),
+    ];
+    for (element, graph, held) in statements {
+        let block = lowered(&code, element, graph);
+        for fragment in held {
+            assert!(
+                block.contains(fragment),
+                "no `{fragment}` in <sce:{element}>:\n{block}"
+            );
+        }
+        for path in ["sce_failed", "'action_block", "error.execution", "?"] {
+            assert!(
+                !block.contains(path),
+                "<sce:{element}> holds an error path, `{path}`:\n{block}"
+            );
+        }
+    }
+    // An order of every vertex names no root, and a graph of no weight is
+    // searched with every arc weighing alike.
+    let order = lowered(&code, "topological-order", "net");
+    assert!(!order.contains("sce_root"), "{order}");
+    let hops = lowered(&code, "breadth-first", "mesh");
+    assert!(hops.contains("|_, _| 0"), "{hops}");
+}
+
+/// docs/adr/0165, D2: a set of vertices named as the roots is searched from
+/// whole, and a statement that names no `removed` drops the count.
+#[test]
+fn a_set_of_roots_is_walked_where_the_machine_holds_it() {
+    let code = generated(
+        GRAPHS,
+        r#"<sce:reach graph="net" roots="routers" reached="seen"/>
+      <sce:prune graph="net" roots="seen"/>"#,
+    );
+    let reach = lowered(&code, "reach", "net");
+    assert!(
+        reach.contains("sce_graph.breadth_first(self.routers.iter());")
+            && !reach.contains("sce_root"),
+        "{reach}"
+    );
+    let prune = lowered(&code, "prune", "net");
+    assert!(
+        prune.contains("sce_graph.breadth_first(self.seen.iter());")
+            && prune.contains(
+                "let _ = ::sce_forge_runtime::graph::sweep(&mut self.routers, &mut self.links, \
+                 sce_marked);"
+            ),
+        "{prune}"
+    );
+}
+
+/// docs/adr/0165, D6: a document that declares no graph keeps no working
+/// storage.
+#[test]
+fn a_document_without_a_graph_keeps_no_working_storage() {
+    let code = generated("", r#"<assign location="origin" expr="2"/>"#);
+    assert!(!code.contains("sce_graph_store"), "{code}");
+    assert!(!code.contains("sce_forge_runtime::graph"), "{code}");
+}
+
+/// docs/adr/0165, D3, with docs/adr/0133, D2: a statement over a graph raises
+/// nothing, so the internal queue's bound is the one the document has without
+/// it, in a document that names `error.execution`, where a statement that
+/// could fail would count one more event.
+#[test]
+fn a_statement_leaves_the_internal_queue_bound_unchanged() {
+    let bound = |statements: &str| {
+        let text = document("sce-static", TABLES, GRAPHS, statements).replace(
+            r#"<state id="open">"#,
+            r#"<state id="open">
+    <transition event="error.execution" type="internal"/>
+    <transition event="again" type="internal"/>"#,
+        );
+        let model = SCXMLParser::new()
+            .parse_string(&text, "routes")
+            .unwrap_or_else(|e| panic!("the document parses: {:?}", e.error));
+        InternalQueueBound::of(&model)
+    };
+    let raise = r#"<raise event="again"/>"#;
+    let without = bound(raise);
+    assert!(
+        without.depth().is_some_and(|depth| depth > 0),
+        "the document's own raise is counted: {without:?}"
+    );
+    assert_eq!(bound(&format!("{raise}\n      {STATEMENTS}")), without);
+}
+
+/// docs/adr/0165, D3, with docs/adr/0108, D6 item 3: a statement is a writer
+/// of every result it names, and a prune of its graph's two tables, so a
+/// `<foreach>` over a map a statement in its body writes walks a copy of the
+/// map, and one whose body's statement writes another walks the map itself.
+#[test]
+fn a_foreach_over_a_map_a_statement_in_its_body_writes_copies_the_map() {
+    let over = |map: &str, statement: &str| {
+        generated(
+            GRAPHS,
+            &format!("<foreach array=\"{map}\" item=\"r\">\n        {statement}\n      </foreach>"),
+        )
+    };
+    let result = over(
+        "seen",
+        r#"<sce:reach graph="net" roots="r" reached="seen"/>"#,
+    );
+    assert!(
+        result.contains("let sce_walk_0 = self.seen.clone();"),
+        "the loop whose statement writes `seen` walks no copy of it:\n{result}"
+    );
+    let pruned = over("routers", r#"<sce:prune graph="net" roots="r"/>"#);
+    assert!(
+        pruned.contains("let sce_walk_0 = self.routers.clone();"),
+        "the loop whose statement prunes `routers` walks no copy of it:\n{pruned}"
+    );
+    let another = over(
+        "routers",
+        r#"<sce:reach graph="net" roots="r" reached="seen"/>"#,
+    );
+    assert!(
+        !another.contains("sce_walk_"),
+        "a loop copies a map no statement in its body writes:\n{another}"
+    );
+}
+
+/// The committed machine of the router's table is generated for Rust whole:
+/// graphs over records, a root read from an event's payload, a tree per root
+/// in a `<foreach>`, an order's outcome and a map of parents pruned as one
+/// table.
+#[test]
+fn the_router_fixture_is_generated_for_rust() {
+    let (ok, printed, code) = rust_of(&router_fixture());
+    assert!(ok, "Rust generates the router's table:\n{printed}");
+    for held in [
+        "::Store<8, 16, 32>,",
+        "::sce_forge_runtime::graph::sweep_one_table(&mut self.parents, sce_marked);",
+        "sce_graph.shortest_paths(::core::iter::once(sce_root));",
+        "sce_graph.write_cycle(&mut self.ring);",
+        "self.order = if sce_graph.acyclic() {",
+    ] {
+        assert!(
+            code.contains(held),
+            "no `{held}` in the generated Rust:\n{code}"
+        );
+    }
 }

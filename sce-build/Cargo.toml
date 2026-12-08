@@ -2381,6 +2381,14 @@ name = "a_graph_statement_is_refused_by_name_where_no_backend_lowers_it"
 path = "tests/a_graph_statement_is_refused_by_name_where_no_backend_lowers_it.rs"
 required-features = ["cli"]
 
+# A graph declared over a machine's tables and the five statements that read it are read, judged
+# with each refusal by its code, and generated for Rust as blocks that hold no error path
+# (docs/adr/0165, D1, D3 and D7). It runs `sce-codegen`, so it carries the `cli` gate.
+[[test]]
+name = "a_graph_is_declared_over_a_machines_tables"
+path = "tests/a_graph_is_declared_over_a_machines_tables.rs"
+required-features = ["cli"]
+
 # A union variable is built where it is declared or starts absent. It runs `sce-codegen`, so it
 # carries the `cli` gate.
 [[test]]

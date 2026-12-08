@@ -1956,6 +1956,13 @@ pub struct {{ machine_name }}Policy{{ policy_generics_decl }} {
     /// builds it again where it is built, given its parameters and restored.
     {{ view.circuit_field }}: {{ view.circuit_type }},
 {% endfor %}
+{% if static_graph_store %}
+    /// docs/adr/0165, D6: the working storage each statement over a graph is
+    /// lent, made for the widest of the document's graphs. Derived and never
+    /// saved: a statement builds what it reads of it again from the graph's
+    /// tables, so nothing of one statement is read by the next.
+    {{ static_graph_store.field }}: {{ static_graph_store.ty }},
+{% endif %}
 {% if deployment %}
 {% for value in deployment["values"] %}
     /// docs/adr/0109, D12: the `{{ value.id }}` value the deployment supplies,
@@ -2344,6 +2351,16 @@ Default::default()
 {% for view in static_views %}
 {{ policy_field(form, view.circuit_field, view.circuit_type ~ "::new()") }}
 {% endfor %}
+{# docs/adr/0165, D6: the working storage of the machine's graphs starts empty,
+   written where the policy stands so a storage reserved in place never
+   crosses the stack. #}
+{% if static_graph_store %}
+{% if form == "place" %}
+            <{{ static_graph_store.ty }} as ::sce_forge_runtime::graph::WorkingStore>::write_new(::core::ptr::addr_of_mut!((*sce_policy).{{ static_graph_store.field }}));
+{% else %}
+{{ policy_field(form, static_graph_store.field, "<" ~ static_graph_store.ty ~ " as ::sce_forge_runtime::graph::WorkingStore>::new()") }}
+{% endif %}
+{% endif %}
 {% if deployment %}
 {% for value in deployment["values"] %}
 {{ policy_field(form, value.name, value.name) }}

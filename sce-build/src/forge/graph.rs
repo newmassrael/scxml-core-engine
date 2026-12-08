@@ -19,8 +19,11 @@
 //!   element's name (docs/adr/0165, D7).
 //! - **The names an entry is read by** ([`ENTRY_KEY`], [`ENTRY_ROW`]) and the
 //!   standard enum of an order's outcome ([`ORDER_OUTCOME_DOCUMENT`]).
+//! - **The limits a machine's working storage is made for** ([`GraphLimits`]),
+//!   the widest of its graphs' (D6).
 
 use crate::forge::error::GenerateError;
+use crate::forge::types::InferredType;
 use crate::model::{Action, GraphDecl, SCXMLModel};
 
 /// The local name of the element that declares a graph, `<sce:graph>`.
@@ -39,6 +42,21 @@ pub const ENTRY_ROW: &str = "row";
 /// where a cycle kept some from it. Imported as any enum is, as a map's
 /// outcomes are ([`crate::forge::static_datamodel::PUT_OUTCOME_DOCUMENT`]).
 pub const ORDER_OUTCOME_DOCUMENT: &str = "sce:std/graph/order_outcome.scxml";
+
+/// The type an arc's weight is summed in (docs/adr/0165, D2 and D6), the
+/// widest an unsigned integer of the language is: what a `weight` is judged
+/// and lowered as, a weight of a narrower type being a value of it.
+pub(crate) const WEIGHT: InferredType = InferredType::Int {
+    signed: false,
+    bits: 64,
+};
+
+/// The variant of [`ORDER_OUTCOME_DOCUMENT`] an order that took every vertex
+/// of its scope is written as, by its declared name.
+pub const ORDER_ACYCLIC: &str = "acyclic";
+
+/// The variant an order that a cycle kept some vertex from is written as.
+pub const ORDER_CYCLIC: &str = "cyclic";
 
 /// Whether `id` may name a graph (docs/adr/0165, D1): an ASCII letter or
 /// `_`, then ASCII letters, digits or `_`, the pattern the grammar gives the
@@ -221,6 +239,55 @@ impl ResultRole {
     /// The result the attribute `attr` names.
     pub fn of_attr(attr: &str) -> Option<ResultRole> {
         ResultRole::ALL.into_iter().find(|role| role.attr() == attr)
+    }
+}
+
+/// The limits the working storage of a machine's graphs is made for
+/// (docs/adr/0165, D6): the most vertices, the most entries of `edges`, and
+/// the most arcs, which are the entries, or twice them on a symmetric graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GraphLimits {
+    /// The most vertices: the bound of `nodes`.
+    pub vertices: u64,
+    /// The most entries of `edges`: its bound.
+    pub entries: u64,
+    /// The most arcs.
+    pub arcs: u64,
+}
+
+impl GraphLimits {
+    /// The limits of a graph whose `nodes` hold at most `vertices` keys and
+    /// whose `edges` at most `entries` entries, each two arcs where the graph
+    /// is `symmetric`.
+    pub fn of(vertices: u32, entries: u32, symmetric: bool) -> Self {
+        let entries = u64::from(entries);
+        GraphLimits {
+            vertices: u64::from(vertices),
+            entries,
+            arcs: if symmetric { 2 * entries } else { entries },
+        }
+    }
+
+    /// The limits that hold both `self` and `other`: what the one working
+    /// storage of a machine's several graphs is made for, since no two
+    /// statements run at once.
+    pub fn widest(self, other: GraphLimits) -> Self {
+        GraphLimits {
+            vertices: self.vertices.max(other.vertices),
+            entries: self.entries.max(other.entries),
+            arcs: self.arcs.max(other.arcs),
+        }
+    }
+
+    /// The limits that hold every graph of `graphs`, `bound` answering the
+    /// bound of the table a name names, at the number the build gave it.
+    /// `None` for a document that declares no graph, which keeps no working
+    /// storage.
+    pub fn of_graphs(graphs: &[GraphDecl], bound: &dyn Fn(&str) -> u32) -> Option<Self> {
+        graphs
+            .iter()
+            .map(|graph| GraphLimits::of(bound(&graph.nodes), bound(&graph.edges), graph.symmetric))
+            .reduce(GraphLimits::widest)
     }
 }
 
