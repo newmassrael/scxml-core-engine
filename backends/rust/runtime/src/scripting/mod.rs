@@ -17,6 +17,6 @@
 pub mod i_script_engine;
 
 pub use i_script_engine::{
-    IScriptEngine, NativeMethod, PayloadReading, ScriptError, ScriptResult, ScriptValue,
-    SetCurrentEventArgs, StateQueryCallback,
+    language_object, IScriptEngine, NativeMethod, PayloadReading, ScriptError, ScriptResult,
+    ScriptValue, SetCurrentEventArgs, StateQueryCallback,
 };

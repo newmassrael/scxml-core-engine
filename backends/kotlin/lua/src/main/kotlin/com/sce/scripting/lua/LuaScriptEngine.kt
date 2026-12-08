@@ -823,13 +823,15 @@ class LuaScriptEngine : ScxmlScriptEngine {
         // ignored its `from` argument and refused a non-string needle, and
         // its `parseInt` answered 0 where the clause says NaN.
 
-        // String metatable __add for + operator coercion
+        // String metatable __add for + operator coercion. `tostring` is read
+        // where ecma_semantics.lua, loaded below, holds it: a document's
+        // variable may be named `tostring`.
         loadLibraryChunk(L, "the string concatenation metatable") {
             """
             local mt = getmetatable("")
             if mt then
                 mt.__add = function(a, b)
-                    return tostring(a) .. tostring(b)
+                    return _sce_engine.tostring(a) .. _sce_engine.tostring(b)
                 end
             end
             """.trimIndent()
@@ -1189,7 +1191,7 @@ class LuaScriptEngine : ScxmlScriptEngine {
         LuaNative.pushString(L, data)
         setGlobal(L, "__sce_tmp")
         val jsonStatus = LuaNative.loadAndCall(L,
-            "local d = __sce_tmp; __sce_tmp = nil; if d then return JSON.parse(d) end", 1)
+            "local d = __sce_tmp; __sce_tmp = nil; if d then return _sce_engine.JSON.parse(d) end", 1)
         if (jsonStatus != 0) {
             LuaNative.pop(L, 1)
             LuaNative.pushNil(L); setGlobal(L, "__sce_tmp")
@@ -1337,7 +1339,7 @@ class LuaScriptEngine : ScxmlScriptEngine {
         /** A shallow copy of [VIEW_SLOT]'s table, walked with `pairs`. */
         private const val PLAIN_COPY_CHUNK =
             "local view = $VIEW_SLOT; $VIEW_SLOT = nil; local copy = {}; " +
-                "for key, value in pairs(view) do copy[key] = value end; return copy"
+                "for key, value in _sce_engine.pairs(view) do copy[key] = value end; return copy"
 
         /**
          * Lua's own keywords — the names a global lookup cannot answer for.
@@ -1366,7 +1368,13 @@ class LuaScriptEngine : ScxmlScriptEngine {
         // as the document it is, while answering the Element vocabulary
         // for its document element — the delegation `getAttribute` and
         // `getTagName` have always performed.
+        //
+        // Lua's own library is read where ecma_semantics.lua, loaded before
+        // this chunk, holds it: a document's variable is a global of the same
+        // state under its id, and an id may be `table` or `rawget`.
         private val DOM_METATABLE_SETUP = """
+            local rawget, rawset, setmetatable, table =
+                _sce_engine.rawget, _sce_engine.rawset, _sce_engine.setmetatable, _sce_engine.table
             __sce_dom_mt = {}
             local ELEMENT, TEXT, CDATA, DOCUMENT = 1, 3, 4, 9
             local function resolve(self)

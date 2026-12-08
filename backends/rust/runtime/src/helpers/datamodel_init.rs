@@ -22,7 +22,7 @@
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "std")]
-use crate::scripting::{IScriptEngine, ScriptValue};
+use crate::scripting::{language_object, IScriptEngine, ScriptValue};
 
 /// §scxml-5.3.1: Check if expression is a JavaScript function literal.
 ///
@@ -120,7 +120,8 @@ pub fn eval_or_set_string(
             // in Rust we use JSON.parse (registered as Lua builtin) instead.
             let trimmed = expression.trim();
             if trimmed.starts_with('[') || trimmed.starts_with('{') {
-                let json_expr = format!("JSON.parse([==[{}]==])", trimmed);
+                let json_object = language_object(se, "JSON");
+                let json_expr = format!("{json_object}.parse([==[{trimmed}]==])");
                 if let Ok(val) = se.evaluate_expression(sid, &json_expr) {
                     return se.set_variable(sid, var_id, val).map_err(|e| e.to_string());
                 }

@@ -394,6 +394,49 @@ TEST(ScriptLanguageSeam, LuaEngineIsNativeLuaAndAdaptsEcmaScript) {
         << "would refuse every C++ machine generated today";
 }
 
+/**
+ * @brief The Lua engine reads its library where the runtime holds it.
+ *
+ * A document's variable is a Lua global of the session under its id, and
+ * `JSON`, `tostring` and `rawset` are ids. The shared runtime takes the
+ * library and `JSON` into `_sce_engine` when the session is made, and no
+ * variable's id begins with `_` (docs/adr/0213, step 5c). `rawset` is the
+ * one the engine's own write of a new global went through; with it taken by a
+ * variable, every later new global failed. The control asks `JSON` by its
+ * bare name and fails, so the variables do stand where the names are.
+ */
+TEST(ScriptLanguageSeam, TheLuaEngineReadsTheLibraryTheRuntimeHolds) {
+    auto &engine = SCE::LuaEngine::instance();
+    const std::string sessionId = "seam_lua_held_library";
+    ASSERT_TRUE(engine.createSession(sessionId, ""));
+    constexpr const char *SHADOWING_SETUP = "arr = { 10, 20, 30 }; JSON = 1; tostring = 2; rawset = 3";
+    auto setup = engine.executeScript(sessionId, SCE::ScriptSource::lua(SHADOWING_SETUP, SHADOWING_SETUP)).get();
+    ASSERT_TRUE(setup.isSuccess()) << setup.getErrorMessage();
+
+    const SCE::ScriptSource asLua = SCE::ScriptSource::lua("arr", "arr");
+    auto json = engine.evaluateExpression(sessionId, SCE::ScriptDialect::stringify(engine, asLua)).get();
+    ASSERT_TRUE(json.isSuccess()) << "stringify read the variable named JSON: " << json.getErrorMessage();
+    EXPECT_EQ(json.getValue<std::string>(), "[10,20,30]");
+
+    auto joined = engine.evaluateExpression(sessionId, SCE::ScriptSource::ecmascript("'n' + 2")).get();
+    ASSERT_TRUE(joined.isSuccess()) << "concatenation read the variable named tostring: " << joined.getErrorMessage();
+    EXPECT_EQ(joined.getValue<std::string>(), "n2");
+
+    constexpr const char *LATER_GLOBAL = "later = 4";
+    auto later = engine.executeScript(sessionId, SCE::ScriptSource::lua(LATER_GLOBAL, LATER_GLOBAL)).get();
+    ASSERT_TRUE(later.isSuccess()) << "a new global's write read the variable named rawset: "
+                                   << later.getErrorMessage();
+    auto laterValue = engine.evaluateExpression(sessionId, SCE::ScriptSource::lua("later", "later")).get();
+    ASSERT_TRUE(laterValue.isSuccess()) << laterValue.getErrorMessage();
+    EXPECT_EQ(asWholeNumber(laterValue.getInternalValue()), 4);
+
+    constexpr const char *BARE_JSON = "JSON.stringify(arr)";
+    EXPECT_TRUE(engine.evaluateExpression(sessionId, SCE::ScriptSource::lua(BARE_JSON, BARE_JSON)).get().isError())
+        << "the variable named JSON does not stand where the table's name is, so the case above proves nothing";
+
+    engine.destroySession(sessionId);
+}
+
 #endif  // SCE_ENABLE_LUA
 
 #ifdef SCE_ENABLE_QUICKJS
@@ -678,8 +721,8 @@ TEST(ScriptLanguageSeam, EachComposedQuestionMeansTheSameInBothLanguages) {
     EXPECT_EQ(luaType.getValue<std::string>(), jsType.getValue<std::string>())
         << "the two spellings of typeOf disagree";
 
-    // stringify — the same question in both languages, because `JSON` is a
-    // real Lua table here; QuickJS reads it where it holds it.
+    // stringify — `JSON` is a real Lua table here, read where the Lua
+    // runtime holds it; QuickJS reads it where it holds it.
     auto luaJson = lua.evaluateExpression(luaSession, SCE::ScriptDialect::stringify(lua, asLua)).get();
     auto jsJson = quickjs.evaluateExpression(jsSession, SCE::ScriptDialect::stringify(quickjs, asSource)).get();
     ASSERT_TRUE(luaJson.isSuccess()) << "the Lua spelling of stringify did not evaluate: " << luaJson.getErrorMessage();

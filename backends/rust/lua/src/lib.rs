@@ -180,10 +180,12 @@ impl LuaEngine {
         // String metatable: make + work as concatenation via __add
         lua.load(
             r#"
+            -- `tostring` is read where ecma_semantics.lua, loaded below,
+            -- holds it: a document's variable may be named `tostring`.
             local mt = getmetatable("")
             if mt then
                 mt.__add = function(a, b)
-                    return tostring(a) .. tostring(b)
+                    return _sce_engine.tostring(a) .. _sce_engine.tostring(b)
                 end
             end
         "#,
@@ -554,6 +556,12 @@ impl IScriptEngine for LuaEngine {
                 Err(_) => Ok(false),
             },
         }
+    }
+
+    /// The table the shared `ecma_semantics.lua` holds Lua's library and
+    /// `JSON` under, which every session of this engine loads.
+    fn held_language_objects(&self) -> &str {
+        "_sce_engine"
     }
 
     fn set_variable(&self, session_id: &str, name: &str, value: ScriptValue) -> ScriptResult<()> {
