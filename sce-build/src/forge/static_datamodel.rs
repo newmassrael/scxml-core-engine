@@ -7223,6 +7223,68 @@ impl<'a> Judge<'a> {
         }
     }
 
+    /// A `<param>` of a call of a seam whose site hands the operation the
+    /// argument in the parameter's own type, `ty`
+    /// ([`crate::forge::seam_call::handed`]; docs/adr/0170, the amendment for a
+    /// value that may be absent): a value that may be absent, which the text a
+    /// request crosses as has no spelling for. It is held to `ty` where it is
+    /// written, as the place an `<assign>` writes holds its value and as an
+    /// `<sce:arg>` of a call written as an action is held to its parameter:
+    /// a present value is lifted, `null` is the absent one, and a value of
+    /// another type is refused at its own range. An argument whose evaluation
+    /// can fail is refused as `validation/seam-call`, as an action's is: a
+    /// call of a seam is made whole or not at all.
+    fn handed_param(
+        &self,
+        ctx: &TypeCtx<'_>,
+        info: &crate::model::UnsupportedInvokeInfo,
+        param: &Param,
+        ty: &crate::forge::value_type::ValueType,
+    ) -> Result<(), Located<ForgeError>> {
+        let wire = WireParam::of_param(param);
+        let written = wire.written;
+        let want = InferredType::of_value(ty);
+        self.expr(ctx, written, wire.spelling, Expected::Slot(want))?;
+        let lowered = crate::forge::expr::transpile_into_receiving(
+            written,
+            crate::forge::expr::ExprTarget::Rust,
+            ctx,
+            &std::collections::HashMap::new(),
+            want,
+        )
+        .map_err(|refusal| {
+            Located::in_file(
+                ExpressionSite::new(written, wire.spelling).place(refusal),
+                self.diag_label,
+            )
+        })?;
+        if !lowered.can_fail {
+            return Ok(());
+        }
+        let at = wire.source_location;
+        Err(Located::new(
+            crate::forge::error::ValidationError::SeamCall {
+                construct: format!(
+                    "<invoke type=\"{}\" id=\"{}\">",
+                    crate::forge::seam_call::SEAM_INVOKE_TYPE,
+                    info.base.invoke_id
+                ),
+                observed: written.trim().to_string(),
+                detail: format!(
+                    "the argument '{}' of the parameter '{}' can fail as it is evaluated, and a \
+                     call of a seam is made whole or not at all: assign it to a variable first, \
+                     and pass the variable",
+                    written.trim(),
+                    param.name
+                ),
+            }
+            .into(),
+            self.diag_label,
+            at.and_then(|l| l.line),
+            at.and_then(|l| l.col),
+        ))
+    }
+
     /// A `<param>` of a field the request record marks secret (docs/adr/0193,
     /// D6): a read of a place whose last step is a field an event schema marks
     /// secret, at any depth ([`crate::forge::sensitivity::read_field_mark`]),
@@ -8983,6 +9045,16 @@ impl<'a> Judge<'a> {
             for param in &base.params {
                 if let Some(named) = record_param_of(info, param) {
                     self.record_param_value(ctx, param, &named, &element, state)?;
+                    continue;
+                }
+                // A parameter the site of a call of a seam hands the operation
+                // in its own type crosses as no text, and is held to that type.
+                if let Some(ty) = info
+                    .seam_call
+                    .as_deref()
+                    .and_then(|call| call.handed(&param.name))
+                {
+                    self.handed_param(ctx, info, param, ty)?;
                     continue;
                 }
                 self.wire_param(

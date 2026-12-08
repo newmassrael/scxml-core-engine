@@ -907,6 +907,75 @@ fn an_entry_carries_each_value_in_a_type_c_and_cpp_spell_alike() {
     );
 }
 
+/// An entry carries a `bool` or an integer that may be absent as whether it is
+/// present and its value, either way, and a text that may be absent where it
+/// answers one, as whether it is present and the buffer a text is answered
+/// through (docs/adr/0170, the amendment for a value that may be absent): the
+/// struct `sce/forge/optional.h` gives the value is the header's, and a C++
+/// machine names none of it. The entry fills the struct the checked call takes
+/// member by member, absent unless the caller said present, and hands the
+/// answer back as the flag and the value. An operation that takes a text that
+/// may be absent, or carries a byte string that may be, is a checked call and
+/// has no entry. Red if the struct crosses the entry, if a value the caller
+/// called absent is passed on as present, or if an entry is written over a
+/// value it cannot carry.
+#[test]
+fn an_entry_carries_a_value_that_may_be_absent_as_a_flag_and_a_value() {
+    let body = r#"  <sce:operation name="peek" result="optional&lt;string[16]&gt;">
+    <sce:param name="limit" type="optional&lt;uint32&gt;"/>
+  </sce:operation>
+  <sce:operation name="due" result="optional&lt;int64&gt;"/>
+  <sce:operation name="named" result="uint8">
+    <sce:param name="name" type="optional&lt;string[8]&gt;"/>
+  </sce:operation>
+  <sce:operation name="tagged" result="optional&lt;bytes[4]&gt;"/>"#;
+    let source = probe(body, Language::C11).unwrap_or_else(|why| panic!("{why}"));
+    let tail = "const char **sce_seam_clause, uint64_t *sce_seam_within_us, uint64_t \
+                *sce_seam_took_us)";
+    let peek = format!(
+        "int probe_enter_peek(struct probe_caller *sce_seam_caller, bool sce_seam_has_limit, \
+         uint32_t limit, bool *sce_seam_outhas, char *sce_seam_out, size_t sce_seam_outcap, \
+         {tail} {{"
+    );
+    holds_in_order(
+        &source,
+        &[
+            peek.as_str(),
+            "    sce_optional_uint32_t sce_seam_held_limit;",
+            "    sce_seam_clear(&sce_seam_held_limit, sizeof(sce_seam_held_limit));",
+            "    if (sce_seam_has_limit) {",
+            "        sce_seam_held_limit.present = true;",
+            "        sce_seam_held_limit.value = limit;",
+            "    }",
+            "    sce_optional_string_16_t sce_seam_answer;",
+            "    if (!probe_call_peek(sce_seam_caller, sce_seam_held_limit, &sce_seam_answer, \
+             &sce_seam_fault)) {",
+            "    *sce_seam_outhas = sce_seam_answer.present; sce_seam_copy_text(sce_seam_out, \
+             sce_seam_outcap, sce_seam_answer.value.data, sizeof(sce_seam_answer.value.data) - 1u);",
+        ],
+    );
+    for expected in [
+        format!(
+            "int probe_enter_due(struct probe_caller *sce_seam_caller, bool *sce_seam_outhas, \
+             int64_t *sce_seam_out, {tail};"
+        ),
+        "    *sce_seam_outhas = sce_seam_answer.present; *sce_seam_out = sce_seam_answer.value;"
+            .to_string(),
+    ] {
+        assert!(
+            source.contains(&expected),
+            "the entries lack `{expected}`:\n{source}"
+        );
+    }
+    for operation in ["named", "tagged"] {
+        assert!(
+            source.contains(&format!("static inline bool probe_call_{operation}("))
+                && !source.contains(&format!("probe_enter_{operation}")),
+            "`{operation}` is a checked call and has no entry:\n{source}"
+        );
+    }
+}
+
 /// A name an entry takes is refused where the document's meets it, as the
 /// checked call's is: an operation whose own function is spelled as the entry
 /// of another, and a parameter spelled as a place the entry answers through.

@@ -1647,7 +1647,15 @@ pub struct C11HostInvokerInterface {
     /// record (docs/adr/0170, the amendment for a C11 machine that calls a
     /// seam). Empty for a machine that makes none.
     pub seam_results: String,
+    /// The lines the source includes for [`Self::seam_results`]: the struct
+    /// and the wire writer of a field that may be absent (docs/adr/0055,
+    /// section 4), empty where no completion holds one.
+    pub seam_result_includes: Vec<String>,
 }
+
+/// The line that includes the wire writer a C11 result's field that may be
+/// absent is written through (docs/adr/0055, section 4).
+const C11_WIRE_INCLUDE: &str = "#include <sce/forge/wire.h>";
 
 /// The names of the completion record of the call of a seam the invocation
 /// `field_suffix` of the C11 machine `sm` makes, and of the function that
@@ -1722,6 +1730,7 @@ pub fn render_c11(
     let mut header_includes: Vec<String> = Vec::new();
     let mut source_includes: Vec<String> = Vec::new();
     let mut seam_results = String::new();
+    let mut seam_result_includes: Vec<String> = Vec::new();
     let entry_records = model.entry_records();
     let typed = typed_host_invokes(model, &entry_records);
     if typed.is_empty() {
@@ -1731,12 +1740,16 @@ pub fn render_c11(
             header_includes,
             source_includes,
             seam_results,
+            seam_result_includes,
         });
     }
     // The declarations of the optional text and byte string a result holds, each
     // written once however many records hold it (the guards they are under say
     // the same to a program that includes another unit holding it).
     let mut declared = BTreeSet::new();
+    // The same of the completions of the calls of a seam, which the source
+    // declares for itself.
+    let mut seam_declared = BTreeSet::new();
     for invoke in &typed {
         // A call of a seam is made by the machine itself, through the seam's
         // checked caller its host holds (docs/adr/0170, the amendment for a C11
@@ -1744,6 +1757,31 @@ pub fn render_c11(
         // host reads its request, and its completion is the source's alone.
         if invoke.invoke_type == crate::forge::seam_call::SEAM_INVOKE_TYPE {
             if let Some(schema) = invoke.result {
+                // A field that may be absent is held in the struct
+                // `sce/forge/optional.h` declares for its element and written
+                // through the wire writer, as a typed result's is; a text's is
+                // over the buffer of its bound, which the build derived the
+                // record with (`crate::forge::seam_call::carried`).
+                for field in &schema.fields {
+                    let EntryType::Optional { elem } = &field.sce_type else {
+                        continue;
+                    };
+                    if seam_result_includes.is_empty() {
+                        seam_result_includes
+                            .push(crate::forge::static_lowering::C11_OPTIONAL_INCLUDE.into());
+                        seam_result_includes.push(C11_WIRE_INCLUDE.to_string());
+                    }
+                    if let (SceType::String | SceType::Bytes, Some(bound)) = (elem, field.max_size)
+                    {
+                        if let Some(def) =
+                            crate::forge::static_lowering::c11_optional_buffer_def(elem, bound)
+                        {
+                            if seam_declared.insert(def.clone()) {
+                                seam_results.push_str(&format!("{def}\n\n"));
+                            }
+                        }
+                    }
+                }
                 seam_results.push_str(&c11_seam_result(sm, invoke, schema, static_enums));
             }
             continue;
@@ -1760,7 +1798,7 @@ pub fn render_c11(
                 if header_includes.is_empty() {
                     header_includes
                         .push(crate::forge::static_lowering::C11_OPTIONAL_INCLUDE.into());
-                    source_includes.push("#include <sce/forge/wire.h>".to_string());
+                    source_includes.push(C11_WIRE_INCLUDE.to_string());
                 }
                 match (elem, field.max_size) {
                     (SceType::String | SceType::Bytes, None) => {
@@ -1961,6 +1999,7 @@ return sce_host_invoker_register(registry, \"{invoke_type}\", {sm}_{type_snake}_
         header_includes,
         source_includes,
         seam_results,
+        seam_result_includes,
     })
 }
 
