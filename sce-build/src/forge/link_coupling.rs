@@ -712,7 +712,8 @@ fn made(
         },
         // A text and a byte string are copied into the record's own, of the
         // bound the codec states: the record a post queues owns its data, as
-        // every queued event's does.
+        // every queued event's does. The storage is the record's type's, in
+        // place or on the heap ([`rust_heap_copies`]), which the call infers.
         ValueType::Text { .. } => Made {
             text: format!("{PORTABLE}::SceString::from_text(&{place}[..]).ok()?"),
             fallible: true,
@@ -1052,6 +1053,91 @@ pub(crate) fn rust_frame_views(
         .iter()
         .filter_map(|(id, ty)| frame_view(ty).map(|held| (id.clone(), held)))
         .collect()
+}
+
+/// The type the record of a row's event holds a member of `ty` in where a
+/// post copies it out of the slot it was decoded in: a text and a byte
+/// string, present or optional, each the portable type of its bound held on
+/// the heap (`::sce_rust_runtime::portable::Heap`), which keeps the bytes the
+/// value has and never more than the bound. None for every other member,
+/// which the record holds as the machine holds it.
+pub(crate) fn heap_copy(ty: &ValueType) -> Option<String> {
+    const PORTABLE: &str = "::sce_rust_runtime::portable";
+    let copy = |ty: &ValueType| match ty {
+        ValueType::Text { max } => Some(format!(
+            "{PORTABLE}::SceString<{}, {PORTABLE}::Heap>",
+            max.max
+        )),
+        ValueType::Bytes { max } => Some(format!(
+            "{PORTABLE}::SceBytes<{}, {PORTABLE}::Heap>",
+            max.max
+        )),
+        _ => None,
+    };
+    if let Some(held) = copy(ty) {
+        return Some(held);
+    }
+    let ValueType::Optional { elem } = ty else {
+        return None;
+    };
+    copy(elem).map(|held| format!("::core::option::Option<{held}>"))
+}
+
+/// The members of the record `event` carries that the Rust machine
+/// `machine` holds on the heap, each with the type it is held in
+/// ([`heap_copy`]): the record a post copies a row's value into, where the
+/// record holds a text or a byte string and has a borrowed form
+/// ([`lent_row`]), the post holds no slot of the frame
+/// ([`rust_frame_held`]), and the machine's own readers read typed data
+/// (docs/adr/0111, amendment of 2026-12-09, "A copy holds the bytes it has").
+/// A link that receives into no pool, or into an `owner`'s, leaves the post
+/// no slot to view, so it copies; held at the bound in place, the copy would
+/// make every entry and every event of the machine the size of its largest
+/// row, on every stack that holds one. Each reader reads the record through
+/// its borrowed form, as a slice, so none reads the storage.
+///
+/// Empty for an event whose post views its frame, for a record that holds no
+/// text or byte string, and for a machine whose door reads the record out of
+/// the text of every event ([`door_lifts`]), which it lifts into the
+/// machine's own storage.
+pub(crate) fn rust_heap_copies(
+    model: &SCXMLModel,
+    machine: &str,
+    event: &str,
+) -> BTreeMap<String, String> {
+    if crate::forge::generator::reads_event_wire(model)
+        || rust_frame_held(model, machine, event).is_some()
+        || !matches!(lent_row(model, machine, event), Some(Ok(_)))
+    {
+        return BTreeMap::new();
+    }
+    let Some(record) = model.imported_type_scope.records.get(&row_alias(event)) else {
+        return BTreeMap::new();
+    };
+    record
+        .fields
+        .iter()
+        .filter_map(|(id, ty)| heap_copy(ty).map(|held| (id.clone(), held)))
+        .collect()
+}
+
+/// The members of the record `event` carries that the Rust machine
+/// `machine` holds in another type than the one its static lowering names
+/// for the member's type, each with that type: a view of the frame where the
+/// post holds its slot ([`rust_frame_views`]), and a copy on the heap where
+/// it copies ([`rust_heap_copies`]). Either way the record is a few words
+/// whatever the bound of what it holds, and dereferences to the slice its
+/// borrowed form reads. The typed channel declares the record by it.
+pub(crate) fn rust_row_held(
+    model: &SCXMLModel,
+    machine: &str,
+    event: &str,
+) -> BTreeMap<String, String> {
+    let views = rust_frame_views(model, machine, event);
+    if !views.is_empty() {
+        return views;
+    }
+    rust_heap_copies(model, machine, event)
 }
 
 /// The member of the record a post makes of a row that holds its frame's slot
@@ -2178,10 +2264,11 @@ impl C11Maker<'_> {
 mod tests {
     use super::{
         c11_frame_held, c11_lends, c11_lent, c11_lent_max_len, c11_within, frame_view, framed_made,
-        lent_made, lent_member, made, refusal_fields_are_made, row_alias, rust_frame_held,
-        rust_frame_views, signal_fields_are_made, C11LentBytes, C11Maker, LentMember, LinkKind,
-        RustCarrier, RustComposed, SCXMLModel, SceType, ValueType, CLOSES_FIELD, HEADER_FIELD,
-        LINK_FIELD, LOST_FIELD, OFFSET_FIELD, UNTOLD_FIELD,
+        heap_copy, lent_made, lent_member, made, refusal_fields_are_made, row_alias,
+        rust_frame_held, rust_frame_views, rust_heap_copies, rust_row_held, signal_fields_are_made,
+        C11LentBytes, C11Maker, LentMember, LinkKind, RustCarrier, RustComposed, SCXMLModel,
+        SceType, ValueType, CLOSES_FIELD, HEADER_FIELD, LINK_FIELD, LOST_FIELD, OFFSET_FIELD,
+        UNTOLD_FIELD,
     };
     use crate::forge::value_type::{Bound, ScopedRecord};
 
@@ -2332,6 +2419,123 @@ mod tests {
         assert!(
             rust_frame_views(&gathering(Some("rx_pool"), &[]), "M", "g.message").is_empty(),
             "a record that is posted owned holds no view"
+        );
+    }
+
+    /// docs/adr/0111, amendment of 2026-12-09, "A copy holds the bytes it
+    /// has": a post of a row that holds no slot of its frame, of a link that
+    /// receives into no pool or into an `owner`'s, copies each text and byte
+    /// string of the record onto the heap, so the record, and the machine's
+    /// payload of every event, is a few words whatever the row's bound; a row
+    /// whose post views its frame keeps its views. Red if a copied row's
+    /// record holds its bytes at the bound in place (every entry and every
+    /// event of the machine would be the size of its largest row), if a row
+    /// whose post views its frame is said to copy, if a record of numbers is
+    /// said to hold anything on the heap, or if a machine whose door lifts the
+    /// record out of the text of every event is handed a record its lift does
+    /// not write.
+    #[test]
+    fn a_rust_post_that_holds_no_slot_copies_a_row_s_bytes_onto_the_heap() {
+        const HEAP_BODY: &str =
+            "::sce_rust_runtime::portable::SceBytes<64, ::sce_rust_runtime::portable::Heap>";
+        let copied = gathering(None, &[]);
+        assert_eq!(
+            rust_heap_copies(&copied, "M", "g.message")
+                .into_iter()
+                .collect::<Vec<_>>(),
+            [("body".to_string(), HEAP_BODY.to_string())],
+            "the body alone: the address is the number it is"
+        );
+        assert!(
+            rust_heap_copies(&copied, "M", "g.keepalive").is_empty(),
+            "a record of numbers holds nothing on the heap"
+        );
+        assert!(
+            rust_heap_copies(&copied, "M", "g.unraised").is_empty(),
+            "an event no row raises is no row's copy"
+        );
+        assert_eq!(
+            rust_heap_copies(&gathering(Some("rx_pool"), &[]), "M", "g.message")
+                .into_iter()
+                .collect::<Vec<_>>(),
+            [("body".to_string(), HEAP_BODY.to_string())],
+            "an owner's pool lends its slot to no inbox, so the post copies"
+        );
+
+        let mut shared = gathering(Some("rx_pool"), &[]);
+        shared.link_kinds[0].frames_shared = true;
+        assert!(
+            rust_heap_copies(&shared, "M", "g.message").is_empty(),
+            "a post that holds its frame's slot copies nothing"
+        );
+        assert_eq!(
+            rust_row_held(&shared, "M", "g.message")
+                .into_iter()
+                .collect::<Vec<_>>(),
+            [(
+                "body".to_string(),
+                "::sce_rust_runtime::portable::FrameBytes".to_string()
+            )],
+            "the record of a post that holds its slot views the frame"
+        );
+        assert_eq!(
+            rust_row_held(&copied, "M", "g.message")
+                .into_iter()
+                .collect::<Vec<_>>(),
+            [("body".to_string(), HEAP_BODY.to_string())],
+            "the record of a post that copies holds the copy on the heap"
+        );
+
+        let mut wire = gathering(None, &[]);
+        wire.needs_script_engine = true;
+        assert!(
+            rust_row_held(&wire, "M", "g.message").is_empty(),
+            "a machine that lifts the record out of text holds it in its own storage"
+        );
+    }
+
+    /// docs/adr/0111, amendment of 2026-12-09, "A copy holds the bytes it
+    /// has": the type a record holds a copied member in. A text and a byte
+    /// string, present or optional, are the portable type of their bound on
+    /// the heap; a number is the value it is. Red if a copy names the storage
+    /// in place, or the bound of another member.
+    #[test]
+    fn a_copied_text_and_byte_string_are_held_on_the_heap_at_their_bound() {
+        let optional = |elem: ValueType| ValueType::Optional {
+            elem: Box::new(elem),
+        };
+        assert_eq!(
+            heap_copy(&ValueType::Text { max: Bound::of(8) }).as_deref(),
+            Some("::sce_rust_runtime::portable::SceString<8, ::sce_rust_runtime::portable::Heap>")
+        );
+        assert_eq!(
+            heap_copy(&ValueType::Bytes {
+                max: Bound::of(262140)
+            })
+            .as_deref(),
+            Some(
+                "::sce_rust_runtime::portable::SceBytes<262140, \
+                 ::sce_rust_runtime::portable::Heap>"
+            )
+        );
+        assert_eq!(
+            heap_copy(&optional(ValueType::Text { max: Bound::of(4) })).as_deref(),
+            Some(
+                "::core::option::Option<::sce_rust_runtime::portable::SceString<4, \
+                 ::sce_rust_runtime::portable::Heap>>"
+            )
+        );
+        assert_eq!(
+            heap_copy(&optional(ValueType::Bytes { max: Bound::of(4) })).as_deref(),
+            Some(
+                "::core::option::Option<::sce_rust_runtime::portable::SceBytes<4, \
+                 ::sce_rust_runtime::portable::Heap>>"
+            )
+        );
+        assert_eq!(heap_copy(&ValueType::Scalar(SceType::Uint16)), None);
+        assert_eq!(
+            heap_copy(&optional(ValueType::Scalar(SceType::Uint16))),
+            None
         );
     }
 

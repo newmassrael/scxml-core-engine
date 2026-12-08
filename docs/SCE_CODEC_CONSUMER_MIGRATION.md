@@ -7254,6 +7254,22 @@ written as it was, and so is every C11 machine.
   slot. Either way nothing is held. A row whose record holds no text or byte string is posted as the record it owns,
   whatever `frame` names.
 
+## A Rust machine's posted row copies its text and bytes onto the heap (ADR 0111, amendment of 2026-12-09)
+
+Landing: the commit that adds this section. No committed generated tree imports a link, so none moves.
+
+- **A posted record holds each text and byte string on the heap.** Where a Rust machine's post copies a row's value
+  (a link with no rx-pool, or one over an `owner`'s pool) and the machine's own readers read typed data, the record
+  of the row's event holds each text and byte string, present or optional, as
+  `SceString<N, sce_rust_runtime::portable::Heap>` and `SceBytes<N, sce_rust_runtime::portable::Heap>`, where it
+  held `SceString<N, SceStorage>` and `SceBytes<N, SceStorage>`. The bound is the same. The machine's payload is a few words whatever a row's bound,
+  so a machine whose row carries a byte string of hundreds of KiB runs on a small stack.
+- **A reader of the record reads it as before.** `payload.data()` and every duty and guard read the borrowed form,
+  as `&str` and `&[u8]`. Code that names a field of the record by its type writes the `Heap` storage; code that
+  compares or copies it is unchanged, since both storages compare and convert (`From`) to one another.
+- **Unchanged**: the post's signature and its refusal, the drive, and a link over a `shared` pool, whose record
+  views its frame.
+
 ## A stream's reader hands on the refusal its framer's judgment made (ADR 0111, amendment of 2026-12-07)
 
 Landing: the commit that adds this section. A generated link refuses the same headers for the same reasons as

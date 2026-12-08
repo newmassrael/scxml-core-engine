@@ -784,7 +784,11 @@ pub trait {{ machine_name }}Post {
     /// The event a row of an instance of the link `{{ kind.alias }}` raised, handed
     /// on by the instance's pump with the framer's value, posted. `link` is the
     /// handle of the instance; the engine discards the event if the link's table
-    /// no longer holds the instance when it takes it.
+    /// no longer holds the instance when it takes it. A row's text and byte
+    /// string are copied into the record the event carries; where the machine's
+    /// own readers read typed data, onto the heap at the length they have, so
+    /// the event is a few words whatever the row's bound (docs/adr/0111,
+    /// amendment of 2026-12-09).
     ///
     /// # Errors
     ///
