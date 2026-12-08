@@ -172,9 +172,9 @@ mod link_modules {
 #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
 mod machine_modules {
     // The links `link_events_sessions`, `link_events_notes`,
-    // `link_events_auditor` and `link_events_signalled` import and their
-    // framer, which the coupling each writes names as its siblings
-    // (`super::<document>`).
+    // `link_events_relay`, `link_events_teller`, `link_events_auditor` and
+    // `link_events_signalled` import and their framer, which the coupling
+    // each writes names as its siblings (`super::<document>`).
     use super::link_modules::{
         link_events_audited, link_events_frame, link_events_noted, link_events_session,
         link_events_signalling,
@@ -186,6 +186,8 @@ mod machine_modules {
     ));
     include!(concat!(env!("OUT_DIR"), "/link_events_sessions_machine.rs"));
     include!(concat!(env!("OUT_DIR"), "/link_events_notes_machine.rs"));
+    include!(concat!(env!("OUT_DIR"), "/link_events_relay_machine.rs"));
+    include!(concat!(env!("OUT_DIR"), "/link_events_teller_machine.rs"));
     include!(concat!(env!("OUT_DIR"), "/link_events_auditor_machine.rs"));
     include!(concat!(
         env!("OUT_DIR"),
@@ -242,6 +244,10 @@ use machine_modules::link_events_auditor_sm::{
 use machine_modules::link_events_notes_sm::{
     LinkEventsNotesLinkNoted, LinkEventsNotesPolicy, LinkEventsNotesPost, LinkEventsNotesReceive,
 };
+use machine_modules::link_events_relay_sm::{
+    LinkEventsRelayActionsCall, LinkEventsRelayLinkSession, LinkEventsRelayPolicy,
+    LinkEventsRelayReceive, RecordingLinkEventsRelayActions,
+};
 use machine_modules::link_events_sessions_sm::{
     LinkEventsSessionsLinkSession, LinkEventsSessionsPolicy, LinkEventsSessionsPost,
     LinkEventsSessionsReceive,
@@ -252,6 +258,10 @@ use machine_modules::link_events_signalled_sm::{
 use machine_modules::link_events_subscribers_sm::{
     LinkEventsSubscribersHostHandleStorage, LinkEventsSubscribersHostHandles,
     LinkEventsSubscribersPolicy,
+};
+use machine_modules::link_events_teller_sm::{
+    LinkEventsTellerActionsCall, LinkEventsTellerLinkNoted, LinkEventsTellerPolicy,
+    LinkEventsTellerPost, LinkEventsTellerReceive, RecordingLinkEventsTellerActions,
 };
 use sce_forge_runtime::codec::CodecError;
 use sce_link_runtime::batch::{LendStack, LendWorld, LinkEvent, Opened, Stage};
@@ -1986,6 +1996,155 @@ fn a_machine_off_the_drive_reads_a_posted_row_s_owned_text_alike() {
     );
     engine.step();
     holds_the_first_note(&engine);
+}
+
+/// The machine `link_events_relay`, started on the host its own text records
+/// calls with, with the handle of an instance of the link it imports. The
+/// machine states a duty, and a recorder performs none, so it is built as a
+/// simulated one, by name (docs/adr/0038).
+fn relay_with_an_instance() -> (
+    Engine<LinkEventsRelayPolicy<RecordingLinkEventsRelayActions>>,
+    sce_rust_runtime::portable::SlotIndex,
+) {
+    let mut engine = Engine::new(LinkEventsRelayPolicy::new_simulated(
+        RecordingLinkEventsRelayActions::default(),
+    ));
+    engine.set_clock(SceClock::Manual(0));
+    let Ok(()) = engine.initialize();
+    let Ok(handle) = engine
+        .open_link::<LinkEventsRelayLinkSession<RecordingLinkEventsRelayActions>>(
+            LinkInstance::new(SESSION),
+        )
+    else {
+        panic!("the table holds a first instance");
+    };
+    (engine, handle)
+}
+
+/// docs/adr/0124, amendment of 2026-12-08, "a host action's argument reads the
+/// record its event carries": the record of the row its transition is on. Of
+/// the three frames the machine's one transition takes the two items, and its
+/// host is handed each item's sequence number, a field of the value the row
+/// decodes, and the message id of the frame the item came in, a field of the
+/// framer's view the record holds as `header`.
+#[test]
+fn a_host_is_handed_a_row_s_number_and_a_field_of_its_header() {
+    let (mut engine, handle) = relay_with_an_instance();
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    three_frames(&wire);
+    let mut link = LinkEventsSession::new(copying(&wire));
+
+    let count = link.pump(
+        0,
+        |received, header: &LinkEventsFrame| engine.receive_session(handle, received, header),
+        |_| panic!("every frame holds a row"),
+    );
+
+    assert_eq!(
+        count, 7,
+        "two greetings, two items, and the frame of each of the three"
+    );
+    let heard = |seq| LinkEventsRelayActionsCall::Heard { seq, msg_id: 0x03 };
+    assert_eq!(
+        engine.policy().actions().calls(),
+        &[heard(1), heard(2)],
+        "one call for each item, behind the header of the frame that carried it"
+    );
+}
+
+/// The machine `link_events_teller`, started on the host its own text records
+/// calls with, with the handle of an instance of the link it imports.
+fn teller_with_an_instance() -> (
+    Engine<LinkEventsTellerPolicy<RecordingLinkEventsTellerActions>>,
+    sce_rust_runtime::portable::SlotIndex,
+) {
+    let mut engine = Engine::new(LinkEventsTellerPolicy::new(
+        RecordingLinkEventsTellerActions::default(),
+    ));
+    engine.set_clock(SceClock::Manual(0));
+    let Ok(()) = engine.initialize();
+    let Ok(handle) = engine
+        .open_link::<LinkEventsTellerLinkNoted<RecordingLinkEventsTellerActions>>(
+            LinkInstance::new(NOTED),
+        )
+    else {
+        panic!("the table holds a first instance");
+    };
+    (engine, handle)
+}
+
+/// What the host of `link_events_teller` is told of the two notes: the name
+/// and the tag of each, and the two values of the handle of the instance each
+/// came in on, of which a host makes its own index.
+fn told_of_two_notes(
+    handle: sce_rust_runtime::portable::SlotIndex,
+) -> [LinkEventsTellerActionsCall; 2] {
+    let told = |name: &str, tag: &[u8]| LinkEventsTellerActionsCall::Told {
+        name: name.to_string(),
+        tag: tag.to_vec(),
+        slot: handle.slot,
+        generation: handle.generation,
+    };
+    [told("ada", &[0xAB, 0xCD]), told("bob", &[0x01, 0x02])]
+}
+
+/// docs/adr/0124, as amended 2026-12-07: under the drive, a row's text and byte
+/// string are lent to the host for the call, the slices of the slot the pump
+/// decoded the frame in. The method takes `&str` and `&[u8]`, whose lifetime
+/// is the call's, so that this file compiles is half of it: the machine holds
+/// no variable to copy either into, and the recorder keeps its own copy of
+/// each before it returns, which the note decoded after it leaves as it was.
+#[test]
+fn a_host_is_lent_a_row_s_text_and_byte_string_and_handed_the_instance_they_came_in_on() {
+    let (mut engine, handle) = teller_with_an_instance();
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    two_notes(&wire);
+    let mut link = LinkEventsNoted::new(copying(&wire));
+
+    let count = link.pump(
+        0,
+        |received, header: &LinkEventsFrame| engine.receive_noted(handle, received, header),
+        |_| panic!("every frame holds a note"),
+    );
+
+    assert_eq!(count, 2, "one note of each frame");
+    assert_eq!(
+        engine.policy().actions().calls(),
+        &told_of_two_notes(handle)
+    );
+    assert_eq!(engine.discarded_external_events(), 0);
+}
+
+/// Off the drive, a posted row owns its data, as every queued event does, and
+/// the host is lent the text and the byte string of the record the engine took
+/// at its step, alike.
+#[test]
+fn a_host_is_lent_a_posted_row_s_text_and_byte_string_alike() {
+    let (mut engine, handle) = teller_with_an_instance();
+    let inbox = engine.inbox();
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    two_notes(&wire);
+    let mut link = LinkEventsNoted::new(copying(&wire));
+
+    link.pump(
+        0,
+        |received, header: &LinkEventsFrame| {
+            inbox
+                .post_noted(handle, received, header)
+                .expect("the engine is there to take the post");
+        },
+        |_| panic!("every frame holds a note"),
+    );
+    assert!(
+        engine.policy().actions().calls().is_empty(),
+        "nothing is taken before the step"
+    );
+
+    engine.step();
+    assert_eq!(
+        engine.policy().actions().calls(),
+        &told_of_two_notes(handle)
+    );
 }
 
 /// An instance of `link_events_audited` as its host opens it: a datagram link.
