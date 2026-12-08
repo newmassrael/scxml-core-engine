@@ -1,9 +1,14 @@
 seq = 804
 id = "dcf56244342e"
-order = 817
 
 [submit]
 commit = "e60fc147dc703c5c1f8ea9517c9db219d10278e9"
 base = "31cb1354c53b4d2cadadee4029f0193e75155ab9"
 machine = "mf977c53d872e"
 at = 1796651173
+
+[return]
+reason = "conflict"
+detail = "docs/SCE_ACCEPTED_SUBSET.md sce-build/src/forge/diagnostic.rs"
+report = "mb2af4e1c456c:0000000804-dcf56244342e/attempt-19.log"
+at = 1796707803
