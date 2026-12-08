@@ -133,8 +133,9 @@ the destination its buffer already is, the growing lanes by an append into the c
   against a byte string is written against it unchanged; `TextDestination<'a, N, S>` is the same over a text
   (`try_push_str`, `try_push_char`, `assign_str`, read as a `str`). `BoundedList::destination()` is the whole
   list, base 0 and limit `N`; `tail(bound)` is the room left, base the length and limit the smaller of
-  `length + bound` and `N`. Both are safe code over the list's own operations, in every storage, with and
-  without an allocator.
+  `length + bound` and `N`. Both hold no storage of their own and write through the list's own operations, in every
+  storage, with and without an allocator; the one `unsafe` is a text's bytes read as a `str`, as `SceString`
+  reads its own.
 - *The callee.* A Rust algorithm that returns a text or a byte string is written as two functions. `<symbol>_into`
   holds the body and writes into a `Destination` or a `TextDestination`. `<symbol>` keeps the signature of ADR
   0184 D1, the caller's `&mut SceBytes<M, SceStorage>` or `&mut SceString<M, SceStorage>`, and is
