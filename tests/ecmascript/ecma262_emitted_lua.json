@@ -123,12 +123,12 @@
       "source": "a == null"
     },
     {
-      "expression": "math.fmod((-7), 3)",
+      "expression": "_sce_engine.math.fmod((-7), 3)",
       "setup": "",
       "source": "-7 % 3"
     },
     {
-      "expression": "math.fmod(7, 3)",
+      "expression": "_sce_engine.math.fmod(7, 3)",
       "setup": "",
       "source": "7 % 3"
     },
@@ -333,17 +333,17 @@
       "source": "+'3'"
     },
     {
-      "expression": "math.floor(3.7)",
+      "expression": "_sce_engine.math.floor(3.7)",
       "setup": "",
       "source": "Math.floor(3.7)"
     },
     {
-      "expression": "math.max(1, 2)",
+      "expression": "_sce_engine.math.max(1, 2)",
       "setup": "",
       "source": "Math.max(1, 2)"
     },
     {
-      "expression": "math.abs((-5))",
+      "expression": "_sce_engine.math.abs((-5))",
       "setup": "",
       "source": "Math.abs(-5)"
     },
@@ -393,12 +393,12 @@
       "source": "xs.length"
     },
     {
-      "expression": "table.concat(xs, \"-\")",
+      "expression": "_sce_engine.table.concat(xs, \"-\")",
       "setup": "xs = {1, 2}",
       "source": "xs.join('-')"
     },
     {
-      "expression": "(function() local __t = xs table.insert(__t, 3) return #__t end)()",
+      "expression": "(function() local __t = xs _sce_engine.table.insert(__t, 3) return #__t end)()",
       "setup": "xs = {1, 2}",
       "source": "xs.push(3)"
     },
@@ -423,7 +423,7 @@
       "source": "parseFloat('3.5xyz')"
     },
     {
-      "expression": "#Object.keys(o)",
+      "expression": "#_sce_engine.Object.keys(o)",
       "setup": "o = {[\"b\"] = 1, [\"a\"] = 2}",
       "source": "Object.keys(o).length"
     },
@@ -438,17 +438,17 @@
       "source": "'abcdef'.slice(2, 4)"
     },
     {
-      "expression": "table.concat(_scxml_sort(xs), \",\")",
+      "expression": "_sce_engine.table.concat(_scxml_sort(xs), \",\")",
       "setup": "xs = {10, 9, 1}",
       "source": "xs.sort().join(',')"
     },
     {
-      "expression": "table.concat(_scxml_slice(xs, 1), \",\")",
+      "expression": "_sce_engine.table.concat(_scxml_slice(xs, 1), \",\")",
       "setup": "xs = {1, 2, 3}",
       "source": "xs.slice(1).join(',')"
     },
     {
-      "expression": "table.concat(_scxml_reverse(xs), \",\")",
+      "expression": "_sce_engine.table.concat(_scxml_reverse(xs), \",\")",
       "setup": "xs = {1, 2, 3}",
       "source": "xs.reverse().join(',')"
     },
@@ -463,32 +463,32 @@
       "source": "Math.round(-2.5)"
     },
     {
-      "expression": "JSON.parse(\"{\\\"a\\\":1}\").a",
+      "expression": "_sce_engine.JSON.parse(\"{\\\"a\\\":1}\").a",
       "setup": "",
       "source": "JSON.parse('{\"a\":1}').a"
     },
     {
-      "expression": "#JSON.parse(\"[10,20,30]\")",
+      "expression": "#_sce_engine.JSON.parse(\"[10,20,30]\")",
       "setup": "",
       "source": "JSON.parse('[10,20,30]').length"
     },
     {
-      "expression": "JSON.parse(\"\\\"x\\\"\")",
+      "expression": "_sce_engine.JSON.parse(\"\\\"x\\\"\")",
       "setup": "",
       "source": "JSON.parse('\"x\"')"
     },
     {
-      "expression": "JSON.stringify({1, 2})",
+      "expression": "_sce_engine.JSON.stringify({1, 2})",
       "setup": "",
       "source": "JSON.stringify([1,2])"
     },
     {
-      "expression": "JSON.parse(JSON.stringify({7, 8}))[2]",
+      "expression": "_sce_engine.JSON.parse(_sce_engine.JSON.stringify({7, 8}))[2]",
       "setup": "",
       "source": "JSON.parse(JSON.stringify([7,8]))[1]"
     },
     {
-      "expression": "_typeof(JSON.parse(\"{\\\"a\\\":1}\"))",
+      "expression": "_typeof(_sce_engine.JSON.parse(\"{\\\"a\\\":1}\"))",
       "setup": "",
       "source": "typeof JSON.parse('{\"a\":1}')"
     },
@@ -543,12 +543,12 @@
       "source": "String(Math.round(1 / 0))"
     },
     {
-      "expression": "JSON.stringify(1.7976931348623157e308)",
+      "expression": "_sce_engine.JSON.stringify(1.7976931348623157e308)",
       "setup": "",
       "source": "JSON.stringify(1.7976931348623157e308)"
     },
     {
-      "expression": "JSON.stringify((1 / 0))",
+      "expression": "_sce_engine.JSON.stringify((1 / 0))",
       "setup": "",
       "source": "JSON.stringify(1 / 0)"
     }

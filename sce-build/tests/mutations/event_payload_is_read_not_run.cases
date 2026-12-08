@@ -112,9 +112,9 @@ PY
 
 mutation_case "the shared JSON reader falls back to evaluating again" <<'PY'
 edit("sce/include/scripting/json_builtins.lua",
-     """    local first = string.byte(s, i)
+     """    local first = _sce_engine.string.byte(s, i)
     if first == nil or first < 48 or first > 57 then return nil, i, false end""",
-     """    local first = string.byte(s, i)
+     """    local first = _sce_engine.string.byte(s, i)
     if first == nil or first < 48 or first > 57 then
         local fn = load("return " .. s, "json", "t", {})
         if fn then return fn(), #s + 1, true end
@@ -159,10 +159,10 @@ PY
 mutation_case "the author-facing parse leaks its ok flag again" <<'PY'
 edit("sce/include/scripting/json_builtins.lua",
      """function JSON.parse(s)
-    local value = JSON._parse_document(s)
+    local value = _sce_engine.JSON._parse_document(s)
     return value
 end""",
      """function JSON.parse(s)
-    return JSON._parse_document(s)
+    return _sce_engine.JSON._parse_document(s)
 end""")
 PY
