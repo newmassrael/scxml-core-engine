@@ -623,6 +623,10 @@ pub mod script_session;
 #[cfg(feature = "std")]
 pub mod scripting;
 // Documented by the module's own `//!`; see `payload_reading` above for why no `///` here.
+// `std` only, on the systems whose threads' stacks it paints.
+#[cfg(all(feature = "std", any(target_os = "linux", target_os = "macos")))]
+pub mod stack_meter;
+// Documented by the module's own `//!`; see `payload_reading` above for why no `///` here.
 // `std` only, like the saved state its module parameters are read through.
 #[cfg(feature = "std")]
 pub mod test;

@@ -2873,3 +2873,56 @@ What remains: nothing of the question this amendment asks. Every entry that take
 shell locator, CMake, `sce-codegen-build`, Bazel, Gradle and the Python harness) asks the program
 `verify-generator` of the checkout it builds from and refuses any answer but yes; where no checkout exists, each
 judges the program by its interface alone.
+
+## Amendment, 2026-12-09: the stack one event takes, measured
+
+A deployment sizes the stack its machine runs on, and the deepest a machine goes is what it takes to process one
+event. A deployment of the shape of `stream_peer_server` (a server over a TCP stream whose bulk row carries a body of
+up to 262140 bytes) asked for that depth as a number of each machine, and for a test that holds it to a bound. What
+that decides:
+
+- **What is measured.** One event is processed by one of two calls of the host's: the pump's call that hands a frame's
+  row on under the drive (`receive_<link>`, `_receive_<link>`), the event processed within it, and the step that
+  takes an event posted before it (`post_<link>`, `_post_<link>`). Each is measured for each row of the link the
+  machine imports, with a frame that fills the row's largest value to its bound, and the machine's number is the
+  deepest of them. The machine, its engine and its inbox are built before the call and live where the host keeps
+  them, so what a measure holds is the frames of the call.
+- **How: by painting, in both lanes.** The stack below the call is written with a known word, the call runs, and the
+  deepest word that is no longer that word is its high-water mark, in bytes from where the call was made. In Rust,
+  `sce_rust_runtime::stack_meter` (`std`, on Linux and macOS) runs a body on a thread of its own whose stack holds
+  the depth painted, and measures each call there, painting again before each. In C11 the test runs each call alone
+  on a thread whose stack is a room of the program's (`pthread_attr_setstack`), painted whole before the thread
+  starts, and subtracts what a thread that calls nothing writes of the room: its own start, its thread-local storage
+  and its descriptor. Painting measures what ran, through every call the machine makes through a pointer (a host's
+  duty, a pump's `inject`), and needs nothing of the compiler.
+- **What a number means.** It is of the build it was taken in: the compiler, its profile and its target decide the
+  frames, so a number bounds a deployment built the same way, and a deployment of another target measures its own
+  build with the same test. A frame that reserves more than it writes is seen only as far as it writes; a frame
+  larger than a page probes each page of it, so what is missed is less than a page. A call that writes the deepest
+  word painted is said to be past the paint, and fails the test whatever its number, since it may have gone deeper.
+- **Rejected as the test: the sum of each function's frame along the call graph.** `-fstack-usage` gives each C
+  function's frame, and the deepest path of the call graph summed bounds the stack with nothing run. The generated
+  machine calls its host's duties and a pump's `inject` through pointers, which a call graph of the generated code
+  does not follow, and Rust has no stable form of the same (`-Z emit-stack-sizes` is nightly). The sum stays what a
+  target's own build may add beside the test, on a build of its toolchain; it is not the number the test holds.
+- **The bound, and who fixes it.** Each machine's bound is a constant of its lane's test, 128 KiB for both machines
+  in both lanes to begin with: the stack a machine over a row of 262140 bytes is run on elsewhere in the Rust lane,
+  half that row. The variable `SCE_STACK_BOUND_<LANE>_<MACHINE>` of the environment (`RUST` or `C11`, and the
+  machine's name in capitals) replaces it, in bytes, for a run that measures another build. Every measure is
+  printed, so the first run on the reference build gives each machine's number, and the constants are then fixed to
+  it with room for the toolchain's drift, in the commit that records the numbers here. The bound is a ceiling the
+  machine is held under; a change that takes a machine past it is read before the bound moves.
+- **The machines.** `link_events_carrier`, whose posted events view their frame in the slot of a receive pool, and
+  `stream_peer_server` with `stream_peer_link`, its header and its two codecs, which receive into no pool, so that
+  a posted event carries its record. The `stream_peer_*` documents are those of the deployment's shape the
+  refusal work added beside the other link fixtures, the same bytes. The tests are
+  `one_event_stays_within_its_stack_bound.rs` of `sce-forge-conformance` and
+  `test_one_event_stays_within_its_stack_bound.c` (`c11_integration_one_event_stays_within_its_stack_bound`);
+  each machine is one Rust test and one part of the C11 run.
+- **What it holds that is not yet so.** Where the Rust record a post queues holds a byte string of its row in place,
+  at its bound, the step that takes it holds a copy of 262140 bytes and `stream_peer_server` is past its bound in
+  Rust. The record that holds what it copied on the heap makes the Rust test pass; until it lands the Rust
+  `stream_peer_server` test is red, which is what it is there to say.
+- **What remains**: the machine whose rows a copying pump hands on (`link_events_copier`), measured the same way
+  once it lands; the constants fixed to the first numbers; a bare-metal target's own measure of its build, by the
+  same painting on a task's stack.
