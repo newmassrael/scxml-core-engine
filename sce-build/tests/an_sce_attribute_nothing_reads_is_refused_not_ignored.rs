@@ -108,13 +108,16 @@ fn no_document_this_tree_commits_carries_an_sce_attribute_nothing_reads() {
     for path in &documents {
         match parse_committed(path) {
             Ok(()) => parsed += 1,
-            Err((code, line, message)) if code == UNREAD => refused.push(format!(
-                "  {}:{}: {message}",
-                path.display(),
-                line.unwrap_or(0)
-            )),
+            // The forge roster's refusal is this rule's as much as the
+            // placement rule's: a forge document is held to the names the
+            // tree knows (`KNOWN_SCE_ATTRS`) before any reader asks, so a
+            // committed document whose name the roster leaves out is refused
+            // with it, as `sce:fixed` was while the parser read it.
+            Err((code, line, message)) if code == UNREAD || code == UNKNOWN_NAME => refused.push(
+                format!("  {}:{}: {message}", path.display(), line.unwrap_or(0)),
+            ),
             // Refused for another reason — a refusal fixture, or a document
-            // that needs what only its build supplies. Not this rule's.
+            // that needs what only its build supplies. Not either rule's.
             Err(_) => {}
         }
     }
