@@ -656,7 +656,7 @@ fn every_gradle_generation_runs_a_generator_held_to_the_checkout() {
         .into_iter()
         .filter(|path| path.ends_with(".gradle.kts") && path != "build.gradle.kts")
     {
-        let text = read(&relative);
+        let text = read(relative.as_str());
         let direct = text.matches("dependsOn(\":buildSceCodegen\")").count();
         assert_eq!(
             direct, 0,
