@@ -13,7 +13,9 @@
 //!   own failure and for octets left unread (D2).
 //! * An encode writes its frame after what the algorithm's byte buffer holds,
 //!   through the buffer as the encode's sink (`BufferSink`), so the frame is
-//!   written once, where it is kept (D4). The encode of a codec that can
+//!   written once, where it is kept (D4). The buffer is the destination the
+//!   body builds the byte string it returns in (docs/adr/0210, D8), and the
+//!   sink is the room that destination has left. The encode of a codec that can
 //!   refuse a value (`sce:encode-may-fail`, docs/adr/0065) answers one failure
 //!   for a value it refuses and for a write its sink refused, which
 //!   `append_encoded` tells apart: the first is the algorithm's `codec`, the
@@ -36,9 +38,9 @@ pub(crate) fn decoded(ty: &str, bytes: &str) -> String {
 
 /// The frame of `value`, the name of a parameter or a local that holds a
 /// codec's value, appended to `buffer`, the name of the byte buffer the
-/// algorithm returns, which is its caller's destination (docs/adr/0082): the
-/// statement, without its `;`. `may_fail` says whether the codec's encode can
-/// refuse a value.
+/// algorithm returns, which is the destination its caller hands the body, a
+/// `&mut Destination` (docs/adr/0210, D8): the statement, without its `;`.
+/// `may_fail` says whether the codec's encode can refuse a value.
 pub(crate) fn encoded(value: &str, buffer: &str, may_fail: bool) -> String {
     if may_fail {
         format!("{RUNTIME}::append_encoded(&mut *{buffer}, |sce_sink| {value}.encode(sce_sink))?")

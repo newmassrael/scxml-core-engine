@@ -816,6 +816,27 @@ fn rust_unit(path: &Path) -> (String, String) {
         .unwrap_or_else(|| panic!("{}: no unit named for it", path.display()))
 }
 
+/// The attributes the Rust unit `unit` writes on its function `symbol`: the
+/// lines of `#[...]` directly above the line that declares it.
+fn attributes_of<'u>(unit: &'u str, symbol: &str) -> Vec<&'u str> {
+    let lines: Vec<&str> = unit.lines().collect();
+    let declared = lines
+        .iter()
+        .position(|line| {
+            line.strip_prefix("pub fn ")
+                .and_then(|rest| rest.strip_prefix(symbol))
+                .is_some_and(|rest| rest.starts_with(['<', '(']))
+        })
+        .unwrap_or_else(|| panic!("the unit declares no function `{symbol}`:\n{unit}"));
+    lines
+        .iter()
+        .take(declared)
+        .rev()
+        .take_while(|line| line.starts_with("#["))
+        .copied()
+        .collect()
+}
+
 /// What Rust writes for a call of a codec (D7). Turns red where a decode is
 /// not held to the whole byte string (`rust_codec_call::decoded`), where the
 /// encode of a codec that refuses no value is not written through the buffer
@@ -859,16 +880,25 @@ fn rust_decodes_the_whole_byte_string_and_encodes_into_the_buffer() {
     }
     // A body that calls a codec calls a function another document generates,
     // so it is no leaf and carries no inline hint; one that reads the value
-    // and calls nothing is a leaf.
-    for (what, unit) in [("answer", &answer), ("writer", &written)] {
+    // and calls nothing is a leaf. The body of an algorithm that returns a
+    // byte string is its `<symbol>_into` (docs/adr/0210, D8), and `<symbol>`
+    // is one call of it, hinted whatever the body calls.
+    for (what, unit, symbol) in [
+        ("answer", &answer, "answer_hello"),
+        ("writer", &written, "write_wide"),
+    ] {
         assert!(
-            !unit.contains("#[inline]"),
-            "the Rust {what} calls a codec and is hinted inline:\n{unit}"
+            !attributes_of(unit, &format!("{symbol}_into")).contains(&"#[inline]"),
+            "the body of the Rust {what} calls a codec and is hinted inline:\n{unit}"
+        );
+        assert!(
+            attributes_of(unit, symbol).contains(&"#[inline]"),
+            "the Rust {what} is one call of its body and carries no inline hint:\n{unit}"
         );
     }
     let (_, read) = rust_unit(&dir.path().join("read_id.scxml"));
     assert!(
-        read.contains("#[inline]"),
+        attributes_of(&read, "read_id").contains(&"#[inline]"),
         "the Rust reader calls nothing and carries no inline hint:\n{read}"
     );
 }

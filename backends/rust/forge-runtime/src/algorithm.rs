@@ -17,14 +17,15 @@
 //!
 //! An algorithm that calls the decode or the encode of a codec it imports
 //! (docs/adr/0205) reads a whole byte string through [`decode_whole`] and
-//! writes a frame into its byte buffer through [`BufferSink`]; a failure of
-//! either is the algorithm's own, [`AlgorithmError::Codec`].
+//! writes a frame into its byte buffer through [`BufferSink`], into the room
+//! the buffer's destination has left (docs/adr/0210, D8); a failure of either
+//! is the algorithm's own, [`AlgorithmError::Codec`].
 //!
 //! `no_std` and allocation-free, like the rest of the crate's default
 //! surface: an algorithm is a pure function an ECU may call.
 
 use crate::codec::{CodecError, SceCursor, SceSink};
-use sce_portable_bytes::{CapacityExceeded, ListStorage, SceBytes};
+use sce_portable_bytes::{CapacityExceeded, Destination, ListStorage};
 
 /// Why a `may-fail` algorithm has no value to return.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,24 +105,31 @@ pub fn decode_whole<'a, T>(
 /// [`CapacityExceeded`]. The sink's bound is the buffer's and it has none of
 /// its own.
 ///
+/// A byte buffer is the byte string its algorithm returns, and the body
+/// writes that into a [`Destination`], a part of a collection its caller
+/// holds (docs/adr/0210, D8). The frame is one value written after what the
+/// buffer holds, so the sink is the room that destination has left
+/// ([`Destination::tail`]): what the buffer held, and what the collection
+/// held before it, is neither read nor written through the sink.
+///
 /// [`SceSink::position`] counts from where the sink wrapped the buffer, so a
 /// frame appended after other bytes is written as it is written at the start.
 /// A refused write leaves in the buffer what the encode wrote before it: the
 /// algorithm fails there, and the buffer of a failed algorithm is not its
 /// answer.
 pub struct BufferSink<'b, const N: usize, S: ListStorage> {
-    buffer: &'b mut SceBytes<N, S>,
-    start: usize,
+    /// The room the buffer had left where the sink wrapped it: its value is
+    /// the frame, so far.
+    room: Destination<'b, u8, N, S>,
     refused: bool,
 }
 
 impl<'b, const N: usize, S: ListStorage> BufferSink<'b, N, S> {
-    /// The sink that appends to `buffer`, after what it holds.
-    pub fn new(buffer: &'b mut SceBytes<N, S>) -> Self {
-        let start = buffer.as_slice().len();
+    /// The sink that appends to `buffer`, after what it holds, up to what it
+    /// may hold.
+    pub fn new(buffer: &'b mut Destination<'_, u8, N, S>) -> Self {
         Self {
-            buffer,
-            start,
+            room: buffer.tail(usize::MAX),
             refused: false,
         }
     }
@@ -140,16 +148,16 @@ impl<const N: usize, S: ListStorage> SceSink for BufferSink<'_, N, S> {
     type Error = CapacityExceeded;
 
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
-        let appended = self.buffer.extend_from_slice(bytes);
+        let appended = self.room.extend_from_slice(bytes);
         self.held(appended)
     }
 
     fn position(&self) -> usize {
-        self.buffer.as_slice().len() - self.start
+        self.room.as_slice().len()
     }
 
     fn write_u8(&mut self, b: u8) -> Result<(), Self::Error> {
-        let appended = self.buffer.push(b);
+        let appended = self.room.push(b);
         self.held(appended)
     }
 }
@@ -163,7 +171,7 @@ impl<const N: usize, S: ListStorage> SceSink for BufferSink<'_, N, S> {
 /// codec whose every value has a frame answers its sink's refusal alone, and
 /// is written through a [`BufferSink`] with `?`.
 pub fn append_encoded<const N: usize, S: ListStorage>(
-    buffer: &mut SceBytes<N, S>,
+    buffer: &mut Destination<'_, u8, N, S>,
     encode: impl FnOnce(&mut BufferSink<'_, N, S>) -> Result<(), CodecError>,
 ) -> Result<(), AlgorithmError> {
     let mut sink = BufferSink::new(buffer);
@@ -622,7 +630,7 @@ mod tests {
         }
     }
 
-    type Bytes<const N: usize> = SceBytes<N, sce_portable_bytes::Inline>;
+    type Bytes<const N: usize> = sce_portable_bytes::SceBytes<N, sce_portable_bytes::Inline>;
 
     /// docs/adr/0205, D3: the failure of a codec's call is the algorithm's
     /// failure `codec`, and it keeps the codec's own.
@@ -668,36 +676,65 @@ mod tests {
         );
     }
 
+    /// The statement a generated algorithm writes an encode as
+    /// (`rust_codec_call::encoded` of the generator), in a body of the shape
+    /// docs/adr/0210, D8 gives one that returns a byte string: `out` is the
+    /// destination its caller hands it.
+    fn append<const N: usize, S: ListStorage>(
+        out: &mut Destination<'_, u8, N, S>,
+        value: &Pair,
+    ) -> Result<(), AlgorithmError> {
+        value.encode(&mut BufferSink::new(&mut *out))?;
+        Ok(())
+    }
+
     /// docs/adr/0205, D4: the encode of a codec whose every value has a frame
     /// is appended to the buffer after what it holds, and a write past the
     /// buffer's bound is the buffer's refusal.
     #[test]
     fn an_encode_is_appended_to_the_byte_buffer() {
-        fn append<const N: usize>(
-            buffer: &mut Bytes<N>,
-            value: &Pair,
-        ) -> Result<(), AlgorithmError> {
-            value.encode(&mut BufferSink::new(&mut *buffer))?;
-            Ok(())
-        }
         let value = Pair { kind: 7, count: 3 };
         let mut buffer = Bytes::<5>::new();
         buffer.push(0xAA).expect("the buffer holds five");
-        assert_eq!(append(&mut buffer, &value), Ok(()));
+        assert_eq!(append(&mut buffer.destination(), &value), Ok(()));
         assert_eq!(buffer.as_slice(), &[0xAA, 7, 3]);
-        assert_eq!(append(&mut buffer, &value), Ok(()));
+        assert_eq!(append(&mut buffer.destination(), &value), Ok(()));
         assert_eq!(buffer.as_slice(), &[0xAA, 7, 3, 7, 3]);
         assert_eq!(
-            append(&mut buffer, &value),
+            append(&mut buffer.destination(), &value),
             Err(AlgorithmError::CapacityExceeded)
         );
         // One octet of room: the first write lands and the second is refused.
         let mut short = Bytes::<1>::new();
         assert_eq!(
-            append(&mut short, &value),
+            append(&mut short.destination(), &value),
             Err(AlgorithmError::CapacityExceeded)
         );
         assert_eq!(short.as_slice(), &[7]);
+    }
+
+    /// docs/adr/0210, D8: the buffer an encode is appended to is a part of a
+    /// collection the algorithm's caller holds, the room another buffer had
+    /// left when the algorithm was called. The frame follows what the buffer
+    /// holds, is refused at the bound of that part though the collection has
+    /// room past it, and what the collection held before the part is kept.
+    #[test]
+    fn an_encode_is_appended_within_the_part_of_a_collection_its_buffer_is() {
+        let value = Pair { kind: 7, count: 3 };
+        let mut held = Bytes::<8>::new();
+        held.extend_from_slice(&[1, 2])
+            .expect("the collection holds eight");
+        let mut out = held.tail(5);
+        out.push(0xAA).expect("the part holds five");
+        assert_eq!(append(&mut out, &value), Ok(()));
+        assert_eq!(out.as_slice(), &[0xAA, 7, 3]);
+        assert_eq!(append(&mut out, &value), Ok(()));
+        assert_eq!(out.as_slice(), &[0xAA, 7, 3, 7, 3]);
+        assert_eq!(
+            append(&mut out, &value),
+            Err(AlgorithmError::CapacityExceeded)
+        );
+        assert_eq!(held.as_slice(), &[1, 2, 0xAA, 7, 3, 7, 3]);
     }
 
     /// The position a codec's encode reads is counted from where the sink
@@ -708,7 +745,8 @@ mod tests {
         buffer
             .extend_from_slice(&[1, 2])
             .expect("the buffer holds four");
-        let mut sink = BufferSink::new(&mut buffer);
+        let mut out = buffer.destination();
+        let mut sink = BufferSink::new(&mut out);
         assert_eq!(sink.position(), 0);
         assert_eq!(sink.write_u8(3), Ok(()));
         assert_eq!(sink.position(), 1);
@@ -730,23 +768,26 @@ mod tests {
         let refused = Pair { kind: 7, count: 10 };
         let mut buffer = Bytes::<3>::new();
         assert_eq!(
-            append_encoded(&mut buffer, |sink| value.encode_checked(sink)),
+            append_encoded(&mut buffer.destination(), |sink| value.encode_checked(sink)),
             Ok(())
         );
         assert_eq!(buffer.as_slice(), &[7, 3]);
         assert_eq!(
-            append_encoded(&mut buffer, |sink| refused.encode_checked(sink)),
+            append_encoded(&mut buffer.destination(), |sink| refused
+                .encode_checked(sink)),
             Err(AlgorithmError::Codec(CodecError::LengthOutOfRange))
         );
         assert_eq!(buffer.as_slice(), &[7, 3]);
         assert_eq!(
-            append_encoded(&mut buffer, |sink| value.encode_checked(sink)),
+            append_encoded(&mut buffer.destination(), |sink| value.encode_checked(sink)),
             Err(AlgorithmError::CapacityExceeded)
         );
         // A codec's own failure of the name the buffer's refusal folds into
         // is still the codec's: the sink refused nothing.
         assert_eq!(
-            append_encoded(&mut buffer, |_| Err(CodecError::CapacityExceeded)),
+            append_encoded(&mut buffer.destination(), |_| Err(
+                CodecError::CapacityExceeded
+            )),
             Err(AlgorithmError::Codec(CodecError::CapacityExceeded))
         );
     }

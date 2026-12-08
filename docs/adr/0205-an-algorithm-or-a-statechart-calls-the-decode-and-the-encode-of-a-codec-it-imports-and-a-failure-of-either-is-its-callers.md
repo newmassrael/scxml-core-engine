@@ -155,3 +155,22 @@ that type the body. A statechart's call is refused by name where its expression 
   failure for an append past it; the encode writes there.
 - **Every encode may fail.** It would make a total codec's encode (ADR 0065) demand `may-fail` of every caller, and
   hide a codec's statement of its totality from the one place that reads it.
+
+## Decided while building
+
+Step 2, once ADR 0210 had moved the body of a Rust algorithm that returns a byte string into `<symbol>_into`:
+
+1. **The sink of an encode is the room its buffer has left.** A byte buffer is only ever the output (SCE_FORGE.md
+   section 4.12, "Scope (v2)"), and since ADR 0210 D8 the body writes the output into a `Destination`, a part of a
+   collection its caller holds; step 2 as it landed wrapped the caller's whole `SceBytes`, which the body no longer
+   holds, and its statement did not compile there. `BufferSink` is made from the destination and holds its
+   `tail`: the frame is one value written after what the buffer holds, the sink's position is the length of that
+   value, and its bound is the destination's limit, the buffer's declared bound or the room an `<sce:append>` of
+   the algorithm's own call had left, whichever is less. What the collection held before the buffer is neither read
+   nor written through the sink. The statement the generator writes is the one of step 2
+   (`value.encode(&mut BufferSink::new(&mut *out))?`, and `append_encoded(&mut *out, |sce_sink|
+   value.encode(sce_sink))?` for an encode that can refuse), so no generated unit changes its text.
+2. **One sink, not a sink over a trait of two buffers.** A sink generic over what it writes into, a byte string or
+   a destination, was not taken: no generated body holds a byte buffer in a byte string of its own, and a list
+   already hands out its room as a destination (`BoundedList::tail`), which is how a working buffer of bytes would
+   reach this sink if the language takes one.
