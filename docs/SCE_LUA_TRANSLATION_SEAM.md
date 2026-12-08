@@ -612,7 +612,13 @@ is now the single place that says how each is spelled per language:
 | elementAt | `(x)[i]` | `_scxml_index(x, i)` | no (`ecma_semantics.lua:248`) |
 | temp bind | `var n = (x)` | `n = (x)` | no — Lua has no `var` |
 
-Only the first survives verbatim. ⚠ `elementAt` takes the index the CALLER
+Only the first survives verbatim. The two that name an object of the language,
+`stringify` and `isArray`, also take the engine they are asked of and read
+`JSON` and `Array` where it holds them (`IScriptEngine::heldLanguageObjects`):
+QuickJS is asked `$SceEngine.JSON.stringify(x)` and `(x) instanceof
+$SceEngine.Array`, so a document's variable named `JSON` is not the object
+asked, and the Lua engine, which holds none, is asked the names above
+(docs/adr/0213, "The names the engine reads"). ⚠ `elementAt` takes the index the CALLER
 counts in — 0-based in both spellings, because `_scxml_index` does the shift to
 Lua's 1-based storage itself. A caller that pre-shifted would move the element
 twice, which is the seam's own off-by-one arriving by another road.
