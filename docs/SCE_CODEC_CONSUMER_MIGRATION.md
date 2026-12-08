@@ -5775,6 +5775,56 @@ Rust moves one invocation at a time:
   a literal** names the new fields, `function` (`false` for a call) and `result_fields`; one that reads
   `SeamCallInvoke::result_type` finds `None` for an operation that answers a record and reads `result_fields`.
 
+## A sign-in through an identity provider is a call of the standard seam `identity` (ADR 0212)
+
+Landing: the commits that add this section. Nothing a consumer compiles today changes: the seam, its two records and
+its two enumerations are new documents of `sce:std/auth`, no host feature is replaced, and no diagnostic code is
+added. A `sce-static` statechart generated for Rust signs a person in through a provider in two calls:
+
+- **The imports.** `<sce:import kind="seam" src="sce:std/auth/identity.scxml" as="identity"/>`, and the two
+  enumerations of its outcomes under any alias the statechart likes:
+  `sce:std/auth/identity_begin_outcome.scxml` and `sce:std/auth/identity_finish_outcome.scxml`.
+- **Begin.** `<invoke type="sce:seam" id="begin" sce:operation="identity.begin">` with the `<param>`s `provider`
+  (the id the host's configuration names the provider by, at most 64 bytes) and `redirect` (the address the provider
+  sends the person back to, at most 2048). `done.invoke.begin` carries `_event.data.outcome`, and on `begun`
+  `_event.data.address` (where to send the person, at most 8192 bytes) and `_event.data.flow_id` (at most 64). The
+  statechart keeps the flow id and sends the person to the address. It never holds the state, the nonce or the PKCE
+  verifier: the host drew them and keeps them under the flow id. The refusals are `invalid_argument`,
+  `unknown_provider`, `busy` and `provider_unreachable`.
+- **Finish.** When the provider sends the person back, `<invoke type="sce:seam" id="finish"
+  sce:operation="identity.finish">` with `flow_id` and `callback`, the query or the posted form exactly as it
+  arrived at the redirect (bounded by the named bound `identity_callback`, 16384 unless the build gives
+  `--limit identity_callback=N`). `done.invoke.finish` carries `_event.data.outcome`; on `verified`,
+  `_event.data.issuer` and `_event.data.subject`, which together are who signed in, and `_event.data.email`,
+  `_event.data.email_verified`, `_event.data.name` and `_event.data.issued_ms` (milliseconds since
+  1970-01-01T00:00:00Z, the form of `utc_ms` of `sce-host-clock-now`). On any refusal every claim is empty, false or
+  zero.
+- **The refusals of finish** are thirteen: of the flow (`unknown_flow`, `flow_spent`, `flow_expired`,
+  `state_mismatch`), which leave the flow as it was; of the provider's answer (`provider_refused`,
+  `provider_unreachable`, `malformed`) and of the token (`signature_invalid`, `issuer_mismatch`,
+  `audience_mismatch`, `expired`, `nonce_mismatch`, `authentication_unmet`), which spend it. The ten the claim
+  named keep their names; `provider_refused` (the person declined at the provider, or the provider refused the code),
+  `malformed` and `authentication_unmet` are added (ADR 0212, D5). A statechart that matches over the outcome
+  matches all fourteen variants; the first, and the value zero, is a refusal, and `verified` is the last.
+- **What a document decides, and what it does not.** Which provider an account uses, which issuer it trusts, what a
+  verified email is worth and whether a person is made on first sign-in are the document's rules over the record. That
+  the answer is the provider's, is addressed to this client, is in time and answers this flow is the host's check,
+  and the client secret is a host secret no document reads.
+- **The host.** The machine's `<Machine>Seams` trait gains `fn identity(&mut self) -> &mut dyn IdentityCalls`,
+  answered with `IdentityCaller::new(body, world, clock)`. The world implements `IdentityWorld`, eleven calls over the
+  host's flow store, its provider client and its clock: `may_begin`, `open` and `address` for `begin`; `claim`
+  (find the flow, check its age and the callback's state, and spend it, in one step) and `verify` (redeem the code,
+  judge the token) for `finish`; and `issuer`, `subject`, `email`, `email_verified`, `display_name` and `issued_ms`,
+  which the body calls only after `verify` answered `verified`. The body implements `Identity<W>` by asking the
+  world and decides nothing. The contract's ceilings are an hour for a flow's life, 65536 flows held and five minutes
+  of clock skew; the host configures less.
+- **Lanes, and what is not judged yet.** As every statechart that imports a seam, one that calls `identity` is
+  generated for Rust alone today; the interface of the seam is generated for Rust and C11. The formal judge's model
+  of a machine refuses a call that answers a record until it reads one (ADR 0170, the amendment of 2026-12-07, item
+  8), and a flow store several sessions share is a premise of the deployment (ADR 0212, D6).
+- **SAML 2.0** is a later step under the same two operations, the same records and the same enumerations (ADR 0212,
+  order step 4): a statechart written against this section does not change when an account's provider does.
+
 ## A byte string's run may be one its sender walks: `RunWalk` and `FrameRun::walked` (ADR 0204)
 
 Landing: the commits that add this section. No byte any codec writes or reads changes, and no golden moves. A consumer
