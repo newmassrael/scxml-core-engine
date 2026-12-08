@@ -6728,3 +6728,30 @@ that imports a link and whose own readers read an event's typed data (no script 
   `C11DataWritten::Never` in its place, `C11DataSlot::traced` gone and `C11DataSlot::trace_data` added, and
   `C11DataInput::said` added. One that calls `sce_build::forge::link_coupling::c11_coupling` finds
   `C11Coupling::traced` (`C11CouplingTraced`) and `C11CouplingRow::name` added.
+
+## A save leaves out an event a link raised that the machine has not taken (ADR 0086, section 8, item 8)
+
+Landing: the commit that adds this section. The committed Rust trees of machines that import a link whose rows
+raise events gain one function of the policy (`queued_link_row`) when they are generated again; this repository
+commits no generated C11 machine that imports a link. A machine that imports no link is generated as before, and
+saves the text it saved.
+
+- **`external` of a saved state holds no event the coupling of a link raised.** A row's event, the event a link's
+  refusals are posted as and, in C11, the event a link signals its backpressure by are held by the queue as their
+  record, which names the instance it came from by a handle. A restore closes every instance the save held open
+  (ADR 0111, D1) and an event of an instance its link's table no longer holds is discarded where it is taken (D2),
+  so a restored machine could only discard such an event. The Rust and the C11 save step over an entry that holds
+  such a record. Before, each wrote the entry with its name and the text the entry held, which was none in Rust and
+  in C11 for a row that lends nothing: a restored machine met an event of that name with no data.
+- **The format is the one it was.** `external` is the same array of the same members, shorter by those entries; no
+  format number moves and no schema changes. A state an earlier build saved with such an entry is read as before.
+- **Every other queued event is saved as it was**, one under the name of a link's event that holds no record
+  included: a text a host or a peer handed the machine under that name is written with its data.
+- **Nothing is lost that a restore kept.** The machine that saved still holds the entry and takes it at its next
+  step. An event still in the inbox at a save was never part of a saved state, and is not now.
+- **A Rust crate that implements `EventQueueStorage`** for a queue of its own adds `payloads`, the payload each
+  queued event carries, front first, as it has `persons`; one that wraps an `EventQueue` hands on
+  `EventQueue::payloads`.
+- **`StatePolicy::queued_link_row` is new**, and defaults to none: the instance a queued payload's row came from,
+  read in place. The generated machine answers it from `link_row`. A machine generated before this commit and built
+  against this runtime answers the default, and saves the entry as it did.

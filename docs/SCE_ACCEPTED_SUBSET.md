@@ -9405,7 +9405,9 @@ what each `<history>` recorded, the delayed `<send>`s still waiting, the
 each was started with) and the
 external queue in order — only the internal queue is empty at a macrostep
 boundary, so an event a host raised and has not yet driven the machine
-through is part of the state — as one JSON document (`SavedState::to_json` / `SavedState.toJson`, schema
+through is part of the state, and the one event left out is an event the coupling
+of a link raised, whose record names an instance no restore reopens
+(docs/adr/0086, section 8, item 8) — as one JSON document (`SavedState::to_json` / `SavedState.toJson`, schema
 `schemas/sce-saved-state.v1.schema.json`, a `pre-release` surface in
 `SCE_WIRE_CONTRACTS.md`). That is format 1, which both backends write today; format 2
 (`schemas/sce-saved-state.v2.schema.json`, "Format 2: a tree of sessions" below) also

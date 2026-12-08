@@ -197,6 +197,7 @@ mod machine_modules {
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -277,6 +278,7 @@ use sce_rust_runtime::host_handle::{
     EndAnswer, EndSink, HostHandle, HostHandleDoor, RunRefused, ScopedKind,
 };
 use sce_rust_runtime::link_table::{LinkInstance, Opened as InstanceOpened};
+use sce_rust_runtime::saved_state::PersistentPolicy;
 use sce_rust_runtime::trace_port::{RunTrace, Tracing};
 use sce_rust_runtime::{Engine, EngineInbox, SceClock};
 
@@ -1825,6 +1827,73 @@ fn a_machine_off_the_drive_takes_each_posted_row_s_event_at_its_next_step() {
 
     engine.step();
     assert_eq!(kept(&engine), THREE_FRAMES_KEPT);
+}
+
+/// docs/adr/0086, section 8, item 8: a save leaves out an event of a row the
+/// engine has not taken. Its record names the instance it came from by a
+/// handle and a restore closes every instance, so a restored machine could
+/// only discard the event. An event no link raised, queued behind it, is saved
+/// as ever, and the engine that saved still takes the row. Turns red if the
+/// save writes the entry of the row, with the name it has and no data.
+#[test]
+fn a_save_leaves_out_a_row_s_event_the_engine_has_not_taken() {
+    let (mut engine, handle) = sessions_with_an_instance();
+    let inbox = engine.inbox();
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    wire.borrow_mut()
+        .pending
+        .push_back(vec![0x01, 0x01, 0x00, 0x2A]);
+    let mut link = LinkEventsSession::new(copying(&wire));
+
+    // A greeting and its frame, posted, and a call that takes one event: the
+    // frame waits on the engine's queue, and the host's `stop` behind it.
+    let count = link.pump(
+        0,
+        |received, header: &LinkEventsFrame| {
+            inbox
+                .post_session(handle, received, header)
+                .expect("the engine is there to take the post");
+        },
+        |_| panic!("the frame holds a row"),
+    );
+    assert_eq!(count, 2, "a greeting and its frame");
+    engine.set_max_external_events_per_call(NonZeroU32::new(1).expect("one"));
+    engine.step();
+    let the_greeting = SessionsKept {
+        greetings: 1,
+        greeter: 0x2A,
+        ..SessionsKept::default()
+    };
+    assert_eq!(
+        kept(&engine),
+        the_greeting,
+        "the step took the greeting and left its frame queued"
+    );
+    engine.raise_external_by_name("stop", "");
+
+    let saved = LinkEventsSessionsPolicy::save_at(&engine, 1_700_000_000_000)
+        .expect("a running machine saves");
+    let names: Vec<&str> = saved
+        .external
+        .iter()
+        .map(|event| event.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["stop"],
+        "the save holds the host's event and no event of a row"
+    );
+
+    engine.step();
+    assert_eq!(
+        kept(&engine),
+        SessionsKept {
+            frames: 1,
+            last_msg: 0x01,
+            ..the_greeting
+        },
+        "the engine that saved still takes the frame"
+    );
 }
 
 /// docs/adr/0111, D2: an event of an instance the table no longer holds is

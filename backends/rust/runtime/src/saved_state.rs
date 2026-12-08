@@ -276,6 +276,8 @@ pub struct SavedState {
     /// The external queue, front first: events a host raised and has not yet
     /// driven the machine through. Only the internal queue is empty at a
     /// macrostep boundary, so a state that left these out would lose them.
+    /// An event the coupling of a link raised is left out: its record names an
+    /// instance no restore reopens (docs/adr/0086, section 8, item 8).
     pub external: Vec<SavedEvent>,
     /// The table of each link the machine imports (docs/adr/0111, D1), by the
     /// alias it imports it as, in the order it imports them: each entry's
@@ -1426,7 +1428,9 @@ impl SavedSend {
 /// One event of a saved external queue: its name and the `_event` fields a
 /// document can read (§scxml-5.10.1). A typed payload is not saved — it is
 /// lifted again from `data` when the event is delivered, the one path every
-/// other delivery takes.
+/// other delivery takes. An event the coupling of a link raised, which its
+/// queue holds as its record, is not saved at all (docs/adr/0086, section 8,
+/// item 8).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SavedEvent {
     /// The event's name, as the document spells it.
@@ -3121,6 +3125,15 @@ pub fn save<P: StatePolicy>(
             ))
         })
         .collect();
+    // docs/adr/0086, section 8, item 8: an event the coupling of a link raised
+    // is held as its record, which names the instance it came from by a
+    // handle. A restore closes every instance the save held open
+    // (docs/adr/0111, D1), and an event of an instance its link's table no
+    // longer holds is discarded where it is taken (D2), so a restored machine
+    // could only discard it: the save leaves it out. A queue whose events carry
+    // nothing of any size stores no payload, and holds no such record; any
+    // other holds one payload for each event, so the two lists are in step.
+    let mut payloads = engine.external_queue.payloads();
     Ok(SavedState {
         shape: if revisions.is_empty() {
             shape.format2_first
@@ -3157,6 +3170,10 @@ pub fn save<P: StatePolicy>(
         external: engine
             .external_queue
             .queued()
+            .filter(|_| match payloads.next() {
+                Some(payload) => P::queued_link_row(payload).is_none(),
+                None => true,
+            })
             .map(|queued| SavedEvent {
                 // §scxml-5.10: a queued event is saved under the name it ARRIVED
                 // under, so a restore gives the machine the same `_event.name`.

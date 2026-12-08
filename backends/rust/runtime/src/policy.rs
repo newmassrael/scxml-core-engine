@@ -1136,6 +1136,18 @@ pub trait StatePolicy: Sized + 'static {
         None
     }
 
+    /// [`link_row`](Self::link_row) of an event a queue holds, read from the
+    /// `payload` the event carries, which stays where it is: what a saved
+    /// state leaves out, since a restore closes the instance the handle names
+    /// (docs/adr/0086, section 8, item 8). None for a payload no coupling of a
+    /// link made, and for a machine that imports no link, which is the
+    /// default. The engine asks [`link_row`](Self::link_row) of an event it
+    /// takes, whose payload it owns by then.
+    #[cfg(feature = "std")]
+    fn queued_link_row(_payload: &Self::Payload) -> Option<(usize, sce_portable_bytes::SlotIndex)> {
+        None
+    }
+
     /// The machine's variables as a run trace says them once a step is over
     /// (docs/adr/0156, D17): the JSON object of each `<data>` by its id with
     /// its value in the form a saved state writes it, for a machine whose state

@@ -1023,6 +1023,75 @@ fn the_c11_trace_port_writes_the_text_of_a_row_from_its_record() {
     );
 }
 
+/// docs/adr/0086, section 8, item 8: a save leaves out an entry of the external
+/// queue that holds the record of an event the coupling of a link raised, in
+/// both lanes that couple one. The record names the instance it came from by a
+/// handle and a restore closes every instance, so a restored machine could
+/// only discard the event. The C11 save tells such an entry by the tag of its
+/// payload, which is one of the tags the take holds to the link's table, and
+/// steps over it; an entry of that name that holds no record is written as
+/// every entry is. The Rust save asks the machine for the row of each payload
+/// its queue carries, which the machine answers by the reader the engine holds
+/// a row it takes to.
+///
+/// Red if the C11 save tells an entry by other tags than the take holds to
+/// the table, if it writes the entry it told, or if the Rust machine does not
+/// answer the row of a payload a queue holds.
+#[test]
+fn a_save_leaves_out_an_entry_that_holds_the_record_of_a_row() {
+    let c11 = c11_of(sessions());
+    let holds = c11_function(
+        &c11,
+        "SCE_SM_FN static bool link_events_sessions_saved_holds_link_record(\
+         const link_events_sessions_queued_event_t *queued) {\n",
+    );
+    assert!(
+        holds.contains("    switch (queued->payload.tag) {\n"),
+        "the entry is told by the record it holds, not by its name:\n{holds}"
+    );
+    for event in ["SESSION_GREETING", "SESSION_ITEM", "SESSION_FRAME"] {
+        let case = format!("    case LINK_EVENTS_SESSIONS_PAYLOAD_{event}:\n");
+        assert!(holds.contains(&case), "the save tells {case}:\n{holds}");
+    }
+    assert!(
+        holds.ends_with("        return true;\n    default:\n        return false;\n    }"),
+        "an entry that holds the record of a row is told, and no other:\n{holds}"
+    );
+    let cases = |text: &str| {
+        text.lines()
+            .filter(|line| line.starts_with("    case "))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let held = c11_function(
+        &c11,
+        "SCE_SM_FN static bool link_events_sessions_row_held(const link_events_sessions_t *sm) {\n",
+    );
+    assert_eq!(
+        cases(holds),
+        cases(held),
+        "the save leaves out what the take holds to the link's table:\n{holds}\n{held}"
+    );
+    assert!(
+        c11.contains(
+            "            at = (uint16_t)((at + 1u) % (uint16_t)LINK_EVENTS_SESSIONS_EVENT_QUEUE_DEPTH);\n            \
+             if (link_events_sessions_saved_holds_link_record(queued)) {\n                \
+             continue;\n            }\n            \
+             memset(&event, 0, sizeof(event));\n"
+        ),
+        "the save steps over the entry before it writes anything of it:\n{c11}"
+    );
+
+    let rust = rust_machine();
+    for written in [
+        "fn queued_link_row(",
+        "payload: &Self::Payload,",
+        "Self::link_row(payload.data())",
+    ] {
+        assert!(rust.contains(written), "the Rust machine writes {written}");
+    }
+}
+
 /// docs/adr/0086, section 8, items 7 and 8, and docs/adr/0111, D2: an event a
 /// row of a link raises is the coupling's input of the slot of `_event.data`,
 /// whether or not a transition takes it, since the coupling is its one

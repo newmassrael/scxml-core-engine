@@ -267,6 +267,13 @@ impl<const SESSION: u64> EventQueueStorage<Tag> for RecordingQueue<SESSION> {
     {
         EventQueueStorage::persons(&self.inner)
     }
+
+    fn payloads<'a>(&'a self) -> impl Iterator<Item = &'a Tag>
+    where
+        Tag: 'a,
+    {
+        EventQueueStorage::payloads(&self.inner)
+    }
 }
 
 // ─────────────────────────────────────────────────────────────
