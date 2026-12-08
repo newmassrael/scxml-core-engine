@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/adr/0165, step 5 of its order of work): the
+  machine the cases of tests/forge/conformance/graph_cases.json whose keys are
+  integers are replayed through, one machine for each case
+  (backends/rust/forge-conformance/tests/forge_graph.rs,
+  `every_graph_statement_answers_its_case`). A machine of the Rust lane alone,
+  the lane that lowers a graph.
+
+  `vertex.put` puts a vertex in `nodes`, `link.put` a link in `links` at its
+  id, `up.put` an entry of `ups`, the one table that is vertices and arcs at
+  once, and `root.put` a root in `starts`. Three graphs name what the cases
+  are drawn over: `directed` reads each link as one arc, `undirected` reads
+  it both ways, and `upward` reads each entry of `ups` as the arc from its
+  key to its `head`. `directed.asked`, `undirected.asked` and `upward.asked`
+  each run every statement over one of them from `starts`, every result in a
+  variable of its own, the prune last since it writes the tables. The bounds
+  are the ones the cases are drawn under: 8 vertices and 12 links.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="held" datamodel="sce-static" name="graph_cases_integer">
+  <sce:import kind="event-schema" src="graph_cases_integer_vertex.scxml" as="Vertex"/>
+  <sce:import kind="event-schema" src="graph_cases_integer_root.scxml" as="Root"/>
+  <sce:import kind="event-schema" src="graph_cases_integer_link.scxml" as="Link"/>
+  <sce:import kind="event-schema" src="graph_cases_integer_up.scxml" as="Up"/>
+  <sce:import kind="enum" src="sce:std/graph/order_outcome.scxml" as="OrderOutcome"/>
+  <datamodel>
+    <data id="nodes" sce:type="set&lt;uint64&gt;[8]"/>
+    <data id="links" sce:type="map&lt;uint64, record:Link&gt;[12]"/>
+    <data id="ups" sce:type="map&lt;uint64, record:Up&gt;[8]"/>
+    <data id="starts" sce:type="set&lt;uint64&gt;[8]"/>
+    <data id="reached" sce:type="set&lt;uint64&gt;[8]"/>
+    <data id="bf_hops" sce:type="map&lt;uint64, uint32&gt;[8]"/>
+    <data id="bf_parent" sce:type="map&lt;uint64, uint64&gt;[8]"/>
+    <data id="bf_first" sce:type="map&lt;uint64, uint64&gt;[8]"/>
+    <data id="bf_via" sce:type="map&lt;uint64, uint64&gt;[8]"/>
+    <data id="bf_via_up" sce:type="map&lt;uint64, uint64&gt;[8]"/>
+    <data id="sp_distance" sce:type="map&lt;uint64, uint64&gt;[8]"/>
+    <data id="sp_parent" sce:type="map&lt;uint64, uint64&gt;[8]"/>
+    <data id="sp_first" sce:type="map&lt;uint64, uint64&gt;[8]"/>
+    <data id="sp_via" sce:type="map&lt;uint64, uint64&gt;[8]"/>
+    <data id="sp_via_up" sce:type="map&lt;uint64, uint64&gt;[8]"/>
+    <data id="to_rank" sce:type="map&lt;uint64, uint32&gt;[8]"/>
+    <data id="to_cycle" sce:type="list&lt;uint64&gt;[8]"/>
+    <data id="to_outcome" sce:type="enum:OrderOutcome" expr="OrderOutcome.acyclic"/>
+    <data id="from_rank" sce:type="map&lt;uint64, uint32&gt;[8]"/>
+    <data id="from_cycle" sce:type="list&lt;uint64&gt;[8]"/>
+    <data id="from_outcome" sce:type="enum:OrderOutcome" expr="OrderOutcome.acyclic"/>
+    <data id="removed" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <sce:graph id="directed" nodes="nodes" edges="links" tail="row.a" head="row.b"
+             weight="row.weight"/>
+  <sce:graph id="undirected" nodes="nodes" edges="links" tail="row.a" head="row.b"
+             weight="row.weight" symmetric="true"/>
+  <sce:graph id="upward" nodes="ups" edges="ups" tail="key" head="row.head"
+             weight="row.weight"/>
+  <state id="held">
+    <transition event="vertex.put" type="internal">
+      <sce:put target="nodes" key="_event.data.v"/>
+    </transition>
+    <transition event="root.put" type="internal">
+      <sce:put target="starts" key="_event.data.v"/>
+    </transition>
+    <transition event="link.put" type="internal">
+      <sce:put target="links" key="_event.data.id" expr="_event.data"/>
+    </transition>
+    <transition event="up.put" type="internal">
+      <sce:put target="ups" key="_event.data.at" expr="_event.data"/>
+    </transition>
+    <transition event="directed.asked" type="internal">
+      <sce:reach graph="directed" roots="starts" reached="reached"/>
+      <sce:breadth-first graph="directed" roots="starts" hops="bf_hops" parent="bf_parent"
+                         first="bf_first" via="bf_via"/>
+      <sce:shortest-paths graph="directed" roots="starts" distance="sp_distance"
+                          parent="sp_parent" first="sp_first" via="sp_via"/>
+      <sce:topological-order graph="directed" rank="to_rank" cycle="to_cycle"
+                             outcome="to_outcome"/>
+      <sce:topological-order graph="directed" roots="starts" rank="from_rank"
+                             cycle="from_cycle" outcome="from_outcome"/>
+      <sce:prune graph="directed" roots="starts" removed="removed"/>
+    </transition>
+    <transition event="undirected.asked" type="internal">
+      <sce:reach graph="undirected" roots="starts" reached="reached"/>
+      <sce:breadth-first graph="undirected" roots="starts" hops="bf_hops" parent="bf_parent"
+                         first="bf_first" via="bf_via"/>
+      <sce:shortest-paths graph="undirected" roots="starts" distance="sp_distance"
+                          parent="sp_parent" first="sp_first" via="sp_via"/>
+      <sce:topological-order graph="undirected" rank="to_rank" cycle="to_cycle"
+                             outcome="to_outcome"/>
+      <sce:topological-order graph="undirected" roots="starts" rank="from_rank"
+                             cycle="from_cycle" outcome="from_outcome"/>
+      <sce:prune graph="undirected" roots="starts" removed="removed"/>
+    </transition>
+    <transition event="upward.asked" type="internal">
+      <sce:reach graph="upward" roots="starts" reached="reached"/>
+      <sce:breadth-first graph="upward" roots="starts" hops="bf_hops" parent="bf_parent"
+                         first="bf_first" via="bf_via_up"/>
+      <sce:shortest-paths graph="upward" roots="starts" distance="sp_distance"
+                          parent="sp_parent" first="sp_first" via="sp_via_up"/>
+      <sce:topological-order graph="upward" rank="to_rank" cycle="to_cycle"
+                             outcome="to_outcome"/>
+      <sce:topological-order graph="upward" roots="starts" rank="from_rank"
+                             cycle="from_cycle" outcome="from_outcome"/>
+      <sce:prune graph="upward" roots="starts" removed="removed"/>
+    </transition>
+  </state>
+</scxml>

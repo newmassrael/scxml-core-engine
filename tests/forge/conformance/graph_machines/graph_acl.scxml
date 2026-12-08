@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/adr/0165, step 5 of its order of work): the
+  memberships sce:std/acl/acl_membership.scxml walks as a list, kept as a
+  graph. `acl.edge` puts one membership, a record of sce:std/acl/acl_edge.scxml,
+  in the set `arcs`, and `principal.seen` a principal in `principals`; the
+  graph `membership` reads each membership as the arc from its member to its
+  group. `membership.asked` writes into `groups` what the principal it names
+  reaches. backends/rust/forge-conformance/tests/forge_graph.rs holds the
+  algorithm's answer to it as a set
+  (`acl_membership_is_the_reach_of_its_edges_as_a_set`). A machine of the Rust
+  lane alone, the lane that lowers a graph.
+
+  The bounds hold the 256 groups past which the algorithm fails, the principal
+  asked and a membership for each of them, with room over.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="held" datamodel="sce-static" name="graph_acl">
+  <sce:import kind="event-schema" src="sce:std/acl/acl_edge.scxml" as="Edge"/>
+  <sce:import kind="event-schema" src="graph_acl_principal.scxml" as="Principal"/>
+  <sce:import kind="event-schema" src="graph_acl_asked.scxml" as="Asked"/>
+  <datamodel>
+    <data id="principals" sce:type="set&lt;uint32&gt;[320]"/>
+    <data id="arcs" sce:type="set&lt;record:Edge&gt;[320]"/>
+    <data id="groups" sce:type="set&lt;uint32&gt;[320]"/>
+  </datamodel>
+  <sce:graph id="membership" nodes="principals" edges="arcs" tail="key.member"
+             head="key.group"/>
+  <state id="held">
+    <transition event="acl.edge" type="internal">
+      <sce:put target="arcs" key="_event.data"/>
+    </transition>
+    <transition event="principal.seen" type="internal">
+      <sce:put target="principals" key="_event.data.id"/>
+    </transition>
+    <transition event="membership.asked" type="internal">
+      <sce:reach graph="membership" roots="_event.data.id" reached="groups"/>
+    </transition>
+  </state>
+</scxml>

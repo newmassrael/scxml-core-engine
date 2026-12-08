@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- An entry of the one table of graph_cases_text that is vertices and arcs at once
+     (docs/adr/0165, D1): the vertex it is kept at, the head of its arc and the
+     arc's weight. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="graph_cases_text_up"
+       sce:event-name="up.put">
+  <datamodel>
+    <data id="at" sce:type="string[8]" sce:direction="in"/>
+    <data id="head" sce:type="string[8]" sce:direction="in"/>
+    <data id="weight" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

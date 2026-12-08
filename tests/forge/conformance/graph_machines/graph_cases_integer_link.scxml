@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- A link graph_cases_integer keeps in a map at its id (docs/adr/0165, D1): the two
+     vertices it joins and its weight. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="graph_cases_integer_link"
+       sce:event-name="link.put">
+  <datamodel>
+    <data id="id" sce:type="uint64" sce:direction="in"/>
+    <data id="a" sce:type="uint64" sce:direction="in"/>
+    <data id="b" sce:type="uint64" sce:direction="in"/>
+    <data id="weight" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>
