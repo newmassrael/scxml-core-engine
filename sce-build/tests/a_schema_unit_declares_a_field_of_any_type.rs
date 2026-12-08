@@ -49,8 +49,9 @@ const BATCH: [&str; 4] = [
 /// head of the document's source hash (docs/adr/0174, D2), so two spellings of
 /// one meaning carry two, as they carry two hashes; each run's own digest is the
 /// one taken out, so a unit that wrote another number still differs. A unit
-/// writes it as its literal, and a Kotlin or a Swift unit a second time as the
-/// sixteen digits the name of its marker ends with; both are taken out.
+/// writes its digits in more than one place (its literal, the name of a Kotlin
+/// or a Swift marker, the head of a source hash), so the run of hexadecimal
+/// characters each place holds them in is taken out whole ([`without_digest`]).
 fn run(
     args: &[&str],
     name: &str,
@@ -79,11 +80,7 @@ fn run(
     let digest = generates.then(|| {
         let digest = sce_build::forge::document_digest::of(&dir.path().join(name), &[])
             .expect("the document's digest");
-        // The literal first: the digits alone are its tail.
-        [
-            sce_build::forge::document_digest::literal(digest),
-            format!("{digest:016x}"),
-        ]
+        format!("{digest:016x}")
     });
     let output = command.output().expect("invoke sce-codegen");
     let places = [
@@ -103,15 +100,17 @@ fn run(
             for place in &places {
                 text = text.replace(place.as_str(), "<dir>");
             }
-            for spelling in digest.iter().flatten() {
-                text = text.replace(spelling.as_str(), "<digest>");
-            }
             let relative = path
                 .strip_prefix(out.path())
                 .expect("under the output")
                 .to_string_lossy()
                 .into_owned();
-            files.push((relative, without_hashes(&with_char_arrays_read(&text))));
+            let text = with_char_arrays_read(&text);
+            let text = match &digest {
+                Some(digits) => without_digest(&text, digits),
+                None => text,
+            };
+            files.push((relative, without_hashes(&text)));
         }
     }
     files.sort();
@@ -184,6 +183,37 @@ fn with_char_arrays_read(text: &str) -> String {
         }
     }
     out
+}
+
+/// Each maximal run of lowercase hexadecimal characters, and the text between
+/// two runs, of `text` in order: a run is `(true, run)`.
+fn hex_runs(text: &str) -> Vec<(bool, String)> {
+    let mut parts: Vec<(bool, String)> = Vec::new();
+    for c in text.chars() {
+        let hex = c.is_ascii_hexdigit() && !c.is_ascii_uppercase();
+        match parts.last_mut() {
+            Some((was_hex, part)) if *was_hex == hex => part.push(c),
+            _ => parts.push((hex, c.to_string())),
+        }
+    }
+    parts
+}
+
+/// `text` with every run of lowercase hexadecimal characters that holds
+/// `digits`, the digest's, written `<digest>` whatever its length: the digits
+/// alone in a marker's name, after `0x` in a literal, and as the head of the
+/// 64 characters of the document's source hash.
+fn without_digest(text: &str, digits: &str) -> String {
+    hex_runs(text)
+        .into_iter()
+        .map(|(hex, part)| {
+            if hex && part.contains(digits) {
+                "<digest>".to_string()
+            } else {
+                part
+            }
+        })
+        .collect()
 }
 
 /// `text` with every run of 64 lowercase hexadecimal characters, a source hash,
