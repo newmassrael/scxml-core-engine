@@ -563,7 +563,8 @@ fn notes() -> SCXMLModel {
 }
 
 /// The definition in `c11` of the function whose head starts with `head`, to
-/// the line that closes its body.
+/// the line that closes its body: each line of the body whole, the last one's
+/// end of line with it.
 fn c11_function<'c>(c11: &'c str, head: &str) -> &'c str {
     let start = c11
         .find(head)
@@ -572,6 +573,21 @@ fn c11_function<'c>(c11: &'c str, head: &str) -> &'c str {
         + c11[start..]
             .find("\n}\n")
             .unwrap_or_else(|| panic!("{head} ends"));
+    &c11[start..=end]
+}
+
+/// The definition in `c11` of the writer of a record's JSON whose head starts
+/// with `head`, to where it ends the text. The statements that write the
+/// record's pairs stand at no indent, so a line that closes one of them is no
+/// end of the function, and [`c11_function`] would stop at the first.
+fn c11_wire_writer<'c>(c11: &'c str, head: &str) -> &'c str {
+    let start = c11
+        .find(head)
+        .unwrap_or_else(|| panic!("the C11 machine writes {head}:\n{c11}"));
+    let end = start
+        + c11[start..]
+            .find("sce_forge_wire_end(")
+            .unwrap_or_else(|| panic!("{head} ends its text"));
     &c11[start..end]
 }
 
@@ -626,7 +642,7 @@ fn the_c11_machine_receives_each_row_s_event_through_its_coupling() {
         "SCE_SM_FN static bool link_events_sessions_row_fits_session_greeting(",
     );
     assert!(
-        fits.ends_with("    (void)header;\n    return true;"),
+        fits.ends_with("    (void)header;\n    return true;\n"),
         "a record of numbers is held to no bound:\n{fits}"
     );
     // The frame's own row is the framer's value: it holds no header.
@@ -794,7 +810,7 @@ fn a_c11_post_hands_on_a_lent_byte_string_as_the_record_s_json() {
         !lift.contains("sce_into = &out->tag"),
         "a view holds no bytes to read a delivery's into:\n{lift}"
     );
-    let wire = c11_function(
+    let wire = c11_wire_writer(
         &c11,
         "SCE_SM_FN static SCE_C_UNUSED bool link_events_notes_wire_noted_note(",
     );
