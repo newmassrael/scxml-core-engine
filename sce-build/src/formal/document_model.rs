@@ -12441,8 +12441,8 @@ topology:
 
     /// The documents of the host features `sce-host-random-bytes` and
     /// `sce-host-mac` a host-run invocation is typed by, and a machine that
-    /// draws 16 bytes and tags them, each answer handled as a completion, a
-    /// failure and a refusal.
+    /// draws 16 bytes and then tags a message, each answer handled as a
+    /// completion, a failure and a refusal.
     const DRAW_THEN_TAG: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
             version="1.0" datamodel="sce-static" initial="drawing">
         <sce:import kind="event-schema" src="sce:std/host/random_bytes_request.scxml" as="RandomBytesRequest"/>
@@ -12451,6 +12451,7 @@ topology:
         <sce:import kind="event-schema" src="sce:std/host/mac_result.scxml" as="MacResult"/>
         <datamodel>
             <data id="nonce" sce:type="bytes[random_bytes=256]" expr="''"/>
+            <data id="message" sce:type="bytes[64]" expr="'seat 1'"/>
             <data id="tag" sce:type="bytes[32]" expr="''"/>
         </datamodel>
         <state id="drawing">
@@ -12467,7 +12468,7 @@ topology:
         <state id="tagging">
             <invoke type="sce-host-mac" id="mac" sce:request="MacRequest" sce:result="MacResult">
                 <param name="key_id" expr="'device-a'"/>
-                <param name="message" expr="nonce"/>
+                <param name="message" expr="message"/>
             </invoke>
             <transition event="done.invoke.mac" cond="_event.data.error === ''" target="tagged">
                 <assign location="tag" expr="_event.data.tag"/>
@@ -12640,6 +12641,83 @@ topology:
             );
             assert!(text.contains(&done), "missing {done:?} in\n{text}");
         }
+    }
+
+    /// docs/adr/0170, the amendment of 2026-12-09: a password hashed and then
+    /// checked are calls of the one seam `password`, so the graph of its
+    /// function `matches` both apply is one: the hash adds the pair of the
+    /// password and the hash it answers, which the check of the two then reads.
+    /// That is the law that joins the operations, `verify(p, hash(p))` valid
+    /// where both are answered. Turns red if the operation `hash` leaves the
+    /// seam or the table `SEAMS`, or if the two invocations are held under
+    /// two names.
+    #[test]
+    fn a_password_hashed_and_checked_reads_one_graph_of_matches() {
+        let written = seam_call_written(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="hashing">
+                <sce:import kind="event-schema" src="sce:std/host/password_hash_request.scxml"
+                            as="HashRequest"/>
+                <sce:import kind="event-schema" src="sce:std/host/password_hash_result.scxml"
+                            as="HashResult"/>
+                <sce:import kind="event-schema" src="sce:std/host/password_verify_request.scxml"
+                            as="VerifyRequest"/>
+                <sce:import kind="event-schema" src="sce:std/host/password_verify_result.scxml"
+                            as="VerifyResult"/>
+                <datamodel>
+                    <data id="password" sce:type="string[1024]" expr="'correct horse'"/>
+                    <data id="stored" sce:type="string[128]" expr="''"/>
+                    <data id="valid" sce:type="bool" expr="false"/>
+                </datamodel>
+                <state id="hashing">
+                    <invoke type="sce-host-password-hash" id="hash" sce:request="HashRequest"
+                            sce:result="HashResult">
+                        <param name="password" expr="password"/>
+                    </invoke>
+                    <transition event="done.invoke.hash" cond="_event.data.error === ''"
+                                target="checking">
+                        <assign location="stored" expr="_event.data.hash"/>
+                    </transition>
+                    <transition event="done.invoke.hash" target="failed"/>
+                    <transition event="error.execution" target="failed"/>
+                </state>
+                <state id="checking">
+                    <invoke type="sce-host-password-verify" id="verify" sce:request="VerifyRequest"
+                            sce:result="VerifyResult">
+                        <param name="password" expr="password"/>
+                        <param name="hash" expr="stored"/>
+                    </invoke>
+                    <transition event="done.invoke.verify" target="done">
+                        <assign location="valid" expr="_event.data.valid"/>
+                    </transition>
+                    <transition event="error.execution" target="failed"/>
+                </state>
+                <final id="done"/>
+                <final id="failed"/>
+            </scxml>"#,
+        );
+        let text = format!("{}{}", written.text, written.flat);
+        let read = "\\* The seam `password`, held for the host features it states as \
+                    `host_password`: what its contract reads.";
+        assert_eq!(text.matches(read).count(), 1, "{text}");
+        for expected in [
+            "!.host_password.functions.matches = @ \\cup {<<<<p.password, o.result.hash>>, \
+             o.applied.a1>>}",
+            "!.host_password.functions.matches = @ \\cup {<<<<p.password, p.hash>>, \
+             o.applied.a1>>}",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        let hashed = format!(
+            "Variant({}, {})",
+            tla_string(&event_tag("done.invoke.hash")),
+            host_completion(
+                "hashed",
+                &["hashed", "invalid_argument", "busy", "unavailable"],
+                &["hash"]
+            )
+        );
+        assert!(text.contains(&hashed), "missing {hashed:?} in\n{text}");
     }
 
     /// docs/adr/0170, the amendment of 2026-12-09: a host-run invocation the
