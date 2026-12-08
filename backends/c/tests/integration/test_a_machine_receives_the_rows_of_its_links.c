@@ -14,10 +14,12 @@
 // within the call, its record made in the machine's own storage and lent; off
 // it through `<machine>_post_<link>`, which makes the record in the slot of the
 // machine's inbox, for the machine to take at its next step. A byte string a
-// row carries as a field of its own is lent and not copied: under the drive
-// the record views the bytes the link decoded, and holds no view of them once
-// the call returns; a post hands the event on as the record's JSON, which the
-// machine lifts into its own buffer where it takes the event. An event of an
+// row carries as a field of its own is lent and not copied by its record:
+// under the drive the record views the bytes the link decoded, and holds no
+// view of them once the call returns; a post keeps the bytes themselves in the
+// slot of the inbox beside the record (docs/adr/0086, section 8, item 8), and
+// the machine aims the record's view at them where it takes the event, so a
+// byte string that holds a NUL is taken whole. An event of an
 // instance the link's table no longer holds is discarded where the machine
 // takes it. A post the inbox has no room for answers so and is counted, and a
 // value no record holds, a text with a NUL in it, is refused before a slot is
@@ -456,11 +458,11 @@ static void a_machine_under_the_drive_reads_a_row_s_text_and_keeps_a_copy(void) 
 }
 
 /* Off the drive, the bytes a row's record views are the link's again before the
-   machine takes the event, so the post hands the event on as the record's
-   JSON, which holds the text and the byte string themselves, and the machine
-   lifts the record out of it at its step: the tag of the first note is the
-   first note's, though the second was decoded where the first was before
-   either was taken. */
+   machine takes the event, so the post keeps them in the slot of the inbox
+   beside the record, which holds the text itself, and the machine aims the
+   record's view at the bytes it holds at its step: the tag of the first note
+   is the first note's, though the second was decoded where the first was
+   before either was taken. */
 static void a_machine_off_the_drive_reads_a_posted_row_s_text_alike(void) {
     sce_slot_index_t instance;
     link_events_notes_t *sm = notes_with_an_instance(&instance);
@@ -472,6 +474,30 @@ static void a_machine_off_the_drive_reads_a_posted_row_s_text_alike(void) {
           "nothing is taken before the step");
     link_events_notes_step(sm);
     holds_the_first_note(sm);
+    link_events_notes_destroy(sm);
+}
+
+/* A byte string may hold a NUL, so each holder of a posted row counts the bytes
+   it keeps by the record, never as a text: a tag whose first byte is zero
+   reaches the machine whole, after the frame it was decoded from is written
+   over. */
+static void a_posted_byte_string_that_holds_a_nul_is_kept_whole(void) {
+    uint8_t frame[9];
+    sce_slot_index_t instance;
+    link_events_notes_t *sm = notes_with_an_instance(&instance);
+    noted_t noted = noting(sm, instance);
+    note(frame, "ada", 0x00, 0xCD);
+
+    CHECK(link_events_noted_deliver(frame, sizeof(frame), post_noted, refused_noted, &noted) == 1u,
+          "the codec decodes the note");
+    CHECK(noted.taken == 1u && noted.full == 0u && noted.unfit == 0u, "the inbox took it");
+    memset(frame, 0xEE, sizeof(frame));
+    link_events_notes_step(sm);
+    CHECK(link_events_notes_get_named(sm) == 1u && link_events_notes_get_others(sm) == 0u, "the guard took the note");
+    CHECK(link_events_notes_get_tag(sm).len == 2u && link_events_notes_get_tag(sm).data[0] == 0x00u &&
+              link_events_notes_get_tag(sm).data[1] == 0xCDu,
+          "the tag: its zero byte and the byte after it");
+    CHECK(link_events_notes_discarded_external_events(sm) == 0u, "and nothing was discarded");
     link_events_notes_destroy(sm);
 }
 
@@ -510,6 +536,7 @@ int main(void) {
     a_save_leaves_out_a_row_s_event_the_machine_has_not_taken();
     a_machine_under_the_drive_reads_a_row_s_text_and_keeps_a_copy();
     a_machine_off_the_drive_reads_a_posted_row_s_text_alike();
+    a_posted_byte_string_that_holds_a_nul_is_kept_whole();
     a_text_that_holds_a_nul_is_refused_before_a_record_is_made();
     if (failures != 0) {
         fprintf(stderr, "%d check(s) failed\n", failures);

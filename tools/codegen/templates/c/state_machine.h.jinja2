@@ -626,17 +626,20 @@ typedef struct {{ csym_prefix }}{{ model.name }}_turn_inputs {
    statechart imports that the machine receives, at its schema's DATA_MAX_LEN
    (docs/adr/0086, section 2.2){% if data_slot.inputs %}:
 {% for input in data_slot.inputs %}
-     `{{ input.event }}` ({{ input.schema }}), which {% if input.arrival == 'host_result' %}a host-run invocation completes with{% elif input.arrival == 'host_handle_end' %}the door of host handles posts{% elif input.arrival == 'link_row' %}a row of a link raises{% elif input.arrival == 'link_refusal' %}the refusals of a link are posted as{% elif input.arrival == 'link_backpressure' %}a link signals its backpressure by{% elif input.arrival == 'link_accepted' %}the open of an instance of a link that names its listeners is posted as{% else %}a transition takes{% endif %}: {{ input.data_max_len }} bytes{{ ', in a build with an inbox' if input.written == 'posted' else (' of text, which no entry holds' if input.written == 'never' else '') }}
+     `{{ input.event }}` ({{ input.schema }}), which {% if input.arrival == 'host_result' %}a host-run invocation completes with{% elif input.arrival == 'host_handle_end' %}the door of host handles posts{% elif input.arrival == 'link_row' %}a row of a link raises{% elif input.arrival == 'link_refusal' %}the refusals of a link are posted as{% elif input.arrival == 'link_backpressure' %}a link signals its backpressure by{% elif input.arrival == 'link_accepted' %}the open of an instance of a link that names its listeners is posted as{% else %}a transition takes{% endif %}: {% if input.written == 'posted' %}{{ input.lent_max_len }} bytes of the byte strings its record lends, in a build with an inbox{% else %}{{ input.data_max_len }} bytes{{ ' of text, which no entry holds' if input.written == 'never' else '' }}{% endif %}
+
 {% endfor %}
 {% if data_slot.posted != data_slot.declared or data_slot.trace_data %}
    docs/adr/0086, section 8, items 7 and 8: the slot holds what can enter it,
    and an event a link's coupling raises reaches the machine as its typed
    record (docs/adr/0111, D2), which its entry holds: no entry holds its
-   text, but for a row whose record holds a byte string lent, in a build
-   whose deployment declares an inbox (SCE_MAX_INBOX), where a post keeps the
-   row as that text. The coupling is the event's one producer: data another
-   hands the machine under the event's name is held to the slot as any data
-   is, and refused whole past it.
+   text. A row whose record holds a byte string lent is kept by a post, in a
+   build whose deployment declares an inbox (SCE_MAX_INBOX), with the bytes
+   themselves in the entry's slot, end to end, and a NUL after them: the
+   record's views are aimed at them where the machine takes the event.
+   The coupling is the event's one producer: data another hands the machine
+   under the event's name is held to the slot as any data is, and refused
+   whole past it.
 {% endif %}
 {% else %}; it receives none.
 {% endif %}
@@ -787,7 +790,11 @@ typedef struct {{ csym_prefix }}{{ model.name }}_turn_inputs {
    holds and which must stay as it is for the length of the call. NULL and ""
    are both no data. The machine copies the data into the queue entry that owns
    it, and refuses an event whose data does not fit that slot rather than cut it
-   (docs/adr/0086, section 8.5 (a)). */
+   (docs/adr/0086, section 8.5 (a)).{% if link_coupling and link_coupling.kept %} The data is a text, but that of an event a
+   row of a link raised whose record lends a byte string, which the machine's
+   coupling alone hands on: its `data` is the bytes the record's views name,
+   end to end, counted by the record and aimed at by no view until the machine
+   takes the event (docs/adr/0086, section 8, item 8).{% endif %} */
 typedef struct {{ csym_prefix }}{{ model.name }}_event_with_meta {
 {{ event_members('    const char *data;') }}
 } {{ csym_prefix }}{{ model.name }}_event_with_meta_t;
@@ -810,7 +817,9 @@ typedef struct {{ csym_prefix }}{{ model.name }}_queued_event {
 {% else %}
 /* An event a queue entry, the inbox or the machine's current event owns: the
    members of `_event_with_meta_t`, with the data held in the machine's slot of
-   `_event.data` (docs/adr/0086, section 8.1). */
+   `_event.data` (docs/adr/0086, section 8.1){% if link_coupling and link_coupling.kept %}: its text, or the bytes the
+   record of a row a post kept lends (section 8, item 8), each with a NUL after
+   it{% endif %}. */
 typedef struct {{ csym_prefix }}{{ model.name }}_queued_event {
 {{ event_members('    char data[' ~ data_slot.name ~ '];') }}
 } {{ csym_prefix }}{{ model.name }}_queued_event_t;

@@ -2952,19 +2952,69 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_event_keep_
 {% endif %}
 }
 {% if not model.needs_script_engine %}
+{% set keeps_bytes = link_coupling and link_coupling.kept %}
+{% if keeps_bytes %}
+
+/* docs/adr/0086, section 8, item 8: how many bytes of `src->data` an entry
+   keeps in its slot, in `*len`. An event a row of a link raised whose record
+   holds a byte string lent is handed on with the bytes of each at `data`, end
+   to end in the order the record declares them, each view of the record
+   keeping its count and aimed nowhere: the record counts them, since a byte
+   string may hold a NUL. The data of any other event is a text, counted to its
+   NUL. False for a record whose counts no post wrote: one past the bound of
+   its field, or bytes with nowhere to read them from. */
+SCE_SM_FN static bool {{ csym_prefix }}{{ model.name }}_event_kept(
+        const {{ csym_prefix }}{{ model.name }}_event_with_meta_t *src, size_t *len) {
+    switch (src->payload.tag) {
+{% for row in link_coupling.kept %}
+    case {{ row.tag }}: {
+        size_t kept = 0u;
+{% for lent in row.lent %}
+        if (src->payload.as.{{ row.member }}.{{ lent.id }}.len > {{ lent.max }}u) {
+            return false;
+        }
+        kept += src->payload.as.{{ row.member }}.{{ lent.id }}.len;
+{% endfor %}
+        if (kept != 0u && src->data == NULL) {
+            return false;
+        }
+        *len = kept;
+        return true;
+    }
+{% endfor %}
+    default:
+        *len = sce_text_length(src->data != NULL ? src->data : "");
+        return true;
+    }
+}
+{% endif %}
 
 /* Copy `src` into `dst`, which owns what it holds: false, and `dst` left as it
-   was, when the data does not fit the slot (docs/adr/0086, section 8.5 (b)). */
+   was, when the data does not fit the slot (docs/adr/0086, section 8.5 (b)).{% if keeps_bytes %} The
+   slot ends what it holds with a NUL, a text and the bytes a row's record
+   lends alike (section 8, item 8).{% endif %} */
 SCE_SM_FN static SCE_C_UNUSED bool {{ csym_prefix }}{{ model.name }}_event_keep(
         {{ csym_prefix }}{{ model.name }}_queued_event_t *dst,
         const {{ csym_prefix }}{{ model.name }}_event_with_meta_t *src) {
     const char *data = src->data != NULL ? src->data : "";
+{% if keeps_bytes %}
+    size_t len = 0u;
+    if (!{{ csym_prefix }}{{ model.name }}_event_kept(src, &len)) {
+        return false;
+    }
+{% else %}
     const size_t len = sce_text_length(data);
+{% endif %}
     if (len >= sizeof(dst->data)) {
         return false;
     }
     {{ csym_prefix }}{{ model.name }}_event_keep_members(dst, src);
+{% if keeps_bytes %}
+    memcpy(dst->data, data, len);
+    dst->data[len] = '\0';
+{% else %}
     memcpy(dst->data, data, len + 1u);
+{% endif %}
     return true;
 }
 {% endif %}
@@ -4823,7 +4873,7 @@ SCE_SM_FN static void {{ _sm }}_received_text(char *out, const char *text, size_
    pump of the link `{{ k.alias }}` handed on, the value in `received` and the
    framer's value `header`: each text, byte string and list of the value held
    to the bound of the record's. `_row` names the record for those bounds
-   alone, which `sizeof` reads of its type{% if row.lends %}; a byte string the record holds
+   alone, which `sizeof` reads of its type{% if row.lent %}; a byte string the record holds
    as a view has no buffer to read one of, and is held to the bound its type
    declares{% endif %}. */
 SCE_SM_FN static bool {{ row.fits }}(const {{ k.received }} *received, const {{ k.framer }} *header) {
@@ -4837,10 +4887,10 @@ SCE_SM_FN static bool {{ row.fits }}(const {{ k.received }} *received, const {{ 
 /* Make the record of `{{ row.event }}` at `_row`, which its holder zeroed, of
    the handle `instance` and of what `{{ row.fits }}` held to its bounds.
    Nothing here fails, so the inbox's writer, which cannot, makes a record by
-   it as the drive does.{% if row.lends %} A byte string the record holds as a field of its
-   own is lent, never copied: the record's view of it is aimed at the bytes
-   `received` holds, so the record is read while `received` stands and no
-   longer.{% endif %} */
+   it as the drive does.{% if row.lent %} A byte string the record holds as a field of its
+   own is lent, never copied here: the record's view of it is aimed at the
+   bytes `received` holds, so the record is read while `received` stands and
+   no longer, and a holder that outlives `received` keeps the bytes itself.{% endif %} */
 SCE_SM_FN static void {{ row.make }}({{ row.payload }} *_row, sce_slot_index_t instance,
         const {{ k.received }} *received, const {{ k.framer }} *header) {
     (void)instance;
@@ -4905,6 +4955,34 @@ SCE_SM_FN static bool {{ _sm }}_row_held(const {{ _sm }}_t *sm) {
         return true;
     }
 }
+{% if link_coupling.kept %}
+
+/* docs/adr/0086, section 8, item 8: aim the views of the record the machine
+   holds for the external event it took at the bytes the event's entry kept,
+   which are in the slot of the machine's current external event and stand
+   there until it takes the next: a row of a link whose record holds a byte
+   string lent, which a post kept with the bytes of each end to end in the
+   order the record declares them. The entry held each count to the bound of
+   its field and their sum to the slot where it copied them (`_event_kept`).
+   Nothing for any other event. */
+SCE_SM_FN static void {{ _sm }}_aim_kept({{ _sm }}_t *sm) {
+    const uint8_t *at = (const uint8_t *)sm->current_external.data;
+    switch (sm->pending_payload.tag) {
+{% for row in link_coupling.kept %}
+    case {{ row.tag }}:
+{% for lent in row.lent %}
+        sm->pending_payload.as.{{ row.member }}.{{ lent.id }}.data = at;
+{% if not loop.last %}
+        at += sm->pending_payload.as.{{ row.member }}.{{ lent.id }}.len;
+{% endif %}
+{% endfor %}
+        break;
+{% endfor %}
+    default:
+        break;
+    }
+}
+{% endif %}
 {% if link_coupling.traced %}
 
 #if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
@@ -4948,7 +5026,7 @@ SCE_SM_FN bool {{ _sm }}_receive_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t 
         }
         memset(&sm->received.{{ row.member }}, 0, sizeof(sm->received.{{ row.member }}));
         {{ row.make }}(&sm->received.{{ row.member }}, instance, received, header);
-{% if row.lends %}
+{% if row.lent %}
         {
             /* The record views bytes of `received`, the pump's again once this
                call returns: the event was processed with them lent, and the
@@ -8905,6 +8983,35 @@ typedef struct {
     const {{ k.received }} *received;
     const {{ k.framer }} *header;
 } {{ _sm }}_link_posted_{{ k.name }}_t;
+{% if not link_coupling.wire %}
+{% for row in k.rows %}
+{% if row.lent %}
+
+/* docs/adr/0086, section 8, item 8: keep the byte strings the record of
+   `{{ row.name }}` at `_row` holds lent in `slot`, the slot of the entry
+   that holds the record: the bytes of each, end to end in the order the
+   record declares them, and a NUL after them. Each view keeps its count and
+   is aimed nowhere, so no holder of the entry keeps a pointer into the
+   poster's bytes or into another holder: the machine aims each at its own
+   slot where it takes the event (`_aim_kept`). `{{ row.fits }}`
+   held each count to the bound of its field, and the slot of a build with an
+   inbox holds the sum of those bounds and the NUL. */
+SCE_STATIC_ASSERT((size_t){{ data_slot.name }} > (size_t){{ row.lent_max_len }}u,
+                  "the slot of _event.data holds the byte strings a posted row lends");
+SCE_SM_FN static void {{ _sm }}_row_keep_{{ row.member }}({{ row.payload }} *_row, char *slot) {
+    size_t at = 0u;
+{% for lent in row.lent %}
+    if (_row->{{ lent.id }}.len != 0u) {
+        memcpy(slot + at, _row->{{ lent.id }}.data, _row->{{ lent.id }}.len);
+        at += _row->{{ lent.id }}.len;
+    }
+    _row->{{ lent.id }}.data = NULL;
+{% endfor %}
+    slot[at] = '\0';
+}
+{% endif %}
+{% endfor %}
+{% endif %}
 
 /* Write `context`, an event a row of the link `{{ k.alias }}` raised, into the
    inbox slot `slot` as the external event of the row, its record made where
@@ -8919,6 +9026,7 @@ typedef struct {
    (docs/adr/0086, section 8, item 8).{% endif %}
 
 
+{% if link_coupling.wire %}
    A record that holds a byte string as a view of the pump's bytes cannot be
    kept: those bytes are the pump's again once the post returns. Its event is
    handed on as the record's JSON alone, which holds the bytes themselves, in
@@ -8926,6 +9034,12 @@ typedef struct {
    lifts the record out of it where it takes the event, as it lifts any
    delivery that carries its data as text
    (`_lift_payload`): the one copy a post makes of a byte string. */
+{% else %}
+   A record that holds a byte string as a view of the pump's bytes is kept
+   with the bytes: they are the pump's again once the post returns, so the
+   slot holds them beside the record (`_row_keep_<event>`), the one copy a
+   post makes of a byte string. */
+{% endif %}
 SCE_SM_FN static void {{ _sm }}_post_write_{{ k.name }}(void *slot, const void *context) {
     {{ _sm }}_inbox_input_t *const input = ({{ _sm }}_inbox_input_t *)slot;
     const {{ _sm }}_link_posted_{{ k.name }}_t *const posted = (const {{ _sm }}_link_posted_{{ k.name }}_t *)context;
@@ -8935,7 +9049,7 @@ SCE_SM_FN static void {{ _sm }}_post_write_{{ k.name }}(void *slot, const void *
 {% for row in k.rows %}
     case {{ row.inbound }}:
         input->as.event.event = {{ row.event }};
-{% if row.lends %}
+{% if row.lent and link_coupling.wire %}
         /* The record is made where the slot would keep one, written as its
            JSON, and unmade: the slot keeps the text, and no view. */
         {{ row.make }}(&input->as.event.payload.as.{{ row.member }}, posted->instance, posted->received,
@@ -8950,6 +9064,10 @@ SCE_SM_FN static void {{ _sm }}_post_write_{{ k.name }}(void *slot, const void *
 {% if link_coupling.wire %}
         (void){{ row.wire }}(&input->as.event.payload.as.{{ row.member }}, input->as.event.data,
                 sizeof(input->as.event.data));
+{% elif row.lent %}
+        /* The slot keeps the bytes the record's views name beside the record:
+           they are the poster's again once this returns. */
+        {{ _sm }}_row_keep_{{ row.member }}(&input->as.event.payload.as.{{ row.member }}, input->as.event.data);
 {% endif %}
 {% endif %}
         break;

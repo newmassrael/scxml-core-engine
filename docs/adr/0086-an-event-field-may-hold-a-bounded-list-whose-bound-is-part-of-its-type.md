@@ -1240,7 +1240,10 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    under its tag. The byte strings the record lends are held in the entry's slot as the bytes themselves, end to end
    in the order the record declares them. Each view keeps its `len`, and its `data` is aimed where the machine
    takes the event, at the slot of its current external event, so no holder on the way keeps a pointer into another
-   holder. The post writes no JSON and the take reads none. A posted byte string is copied once, as bytes, where it
+   holder. A holder copies as many bytes as the record counts, since a byte string may hold a NUL, and ends them with
+   a NUL as it ends a text, so a slot has one rule for where what it holds ends; a record whose count is past the
+   bound of its field, which no post writes, is refused as data past the slot is. The post writes no JSON and the
+   take reads none. A posted byte string is copied once, as bytes, where it
    was written twice, as text into the slot and as bytes out of it.
 
    This is the entry ADR 0111, D2 describes for a link without an rx-pool, one that "copies each event's value into
@@ -1261,13 +1264,13 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    | Input | What the slot holds of it | Builds |
    |---|---|---|
    | an event a transition takes, a host-run invocation's result, an end of a host handle, the open of a link's instance, a reason, a send's data, the data of an event no schema declares | its text, `J` bytes and the NUL | every build |
-   | a row of a link whose record lends a byte string | the bytes: the sum of the bounds of the byte strings the record lends | one with an inbox |
+   | a row of a link whose record lends a byte string | the bytes and their NUL: the sum of the bounds of the byte strings the record lends, and one | one with an inbox |
    | any other row of a link, the event a link's refusals are posted as, the event a link signals its backpressure by | nothing: the record is the entry's payload | none |
    | any of the three, in a machine whose own readers read the text of every event (a script engine, an autoforwarded child) | its text, which the coupling writes | every build |
 
    The trace port adds nothing to the slot, so the header chooses between two sizes where it chose among three
    (`<SM>_DATA_LEN_DECLARED`). For a row whose body is a byte string of 262140 bytes, an entry of a build with an
-   inbox holds 262140 bytes of it where it held about 1.5 MB.
+   inbox holds 262141 bytes for it where it held about 1.5 MB.
 
    **The text, at each reader.** Each reader of the text of a coupled event has it written from the record, where
    it reads.

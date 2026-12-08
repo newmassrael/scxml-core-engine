@@ -6755,3 +6755,38 @@ saves the text it saved.
 - **`StatePolicy::queued_link_row` is new**, and defaults to none: the instance a queued payload's row came from,
   read in place. The generated machine answers it from `link_row`. A machine generated before this commit and built
   against this runtime answers the default, and saves the entry as it did.
+
+## A C11 post keeps a row's lent byte string as its bytes (ADR 0086, section 8, item 8)
+
+Landing: the commit that adds this section. No committed tree changes: this repository commits no generated C11
+machine that imports a link, and a machine that imports none is generated as before. What changes is a C11 machine
+that imports a link whose row carries a byte string as a field of its own, and whose own readers read an event's
+typed data (no script engine, no autoforwarded child).
+
+- **`<machine>_post_<link>` keeps such a row as its record, with the bytes beside it.** The inbox's slot and the
+  queue's entry hold the record under its tag, and in `data` the bytes of each byte string the record lends, end to
+  end in the order the record declares them, with a NUL after them. No JSON of the row is written. The sections "A
+  C11 machine is lent a row's byte string as a view" and "A C11 machine's trace port writes the text of a link's
+  event from its record" said a post keeps the record's JSON; it keeps the bytes now.
+- **`<MACHINE>_DATA_LEN` of a build with an inbox counts those bytes, not their text**: the sum of the bounds of the
+  byte strings the record lends, and one, where it counted the record's JSON at up to six bytes for each. A row whose
+  body is a byte string of 262140 bytes costs 262141 bytes in each queue entry, inbox slot and scratch buffer of such
+  a build, where it cost about 1.5 MB. Where that sum is no more than the machine holds anyway, the header defines
+  `<MACHINE>_DATA_LEN_DECLARED` once, and a build with no inbox is as it was.
+- **The statechart reads the same record.** `_event.data.<field>` of a posted row is the view it was, aimed at the
+  bytes the machine holds for the event it is processing, and good until the machine takes its next external event.
+  A byte string that holds a zero byte is taken whole.
+- **`evt->data` of such an event is bytes, not a text**, where a host reads it in `<machine>_external_enqueue`
+  (`<MACHINE>_INBOX_PORT`): as many as the record's views count (`evt->payload.as.<event>.<field>.len`), each
+  view's `data` NULL until the machine takes the event. A hook that reads `evt->data` of every event as a text
+  ending in a NUL must not for these.
+- **A host that hands the machine such an event through `<machine>_raise_external` with a payload under the row's
+  tag** is no producer of it: the entry is kept only where each count is within its field's bound and `data` names
+  the bytes, and is refused as data past the slot is otherwise. Hand the row to `<machine>_post_<link>`.
+- **`lifted_<event>_<field>` is still a member of the machine**, which a delivery that carries the record as text
+  under the event's name is read into.
+- **A machine whose own readers read the text of every event is as it was**: its post keeps the record's JSON.
+- **A Rust crate that calls `sce_build::forge::generator::c11_data_slot`** finds `C11DataInput::lent_max_len`
+  added, which `C11DataSlot::posted` counts where it counted `data_max_len`. One that calls
+  `sce_build::forge::link_coupling::c11_coupling` finds `C11CouplingRow::lends` gone, `lent` (`C11LentBytes`) and
+  `lent_max_len` in its place, and `C11Coupling::kept` (`C11CouplingKept`) added.
