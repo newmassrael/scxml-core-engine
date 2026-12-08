@@ -117,12 +117,20 @@
 //! judge numbers the model's dials and instances in the order the run makes
 //! them.
 //!
+//! A run of code that is no document's (docs/adr/0211, D9) is judged the same
+//! way against a model a person wrote ([`events`]): a run the manifest's
+//! `events` declares is a file of the events a recorder kept
+//! ([`super::event_run`]), and the repository's map module, which extends the
+//! model, says what step of the model each event is. The judge writes the
+//! trace module over the map, holds every step to the model's next-state
+//! relation, and TLC alone judges it.
+//!
 //! In shards (ADR 0120, D3), `--shard k/N` judges the k-th of N parts of the
 //! runs ([`shard_runs`]), and every part checks the manifest whole first. A
-//! unit of the parts is every run, recorded, observed, of a door or of a link
-//! table, of one model under one of its configurations: every lane's run of a
-//! document is in one part, so the checkers' runs they ask alike are made once
-//! there, as in a judgement whole.
+//! unit of the parts is every run, recorded, observed, of a door, of a link
+//! table or of events, of one model under one of its configurations: every
+//! lane's run of a document is in one part, so the checkers' runs they ask
+//! alike are made once there, as in a judgement whole.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -152,6 +160,7 @@ use crate::run_trace::{fields_of, Fired, Microstep, RunTrace, Said, Step};
 
 pub mod cursor;
 pub mod door;
+pub mod events;
 pub mod link;
 
 /// The surface's stability (docs/adr/0146, D5; `SCE_WIRE_CONTRACTS.md`), which the
@@ -213,6 +222,11 @@ pub struct Manifest {
     /// The runs of a machine's link tables (docs/adr/0111, D1).
     #[serde(default)]
     pub links: Vec<link::LinkDecl>,
+    /// The runs of code that is no document's, as the events a recorder kept,
+    /// each read by a map module as a behaviour of a model a person wrote
+    /// (docs/adr/0211, D9).
+    #[serde(default)]
+    pub events: Vec<events::EventsDecl>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -1270,6 +1284,7 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
         && manifest.observed.is_empty()
         && manifest.doors.is_empty()
         && manifest.links.is_empty()
+        && manifest.events.is_empty()
     {
         problems.push("the manifest declares no run, which judges nothing".to_string());
     }
@@ -1446,6 +1461,40 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
             if !declared_runs.contains(&file) {
                 problems.push(format!(
                     "{}: a recorded run the manifest does not declare",
+                    file.display()
+                ));
+            }
+        }
+    }
+    // An event run likewise, under each configuration it is judged under: a
+    // run of several sessions is read by the map of the whole and by the map
+    // of one session. Every event run of its directory is declared.
+    let mut declared_events: BTreeSet<(PathBuf, &str)> = BTreeSet::new();
+    let mut event_runs: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut event_dirs: BTreeSet<PathBuf> = BTreeSet::new();
+    for decl in &manifest.events {
+        let path = beside(dir, &decl.trace);
+        if !declared_events.insert((path.clone(), decl.config.as_str())) {
+            problems.push(format!(
+                "{}: declared twice under {}",
+                decl.trace, decl.config
+            ));
+        }
+        if let Some(parent) = path.parent() {
+            event_dirs.insert(parent.to_path_buf());
+        }
+        event_runs.insert(path);
+        problems.extend(
+            events::events_problems(dir, decl)
+                .into_iter()
+                .map(|problem| format!("{}: {problem}", decl.trace)),
+        );
+    }
+    for event_dir in &event_dirs {
+        for file in files_with(event_dir, "jsonl") {
+            if !event_runs.contains(&file) {
+                problems.push(format!(
+                    "{}: an event run the manifest does not declare",
                     file.display()
                 ));
             }
@@ -2850,9 +2899,10 @@ fn unit_of(module: &str, config: &str) -> UnitName {
 }
 
 /// The model and the configuration of every run `manifest` declares, recorded,
-/// observed and of a door, one triple per run in the manifest's order, with
-/// what the run weighs in a plan of parts ([`shard_runs`]): one for a run
-/// Apalache validates, none for a door's, which TLC alone judges.
+/// observed, of a door, of a link table and of events, one triple per run in
+/// the manifest's order, with what the run weighs in a plan of parts
+/// ([`shard_runs`]): one for a run Apalache validates, none for a door's, a
+/// link table's or an event run, which TLC alone judges.
 fn runs_declared(manifest: &Manifest) -> impl Iterator<Item = (&str, &str, u64)> {
     let recorded = manifest
         .traces
@@ -2870,7 +2920,15 @@ fn runs_declared(manifest: &Manifest) -> impl Iterator<Item = (&str, &str, u64)>
         .links
         .iter()
         .map(|decl| (decl.module.as_str(), decl.config.as_str(), 0));
-    recorded.chain(observed).chain(doors).chain(links)
+    let events = manifest
+        .events
+        .iter()
+        .map(|decl| (decl.module.as_str(), decl.config.as_str(), 0));
+    recorded
+        .chain(observed)
+        .chain(doors)
+        .chain(links)
+        .chain(events)
 }
 
 /// Every unit of `manifest` once, each with its weight, the most any of its
@@ -2892,8 +2950,8 @@ fn units_of(manifest: &Manifest) -> Vec<(u64, String, UnitName)> {
 /// the module of a model and one of its configurations ([`UnitName`]), spread
 /// by [`shards::plan`] as the parts of a models manifest are.
 ///
-/// A unit is every run, recorded, observed, of a door or of a link's table, of that model judged
-/// under that configuration, each with its altered runs. The lanes record the same run of
+/// A unit is every run, recorded, observed, of a door, of a link's table or of events, of that
+/// model judged under that configuration, each with its altered runs. The lanes record the same run of
 /// a document, each a declaration of its own, and a judgement makes each run of
 /// a checker once for everything that decides it (`Answers`): a plan that put
 /// the lanes' runs of one document in parts of their own would make the same
@@ -2986,9 +3044,16 @@ pub fn check(
             .is_none_or(|part| part.contains(&unit_of(module, config)))
     };
     let pins = toolchain::pinned();
-    // A model beside the traces that extends Apalache is read with the pinned
-    // Apalache's module, as the models judge reads it.
-    let admitted = tlc::Admitted::pinned(&pins, super::models::modules_extend_apalache(dir))?;
+    // A model beside the traces, or in a library an event run reads, that
+    // extends Apalache is read with the pinned Apalache's module, as the
+    // models judge reads it.
+    let reads_apalache = super::models::modules_extend_apalache(dir)
+        || manifest
+            .events
+            .iter()
+            .flat_map(|decl| &decl.library)
+            .any(|library| super::models::modules_extend_apalache(&beside(dir, library)));
+    let admitted = tlc::Admitted::pinned(&pins, reads_apalache)?;
     // Every run TLC accepts is asked of Apalache too, at the same length.
     let apalache_tool = toolchain::admitted_apalache(&pins.apalache)?;
     // Each run of a checker is made once for what decides it: the lanes'
@@ -3025,6 +3090,11 @@ pub fn check(
             link::check_link(checkers, decl, &shown, report, &mut tally)?;
         }
     }
+    for decl in &manifest.events {
+        if taken(&decl.module, &decl.config) {
+            events::check_events(checkers, decl, &shown, report, &mut tally)?;
+        }
+    }
     if !tally.failures.is_empty() {
         return Err(FormalError::Verdict {
             manifest: shown,
@@ -3034,8 +3104,8 @@ pub fn check(
     }
     (report.out)(
         "every run is a behaviour of its model, every observed run is made by one or refused \
-         where it is declared to be, every door's and every link table's run is one or refused \
-         where it is declared to be, and every altered run is refused",
+         where it is declared to be, every door's, every link table's and every event run is \
+         one or refused where it is declared to be, and every altered run is refused",
     );
     Ok(())
 }

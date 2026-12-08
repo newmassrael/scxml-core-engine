@@ -15,6 +15,14 @@
 # by the lane that records it (the Rust lane's
 # `a_run_is_a_behaviour_of_its_model`).
 #
+# The first part also judges the fixture of event runs
+# (sce-build/tests/fixtures/formal_events, docs/adr/0211, D9 to D12), shaped
+# as a consumer's: a model a person wrote in one directory, and below it the
+# manifest, the map modules and the runs of code that is no document's, each
+# a behaviour of the model through its map or refused where it is declared to
+# be. TLC alone judges them, a second or two a run, and no lane of this
+# repository records an event run, so nothing else runs that judge on TLC.
+#
 # Runs in the host image. The pinned Java runtime and TLC are fetched by
 # `sce-codegen formal install` below and admitted by their digests, or found in
 # the image's home; so is the pinned Apalache, whose standard modules
@@ -47,8 +55,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # made once there. Every part checks the manifest's declaration whole. Unset,
 # every run.
 SHARD_ARGS=()
+FIRST_PART=1
 if [[ -n "${SCE_FORMAL_TRACES_SHARD:-}" ]]; then
     SHARD_ARGS=(--shard "$SCE_FORMAL_TRACES_SHARD")
+    [[ "$SCE_FORMAL_TRACES_SHARD" == 1/* ]] || FIRST_PART=0
 fi
 
 for tool in java tlc apalache; do
@@ -84,3 +94,17 @@ case "$status" in
     15) sce_gate_cannot_run "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install" ;;
     *) sce_gate_fail "a recorded run is not as docs/formal/traces.json declares it" ;;
 esac
+
+# The fixture of event runs, whole, by the first part alone: five runs and
+# their altered runs, which TLC judges in seconds.
+EVENTS_MANIFEST=sce-build/tests/fixtures/formal_events/formal/trace/traces.json
+if [[ "$FIRST_PART" == 1 ]]; then
+    status=0
+    target/debug/sce-codegen formal traces --workers "$(sce_build_jobs)" \
+        --memory 14000 --manifest "$EVENTS_MANIFEST" || status=$?
+    case "$status" in
+        0) ;;
+        15) sce_gate_cannot_run "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install" ;;
+        *) sce_gate_fail "an event run is not as $EVENTS_MANIFEST declares it" ;;
+    esac
+fi

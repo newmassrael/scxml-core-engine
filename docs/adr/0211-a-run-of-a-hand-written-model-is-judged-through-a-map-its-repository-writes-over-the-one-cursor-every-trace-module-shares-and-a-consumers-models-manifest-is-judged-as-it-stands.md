@@ -252,19 +252,26 @@ A traces manifest's `events` declares event runs. Each entry names:
 - `trace`: the event run, a `.jsonl` file. Every `.jsonl` of the directory of a declared event run is declared.
 - `module`: the map module, beside the manifest. It extends the model.
 - `config`: a configuration of the map module. Its CONSTANTS are read; the judge writes the rest.
-- `library` (optional): directories, relative to the manifest's, whose modules the map module reads (D2).
-- `map`: the names of the map's operators, each defined by the map module or by a module it reads:
-  `init`, the predicate the run starts in; `step`, of one argument, the action an event maps to; `hidden`
-  (optional), of one argument, the steps the run does not record that may be taken before that event; `next`
-  and `vars`, the model's next-state relation and the tuple of its variables (D10); `events` (optional), a
-  constant the map module declares, which the judge gives the run's events as a sequence.
+- `library` (optional): directories, relative to the manifest's, whose modules the map module reads (D2). A module is
+  read from one place: one of a name that the manifest's directory or another library has too is refused, and so is a
+  path that is not relative or is no directory.
+- `map`: the names of the map's operators, each defined by the map module or by a module it reads with no prefix (one
+  it extends, or instantiates under no name): `init`, the predicate the run starts in; `step`, of one argument, the
+  action an event maps to; `hidden` (optional), of one argument, the steps the run does not record that may be taken
+  before that event; `next` and `vars`, the model's next-state relation and the tuple of its variables, or its one
+  variable (D10); `events` (optional), a constant the map module declares, which the judge gives the run's events as a
+  sequence. A name that is not defined, or is defined of another number of arguments, is refused before a checker
+  runs.
 - `project` (optional): D11.
 - `altered`, `unaltered`, `refused_at`: D12.
 
 The judge writes `<module>Run`, which extends the map module, `Integers` and `Sequences`, by D7, with
-`TraceStep(e) == <step>(e)`. Each constant it gives (a header's, the events, a projection's) is a definition of
-that module, substituted for the constant in the configuration (`Name <- TraceGiven_Name`). A constant the
-configuration gives too is refused, and so is one the modules do not declare.
+`TraceStep(traceRow) == <step>(traceRow)`. Each constant it gives is substituted in the configuration: a header's and
+a projection's by a definition of that module (`Name <- TraceGiven_Name`), and the events' by the rows themselves
+(`<events> <- TraceSteps`). A constant the configuration gives too is refused, and so is one given twice and one the
+modules do not declare. The names of that module are the judge's (`traceCursor`, `traceRow`, `TraceSteps`,
+`TraceStep`, `TraceInit`, `TraceNext`, `TraceUnfinished` and every `TraceGiven_`): a module the map reads that defines
+or declares one is refused, and so is a file named `<module>Run.tla`.
 
 The map may declare variables of its own, start them in `init` and step them in `step` and `hidden`: what a call
 is waiting for between its begin and its return is the map's to remember, not the model's.

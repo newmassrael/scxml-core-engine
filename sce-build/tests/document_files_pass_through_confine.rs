@@ -480,6 +480,19 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         Why::Operator,
         &[("link_problems", 1)],
     ),
+    // The event run and the configuration an `events` entry declares beside the traces
+    // manifest, and the modules of the libraries it names beside the manifest's directory: read
+    // where the declaration is judged, and again where its run is.
+    (
+        "src/formal/traces/events.rs",
+        Why::Operator,
+        &[
+            ("library_of", 2),
+            ("map_problems", 1),
+            ("events_problems", 2),
+            ("check_events", 2),
+        ],
+    ),
     // The file `generate --timings` names, which the run appends its report to: the operator
     // chose it, and a timing is never written into the output tree.
     ("src/timings.rs", Why::Operator, &[("drop", 1)]),
