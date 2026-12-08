@@ -57,8 +57,11 @@ namespace {
 
 // What the door is asked through: the reader a document lowered from
 // `sce-static` installs, handed the event just bound, and the empty text for a
-// document that installs none.
-constexpr const char *kDoorRead = "(typeof $sceDequeued === 'function') ? String($sceDequeued(_event)) : ''";
+// document that installs none. The reader answers a text itself (the empty one
+// or the sentence of a refusal), so nothing here reads an object of the
+// language by its name: a variable of such a document is a global under its id,
+// and may be named `String` (docs/adr/0213, D11).
+constexpr const char *kDoorRead = "(typeof $sceDequeued === 'function') ? $sceDequeued(_event) : ''";
 
 // The door of a document lowered from `sce-static` (docs/adr/0086, sections 4.2
 // and 4.4), asked as the event just taken is bound and before any transition is

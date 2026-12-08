@@ -10431,9 +10431,25 @@ document writes that (docs/adr/0213, D11). What the SCXML processor binds
 there for itself begins with `_` (`_event`, `_sessionid`, `_name`,
 `_ioprocessors`, `_x`), which no variable's id does (§2.15), and a word
 ECMAScript reserves is no variable's id on any lane (§2.14). The objects
-ECMAScript puts in the scope (`Math`, `String`) and `In` are not yet apart
-from a variable's: a document that names a variable as one of them is
-lowered, and is not held to what the generated backends do with it. An
+ECMAScript puts in the scope and the predicate `In` are read by the library
+and by the lowered text only as the library was handed them: the library is a
+function of the objects it reads (`Array`, `BigInt`, `Error`, `In`, `Map`,
+`Math`, `Number`, `Object`, `String`, `SyntaxError`, `WeakMap`, `globalThis`,
+`isFinite`, `parseInt`), called with them by the `<data>` that installs it,
+which is the document's first and so runs before any variable is initialised,
+and the lowered text reads the six it needs as members of the library
+(`$SceStatic.Math.trunc`, `$SceStatic.String`, `$SceStatic.Number`,
+`$SceStatic.BigInt`, `$SceStatic.Error`, `$SceStatic.In`). So a variable named
+`Math` or `String` is a variable to the lowered text as to every generated
+backend, and nothing is refused for it; a
+document that reads the library and declares no `<data>` is given a
+`<datamodel>` that holds the installer. What is not the lowering's is not yet
+apart: the engine composes script of its own when the document runs, and reads
+`JSON` (to hand a value out as its JSON text), `Array` (to ask whether a
+`<foreach>` walks an array) and `Proxy` (to build `_event` where the first
+event is bound) by those names, so a document that names a variable as one of
+the three is lowered and is not held to what the generated backends do with it
+(docs/adr/0213, "The Interpreter", the names the engine reads). An
 integer is an ECMAScript Number where a Number holds it
 exactly, up to ±2^53, and a BigInt where it does not, so one value is always one
 JavaScript value and `===` between two integers is the comparison the document

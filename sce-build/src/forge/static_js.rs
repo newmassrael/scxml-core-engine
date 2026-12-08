@@ -240,6 +240,25 @@ use crate::model::{DoneDataContent, HybridInvokeInfo, Invoke, ScxmlInvokeInfo};
 /// the global as it runs and leaves the `<data>` holding a flag.
 pub(crate) const RUNTIME_GLOBAL: &str = "$SceStatic";
 
+/// The objects of the language, and the predicate of the SCXML processor,
+/// that the lowered text reads, each as the member of the library that holds
+/// it as it stood when the library was installed.
+///
+/// A variable is a global of the script's scope under its id, and `Math`,
+/// `String` or `Number` is an id a document may give: the generated backends
+/// hold such a variable like any other. Read by its own name, the object
+/// would be whatever the variable holds once it is initialised. The library
+/// takes each object before any variable is (the `<data>` that installs it is
+/// the document's first; `static_js/sce_static.js` takes them as the
+/// parameters of the function it is), and the lowered text reads no object of
+/// the language by another name than these (docs/adr/0213, D11).
+pub(crate) const HELD_BIGINT: &str = "$SceStatic.BigInt";
+pub(crate) const HELD_ERROR: &str = "$SceStatic.Error";
+pub(crate) const HELD_IN: &str = "$SceStatic.In";
+pub(crate) const HELD_MATH: &str = "$SceStatic.Math";
+pub(crate) const HELD_NUMBER: &str = "$SceStatic.Number";
+pub(crate) const HELD_STRING: &str = "$SceStatic.String";
+
 /// The id of the `<data>` that installs the library — the document's first, so
 /// it runs before any other `<data>` and before every expression. An id is an
 /// XML name, which holds no `$`, so this one is of the shape a variable's id
@@ -1128,7 +1147,7 @@ impl StaticTarget for JsTarget {
                             trust: HoleTrust::Untrusted,
                             ..
                         } => format!("{{fenced: {value}}}"),
-                        HoleKind::Integer(_) => format!("String({value})"),
+                        HoleKind::Integer(_) => format!("{HELD_STRING}({value})"),
                         HoleKind::Text { .. } | HoleKind::Enum(_) => value.clone(),
                     }
                 }
@@ -1331,7 +1350,7 @@ impl StaticTarget for JsTarget {
         name.to_string()
     }
     fn in_function(&self) -> &'static str {
-        "In"
+        HELD_IN
     }
     fn scalar_type(&self, ty: &SceType) -> String {
         ty.as_attr().to_string()
@@ -1840,7 +1859,7 @@ impl StaticTarget for JsTarget {
     // number: it crosses as the text of its digits.
     fn wire_value(&self, ty: InferredType, value: &str) -> String {
         if ty.is_wide() {
-            format!("String({})", without_out(value))
+            format!("{HELD_STRING}({})", without_out(value))
         } else {
             value.to_string()
         }
@@ -2477,7 +2496,8 @@ fn composed_read_events(
 
 /// The edits that turn the document into an ECMAScript one: its data model,
 /// and — when an expression calls the library — the `<data>` that installs it,
-/// placed first so every other `<data>` and every later expression finds it.
+/// placed first so every other `<data>` and every later expression finds it
+/// ([`installer_edit`]).
 /// `turn_inputs` are the inputs of a document that takes a turn's sample, which
 /// the same `<data>` declares ([`installation_expression`]).
 fn document_edits(
@@ -2505,29 +2525,64 @@ fn document_edits(
         text: LOWERED_DATAMODEL.to_string(),
     });
     if needs_library {
-        let first_data = root
-            .children()
-            .find(|n| is_scxml_element(n, "datamodel"))
-            .and_then(|datamodel| datamodel.children().find(|n| is_scxml_element(n, "data")))
-            .ok_or_else(|| {
-                GenerateError::unsupported(
-                    "the lowered document calls the runtime library and declares no top-level \
-                     <data> to install it before the others"
-                        .to_string(),
-                )
-            })?;
-        let at = first_data.range().start;
-        edits.push(Edit {
-            range: at..at,
-            text: format!(
-                "<{} id=\"{}\" expr=\"{}\"/>\n    ",
-                ScxmlElements::of(&document).name("data"),
-                installer_id(text),
-                xml_attribute_value(&installation_expression(algorithms, doors, turn_inputs))
-            ),
-        });
+        let install = format!(
+            "<{} id=\"{}\" expr=\"{}\"/>",
+            ScxmlElements::of(&document).name("data"),
+            installer_id(text),
+            xml_attribute_value(&installation_expression(algorithms, doors, turn_inputs))
+        );
+        edits.push(installer_edit(&document, &install)?);
     }
     Ok(edits)
+}
+
+/// The edit that writes `install`, the `<data>` that installs the library, as
+/// the first `<data>` of `document`: before the first one of the root's
+/// `<datamodel>`, and in a `<datamodel>` written for it where the root
+/// declares no `<data>`.
+///
+/// The first, because the Interpreter initialises the root's `<data>` in
+/// document order and before any state's: the library is there before the
+/// first guard is evaluated, and it takes the objects of the language it and
+/// the lowered text read before a variable of the document is initialised,
+/// which may be named as one of them ([`HELD_MATH`], docs/adr/0213, D11).
+fn installer_edit(
+    document: &roxmltree::Document<'_>,
+    install: &str,
+) -> Result<Edit, GenerateError> {
+    let root = document.root_element();
+    // Each element written takes its name from how the document names the
+    // SCXML namespace ([`ScxmlElements`]).
+    let datamodel_element = ScxmlElements::of(document).name("datamodel");
+    let datamodel = root.children().find(|n| is_scxml_element(n, "datamodel"));
+    Ok(match datamodel {
+        Some(datamodel) => match datamodel.children().find(|n| is_scxml_element(n, "data")) {
+            Some(data) => Edit {
+                range: data.range().start..data.range().start,
+                text: format!("{install}\n    "),
+            },
+            None => Edit {
+                range: datamodel.range(),
+                text: format!("<{datamodel_element}>{install}</{datamodel_element}>"),
+            },
+        },
+        None => {
+            let at = root
+                .children()
+                .find(|n| n.is_element())
+                .map(|n| n.range().start)
+                .ok_or_else(|| {
+                    GenerateError::unsupported(
+                        "the <scxml> root holds no element to install the library before"
+                            .to_string(),
+                    )
+                })?;
+            Edit {
+                range: at..at,
+                text: format!("<{datamodel_element}>{install}</{datamodel_element}>\n  "),
+            }
+        }
+    })
 }
 
 /// The events whose payload a document under a data model with a script engine
@@ -2581,49 +2636,16 @@ fn install_doors(text: &str, model: &SCXMLModel) -> Result<String, GenerateError
     {
         return Ok(text.to_string());
     }
-    // Each element written takes its name from how the document names the
-    // SCXML namespace ([`ScxmlElements`]).
-    let elements = ScxmlElements::of(&document);
+    // The library is installed by the first `<data>` of the document; a
+    // document that declares none is given a `<datamodel>` that holds it
+    // ([`installer_edit`]).
     let install = format!(
         "<{} id=\"{}\" expr=\"{}\"/>",
-        elements.name("data"),
+        ScxmlElements::of(&document).name("data"),
         installer_id(text),
         xml_attribute_value(&installation)
     );
-    let datamodel_element = elements.name("datamodel");
-    // The library is installed by the first `<data>` of the document, so it is
-    // there before the first guard is evaluated; a document that declares none
-    // is given a `<datamodel>` that holds it.
-    let datamodel = root.children().find(|n| is_scxml_element(n, "datamodel"));
-    let edit = match datamodel {
-        Some(datamodel) => match datamodel.children().find(|n| is_scxml_element(n, "data")) {
-            Some(data) => Edit {
-                range: data.range().start..data.range().start,
-                text: format!("{install}\n    "),
-            },
-            None => Edit {
-                range: datamodel.range(),
-                text: format!("<{datamodel_element}>{install}</{datamodel_element}>"),
-            },
-        },
-        None => {
-            let at = root
-                .children()
-                .find(|n| n.is_element())
-                .map(|n| n.range().start)
-                .ok_or_else(|| {
-                    GenerateError::unsupported(
-                        "the <scxml> root holds no element to install the library before"
-                            .to_string(),
-                    )
-                })?;
-            Edit {
-                range: at..at,
-                text: format!("<{datamodel_element}>{install}</{datamodel_element}>\n  "),
-            }
-        }
-    };
-    apply(text, vec![edit])
+    apply(text, vec![installer_edit(&document, &install)?])
 }
 
 /// `text`, a `sce-static` document, as the ECMAScript document that means the
@@ -3533,11 +3555,11 @@ mod tests {
         let text = runtime_expression(&[]);
         assert!(
             text.starts_with(&format!(
-                "(function () {{ globalThis.{RUNTIME_GLOBAL} = (function () {{"
+                "(function () {{ globalThis.{RUNTIME_GLOBAL} = (function ("
             )),
             "{text}"
         );
-        assert!(text.ends_with("})(); return true; })()"), "{text}");
+        assert!(text.ends_with("); return true; })()"), "{text}");
         assert!(!text.contains('\n'));
         assert!(
             !text.contains("/*"),
@@ -3558,12 +3580,167 @@ mod tests {
         // No line break is doing the work of a semicolon: a line that ends a
         // statement without one would run into the next once they are joined.
         let code = without_block_comments(RUNTIME_SOURCE);
+        let closing = format!("}})({})", library_parameters().join(", "));
         for line in code.lines().map(str::trim).filter(|line| !line.is_empty()) {
             assert!(
-                line == "})()" || line.ends_with(['{', '}', ';', ',']),
+                line == closing || line.ends_with(['{', '}', ';', ',']),
                 "`{line}` ends in neither a brace, a comma nor a semicolon"
             );
         }
+    }
+
+    /// The parameters of the function the library is: the objects of the
+    /// language it reads, each handed in as it stands when the library is
+    /// installed.
+    fn library_parameters() -> Vec<&'static str> {
+        let code = without_block_comments(RUNTIME_SOURCE);
+        let opening = RUNTIME_SOURCE
+            .lines()
+            .next()
+            .expect("the library has a first line");
+        assert!(
+            code.trim_start().starts_with(opening),
+            "the library opens with the function it is: {opening}"
+        );
+        opening
+            .strip_prefix("(function (")
+            .and_then(|rest| rest.strip_suffix(") {"))
+            .unwrap_or_else(|| panic!("`{opening}` opens no function"))
+            .split(", ")
+            .collect()
+    }
+
+    /// docs/adr/0213, D11: the library is handed each object of the language
+    /// it reads, in the order it names them, and the last line of its source
+    /// is the call that hands them; each object the lowered text reads is one
+    /// of them and a member of the library under its own name. Turns red where
+    /// the library is called with other objects than it names, and where a
+    /// member the lowered text reads is not the object the library was handed.
+    #[test]
+    fn the_library_is_handed_the_objects_of_the_language_and_holds_those_the_lowered_text_reads() {
+        let parameters = library_parameters();
+        let closing = format!("}})({})", parameters.join(", "));
+        assert_eq!(
+            RUNTIME_SOURCE.lines().next_back(),
+            Some(closing.as_str()),
+            "the library is called with the objects it names"
+        );
+        let mut sorted = parameters.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), parameters.len(), "{parameters:?}");
+        let text = runtime_expression(&[]);
+        for held in [
+            HELD_BIGINT,
+            HELD_ERROR,
+            HELD_IN,
+            HELD_MATH,
+            HELD_NUMBER,
+            HELD_STRING,
+        ] {
+            let object = held
+                .strip_prefix(RUNTIME_GLOBAL)
+                .and_then(|member| member.strip_prefix('.'))
+                .unwrap_or_else(|| panic!("{held} is no member of the library"));
+            assert!(
+                parameters.contains(&object),
+                "{object} is not handed to the library: {parameters:?}"
+            );
+            assert!(
+                text.contains(&format!(" {object}: {object}")),
+                "the library holds no `{object}`"
+            );
+            assert!(
+                !crate::scxml_identifier::is_code_identifier(held),
+                "{held} is a name a document can give"
+            );
+        }
+    }
+
+    /// docs/adr/0213, D11: a variable may be named as an object of the language.
+    /// The document lowers, the `<data>` that installs the library is its
+    /// first, so the library takes the object before the variable is
+    /// initialised, and the lowered text reads the object as the library
+    /// holds it and the variable by its own name. Turns red where the lowered
+    /// text reads the object by the name the variable has, and where the
+    /// lowering refuses such a variable.
+    #[test]
+    fn a_variable_may_be_named_as_an_object_of_the_language() {
+        for name in ["Math", "String", "Number", "BigInt", "Error"] {
+            let named = COUNTER
+                .replace("refusals", name)
+                .replace("level + 3", &format!("{name} / 2"));
+            let out = lowered(&named);
+            assert!(
+                out.contains(&format!(
+                    r#"<assign location="level" expr="{HELD_MATH}.trunc({name} / 2)"/>"#
+                )),
+                "{name}: the division reads the object as the library holds it: {out}"
+            );
+            assert!(
+                out.contains(&format!(
+                    r#"<assign location="{name}" expr="{RUNTIME_GLOBAL}.U8.add({name}, 1)"/>"#
+                )),
+                "{name}: {out}"
+            );
+            // A rewritten attribute is written with its quotes escaped
+            // ([`xml_attribute_value`]).
+            assert!(
+                out.contains(&format!(r#"cond="{HELD_IN}(&apos;idle&apos;)""#)),
+                "{name}: the predicate is read as the library holds it: {out}"
+            );
+            let document = roxmltree::Document::parse(&out).expect("well-formed");
+            // However the division is lowered, a member or a call of the object
+            // is written as the library's: outside the installer the name alone
+            // is the variable.
+            let object = format!("{RUNTIME_GLOBAL}.{name}");
+            for element in document.descendants().filter(|n| n.is_element()) {
+                if element.attribute("id") == Some(RUNTIME_DATA_ID) {
+                    continue;
+                }
+                for attribute in element.attributes() {
+                    let beside = attribute.value().replace(&object, "");
+                    assert!(
+                        !beside.contains(&format!("{name}."))
+                            && !beside.contains(&format!("{name}(")),
+                        "{name}: `{}` reads the object by the variable's name",
+                        attribute.value()
+                    );
+                }
+            }
+            let ids: Vec<&str> = document
+                .descendants()
+                .filter(|n| is_scxml_element(n, "data"))
+                .filter_map(|n| n.attribute("id"))
+                .collect();
+            assert_eq!(ids, [RUNTIME_DATA_ID, "level", name], "{out}");
+        }
+    }
+
+    /// A document that reads the library and declares no `<data>` is given a
+    /// `<datamodel>` that holds the installer, before its first element: a
+    /// guard that asks `In()` reads the predicate as the library holds it.
+    /// Turns red where such a document is refused, or left to read `In` by
+    /// its name.
+    #[test]
+    fn a_document_that_declares_no_data_is_given_the_installer() {
+        const BARE: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="bare">
+  <state id="idle">
+    <transition event="stop" cond="In('idle')" target="done"/>
+  </state>
+  <final id="done"/>
+</scxml>"#;
+        let out = lower_source(BARE, "bare").unwrap_or_else(|e| panic!("does not lower: {e:?}"));
+        let installer = format!(
+            "<datamodel><data id=\"{RUNTIME_DATA_ID}\" expr=\"{}\"/></datamodel>\n  <state id=\"idle\">",
+            xml_attribute_value(&runtime_expression(&[]))
+        );
+        assert!(out.contains(&installer), "{out}");
+        assert!(
+            out.contains(&format!(r#"cond="{HELD_IN}(&apos;idle&apos;)""#)),
+            "{out}"
+        );
     }
 
     /// `max` and `min` (SCE_FORGE.md §3.4.2) are members of every width the
@@ -3706,9 +3883,15 @@ mod tests {
             out.contains(r#"sce:type="uint8" expr="250""#),
             "an initial value that lowered to itself is untouched: {out}"
         );
-        // Undoing the two kinds of edit gives the input back byte for byte.
+        // Undoing the three kinds of edit gives the input back byte for byte:
+        // the data model, each checked operation, and the predicate, which is
+        // read as the library holds it ([`HELD_IN`]).
         let undone = out
             .replace(r#"datamodel="ecmascript""#, r#"datamodel="sce-static""#)
+            .replace(
+                r#"cond="$SceStatic.In(&apos;idle&apos;)""#,
+                r#"cond="In('idle')""#,
+            )
             .replace(
                 r#"expr="$SceStatic.U8.add(level, 3)""#,
                 r#"expr="level + 3""#,
@@ -4104,7 +4287,7 @@ mod tests {
         let out = lowered(OPTIONALS);
         assert_eq!(
             exprs_of(&out, "param", "name", "due"),
-            ["$SceStatic.mapPresent(due, function ($scePresent) { return String($scePresent); })"],
+            ["$SceStatic.mapPresent(due, function ($scePresent) { return $SceStatic.String($scePresent); })"],
             "{out}"
         );
         assert_eq!(exprs_of(&out, "param", "name", "title"), ["title"], "{out}");

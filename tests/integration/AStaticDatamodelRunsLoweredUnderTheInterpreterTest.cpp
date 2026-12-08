@@ -1488,6 +1488,72 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AVariableMayTakeAName
     EXPECT_EQ(nlohmann::json("full"), variable(*machine, "sceOutcome"));
 }
 
+// docs/adr/0213, D11: a variable may be named as an object of the language. The
+// `<data>` that installs the library is the document's first, so the library is
+// handed `Math`, `String`, `Number`, `BigInt` and `Error` before the variables of
+// those names are initialised, and the lowered text reads each as the library holds
+// it (`$SceStatic.Math.trunc`). `step` halves `Math` into `Error` and adds 3 to
+// `String`, which the second `step` takes past its type: the library builds that
+// failure from the text and the error it was handed. `order` compares the two
+// 64-bit variables and asks `In()`. A text that read an object by its name would
+// call the variable: the division would be skipped and the guard false.
+TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AVariableMayBeNamedAsAnObjectOfTheLanguage) {
+    const auto dir = std::filesystem::temp_directory_path() / ("sce-lower-objects-" + std::to_string(::getpid()));
+    std::filesystem::create_directories(dir);
+    const auto path = dir / "objects.scxml";
+    {
+        std::ofstream out(path);
+        out << R"(<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="s" datamodel="sce-static" name="objects">
+  <datamodel>
+    <data id="Math" sce:type="uint8" expr="9"/>
+    <data id="String" sce:type="uint8" expr="250"/>
+    <data id="Number" sce:type="int64" expr="5"/>
+    <data id="BigInt" sce:type="int64" expr="7"/>
+    <data id="Error" sce:type="uint8" expr="0"/>
+  </datamodel>
+  <state id="s">
+    <transition event="step" type="internal">
+      <assign location="Error" expr="Math / 2"/>
+      <assign location="String" expr="String + 3"/>
+    </transition>
+    <transition event="order" cond="Number &lt; BigInt &amp;&amp; In('s')" target="ordered"/>
+  </state>
+  <state id="ordered"/>
+</scxml>)";
+    }
+    const Lowered lowered = lower(path);
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    ASSERT_TRUE(lowered.ok) << "a variable is refused for its name: " << lowered.refusal.dump();
+    EXPECT_NE(std::string::npos, lowered.document.find("$SceStatic.Math.trunc(Math / 2)"))
+        << "the division reads the object as the library holds it and the variable by its id:\n"
+        << lowered.document;
+    EXPECT_NE(std::string::npos, lowered.document.find("$SceStatic.In("))
+        << "the predicate is read as the library holds it:\n"
+        << lowered.document;
+    const auto machine = std::make_shared<StateMachine>(*engine_);
+    ASSERT_TRUE(machine->loadSCXMLFromString(lowered.document)) << "the Interpreter does not load the document";
+    ASSERT_TRUE(machine->start());
+    EXPECT_EQ(nlohmann::json("function"), variable(*machine, "typeof $SceStatic.Math.trunc"))
+        << "the library was handed the variable and not the object";
+
+    machine->processEvent("step", "");
+    EXPECT_EQ(nlohmann::json(4), variable(*machine, "Error")) << "the division was skipped";
+    EXPECT_EQ(nlohmann::json(253), variable(*machine, "String"));
+    EXPECT_EQ(nlohmann::json(9), variable(*machine, "Math"));
+
+    // 253 + 3 is past a uint8: the statement is skipped and the variable stands.
+    machine->processEvent("step", "");
+    EXPECT_EQ(nlohmann::json(253), variable(*machine, "String"));
+    EXPECT_EQ(nlohmann::json(4), variable(*machine, "Error"));
+
+    machine->processEvent("order", "");
+    EXPECT_EQ("ordered", machine->getCurrentState()) << "the guard that orders two 64-bit variables was false";
+    EXPECT_EQ(nlohmann::json(5), variable(*machine, "Number"));
+    EXPECT_EQ(nlohmann::json(7), variable(*machine, "BigInt"));
+}
+
 // The door holds wherever an event's type is known, whatever the data model
 // (docs/adr/0086, section 4.2, amended 2026-11-09): an `ecmascript` document whose
 // guard reads a payload through its schema is lowered with the door of that event

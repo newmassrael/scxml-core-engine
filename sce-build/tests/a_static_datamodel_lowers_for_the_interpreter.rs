@@ -594,6 +594,266 @@ fn nothing_the_lowering_binds_beside_the_variables_is_a_name_a_document_can_give
     }
 }
 
+/// The names a script reads from an ECMAScript scope without declaring them:
+/// the function and constructor properties of the global object and the
+/// objects beside them (ECMA-262, "The Global Object"), `console`, which a host
+/// adds, and `In`, the predicate an SCXML processor provides. The three value
+/// properties (`undefined`, `NaN`, `Infinity`) and `eval` are left out: no
+/// variable takes one (`validation/reserved-code-identifier`), so a read of
+/// one by its name reads the language's.
+const SCOPE_NAMES: [&str; 58] = [
+    "AggregateError",
+    "Array",
+    "ArrayBuffer",
+    "Atomics",
+    "BigInt",
+    "BigInt64Array",
+    "BigUint64Array",
+    "Boolean",
+    "DataView",
+    "Date",
+    "Error",
+    "EvalError",
+    "FinalizationRegistry",
+    "Float32Array",
+    "Float64Array",
+    "Function",
+    "In",
+    "Int16Array",
+    "Int32Array",
+    "Int8Array",
+    "JSON",
+    "Map",
+    "Math",
+    "Number",
+    "Object",
+    "Promise",
+    "Proxy",
+    "RangeError",
+    "ReferenceError",
+    "Reflect",
+    "RegExp",
+    "Set",
+    "SharedArrayBuffer",
+    "String",
+    "Symbol",
+    "SyntaxError",
+    "TypeError",
+    "URIError",
+    "Uint16Array",
+    "Uint32Array",
+    "Uint8Array",
+    "Uint8ClampedArray",
+    "WeakMap",
+    "WeakRef",
+    "WeakSet",
+    "console",
+    "decodeURI",
+    "decodeURIComponent",
+    "encodeURI",
+    "encodeURIComponent",
+    "escape",
+    "globalThis",
+    "isFinite",
+    "isNaN",
+    "parseFloat",
+    "parseInt",
+    "unescape",
+    "window",
+];
+
+/// The names of [`SCOPE_NAMES`] that `script` reads from its scope, in the
+/// order it reads them: an identifier outside a string literal that is no
+/// member of another value (it follows no `.`) and no key of an object
+/// literal (`{name:` or `, name:`). A parameter and a local of that name are
+/// answered too; the caller knows which names the script binds.
+fn scope_reads(script: &str) -> Vec<&'static str> {
+    // The script with each string literal out of it.
+    let mut code = String::with_capacity(script.len());
+    let mut chars = script.chars();
+    while let Some(c) = chars.next() {
+        if c == '\'' || c == '"' {
+            while let Some(inside) = chars.next() {
+                if inside == '\\' {
+                    chars.next();
+                } else if inside == c {
+                    break;
+                }
+            }
+            code.push_str("''");
+        } else {
+            code.push(c);
+        }
+    }
+    let of_a_name = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
+    let mut reads = Vec::new();
+    let mut at = 0;
+    while at < code.len() {
+        let rest = &code[at..];
+        let first = rest.chars().next().expect("a character");
+        if !of_a_name(first) {
+            at += first.len_utf8();
+            continue;
+        }
+        let end = rest.find(|c: char| !of_a_name(c)).unwrap_or(rest.len());
+        let name = &rest[..end];
+        let before = code[..at].trim_end().chars().next_back();
+        let after = rest[end..].trim_start().chars().next();
+        let a_member = before == Some('.');
+        let a_key = after == Some(':') && matches!(before, Some('{' | ','));
+        if !a_member && !a_key {
+            if let Some(read) = SCOPE_NAMES.iter().find(|known| **known == name) {
+                reads.push(*read);
+            }
+        }
+        at += end;
+    }
+    reads
+}
+
+/// The parts of the expression of the `<data>` that installs the library:
+/// the parameters of the function the library is, the body of that function,
+/// and what the installer writes beside the library (the algorithms, the
+/// doors, the inputs of a turn's sample).
+fn installed_parts(installer: &str) -> (Vec<&str>, &str, String) {
+    const OPENING: &str = "(function () { globalThis.$SceStatic = (function (";
+    let opened = installer
+        .strip_prefix(OPENING)
+        .unwrap_or_else(|| panic!("the installer opens with the library: {installer}"));
+    let (parameters, rest) = opened
+        .split_once(") { ")
+        .expect("the library names its parameters");
+    let closing = format!(" }})({parameters});");
+    let (body, beside) = rest
+        .split_once(closing.as_str())
+        .unwrap_or_else(|| panic!("the library is called with the objects it names: {parameters}"));
+    // The installer writes the inputs of a turn's sample into the scope
+    // itself, as it runs, which is before any variable is initialised.
+    let beside = beside.replace(" globalThis.$SceTurnInputs = [", " [");
+    (parameters.split(", ").collect(), body, beside)
+}
+
+/// docs/adr/0213, D11: a variable is a global of the script's scope under its
+/// id, and an id may be the name of an object of the language (`Math`,
+/// `String`, `Number`), which the generated backends hold like any other
+/// variable. So nothing the lowering writes reads such an object, or `In`, by
+/// its name once a variable could hold that name. Over every fixture that
+/// lowers:
+///
+/// - an expression of the document reads a name of the scope only as a
+///   variable or a loop's variable the document declares, or as one the
+///   expression binds itself;
+/// - what the installer writes beside the library (the algorithms, the doors)
+///   reads none;
+/// - the library reads each one as a parameter of the function it is, and is
+///   called with the objects of those names, when it is installed, which is
+///   before the first variable is initialised.
+///
+/// The fixtures are found by what they declare, so a construct one of them
+/// gains is asked the day it is added. Turns red where a lowered expression,
+/// an installed algorithm or the library reads an object by its own name.
+#[test]
+fn nothing_the_lowering_writes_reads_an_object_of_the_language_by_its_name() {
+    assert_eq!(
+        scope_reads(
+            "Math.trunc(a / b) + x.Math + 'Math' + f({Math: 1}) + $SceStatic.String(n) + In('s')"
+        ),
+        ["Math", "In"],
+        "the scan reads a script as it says"
+    );
+    // The attributes the Interpreter evaluates as script (§scxml-5.9).
+    const EVALUATED: [&str; 10] = [
+        "expr",
+        "cond",
+        "array",
+        "location",
+        "srcexpr",
+        "eventexpr",
+        "targetexpr",
+        "typeexpr",
+        "delayexpr",
+        "sendidexpr",
+    ];
+    let mut libraries = 0usize;
+    let mut through_the_library = 0usize;
+    for path in static_statecharts() {
+        let Ok(documents) = lower_file_set(path.to_str().unwrap(), Vec::new()) else {
+            continue;
+        };
+        for LoweredDocument { file_name, text } in &documents {
+            let parsed = roxmltree::Document::parse(text)
+                .unwrap_or_else(|e| panic!("{file_name}: the lowered document is not XML: {e}"));
+            let mut declared = std::collections::BTreeSet::new();
+            for element in parsed.descendants().filter(|n| n.is_element()) {
+                let names: &[&str] = match element.tag_name().name() {
+                    "data" => &["id"],
+                    "foreach" => &["item", "index"],
+                    _ => &[],
+                };
+                declared.extend(names.iter().filter_map(|name| element.attribute(*name)));
+            }
+            for element in parsed.descendants().filter(|n| n.is_element()) {
+                let installs = element
+                    .attribute("expr")
+                    .filter(|expr| expr.contains("globalThis.$SceStatic = "));
+                if let Some(installer) = installs {
+                    let (parameters, body, beside) = installed_parts(installer);
+                    libraries += 1;
+                    for read in scope_reads(body) {
+                        assert!(
+                            parameters.contains(&read),
+                            "{file_name}: the library reads `{read}` from the scope it is \
+                             called in, and is handed {parameters:?}"
+                        );
+                    }
+                    for parameter in &parameters {
+                        assert!(
+                            scope_reads(body).contains(parameter),
+                            "{file_name}: the library is handed `{parameter}` and reads it \
+                             nowhere"
+                        );
+                    }
+                    let bound = bound_names(&beside);
+                    for read in scope_reads(&beside) {
+                        assert!(
+                            bound.contains(&read),
+                            "{file_name}: `{read}` is read by its name beside the library: \
+                             {beside}"
+                        );
+                    }
+                    continue;
+                }
+                let script = if element.tag_name().name() == "script" {
+                    element.text()
+                } else {
+                    None
+                };
+                let written = element
+                    .attributes()
+                    .filter(|a| a.namespace().is_none() && EVALUATED.contains(&a.name()))
+                    .map(|a| a.value())
+                    .chain(script);
+                for written in written {
+                    through_the_library += written.matches("$SceStatic.String(").count();
+                    let bound = bound_names(written);
+                    for read in scope_reads(written) {
+                        assert!(
+                            declared.contains(read) || bound.contains(&read),
+                            "{file_name}: `{written}` reads `{read}` by its name"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        libraries > 0 && through_the_library > 0,
+        "a fixture installs the library and writes a 64-bit integer as its digits through it \
+         ({libraries} installed, {through_the_library} written): the scan is broken, not the \
+         lowering"
+    );
+}
+
 /// An algorithm the document imports travels in it: installed by the library's
 /// `<data>` under `$SceStatic.algorithms`, and called by that name from the
 /// guard that calls it — the function a generated machine would have linked.
@@ -817,12 +1077,14 @@ fn a_host_run_invoke_keeps_its_element_and_lowers_its_params() {
     assert_eq!(param("post", "id"), "id", "a string is read as it is held");
     let at = param("post", "at_ms");
     assert!(
-        at.starts_with("String(") && at.contains("at_ms"),
+        at.starts_with("$SceStatic.String(") && at.contains("at_ms"),
         "a 64-bit integer crosses as the text of its digits: {at}"
     );
     let far = param("far", "at_ms");
     assert!(
-        far.starts_with("String(") && far.contains("$SceStatic.") && !far.contains("at_ms + 1"),
+        far.starts_with("$SceStatic.String(")
+            && far["$SceStatic.String(".len()..].contains("$SceStatic.")
+            && !far.contains("at_ms + 1"),
         "the sum the model checks is the library's, carried as its digits: {far}"
     );
 }
@@ -1796,9 +2058,9 @@ fn an_element_the_lowering_writes_takes_the_documents_scxml_prefix() {
 fn a_composed_value_is_sent_by_its_name_as_the_value_its_param_carries() {
     const ITEM_CROSSES: &str =
         ".items.map(function ($sceElement) { return ({'id': $sceElement.id, \
-         'amount': String($sceElement.amount), 'label': $sceElement.label, 'level': \
+         'amount': $SceStatic.String($sceElement.amount), 'label': $sceElement.label, 'level': \
          $sceElement.level, 'due': $SceStatic.mapPresent($sceElement.due, function ($sceElement) { \
-         return String($sceElement); }), 'blob': $sceElement.blob, 'tags': $sceElement.tags}); })";
+         return $SceStatic.String($sceElement); }), 'blob': $sceElement.blob, 'tags': $sceElement.tags}); })";
     let out = lowered_fixture("static_composed_send");
     let document = roxmltree::Document::parse(&out).expect("well-formed");
     let read = batch_payload_read(&document);

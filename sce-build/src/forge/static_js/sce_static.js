@@ -1,4 +1,4 @@
-(function () {
+(function (Array, BigInt, Error, In, Map, Math, Number, Object, String, SyntaxError, WeakMap, globalThis, isFinite, parseInt) {
   /* $SceStatic: the checked arithmetic and the typed event data of a
      datamodel="sce-static" document, for the script engine the Interpreter
      runs it on (docs/SCE_ACCEPTED_SUBSET.md 2.15).
@@ -99,7 +99,19 @@
      values go, over the text's brackets alone (tooDeep()).
 
      The library is embedded in one attribute and its newlines collapse, so it
-     holds no line comment and no statement that relies on a line break. */
+     holds no line comment and no statement that relies on a line break.
+
+     A variable of the document is a global of the scope this library is called
+     in, under its id, and an id may be the name of an object of the language:
+     a variable Math, String or Number is one the generated backends hold like
+     any other (docs/adr/0213, D11). So the library reads no object of the
+     language from that scope when it is called. Each one it reads is a
+     parameter of the function this file is, handed the object as it stands
+     when the library is installed, which is before the first variable is
+     initialised (the data that installs the library is the document's first).
+     In, the predicate the SCXML processor provides, is taken the same way. The
+     lowered document reads the six it needs as members of the library (BigInt,
+     Error, In, Math, Number, String), the objects as they were taken. */
   var SAFE = BigInt(Number.MAX_SAFE_INTEGER);
   var ZERO = BigInt(0);
   var ONE = BigInt(1);
@@ -1598,8 +1610,14 @@
       return names[key];
     },
     fromReal: fromReal,
+    BigInt: BigInt,
+    Error: Error,
+    In: In,
+    Math: Math,
+    Number: Number,
+    String: String,
     round: function (value) {
       return fromReal((value >= 0 ? Math.floor(value + 0.5) : Math.ceil(value - 0.5)) + 0);
     }
   };
-})()
+})(Array, BigInt, Error, In, Map, Math, Number, Object, String, SyntaxError, WeakMap, globalThis, isFinite, parseInt)
