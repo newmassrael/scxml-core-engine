@@ -61,7 +61,7 @@ tables the generated code is printed from, row `r` of `DocTransitions` being the
 with the corpus's verdict (`NeverFails`, `Passes`) as properties. Their configurations and their entries in
 `models.json` are written by hand. Regenerate them with `scripts/regen_all_committed_trees.sh formal-models`, never edit
 them; `regen-reproduces` holds them to their documents. A document carrying a construct the generator has no translation
-for (an `<invoke>` of another type than `sce:seam`, a `<log>`, a string, `In()`, ...: `Construct` in `sce-build/src/formal/document_model.rs` is the
+for (an `<invoke>` of a child session or of a peer, a `<log>`, a string, `In()`, ...: `Construct` in `sce-build/src/formal/document_model.rs` is the
 list) is refused by name with `formal/no-translation` and has no model, never a model of part of it.
 
 A model is of one machine, and a document carrying feature conditions (ADR 0057) is a machine only once the features
@@ -737,7 +737,12 @@ seam is in (`services`), the contract read by the one translation the contract m
 (`sce-build/src/formal/seam_model.rs`). The precondition is the chart's obligation, `CallsKeepPreconditions`, checked at
 every call; the chart's own properties are judged under the seam's guarantee, the part `SeamsKeepContracts` of the
 document's flat module, whose run without it shows what they rest on. The fixture
-`sce-build/tests/fixtures/formal_seam_call` is such a chart, judged by its own manifest.
+`sce-build/tests/fixtures/formal_seam_call` is such a chart, judged by its own manifest. A host-run `<invoke>` of a
+feature a standard seam states (ADR 0170, the amendment of 2026-12-09) is the call of the seam's operation, read the
+same way with its contract as the host's promise and no clause checked at the call: its completion carries the host's
+result, its outcome `invalid_argument` is the refusal (`error.execution`, no completion), and the completion is put on
+the queue at the call, as a host that answers in the start puts it. A host-run `<invoke>` of any other feature, or one
+that names `sce:payload`, stays refused by name.
 
 ## Running them
 
