@@ -16411,6 +16411,39 @@ fn forge_c11_codec_variant_dispatch() {
     assert_standalone_forge_c("codec_variant_dispatch", "codec_variant_dispatch.c.h");
 }
 
+// ADR 0100 §3 on C11: a fixed flag folded into its carrier and a fixed VLE
+// field read into a local, neither a member of the value.
+#[test]
+fn forge_c11_codec_fixed() {
+    assert_standalone_forge_c("codec_fixed", "codec_fixed.c.h");
+}
+
+// ADR 0100 §3 on C11: the same in a layout whose fields lie at their bytes.
+#[test]
+fn forge_c11_codec_fixed_other() {
+    assert_standalone_forge_c("codec_fixed_other", "codec_fixed_other.c.h");
+}
+
+// ADR 0100 §3 on C11: the peek-byte parent whose arms' bodies fix the flag it
+// reads.
+#[test]
+fn forge_c11_codec_fixed_parent() {
+    assert_standalone_forge_c("codec_fixed_parent", "codec_fixed_parent.c.h");
+}
+
+// ADR 0100 §3 on C11: a value of fixed elements alone, which holds the
+// placeholder a struct of no member needs.
+#[test]
+fn forge_c11_codec_fixed_sync() {
+    assert_standalone_forge_c("codec_fixed_sync", "codec_fixed_sync.c.h");
+}
+
+// ADR 0100 §3 on C11: a fixed field ahead of a variant, held before the tag.
+#[test]
+fn forge_c11_codec_fixed_tagged() {
+    assert_standalone_forge_c("codec_fixed_tagged", "codec_fixed_tagged.c.h");
+}
+
 // ADR 0100 §1.1 and §1.2 on C11: a variant whose tag leaves flags out, an
 // import's dispatch at an arm and at the default arm, and the bodies they hold.
 #[test]

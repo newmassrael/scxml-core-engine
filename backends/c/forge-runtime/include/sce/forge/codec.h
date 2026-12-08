@@ -170,6 +170,14 @@ typedef enum {
      * (`codec.ErrInconsistentSource` of Go). Its value follows the CBOR
      * statuses, which took the numbers after CAPACITY_EXCEEDED first. */
     SCE_FORGE_CODEC_INCONSISTENT_SOURCE = 27,
+    /* On decode, the frame holds another value than the one its codec's
+     * document fixes, whole in a field (`sce:fixed`) or in a flag of a carrier
+     * (`fixed`): it is not a frame of the codec (docs/adr/0100 §3). The encode
+     * writes the value from the declaration whatever its source presents, so
+     * no value of the codec encodes to such a frame, and the value's struct
+     * holds no member of a field fixed whole. Mirrors the typed
+     * `CodecError::FixedValueMismatch` of Rust. */
+    SCE_FORGE_CODEC_FIXED_VALUE_MISMATCH = 28,
 } sce_forge_codec_status_t;
 
 /* A refusal of a node's capacity, noted in `*over`, and every other status as
