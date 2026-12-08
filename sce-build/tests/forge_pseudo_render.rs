@@ -1022,14 +1022,30 @@ fn a_codec_renders_every_field_it_can_carry() {
         max_depth_limit: Some("depth".to_string()),
         // No `length-field`: the field a length is read from is part of a
         // length-ref's size, which this chain's size is not.
-        flags: vec![FlagDef {
-            name: "more".to_string(),
-            bit: 7,
-            width: 1,
-            value: Some(1),
-            value_text: "0x1".to_string(),
-            line: None,
-        }],
+        // A flag states `value` or `fixed`, never both (docs/adr/0100 §3):
+        // one of each, the fixed one in the author's hex spelling.
+        flags: vec![
+            FlagDef {
+                name: "more".to_string(),
+                bit: 7,
+                width: 1,
+                value: Some(1),
+                value_text: "0x1".to_string(),
+                fixed: None,
+                fixed_text: String::new(),
+                line: None,
+            },
+            FlagDef {
+                name: "kind".to_string(),
+                bit: 0,
+                width: 5,
+                value: None,
+                value_text: String::new(),
+                fixed: Some(0x1D),
+                fixed_text: "0x1D".to_string(),
+                line: None,
+            },
+        ],
         present_if: Some(PresentIfPredicate {
             scope: PresentIfScope::Input,
             field_id: "hdr".to_string(),
@@ -1066,6 +1082,9 @@ fn a_codec_renders_every_field_it_can_carry() {
         embed_length_from: Some("len".to_string()),
         length_arith: Some(-2),
         quantity: None,
+        // The author's spelling of the one value the frame holds, kept.
+        fixed: Some(0x2A),
+        fixed_text: "0x2A".to_string(),
         capacity: None,
     };
 
@@ -1110,6 +1129,8 @@ fn a_codec_renders_every_field_it_can_carry() {
                     width: 2,
                     value: None,
                     value_text: String::new(),
+                    fixed: None,
+                    fixed_text: String::new(),
                     line: None,
                 }],
             }),
@@ -1161,9 +1182,11 @@ terminate entry-flag more
     embed-body eb
     embed-length-from len
     dma-align 16
+    fixed 0x2A
     present-if not input:hdr.ext or local:hdr.alt or not chain:ext has 0x2
     feature wide-arm
     flag more bit 7 width 1 value 0x1
+    flag kind bit 0 width 5 fixed 0x1D
   variant tag-field hdr tag-flag mid peek-byte pk
     peek-flag k bit 0 width 2
     arm 0x01 feature one-wire -> one
@@ -1373,6 +1396,8 @@ fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_ea
         embed_length_from: None,
         length_arith: None,
         quantity: None,
+        fixed: None,
+        fixed_text: String::new(),
         capacity: None,
     };
     let m = CodecModel {

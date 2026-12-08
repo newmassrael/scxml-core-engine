@@ -8524,6 +8524,36 @@ fn validate_codec_present_if_predicates(
                                 },
                             ));
                         }
+                        // docs/adr/0100 §3: a fixed flag holds one value in
+                        // every frame, so a gate that reads it is a constant
+                        // of the document, and a gate of that one flag would
+                        // derive it a second time.
+                        let fixed_flag = carrier
+                            .flags
+                            .iter()
+                            .find(|f| f.name == predicate.flag_name && f.fixed.is_some());
+                        if let (Some(flag), Some(whole)) = (fixed_flag, &field.present_if) {
+                            return Err(located(
+                                &written,
+                                label.diagnostic_label,
+                                ValidationError::CodecConstraintOnDerivedElement {
+                                    codec: label.identifier.to_string(),
+                                    element: format!(
+                                        "the flag '{}.{}'",
+                                        predicate.field_id, predicate.flag_name
+                                    ),
+                                    declaration: format!(
+                                        "sce:present-if=\"{}\" on field '{}'",
+                                        format_present_if_predicate_for_diag(whole),
+                                        field.id
+                                    ),
+                                    derived_by: format!(
+                                        "fixed=\"{}\" on <sce:flag name='{}'>",
+                                        flag.fixed_text, flag.name
+                                    ),
+                                },
+                            ));
+                        }
                     }
                 }
             }
@@ -8761,7 +8791,23 @@ fn parse_peek_byte_from_variant_node(
         // peek-byte flags declare layout only — the actual dispatch
         // value comes from the inner codec's MID flag, so peek-byte
         // flags never carry the `value=` wire-constant (RFC
-        // variant-default-uniformity).
+        // variant-default-uniformity). A value fixed here would be a tag
+        // every arm but one contradicts, so `fixed` is refused
+        // (docs/adr/0100 §3): the body an arm names fixes its own flag.
+        if let Some(fixed) = child.attribute("fixed") {
+            return Err(located(
+                &child,
+                label.diagnostic_label,
+                ValidationError::AttributeRuleViolated {
+                    element: format!("<sce:flag name='{name}'> in <sce:peek-byte id='{id}'>"),
+                    attr: "fixed".into(),
+                    value: fixed.to_string(),
+                    rule: "a peeked flag is read to choose an arm, and the byte is the arm's \
+                           body's; fix the flag in the body each arm names"
+                        .into(),
+                },
+            ));
+        }
         flag_defs.push(FlagDef {
             name,
             bit,
@@ -8770,6 +8816,8 @@ fn parse_peek_byte_from_variant_node(
             // A peek-byte flag declares layout and carries no value,
             // so there is no spelling to keep.
             value_text: String::new(),
+            fixed: None,
+            fixed_text: String::new(),
             line: Some(row_of(&child)),
         });
     }
@@ -10141,6 +10189,26 @@ pub fn parse_codec_field_from_node(
     // value), so only this primary `<sce:field>` parser wires it.
     let quantity = parse_quantity_attrs(node, doc_name, &format!("codec field '{id}'"), &sce_type)?;
 
+    // docs/adr/0100 §3: `sce:fixed` states the one value the frame holds in
+    // the field. Whether an enum declares the value is judged where the
+    // codec's imports are known (`refuse_fixed_value_no_variant_declares`).
+    let fixed_attr = sce_attr(node, "fixed");
+    let fixed = match &fixed_attr {
+        None => None,
+        Some(raw) => Some(read_field_fixed(
+            node,
+            doc_name,
+            &id,
+            raw,
+            &sce_type,
+            &bit_size,
+            quantity.is_some(),
+        )?),
+    };
+    let fixed_text = fixed_attr
+        .map(|raw| raw.trim().to_string())
+        .unwrap_or_default();
+
     Ok(CodecField {
         id,
         line: Some(row_of(node)),
@@ -10168,8 +10236,82 @@ pub fn parse_codec_field_from_node(
         embed_body_alias: None,
         embed_length_from: None,
         quantity,
+        fixed,
+        fixed_text,
         capacity: None,
     })
+}
+
+/// The value `sce:fixed="<raw>"` fixes the field `id` to (docs/adr/0100 §3):
+/// a number the field's bits hold, stated of a field whose type is an unsigned
+/// integer or an enum and whose size is a number of bits or `vle`. Such a
+/// field has no member on any backend, so it takes no physical quantity, which
+/// is an accessor of a member (`has_quantity`).
+fn read_field_fixed(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    id: &str,
+    raw: &str,
+    sce_type: &SceType,
+    bit_size: &BitSize,
+    has_quantity: bool,
+) -> Result<u64, Located<ForgeError>> {
+    let refuse = |rule: String| {
+        located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: format!("Codec field '{id}'"),
+                attr: "sce:fixed".into(),
+                value: raw.to_string(),
+                rule,
+            },
+        )
+    };
+    let value = parse_int_u64(raw).ok_or_else(|| {
+        located(
+            node,
+            doc_name,
+            ValidationError::NumericParse {
+                element: format!("Codec field '{id}'"),
+                attr: "sce:fixed".into(),
+                value: raw.to_string(),
+                detail: "expected non-negative integer (decimal or 0x-hex)".into(),
+            },
+        )
+    })?;
+    if !(sce_type.is_unsigned() || matches!(sce_type, SceType::Enum(_))) {
+        return Err(refuse(format!(
+            "a fixed value is a number the frame holds, so the field's type is an unsigned \
+             integer or an enum, not `{}`",
+            sce_type.as_attr()
+        )));
+    }
+    let bits = match bit_size {
+        BitSize::Fixed { bits } => *bits,
+        BitSize::Vle { width_bits } => *width_bits,
+        other => {
+            return Err(refuse(format!(
+                "a fixed value is stated of a field of a number of bits or of \
+                 sce:bit-size=\"vle\", not of sce:bit-size=\"{}\"",
+                other.as_attr()
+            )));
+        }
+    };
+    if bits < 64 && value >> bits != 0 {
+        return Err(refuse(format!(
+            "the value must fit the field's {bits} bits (max={:#x})",
+            (1u64 << bits) - 1
+        )));
+    }
+    if has_quantity {
+        return Err(refuse(
+            "a fixed field has no member on any backend, so no physical accessor reads it; \
+             state sce:quantity or sce:fixed, not both"
+                .into(),
+        ));
+    }
+    Ok(value)
 }
 
 /// RFC §synth-5-B present-if predicate grammar (Local / Parent / negated /
@@ -10424,6 +10566,23 @@ fn parse_codec_flags_from_node(
         ));
     }
 
+    // docs/adr/0100 §3: a carrier's bits are its flags', so a constant of them
+    // is stated flag by flag, where each flag's width holds it.
+    if field.fixed.is_some() {
+        return Err(located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: format!("<sce:flags id='{}'>", field.id),
+                attr: "sce:fixed".into(),
+                value: field.fixed_text.clone(),
+                rule: "a carrier of named flags is fixed flag by flag: write fixed=\"...\" on \
+                       each <sce:flag> whose bits the frame always holds"
+                    .into(),
+            },
+        ));
+    }
+
     let bit_width = field.sce_type.int_bit_width().expect("unsigned ⇒ Some");
 
     let mut seen_names: std::collections::BTreeSet<String> = Default::default();
@@ -10572,6 +10731,11 @@ fn parse_codec_flags_from_node(
         // disappear into adjacent flags' ranges. Stored verbatim
         // as `u64`; codegen masks-and-shifts into the carrier at
         // Default-emit time.
+        let domain_mask: u64 = if width == 64 {
+            u64::MAX
+        } else {
+            (1u64 << width) - 1
+        };
         let value: Option<u64> = match child.attribute("value") {
             None => None,
             Some(s) => {
@@ -10589,11 +10753,6 @@ fn parse_codec_flags_from_node(
                         },
                     )
                 })?;
-                let domain_mask: u64 = if width == 64 {
-                    u64::MAX
-                } else {
-                    (1u64 << width) - 1
-                };
                 if v & !domain_mask != 0 {
                     return Err(located(
                         &child,
@@ -10612,6 +10771,54 @@ fn parse_codec_flags_from_node(
                 Some(v)
             }
         };
+        // docs/adr/0100 §3: `fixed="..."` states the one value the frame
+        // holds in the flag, which every encode writes and every decode holds
+        // a frame to. It fits the flag's width as `value` does, and is not
+        // stated beside it: the two would be two statements of one constant.
+        let fixed: Option<u64> = match child.attribute("fixed") {
+            None => None,
+            Some(s) => {
+                let refuse = |rule: String| {
+                    located(
+                        &child,
+                        doc_name,
+                        ValidationError::AttributeRuleViolated {
+                            element: format!("<sce:flag name='{name}'>"),
+                            attr: "fixed".into(),
+                            value: s.to_string(),
+                            rule,
+                        },
+                    )
+                };
+                let v = parse_int_u64(s).ok_or_else(|| {
+                    located(
+                        &child,
+                        doc_name,
+                        ValidationError::NumericParse {
+                            element: format!("<sce:flag name='{name}'>"),
+                            attr: "fixed".into(),
+                            value: s.to_string(),
+                            detail: "expected non-negative integer (decimal or 0x-hex)".into(),
+                        },
+                    )
+                })?;
+                if v & !domain_mask != 0 {
+                    return Err(refuse(format!(
+                        "value must fit the declared bit-range (width={width}; \
+                         max={domain_mask:#x})"
+                    )));
+                }
+                if value.is_some() {
+                    return Err(refuse(
+                        "fixed and value state one constant of the flag twice: fixed is \
+                         written by every encode and held by every decode, value seeds the \
+                         default alone; keep one"
+                            .into(),
+                    ));
+                }
+                Some(v)
+            }
+        };
         flag_defs.push(FlagDef {
             name,
             bit,
@@ -10620,6 +10827,11 @@ fn parse_codec_flags_from_node(
             value_text: child
                 .attribute("value")
                 .map(str::to_string)
+                .unwrap_or_default(),
+            fixed,
+            fixed_text: child
+                .attribute("fixed")
+                .map(|s| s.trim().to_string())
                 .unwrap_or_default(),
             line: Some(row_of(&child)),
         });
@@ -10824,6 +11036,8 @@ fn parse_codec_repeat_from_node(
         // Repeat fields carry a list of imported-codec entries — no
         // scalar wire value to attach a physical conversion to.
         quantity: None,
+        fixed: None,
+        fixed_text: String::new(),
         capacity: None,
     })
 }
@@ -11660,6 +11874,8 @@ fn parse_codec_tlv_chain_from_node(
         // TLV chain carries a chain of entries — no scalar wire value
         // to attach a physical conversion to.
         quantity: None,
+        fixed: None,
+        fixed_text: String::new(),
         capacity: None,
     })
 }
@@ -11799,6 +12015,8 @@ fn parse_codec_embed_from_node(
         // wire interpretation; the embed envelope itself has no
         // scalar physical reading.
         quantity: None,
+        fixed: None,
+        fixed_text: String::new(),
         capacity: None,
     })
 }
@@ -11997,6 +12215,54 @@ pub(crate) fn refuse_codec_bits_by_carrier(
             rule: refusal.rule,
         },
     ))
+}
+
+/// docs/adr/0100 §3: the value a field of an enum type is fixed to is one of
+/// the enum's variants. `variants` answers the name and the number of each
+/// variant of the enum an alias names, `None` for an alias that names no enum
+/// (which the import's own check refuses). Judged once the codec's imports
+/// are resolved, as the bits of such a field are
+/// ([`refuse_codec_bits_by_carrier`]), on the row the field is declared on,
+/// before any language is rendered.
+pub(crate) fn refuse_fixed_value_no_variant_declares(
+    m: &CodecModel,
+    label: DocumentLabel<'_>,
+    variants: impl Fn(&str) -> Option<Vec<(String, i128)>>,
+) -> Result<(), Located<ForgeError>> {
+    for field in &m.fields {
+        let (Some(fixed), SceType::Enum(named)) = (field.fixed, &field.sce_type) else {
+            continue;
+        };
+        let Some(declared) = variants(named.alias.as_str()) else {
+            continue;
+        };
+        if declared
+            .iter()
+            .any(|(_, number)| *number == i128::from(fixed))
+        {
+            continue;
+        }
+        let each: Vec<String> = declared
+            .iter()
+            .map(|(name, number)| format!("{name} = {number}"))
+            .collect();
+        return Err(located_at_line(
+            label.diagnostic_label,
+            field.line,
+            ValidationError::AttributeRuleViolated {
+                element: format!("field '{}' in codec '{}'", field.id, label.identifier),
+                attr: "sce:fixed".into(),
+                value: field.fixed_text.clone(),
+                rule: format!(
+                    "a field of an enum is fixed to one of the enum's variants, and `{}` \
+                     declares {}",
+                    field.sce_type.as_attr(),
+                    each.join(", ")
+                ),
+            },
+        ));
+    }
+    Ok(())
 }
 
 /// A `bytes` field carries a LENGTH, never a bit count.

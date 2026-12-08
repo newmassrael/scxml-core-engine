@@ -12634,6 +12634,7 @@ fn forge_codec_variant_default_arm_mid_mismatch_rejects() {
                         ref inner_codec,
                         ref inner_flag,
                         inner_flag_value: 0x01,
+                        ..
                     } if codec == "mid_mismatch_outer"
                         && inner_codec == "codec_default_marker_arm_a"
                         && inner_flag == "kind"

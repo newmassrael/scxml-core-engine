@@ -799,6 +799,8 @@ mod tests {
             width: 1,
             value: None,
             value_text: String::new(),
+            fixed: None,
+            fixed_text: String::new(),
             line: None,
         }];
         let s = sheet(&m);

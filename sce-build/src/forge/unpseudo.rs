@@ -2774,7 +2774,8 @@ fn endian_of(s: &str, line: usize) -> Result<Endian, ParseError> {
     }
 }
 
-/// `flag <name> bit <n> width <n> [value <v>]`, under either keyword.
+/// `flag <name> bit <n> width <n> [value <v> | fixed <v>]`, under either
+/// keyword.
 fn parse_flag_def(w: &[&str], line: usize) -> Result<FlagDef, ParseError> {
     Ok(FlagDef {
         name: undo(w.get(1).copied().unwrap_or(""), line)?,
@@ -2791,6 +2792,18 @@ fn parse_flag_def(w: &[&str], line: usize) -> Result<FlagDef, ParseError> {
         },
         value_text: match w.get(6).copied() {
             Some("value") => undo(w.get(7).copied().unwrap_or(""), line)?,
+            _ => String::new(),
+        },
+        // docs/adr/0100 §3: the same place holds the word `fixed` where the
+        // number is the one value the frame holds, read as `value` is.
+        fixed: match w.get(6).copied() {
+            Some("fixed") => w
+                .get(7)
+                .and_then(|v| crate::source_literal::read_unsigned(v)),
+            _ => None,
+        },
+        fixed_text: match w.get(6).copied() {
+            Some("fixed") => undo(w.get(7).copied().unwrap_or(""), line)?,
             _ => String::new(),
         },
         // A pseudocode line is not a row of the SCXML document.
@@ -3651,6 +3664,8 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
         embed_length_from: None,
         length_arith: None,
         quantity: None,
+        fixed: None,
+        fixed_text: String::new(),
         capacity: None,
     };
 
@@ -3944,6 +3959,18 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                         k.number,
                     )?),
                 })
+            }
+            // docs/adr/0100 §3: read through `source_literal`, as a flag's
+            // constant is, since the renderer writes the author's spelling.
+            Some("fixed") => {
+                let spelled = kw.get(1).copied().unwrap_or("");
+                let value =
+                    crate::source_literal::read_unsigned(spelled).ok_or_else(|| ParseError {
+                        line: k.number,
+                        why: format!("`{spelled}` is not a fixed value"),
+                    })?;
+                f.fixed = Some(value);
+                f.fixed_text = undo(spelled, k.number)?;
             }
             Some("present-if") => f.present_if = Some(parse_present_if(tail(1), k.number)?),
             Some("feature") => f.feature = Some(undo(tail(1), k.number)?),

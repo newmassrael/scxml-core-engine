@@ -1773,6 +1773,15 @@
             "null"
           ]
         },
+        "fixed": {
+          "description": "The one value the frame holds in this field (`sce:fixed=\"0x1D\"`, docs/adr/0100 §3), a field of an unsigned integer or an enum whose size is a number of bits or `vle`: the encode writes it, the decode refuses any other, and no backend holds a member of it. `None` for a field the value states.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "flags": {
           "description": "Named bits — RFC §synth-5-B flags primitive. Empty for plain fields; populated when the field was authored as a `<sce:flags>` container with `<sce:flag name=... bit=N/>` children. Codegen emits per-flag get/set accessors after the encode/decode methods without changing the wire layout (the field still occupies the same bytes as a regular unsigned-int).",
           "items": {
@@ -2947,6 +2956,15 @@
           "format": "uint32",
           "minimum": 0.0,
           "type": "integer"
+        },
+        "fixed": {
+          "description": "The one value the frame holds in this flag (`fixed=\"0x1D\"`, docs/adr/0100 §3): the encode writes it, the decode refuses any other, and no backend holds a member of it. `None` for a flag the value states. Never beside `value`, which seeds the default and is held by no decode.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "name": {
           "type": "string"
