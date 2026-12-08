@@ -626,8 +626,19 @@ typedef struct {{ csym_prefix }}{{ model.name }}_turn_inputs {
    statechart imports that the machine receives, at its schema's DATA_MAX_LEN
    (docs/adr/0086, section 2.2){% if data_slot.inputs %}:
 {% for input in data_slot.inputs %}
-     `{{ input.event }}` ({{ input.schema }}), which {% if input.arrival == 'host_result' %}a host-run invocation completes with{% elif input.arrival == 'host_handle_end' %}the door of host handles posts{% elif input.arrival == 'link_row' %}a row of a link raises{% elif input.arrival == 'link_refusal' %}the refusals of a link are posted as{% elif input.arrival == 'link_backpressure' %}a link signals its backpressure by{% elif input.arrival == 'link_accepted' %}the open of an instance of a link that names its listeners is posted as{% else %}a transition takes{% endif %}: {{ input.data_max_len }} bytes
+     `{{ input.event }}` ({{ input.schema }}), which {% if input.arrival == 'host_result' %}a host-run invocation completes with{% elif input.arrival == 'host_handle_end' %}the door of host handles posts{% elif input.arrival == 'link_row' %}a row of a link raises{% elif input.arrival == 'link_refusal' %}the refusals of a link are posted as{% elif input.arrival == 'link_backpressure' %}a link signals its backpressure by{% elif input.arrival == 'link_accepted' %}the open of an instance of a link that names its listeners is posted as{% else %}a transition takes{% endif %}: {{ input.data_max_len }} bytes{{ ', in a build with an inbox or with the trace port' if input.written == 'posted' else (', in a build with the trace port' if input.written == 'traced' else '') }}
 {% endfor %}
+{% if data_slot.traced != data_slot.declared %}
+   docs/adr/0086, section 8.1, as amended 2026-12-08: the slot holds what can
+   enter it, and an event a link's coupling raises reaches the machine as its
+   typed record (docs/adr/0111, D2). Its text is an input of the builds that
+   write it alone: one with the trace port, whose run trace says an event's
+   data in that text, and, for a row whose record holds a byte string lent,
+   one whose deployment declares an inbox (SCE_MAX_INBOX), where a post keeps
+   the row as that text. The coupling is the event's one producer: data
+   another hands the machine under the event's name is held to the slot as
+   any data is, and refused whole past it.
+{% endif %}
 {% else %}; it receives none.
 {% endif %}
    docs/adr/0086, section 8.6 (b): every reason the build writes for the
@@ -658,7 +669,30 @@ typedef struct {{ csym_prefix }}{{ model.name }}_turn_inputs {
    declaration sizes yet: the text of a delivery longer than its schema's
    largest payload{% if model.needs_script_engine %}, and each buffer of event data
    this machine, whose data model is a script engine, does not grow in its heap{% endif %}. */
+{% set slot_port = (csym_prefix | upper) ~ (model.name | upper) ~ '_TRACE_PORT' %}
+{% if data_slot.traced == data_slot.declared %}
 #define {{ data_slot.name }}_DECLARED {{ data_slot.declared }}u
+{% elif data_slot.posted == data_slot.traced %}
+#if {{ slot_port }} || SCE_MAX_INBOX > 0
+#define {{ data_slot.name }}_DECLARED {{ data_slot.traced }}u
+#else
+#define {{ data_slot.name }}_DECLARED {{ data_slot.declared }}u
+#endif
+{% elif data_slot.posted == data_slot.declared %}
+#if {{ slot_port }}
+#define {{ data_slot.name }}_DECLARED {{ data_slot.traced }}u
+#else
+#define {{ data_slot.name }}_DECLARED {{ data_slot.declared }}u
+#endif
+{% else %}
+#if {{ slot_port }}
+#define {{ data_slot.name }}_DECLARED {{ data_slot.traced }}u
+#elif SCE_MAX_INBOX > 0
+#define {{ data_slot.name }}_DECLARED {{ data_slot.posted }}u
+#else
+#define {{ data_slot.name }}_DECLARED {{ data_slot.declared }}u
+#endif
+{% endif %}
 #define {{ data_slot.name }}_TO_PARENT {{ data_slot.to_parent }}u
 /* The bytes, its NUL included, of the longest reason the machine raises: what
    the scratch's `message` holds before a reason is written into it, so no

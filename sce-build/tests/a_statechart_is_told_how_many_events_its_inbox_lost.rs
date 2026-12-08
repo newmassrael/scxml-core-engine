@@ -515,12 +515,15 @@ fn the_c11_machine_writes_no_seam_a_host_posts_the_signal_through() {
     }
 }
 
-/// docs/adr/0086, section 8.1: the machine writes the JSON of the signal's
-/// record into the slot of the input it posts, so the slot of `_event.data`
-/// holds the record whether or not a transition takes the event, and says how
-/// it arrives. Red if the event is left out where no transition takes it.
+/// docs/adr/0086, section 8.1, as amended 2026-12-08: the event a link signals
+/// its backpressure by is the machine's own input of the slot of `_event.data`
+/// whether or not a transition takes it, and says how it arrives. The machine
+/// posts the signal as its typed record, so the record's JSON is written for
+/// the run trace alone and is an input of a build with the trace port. Red if
+/// the event is sized as one any host hands the machine as text, or left out
+/// where no transition takes it.
 #[test]
-fn the_c11_slot_of_event_data_holds_a_signal_no_transition_takes() {
+fn the_c11_slot_of_event_data_holds_a_signal_as_its_machine_s_input() {
     let input = |c11: &str| -> String {
         let opening = format!("`{LOST}` (");
         c11.lines()
@@ -529,21 +532,19 @@ fn the_c11_slot_of_event_data_holds_a_signal_no_transition_takes() {
             .to_string()
     };
     let taken = c11_of(signalled()).unwrap_or_else(|refused| panic!("it is written: {refused:?}"));
-    assert!(
-        input(&taken).contains("), which a transition takes: "),
-        "{}",
-        input(&taken)
-    );
     let untaken = c11_of(
         read_beside(&document(SIGNALLING), &[])
             .unwrap_or_else(|error| panic!("the document parses: {error:?}")),
     )
     .unwrap_or_else(|refused| panic!("it is written: {refused:?}"));
-    assert!(
-        input(&untaken).contains("), which a link signals its backpressure by: "),
-        "{}",
-        input(&untaken)
-    );
+    for c11 in [&taken, &untaken] {
+        let line = input(c11);
+        assert!(
+            line.contains("), which a link signals its backpressure by: ")
+                && line.ends_with(" bytes, in a build with the trace port"),
+            "{line}"
+        );
+    }
 }
 
 /// The inbox a Rust machine is posted into takes every event, so none is lost

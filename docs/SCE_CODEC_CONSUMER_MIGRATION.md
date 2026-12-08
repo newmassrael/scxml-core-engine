@@ -6668,3 +6668,33 @@ declares such a row gains declarations when it is generated again and loses none
   `ERROR_REASON_SEND_FAILED`. No answer of a C11 driver raises `ERROR_REASON_PAST_LIMIT`.
 - **A Rust crate that calls `sce_build::forge::link_send`** finds `rows_sent_over`, `c11_senders`,
   `C11LinkSender` and `C11LinkSentRow` added; `kinds_sent_over` answers what it did.
+
+## A C11 machine's slot of `_event.data` holds a link's rows in the builds that write their text (ADR 0086, section 8)
+
+Landing: the commit that adds this section. No committed tree changes: this repository commits no generated C11
+machine that imports a link, and a machine that imports none is generated as before. What changes is the header of a
+C11 machine that imports a link whose rows, refusals or signal carry a record larger than anything else the machine
+holds as text.
+
+- **`<MACHINE>_DATA_LEN` is smaller in a build that writes none of that text.** A machine built with no inbox
+  (`SCE_MAX_INBOX` 0, the default) and no trace port (`<MACHINE>_TRACE_PORT` 0, the default) is only driven: each
+  record is lent to the call that processes its event, no JSON of it is written, and the slot counts none. Every
+  queue entry, the event being processed and the scratch shrink with it. A row that carries a byte string of
+  262140 bytes cost about 1.5 MB in each; it costs nothing there now.
+- **A build with an inbox counts the rows a post keeps as text**: those whose record holds a byte string lent
+  (`sce_forge_bytes_view_t`). A row with none is kept in the inbox's slot as its record and is not counted.
+- **A build with the trace port counts every row, refusal and signal**, as before.
+- **`<MACHINE>_DATA_LEN_DECLARED` is defined under `#if` where those builds differ**, on `<MACHINE>_TRACE_PORT`
+  and `SCE_MAX_INBOX`, and is one `#define` where they do not. Code that reads the macro reads the number of its
+  own build. Every translation unit that includes the machine's header is compiled with the same two settings, as
+  it already had to be.
+- **A host that hands the machine a row's event as JSON through `<machine>_raise_external`** is no producer the
+  slot is sized for: the link's coupling is. Such data is kept where it fits the slot and refused whole past it,
+  counted by `<machine>_refused_event_data` and raised as `error.execution` where the document names it, as any
+  data past the slot is. Hand the frame to the link, or the row to `<machine>_receive_<link>` or
+  `<machine>_post_<link>`.
+- **The header's comment says, for each input, the builds that count it.**
+- **A Rust crate that calls `sce_build::forge::generator::c11_data_slot`** finds `C11DataInput::written`
+  (`C11DataWritten`) and `C11DataSlot::posted` and `traced` added; `declared` is the slot of a build with no inbox
+  and no trace port. An event a link's coupling raises answers its link's arrival where it answered
+  `C11DataArrival::Transition` once a transition took it.

@@ -8885,15 +8885,17 @@ typedef struct {
    it posted, so nothing here fails.{% if link_coupling.wire %} The record's JSON is written beside it,
    which this machine's own readers of an event's data read{% else %} Where the machine is built
    with its trace port, the record's JSON is written beside it, the text the
-   run trace says the event's data in{% endif %}: the build sized the slot
-   for every row's record (`_DATA_LEN`), so the writer, which answers false
-   only for a text past its buffer, writes all of it.
+   run trace says the event's data in{% endif %}: a build that writes that
+   text sized the slot for it (`_DATA_LEN`, docs/adr/0086, section 8.1), so
+   the writer, which answers false only for a text past its buffer, writes
+   all of it.
 
    A record that holds a byte string as a view of the pump's bytes cannot be
    kept: those bytes are the pump's again once the post returns. Its event is
-   handed on as the record's JSON alone, in every build, which holds the bytes
-   themselves, and the machine lifts the record out of it where it takes the
-   event, as it lifts any delivery that carries its data as text
+   handed on as the record's JSON alone, which holds the bytes themselves, in
+   every build with an inbox, whose slot is sized for it, and the machine
+   lifts the record out of it where it takes the event, as it lifts any
+   delivery that carries its data as text
    (`_lift_payload`): the one copy a post makes of a byte string. */
 SCE_SM_FN static void {{ _sm }}_post_write_{{ k.name }}(void *slot, const void *context) {
     {{ _sm }}_inbox_input_t *const input = ({{ _sm }}_inbox_input_t *)slot;
