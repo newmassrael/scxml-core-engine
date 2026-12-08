@@ -2605,8 +2605,10 @@ impl<T: SavedValue, const N: usize, S: crate::ListStorage> SavedValue
 /// bounds it by and no key is held twice (docs/adr/0108, D8) — a machine never
 /// holds more, nor one key twice, and a restored one must not be the first to.
 /// The count is judged before any entry is read, and each entry is put in the
-/// order it was saved, which is the map's order. A restored map hashes its keys
-/// under a seed of its own ([`crate::map_seed`]), which nothing it holds
+/// order it was saved, which is the map's order; a map whose type names its
+/// order places each as it is put, so it is restored in its order whatever
+/// order the saved form lists (docs/adr/0207, D4). A restored map hashes its
+/// keys under a seed of its own ([`crate::map_seed`]), which nothing it holds
 /// depends on.
 fn keyed_entries<T>(
     value: &Value,
@@ -2649,8 +2651,8 @@ fn keyed_entries<T>(
 /// string as its Latin-1 text ([`bytes_to_saved`]), every other value by its
 /// own [`SavedValue`]. What a generated machine writes a map variable with,
 /// and a host a map of any storage.
-pub fn map_to_saved<K, V, const N: usize, S: crate::MapStorage>(
-    map: &crate::BoundedMap<K, V, N, S>,
+pub fn map_to_saved<K, V, const N: usize, S: crate::MapStorage, O>(
+    map: &crate::BoundedMap<K, V, N, S, O>,
     key: impl Fn(&K) -> Value,
     value: impl Fn(&V) -> Value,
 ) -> Value {
@@ -2673,12 +2675,18 @@ pub fn map_to_saved<K, V, const N: usize, S: crate::MapStorage>(
 /// its slots (`Lent`, `LentIndexed`, docs/adr/0154) is lent them where it is
 /// built, so its host restores it by clearing it and putting the entries this
 /// reads into a map of the same type.
-pub fn map_from_saved<K: crate::MapKey, V, const N: usize, S: crate::MapStorage<Owned = S>>(
+pub fn map_from_saved<
+    K: crate::MapKey,
+    V,
+    const N: usize,
+    S: crate::MapStorage<Owned = S>,
+    O: crate::MapOrder<K>,
+>(
     saved: &Value,
     what: &str,
     key: impl FnMut(&Value, &str) -> Result<K, StateRefusal>,
     value: impl FnMut(&Value, &str) -> Result<V, StateRefusal>,
-) -> Result<crate::BoundedMap<K, V, N, S>, StateRefusal> {
+) -> Result<crate::BoundedMap<K, V, N, S, O>, StateRefusal> {
     let mut map = crate::BoundedMap::with_seed(crate::map_seed());
     map_read_into(&mut map, saved, what, key, value)?;
     Ok(map)
@@ -2689,8 +2697,14 @@ pub fn map_from_saved<K: crate::MapKey, V, const N: usize, S: crate::MapStorage<
 /// (docs/adr/0175, D4). The map keeps the seed it was built with, which nothing
 /// it holds depends on. It refuses what `map_from_saved` refuses, and a refusal
 /// leaves `map` holding the entries read before it.
-pub fn map_read_into<K: crate::MapKey, V, const N: usize, S: crate::MapStorage>(
-    map: &mut crate::BoundedMap<K, V, N, S>,
+pub fn map_read_into<
+    K: crate::MapKey,
+    V,
+    const N: usize,
+    S: crate::MapStorage,
+    O: crate::MapOrder<K>,
+>(
+    map: &mut crate::BoundedMap<K, V, N, S, O>,
     saved: &Value,
     what: &str,
     mut key: impl FnMut(&Value, &str) -> Result<K, StateRefusal>,
@@ -2728,32 +2742,36 @@ pub fn map_read_into<K: crate::MapKey, V, const N: usize, S: crate::MapStorage>(
 /// what the saved state holds, and tells its keys apart as the map read into
 /// would: a judge holds no map at its bound on any stack, which one in
 /// `Inline` storage built by value would be (docs/adr/0175, D2). The marker
-/// names the map's type, which the judge holds no value of.
-pub fn map_judge<K: crate::MapKey, V, const N: usize, S: crate::MapStorage>(
-    _held: core::marker::PhantomData<crate::BoundedMap<K, V, N, S>>,
+/// names the map's type, which the judge holds no value of. The map judged
+/// into is of the order of the puts whatever order the type names: which
+/// entries a map holds never depends on its order (docs/adr/0207, D5), so the
+/// judge calls no comparison.
+pub fn map_judge<K: crate::MapKey, V, const N: usize, S: crate::MapStorage, O>(
+    _held: core::marker::PhantomData<crate::BoundedMap<K, V, N, S, O>>,
     saved: &Value,
     what: &str,
     key: impl FnMut(&Value, &str) -> Result<K, StateRefusal>,
     value: impl FnMut(&Value, &str) -> Result<V, StateRefusal>,
 ) -> Result<(), StateRefusal> {
-    map_from_saved::<K, V, N, sce_portable_bytes::Heap>(saved, what, key, value).map(drop)
+    map_from_saved::<K, V, N, sce_portable_bytes::Heap, crate::PutOrder>(saved, what, key, value)
+        .map(drop)
 }
 
 /// [`map_judge`] of a saved set, read into a set of the same keys and bound
 /// held on the heap.
-pub fn set_judge<K: crate::MapKey, const N: usize, S: crate::MapStorage>(
-    _held: core::marker::PhantomData<crate::BoundedSet<K, N, S>>,
+pub fn set_judge<K: crate::MapKey, const N: usize, S: crate::MapStorage, O>(
+    _held: core::marker::PhantomData<crate::BoundedSet<K, N, S, O>>,
     saved: &Value,
     what: &str,
     key: impl FnMut(&Value, &str) -> Result<K, StateRefusal>,
 ) -> Result<(), StateRefusal> {
-    set_from_saved::<K, N, sce_portable_bytes::Heap>(saved, what, key).map(drop)
+    set_from_saved::<K, N, sce_portable_bytes::Heap, crate::PutOrder>(saved, what, key).map(drop)
 }
 
 /// A set a machine holds, written as the array of its keys in its order, each
 /// by `key` as [`map_to_saved`] writes a map's.
-pub fn set_to_saved<K, const N: usize, S: crate::MapStorage>(
-    set: &crate::BoundedSet<K, N, S>,
+pub fn set_to_saved<K, const N: usize, S: crate::MapStorage, O>(
+    set: &crate::BoundedSet<K, N, S, O>,
     key: impl Fn(&K) -> Value,
 ) -> Value {
     Value::Array(set.iter().map(key).collect())
@@ -2761,11 +2779,16 @@ pub fn set_to_saved<K, const N: usize, S: crate::MapStorage>(
 
 /// A saved set `saved`, its keys read by `key`, held to its bound with no key
 /// twice, as [`map_from_saved`] reads a map, in storage that holds its own slots.
-pub fn set_from_saved<K: crate::MapKey, const N: usize, S: crate::MapStorage<Owned = S>>(
+pub fn set_from_saved<
+    K: crate::MapKey,
+    const N: usize,
+    S: crate::MapStorage<Owned = S>,
+    O: crate::MapOrder<K>,
+>(
     saved: &Value,
     what: &str,
     key: impl FnMut(&Value, &str) -> Result<K, StateRefusal>,
-) -> Result<crate::BoundedSet<K, N, S>, StateRefusal> {
+) -> Result<crate::BoundedSet<K, N, S, O>, StateRefusal> {
     let mut set = crate::BoundedSet::with_seed(crate::map_seed());
     set_read_into(&mut set, saved, what, key)?;
     Ok(set)
@@ -2773,8 +2796,13 @@ pub fn set_from_saved<K: crate::MapKey, const N: usize, S: crate::MapStorage<Own
 
 /// [`set_from_saved`] read into `set`, which stands where it lives, as
 /// [`map_read_into`] reads a map.
-pub fn set_read_into<K: crate::MapKey, const N: usize, S: crate::MapStorage>(
-    set: &mut crate::BoundedSet<K, N, S>,
+pub fn set_read_into<
+    K: crate::MapKey,
+    const N: usize,
+    S: crate::MapStorage,
+    O: crate::MapOrder<K>,
+>(
+    set: &mut crate::BoundedSet<K, N, S, O>,
     saved: &Value,
     what: &str,
     key: impl FnMut(&Value, &str) -> Result<K, StateRefusal>,
@@ -2792,7 +2820,8 @@ impl<
         V: SavedValue,
         const N: usize,
         S: crate::MapStorage<Owned = S>,
-    > SavedValue for crate::BoundedMap<K, V, N, S>
+        O: crate::MapOrder<K>,
+    > SavedValue for crate::BoundedMap<K, V, N, S, O>
 {
     fn to_saved(&self) -> Value {
         map_to_saved(self, K::to_saved, V::to_saved)
@@ -2816,8 +2845,12 @@ impl<
 
 /// A set whose keys each write themselves ([`set_to_saved`]), in storage that
 /// holds its own slots, as a map is.
-impl<K: SavedValue + crate::MapKey, const N: usize, S: crate::MapStorage<Owned = S>> SavedValue
-    for crate::BoundedSet<K, N, S>
+impl<
+        K: SavedValue + crate::MapKey,
+        const N: usize,
+        S: crate::MapStorage<Owned = S>,
+        O: crate::MapOrder<K>,
+    > SavedValue for crate::BoundedSet<K, N, S, O>
 {
     fn to_saved(&self) -> Value {
         set_to_saved(self, K::to_saved)
@@ -6522,6 +6555,48 @@ mod tests {
         assert_eq!(restored, tags);
     }
 
+    /// docs/adr/0207, D4: a map whose type names its order is saved as its
+    /// entries in that order, and a saved form that lists them in another is
+    /// restored in the map's order, each entry placed as it is put, by a read
+    /// into a new map and by one into a map that stands. The judge of a saved
+    /// state holds it to its bound and to no key twice, as it holds any map.
+    /// A set likewise.
+    #[test]
+    fn a_map_of_a_named_order_is_saved_and_restored_in_it() {
+        struct Highest;
+        impl crate::MapOrder<u32> for Highest {
+            fn before(a: &u32, b: &u32) -> bool {
+                a > b
+            }
+        }
+        type Ranked = crate::BoundedMap<u32, i32, 3, crate::Inline, Highest>;
+        let mut ranked = Ranked::with_seed(crate::map_seed());
+        assert_eq!(ranked.put(2, 20), crate::PutOutcome::Inserted);
+        assert_eq!(ranked.put(5, 50), crate::PutOutcome::Inserted);
+        assert_eq!(ranked.put(3, 30), crate::PutOutcome::Inserted);
+        let saved = ranked.to_saved();
+        assert_eq!(saved, json_of("[[5,50],[3,30],[2,20]]"));
+        let listed_otherwise = json_of("[[2,20],[5,50],[3,30]]");
+        let restored = Ranked::from_saved(&listed_otherwise, "ranked").expect("restores");
+        assert_eq!(restored, ranked);
+        assert_eq!(restored.to_saved(), saved);
+        let mut standing = Ranked::with_seed(crate::map_seed());
+        assert_eq!(standing.put(9, 90), crate::PutOutcome::Inserted);
+        standing
+            .read_into(&listed_otherwise, "ranked")
+            .expect("restores");
+        assert_eq!(standing.to_saved(), saved);
+        assert!(Ranked::judge_saved(&listed_otherwise, "ranked").is_ok());
+        assert!(Ranked::judge_saved(&json_of("[[2,20],[2,21]]"), "ranked").is_err());
+        assert!(Ranked::judge_saved(&json_of("[[1,1],[2,2],[3,3],[4,4]]"), "ranked").is_err());
+
+        type Offered = crate::BoundedSet<u32, 3, crate::Inline, Highest>;
+        let offered = Offered::from_saved(&json_of("[2,7,5]"), "offered").expect("restores");
+        assert_eq!(offered.to_saved(), json_of("[7,5,2]"));
+        assert!(Offered::judge_saved(&json_of("[2,7,5]"), "offered").is_ok());
+        assert!(Offered::judge_saved(&json_of("[2,2]"), "offered").is_err());
+    }
+
     /// docs/adr/0108, D8 and §2.15 "A byte string": a byte string a map holds as
     /// a key or a value is saved as its Latin-1 text, as a byte-string variable
     /// is, a zero byte and a byte above 0x7f among them, and read back whole; a
@@ -6563,7 +6638,12 @@ mod tests {
             set_from_saved(&saved, "ids", bounded_bytes).expect("restores");
         assert_eq!(restored, ids);
         let long = Value::Array(vec![Value::Text("x".repeat(17))]);
-        assert!(set_from_saved::<Key, 2, crate::Inline>(&long, "ids", bounded_bytes).is_err());
+        assert!(set_from_saved::<Key, 2, crate::Inline, crate::PutOrder>(
+            &long,
+            "ids",
+            bounded_bytes
+        )
+        .is_err());
     }
 
     /// docs/adr/0108, D8: a saved map with more entries than its bound, or with
