@@ -192,10 +192,10 @@
 //!
 //! An input the host provides and the turn's instant, `_x.now_ms` (docs/adr/0172,
 //! D1 to D4), are read from the sample the Interpreter takes as each turn opens:
-//! the global [`TURN_SAMPLE`], `{now_ms, inputs}`, which the machine writes before
-//! anything of the turn runs, holding the reading of the clock every delay of the
-//! turn is counted from and what its native action host answered for each input,
-//! asked by the input's name. A document says it takes one by the names of its
+//! the global `$SceTurn` (`turn_sample!`), `{now_ms, inputs}`, which the machine
+//! writes before anything of the turn runs, holding the reading of the clock every
+//! delay of the turn is counted from and what its native action host answered for
+//! each input, asked by the input's name. A document says it takes one by the names of its
 //! inputs, [`TURN_INPUTS`], which the `<data>` that installs the library writes,
 //! an empty list for a document that reads the instant alone; the Interpreter takes
 //! no sample of a document that writes none. `_x.now_ms` reads the sample's
@@ -282,7 +282,14 @@ fn installer_id(text: &str) -> String {
 /// (docs/adr/0172, D2 and D3): `{now_ms, inputs}`, the instant the turn opened at
 /// and what the native action host answered for each input, by the input's name.
 /// The engine spells it the same (`ActionExecutorImpl::openTurn`).
-pub(crate) const TURN_SAMPLE: &str = "$SceTurn";
+///
+/// A literal of its own, so the two reads of its members below are spelled from it
+/// where they are compiled, and nothing else in the generator spells the global.
+macro_rules! turn_sample {
+    () => {
+        "$SceTurn"
+    };
+}
 
 /// The global the `<data>` that installs the library writes the names of the
 /// document's inputs into, which says that the document takes a turn's sample: an
@@ -293,12 +300,12 @@ pub(crate) const TURN_SAMPLE: &str = "$SceTurn";
 pub(crate) const TURN_INPUTS: &str = "$SceTurnInputs";
 
 /// What `_x.now_ms` reads ([`TurnSamplePlaces::instant`]): the instant of
-/// [`TURN_SAMPLE`].
-const TURN_INSTANT_READ: &str = "$SceTurn.now_ms";
+/// `turn_sample!`.
+const TURN_INSTANT_READ: &str = concat!(turn_sample!(), ".now_ms");
 
 /// Where an input is read from ([`TurnSamplePlaces::inputs`]): what the host
-/// answered, in [`TURN_SAMPLE`], each input under its name.
-const TURN_INPUTS_READ: &str = "$SceTurn.inputs";
+/// answered, in `turn_sample!`, each input under its name.
+const TURN_INPUTS_READ: &str = concat!(turn_sample!(), ".inputs");
 
 /// What `_event.data` is read through: the Interpreter's own name for the data
 /// of the event being processed. The expression lowerer spells a field of it
@@ -982,7 +989,7 @@ impl StaticTarget for JsTarget {
     }
     // docs/adr/0172, D2 and D3: the Interpreter writes the turn's sample as each turn
     // opens, the instant and what the host answered for each input
-    // ([`TURN_SAMPLE`]).
+    // (`turn_sample!`).
     fn turn_sample(&self) -> TurnSamplePlaces {
         TurnSamplePlaces {
             instant: TURN_INSTANT_READ,
@@ -3978,7 +3985,7 @@ mod tests {
     #[test]
     fn the_turns_sample_is_one_global_and_its_inputs_are_declared_with_the_library() {
         for read in [TURN_INSTANT_READ, TURN_INPUTS_READ] {
-            assert!(read.starts_with(&format!("{TURN_SAMPLE}.")), "{read}");
+            assert!(read.starts_with(concat!(turn_sample!(), ".")), "{read}");
         }
         let inputs = ["heard_ms".to_string(), "seen".to_string()];
         let declared = installation_expression(&[], &[], Some(&inputs));
@@ -4025,7 +4032,7 @@ mod tests {
     fn every_name_written_into_the_scripts_scope_holds_a_dollar() {
         for name in [
             RUNTIME_GLOBAL,
-            TURN_SAMPLE,
+            turn_sample!(),
             TURN_INPUTS,
             LENT_MAPS,
             CALLED_VALUE,
