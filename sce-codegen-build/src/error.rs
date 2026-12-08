@@ -39,6 +39,21 @@ pub enum Error {
         /// The version it states.
         interface: u32,
     },
+    /// This crate was built from a checkout of the generator's sources, and
+    /// the program did not answer that it was built from them: it was built
+    /// from other sources, or it cannot tell which it was built from.
+    NotFromCheckout {
+        /// The program.
+        program: PathBuf,
+        /// The revision it states: its version and the digest of the sources
+        /// it was built from.
+        revision: String,
+        /// The checkout this crate was built from.
+        checkout: PathBuf,
+        /// What it answered: the digest of the checkout's sources beside its
+        /// own, or why it could not take one.
+        said: String,
+    },
     /// The program ran and refused, or ended otherwise than its answer allows.
     Refused {
         /// The program.
@@ -95,6 +110,22 @@ impl fmt::Display for Error {
                  knows {:?}): use a sce-codegen-build of the generator's revision",
                 program.display(),
                 crate::KNOWN_INTERFACES
+            ),
+            Self::NotFromCheckout {
+                program,
+                revision,
+                checkout,
+                said,
+            } => write!(
+                f,
+                "{} ({revision}) is not the generator of {}, the checkout this crate is built \
+                 from, so the code it would write is not the code that checkout's crates are \
+                 written for, and it is not run. It answered:\n{said}\nBuild the generator of \
+                 that checkout (`cargo build --bin {PROGRAM} --features cli -p sce-build` in \
+                 {}) and name it in {PROGRAM_VARIABLE}",
+                program.display(),
+                checkout.display(),
+                checkout.display()
             ),
             Self::Refused {
                 program,

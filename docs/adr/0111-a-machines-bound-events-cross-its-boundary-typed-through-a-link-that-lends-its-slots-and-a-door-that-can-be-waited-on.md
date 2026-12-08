@@ -2777,3 +2777,66 @@ the stack, more than one in a debug build. A host on threads with small stacks c
   the variable's bound and moved it, a temporary of that bound on the stack, for every statement and not for a
   link's rows alone. docs/adr/0175, D10 (2026-12-09), writes it where the variable stands; `link_events_copier`
   keeps the user data of the whole bound in a variable of that bound, on the same stack of 128 KiB.
+
+## Amendment, 2026-12-09: a build runs the generator of its own checkout
+
+A consumer's crate built through `sce-codegen-build` against this repository's crates by path generated with the
+program `SCE_CODEGEN` named, and that program had been built from an older revision of the checkout than the crates
+beside it. The crates were the new revision's and the code compiled against them was the old generator's: a change
+the generator had made between the two did not appear, and nothing said why. The program says what it was built from
+(the digest of its sources, which `--version` prints and `verify-generator --root <checkout>` recomputes from a
+tree); no entry that takes a program from outside asked it. Each decision is recorded here, and D6 and the amendment
+of 2026-12-06 on the build entry are read with them.
+
+- **A program is held to the checkout the entry was built from, and refused when it is not that checkout's.** The
+  code a generator writes is written for the crates and runtimes of the checkout it was built from, so the question
+  is whether the program is the generator of the checkout whose crates the generated code is compiled with. Where
+  the entry itself was built from a checkout of the generator's sources, that checkout answers it. A program that
+  answers that it was built from other sources is refused, and so is one that cannot answer (built where its sources
+  could not be read, or older than the question): failing closed, since a run that cannot be shown to be the
+  checkout's generator is the defect this guards against. The refusal names the program, the digest it states, the
+  checkout, the digest of the checkout's sources as the program recomputed it, and the command that builds the
+  checkout's generator. No switch lets a build run the program anyway: a build that wants another generator builds
+  from that generator's checkout.
+- **The program answers the question; the entry holds no second digest.** `sce-codegen verify-generator --root
+  <checkout>` recomputes the digest with the function the program's own build stamped it with
+  (`sce_build::generator_witness::digest_hex`), so both halves of the comparison are one function's.
+  `sce-codegen-build` depends on nothing, and a digest of its own would be a second copy of the witness set and of
+  SHA-256 that could drift from the program's and refuse correct builds. A program of interface 1 has the command,
+  which is now part of what that interface covers.
+- **`sce-codegen-build` finds its checkout from the name the compiler gave its file, never from a path it fixes at
+  compile time.** `Generator::at`, and through it `Generator::locate` and `Generation::build`, holds the program
+  to `source_checkout()`: the directory above the crate's own when it holds the workspace's lock file and the
+  generator's package (`sce-build/Cargo.toml`, one of `generator_witness::SOURCE_MARKERS`). Cargo names a
+  workspace member's files relative to the workspace's root and a dependency from outside the workspace by its
+  absolute path, so `file!()` is the crate's own file in both: an absolute name is taken where it names, a relative
+  one under the first directory above the package Cargo runs the process for (`CARGO_MANIFEST_DIR`) or above the
+  working directory that holds it. A path taken at compile time (`env!("CARGO_MANIFEST_DIR")`) is the build
+  machine's, and the crate is linked into `sce-codegen`, whose bytes must not depend on where it was built
+  (`sce_build::source_tree` says why). The checkout the program was held to is `Generator::checkout`.
+- **A crate built from no checkout judges a program by its interface alone.** A copy of `sce-codegen-build` unpacked
+  from a registry or by `cargo vendor` sits beside no lock file, and the code it generates is compiled against crates
+  of the same kind, which no checkout holds either: there is nothing to compare the program to, and a refusal there
+  would say "stale" of a comparison that never happened. An installed SCE's CMake module decides the same
+  (`cmake/SCEFindCodegen.cmake`). A git dependency is a checkout, and its program is held to that revision.
+- **CMake holds a generator its includer named as it holds one it found.** `cmake/SCEFindCodegen.cmake` has asked
+  `verify-generator` at configure time and at build time since 2026-08, and `sce_add_forge`, `sce_add_algorithm` and
+  every function of `cmake/SCECodegen.cmake` reach it. `cmake/SCECodegenPlan.cmake`, the module every generation is
+  declared through, included it only when no includer had named a generator, so a harness configured with
+  `-DSCE_CODEGEN=` generated with whatever it named. The module now includes it always; the locator asks once for
+  each program a configure names, however often it is included.
+- **This repository's own build scripts are their own generator.** `sce_build::action::build_script` runs the build
+  script's own executable, which links the generator of the checkout it is built from, and takes no program from
+  outside.
+
+What remains:
+
+1. A build script that does not run again is not judged again. Cargo runs a consumer's build script again when a file
+   it named changes; the program (`cargo:rerun-if-changed` on it) and what each run read are named, the generator's
+   sources are not, since their set is the generator's to state (`generator_witness::WITNESS_FILES` and
+   `WITNESS_TREES`) and this crate holds no copy of it. A checkout that moves while the program and the documents
+   stay as they were keeps the code an earlier run wrote, which that run held to the checkout as it then was. Naming
+   the set needs the program to state it, a command or a list beside `--reads`, which is a step of its own.
+2. Bazel. `sce_codegen_plan` (`scripts/sce_repo.bzl`) takes the program as a file and is given no checkout: the
+   checkout is `sce_local_repository`'s, another repository rule. Holding the program to it needs the plan rule to
+   be named the checkout, an attribute every consumer's `MODULE.bazel` would set, which is a step of its own.

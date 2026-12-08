@@ -14,7 +14,9 @@
 //! The steps, each usable on its own:
 //!
 //! - [`Generator`]: find the program (`SCE_CODEGEN`, else `PATH`) and refuse
-//!   one whose interface version this crate does not know;
+//!   one whose interface version this crate does not know, and, when this
+//!   crate is built from a checkout of the generator's sources
+//!   ([`source_checkout`]), one not built from them;
 //! - [`Generation`]: one run's arguments, and the run asked as a plan
 //!   ([`Generation::plan`]), made ([`Generation::run`]), checked against the
 //!   files on disk ([`Generation::check`]), or made in a build script with
@@ -70,7 +72,10 @@ mod scratch;
 pub use cargo::{build_variable, rerun_if_changed};
 pub use error::Error;
 pub use generation::{Built, Checked, Emit, Generation, DEFAULT_DIRECTORY};
-pub use generator::{locate_program, Generator, PROGRAM, PROGRAM_VARIABLE};
+pub use generator::{
+    locate_program, source_checkout, Generator, GENERATOR_MANIFEST, PROGRAM, PROGRAM_VARIABLE,
+    VERIFY_COMMAND,
+};
 pub use interface::{judge_interface, Version, INTERFACE_VERSION, KNOWN_INTERFACES};
 pub use modules::{module_declarations, modules_in, write_module_declarations, ModuleDeclaration};
 pub use plan::Plan;

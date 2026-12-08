@@ -12,7 +12,8 @@
 //     for a test build beside the unit, and is refused in any other form;
 //   - `--check` answers 1 for a changed tree with stdout empty, 0 for one the
 //     run leaves as it is, and writes nothing either way;
-//   - `sce-codegen-build` runs this program as a build script would.
+//   - `sce-codegen-build` runs this program as a build script would, and
+//     takes it as the generator of the checkout the crate is built from.
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -21,7 +22,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use sce_codegen_build::{
-    judge_interface, Checked, Generation, Generator, Version, DEFAULT_DIRECTORY, INTERFACE_VERSION,
+    judge_interface, source_checkout, Checked, Generation, Generator, Version, DEFAULT_DIRECTORY,
+    GENERATOR_MANIFEST, INTERFACE_VERSION,
 };
 
 fn codegen() -> PathBuf {
@@ -502,8 +504,18 @@ fn the_build_crate_runs_this_program_as_a_build_script_would() {
     let out_dir = scratch.path().join("out");
     fs::create_dir_all(&out_dir).expect("an OUT_DIR");
 
-    let generator = Generator::at(codegen()).expect("this program's interface is known");
+    let generator = Generator::at(codegen())
+        .expect("this program's interface is known, and it was built from this checkout");
     assert_eq!(generator.interface(), INTERFACE_VERSION);
+    // The crate is a member of this repository's workspace, so it holds the
+    // program to this checkout's sources, and this program, built from them,
+    // answers that it was. The checkout is one by the generator's own reading.
+    assert_eq!(generator.checkout(), Some(repo_root().as_path()));
+    assert_eq!(source_checkout(), Some(repo_root()));
+    assert!(sce_build::generator_witness::SOURCE_MARKERS.contains(&GENERATOR_MANIFEST));
+    assert!(sce_build::generator_witness::holds_generator_sources(
+        &repo_root()
+    ));
     let generation = Generation::new().document(&door);
     let built = generation
         .build_with(&generator, &out_dir)
@@ -585,7 +597,8 @@ fn the_build_crate_moves_a_codec_bound_by_its_name() {
     let scratch = Scratch::new("codec-limit");
     let framed = scratch.path().join("framed.scxml");
     fs::write(&framed, FRAMED).expect("write the codec");
-    let generator = Generator::at(codegen()).expect("this program's interface is known");
+    let generator = Generator::at(codegen())
+        .expect("this program's interface is known, and it was built from this checkout");
     let built = |label: &str, generation: Generation| -> String {
         let out_dir = scratch.path().join(label);
         fs::create_dir_all(&out_dir).expect("an OUT_DIR");

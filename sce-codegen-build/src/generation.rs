@@ -433,7 +433,7 @@ impl Generation {
 mod tests {
     use super::*;
     use crate::scratch::Scratch;
-    use crate::{INTERFACE_VERSION, PROGRAM};
+    use crate::{source_checkout, INTERFACE_VERSION, PROGRAM, VERIFY_COMMAND};
 
     fn strings(line: &[OsString]) -> Vec<String> {
         line.iter()
@@ -566,10 +566,11 @@ mod tests {
 
     /// A program that answers as `sce-codegen` does, by the arguments a run
     /// gives it, and records each call beside itself: `--version` states
-    /// `interface`, a plan names two files and a statement, a run writes the
-    /// two and the list of what it read, and a check finds a difference.
+    /// `interface`, `verify-generator` answers by running `verify`, a plan
+    /// names two files and a statement, a run writes the two and the list of
+    /// what it read, and a check finds a difference.
     #[cfg(unix)]
-    fn fake_program(scratch: &Scratch, directory: &str, interface: &str) -> PathBuf {
+    fn fake_program(scratch: &Scratch, directory: &str, interface: &str, verify: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let script = format!(
             r#"#!/bin/sh
@@ -577,6 +578,9 @@ printf '%s\n' "$*" >> "$0.calls"
 if [ "$1" = --version ]; then
   printf 'sce-codegen 0.0.0 (fake)\n{interface}\n'
   exit 0
+fi
+if [ "$1" = {VERIFY_COMMAND} ]; then
+  {verify}
 fi
 mode=write
 reads=
@@ -614,18 +618,44 @@ esac
         path
     }
 
-    /// A program is run only when its interface is known; a build plans the
-    /// run, makes it with its reads listed, and is the files planned; a
-    /// check reads a difference from the program's answer. Every process of
+    /// The digest of the sources the stale program below says it was built
+    /// from.
+    #[cfg(unix)]
+    const STALE_BINARY: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+
+    /// The digest of the checkout's sources the stale program below says it
+    /// recomputed.
+    #[cfg(unix)]
+    const CHECKOUT_TREE: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+
+    /// A program is run only when its interface is known and, this crate
+    /// being built from a checkout of the generator's sources, when it
+    /// answers that it was built from them; a build plans the run, makes it
+    /// with its reads listed, and is the files planned; a check reads a
+    /// difference from the program's answer. A program `SCE_CODEGEN` names
+    /// that answers it was built from other sources is refused, naming both
+    /// digests and the checkout, and nothing is run with it. Every process of
     /// this crate's tests is started here, so no other test forks while a
     /// program written here is still open for writing.
     #[cfg(unix)]
     #[test]
     fn a_build_runs_the_program_it_knows_and_reads_its_answers() {
+        let checkout = source_checkout()
+            .expect("this crate's tests are built from the checkout it is a member of");
         let scratch = Scratch::new("fake-program");
-        let known = fake_program(&scratch, "known", crate::interface_line!());
-        let newer = fake_program(&scratch, "newer", "interface 999");
-        let older = fake_program(&scratch, "older", "");
+        let current = "exit 0";
+        let known = fake_program(&scratch, "known", crate::interface_line!(), current);
+        let newer = fake_program(&scratch, "newer", "interface 999", current);
+        let older = fake_program(&scratch, "older", "", current);
+        let stale = fake_program(
+            &scratch,
+            "stale",
+            crate::interface_line!(),
+            &format!(
+                "printf 'this sce-codegen was built from different sources than %s holds \
+                 (binary=%s, tree=%s)\\n' \"$3\" {STALE_BINARY} {CHECKOUT_TREE} >&2\n  exit 20"
+            ),
+        );
 
         assert!(matches!(
             Generator::at(&newer),
@@ -638,6 +668,7 @@ esac
         let generator = Generator::at(&known).expect("a program of a known interface");
         assert_eq!(generator.interface(), INTERFACE_VERSION);
         assert_eq!(generator.version().revision, "0.0.0 (fake)");
+        assert_eq!(generator.checkout(), Some(checkout.as_path()));
 
         let out_dir = scratch.path().join("out");
         std::fs::create_dir_all(&out_dir).expect("an OUT_DIR");
@@ -670,11 +701,13 @@ esac
             "generate door.scxml --language rust --output-dir {} --emit include",
             output_dir.display()
         );
-        assert_eq!(calls.len(), 3, "{calls:?}");
+        let verify = format!("{VERIFY_COMMAND} --root {}", checkout.display());
+        assert_eq!(calls.len(), 4, "{calls:?}");
         assert_eq!(calls[0], "--version");
-        assert_eq!(calls[1], format!("--plan {run}"));
+        assert_eq!(calls[1], verify);
+        assert_eq!(calls[2], format!("--plan {run}"));
         assert!(
-            calls[2].starts_with("--reads ") && calls[2].ends_with(&format!(" {run}")),
+            calls[3].starts_with("--reads ") && calls[3].ends_with(&format!(" {run}")),
             "{calls:?}"
         );
 
@@ -682,5 +715,52 @@ esac
             generation.check(&generator, &output_dir).ok(),
             Some(Checked::Changed("drift\n".to_string()))
         );
+
+        // Named by the variable a build reads, as a build script names it.
+        std::env::set_var(PROGRAM_VARIABLE, &stale);
+        let refused = Generator::locate();
+        std::env::set_var(PROGRAM_VARIABLE, &known);
+        let located = Generator::locate();
+        std::env::remove_var(PROGRAM_VARIABLE);
+
+        let refused = refused.expect_err("a program built from other sources is refused");
+        match &refused {
+            Error::NotFromCheckout {
+                program,
+                checkout: judged,
+                said,
+                ..
+            } => {
+                assert_eq!(program, &stale);
+                assert_eq!(judged, &checkout);
+                assert!(said.contains(CHECKOUT_TREE), "{said}");
+            }
+            other => panic!("refused for another reason: {other}"),
+        }
+        let message = refused.to_string();
+        for named in [
+            stale.display().to_string(),
+            checkout.display().to_string(),
+            STALE_BINARY.to_string(),
+            CHECKOUT_TREE.to_string(),
+            format!("cargo build --bin {PROGRAM} --features cli -p sce-build"),
+            PROGRAM_VARIABLE.to_string(),
+        ] {
+            assert!(
+                message.contains(&named),
+                "{named} is not named in: {message}"
+            );
+        }
+        let stale_calls = std::fs::read_to_string(stale.with_file_name(format!("{PROGRAM}.calls")))
+            .expect("the stale program recorded its calls");
+        assert_eq!(
+            stale_calls.lines().collect::<Vec<_>>(),
+            ["--version", verify.as_str()],
+            "a refused program is asked who it is and nothing else"
+        );
+
+        let located = located.expect("the program of this checkout is taken");
+        assert_eq!(located.program(), known.as_path());
+        assert_eq!(located.checkout(), Some(checkout.as_path()));
     }
 }
