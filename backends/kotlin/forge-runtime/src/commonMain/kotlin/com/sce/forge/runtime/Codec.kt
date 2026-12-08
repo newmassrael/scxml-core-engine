@@ -51,6 +51,12 @@ sealed class CodecError {
     /// every arm, so it is declared for the one vocabulary, as
     /// [CapacityExceeded] is.
     data object VariantArmNotBuilt : CodecError()
+    /// A frame that holds another value than the one its document fixes
+    /// (`fixed` on a flag, `sce:fixed` on a field; docs/adr/0100 §3). The
+    /// decode refuses it where it reads the element; no value holds the
+    /// element, and the encode writes the fixed value whatever its source
+    /// presents. Mirrors the Rust runtime's `CodecError::FixedValueMismatch`.
+    data object FixedValueMismatch : CodecError()
     /// RFC §synth-5-B encode-side counterpart to NeedMoreBytes: the
     /// destination sink reported insufficient remaining capacity for
     /// the next write. Only the bounded [ByteArraySink] can raise

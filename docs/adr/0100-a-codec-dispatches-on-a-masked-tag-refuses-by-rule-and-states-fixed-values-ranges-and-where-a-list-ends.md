@@ -421,6 +421,21 @@ Amended 2026-12-09, decided while building the Go step:
   its file does not use, and the file reads and writes such a field as the enum's carrier.
 - The sentinel is `codec.ErrFixedValueMismatch`, which a decode returns where it reads the element.
 
+Amended 2026-12-09, decided while building the Kotlin step:
+
+- The Kotlin backend prints a fixed value in a codec it prints from its plan, as C11 and Go do, and refuses by name a
+  codec that fixes a value and whose plan holds a form its printer does not lower, the element and the form named.
+- A decode compares what it read as a `ULong` with a `ULong` literal, a carrier masked to its fixed flags first:
+  Kotlin gives an unsigned literal no type narrower than `UInt` and refuses an equality of two unsigned types, so the
+  comparison is made at the one width every local widens to.
+- A Kotlin value whose every field the document fixes is a plain class and no data class, since Kotlin admits no data
+  class of no property. Every instance of it is the one value of the codec: its `equals` answers so, as two values of
+  a data class that hold the same are equal.
+- The file of a codec whose fixed fields alone name an enum does not import the enum's package, as on Rust and Go: it
+  names nothing of it, and a build that holds the codec's file alone resolves no such package.
+- The error is the object `CodecError.FixedValueMismatch`, which a decode answers in `Decoded.Refused` where it reads
+  the element.
+
 A fixed byte string (Kaitai's `contents:`) is not decided here; no consumer needs one.
 
 ### 4. A chain that may be empty at the end of its scope (L4)
@@ -672,8 +687,8 @@ its decode must hold them to. That series is steps 2 to 7 below restricted to `f
 and validators with the xsd and the AST, the model, the roles and the plan's derivation of a fixed element, the
 fixtures `codec_fixed.scxml`, `codec_fixed_other.scxml`, `codec_fixed_parent.scxml`, `codec_fixed_sync.scxml` and
 `codec_fixed_tagged.scxml` with their byte cases and reject vectors, `FixedValueMismatch` on the Rust, the C, the
-C++ and the Go runtime, and the Rust, C11, C++ and Go printers. Kotlin, Python and Swift refuse a codec that fixes a
-value by name until their steps, and their runtimes declare the error then.
+C++, the Go and the Kotlin runtime, and the Rust, C11, C++, Go and Kotlin printers. Python and Swift refuse a codec
+that fixes a value by name until their steps, and their runtimes declare the error then.
 
 1. **The predicate formula and wide flag inputs.** The model's predicate becomes a tree; the parser, the co-gating
    rule, `codec/predicate-operand-width`, the flag-input width and binding; the xsd, the AST (the predicate tree),

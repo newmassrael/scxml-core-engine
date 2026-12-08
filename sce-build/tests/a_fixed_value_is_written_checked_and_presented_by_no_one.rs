@@ -12,9 +12,12 @@
 //! derives takes no fixed value, a field a gate decides takes none, and a chain
 //! tells its entries apart by nothing its entry fixes. The Rust and the C++
 //! printer write the value, hold a frame to it and give no form a member of
-//! it, and so do the C11 and the Go printer for a codec each prints from its
-//! plan, refusing by name one whose plan it does not lower; every other
-//! backend refuses a codec that fixes a value by name until it prints one.
+//! it, and so do the C11, the Go and the Kotlin printer for a codec each
+//! prints from its plan, refusing by name one whose plan it does not lower;
+//! every other backend refuses a codec that fixes a value by name until it
+//! prints one.
+
+mod common;
 
 use sce_build::forge::codec_roles::{self, Derivation, ElementId};
 use sce_build::forge::codec_totality;
@@ -532,13 +535,14 @@ fn a_backend_that_prints_no_fixed_value_refuses_it_by_name() {
     for &lang in Language::ALL {
         // Rust and C++ print a fixed value
         // (`a_rust_decode_holds_a_frame_to_each_fixed_value`,
-        // `a_cpp_decode_holds_a_frame_to_each_fixed_value`), and C11 and Go
-        // one of a codec each prints from its plan, which both of these are
-        // (`a_c11_decode_holds_a_frame_to_each_fixed_value`,
-        // `a_go_decode_holds_a_frame_to_each_fixed_value`).
+        // `a_cpp_decode_holds_a_frame_to_each_fixed_value`), and C11, Go and
+        // Kotlin one of a codec each prints from its plan, which both of
+        // these are (`a_c11_decode_holds_a_frame_to_each_fixed_value`,
+        // `a_go_decode_holds_a_frame_to_each_fixed_value`,
+        // `a_kotlin_decode_holds_a_frame_to_each_fixed_value`).
         if matches!(
             lang,
-            Language::Rust | Language::C11 | Language::Cpp | Language::Go
+            Language::Rust | Language::C11 | Language::Cpp | Language::Go | Language::Kotlin
         ) {
             continue;
         }
@@ -1568,31 +1572,42 @@ fn a_c11_codec_of_fixed_elements_alone_holds_a_placeholder_and_names_no_enum_val
 }
 
 /// Turns red where `codec_construct_refusal` stops asking
-/// `fixed_value_unprinted`, or it answers nothing for C11 or for Go: a codec
-/// of either whose plan the printer does not lower keeps the template's
-/// encode, which reads every field off a member of the value, and would write
-/// a fixed flag as the value holds it.
+/// `fixed_value_unprinted`, or it answers nothing for C11, for Go or for
+/// Kotlin: a codec of any of them whose plan the printer does not lower keeps
+/// the template's encode, which reads every field off a member of the value,
+/// and would write a fixed flag as the value holds it.
 #[test]
 fn a_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name() {
     // A fixture neither the C11 nor the Go printer lowers (a group of a
     // chain's memberships), one flag of its header fixed.
-    let name = "codec_chain_has_marker";
-    let path = resources().join(format!("{name}.scxml"));
-    let xml = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("{} is readable: {e}", path.display()));
-    let flag = r#"<sce:flag name="kind" bit="0" width="5"/>"#;
-    assert!(
-        xml.contains(flag),
-        "{name} declares the flag this test fixes"
-    );
-    let fixed = xml.replace(
-        flag,
+    let marker = (
+        "codec_chain_has_marker",
+        r#"<sce:flag name="kind" bit="0" width="5"/>"#,
         r#"<sce:flag name="kind" bit="0" width="5" fixed="3"/>"#,
+        "header.kind",
     );
-    for (lang, options) in [
-        (Language::C11, c11_options()),
-        (Language::Go, options(Language::Go)),
+    // A fixture the Kotlin printer does not lower (a list on one side of a
+    // gate held to a law), a fixed flag added to its carrier.
+    let group = (
+        "codec_repeat_flag_group",
+        r#"<sce:flag name="L" bit="1"/>"#,
+        r#"<sce:flag name="L" bit="1"/>
+      <sce:flag name="ver" bit="4" width="2" fixed="2"/>"#,
+        "head.ver",
+    );
+    for (lang, options, (name, flag, fixed_flag, element)) in [
+        (Language::C11, c11_options(), marker),
+        (Language::Go, options(Language::Go), marker),
+        (Language::Kotlin, options(Language::Kotlin), group),
     ] {
+        let path = resources().join(format!("{name}.scxml"));
+        let xml = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{} is readable: {e}", path.display()));
+        assert!(
+            xml.contains(flag),
+            "{name} declares the flag this test fixes or fixes one beside"
+        );
+        let fixed = xml.replace(flag, fixed_flag);
         let error = sce_build::compile_forge_with_imports(
             &fixed,
             sce_build::DocumentLabel::symmetric(name),
@@ -1605,9 +1620,9 @@ fn a_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name() {
         .error;
         let detail = unsupported(error);
         let named = format!(
-            "codec 'codec_chain_has_marker': the flag 'header.kind' holds a fixed value \
-             (fixed), which has no {lang:?} lowering yet: the {lang:?} printer prints it only \
-             from the codec's plan, which uses "
+            "codec '{name}': the flag '{element}' holds a fixed value (fixed), which has no \
+             {lang:?} lowering yet: the {lang:?} printer prints it only from the codec's plan, \
+             which uses "
         );
         assert!(
             detail.starts_with(&named) && detail.len() > named.len(),
@@ -2673,4 +2688,438 @@ fn a_go_program_reads_and_writes_frames_of_fixed_values() {
             String::from_utf8_lossy(&ran.stderr)
         );
     }
+}
+
+/// The Kotlin file the codec fixture `name` generates: the one that declares its
+/// class.
+fn kotlin_file(name: &str) -> String {
+    let path = resources().join(format!("{name}.scxml"));
+    sce_build::compile_forge_file(&path, Language::Kotlin, &[], &options(Language::Kotlin))
+        .unwrap_or_else(|e| panic!("{name} generates for Kotlin: {:?}", e.error))
+        .files
+        .into_iter()
+        .find(|(file, _)| file.ends_with(".kt") && !file.ends_with("TestVectors.kt"))
+        .map(|(_, text)| text)
+        .unwrap_or_else(|| panic!("{name} generates a Kotlin file"))
+}
+
+/// The statement a Kotlin decode holds a frame to a fixed value by: it
+/// refuses one in which `differs` holds.
+fn kotlin_held(differs: &str) -> String {
+    format!("            if ({differs}) return Decoded.Refused(CodecError.FixedValueMismatch)\n")
+}
+
+/// Turns red where `derived_fields` of the Kotlin printer leaves a fixed field
+/// an element the value presents, or `build_flag_ctx` gives a fixed flag an
+/// accessor.
+#[test]
+fn no_property_of_a_kotlin_value_holds_a_fixed_element() {
+    let text = kotlin_file("codec_fixed");
+    for absent in [
+        "val version: UShort",
+        "var version: UShort",
+        "fun kind()",
+        "fun magic()",
+        "fun setKind(",
+        "fun setMagic(",
+    ] {
+        assert!(!text.contains(absent), "{absent:?} is in:\n{text}");
+    }
+    // What the value states keeps its properties: the carrier, the flag that
+    // is its own, and the field after the fixed one.
+    for present in [
+        "interface CodecFixedSource {\n    val header: UByte\n    val payload: UByte\n}",
+        "    fun ack(): Boolean = ",
+        "    fun setAck(v: Boolean) {\n",
+    ] {
+        assert!(text.contains(present), "{present:?} is not in:\n{text}");
+    }
+
+    let other = kotlin_file("codec_fixed_other");
+    for absent in [
+        "val marker: UShort",
+        "var marker: UShort",
+        "fun kind()",
+        "fun setKind(",
+    ] {
+        assert!(!other.contains(absent), "{absent:?} is in:\n{other}");
+    }
+    let presented =
+        "interface CodecFixedOtherSource {\n    val header: UByte\n    val code: UByte\n}";
+    assert!(other.contains(presented), "{other}");
+}
+
+/// Turns red where the Kotlin template drops `fixed_check` after a read, the
+/// generator binds the check to another local than the read binds, or
+/// `fixed_check_stmt` compares another mask or value, or compares a local of
+/// a narrow unsigned type with a literal of another. The three shapes of a
+/// decode each hold one: a streamed layout, a layout at declared bytes and the
+/// fields ahead of a variant.
+#[test]
+fn a_kotlin_decode_holds_a_frame_to_each_fixed_value() {
+    // A streamed layout: the carrier's fixed flags in one comparison, kind 0
+    // at bit 0 and magic 0xA at bits 1 to 4, and the VLE by its value.
+    let text = kotlin_file("codec_fixed");
+    for held in [
+        kotlin_held("(header.toULong() and 0x1FuL) != 0x14uL"),
+        kotlin_held("version.toULong() != 0x12CuL"),
+    ] {
+        assert!(text.contains(&held), "{held:?} is not in:\n{text}");
+    }
+    // A layout whose fields lie at their declared bytes.
+    let other = kotlin_file("codec_fixed_other");
+    for held in [
+        kotlin_held("(header.toULong() and 0x1uL) != 0x1uL"),
+        kotlin_held("marker.toULong() != 0xCAFEuL"),
+    ] {
+        assert!(other.contains(&held), "{held:?} is not in:\n{other}");
+    }
+    // The fields ahead of a variant, read before its tag.
+    let tagged = kotlin_file("codec_fixed_tagged");
+    let held = kotlin_held("epoch.toULong() != 0x12CuL");
+    assert!(tagged.contains(&held), "{held:?} is not in:\n{tagged}");
+    assert!(!tagged.contains("val epoch: UShort"), "{tagged}");
+}
+
+/// Turns red where the Kotlin encode stops deriving a fixed field from its
+/// declaration (the `Derive::Fixed` arm of a field in `encode_source`), or
+/// stops folding a fixed flag into its carrier over the bits the source
+/// presents (the arm of a flag).
+#[test]
+fn a_kotlin_encode_writes_each_fixed_value_whatever_its_source_presents() {
+    let text = kotlin_file("codec_fixed");
+    for written in [
+        "            val _d_version = 0x12Cu.toUShort()\n",
+        // kind 0 at bit 0, then magic 0xA at bits 1 to 4.
+        "            _u_header = (_u_header and 0x1u.inv()) or ((0x0uL and 0x1uL).toUInt() shl 0)\n",
+        "            _u_header = (_u_header and 0x1Eu.inv()) or ((0xAuL and 0xFuL).toUInt() shl 1)\n",
+    ] {
+        assert!(text.contains(written), "{written:?} is not in:\n{text}");
+    }
+    let other = kotlin_file("codec_fixed_other");
+    for written in [
+        "            val _d_marker = 0xCAFEu.toUShort()\n",
+        "            _u_header = (_u_header and 0x1u.inv()) or ((0x1uL and 0x1uL).toUInt() shl 0)\n",
+    ] {
+        assert!(other.contains(written), "{written:?} is not in:\n{other}");
+    }
+    let tagged = kotlin_file("codec_fixed_tagged");
+    assert!(
+        tagged.contains("            val _d_epoch = 0x12Cu.toUShort()\n"),
+        "{tagged}"
+    );
+}
+
+/// Turns red where a Kotlin value made by default leaves a carrier's fixed
+/// bits clear (`flag_default_carrier_value`, which asks a flag's constant).
+#[test]
+fn a_kotlin_default_holds_the_bits_the_document_fixes() {
+    let text = kotlin_file("codec_fixed");
+    let made = "    override var header: UByte = 0x14.toUByte(),\n";
+    assert!(text.contains(made), "{made:?} is not in:\n{text}");
+    let other = kotlin_file("codec_fixed_other");
+    let made = "    override var header: UByte = 0x01.toUByte(),\n";
+    assert!(other.contains(made), "{made:?} is not in:\n{other}");
+}
+
+/// Turns red where a fixed field of an enum is read through the enum's
+/// conversion and not as its carrier (`fixed_field_as_read`), where the file
+/// imports the enum it names nowhere (`enum_import_unnamed`), or where a Kotlin
+/// value of fixed elements alone is declared a data class, which Kotlin
+/// refuses of a class of no property (`kotlin_source.no_properties`).
+#[test]
+fn a_kotlin_codec_of_fixed_elements_alone_is_a_class_of_no_property_and_names_no_enum() {
+    let text = kotlin_file("codec_fixed_sync");
+    for present in [
+        "interface CodecFixedSyncSource\n",
+        "class CodecFixedSync : CodecFixedSyncSource {\n    \
+         override fun equals(other: Any?): Boolean = other is CodecFixedSync\n",
+        "            val _d_sync = 0xA55Au.toUShort()\n",
+        "            val _d_mode = 0x2u.toUByte()\n",
+        "            return Decoded.Ok(\n                CodecFixedSync(\n                )\n            )\n",
+    ] {
+        assert!(text.contains(present), "{present:?} is not in:\n{text}");
+    }
+    for held in [
+        kotlin_held("sync.toULong() != 0xA55AuL"),
+        kotlin_held("mode.toULong() != 0x2uL"),
+    ] {
+        assert!(text.contains(&held), "{held:?} is not in:\n{text}");
+    }
+    for absent in [
+        "enum_session_state",
+        "data class CodecFixedSync(",
+        "CodecError.UndeclaredEnumValue",
+        "fromUnderlying(",
+        "toUnderlying()",
+    ] {
+        assert!(!text.contains(absent), "{absent:?} is in:\n{text}");
+    }
+    // A codec that holds a value of the enum still names it.
+    let named = kotlin_file("codec_enum_fields");
+    assert!(named.contains("enum_session_state"), "{named}");
+}
+
+/// A Kotlin program over the generated classes of the fixed-value fixtures:
+/// what each value's encode writes and what each decode answers.
+const KOTLIN_DRIVER: &str = r#"// What each value's encode writes and what each decode answers, over the
+// generated classes of the fixed-value fixtures.
+import com.sce.forge.runtime.CodecError
+import com.sce.forge.runtime.Decoded
+import com.sce.forge.runtime.MutableListSink
+import com.sce.forge.runtime.SceCursor
+import com.sce.forge.runtime.SceSink
+import com.sce.generated.codec_fixed.CodecFixed
+import com.sce.generated.codec_fixed.CodecFixedSource
+import com.sce.generated.codec_fixed_other.CodecFixedOther
+import com.sce.generated.codec_fixed_parent.CodecFixedParent
+import com.sce.generated.codec_fixed_sync.CodecFixedSync
+import com.sce.generated.codec_fixed_tagged.CodecFixedTagged
+import kotlin.system.exitProcess
+
+var failed = false
+
+fun hold(held: Boolean, what: String) {
+    if (!held) {
+        println("FAIL: $what")
+        failed = true
+    }
+}
+
+// The bytes `numbers` name.
+fun bytes(vararg numbers: Int): ByteArray = ByteArray(numbers.size) { numbers[it].toByte() }
+
+// The bytes `encode` writes into a sink, or null where it refuses.
+fun written(encode: (SceSink) -> CodecError?): ByteArray? {
+    val out = mutableListOf<Byte>()
+    return if (encode(MutableListSink(out)) == null) out.toByteArray() else null
+}
+
+// Whether `read` refuses `frame` for a fixed value it does not hold.
+fun <V> mismatches(frame: ByteArray, read: (SceCursor) -> Decoded<V>): Boolean =
+    read(SceCursor(frame)) == Decoded.Refused(CodecError.FixedValueMismatch)
+
+// Whether `read` reads `frame` whole and `write` writes its value back to it.
+fun <V : Any> roundTrips(
+    frame: ByteArray,
+    read: (SceCursor) -> Decoded<V>,
+    write: (V, SceSink) -> CodecError?,
+): Boolean {
+    val cursor = SceCursor(frame)
+    val value = read(cursor).valueOrNull() ?: return false
+    return cursor.remaining() == 0 && written { write(value, it) }.contentEquals(frame)
+}
+
+fun main() {
+    // A streamed layout. Whatever the carrier holds in the bits the document
+    // fixes, the encode writes kind 0 and magic 0xA there, and keeps the
+    // value's own flag; the fixed VLE follows, of which the value presents no
+    // element.
+    for (carrier in listOf(0x00, 0x3F, 0x20, 0x1F)) {
+        val made = CodecFixed(header = carrier.toUByte(), payload = 0x05.toUByte())
+        val frame = bytes((carrier and 0x20) or 0x14, 0xAC, 0x02, 0x05)
+        hold(
+            written { made.encode(it) }.contentEquals(frame),
+            "codec_fixed writes its fixed flags and its fixed field whatever the value holds",
+        )
+        val back = CodecFixed.decode(SceCursor(frame)).valueOrNull()
+        hold(
+            back != null && back.header == frame[0].toUByte() && back.payload == 0x05.toUByte(),
+            "codec_fixed reads the frame it wrote",
+        )
+        // Any source of the codec is written so, a value of the class or not.
+        val source = object : CodecFixedSource {
+            override val header: UByte = carrier.toUByte()
+            override val payload: UByte = 0x05.toUByte()
+        }
+        hold(
+            written { CodecFixed.encodeSource(source, it) }.contentEquals(frame),
+            "codec_fixed writes its fixed values whatever a source presents",
+        )
+    }
+    hold(CodecFixed().header == 0x14.toUByte(), "a codec_fixed made by default presents the fixed bits")
+    hold(
+        written { CodecFixed().encode(it) }.contentEquals(bytes(0x14, 0xAC, 0x02, 0x00)),
+        "a codec_fixed made by default writes the fixed bits",
+    )
+    hold(mismatches(bytes(0x16, 0xAC, 0x02, 0x05)) { CodecFixed.decode(it) }, "magic 0xB is refused")
+    hold(mismatches(bytes(0x04, 0xAC, 0x02, 0x05)) { CodecFixed.decode(it) }, "magic 0x2 is refused")
+    hold(mismatches(bytes(0x15, 0xAC, 0x02, 0x05)) { CodecFixed.decode(it) }, "kind 1 is refused")
+    hold(mismatches(bytes(0x14, 0xAD, 0x02, 0x05)) { CodecFixed.decode(it) }, "version 301 is refused")
+
+    // A layout whose fields lie at their declared bytes.
+    for (carrier in listOf(0x00, 0x03, 0x02)) {
+        val made = CodecFixedOther(header = carrier.toUByte(), code = 0x09.toUByte())
+        val frame = bytes((carrier and 0x02) or 0x01, 0xCA, 0xFE, 0x09)
+        hold(
+            written { made.encode(it) }.contentEquals(frame),
+            "codec_fixed_other writes its fixed flag and its marker whatever the value holds",
+        )
+        hold(
+            roundTrips(frame, { CodecFixedOther.decode(it) }) { value, sink -> value.encode(sink) },
+            "codec_fixed_other reads the frame it wrote",
+        )
+    }
+    hold(
+        mismatches(bytes(0x01, 0xCA, 0xFF, 0x09)) { CodecFixedOther.decode(it) },
+        "marker 0xCAFF is refused",
+    )
+    hold(
+        mismatches(bytes(0x01, 0x4A, 0xFE, 0x09)) { CodecFixedOther.decode(it) },
+        "marker 0x4AFE is refused",
+    )
+    hold(mismatches(bytes(0x00, 0xCA, 0xFE, 0x09)) { CodecFixedOther.decode(it) }, "kind 0 is refused")
+
+    // Every element fixed, one a field of an enum: the value presents no
+    // element, every value of the class is the one value of the codec, and
+    // its frame is the document's.
+    hold(CodecFixedSync() == CodecFixedSync(), "codec_fixed_sync has one value")
+    hold(
+        written { CodecFixedSync().encode(it) }.contentEquals(bytes(0xA5, 0x5A, 0x02)),
+        "codec_fixed_sync writes the frame its document states",
+    )
+    hold(
+        roundTrips(bytes(0xA5, 0x5A, 0x02), { CodecFixedSync.decode(it) }) { value, sink -> value.encode(sink) },
+        "codec_fixed_sync reads its one frame",
+    )
+    hold(mismatches(bytes(0xA5, 0x5B, 0x02)) { CodecFixedSync.decode(it) }, "sync 0xA55B is refused")
+    hold(mismatches(bytes(0xA5, 0x5A, 0x03)) { CodecFixedSync.decode(it) }, "another variant is refused")
+    hold(
+        mismatches(bytes(0xA5, 0x5A, 0x10)) { CodecFixedSync.decode(it) },
+        "a number no variant declares is held to the fixed value",
+    )
+
+    // A fixed field ahead of a variant: the frame is held to it before the
+    // tag is read, and it is written before the arm's tag.
+    hold(
+        roundTrips(bytes(0xAC, 0x02, 0x01, 0x01, 0x02), { CodecFixedTagged.decode(it) }) { value, sink ->
+            value.encode(sink)
+        },
+        "codec_fixed_tagged reads and writes its epoch before a named arm",
+    )
+    hold(
+        roundTrips(bytes(0xAC, 0x02, 0x7F, 0x09), { CodecFixedTagged.decode(it) }) { value, sink ->
+            value.encode(sink)
+        },
+        "codec_fixed_tagged reads and writes its epoch before the catch-all",
+    )
+    hold(
+        mismatches(bytes(0xAD, 0x02, 0x01, 0x01, 0x02)) { CodecFixedTagged.decode(it) },
+        "epoch 301 is refused",
+    )
+    hold(mismatches(bytes(0x2C, 0x02, 0x03)) { CodecFixedTagged.decode(it) }, "epoch 44 is refused")
+
+    // A peek-byte parent: the arm its first byte names is held to that arm's
+    // fixed elements, and the arm's own encode writes the tag.
+    hold(
+        roundTrips(bytes(0x14, 0xAC, 0x02, 0x05), { CodecFixedParent.decode(it) }) { value, sink ->
+            value.encode(sink)
+        },
+        "codec_fixed_parent reads and writes the arm kind 0 names",
+    )
+    hold(
+        roundTrips(bytes(0x01, 0xCA, 0xFE, 0x09), { CodecFixedParent.decode(it) }) { value, sink ->
+            value.encode(sink)
+        },
+        "codec_fixed_parent reads and writes the arm kind 1 names",
+    )
+    hold(
+        mismatches(bytes(0x16, 0xAC, 0x02, 0x05)) { CodecFixedParent.decode(it) },
+        "the arm kind 0 names refuses another magic",
+    )
+    hold(
+        mismatches(bytes(0x01, 0xCA, 0xFF, 0x09)) { CodecFixedParent.decode(it) },
+        "the arm kind 1 names refuses another marker",
+    )
+    hold(
+        written { CodecFixedParent().encode(it) }.contentEquals(bytes(0x14, 0xAC, 0x02, 0x00)),
+        "a codec_fixed_parent made by default writes the fixed bits of the arm it holds",
+    )
+
+    if (failed) {
+        exitProcess(1)
+    }
+}
+"#;
+
+/// A program over the generated classes compiles under `-Werror` with the
+/// forge runtime's sources and runs: each value's encode writes the fixed
+/// values whatever the value or a source of its own holds, and each decode
+/// refuses a frame that holds another. Skipped where no `kotlinc` or no
+/// `java` is on the path.
+///
+/// Turns red where a file of a fixed-value fixture stops compiling (a data
+/// class of no property, a comparison of a `UByte` with a literal of another
+/// type, an import of an enum's package the build does not hold, a fixed
+/// field read off a property the source lacks), where the Kotlin template
+/// drops a decode's check, or where the Kotlin encode writes what its source
+/// presents in place of a fixed value.
+#[test]
+fn a_kotlin_program_reads_and_writes_frames_of_fixed_values() {
+    let purpose = "compile and run a Kotlin program over the codecs of fixed values";
+    let Some(kotlinc) = sce_build::toolchain::require_or_skip("kotlinc", purpose) else {
+        return;
+    };
+    let Some(java) = sce_build::toolchain::require_or_skip("java", purpose) else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut sources: Vec<std::path::PathBuf> = Vec::new();
+    // The enum codec_fixed_sync imports is not generated: its file names no
+    // package of it.
+    for name in [
+        "codec_variant_session_open",
+        "codec_variant_session_close",
+        "codec_fixed",
+        "codec_fixed_other",
+        "codec_fixed_parent",
+        "codec_fixed_sync",
+        "codec_fixed_tagged",
+    ] {
+        let path = resources().join(format!("{name}.scxml"));
+        let output =
+            sce_build::compile_forge_file(&path, Language::Kotlin, &[], &options(Language::Kotlin))
+                .unwrap_or_else(|e| panic!("{name} generates for Kotlin: {:?}", e.error));
+        for (file, text) in output.files {
+            if !file.ends_with(".kt") || file.ends_with("TestVectors.kt") {
+                continue;
+            }
+            let written = dir.path().join(
+                std::path::Path::new(&file)
+                    .file_name()
+                    .expect("a generated file has a name"),
+            );
+            std::fs::write(&written, text).expect("write a generated file");
+            sources.push(written);
+        }
+    }
+    let driver = dir.path().join("Driver.kt");
+    std::fs::write(&driver, KOTLIN_DRIVER).expect("write the driver");
+    sources.push(driver);
+    sources.extend(common::kotlin::forge_runtime_sources());
+    let jar = dir.path().join("driver.jar");
+    let built = common::kotlin::kotlinc(&kotlinc)
+        .args(["-Werror", "-include-runtime", "-d"])
+        .arg(&jar)
+        .args(&sources)
+        .output()
+        .expect("kotlinc runs");
+    assert!(
+        built.status.success(),
+        "the generated classes and the driver compile under -Werror:\n{}{}",
+        String::from_utf8_lossy(&built.stdout),
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = std::process::Command::new(java)
+        .arg("-cp")
+        .arg(&jar)
+        .arg("DriverKt")
+        .output()
+        .expect("the driver runs");
+    assert!(
+        ran.status.success(),
+        "the driver's checks hold:\n{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
 }

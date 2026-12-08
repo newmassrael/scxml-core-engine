@@ -205,6 +205,10 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
                 }
             }
             (ElementId::Flag { .. }, Derive::VariantTag | Derive::ParentTag(_)) => {}
+            // docs/adr/0100 §3: the one value the document fixes, whole in a
+            // field the value holds no property of, or in a flag of a carrier
+            // the value presents whole.
+            (ElementId::Field(_) | ElementId::Flag { .. }, Derive::Fixed { .. }) => {}
             (element, _) => forms.push(format!(
                 "element '{element}': an element the encode derives other than a length \
                  or a presence flag"
@@ -432,12 +436,18 @@ fn derived_numbers(plan: &EncodePlan<'_>) -> BTreeSet<String> {
         .collect()
 }
 
-/// The fields of `plan` whose value the encode derives whole: a number, or the
-/// tag of the arm of the codec's variant the value holds.
+/// The fields of `plan` whose value the encode derives whole: a number, the
+/// tag of the arm of the codec's variant the value holds, or the one value the
+/// document fixes the field to (docs/adr/0100 §3).
 fn derived_fields(plan: &EncodePlan<'_>) -> BTreeSet<String> {
     plan.derivations
         .iter()
-        .filter(|derived| matches!(derived.by, Derive::Number(_) | Derive::VariantTag))
+        .filter(|derived| {
+            matches!(
+                derived.by,
+                Derive::Number(_) | Derive::VariantTag | Derive::Fixed { .. }
+            )
+        })
         .filter_map(|derived| match &derived.element {
             ElementId::Field(id) => Some(id.clone()),
             _ => None,
@@ -2175,6 +2185,29 @@ fn encode_source(
             // Set by the walk of the chain that holds the entry, through the
             // entry codec's overrides, not here.
             (ElementId::Flag { .. }, Derive::ChainContinuation) => {}
+            // docs/adr/0100 §3: the one value the document fixes, whatever the
+            // source presents. A field fixed whole is the number its frame
+            // holds, an enum's as its carrier ([`fixed_field_as_read`]), which
+            // the writes below read as they read a derived number.
+            (ElementId::Field(id), Derive::Fixed { value }) => {
+                let field = carrier_field(plan, id);
+                body.push_str(&format!(
+                    "val _d_{} = {}\n",
+                    l.codec_field_id(id),
+                    fixed_number(*value, &fixed_field_as_read(l, field).sce_type)
+                ));
+            }
+            // A fixed flag is folded into its carrier over the bits the source
+            // presents there, as any derived flag is.
+            (ElementId::Flag { field, flag }, Derive::Fixed { value }) => {
+                folds.entry(field.clone()).or_default().push(fold_bits(
+                    plan,
+                    l,
+                    field,
+                    flag,
+                    &format!("0x{value:X}uL"),
+                ));
+            }
             _ => unreachable!("`unlowered` prints no other derivation"),
         }
     }
@@ -2520,17 +2553,29 @@ fn encode_source(
         body.push_str("val _f = mutableListOf<Byte>()\nval _s = MutableListSink(_f)\n");
     }
     let endian = plan.model.default_endian;
+    // docs/adr/0100 §3: a field the document fixes is written as the number
+    // its local holds, an enum's as its carrier ([`fixed_field_as_read`]):
+    // every other field is written as its own type.
     for write in &plan.program {
         match write {
             Write::Whole(field) => {
-                for byte in encode_whole_field_read_as(field, endian, &read(field), l) {
+                let written_as = fixed_field_as_read(l, field);
+                for byte in encode_whole_field_read_as(&written_as, endian, &read(field), l) {
                     body.push_str(&written(&format!("{sink}.writeU8({byte})")));
                 }
             }
             Write::Byte { pieces, .. } => {
+                let written_as: Vec<_> = pieces
+                    .iter()
+                    .map(|(field, piece)| (fixed_field_as_read(l, field), *piece))
+                    .collect();
+                let pieces: Vec<(&CodecField, Piece)> = written_as
+                    .iter()
+                    .map(|(field, piece)| (field.as_ref(), *piece))
+                    .collect();
                 body.push_str(&written(&format!(
                     "{sink}.writeU8({})",
-                    encode_byte_read_by(pieces, l, &read)
+                    encode_byte_read_by(&pieces, l, &read)
                 )));
             }
             Write::Tail { field, pad } => {
@@ -2548,9 +2593,10 @@ fn encode_source(
                 )));
             }
             Write::Streamed { field, guard, list } => {
+                let written_as = fixed_field_as_read(l, field);
                 let write = match &field.bit_size {
                     BitSize::Fixed { .. } => {
-                        encode_whole_field_read_as(field, endian, &read(field), l)
+                        encode_whole_field_read_as(&written_as, endian, &read(field), l)
                             .iter()
                             .map(|byte| written(&format!("{sink}.writeU8({byte})")))
                             .collect::<String>()
@@ -2564,7 +2610,7 @@ fn encode_source(
                         written(&format!(
                             "{sink}.write{}({})",
                             varint.pascal(l.lang),
-                            l.codec_carrier_expr(&field.sce_type, &read(field))
+                            l.codec_carrier_expr(&written_as.sce_type, &read(field))
                         ))
                     }
                     BitSize::Tail | BitSize::LengthRef { .. } => written(&format!(
@@ -2865,10 +2911,28 @@ const ARM_TAG_LOCAL: &str = "_t_body";
 const UNKNOWN_TAG_WIDE: &str = "wide";
 
 /// `value`, of the unsigned integer type `ty`, as a `ULong`.
-fn ulong_of(value: &str, ty: &SceType) -> String {
+pub(super) fn ulong_of(value: &str, ty: &SceType) -> String {
     match ty {
         SceType::Uint64 => value.to_string(),
         _ => format!("{value}.toULong()"),
+    }
+}
+
+/// The number `value` the document fixes a field to (docs/adr/0100 §3), as a
+/// value of `ty`, the integer type the field is read and written as: an
+/// unsigned literal of the type, or one converted to it, since Kotlin types an
+/// unsigned literal `UInt` or `ULong` and no narrower.
+fn fixed_number(value: u64, ty: &SceType) -> String {
+    match ty {
+        SceType::Uint8 => format!("0x{value:X}u.toUByte()"),
+        SceType::Uint16 => format!("0x{value:X}u.toUShort()"),
+        SceType::Uint32 => format!("0x{value:X}u"),
+        SceType::Uint64 => format!("0x{value:X}uL"),
+        SceType::Int8 => format!("0x{value:X}u.toByte()"),
+        SceType::Int16 => format!("0x{value:X}u.toShort()"),
+        SceType::Int32 => format!("0x{value:X}u.toInt()"),
+        SceType::Int64 => format!("0x{value:X}uL.toLong()"),
+        _ => unreachable!("a field the document fixes is read as an integer"),
     }
 }
 
