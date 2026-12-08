@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0100 §3): a fixed flag and a fixed VLE
+     field. Every frame holds header.kind = 0, header.magic = 0xA and
+     version = 300: the encode writes them and the decode refuses a frame that
+     holds another (fixed-value-mismatch), the VLE compared by its value. None
+     of the three is a member of the value; header is presented whole, with
+     ack the value's own.
+
+     Wire shape:
+       header   uint8: kind bit 0 (fixed 0), magic bits 1..4 (fixed 0xA),
+                ack bit 5
+       version  VLE u16, fixed 300 (0xAC 0x02)
+       payload  uint8
+
+     The arm 0x00 of codec_fixed_parent, whose peeked byte reads kind: the
+     fixed value is the constant the parent's arm is held to. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_fixed">
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="1" fixed="0"/>
+      <sce:flag name="magic" bit="1" width="4" fixed="0xA"/>
+      <sce:flag name="ack" bit="5" width="1"/>
+    </sce:flags>
+    <sce:field id="version" sce:type="uint16" sce:byte="1" sce:bit-size="vle" sce:fixed="300"/>
+    <sce:field id="payload" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
+  </datamodel>
+</scxml>
