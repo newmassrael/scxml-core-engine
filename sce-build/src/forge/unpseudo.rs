@@ -2180,15 +2180,20 @@ fn parse_stmt(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<AlgorithmStmt, Pars
     }
     if let Some(rest) = t.strip_prefix("while ") {
         let rest = rest.trim_end_matches(':');
-        let (max_iter, cond) = match rest.strip_prefix("max ") {
-            Some(after) => {
-                let (n, c) = after.split_once(' ').ok_or_else(|| ParseError {
-                    line: line.number,
-                    why: "a while bound needs `max <n> <cond>`".to_string(),
-                })?;
-                (n.parse().ok(), c)
-            }
-            None => (None, rest),
+        let needs = || ParseError {
+            line: line.number,
+            why: "a while bound needs `max <n> <cond>` or `max [<bound>] <cond>`".to_string(),
+        };
+        // A bound of bound parameters is written in its brackets
+        // (docs/adr/0192, D1), a number as it is.
+        let (max_iter, cond) = if let Some(after) = rest.strip_prefix("max [") {
+            let (written, c) = after.split_once("] ").ok_or_else(needs)?;
+            (Some(Bound::read(written).map_err(|_| needs())?), c)
+        } else if let Some(after) = rest.strip_prefix("max ") {
+            let (n, c) = after.split_once(' ').ok_or_else(needs)?;
+            (n.parse().ok().map(Bound::of), c)
+        } else {
+            (None, rest)
         };
         return Ok(AlgorithmStmt::While {
             cond: undo(cond, line.number)?,

@@ -3614,7 +3614,10 @@
                 minOccurs="0" maxOccurs="unbounded"/>
       </xs:sequence>
       <xs:attribute name="cond" type="xs:string" use="required"/>
-      <xs:attribute name="max-iter" type="xs:nonNegativeInteger"/>
+      <!-- The most passes the loop takes: a non-negative integer, or in a
+           generic an expression of its bound parameters ($N, ($N + 4) / 5),
+           which each instance writes as its number (docs/adr/0192). -->
+      <xs:attribute name="max-iter" type="xs:string"/>
     </xs:complexType>
   </xs:element>
 

@@ -6378,17 +6378,18 @@ pub enum AlgorithmStmt {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         else_body: Option<Vec<AlgorithmStmt>>,
     },
-    /// `<sce:while cond="..." max-iter="N">...</sce:while>` — counted
-    /// loop. `max_iter = None` is allowed only when the `cond`
-    /// expression bounds itself; the MCU-side `algorithm/while-unbounded`
-    /// rejection is not implemented until a consumer needs it.
+    /// `<sce:while cond="..." max-iter="N">...</sce:while>`: a loop of at
+    /// most `max_iter` passes (docs/adr/0169, D2). The bound is a number, or
+    /// in a generic an expression of its bound parameters (docs/adr/0192, D1),
+    /// which each instance writes as its number (D4). `None` where the loop
+    /// states none, which no model of the algorithm is written for.
     While {
         cond: String,
         #[serde(skip)]
         cond_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
         body: Vec<AlgorithmStmt>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        max_iter: Option<u32>,
+        max_iter: Option<crate::forge::value_type::Bound>,
     },
     /// `<sce:foreach item="b" in="data">...</sce:foreach>` — iterate
     /// over a collection. Lowers to a counted byte-loop on `bytes`-typed

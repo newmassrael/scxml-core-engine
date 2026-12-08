@@ -1484,9 +1484,10 @@ impl At {
             return Ok(Some(written.to_string()));
         }
         let local = node.tag_name().name();
-        // The bound a generic hands its own import, a parameter or an
-        // expression of them, as its number (docs/adr/0192, D1 and D4).
-        if sce_element && local == "bound-arg" && attr.name() == "bound" {
+        // The bound a generic hands its own import, and the most passes a
+        // loop of it takes, a parameter or an expression of them, as its
+        // number (docs/adr/0192, D1 and D4; docs/adr/0169, D2).
+        if crate::forge::type_param::holds_a_bound(local, sce_element, attr) {
             if let Ok(bound) = Bound::read(value) {
                 let at = self.bound_at(&bound)?;
                 if bound.expr.is_some() && at.expr.is_none() {

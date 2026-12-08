@@ -2740,7 +2740,7 @@ mod tests {
             cond: cond.into(),
             cond_spelling: None,
             body,
-            max_iter: Some(max_iter),
+            max_iter: Some(crate::forge::value_type::Bound::of(max_iter)),
         }
     }
 
