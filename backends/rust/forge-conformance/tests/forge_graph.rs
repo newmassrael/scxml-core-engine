@@ -21,6 +21,12 @@
 //! - `a_run_shorter_than_its_limits_is_refused_where_it_is_lent`: a working
 //!   storage made over runs too short for its limits is refused where it is
 //!   made (D6).
+//! - `a_working_storage_is_chosen_by_the_storage_of_the_tables`: the storage a
+//!   machine's own storage chooses, written where it lives and lent through
+//!   the one spelling a generated statement uses, answers in each (D6).
+//! - `a_cycle_is_written_into_a_list_of_another_type_by_its_crossing`: the
+//!   witness cycle written into a list of the keys' type and, each key
+//!   crossed, into a list of another.
 //!
 //! Gated on `alloc`: a text key is a `String`, and the graphs of the bound's
 //! test keep their tables on the heap.
@@ -34,7 +40,7 @@ use serde_json::{json, Value};
 
 use sce_forge_runtime::graph::{
     sweep, sweep_one_table, GraphLimits, GraphRuns, GraphScratch, GraphStore, GraphWork,
-    HeapGraphStore, Ranked, ScratchRefused,
+    GraphWorking, HeapGraphStore, Ranked, ScratchRefused, WorkingStore,
 };
 use sce_portable_bytes::{
     BoundedList, BoundedMap, BoundedSet, Heap, Inline, KeyAtom, Linear, MapKey, MapSeed, MapStorage,
@@ -680,4 +686,99 @@ fn a_run_shorter_than_its_limits_is_refused_where_it_is_lent() {
             arcs: 6
         }
     );
+}
+
+/// The vertices `1` reaches over `1 -> 2 -> 3` with `4` apart, searched twice
+/// in the working storage the storage `W` chooses, written where it lives.
+fn reached_in_the_storage_of<W: GraphWorking>() -> Vec<u64> {
+    let mut nodes = BoundedSet::<u64, VB, Inline>::with_seed(SEED);
+    for key in [4u64, 3, 2, 1] {
+        nodes.put(key);
+    }
+    let mut edges = BoundedMap::<u64, Link<u64>, EB, Inline>::with_seed(SEED);
+    edges.put(
+        10,
+        Link {
+            a: 1,
+            b: 2,
+            weight: 1,
+        },
+    );
+    edges.put(
+        11,
+        Link {
+            a: 2,
+            b: 3,
+            weight: 1,
+        },
+    );
+    let mut slot = std::mem::MaybeUninit::<W::Store<VB, EB, AB>>::uninit();
+    // SAFETY: the slot is valid for writes of the storage and aligned for it,
+    // and holds nothing to drop.
+    unsafe { <W::Store<VB, EB, AB> as WorkingStore>::write_new(slot.as_mut_ptr()) };
+    // SAFETY: the storage was written a line above.
+    let mut store = unsafe { slot.assume_init() };
+    let mut reached = BoundedSet::<u64, VB, Inline>::with_seed(SEED);
+    for _ in 0..2 {
+        let mut ranked = Ranked::new(
+            &nodes,
+            &edges,
+            |_, row, vertex| vertex.of(&row.a),
+            |_, row, vertex| vertex.of(&row.b),
+            |_, row| row.weight,
+            false,
+            store.lend(&nodes, &edges, false),
+        );
+        ranked.breadth_first([1u64].iter());
+        ranked.write_reached(&mut reached);
+    }
+    reached.iter().copied().collect()
+}
+
+#[test]
+fn a_working_storage_is_chosen_by_the_storage_of_the_tables() {
+    assert_eq!(reached_in_the_storage_of::<Inline>(), [1, 2, 3]);
+    assert_eq!(reached_in_the_storage_of::<Linear>(), [1, 2, 3]);
+    assert_eq!(reached_in_the_storage_of::<Heap>(), [1, 2, 3]);
+    // The storage built by value is the one written in place.
+    let mut built = <<Inline as GraphWorking>::Store<VB, EB, AB> as WorkingStore>::new();
+    assert_eq!(
+        built.scratch().limits(),
+        GraphLimits {
+            vertices: VB,
+            entries: EB,
+            arcs: AB
+        }
+    );
+}
+
+#[test]
+fn a_cycle_is_written_into_a_list_of_another_type_by_its_crossing() {
+    // 1 -> 2 -> 1, and 3 after 2.
+    let mut nodes = BoundedSet::<u64, VB, Inline>::with_seed(SEED);
+    for key in [3u64, 2, 1] {
+        nodes.put(key);
+    }
+    let mut edges = BoundedMap::<u64, Link<u64>, EB, Inline>::with_seed(SEED);
+    for (key, a, b) in [(10u64, 1u64, 2u64), (11, 2, 1), (12, 2, 3)] {
+        edges.put(key, Link { a, b, weight: 1 });
+    }
+    let mut store = GraphStore::<VB, EB, AB>::new();
+    let mut ranked = Ranked::new(
+        &nodes,
+        &edges,
+        |_, row, vertex| vertex.of(&row.a),
+        |_, row, vertex| vertex.of(&row.b),
+        |_, row| row.weight,
+        false,
+        store.scratch(),
+    );
+    ranked.topological_order();
+    assert!(!ranked.acyclic());
+    let mut keys = BoundedList::<u64, VB, Inline>::new();
+    ranked.write_cycle(&mut keys);
+    assert_eq!(keys.as_slice(), [1, 2]);
+    let mut crossed = BoundedList::<String, VB, Inline>::new();
+    ranked.write_cycle_by(&mut crossed, |key| format!("v{key}"));
+    assert_eq!(crossed.as_slice(), ["v1".to_string(), "v2".to_string()]);
 }

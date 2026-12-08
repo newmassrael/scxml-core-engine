@@ -30,7 +30,7 @@ pub mod core;
 pub use self::adapter::HeapGraphStore;
 pub use self::adapter::{
     sweep, sweep_one_table, Distance, GraphLimits, GraphRuns, GraphScratch, GraphStore, GraphTable,
-    Marked, Numbering, PrunedTable, Ranked, ScratchRefused,
+    GraphWorking, Marked, Numbering, PrunedTable, Ranked, ScratchRefused, WorkingStore,
 };
 pub use self::core::{GraphWork, FOUND, NONE, SETTLED, UNSEEN};
 
