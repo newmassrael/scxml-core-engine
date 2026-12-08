@@ -194,6 +194,29 @@ fn a_record_names_its_storage_only_where_it_holds_a_sequence() {
     );
 }
 
+/// The password seam states the hash beside the check (docs/adr/0170, the
+/// amendment of 2026-12-09): the operation `hash` answers its record held
+/// inline, and the world gives the two calls a body proves it by, `admit` and
+/// `make`, beside the function `matches` both operations apply. Red if the
+/// operation or either call is dropped from `stdlib/auth/password.scxml`, or
+/// the record `password_hashed` stops being read as one that holds a text.
+#[test]
+fn the_password_seam_hashes_a_password_and_checks_it() {
+    let password =
+        generate("auth/password.scxml", "password", Language::Rust).expect("the Rust unit");
+    holds(
+        &password,
+        &[
+            "use super::password_hashed;",
+            "fn admit(&mut self) -> password_hash_outcome::PasswordHashOutcome;",
+            "fn make(&mut self, password: &PasswordText1024) -> PasswordText128;",
+            "fn hash(&mut self, world: &mut W, password: &PasswordText1024) \
+             -> password_hashed::PasswordHashedPayload<::sce_forge_runtime::portable::Inline>;",
+            "fn verify(&mut self, world: &mut W, ",
+        ],
+    );
+}
+
 /// The C11 header of the MAC declares the function `hmac` as a call of the
 /// world and the operation as answering its record. Red if C11 stops
 /// generating a seam of a function or of a record of a byte string.

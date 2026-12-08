@@ -429,6 +429,12 @@ pub const SEAMS: &[StandardSeam] = &[
         success: "done",
     },
     StandardSeam {
+        invoke_type: "sce-host-password-hash",
+        seam: "sce:std/auth/password.scxml",
+        operation: "hash",
+        success: "hashed",
+    },
+    StandardSeam {
         invoke_type: "sce-host-password-verify",
         seam: "sce:std/auth/password.scxml",
         operation: "verify",
@@ -1236,6 +1242,7 @@ mod tests {
                 "sce-host-mac",
                 "sce-host-credential-issue",
                 "sce-host-credential-revoke",
+                "sce-host-password-hash",
                 "sce-host-password-verify",
             ]
         );
