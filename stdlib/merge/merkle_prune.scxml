@@ -46,7 +46,8 @@
       <sce:var name="kept" type="bool" init="true"/>
       <sce:var name="d" type="uint32" init="x.depth"/>
       <sce:var name="p" type="uint64" init="x.prefix"/>
-      <sce:while cond="kept &amp;&amp; d &gt;= 1">
+      <!-- One pass for each depth from x's, at most 30, down to 1. -->
+      <sce:while cond="kept &amp;&amp; d &gt;= 1" max-iter="30">
         <sce:var name="after" type="uint32" init="0"/>
         <sce:foreach item="y" in="nodes">
           <sce:if cond="y.depth === d &amp;&amp; (d === 1 || y.prefix / 3 === p / 3) &amp;&amp; y.prefix &gt; p">

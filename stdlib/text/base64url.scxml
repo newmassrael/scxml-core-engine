@@ -43,7 +43,9 @@
     <sce:var name="out" type="string[(4 * $N + 2) / 3]"/>
     <sce:var name="n" type="uint32" init="len(data)"/>
     <sce:var name="i" type="uint32" init="0"/>
-    <sce:while cond="i &lt; n">
+    <!-- A pass for each group of up to three bytes: at most (N + 2) / 3
+         (docs/adr/0169, D2). -->
+    <sce:while cond="i &lt; n" max-iter="($N + 2) / 3">
       <!-- Up to three bytes in the 24 bits of `group`, the first one highest,
            and the characters they make: 2, 3 or 4. A byte is widened into a
            uint32 before it is shifted, since a shift wraps at its operand's
@@ -67,7 +69,7 @@
       <!-- Each six bits, most significant first, as its character: A-Z for
            0-25, a-z for 26-51, 0-9 for 52-61, '-' for 62 and '_' for 63. -->
       <sce:var name="k" type="uint32" init="0"/>
-      <sce:while cond="k &lt; chars">
+      <sce:while cond="k &lt; chars" max-iter="4">
         <sce:var name="v" type="uint32" init="(group &gt;&gt; (18 - 6 * k)) &amp; 63"/>
         <sce:var name="c" type="uint32" init="v &lt; 26 ? 65 + v : (v &lt; 52 ? 71 + v : (v &lt; 62 ? v - 4 : (v === 62 ? 45 : 95)))"/>
         <sce:append target="out" expr="c"/>
