@@ -1888,3 +1888,48 @@ left the rest to the coupling. It is decided here.
 - **What remains**: as before, the send's lowering and the machine talking to itself over a loopback link. No host
   reads a deployment's endpoints from SCE yet, of `bind` or of `listeners`: the deployment states them and the
   build holds them to the link's document, and the host binds what it states.
+
+## Amendment, 2026-12-08: the Rust machine sends over a link
+
+The amendment that reads the send left its lowering to each lane. The Rust lane writes it now. What the statement
+does was decided there; what was left open is who holds the instance the frame is handed to, and how the machine
+reaches it.
+
+- **The host holds the instance, and registers one sender for each link.** The machine keeps the table of a link's
+  handles and never the instances: a generated link is typed by its driver and its world, which the host chooses, and
+  the engine is typed by neither. So a send is served the way a dial is, by a registration:
+  `engine.register_link_sender::<K>(sender)`, `K` the machine's type of the link, `sender` handed the handle of the
+  instance and the value and answering what the instance's own `send` answers. Rejected: the engine owning the
+  instances, which would give every engine the type of every driver below it; and a queue of values the host drains
+  after the macrostep, which cannot tell the statement whether the frame was taken, and D3 says the failure is the
+  statement's.
+- **The sender is typed by the link.** The machine's type of each link it sends over implements `LinkSends`, whose
+  `Sent` is the link's `Outbound` and whose `Refused` is its `SendError`, so a sender is handed the value its
+  instance encodes and no host converts one. The engine keeps the senders of links of different types side by side
+  as values of any type and finds one by the link's position; a link names its `Sent`, the `Outbound` at the
+  lifetime that outlives every borrow, since what the engine keeps can borrow nothing.
+- **The table is asked before the sender.** A handle the machine's table no longer holds fails the send as
+  `staleLink` and the sender is not called, so a host is never handed a handle of an instance the machine was told
+  is closed. A link no sender is registered for is the send no host serves, `error.execution`
+  (`processorUnregistered`).
+- **The machine's type of the link names what a failure raises.** The statement calls its `send`, which maps the
+  link's own refusal to the reason: the pool's to `poolExhausted`, the codec's to `encodeRefused`, the driver's
+  `Backpressure` to `backpressureDrop`, its `Oversize` to `pastLimit`, and anything else of the driver to
+  `sendFailed`. An event is raised only where the document names it, as every platform error is.
+- **A value is made before the sender is asked.** A field's value that can fail as it is evaluated is evaluated
+  first, where its failure is received: it raises `error.execution`, sends nothing and ends the block (§scxml-4.9).
+- **A send is no step of the table.** It opens and closes nothing, so the observer of the table is told nothing of
+  it, and `LinkChannel.tla` and the recorded runs are as they were.
+- **Under the drive, the host cannot hand a frame to the instance it is pumping.** The sender is called inside the
+  macrostep, and under the drive (D2) the macrostep runs inside the pump's call of the instance the event came
+  from. A Rust host reaches an instance through one exclusive owner, so within that call it holds the instance
+  already. Such a host answers a send over that same instance as backpressure, which the machine is told as any
+  dropped frame, or posts the row's event instead of handing it on, so the send runs at the engine's next step, the
+  pump having returned. A send over any other instance is served as it stands. Rejected: putting the send off until
+  the pump returns inside the engine, which again leaves the statement without its outcome.
+- **The fixtures**: `link_events_speaker.scxml` gains a field given by an expression that can fail (`window + 1`)
+  and the event that makes it fail, and a transition on `pooled.frame`, so both links' rows are received.
+- **What is written**: the sender and its service in the Rust runtime; the `Sent` of a Rust link; the lowering
+  (`a_statechart_sends_over_a_link_it_holds`, `link_event_paths`); and the machine compiled and run as its host
+  serves it, each failure by its cause (`forge_link_sends`).
+- **What remains**: the statement's lowering in C11, and the machine talking to itself over a loopback link.

@@ -38,6 +38,15 @@
 //! observer ([`EngineState::set_link_observer`]). A host's own close of an
 //! instance posts `closed` too ([`EngineState::close_link`]).
 //!
+//! **The machine sends over an instance** (`<send type="sce:link">`, D3, as
+//! amended 2026-12-08): the statement hands one value of a row of the link to
+//! the instance its handle names ([`EngineState::send_link`]). The table is
+//! asked first, so a stale handle sends nothing; a handle it holds is handed,
+//! with the value, to the sender the host registered for the link
+//! ([`EngineState::register_link_sender`]), which answers before the
+//! statement ends. The value and the answer are the link's own types
+//! ([`LinkSends`]), so the sender is the instance's own `send`.
+//!
 //! A saved state holds each entry's generation and whether it was open, never
 //! an instance: a restore closes every entry that was open, its generation
 //! advanced so each saved handle that named it is stale, and posts `closed`
@@ -50,6 +59,7 @@
 //! A table lives in the engine's `std` profile, which runs host-run
 //! invocations and writes the JSON of the records the table's events carry.
 
+use std::any::Any;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -122,6 +132,43 @@ pub trait Listened: LinkKind {
     /// The name the link declares for `listener`, which the event of the open
     /// carries it as.
     fn listener_name(listener: Self::Listener) -> &'static str;
+}
+
+/// A link a machine sends over (`<send type="sce:link">`, docs/adr/0111, D3,
+/// as amended 2026-12-08), in the link's own types. The generated machine
+/// declares it for each link a statement of its document sends over.
+pub trait LinkSends: LinkKind {
+    /// One value of a row of the link, as a send hands it to an instance: the
+    /// link's own `Sent`, which borrows nothing.
+    type Sent: 'static;
+    /// Why an instance did not hand a value's frame to its driver: the link's
+    /// own `SendError`.
+    type Refused: 'static;
+}
+
+/// The sender a host registers for one link: handed the handle of an instance
+/// the machine's table holds and the value a send hands it, it answers whether
+/// the instance's driver took the frame.
+pub type LinkSender<K> = Box<
+    dyn FnMut(SlotIndex, &<K as LinkSends>::Sent) -> Result<(), <K as LinkSends>::Refused> + Send,
+>;
+
+/// A [`LinkSender`] as the engine keeps it beside the senders of the other
+/// links, whose types differ: what it is, until a send of its link names it.
+type HeldSender = Box<dyn Any + Send>;
+
+/// Why a send over a link handed no frame to a driver
+/// ([`EngineState::send_link`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkSendFailure<R> {
+    /// The machine's table no longer holds the instance the handle names, so
+    /// no sender was asked.
+    Stale,
+    /// The host registered no sender for the link.
+    Unserved,
+    /// The sender answered that the instance did not send, with the link's
+    /// own reason.
+    Refused(R),
 }
 
 /// The facts of an instance the host opened, as the record
@@ -543,12 +590,15 @@ pub(crate) struct Claim {
 }
 
 /// What an engine keeps of the links its document imports: the table, the
-/// dialers the host registered, the handle events queued and not yet taken,
-/// the one being taken, and the observer told each step.
+/// dialers and the senders the host registered, the handle events queued and
+/// not yet taken, the one being taken, and the observer told each step.
 #[derive(Default)]
 pub(crate) struct Links {
     pub(crate) table: LinkTable,
     dialers: Option<SharedDialers>,
+    /// The sender of each link, by the link's position; empty until the host
+    /// registers the first.
+    senders: Vec<Option<HeldSender>>,
     claims: Vec<Claim>,
     taking: Option<Claim>,
     observer: Option<Box<dyn ContractObserver + Send>>,
@@ -819,6 +869,53 @@ impl<P: StatePolicy> EngineState<P> {
         );
         self.post_closed(K::AT, CloseReason::from(cause));
         true
+    }
+
+    /// Register `sender` for the link `K`, replacing any registered for it
+    /// (docs/adr/0111, D3, as amended 2026-12-08): each value a
+    /// `<send type="sce:link">` of the machine hands an instance of `K` is
+    /// handed to it with the instance's handle, inside the macrostep the
+    /// statement runs in, and what it answers is the statement's outcome. So
+    /// it hands the frame to the instance's driver and does not wait. A send
+    /// over a link the host registered no sender for raises
+    /// `error.execution`, as a send to a processor no host registered does.
+    pub fn register_link_sender<K: LinkSends<Policy = P>>(
+        &mut self,
+        sender: impl FnMut(SlotIndex, &K::Sent) -> Result<(), K::Refused> + Send + 'static,
+    ) {
+        let senders = &mut self.links.senders;
+        if senders.len() != P::LINK_KINDS.len() {
+            senders.resize_with(P::LINK_KINDS.len(), || None);
+        }
+        let sender: LinkSender<K> = Box::new(sender);
+        if let Some(held) = senders.get_mut(K::AT) {
+            *held = Some(Box::new(sender));
+        }
+    }
+
+    /// Hand `value`, one value of a row of the link `K`, to the instance
+    /// `handle` names, through the sender the host registered for `K`: the
+    /// call a generated `<send type="sce:link">` makes (docs/adr/0111, D3).
+    /// The table is asked first, so a sender is never handed the handle of an
+    /// instance the machine no longer holds.
+    pub fn send_link<K: LinkSends<Policy = P>>(
+        &mut self,
+        handle: SlotIndex,
+        value: &K::Sent,
+    ) -> Result<(), LinkSendFailure<K::Refused>> {
+        if !self.links.table.holds(P::LINK_KINDS, K::AT, handle) {
+            return Err(LinkSendFailure::Stale);
+        }
+        let Some(sender) = self
+            .links
+            .senders
+            .get_mut(K::AT)
+            .and_then(Option::as_mut)
+            .and_then(|held| held.downcast_mut::<LinkSender<K>>())
+        else {
+            return Err(LinkSendFailure::Unserved);
+        };
+        sender(handle, value).map_err(LinkSendFailure::Refused)
     }
 
     /// The dial a start of `DIAL_TYPE` running under `token` is, if any.

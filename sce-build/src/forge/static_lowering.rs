@@ -1676,6 +1676,39 @@ pub struct ReturnedMap<'a> {
     pub failed: &'a str,
 }
 
+/// A send over a link (`<send type="sce:link">`, docs/adr/0111, D3, as
+/// amended 2026-12-08), as the walk lowered its parts, for a target to spell
+/// ([`StaticTarget::link_send`]): one value of a row of a link the document
+/// imports, handed to the instance a handle names. Where the document's
+/// imports were resolved, the statement was held to the link, the row and the
+/// fields of the row's value ([`crate::forge::link_send::resolve`]).
+pub struct LinkSend<'a> {
+    /// The machine that sends.
+    pub machine: &'a str,
+    /// The link the handle is of, as the document imports it.
+    pub kind: &'a crate::model::LinkKind,
+    /// The row: the event its `<sce:outbound>` declares.
+    pub event: &'a str,
+    /// The name the document of the row's codec gives itself, whose value the
+    /// statement says.
+    pub codec: &'a str,
+    /// The id the statement writes, which its failure carries as
+    /// `_event.sendid`; none where it writes none.
+    pub id: Option<&'a str>,
+    /// The slot of the handle, lowered.
+    pub slot: &'a str,
+    /// The generation of the handle, lowered.
+    pub generation: &'a str,
+    /// Each field of the value by its id, in the order the codec declares
+    /// them, with the value its `<param>` gives it, lowered at the field's
+    /// type.
+    pub fields: &'a [(String, String)],
+    /// What runs in place of the send where a field's value failed, as a
+    /// target that raises `error.execution` itself raises it
+    /// ([`MapWrite::failed`]); none where no value can fail.
+    pub value_failed: Option<&'a str>,
+}
+
 /// A map or a set variable a `<sce:call>` lends to be written in place
 /// ([`InPlaceCall::lent`]).
 pub struct LentMap<'a> {
@@ -4077,6 +4110,16 @@ pub trait StaticTarget {
     /// `None` for a target whose machine keeps no table of host handles, which
     /// refuses the statement by name.
     fn host_handle_end(&self, _kind: usize, _slot: &str, _generation: &str) -> Option<String> {
+        None
+    }
+    /// Hand an instance of a link one value of a row
+    /// (`<send type="sce:link">`, docs/adr/0111, D3), as a statement that can
+    /// fail is spelled ([`Self::receiving_statement`]): the machine's table of
+    /// the link is asked first, the sender its host registered is handed the
+    /// value, and a send that failed has raised its error, where the document
+    /// names the event, by the time the statement answers. `None` for a target
+    /// that does not spell the statement, which refuses it by name.
+    fn link_send(&self, _send: &LinkSend<'_>) -> Option<String> {
         None
     }
     /// The value a map or a set variable starts as, empty (docs/adr/0108, D3).
@@ -8338,6 +8381,58 @@ impl StaticTarget for RustTarget {
              {generation}));"
         ))
     }
+    // The machine's type of the link sends (`state_machine.rs.jinja2`): it
+    // asks the engine's table, hands the value to the sender the host
+    // registered, and raises what a failure raises. The value is the link's
+    // own, the row's variant of its `Outbound` over the codec's struct, each
+    // named by the sibling convention. Where a field's value can fail, the
+    // value is made in a closure that is a `Result`, as a statement that can
+    // fail is ([`Self::receiving_statement`]), so a failure sends nothing.
+    fn link_send(&self, send: &LinkSend<'_>) -> Option<String> {
+        let kind = crate::forge::link_dial::rust_kind_type(send.machine, &send.kind.alias);
+        let link = crate::forge::link_coupling::rust_sibling(&send.kind.link);
+        let fields: Vec<String> = send
+            .fields
+            .iter()
+            .map(|(id, value)| format!("{id}: {value}"))
+            .collect();
+        let value = format!(
+            "{} {{ {} }}",
+            crate::forge::link_coupling::rust_sibling(send.codec),
+            fields.join(", ")
+        );
+        let id = match send.id {
+            Some(id) => format!(
+                "::core::option::Option::Some(\"{}\")",
+                filters::escape_rust(id.to_string())
+            ),
+            None => "::core::option::Option::None".to_string(),
+        };
+        let handed = |value: &str| {
+            format!(
+                "{kind}::send(engine, {id}, ::sce_rust_runtime::portable::SlotIndex::new({}, {}), \
+                 &{link}Outbound::{}({value}))",
+                send.slot,
+                send.generation,
+                filters::to_pascal_case(send.event.to_string())
+            )
+        };
+        Some(match send.value_failed {
+            None => handed(&value),
+            Some(failed) => Self::lines(&[
+                "match (|| -> Result<_, sce_forge_runtime::algorithm::AlgorithmError> {"
+                    .to_string(),
+                format!("    Ok({value})"),
+                "})() {".to_string(),
+                format!("    Ok(sce_value) => {},", handed("sce_value")),
+                "    Err(_) => {".to_string(),
+                format!("        {failed}"),
+                "        true".to_string(),
+                "    }".to_string(),
+                "}".to_string(),
+            ]),
+        })
+    }
     // A map or a set starts empty under the next of the seeds its machine draws
     // its maps' from where it is built
     // ([`crate::forge::composed_lowering::rust_empty_map`]): one spelling for
@@ -12193,6 +12288,7 @@ pub fn lower(
                     .map(|at| (var.id.clone(), at))
             })
             .collect(),
+        link_kinds: model.link_kinds.clone(),
     };
 
     let refused = |what: &str, text: &str, refusal: Refusal| {
@@ -16773,6 +16869,11 @@ struct Rewrites<'m> {
     /// kind's position among the document's declarations (docs/adr/0111, D3):
     /// the table a `<sce:handle-end>` of the variable ends its handle in.
     host_handles: BTreeMap<String, usize>,
+    /// The links the document imports, in the order it imports them
+    /// (docs/adr/0111, D3): what a send over one reads its row and the fields
+    /// of the row's value from, by the position the statement holds
+    /// ([`Action::link_send`]).
+    link_kinds: Vec<crate::model::LinkKind>,
 }
 
 impl Rewrites<'_> {
@@ -31065,13 +31166,87 @@ fn lower_action(
                 })?;
             rewrites.note_element(action.spellings.get("handle"), &action.native_code);
         }
-        // docs/adr/0111, D3: a send over a link is a statement of the machine
-        // that keeps the link's table, and no target spells it yet.
+        // docs/adr/0111, D3: a send over a link hands the instance its handle
+        // names one value of a row, made field by field of what the
+        // statement's `<param>`s give, each lowered at its field's type. The
+        // handle is read field by field, as a host handle's is; the link, the
+        // row and the fields were held where the document's imports were
+        // resolved, and each value where the document's expressions were
+        // typed. A value that fails sends nothing, and the send's own
+        // failure is the target's to raise ([`StaticTarget::link_send`]).
         "sce_link_send" => {
-            return Err(GenerateError::unsupported(format!(
-                "{} has no {lang} lowering yet (docs/adr/0111, D3)",
-                crate::forge::link_send::construct(&action.event)
-            )));
+            let construct = crate::forge::link_send::construct(&action.event);
+            let sent = action
+                .link_send
+                .and_then(|kind| rewrites.link_kinds.get(kind))
+                .and_then(|kind| {
+                    let row = kind.transmit.row(&action.event)?;
+                    Some((kind, row.value.as_ref().ok()?))
+                });
+            let Some((kind, value)) = sent else {
+                return Err(GenerateError::unsupported(format!(
+                    "{construct} names no row of a link the document imports that a \
+                     statechart says a value of: the document was read without its imports \
+                     (docs/adr/0111, D3)"
+                )));
+            };
+            let handle = action.targetexpr.trim();
+            reads_payload = reads(&action.targetexpr);
+            let slot = lower(
+                &format!("{handle}.slot"),
+                InferredType::Int {
+                    signed: false,
+                    bits: 32,
+                },
+            )?;
+            let generation = lower(
+                &format!("{handle}.generation"),
+                InferredType::Int {
+                    signed: false,
+                    bits: 64,
+                },
+            )?;
+            if slot.can_fail || generation.can_fail {
+                return Err(GenerateError::unsupported(format!(
+                    "{construct}: the handle `{handle}` is read by an expression that can \
+                     fail, and a handle is read whole from a handle (docs/adr/0111, D1)"
+                )));
+            }
+            let mut fields = Vec::with_capacity(value.fields.len());
+            let mut can_fail = false;
+            for (id, ty) in &value.fields {
+                let Some(param) = action.params.iter().find(|param| param.name == *id) else {
+                    return Err(GenerateError::unsupported(format!(
+                        "{construct}: no <param> gives the field {id} of the value the row \
+                         encodes"
+                    )));
+                };
+                let written = crate::forge::static_datamodel::WireParam::of_param(param).written;
+                reads_payload |= reads(written);
+                let given = lower(written, InferredType::from_sce_type(ty))?;
+                can_fail |= given.can_fail;
+                fields.push((id.clone(), given.text));
+            }
+            let value_failed = can_fail.then(|| failed(construct.clone()));
+            action.native_code = target
+                .link_send(&LinkSend {
+                    machine: rewrites.machine,
+                    kind,
+                    event: &action.event,
+                    codec: &value.codec,
+                    id: Some(action.id.as_str()).filter(|id| !id.is_empty()),
+                    slot: &slot.text,
+                    generation: &generation.text,
+                    fields: &fields,
+                    value_failed: value_failed.as_deref(),
+                })
+                .ok_or_else(|| {
+                    GenerateError::unsupported(format!(
+                        "{construct} has no {lang} lowering yet (docs/adr/0111, D3)"
+                    ))
+                })?;
+            action.native_fails = true;
+            rewrites.note_element(action.spellings.get("targetexpr"), &action.native_code);
         }
         "sce_clear" => {
             let list = action.location.trim();

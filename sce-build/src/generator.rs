@@ -5130,15 +5130,13 @@ fn render_rust(
         model,
         "Rust",
         &static_lowering.enums,
-        |alias| {
-            format!(
-                "{machine_name}Link{}",
-                crate::filters::to_pascal_case(alias.to_string())
-            )
-        },
+        |alias| crate::forge::link_dial::rust_kind_type(&machine_name, alias),
         // The enum's own `sce_name`, which answers the name its document
         // declares for a value.
         |_| "listener.sce_name()".to_string(),
+        // docs/adr/0111, D3: a link the document sends over is named by the
+        // sibling convention, as its coupling names it.
+        crate::forge::link_coupling::rust_sibling,
     )?;
     // docs/adr/0111, D2: the coupling of the links whose rows raise events,
     // through which a host hands the machine each event a pump raises and each
@@ -6264,6 +6262,8 @@ fn render_c11(
                 crate::forge::enum_naming::c11_function_prefix(document)
             )
         },
+        // docs/adr/0111, D3: the prefix the symbols of a link's header carry.
+        |link| crate::filters::to_snake_case(link.to_string()),
     )?;
     // docs/adr/0111, D2: the coupling of the links whose rows raise events,
     // through which a host hands the machine each event a pump raises; none

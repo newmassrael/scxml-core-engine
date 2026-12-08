@@ -347,6 +347,9 @@ fn rust_transmit_path_encodes_into_a_buffer_of_the_largest_encoding() {
     let body = generate(OUTBOUND, Language::Rust).expect("rust link with an outbound row");
     assert_has(&body, "pub enum UdpScoutOutbound {");
     assert_has(&body, "ScoutQuerySend(ScoutFrameCodec),");
+    // What a machine that sends over the link hands the sender its host
+    // registers (docs/adr/0111, D3): the link's own value, borrowing nothing.
+    assert_has(&body, "pub type UdpScoutSent = UdpScoutOutbound;");
     assert_has(
         &body,
         "pub fn send(&mut self, event: &UdpScoutOutbound) -> Result<(), UdpScoutSendError> {",
@@ -365,6 +368,44 @@ fn rust_transmit_path_encodes_into_a_buffer_of_the_largest_encoding() {
         !body.contains("pub fn pump"),
         "a link with no inbound row has no receive path; full source:\n{body}"
     );
+}
+
+/// A note behind the framer's bytes: a name, its length first, then a tag of
+/// the bytes that are left. Its Rust value borrows both from the bytes it was
+/// decoded of, or from its maker.
+const NOTE: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="scout_note">
+  <datamodel>
+    <sce:field id="name_len" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="name" sce:type="string" sce:byte="1" sce:bit-size="length-ref"
+               sce:length-field="name_len" sce:max-size="8"/>
+    <sce:field id="tag" sce:type="bytes" sce:byte="2" sce:bit-size="tail" sce:max-size="4"/>
+  </datamodel>
+</scxml>"##;
+
+/// docs/adr/0111, D3: the value a machine hands the sender its host registers
+/// is kept by the engine's own types, so it borrows nothing: a link whose
+/// outbound value borrows names it at the lifetime that outlives every
+/// borrow. Red if the alias is written without the lifetime the enum takes,
+/// which does not compile, or with one a sender's type cannot name.
+#[test]
+fn rust_a_link_whose_outbound_value_borrows_names_the_sent_value_as_static() {
+    let dir = tempdir().expect("tempdir");
+    fs::write(dir.path().join("scout_frame_codec.scxml"), FRAMER).expect("write framer");
+    fs::write(dir.path().join("scout_note.scxml"), NOTE).expect("write note");
+    let noting = r##"  <sce:import as="scout_note" src="scout_note.scxml" kind="codec"/>
+  <sce:events>
+    <sce:outbound event="scout.note.send" encode="scout_note"/>
+  </sce:events>"##;
+    let files = compile(&link(noting), Language::Rust, dir.path())
+        .expect("rust link with an outbound row whose value borrows");
+    let [(_, body)] = files.as_slice() else {
+        panic!("a link emits one file");
+    };
+    assert_has(body, "pub enum UdpScoutOutbound<'a> {");
+    assert_has(body, "pub type UdpScoutSent = UdpScoutOutbound<'static>;");
 }
 
 /// docs/adr/0111 D4: a send takes its transmit pool by the pool's `TxPool`, so

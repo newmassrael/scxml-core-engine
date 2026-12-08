@@ -10,13 +10,18 @@
     * the host's open of an instance (`spoken.opened`, `pooled.opened`) is
       kept in `peer` and in `lane`;
     * `ask` sends a query over `peer`, its window read from a variable, and
-      counts in `asked`; `tell` sends one over `lane` and counts in `told`;
+      counts in `asked`; `tell` sends one over `lane`, its window one more
+      than the variable, and counts in `told`; `widen` sets the variable to
+      the most its type holds, so the next `tell` gives a window no uint8
+      holds;
     * a frame of message id 9 an instance of `spoken` receives is sent back
       over the instance it came in on, named by the event's own handle, and
-      counted in `echoed`; any other frame is counted in `heard`;
+      counted in `echoed`; any other frame, and every frame an instance of
+      `pooled` receives, is counted in `heard`;
     * a send that fails ends its block, so its count is not made: one the link
       or its instance refuses raises error.communication, counted in
-      `failed`, and one no host serves raises error.execution, counted in
+      `failed`, and one no host serves, or one whose value fails as it is
+      evaluated, which sends nothing, raises error.execution, counted in
       `unserved`.
 
   Each field of a row's value is given by a <param> that names it.
@@ -55,9 +60,12 @@
     <transition event="tell">
       <send type="sce:link" targetexpr="lane" event="pooled.query.send" id="tell">
         <param name="query_id" expr="8"/>
-        <param name="window" expr="window"/>
+        <param name="window" expr="window + 1"/>
       </send>
       <assign location="told" expr="told + 1"/>
+    </transition>
+    <transition event="widen">
+      <assign location="window" expr="255"/>
     </transition>
     <!-- A transition's _event.data is the record of the one event it is on:
          the frame's own handle names the instance the answer goes back over. -->
@@ -69,6 +77,9 @@
       <assign location="echoed" expr="echoed + 1"/>
     </transition>
     <transition event="spoken.frame">
+      <assign location="heard" expr="heard + 1"/>
+    </transition>
+    <transition event="pooled.frame">
       <assign location="heard" expr="heard + 1"/>
     </transition>
     <transition event="error.communication">

@@ -275,6 +275,12 @@ fn no_listener(document: &str) -> String {
     panic!("no link here names a listener, and the name of one of {document} was asked for")
 }
 
+/// What a lane names the types of a link by, as it is asked of a document that
+/// sends over none: it is never asked.
+fn no_send(link: &str) -> String {
+    panic!("no document here sends over a link, and the types of {link} were asked for")
+}
+
 #[test]
 fn a_lane_writes_each_link_by_its_name_and_each_dial_by_its_link() {
     let m = dialer();
@@ -284,6 +290,7 @@ fn a_lane_writes_each_link_by_its_name_and_each_dial_by_its_link() {
         &[],
         |alias| format!("Link{}", alias.len()),
         no_listener,
+        no_send,
     )
     .expect("two links named apart")
     .expect("the document imports links");
@@ -329,7 +336,14 @@ fn a_lane_writes_each_link_by_its_name_and_each_dial_by_its_link() {
 #[test]
 fn two_links_a_lane_names_alike_are_refused() {
     let m = dialer();
-    match table_context(&m, "Rust", &[], |_| "Same".to_string(), no_listener) {
+    match table_context(
+        &m,
+        "Rust",
+        &[],
+        |_| "Same".to_string(),
+        no_listener,
+        no_send,
+    ) {
         Err(GenerateError::UnsupportedFeature { detail, .. }) => {
             assert!(
                 detail.contains("as=\"dialed\"") && detail.contains("as=\"datagram\""),
@@ -351,11 +365,16 @@ fn a_document_that_imports_no_link_imports_none_of_its_records() {
     let m = read_beside(text, &[]).unwrap_or_else(|e| panic!("the document parses: {e:?}"));
     assert!(m.link_kinds.is_empty());
     assert_eq!(m.host_handle_record(LINK_OPENED_SRC), None);
-    assert!(
-        table_context(&m, "Rust", &[], |alias| alias.to_string(), no_listener)
-            .expect("no link to name")
-            .is_none()
-    );
+    assert!(table_context(
+        &m,
+        "Rust",
+        &[],
+        |alias| alias.to_string(),
+        no_listener,
+        no_send
+    )
+    .expect("no link to name")
+    .is_none());
 }
 
 #[test]

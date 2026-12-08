@@ -13301,8 +13301,19 @@ to the link's driver before the statement ends.
   holds a text, a byte string, an enumeration, a list, a record or a value that
   may be absent is the host's to send, and so is every row of a link that
   batches (`<sce:stages>`).
-- **Refused by name** on every backend for now, the Rust and C11 backends among
-  them, until each lowers the statement: `generate/unsupported-feature`.
+- **Rust** lowers it. The machine's type of the link, `<Machine>Link<Alias>`,
+  is the link's `LinkSends`, and the host registers one sender for it
+  (`engine.register_link_sender::<…>(|instance, value| …)`), which is handed
+  the handle of the instance and the value, the link's own `<Link>Sent`, and
+  answers what the instance's `send` answers. The statement asks the machine's
+  table first, so a sender is never handed a handle the table does not hold. A
+  field's value that fails as it is evaluated raises `error.execution` and
+  asks no sender. The sender runs inside the macrostep: a host that pumps an
+  instance under the drive holds it for the pump's call, so it answers a send
+  over that same instance there as backpressure, or posts the row's event
+  instead of handing it on.
+- **Refused by name** on every other backend, the C11 backend among them until
+  it lowers the statement: `generate/unsupported-feature`.
 - **Validation**, each `scxml/static-datamodel-rule`: the statement under any
   other data model; a `target`, an `eventexpr`, a `typeexpr`, a `delay`, a
   `delayexpr`, an `idlocation`, a `namelist`, a `sce:targets`, a `sce:types` or
