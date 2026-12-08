@@ -402,10 +402,12 @@ fn the_c11_post_counts_an_event_its_inbox_has_no_room_for_in_a_tally() {
 /// its table holds whose tally counts any, and the count is taken in the step
 /// that writes the slot, which is the signal's by then. An entry is minted
 /// with its tally opened for the new instance, and the machine holds the
-/// signal's handle to the link's table where it takes the event. Red if the
-/// count is read before the slot is the signal's, if a signal is posted for an
-/// instance the table no longer holds, or if a table is minted past its
-/// tallies.
+/// signal's handle to the link's table where it takes the event. The slot
+/// keeps the signal as its record and no JSON of it (docs/adr/0086, section 8,
+/// item 8). Red if the count is read before the slot is the signal's, if a
+/// signal is posted for an instance the table no longer holds, if a table is
+/// minted past its tallies, or if the writer writes the record's text into
+/// the slot.
 #[test]
 fn the_c11_drain_posts_the_signal_of_each_run_with_its_count() {
     let c11 = c11_of(signalled()).unwrap_or_else(|refused| panic!("it is written: {refused:?}"));
@@ -442,9 +444,11 @@ fn the_c11_drain_posts_the_signal_of_each_run_with_its_count() {
             "_row->link.slot = instance.slot;",
             "_row->link.generation = instance.generation;",
             "_row->lost = sce_link_tally_take(signalled->tally);",
-            "(void)link_events_signalled_wire_signalling_lost(_row, input->as.event.data, \
-             sizeof(input->as.event.data));",
         ],
+    );
+    assert!(
+        !write.contains("_wire_") && !write.contains("_TRACE_PORT"),
+        "the slot keeps the record, and no JSON of it in any build:\n{write}"
     );
     let drain = c11_function(
         &c11,
@@ -515,13 +519,15 @@ fn the_c11_machine_writes_no_seam_a_host_posts_the_signal_through() {
     }
 }
 
-/// docs/adr/0086, section 8.1, as amended 2026-12-08: the event a link signals
-/// its backpressure by is the machine's own input of the slot of `_event.data`
+/// docs/adr/0086, section 8, items 7 and 8: the event a link signals its
+/// backpressure by is the machine's own input of the slot of `_event.data`
 /// whether or not a transition takes it, and says how it arrives. The machine
-/// posts the signal as its typed record, so the record's JSON is written for
-/// the run trace alone and is an input of a build with the trace port. Red if
-/// the event is sized as one any host hands the machine as text, or left out
-/// where no transition takes it.
+/// posts the signal as its typed record, which the entry holds, so no entry
+/// holds its text: the trace port of a build that has one writes it from the
+/// record where it opens the step that takes the signal. Red if the event is
+/// sized as one any host hands the machine as text, left out where no
+/// transition takes it, or missing from the trace port's writer of a machine
+/// whose run trace says its data.
 #[test]
 fn the_c11_slot_of_event_data_holds_a_signal_as_its_machine_s_input() {
     let input = |c11: &str| -> String {
@@ -541,10 +547,27 @@ fn the_c11_slot_of_event_data_holds_a_signal_as_its_machine_s_input() {
         let line = input(c11);
         assert!(
             line.contains("), which a link signals its backpressure by: ")
-                && line.ends_with(" bytes, in a build with the trace port"),
+                && line.ends_with(" bytes of text, which no entry holds"),
             "{line}"
         );
     }
+    let said = sce_build::formal::document_model::events_with_data(&signalled());
+    assert!(
+        said.iter().any(|held| held == LOST),
+        "the run trace says the data of {LOST}: {said:?}"
+    );
+    let written = c11_function(
+        &taken,
+        "SCE_SM_FN static const char *trace_port_coupled_data(link_events_signalled_t *sm) {",
+    );
+    assert!(
+        written.contains(
+            "    case LINK_EVENTS_SIGNALLED_PAYLOAD_SIGNALLING_LOST:\n        \
+             if (!link_events_signalled_wire_signalling_lost(sm->event_data.as.signalling_lost, \
+             sm->trace_data,\n"
+        ),
+        "the trace port writes the signal's text from its record:\n{written}"
+    );
 }
 
 /// The inbox a Rust machine is posted into takes every event, so none is lost

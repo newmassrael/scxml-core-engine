@@ -1321,12 +1321,14 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    text because every producer they have hands them text, which is items 1 to 5 and is right. A lane that comes to
    couple a link holds the record in its queue from the commit that couples it; none owes a step before then.
 
-   **Order.** (a) The C11 entry: the post keeps the bytes, each holder copies what the record says the slot holds,
-   the take aims the views, and the slot is sized by the bounds (`C11DataSlot`, two sizes). (b) The C11 trace
-   port writes a coupled event's text from the record, and neither a post nor a lend writes one for it. (c) A save
-   leaves out an entry that holds a coupled record, in C11 and in Rust. (d) The door refuses a coupled event with
-   no record, in C11 and in Rust, and the C11 reader and buffers go. Each step lands with its tests, and (a) and
-   (b) move the generated text `a_statechart_receives_a_link_s_rows.rs` holds.
+   **Order.** An entry can hold bytes in its slot only once no reader reads the slot of a coupled event as text, so
+   the readers move first, and the steps land in this order. (a) The C11 trace port writes a coupled event's text
+   from the record, and neither a post nor a lend writes one for it: the trace port sizes no slot (`C11DataSlot`,
+   two sizes and `trace_data`). (b) A save leaves out an entry that holds a coupled record, in C11 and in Rust.
+   (c) The C11 entry: the post keeps the bytes, each holder copies what the record says the slot holds, the take
+   aims the views, and the slot is sized by the bounds. (d) The door refuses a coupled event with no record, in C11
+   and in Rust, and the C11 reader and buffers go. Each step lands with its tests, and (a) and (c) move the
+   generated text `a_statechart_receives_a_link_s_rows.rs` holds.
 
 ### 9. Signed values are deterministic CBOR
 

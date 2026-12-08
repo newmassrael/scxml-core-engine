@@ -872,24 +872,18 @@ fn the_c11_machine_posts_each_row_s_event_into_its_inbox() {
         "the post is written where the machine has an inbox:\n{}",
         &c11[inbox..posted]
     );
-    // This machine's readers read an event's typed data alone, so the record's
-    // JSON is written for the run trace, and for nothing else. A function no
-    // build without the trace port calls is marked as one that may go unused.
+    // docs/adr/0086, section 8, item 8: this machine's readers read an event's
+    // typed data alone, so the post keeps each row as its record and writes no
+    // JSON of it, in any build. The writer of that JSON is the trace port's,
+    // and a function no build without the trace port calls is marked as one
+    // that may go unused.
     let writer = c11_function(
         &c11,
         "SCE_SM_FN static void link_events_sessions_post_write_session(",
     );
-    assert_eq!(
-        writer
-            .matches("#if LINK_EVENTS_SESSIONS_TRACE_PORT\n        (void)link_events_sessions_wire_session_")
-            .count(),
-        3,
-        "each row's JSON is written under the trace port alone:\n{writer}"
-    );
-    assert_eq!(
-        writer.matches("_wire_session_").count(),
-        3,
-        "and nowhere else:\n{writer}"
+    assert!(
+        !writer.contains("_wire_session_") && !writer.contains("_TRACE_PORT"),
+        "the post writes no JSON of a row it keeps as its record:\n{writer}"
     );
     for event in ["session_greeting", "session_item", "session_frame"] {
         let wire = format!(
@@ -923,16 +917,122 @@ fn slot_bytes(line: &str) -> u64 {
         .unwrap_or_else(|_| panic!("the size is a number: {line}"))
 }
 
-/// docs/adr/0086, section 8.1, as amended 2026-12-08, and docs/adr/0111, D2:
-/// an event a row of a link raises is the coupling's input of the slot of
-/// `_event.data`, whether or not a transition takes it, since the coupling is
-/// its one producer. The record of each row of the committed document holds no
-/// byte string lent, so its text is written for the run trace alone, and the
-/// header says so.
+/// docs/adr/0086, section 8, item 8: the text of a row's data is written where
+/// it is read. The run trace says the data of each row of the committed
+/// document (docs/adr/0156, D17), so a build with the trace port writes it
+/// where it opens the step that takes the event, internal or external, from
+/// the record every reader reads the event's data through, a record a post
+/// kept and one the drive lent alike, into one buffer the machine holds for
+/// it, as large as the longest of those texts. No entry of a queue holds the
+/// text, so the lend queues none either.
+///
+/// Red if a row's case is missing from the trace port's writer or reads the
+/// entry's text, if the writer is not asked where a step is opened, if the
+/// buffer is smaller than the longest row's text with its NUL, or if the lend
+/// writes the row's JSON into the scratch to queue it.
+#[test]
+fn the_c11_trace_port_writes_the_text_of_a_row_from_its_record() {
+    let m = sessions();
+    let said = sce_build::formal::document_model::events_with_data(&m);
+    for event in EVENTS {
+        assert!(
+            said.iter().any(|held| held == event),
+            "the run trace says the data of {event}: {said:?}"
+        );
+    }
+    let c11 = c11_of(m);
+    let told = c11_function(
+        &c11,
+        "SCE_SM_FN static SCE_C_UNUSED const char *trace_port_event_data(link_events_sessions_t *sm, \
+         const link_events_sessions_event_with_meta_t *evt) {",
+    );
+    assert!(
+        told.contains(
+            "    const char *const coupled = trace_port_coupled_data(sm);\n    \
+             if (coupled != NULL) {\n        return coupled;\n    }\n"
+        ),
+        "the data a step says is asked of the coupling first:\n{told}"
+    );
+    let asked = c11
+        .matches("sce_trace_data(&sm->trace, trace_port_event_data(sm, &evt));")
+        .count();
+    assert!(
+        asked >= 2 && asked == c11.matches("sce_trace_data(").count(),
+        "it is asked wherever a step that takes an event is opened, off either queue:\n{c11}"
+    );
+    let head = "SCE_SM_FN static const char *trace_port_coupled_data(link_events_sessions_t *sm) {";
+    let written = c11_function(&c11, head);
+    assert!(
+        written.contains("    switch (sm->event_data.tag) {\n"),
+        "the writer reads what every reader reads the data through:\n{written}"
+    );
+    for event in ["session_greeting", "session_item", "session_frame"] {
+        let case = format!(
+            "    case LINK_EVENTS_SESSIONS_PAYLOAD_{}:\n        \
+             if (!link_events_sessions_wire_{event}(sm->event_data.as.{event}, sm->trace_data,\n                \
+             sizeof(sm->trace_data))) {{\n            return NULL;\n        }}\n        \
+             return sm->trace_data;\n",
+            event.to_uppercase()
+        );
+        assert!(
+            written.contains(&case),
+            "the writer writes {case}:\n{written}"
+        );
+    }
+    assert!(
+        !written.contains("evt"),
+        "no entry holds the text of a row:\n{written}"
+    );
+    // The writer is the trace port's: a build without it holds neither the
+    // function nor the buffer.
+    let defined = c11.find(head).expect("the writer is defined");
+    let port = c11[..defined]
+        .rfind("\n#if LINK_EVENTS_SESSIONS_TRACE_PORT\n")
+        .expect("the trace port's code comes before the writer");
+    assert!(
+        !c11[port..defined].contains("\n#endif"),
+        "the writer is written where the machine has its trace port:\n{}",
+        &c11[port..defined]
+    );
+    let longest = c11
+        .lines()
+        .filter(|line| line.ends_with(" bytes of text, which no entry holds"))
+        .map(slot_bytes)
+        .max()
+        .unwrap_or_else(|| panic!("the header says the text of each row:\n{c11}"));
+    assert!(
+        c11.contains(&format!(
+            "#define LINK_EVENTS_SESSIONS_TRACE_DATA_LEN {}u\n",
+            longest + 1
+        )),
+        "the buffer holds the longest text, {longest} bytes, and its NUL:\n{c11}"
+    );
+    assert!(
+        c11.contains("    char trace_data[LINK_EVENTS_SESSIONS_TRACE_DATA_LEN];\n"),
+        "the machine holds the buffer:\n{c11}"
+    );
+    let lend = c11_function(
+        &c11,
+        "SCE_SM_FN static bool link_events_sessions_lend_session_greeting(",
+    );
+    assert!(
+        lend.contains("    link_events_sessions_raise_external(sm, &evt);\n")
+            && !lend.contains("_TRACE_PORT")
+            && !lend.contains("scratch.seam"),
+        "the lend queues the event and no JSON of its data:\n{lend}"
+    );
+}
+
+/// docs/adr/0086, section 8, items 7 and 8, and docs/adr/0111, D2: an event a
+/// row of a link raises is the coupling's input of the slot of `_event.data`,
+/// whether or not a transition takes it, since the coupling is its one
+/// producer. The record of each row of the committed document holds no byte
+/// string lent, so an entry holds it as its record and no entry holds its
+/// text, and the header says so.
 ///
 /// Red if a row a transition takes is sized as an event any host hands the
-/// machine as text (`which a transition takes`), or if a row no transition
-/// takes is left out.
+/// machine as text (`which a transition takes`), if a row no transition takes
+/// is left out, or if the text of a row is said to be held by an entry.
 #[test]
 fn the_c11_slot_of_event_data_holds_a_row_as_its_coupling_s_input() {
     let committed = sessions_text();
@@ -941,10 +1041,16 @@ fn the_c11_slot_of_event_data_holds_a_row_as_its_coupling_s_input() {
         let line = slot_input(&c11, event);
         assert!(
             line.contains("), which a row of a link raises: ")
-                && line.ends_with(" bytes, in a build with the trace port"),
+                && line.ends_with(" bytes of text, which no entry holds"),
             "{line}"
         );
     }
+    assert_eq!(
+        c11.matches("#define LINK_EVENTS_SESSIONS_DATA_LEN_DECLARED ")
+            .count(),
+        1,
+        "so the slot is one size in every build:\n{c11}"
+    );
 
     let untaken = committed.replace(
         "    <transition event=\"session.frame\">\n      \
@@ -961,7 +1067,7 @@ fn the_c11_slot_of_event_data_holds_a_row_as_its_coupling_s_input() {
     let line = slot_input(&c11, "session.frame");
     assert!(
         line.contains("), which a row of a link raises: ")
-            && line.ends_with(" bytes, in a build with the trace port"),
+            && line.ends_with(" bytes of text, which no entry holds"),
         "{line}"
     );
 }
@@ -990,11 +1096,12 @@ fn notes_of(note: impl Fn(&str) -> String, machine: impl Fn(&str) -> String) -> 
     .unwrap_or_else(|refused| panic!("the copy is read: {refused:?}"))
 }
 
-/// docs/adr/0086, section 8.1, as amended 2026-12-08: which builds write the
-/// text of a row's event is read off the machine. One whose own readers read
-/// an event's typed data alone has the text of a row it is lent written by a
-/// post and for its trace; one whose own readers read the text of every event
-/// has it written in every build, and its slot is one size.
+/// docs/adr/0086, section 8, items 7 and 8: which builds write the text of a
+/// row's event into the slot is read off the machine. One whose own readers
+/// read an event's typed data alone has the text of a row it is lent written
+/// by a post, and that of a row it copies by none; one whose own readers read
+/// the text of every event has it written in every build, and its slot is one
+/// size and its trace port reads the text out of the entry.
 ///
 /// Red if a row is an input of every build of a machine that reads typed data
 /// alone, or of some builds only of a machine that reads the text.
@@ -1009,7 +1116,11 @@ fn the_builds_that_write_a_row_s_text_are_read_off_the_machine_s_readers() {
             .iter()
             .find(|input| input.event == "noted.note")
             .unwrap_or_else(|| panic!("the note is an input: {:?}", slot.inputs));
-        (input.arrival, input.written, slot.declared == slot.traced)
+        (
+            input.arrival,
+            input.written,
+            slot.declared == slot.posted && slot.trace_data == 0,
+        )
     };
     let mut m = notes();
     let (arrival, written, _) = note(&m);
@@ -1033,7 +1144,7 @@ fn the_builds_that_write_a_row_s_text_are_read_off_the_machine_s_readers() {
             .unwrap_or_else(|| panic!("{event} is an input: {:?}", copied.inputs));
         assert_eq!(
             (input.arrival, input.written),
-            (C11DataArrival::LinkRow, C11DataWritten::Traced),
+            (C11DataArrival::LinkRow, C11DataWritten::Never),
             "{event}: its record holds no byte string lent"
         );
     }
@@ -1045,7 +1156,10 @@ fn the_builds_that_write_a_row_s_text_are_read_off_the_machine_s_readers() {
         C11DataWritten::Always,
         "its own readers read the text"
     );
-    assert!(one_size, "so every build holds it");
+    assert!(
+        one_size,
+        "so every build holds it, and no buffer of the trace port's does"
+    );
 }
 
 /// The slot the header of the C11 machine `c11` declares for a build that
@@ -1068,18 +1182,20 @@ fn slot_of_the_build_that_writes_no_row(c11: &str, chosen: &str) -> u64 {
         .unwrap_or_else(|_| panic!("the slot is a number: {}", &number[..end]))
 }
 
-/// docs/adr/0086, section 8.1, as amended 2026-12-08: the slot of
-/// `_event.data` holds what can enter it. A row whose record holds a byte
-/// string lent is lent under the drive, where the queue's entry holds no data
-/// of it, and is kept as the record's JSON by a post alone (docs/adr/0111, D2),
-/// so that JSON, six bytes of text for each byte of the string, is an input of
-/// a build with an inbox or with the trace port and of no other: the header
-/// declares the slot of each, and a machine that is only driven holds none of
-/// it. The copies give the note's tag a bound of 4096 and of 8192 bytes.
+/// docs/adr/0086, section 8, item 7: the slot of `_event.data` holds what can
+/// enter it. A row whose record holds a byte string lent is lent under the
+/// drive, where the queue's entry holds no data of it, and is kept as the
+/// record's JSON by a post alone (docs/adr/0111, D2), so that JSON, six bytes
+/// of text for each byte of the string, is an input of a build with an inbox
+/// and of no other: the header declares the slot of each, and a machine that
+/// is only driven holds none of it, with its trace port or without. The run
+/// trace says no data of an event that carries a byte string (docs/adr/0156,
+/// D17), so the trace port holds no buffer for it. The copies give the note's
+/// tag a bound of 4096 and of 8192 bytes.
 ///
-/// Red if the row is an input of every build (one `#define`), if the inbox is
-/// not asked, or if the slot of the build that is only driven grows with the
-/// bound of the byte string.
+/// Red if the row is an input of every build (one `#define`), if the trace
+/// port is asked or the inbox is not, or if the slot of the build that is only
+/// driven grows with the bound of the byte string.
 #[test]
 fn a_c11_machine_that_is_only_driven_holds_no_text_of_a_row_it_is_lent() {
     let slots = |bound: u32| -> (u64, u64) {
@@ -1100,7 +1216,7 @@ fn a_c11_machine_that_is_only_driven_holds_no_text_of_a_row_it_is_lent() {
         let line = slot_input(&c11, "noted.note");
         assert!(
             line.contains("), which a row of a link raises: ")
-                && line.ends_with(" bytes, in a build with an inbox or with the trace port"),
+                && line.ends_with(" bytes, in a build with an inbox"),
             "{line}"
         );
         let row = slot_bytes(line);
@@ -1109,8 +1225,7 @@ fn a_c11_machine_that_is_only_driven_holds_no_text_of_a_row_it_is_lent() {
             "the row's JSON holds each byte of the tag as six of text: {line}"
         );
         let chosen = format!(
-            "#if LINK_EVENTS_NOTES_TRACE_PORT || SCE_MAX_INBOX > 0\n\
-             #define LINK_EVENTS_NOTES_DATA_LEN_DECLARED {}u\n",
+            "#if SCE_MAX_INBOX > 0\n#define LINK_EVENTS_NOTES_DATA_LEN_DECLARED {}u\n",
             row + 1
         );
         let driven = slot_of_the_build_that_writes_no_row(&c11, &chosen);
@@ -1123,6 +1238,10 @@ fn a_c11_machine_that_is_only_driven_holds_no_text_of_a_row_it_is_lent() {
         assert!(
             c11.contains("The coupling is the event's one producer: data"),
             "the header says why the row is no input of every build:\n{c11}"
+        );
+        assert!(
+            !c11.contains("_TRACE_DATA_LEN") && !c11.contains("trace_port_coupled_data"),
+            "the trace port writes no text of a row the run trace says no data of:\n{c11}"
         );
         (row, driven)
     };
@@ -1142,17 +1261,20 @@ fn a_c11_machine_that_is_only_driven_holds_no_text_of_a_row_it_is_lent() {
     );
 }
 
-/// docs/adr/0086, section 8.1, as amended 2026-12-08: a row whose record holds
-/// no byte string lent is kept by a post as its typed record, so its text is
-/// written for the run trace alone and is an input of a build with the trace
-/// port and of no other, an inbox or none. The copy takes the tag out of the
-/// note and gives its name a bound of 250 bytes, which the record copies.
+/// docs/adr/0086, section 8, item 8: a row whose record holds no byte string
+/// lent is held by an entry as its typed record, one a post keeps and one the
+/// drive lends alike, so its text sizes the slot of no build, with an inbox or
+/// with none, with the trace port or without: the header declares one slot.
+/// The text is written for the run trace alone, into the trace port's buffer,
+/// which is sized for it. The copy takes the tag out of the note and gives its
+/// name a bound of 250 bytes, which the record copies.
 ///
-/// Red if an inbox makes the row's text an input (`SCE_MAX_INBOX` in the
-/// choice), or if the row is an input of every build.
+/// Red if the row's text sizes the slot of some build (a choice of slots, or
+/// a slot that holds the name's JSON), or if the trace port's buffer is not as
+/// large as the row's text with its NUL.
 #[test]
-fn a_c11_machine_holds_the_text_of_a_row_it_copies_for_its_trace_alone() {
-    let c11 = c11_of(notes_of(
+fn a_c11_machine_holds_the_text_of_a_row_it_copies_in_its_trace_port_alone() {
+    let copy = notes_of(
         |codec| {
             codec
                 .replace(
@@ -1176,7 +1298,13 @@ fn a_c11_machine_holds_the_text_of_a_row_it_copies_for_its_trace_alone() {
                     "<data id=\"who\" sce:type=\"string[250]\"",
                 )
         },
-    ));
+    );
+    let said = sce_build::formal::document_model::events_with_data(&copy);
+    assert!(
+        said.iter().any(|held| held == "noted.note"),
+        "the run trace says the data of a note whose text is bounded: {said:?}"
+    );
+    let c11 = c11_of(copy);
     assert!(
         c11.contains("    sce_static_string_250_t name;\n")
             && !c11.contains("lifted_noted_note_tag"),
@@ -1185,7 +1313,7 @@ fn a_c11_machine_holds_the_text_of_a_row_it_copies_for_its_trace_alone() {
     let line = slot_input(&c11, "noted.note");
     assert!(
         line.contains("), which a row of a link raises: ")
-            && line.ends_with(" bytes, in a build with the trace port"),
+            && line.ends_with(" bytes of text, which no entry holds"),
         "{line}"
     );
     let row = slot_bytes(line);
@@ -1193,19 +1321,30 @@ fn a_c11_machine_holds_the_text_of_a_row_it_copies_for_its_trace_alone() {
         row > 6 * 250,
         "the row's JSON holds each byte of the name as up to six of text: {line}"
     );
-    let chosen = format!(
-        "#if LINK_EVENTS_NOTES_TRACE_PORT\n#define LINK_EVENTS_NOTES_DATA_LEN_DECLARED {}u\n",
-        row + 1
-    );
-    let untraced = slot_of_the_build_that_writes_no_row(&c11, &chosen);
-    assert!(
-        untraced <= 6 * 250,
-        "the slot of a build with no trace port holds no JSON of the name: {untraced}"
-    );
+    let declares = "#define LINK_EVENTS_NOTES_DATA_LEN_DECLARED ";
     assert_eq!(
-        c11.matches("#define LINK_EVENTS_NOTES_DATA_LEN_DECLARED ")
-            .count(),
-        2,
-        "the header declares the slot of the two builds and of no third:\n{c11}"
+        c11.matches(declares).count(),
+        1,
+        "the header declares one slot, of every build:\n{c11}"
+    );
+    let declared = c11
+        .split_once(declares)
+        .and_then(|(_, rest)| rest.split_once("u\n"))
+        .and_then(|(number, _)| number.parse::<u64>().ok())
+        .unwrap_or_else(|| panic!("the slot is a number:\n{c11}"));
+    assert!(
+        declared <= 6 * 250,
+        "the slot of no build holds the JSON of the name: {declared}"
+    );
+    assert!(
+        c11.contains(&format!(
+            "#define LINK_EVENTS_NOTES_TRACE_DATA_LEN {}u\n",
+            row + 1
+        )),
+        "the trace port's buffer holds the row's text, {row} bytes, and its NUL:\n{c11}"
+    );
+    assert!(
+        c11.contains("    char trace_data[LINK_EVENTS_NOTES_TRACE_DATA_LEN];\n"),
+        "the machine holds the buffer:\n{c11}"
     );
 }

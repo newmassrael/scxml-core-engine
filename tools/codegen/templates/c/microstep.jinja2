@@ -150,12 +150,31 @@ SCE_SM_FN static SCE_C_UNUSED void trace_port_end({{ _t }}_t *sm) {
     {{ _t }}_trace_step(sm, sce_trace_close(&sm->trace));
 }
 
+{% set coupled_traced = link_coupling and link_coupling.traced %}
+{% if coupled_traced %}
+/* docs/adr/0086, section 8, item 8: the text of the data of the event being
+   processed where a link's coupling raised it, written from its record
+   (the links' coupling, below). */
+SCE_SM_FN static const char *trace_port_coupled_data({{ _t }}_t *sm);
+
+{% endif %}
 /* docs/adr/0156, D17: the data the event a step takes carried, as the run trace
    says it: the text it was delivered with, for an event whose data the
-   document's model gives a type, and none for any other. */
-SCE_SM_FN static SCE_C_UNUSED const char *trace_port_event_data(const {{ _t }}_event_with_meta_t *evt) {
+   document's model gives a type, and none for any other.{% if coupled_traced %} An event a link's
+   coupling raised was delivered as its record, and no entry holds its text
+   (docs/adr/0086, section 8, item 8): the text is written here, where it is
+   read.{% endif %} */
+SCE_SM_FN static SCE_C_UNUSED const char *trace_port_event_data({{ _t }}_t *sm, const {{ _t }}_event_with_meta_t *evt) {
 {% set traced_data = namespace(any=false) %}
 {% for event_name in trace_data_events if event_name in model.events %}{% set traced_data.any = true %}{% endfor %}
+{% if coupled_traced %}
+    const char *const coupled = trace_port_coupled_data(sm);
+    if (coupled != NULL) {
+        return coupled;
+    }
+{% else %}
+    (void)sm;
+{% endif %}
 {% if traced_data.any %}
     switch (evt->event) {
 {% for event_name in trace_data_events if event_name in model.events %}
