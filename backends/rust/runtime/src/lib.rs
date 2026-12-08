@@ -347,7 +347,8 @@ pub use sce_contract_observer as contract;
 pub use sce_portable_bytes::{
     BoundedMap, BoundedSet, FieldAtoms, FromSeed, Inline, KeyAtom, LendRefused, Lent, LentCell,
     LentIndexed, LentIndexedSlot, LentSlot, Linear, ListStorage, MapCursor, MapFound, MapKey,
-    MapSeed, MapSeeds, MapSlot, MapStorage, PutOutcome, RecordAtoms, RemoveOutcome, SlotIndex,
+    MapOrder, MapSeed, MapSeeds, MapSlot, MapStorage, PutOrder, PutOutcome, RecordAtoms,
+    RemoveOutcome, SlotIndex,
 };
 
 /// A seed for the maps of one machine, drawn from the operating system's

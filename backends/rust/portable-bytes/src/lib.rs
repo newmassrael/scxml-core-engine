@@ -91,8 +91,8 @@ pub use sce_decimal as decimal;
 pub use map::Heap;
 pub use map::{
     BoundedMap, BoundedSet, FieldAtoms, FromSeed, Inline, KeyAtom, LendRefused, Lent, LentCell,
-    LentIndexed, LentIndexedSlot, LentSlot, Linear, MapCursor, MapFound, MapKey, MapSeed, MapSeeds,
-    MapSlot, MapStorage, PutOutcome, RecordAtoms, RemoveOutcome,
+    LentIndexed, LentIndexedSlot, LentSlot, Linear, MapCursor, MapFound, MapKey, MapOrder, MapSeed,
+    MapSeeds, MapSlot, MapStorage, PutOrder, PutOutcome, RecordAtoms, RemoveOutcome,
 };
 pub use slot_index::SlotIndex;
 pub use slot_order::SlotOrder;
