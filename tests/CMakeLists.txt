@@ -724,6 +724,55 @@ sce_add_state_machine(
     TARGET static_datamodel_generated_cpp_test
     SCXML_FILE ${CMAKE_SOURCE_DIR}/tests/integration/a_static_child_declares_its_data_with_a_handed_value.scxml
 )
+# docs/adr/0170, the amendment for a C++ machine that calls a seam: the
+# statecharts shop and desk of backends/rust/seam-conformance/documents, which
+# the Rust lane runs over proved bodies and the C11 lane over the bodies its
+# driver gives, generated here as C++ and run by AStatechartCallsASeamTest. A
+# C++ machine declares the entries of the seams it imports and includes no
+# header of the C11 lane, so the seams' C11 headers, their bodies and the
+# definitions of the entries are a C library of their own, compiled against the
+# C forge runtime and linked into the test. One target reads one forge runtime
+# (the compatible interface property SCE_FORGE_RUNTIME), and the library links
+# the C runtimes privately, so the test reads the C++ runtime alone.
+#
+# The checked call an entry stands over is compiled where the C compiler reads
+# a contract's integers in 128 bits (`sce/seam_call.h`). A compiler that has
+# none compiles no entry: the machines and their test are left out there, as a
+# C11 machine that calls a seam does not compile there.
+include(CheckCSourceCompiles)
+check_c_source_compiles("
+#ifndef __SIZEOF_INT128__
+#error the compiler has no 128-bit integer
+#endif
+int main(void) { return 0; }
+" SCE_C_READS_128_BIT_INTEGERS)
+if(SCE_C_READS_128_BIT_INTEGERS)
+    set(_SEAM_CALL_DOCUMENTS "${CMAKE_SOURCE_DIR}/backends/rust/seam-conformance/documents")
+    add_library(static_datamodel_seam_bodies_c STATIC integration/seam_call/seam_bodies.c)
+    set_target_properties(static_datamodel_seam_bodies_c PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    # A directory of its own: the machines' C++ is generated into the one the
+    # test reads, and a seam's C11 header is no file of that tree.
+    sce_add_forge(
+        TARGET static_datamodel_seam_bodies_c
+        DOCUMENTS "${_SEAM_CALL_DOCUMENTS}/stock.scxml" "${_SEAM_CALL_DOCUMENTS}/label.scxml"
+        LANGUAGE c11
+        OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_seam_bodies_c"
+    )
+    foreach(_SEAM_CALL_MACHINE shop desk)
+        sce_add_state_machine(
+            TARGET static_datamodel_generated_cpp_test
+            SCXML_FILE "${_SEAM_CALL_DOCUMENTS}/${_SEAM_CALL_MACHINE}.scxml"
+        )
+    endforeach()
+    target_sources(static_datamodel_generated_cpp_test PRIVATE integration/AStatechartCallsASeamTest.cpp)
+    target_link_libraries(static_datamodel_generated_cpp_test PRIVATE static_datamodel_seam_bodies_c)
+else()
+    message(STATUS "SCE: AStatechartCallsASeamTest left out: the C compiler has no 128-bit integer")
+endif()
 
 # The algorithms those machines call. A machine includes the header its own
 # generation names and does not generate it, so each is generated beside the

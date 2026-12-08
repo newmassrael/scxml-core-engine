@@ -56,6 +56,14 @@
               # The documents of the corpus's orders_suite and
               # nested_suite, which the build generates.
               "sce-build/tests/fixtures/ttcn3_export/**",
+              # The statecharts that call a seam and the seams they import,
+              # which the build generates for AStatechartCallsASeamTest, with
+              # the C runtimes the seams' C11 headers and their bodies are
+              # compiled against (docs/adr/0170, the amendment for a C++
+              # machine that calls a seam).
+              "backends/rust/seam-conformance/documents/**",
+              "backends/c/runtime/include/**",
+              "backends/c/forge-runtime/include/**",
               # The recorded runs of the C++ lane, which
               # static_datamodel_trace_port_cpp_test holds its traced
               # replays of the sce-static scenarios to at run time
