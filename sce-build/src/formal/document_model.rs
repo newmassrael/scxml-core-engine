@@ -662,12 +662,13 @@ impl fmt::Display for Refusal {
 /// the amendment "a lift is a choice made as a turn opens", "A document is
 /// read as its build reads it"), each as `sce-codegen generate` is given it:
 /// the features that select the variant built (`--features`; ADR 0057 §6),
-/// the directories a fragment is searched in (`--include-dir`) and the types
-/// the host serves (`--host-processor`, `--host-invoker`). A command gives
-/// what its command line holds of them, and a document that names the build
-/// of the machine it explores gives what it names (the `features` and the
-/// `host-processors` of an exploration's `<sce:machine>`; docs/adr/0214,
-/// D2). The default is a build given none of them.
+/// the directories a fragment is searched in (`--include-dir`), the types the
+/// host serves (`--host-processor`, `--host-invoker`) and the deployment that
+/// places the machine (`--deploy`). A command gives what its command line
+/// holds of them, and a document that names the build of the machine it
+/// explores gives what it names (the `features` and the `host-processors` of
+/// an exploration's `<sce:machine>`; docs/adr/0214, D2). The default is a
+/// build given none of them.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Reading<'a> {
     /// The features the machine is built with; none where the document is
@@ -686,6 +687,12 @@ pub struct Reading<'a> {
     /// reach the model with `host`, as one declaration
     /// ([`HostDeclaration::declare`]).
     pub host_processors: &'a [String],
+    /// The deployment that places the machine, whose mutations of its model
+    /// the build applies before it generates
+    /// (`crate::apply_deploy_model_mutations`): the capacity its scheduler
+    /// gives the event queue of a document that declares none among them.
+    /// None where the machine is read as its document writes it.
+    pub deployment: Option<&'a Path>,
 }
 
 impl<'a> Reading<'a> {
@@ -693,6 +700,16 @@ impl<'a> Reading<'a> {
     /// written where they are none.
     pub fn with_features(self, features: Option<&'a [String]>) -> Self {
         Self { features, ..self }
+    }
+
+    /// This reading of a document no deployment places: an observer of a
+    /// properties document is a statechart of the judgement and no machine
+    /// of the build.
+    pub fn undeployed(self) -> Self {
+        Self {
+            deployment: None,
+            ..self
+        }
     }
 }
 
@@ -708,15 +725,69 @@ impl<'a> Reading<'a> {
 /// ([`HostDeclaration::declare`]): the events a call of a seam raises are the
 /// machine's whether the document names them or not, and a `<send>` of a
 /// type the host is declared to serve is the host's from here on, as
-/// `generate --host-processor` makes it (docs/adr/0214, D2). Every judge that
-/// writes a document's model reads the document here, and `sce-codegen
-/// model` too.
+/// `generate --host-processor` makes it (docs/adr/0214, D2). Where `reading`
+/// names a deployment, the model is then the one `generate --deploy` renders
+/// the machine from: the deployment's mutations are applied by the function
+/// the build applies them with, after the same steps
+/// (`crate::apply_deploy_model_mutations`), with no partition named, and the
+/// documents of the deployment's other machines are read as this one is. A
+/// deployment the build refuses is refused here, and so is a document the
+/// deployment places no machine on, each as `placed` says. Every judge that
+/// writes a document's model reads the document here, and `sce-codegen model`
+/// too.
 pub fn read_document(path: &str, reading: Reading<'_>) -> Result<SCXMLModel, Located<ForgeError>> {
     let mut parser = crate::statechart_parser(reading.include_dirs, reading.features);
     let mut model = parser.parse_file(path)?;
     crate::analyzer::analyze(&mut model, path);
     reading.host.declare(&mut model, reading.host_processors);
+    if let Some(deployment) = reading.deployment {
+        placed(&mut model, path, deployment, reading)?;
+    }
     Ok(model)
+}
+
+/// Makes `model`, read from the document at `path`, the machine the
+/// deployment at `deployment` places: the model `generate --deploy` renders
+/// the machine from.
+///
+/// The build makes a machine's transport after it renders the machine, and it
+/// is there that a document the deployment places no machine on is refused
+/// (`crate::mesh::topology::build_resolved_targets`). A model is of the machine
+/// and makes no transport, so that one refusal is asked for here, of the
+/// function the transport asks: a document read under a deployment that does
+/// not place it would else be modelled as written, and pass for deployed.
+/// What else the transport refuses (a target no binding resolves, an event no
+/// transport carries) is the build's judgement and is not made here.
+///
+/// A refusal is placed as the set a deployment places places it
+/// (`crate::place_mesh_refusal`): one of a key of the deployment at that key,
+/// one of a statement of the document on the statement, any other on the
+/// document.
+fn placed(
+    model: &mut SCXMLModel,
+    path: &str,
+    deployment: &Path,
+    reading: Reading<'_>,
+) -> Result<(), Located<ForgeError>> {
+    let file = deployment.display().to_string();
+    let refusal =
+        |refused: crate::mesh::error::MeshError| crate::set_machine_refusal(refused, &file, path);
+    crate::apply_deploy_model_mutations(
+        model,
+        deployment,
+        None,
+        &crate::DocumentReading {
+            include_dirs: reading.include_dirs,
+            features: reading.features,
+            ..crate::DocumentReading::default()
+        },
+    )
+    .map_err(|refused| refusal(refused.source))?;
+    let config =
+        crate::mesh::deploy::parse_deploy(deployment).map_err(|refused| refusal(refused.into()))?;
+    crate::mesh::topology::find_machine_bindings(&config, &config.machine_key_for(&model.name))
+        .map(|_bindings| ())
+        .map_err(|refused| refusal(refused.into()))
 }
 
 /// The model of `model`, read from `document` (the path the module names as
@@ -2032,15 +2103,24 @@ pub enum Chosen {
     Lifted,
 }
 
+/// What names the capacity a deployment gives the event queue of a machine
+/// whose document declares none: the key of the machine's entry in the
+/// deployment's YAML.
+pub const DEPLOYED_QUEUE_CAPACITY: &str = "scheduler.default_event_queue_capacity";
+
 /// The most events a queue of a document holds (docs/adr/0156, D17),
 /// whether the document declares it, and the slots its flat module holds the
 /// queue in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QueueBound {
     pub most: usize,
-    /// The document declares it; else it is the runtime's capacity of the
-    /// queue where a document declares none.
+    /// The document declares it, or the deployment the machine is read as
+    /// placed by does in its place ([`Self::deployed`]); else it is the
+    /// runtime's capacity of the queue where neither declares one.
     pub declared: bool,
+    /// It is the deployment's default ([`DEPLOYED_QUEUE_CAPACITY`]), the
+    /// document declaring none: a declared capacity, named the deployment's.
+    pub deployed: bool,
     /// The slots of the queue's record, as many as `most` unless fewer are
     /// asked ([`Slots`]); the capacity a run chooses is at most these.
     pub slots: usize,
@@ -2054,11 +2134,13 @@ impl QueueBound {
             Some(most) => Self {
                 most,
                 declared: true,
+                deployed: false,
                 slots: most,
             },
             None => Self {
                 most: runtime,
                 declared: false,
+                deployed: false,
                 slots: runtime,
             },
         }
@@ -2084,13 +2166,18 @@ pub struct Capacities {
 
 impl Capacities {
     /// The capacities `model` declares, each the runtime's where it declares
-    /// none.
+    /// none; the external queue's is marked the deployment's where the
+    /// deployment's default fills it.
     pub fn of(model: &SCXMLModel) -> Self {
+        let events = QueueBound::of(
+            model.event_queue_capacity,
+            sce_rust_runtime::MAX_EVENT_QUEUE_DEPTH,
+        );
         Self {
-            events: QueueBound::of(
-                model.event_queue_capacity,
-                sce_rust_runtime::MAX_EVENT_QUEUE_DEPTH,
-            ),
+            events: QueueBound {
+                deployed: events.declared && model.event_queue_capacity_deployed,
+                ..events
+            },
             delayed: QueueBound::of(
                 model.scheduler_capacity,
                 sce_rust_runtime::MAX_SCHEDULED_EVENTS,
@@ -9273,6 +9360,144 @@ mod tests {
         );
         let reserved = ["sce:seam".to_string()];
         assert!(HostDeclaration::checked(&[], &reserved).is_err());
+    }
+
+    /// A statechart of the smallest shape, the machine `plain` of
+    /// [`PLACED`], whose root declares `declared` beside.
+    fn plain(declared: &str) -> String {
+        format!(
+            r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"{declared}
+       name="plain"
+       version="1.0"
+       initial="idle"
+       datamodel="ecmascript">
+  <state id="idle"/>
+</scxml>
+"##
+        )
+    }
+
+    /// A deployment of one machine, `plain`, whose scheduler gives its event
+    /// queue a capacity of 5.
+    const PLACED: &str = r#"version: "1.0"
+topology:
+  dev1:
+    machines:
+      plain:
+        source: plain.scxml
+        platform:
+          class: ap
+          os: linux
+        scheduler:
+          kind: cooperative
+          worker_stack_budget: 1024
+          tick_period_us: 1000
+          worker_slot_budget_us: 100
+          keepalive_jitter_budget_us: 50
+          default_event_queue_capacity: 5
+"#;
+
+    /// docs/adr/0156, the amendment "a lift is a choice made as a turn opens",
+    /// "A document is read as its build reads it": a judge given the
+    /// deployment that places a machine reads the machine `generate --deploy`
+    /// renders, so a document that declares no `sce:capacity` is modelled at
+    /// the capacity its deployment gives its event queue and not at the
+    /// runtime's. Turns red if `read_document` stops applying the
+    /// deployment's mutations (the call of `apply_deploy_model_mutations`),
+    /// if the deployment's default takes the place of a capacity the document
+    /// declares, if a capacity the deployment gives is not marked its own, if
+    /// a reading with its deployment taken away still applies it, if a
+    /// deployment that cannot be read is passed over, or if a document the
+    /// deployment places no machine on is modelled as written and not refused
+    /// as the build refuses it (the call of `find_machine_bindings` in
+    /// `placed`).
+    #[test]
+    fn a_document_is_read_as_its_deployment_places_it() {
+        let dir = tempfile::tempdir().expect("a directory of the documents");
+        let deployment = dir.path().join("deploy.yaml");
+        std::fs::write(&deployment, PLACED).expect("the deployment is written");
+        let path = dir.path().join("plain.scxml");
+        let shown = path.to_string_lossy().into_owned();
+        let deployed = Reading {
+            deployment: Some(deployment.as_path()),
+            ..Reading::default()
+        };
+
+        std::fs::write(&path, plain("")).expect("the statechart is written");
+        let written = read_document(&shown, Reading::default()).expect("the document is read");
+        assert_eq!(Capacities::of(&written), Capacities::default());
+        let placed = read_document(&shown, deployed).expect("the placed machine is read");
+        assert_eq!(
+            Capacities::of(&placed),
+            Capacities {
+                events: QueueBound {
+                    most: 5,
+                    declared: true,
+                    deployed: true,
+                    slots: 5,
+                },
+                ..Capacities::default()
+            }
+        );
+        let beside = read_document(&shown, deployed.undeployed()).expect("the document is read");
+        assert_eq!(Capacities::of(&beside), Capacities::default());
+
+        std::fs::write(
+            &path,
+            plain(
+                r#"
+       xmlns:sce="http://sce.dev/ext" sce:capacity="3""#,
+            ),
+        )
+        .expect("the statechart is written");
+        let declared = read_document(&shown, deployed).expect("the placed machine is read");
+        assert_eq!(
+            Capacities::of(&declared).events,
+            QueueBound {
+                most: 3,
+                declared: true,
+                deployed: false,
+                slots: 3,
+            }
+        );
+
+        let missing = dir.path().join("none.yaml");
+        let refused = read_document(
+            &shown,
+            Reading {
+                deployment: Some(missing.as_path()),
+                ..Reading::default()
+            },
+        )
+        .expect_err("no deployment is there to read");
+        assert_eq!(refused.location.file, missing.display().to_string());
+
+        let stray = dir.path().join("stray.scxml");
+        std::fs::write(
+            &stray,
+            plain("").replace(r#"name="plain""#, r#"name="stray""#),
+        )
+        .expect("the statechart is written");
+        let stray = stray.to_string_lossy().into_owned();
+        read_document(&stray, Reading::default()).expect("the document is read as written");
+        let refused = read_document(&stray, deployed)
+            .expect_err("the deployment places no machine on the document");
+        assert!(
+            matches!(
+                &refused.error,
+                ForgeError::Mesh(unplaced) if matches!(
+                    &**unplaced,
+                    crate::mesh::error::MeshError::Topology(not_found) if matches!(
+                        &**not_found,
+                        crate::mesh::error::TopologyError::MachineNotFound { machine, .. }
+                            if machine == "stray"
+                    )
+                )
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(refused.location.file, stray);
     }
 
     /// The chart of the fixture formal_seam_call, which calls the seam `gate`

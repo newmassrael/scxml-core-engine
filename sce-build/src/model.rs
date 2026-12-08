@@ -5557,6 +5557,15 @@ pub struct SCXMLModel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_queue_capacity: Option<u32>,
 
+    /// Whether [`Self::event_queue_capacity`] is the deployment's
+    /// `machines.<m>.scheduler.default_event_queue_capacity`, the document
+    /// declaring no `sce:capacity`, so a text that names the capacity says
+    /// whose it is. Set by `crate::populate_event_queue_capacity_from_deploy`,
+    /// never by parsing, and `false` with no deployment. Not serialized, as
+    /// [`Self::principal_proved`] is not.
+    #[serde(skip)]
+    pub event_queue_capacity_deployed: bool,
+
     /// `<scxml sce:scheduler-capacity="N">`: the most delayed events the
     /// machine's delayed-send queue holds at once, declared by the document for
     /// a bare-metal build of a document whose capacity the generator proves no

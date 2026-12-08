@@ -4244,7 +4244,13 @@ fn render_yaml_value(v: &serde_yaml_ng::Value) -> String {
 /// Returns the first match (single-device assumption). When a
 /// consumer needs the same machine deployed on multiple devices,
 /// this must be extended to accept a device qualifier or return all matches.
-fn find_machine_bindings<'a>(
+///
+/// A machine no device declares is refused here, and it is this refusal a
+/// document the deployment places no machine on leaves a build with
+/// ([`build_resolved_targets`]); a reader that takes a document for a machine
+/// of the deployment without making its transport asks here too
+/// (`crate::formal::document_model::read_document`).
+pub(crate) fn find_machine_bindings<'a>(
     deploy: &'a DeployConfig,
     machine_name: &str,
 ) -> Result<&'a std::collections::HashMap<TargetId, BindingConfig>, TopologyError> {

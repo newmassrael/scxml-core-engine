@@ -7322,7 +7322,9 @@ impl<'a> DeployScope<'a> {
 /// A refusal raised while the deployment `deployment_file` places the machine
 /// of `document` in a set, placed as [`place_mesh_refusal`] places it. One
 /// of neither the deployment nor a statement of the document is placed on the
-/// document whose machine it refused, the one member of the set it names.
+/// document whose machine it refused, the one member of the set it names. A
+/// judge that reads one document as its deployment places it
+/// (`formal::document_model::read_document`) places a refusal the same.
 fn set_machine_refusal(
     err: mesh::error::MeshError,
     deployment_file: &str,
@@ -14301,7 +14303,8 @@ pub fn inject_server_model_mutations(
 ///   - per-instance attribute wins (`model.event_queue_capacity`
 ///     already set by parser ⇒ this function is a no-op),
 ///   - fallback to deploy.yaml `default_event_queue_capacity` when
-///     attribute is absent,
+///     attribute is absent, marked as the deployment's
+///     (`SCXMLModel::event_queue_capacity_deployed`),
 ///   - both absent ⇒ remains `None` (the heapless no_std codegen
 ///     path surfaces a missing-capacity diagnostic when it needs
 ///     the literal; the std codegen path tolerates `None`).
@@ -14329,6 +14332,7 @@ pub fn populate_event_queue_capacity_from_deploy(
 
     if let Some(n) = capacity {
         model.event_queue_capacity = Some(n);
+        model.event_queue_capacity_deployed = true;
     }
     Ok(())
 }

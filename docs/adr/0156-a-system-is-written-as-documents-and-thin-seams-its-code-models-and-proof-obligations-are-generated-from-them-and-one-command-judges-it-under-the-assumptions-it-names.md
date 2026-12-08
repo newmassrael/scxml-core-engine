@@ -1613,6 +1613,7 @@ the lift alone refused each of them whole. Two devices of this record could carr
   | `-I/--include-dir` | flag | flag, from 2026-12-08 | flag, from 2026-12-08 | flag, from 2026-12-08 |
   | `--host-processor` | flag | flag, from 2026-12-08 | flag, from 2026-12-08, and the exploration's `<sce:machine host-processors>` (ADR 0214, D2) | flag, from 2026-12-08 |
   | `--host-invoker` | flag | flag, from 2026-12-08 | flag, from 2026-12-08 | flag, from 2026-12-08 |
+  | `--deploy` | flag | flag, from 2026-12-08 | flag, from 2026-12-08, for one machine; a judgement of a deployment names its own (ADR 0214, D6) | flag, from 2026-12-08 |
   | `--error-format` | flag | flag | flag | flag |
 
   An `<invoke>` of another type than `sce:seam` stays refused by name, declared or not: the declaration is read so
@@ -1625,13 +1626,28 @@ the lift alone refused each of them whole. Two devices of this record could carr
   lane is given (`--language`, `--script-engine`, `--no-std`, `--platform-class`, `--extern`,
   `--go-module-prefix`, `--const-fold-budget`), the gates a build adds over the design (`--lint`, `--profile`,
   `--strict-unresolved`), and the instance of a generic document (`--type-arg`, `--bound-arg`,
-  `--algorithm-arg`), which no statechart is. **One gap stands**: a deployment (`--deploy`, `--target-machine`,
-  `--partition`, `--transport-only`) gives the machine transports, a partition and a queue capacity, and the model
-  of a statechart is of it in one session as written: `model` and a judge of one machine read none of it. What a
-  judge reads of a deployment is its documents' to name and no flag's: a properties document and an exploration of
-  a deployment (ADR 0214, D6 to D8) are judged over the product of its machines, which reads the deployment for the
+  `--algorithm-arg`), which no statechart is. **The deployment that places a machine reaches its model
+  from 2026-12-08** (`--deploy`): `read_document` applies the deployment's mutations of the model by the function
+  the build applies them with (`apply_deploy_model_mutations`), after the same steps and with no partition named,
+  so the model is of the machine `generate --deploy` renders. A document that declares no `sce:capacity` is then
+  modelled at the capacity the deployment's scheduler gives its event queue
+  (`scheduler.default_event_queue_capacity`) and not at the runtime's: a declared capacity, which a step that would
+  pass violates, and which each text that names it names the deployment's. A document the deployment places no
+  machine on is refused as `generate --deploy` refuses it, by the function the build's transport asks
+  (`mesh::topology::find_machine_bindings`), and is not modelled as written; what else the transport refuses is the
+  build's judgement and no judge's. `a_deployed_machine_is_modelled_at_the_capacity_it_is_generated_with` holds
+  `generate` and `model` to one capacity, and the properties fixture `volley` is judged as written and under two
+  deployments, one its volley fits and one it passes (`scripts/gates/formal-models.sh`). **What stands**: which
+  part of a deployment is generated (`--partition`, `--target-machine`, `--transport-only`) is left to the build,
+  and the model is of the machine in one session; and a record of a judgement and a suite of paths name their
+  documents by digest and nothing the command line gives the build, so `--record` and `--recorded` are refused
+  beside `--deploy`, and a suite chosen under a deployment is that build's alone. What a judge reads of a
+  deployment of machines is its documents' to name and no flag's: a properties document and an exploration of a
+  deployment (ADR 0214, D6 to D8) are judged over the product of its machines, which reads the deployment for the
   machine each member is and for what each sender's binding promises of a wire (`ordering:`, `receipt:`), and
-  nothing else of it.
+  nothing else of it. Each member is read as its document writes it: a build places a statechart by its name or
+  its `source:`, so two members of one document (`first` and `second` of `holders_desk.scxml`) are one machine to
+  it, and `--deploy` beside the documents of a deployment is refused by name.
   **`--input-root` is no input of a model**, by decision and not as a gap. It is taken by the commands that head a
   unit with a source hash or compare one (`generate`, `orchestrate`, `verify` and the tables written with a header):
   it names the directory a document was written in to a run that reads a copy staged elsewhere, whose source hash is

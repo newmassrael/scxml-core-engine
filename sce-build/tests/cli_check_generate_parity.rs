@@ -820,8 +820,8 @@ enum ModelReach {
     /// [`MODEL_READERS`] names.
     Statechart,
     /// It moves which lane takes the document, what a gate the build adds
-    /// says of it, the instance of a generic document, or what a deployment
-    /// makes of the machine: nothing a model of one statechart is of. The
+    /// says of it, the instance of a generic document, or which part of a
+    /// deployment is generated: nothing a model of one statechart is of. The
     /// entry says which.
     Build,
 }
@@ -837,13 +837,13 @@ const MODEL_FLAGS: &[(&str, ModelReach, &str)] = &[
     ),
     (
         "--deploy",
-        ModelReach::Build,
-        "a deployment places the machine among others and gives it transports, \
-         a partition and a queue capacity; the model of a statechart is of it \
-         in one session and reads no deployment (the gap docs/adr/0156 records \
-         beside the table of these inputs). A judgement of a deployment is of \
-         its own documents, which name the deployment themselves \
-         (docs/adr/0214, D6 to D8), and takes no flag for it",
+        ModelReach::Statechart,
+        "the deployment that places the machine: its mutations of the model \
+         are the build's, the capacity its scheduler gives the event queue of \
+         a document that declares none among them, and the model is of the \
+         machine `generate --deploy` renders. A judgement of a deployment is \
+         of its own documents, which name the deployment themselves \
+         (docs/adr/0214, D6 to D8), and refuses the flag",
     ),
     (
         "--error-format",
@@ -919,7 +919,14 @@ const MODEL_FLAGS: &[(&str, ModelReach, &str)] = &[
         ModelReach::Build,
         "what the Rust lane's unit may link",
     ),
-    ("--partition", ModelReach::Build, "as `--deploy`"),
+    (
+        "--partition",
+        ModelReach::Build,
+        "names the partition whose part of the machine is generated, one \
+         process's share of a `<parallel>` the deployment spreads over \
+         several; the model is of the machine in one session, read with no \
+         partition named",
+    ),
     (
         "--platform-class",
         ModelReach::Build,
@@ -932,8 +939,18 @@ const MODEL_FLAGS: &[(&str, ModelReach, &str)] = &[
         "the engine a lane evaluates a scripted data model with",
     ),
     ("--strict-unresolved", ModelReach::Build, "as `--lint`"),
-    ("--target-machine", ModelReach::Build, "as `--deploy`"),
-    ("--transport-only", ModelReach::Build, "as `--deploy`"),
+    (
+        "--target-machine",
+        ModelReach::Build,
+        "the machine of the deployment a queue document is resolved against; \
+         a statechart is placed by its own name or by its `source:`",
+    ),
+    (
+        "--transport-only",
+        ModelReach::Build,
+        "writes the deployment's transport without the machine, and the model \
+         is of the machine",
+    ),
 ];
 
 /// Each command that reads a statechart for its model, by its words, and the
@@ -987,8 +1004,8 @@ fn every_verdict_bearing_generate_flag_is_decided_for_the_model() {
 
 /// Enough inputs must reach the comparison for a clean result to mean
 /// anything: the limits and their file, the features, the fragment path, the
-/// two host declarations and the form of a refusal.
-const MIN_STATECHART_FLAGS: usize = 7;
+/// two host declarations, the deployment and the form of a refusal.
+const MIN_STATECHART_FLAGS: usize = 8;
 
 /// A command that reads a statechart for its model is told everything that
 /// moves what the statechart is, or it answers about a machine nobody

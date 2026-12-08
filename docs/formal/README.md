@@ -153,7 +153,8 @@ observer calls no host: an `<sce:action>` of one is refused.
   of its document and the features it is built with, so a verdict is of one variant.
 - `--record` writes the judgement with the digests of the machine, the properties and their observers, the exploration
   and the judge (`schemas/sce-formal-verdicts.v1.schema.json`); `--recorded` reports a recorded one instead of judging,
-  and refuses it when a digest moved: a verdict of another digest is none.
+  and refuses it when a digest moved: a verdict of another digest is none. The digests are of the documents, and name no
+  deployment: beside `--deploy` both are refused (`formal/declaration`).
 - **An environment that waits** (D15, amended 2026-11-29). `<sce:arrival when="settled"/>` in a properties document's
   `<sce:assume>` states that the host gives the machine its next event from outside only when it is settled: running,
   its macrostep ended, its external queue empty (Appendix D's `Settled`). The model is judged with `ArriveSettled` TRUE,
@@ -163,7 +164,13 @@ observer calls no host: an `<sce:action>` of one is refused.
   `sce:scheduler-capacity` the delayed sends waiting, its `sce:capacity` the external queue. Every step of the
   interpreter is held within them; a step that would pass a declared one is *violated* (`the queues stay within their
   declared capacities`), since the runtime refuses it, and where the document declares none the search bounds the queue
-  at 2, named as a bound reached. Every such document also guarantees that the machine settles again (`SettlesAgain`,
+  at 2, named as a bound reached. A judge given the deployment that places the machine (`--deploy`, as `generate`
+  takes it) reads the machine `generate --deploy` renders, so a document that declares no `sce:capacity` has the
+  capacity its deployment's scheduler gives its event queue (`scheduler.default_event_queue_capacity`): a declared
+  one, which the module names the deployment's. The fixture's `volley.scxml` sends itself two events at once and
+  declares none: as written nothing is said of a capacity, placed by `volley_deploy.yaml` (two) its queue stays
+  within its capacity, and placed by `volley_tight_deploy.yaml` (one) the step that sends the volley is violated.
+  Every such document also guarantees that the machine settles again (`SettlesAgain`,
   `[]<>(Settled \/ phase = "end")`, reported as `the machine settles again`), judged with the interpreter's weak
   fairness: a machine that keeps its external queue from emptying is violated with the run to the cycle. The element is
   listed with every verdict as not discharged, as `<sce:arrival when="settled"/>`. A model whose configuration takes
@@ -215,7 +222,8 @@ the fixture under `sce-build/tests/fixtures/formal_properties`: every form held,
 vacuous guarantee, an assumption about the machine itself, the scenario of each violation and witness held to the one
 committed under `scenarios/` (written with one worker, whose first violation of a level is one run), a guarantee
 no alteration breaks, a wait for an event that keeps coming that is vacuous where arrivals are counted and holds of
-the whole space where the environment waits, and a machine that never settles again under that assumption.
+the whole space where the environment waits, a machine that never settles again under that assumption, and a
+machine whose queue is within the capacity one deployment gives it and passes the one another does.
 
 An exploration names the values the environment gives a `sce-static` machine (docs/adr/0115, D15, its amendment of
 2026-12-07): the data an event from outside carries (`<sce:value>` under its `<sce:event>`, a byte string written
@@ -242,8 +250,10 @@ read by one judge whichever command reads it, so a document `generate` takes und
 carries names the limit (`sce-build/tests/a_document_is_judged_alike_by_generate_and_by_model.rs`). The same holds
 of every input that moves what a statechart is: `model`, `formal properties`, `formal paths`, `formal quantities`
 and `formal obligations` take `-I/--include-dir`, `--host-processor` and `--host-invoker` as `generate` and `check`
-do, beside the limits and the features (docs/adr/0156, "Amended: a lift is a choice made as a turn opens", the
-table of inputs).
+do, beside the limits and the features, and `--deploy`, the deployment that places the machine, as `generate` does:
+its mutations of the model are applied by the function the build applies them with, and a document it places no
+machine on is refused as `generate --deploy` refuses it (docs/adr/0156, "Amended: a lift is a choice made as a turn
+opens", the table of inputs).
 
 What a `<sce:lift>` reads is the environment's too (docs/adr/0163, D15, "As built, 2026-12-08"): the model reads no
 text, and chooses as each turn opens whether the text is read and as what. `<sce:sampled data="V">` of the variable

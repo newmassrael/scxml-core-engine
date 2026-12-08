@@ -208,14 +208,33 @@ pub fn read_subject(
             reading,
         )
         .map(|documents| Subject::Machine(Box::new(documents))),
-        (Some(Named::Deployment(deployed)), Some(Named::Deployment(explored))) => deployment::read(
-            properties_read,
-            exploration_read,
-            deployed,
-            &explored,
-            reading,
-        )
-        .map(|documents| Subject::Deployment(Box::new(documents))),
+        (Some(Named::Deployment(deployed)), Some(Named::Deployment(explored))) => {
+            // docs/adr/0214, D6: the members of a product are the machines of
+            // the deployment its documents name, each by its name there. A
+            // deployment the command is given places the machine of a
+            // judgement of one machine, by its document, and is refused here
+            // by name, whichever file it is.
+            if let Some(given) = reading.deployment {
+                return Err(Unread::Formal(FormalError::Declaration {
+                    manifest: properties.display().to_string(),
+                    problems: vec![format!(
+                        "is of the deployment {}, which it names itself (docs/adr/0214, D8), and \
+                         the deployment the command is given (`--deploy {}`) is of the \
+                         judgement of one machine",
+                        deployed.display(),
+                        given.display()
+                    )],
+                }));
+            }
+            deployment::read(
+                properties_read,
+                exploration_read,
+                deployed,
+                &explored,
+                reading,
+            )
+            .map(|documents| Subject::Deployment(Box::new(documents)))
+        }
         (of, explored) => Err(Unread::Formal(FormalError::Declaration {
             manifest: exploration.display().to_string(),
             problems: vec![format!(
@@ -288,7 +307,7 @@ fn read_machine(
             id: observer.id.clone(),
             document: read_statechart(
                 &beside(&properties.path, &observer.src),
-                reading.with_features(None),
+                reading.with_features(None).undeployed(),
             )?,
         });
     }
@@ -653,20 +672,27 @@ pub struct Capacity {
     pub queue: Queue,
     /// The most it holds.
     pub most: u32,
-    /// Whether the document declares it: a step that would pass it is then a
-    /// violation, since the runtime refuses that step; else the capacity is a
-    /// bound of the search, which a verdict names where it is reached.
+    /// Whether the document declares it, or the deployment the machine is
+    /// read as placed by does in its place: a step that would pass it is then
+    /// a violation, since the runtime refuses that step; else the capacity is
+    /// a bound of the search, which a verdict names where it is reached.
     pub declared: bool,
+    /// Whether it is the deployment's default, the document declaring none
+    /// ([`document_model::DEPLOYED_QUEUE_CAPACITY`]): a declared capacity,
+    /// which the module names the deployment's.
+    pub deployed: bool,
 }
 
 impl Capacity {
-    /// The capacity of `queue`, as the document declares it or as the search
-    /// bounds it where it declares none.
-    fn of(queue: Queue, declared: Option<u32>) -> Self {
+    /// The capacity of `queue`, as the document declares it or, where
+    /// `deployed`, as its deployment does in its place, or as the search
+    /// bounds it where neither declares one.
+    fn of(queue: Queue, declared: Option<u32>, deployed: bool) -> Self {
         Self {
             queue,
             most: declared.unwrap_or(SEARCHED_CAPACITY),
             declared: declared.is_some(),
+            deployed: deployed && declared.is_some(),
         }
     }
 
@@ -1129,12 +1155,17 @@ fn write_as(
 
     // docs/adr/0115, D15: the delayed sends waiting and the external queue,
     // each bounded by the capacity the document declares, or by the search's
-    // where it declares none.
+    // where it declares none. The external queue's is the deployment's where
+    // the machine is read as placed by one that gives it.
     let capacities = if properties.arrives_settled {
         let declared = &documents.machine.model;
         vec![
-            Capacity::of(Queue::Delayed, declared.scheduler_capacity),
-            Capacity::of(Queue::External, declared.event_queue_capacity),
+            Capacity::of(Queue::Delayed, declared.scheduler_capacity, false),
+            Capacity::of(
+                Queue::External,
+                declared.event_queue_capacity,
+                declared.event_queue_capacity_deployed,
+            ),
         ]
     } else {
         Vec::new()
@@ -1817,11 +1848,17 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
 fn capacities_text(capacities: &[Capacity]) -> String {
     let mut text = String::from(
         "\\* The capacities of the queues, which bound the search in place of a count\n\
-         \\* of arrivals: each as the document declares it, or a bound of the search\n\
-         \\* where it declares none.\n",
+         \\* of arrivals: each as the document declares it, or its deployment in its\n\
+         \\* place, or a bound of the search where neither declares one.\n",
     );
     for capacity in capacities {
-        let declared = if capacity.declared {
+        let declared = if capacity.deployed {
+            format!(
+                "the deployment's {}: no {} declared",
+                document_model::DEPLOYED_QUEUE_CAPACITY,
+                capacity.queue.declared_by()
+            )
+        } else if capacity.declared {
             format!("declared by {}", capacity.queue.declared_by())
         } else {
             format!(
@@ -3663,6 +3700,88 @@ mod tests {
         }
     }
 
+    /// docs/adr/0214, D6: the members of a product are the machines of the
+    /// deployment its documents name, so a deployment the command is given
+    /// is refused by name before a member is read. Turns red if the refusal
+    /// in `read_subject` is taken away, so each member is read as the machine
+    /// the command's deployment places its document as.
+    #[test]
+    fn a_product_is_given_no_deployment_by_the_command() {
+        let given = fixture("holders_deploy.yaml");
+        match read_subject(
+            &fixture("holders_properties.scxml"),
+            &fixture("holders_exploration.scxml"),
+            document_model::Reading {
+                deployment: Some(given.as_path()),
+                ..document_model::Reading::default()
+            },
+        ) {
+            Err(Unread::Formal(FormalError::Declaration { problems, .. })) => {
+                assert_eq!(problems.len(), 1, "{problems:?}");
+                assert!(
+                    problems[0].starts_with("is of the deployment ")
+                        && problems[0].contains("holders_deploy.yaml, which it names itself")
+                        && problems[0].ends_with("is of the judgement of one machine"),
+                    "{problems:?}"
+                );
+            }
+            other => panic!(
+                "a declaration's problem, and not {:?}",
+                other.map(|_| "documents")
+            ),
+        }
+    }
+
+    /// The fixture the gate judges as written and under each of its
+    /// deployments (`scripts/gates/formal-models.sh`): the volley, whose
+    /// document declares no capacity, is read at the bound of the search as
+    /// written, and at its deployment's capacity, a declared one, as placed.
+    /// Turns red if `read` stops giving the machine the deployment of its
+    /// reading (`built_as` dropping it), or if a deployment of the fixture
+    /// stops placing the machine at the capacity the gate's verdicts are of.
+    #[test]
+    fn the_volley_is_read_at_the_capacity_of_the_deployment_that_places_it() {
+        let external = |deployment: Option<&str>| -> Capacity {
+            let deployment = deployment.map(fixture);
+            let volley = read(
+                &fixture("volley_properties.scxml"),
+                &fixture("volley_exploration.scxml"),
+                document_model::Reading {
+                    deployment: deployment.as_deref(),
+                    ..document_model::Reading::default()
+                },
+            )
+            .expect("the volley is read");
+            let written = write(&volley).expect("a module");
+            *written
+                .capacities
+                .iter()
+                .find(|capacity| capacity.queue == Queue::External)
+                .expect("the capacity of the external queue")
+        };
+        assert_eq!(
+            external(None),
+            Capacity {
+                queue: Queue::External,
+                most: SEARCHED_CAPACITY,
+                declared: false,
+                deployed: false,
+            }
+        );
+        for (deployment, most) in [("volley_deploy.yaml", 2), ("volley_tight_deploy.yaml", 1)] {
+            assert_eq!(
+                external(Some(deployment)),
+                Capacity {
+                    queue: Queue::External,
+                    most,
+                    declared: true,
+                    deployed: true,
+                },
+                "{deployment}"
+            );
+        }
+    }
+
     /// A document of the fixture the properties judge is run on.
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -4746,11 +4865,13 @@ mod tests {
                     queue: Queue::Delayed,
                     most: SEARCHED_CAPACITY,
                     declared: false,
+                    deployed: false,
                 },
                 Capacity {
                     queue: Queue::External,
                     most: SEARCHED_CAPACITY,
                     declared: false,
+                    deployed: false,
                 },
             ]
         );
@@ -4796,11 +4917,13 @@ mod tests {
                     queue: Queue::Delayed,
                     most: 3,
                     declared: true,
+                    deployed: false,
                 },
                 Capacity {
                     queue: Queue::External,
                     most: 5,
                     declared: true,
+                    deployed: false,
                 },
             ]
         );
@@ -4820,6 +4943,48 @@ mod tests {
             config.contains("    QueueCapacity = 5\n    DelayedCapacity = 3\n"),
             "{config}"
         );
+    }
+
+    /// The capacity a deployment gives the event queue of a machine whose
+    /// document declares none bounds the queue as one the document declares
+    /// does, so a step that would pass it is the machine's violation, and the
+    /// module names it the deployment's. Turns red if it is read as a bound of
+    /// the search (`Capacity::of`), or written as the document's
+    /// `sce:capacity` (the first arm of `capacities_text`).
+    #[test]
+    fn a_capacity_the_deployment_gives_bounds_the_queue_as_a_declared_one() {
+        let open = EXPLORATION.replace(r#"<sce:outside most="3">"#, "<sce:outside>");
+        let mut read = documents(WAITS, false, &open);
+        read.machine.model.event_queue_capacity = Some(1);
+        read.machine.model.event_queue_capacity_deployed = true;
+        let written = write(&read).expect("a module");
+        assert_eq!(
+            written.capacities,
+            [
+                Capacity {
+                    queue: Queue::Delayed,
+                    most: SEARCHED_CAPACITY,
+                    declared: false,
+                    deployed: false,
+                },
+                Capacity {
+                    queue: Queue::External,
+                    most: 1,
+                    declared: true,
+                    deployed: true,
+                },
+            ]
+        );
+        let expected = "PropQueueCapacity == 1 \\* the deployment's \
+                        scheduler.default_event_queue_capacity: no sce:capacity declared\n";
+        assert!(
+            written.text.contains(expected),
+            "missing {expected:?} in\n{}",
+            written.text
+        );
+        // The machine's flat module is run at the capacity it is deployed with.
+        let config = written.config(Spec::Safe, Check::Invariant("Guarantee1"));
+        assert!(config.contains("    QueueCapacity = 1\n"), "{config}");
     }
 
     /// Turns red if an observer's semantics is instantiated with the

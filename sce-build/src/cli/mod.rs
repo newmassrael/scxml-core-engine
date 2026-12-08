@@ -2158,9 +2158,10 @@ SCE_ERROR_CONTRACT.md §10) rides there regardless of this flag.
 /// one for its model: `model`, and the `formal` judges that read a document
 /// (`properties`, `paths`, `quantities`, `obligations`). A model is of the
 /// machine as built (docs/adr/0156, D17), so a deployment that generates under
-/// one of these gives each of those commands the same one; the limits of the
-/// build are the command line's (`--limits`, the file a build writes them in
-/// once, and `--limit`), and the features the model's own flag or its
+/// one of these gives each of those commands the same one, and gives each the
+/// deployment itself where it places the machine (`--deploy`); the limits of
+/// the build are the command line's (`--limits`, the file a build writes them
+/// in once, and `--limit`), and the features the model's own flag or its
 /// declaration's.
 ///
 /// One struct, so the commands cannot take different lists
@@ -2187,6 +2188,17 @@ struct ReadingArgs {
     /// is refused by name.
     #[arg(long = "host-invoker", value_name = "TYPE")]
     host_invoker: Vec<String>,
+    /// The deployment that places the machine, as `generate --deploy` takes
+    /// it: the model is of the machine generated under it, so a document that
+    /// declares no `sce:capacity` is modelled at the capacity the
+    /// deployment's scheduler gives its event queue
+    /// (`scheduler.default_event_queue_capacity`) and not at the runtime's.
+    /// A document the deployment places no machine on is refused, as
+    /// `generate --deploy` refuses it. No partition is named: the model is
+    /// of the machine in one session. A judgement of a deployment names its
+    /// deployment in its own documents and refuses the flag.
+    #[arg(long = "deploy", value_name = "PATH")]
+    deploy: Option<PathBuf>,
 }
 
 impl ReadingArgs {
@@ -2207,6 +2219,7 @@ impl ReadingArgs {
             include_dirs: &self.include_dir,
             host,
             host_processors: &[],
+            deployment: self.deploy.as_deref(),
         }
     }
 }
@@ -18076,6 +18089,13 @@ enum FormalCommand {
     /// own judgement and is not judged of a product, and `--record`,
     /// `--recorded`, `--scenarios` and `--coverage`, which are of one
     /// machine's judgement, are refused (`formal/declaration`).
+    ///
+    /// With `--deploy` the machine is judged as that deployment places it:
+    /// at the capacity its scheduler gives the event queue of a document that
+    /// declares none, which a step that would pass violates. A record names
+    /// no deployment, so `--record` and `--recorded` are refused beside it
+    /// (`formal/declaration`), and so is the flag where the documents are of
+    /// a deployment of machines, which they name themselves.
     Properties {
         /// The properties document (`sce:kind="properties"`).
         #[arg(long)]
@@ -18707,6 +18727,31 @@ fn cmd_formal(judge: FormalCommand) {
                     return;
                 }
             };
+            // A record names the documents it judged, by their digests, and
+            // no deployment: one made of a machine as its deployment places
+            // it would be read back as the judgement of the machine as
+            // written. Each is refused by name beside `--deploy`.
+            if let Some(deployment) = &reading.deploy {
+                let asked: Vec<&str> = [
+                    ("--record", record.is_some()),
+                    ("--recorded", recorded.is_some()),
+                ]
+                .into_iter()
+                .filter_map(|(option, asked)| asked.then_some(option))
+                .collect();
+                if !asked.is_empty() {
+                    leave(FormalError::Declaration {
+                        manifest: properties.display().to_string(),
+                        problems: vec![format!(
+                            "is judged of its machine as the deployment {} places it (`--deploy`), \
+                             and {} is of a record, which names the documents a judgement is of and \
+                             no deployment",
+                            deployment.display(),
+                            asked.join(", ")
+                        )],
+                    });
+                }
+            }
             let judging = judged(|report| -> Result<(), FormalError> {
                 let judgement = match &recorded {
                     Some(path) => {

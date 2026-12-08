@@ -1,0 +1,20 @@
+# docs/adr/0115, D15: the volleying machine placed with an event queue of one,
+# which its volley of two events passes. The machine's document declares no
+# capacity, so this one is its capacity where it is judged as placed here,
+# and the step that sends the volley is a violation.
+version: "1.0"
+topology:
+  bench:
+    machines:
+      volley:
+        source: volley.scxml
+        platform:
+          class: ap
+          os: linux
+        scheduler:
+          kind: cooperative
+          worker_stack_budget: 1024
+          tick_period_us: 1000
+          worker_slot_budget_us: 100
+          keepalive_jitter_budget_us: 50
+          default_event_queue_capacity: 1

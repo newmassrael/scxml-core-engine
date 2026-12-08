@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: where the environment waits for the machine to
+     settle, the capacities of its queues bound the search, and a step that
+     would pass a declared one is a violation. The volley declares none:
+     judged as its document writes it, two events at once are within the
+     bound of the search and nothing is said of a capacity; judged as a
+     deployment places it, the capacity is the deployment's, which a volley
+     fits (volley_deploy.yaml) or passes (volley_tight_deploy.yaml). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="volley_properties">
+  <sce:machine src="volley.scxml"/>
+  <sce:assume>
+    <sce:arrival when="settled"/>
+  </sce:assume>
+  <sce:guarantee>
+    <sce:always req="VOLLEY-1" cond="In('idle') || In('busy') || In('draining')"/>
+  </sce:guarantee>
+</scxml>
