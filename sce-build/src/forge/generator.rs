@@ -6796,7 +6796,27 @@ pub fn build_rust_event_payload(
         // Every producer but the inject seam fills only the wire, so the lift
         // reads the typed view back out of it — a host-run completion
         // included, whose data is the host's record.
-        if !no_std {
+        //
+        // docs/adr/0086, section 8, item 8: the coupling of a link is the one
+        // producer of the events it raises whose delivery is read, and it posts
+        // or lends the record, so the door lifts no record of such an event out
+        // of text. A delivery under its name that carries none is refused
+        // whole, in the sentence the C11 door says: its record is what is
+        // absent, at the whole of the delivery.
+        if !no_std && !crate::forge::link_coupling::door_lifts(model, event, wire_read) {
+            lift_arms.push_str(&format!(
+                "            {machine_name}Event::{variant} => {{\n                \
+return ::core::result::Result::Err(\n                    \
+::sce_rust_runtime::event_payload::PayloadRefusal::new(\n                        \
+::sce_rust_runtime::event_payload::RefusalCode::Missing,\n                        \
+\"\",\n                        \
+\"{}\",\n                    \
+),\n                );\n            }}\n",
+                filters::escape_rust(
+                    crate::forge::link_coupling::NO_RECORD_OF_ITS_LINK.to_string()
+                )
+            ));
+        } else if !no_std {
             // A field a later revision of the schema added is read out of the
             // schema's defaults where the delivery lacks it
             // (`crate::forge::schema_revision`); a schema with none reads the
@@ -8317,6 +8337,11 @@ struct C11ComposedPayload {
 /// schema of entries is lifted ([`c11_lifted_text`]); and the writer holds its
 /// length to the bound of the field's type.
 ///
+/// `lifts` says the machine's door reads the record out of a delivery's text
+/// ([`crate::forge::link_coupling::door_lifts`]). Where it does not, the
+/// payload has no reads, and the machine no buffer for a byte string it lends
+/// and no reader of a part of it: nothing would call one.
+///
 /// The static lowering declared every record and enum the payload names before
 /// the channel is built ([`crate::forge::static_lowering::lower_c11`]), so a
 /// walk that fails here is a routing defect.
@@ -8325,6 +8350,7 @@ fn c11_composed_payload(
     spelling: &crate::forge::composed_lowering::C11Composed<'_>,
     event: &str,
     static_enums: &[crate::forge::static_lowering::StaticEnumType],
+    lifts: bool,
 ) -> C11ComposedPayload {
     use crate::forge::c11_reasons::{Quote, PAYLOAD_REFUSAL};
     use crate::forge::composed_lowering::{self as composed, RecordEnv};
@@ -8356,12 +8382,17 @@ fn c11_composed_payload(
         .record(None, alias)
         .unwrap_or_else(|why| panic!("{}", unlowered(&why)));
     let mut members = walked(composed::record_members(alias, &records, &enums, spelling));
-    let readers = walked(composed::field_readers(held, &records, &enums, spelling));
+    let readers = if lifts {
+        walked(composed::field_readers(held, &records, &enums, spelling))
+    } else {
+        Vec::new()
+    };
     let written = composed::Held::reference("payload");
     let mut writers = walked(composed::field_writers(held, &records, spelling, &written));
     // docs/adr/0111, D2: each byte string the record holds lent. Its member is
     // the view, the buffer the walk held it in is the machine's, where the lift
-    // reads a delivery's into, and its writer holds the view to the bound.
+    // reads a delivery's into, and its writer holds the view to the bound. A
+    // machine that lifts no record of the event holds no such buffer.
     let mut lifted: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     let mut storage = String::new();
     for lent in crate::forge::link_coupling::c11_lent_bytes(model, event) {
@@ -8374,6 +8405,9 @@ fn c11_composed_payload(
         };
         let buffer = std::mem::replace(&mut member.1, composed::C11_LENT_BYTES.to_string());
         writer.1 = spelling.write_lent_bytes(lent.max, &written, id);
+        if !lifts {
+            continue;
+        }
         let place = c11_lifted_text(event, id);
         storage.push_str(&format!(
             "    /* docs/adr/0111, D2: where the byte string `{id}` of `{event}` lives when the\n       \
@@ -8382,49 +8416,55 @@ fn c11_composed_payload(
         ));
         lifted.insert(lent.id, place);
     }
-    // The longest path a refusal can name: a field's id, and the longest path
-    // below its value.
-    let mut path_len = 0u64;
-    for field in &held.schema.fields {
-        let below = composed::c11_path_len(&field.sce_type, Some(held.alias), &records)
-            .unwrap_or_else(|why| panic!("{}", unlowered(&why)));
-        path_len = path_len.max(field.id.len() as u64 + below);
-    }
-    let refused = crate::forge::c11_reasons::row("lift_place_refused")
-        .and_then(|reason| {
-            reason.writes(
-                &[event],
-                &[Quote::Within(path_len), Quote::Published(PAYLOAD_REFUSAL)],
-                &["sce_path", "_refusal"],
-                "_message",
-                "_message_cap",
-            )
-        })
-        .expect("a lift emits its reasons, each a row of the table, before the slot is computed");
-    // The bound a refused value broke, which each reader writes where it refuses
-    // and a delivery's reason does not name.
-    let bound = composed::C11_BOUND;
-    let mut field_reads = format!(
-        "    char sce_path[{}u];\n    const size_t sce_path_cap = sizeof(sce_path);\n    \
+    // What the lift reads back out of a delivery's text. A machine whose door
+    // lifts no record of the event reads nothing, and records no reason of a
+    // lift for its slot.
+    let field_reads = if lifts {
+        // The longest path a refusal can name: a field's id, and the longest path
+        // below its value.
+        let mut path_len = 0u64;
+        for field in &held.schema.fields {
+            let below = composed::c11_path_len(&field.sce_type, Some(held.alias), &records)
+                .unwrap_or_else(|why| panic!("{}", unlowered(&why)));
+            path_len = path_len.max(field.id.len() as u64 + below);
+        }
+        let refused = crate::forge::c11_reasons::row("lift_place_refused")
+            .and_then(|reason| {
+                reason.writes(
+                    &[event],
+                    &[Quote::Within(path_len), Quote::Published(PAYLOAD_REFUSAL)],
+                    &["sce_path", "_refusal"],
+                    "_message",
+                    "_message_cap",
+                )
+            })
+            .expect(
+                "a lift emits its reasons, each a row of the table, before the slot is computed",
+            );
+        // The bound a refused value broke, which each reader writes where it refuses
+        // and a delivery's reason does not name.
+        let bound = composed::C11_BOUND;
+        let mut field_reads = format!(
+            "    char sce_path[{}u];\n    const size_t sce_path_cap = sizeof(sce_path);\n    \
          uint32_t sce_bound_at = 0u;\n    uint32_t *const {bound} = &sce_bound_at;\n    \
          (void){bound};\n",
-        path_len + 1
-    );
-    for (id, read) in &readers {
-        let named = filters::escape_c(id.clone());
-        // A lent byte string is read into the machine's buffer of it, and the
-        // payload's view aimed at what was read.
-        let (into, aimed) = match lifted.get(id) {
-            Some(place) => (
-                format!("&sm->{place}"),
-                format!(
-                    "        out->{id}.data = sm->{place}.data;\n        \
+            path_len + 1
+        );
+        for (id, read) in &readers {
+            let named = filters::escape_c(id.clone());
+            // A lent byte string is read into the machine's buffer of it, and the
+            // payload's view aimed at what was read.
+            let (into, aimed) = match lifted.get(id) {
+                Some(place) => (
+                    format!("&sm->{place}"),
+                    format!(
+                        "        out->{id}.data = sm->{place}.data;\n        \
                      out->{id}.len = sm->{place}.len;\n"
+                    ),
                 ),
-            ),
-            None => (format!("&out->{id}"), String::new()),
-        };
-        field_reads.push_str(&format!(
+                None => (format!("&out->{id}"), String::new()),
+            };
+            field_reads.push_str(&format!(
             "    {{\n        const char *sce_at = NULL;\n        void *const sce_into = {into};\n        \
 sce_path[0] = '\\0';\n        \
 (void)sce_payload_path_join(sce_path, sce_path_cap, sce_path, \"{named}\");\n        \
@@ -8434,7 +8474,11 @@ if (_refusal != NULL) {{\n            \
 {refused}\n            \
 return false;\n        }}\n{aimed}    }}\n"
         ));
-    }
+        }
+        field_reads
+    } else {
+        String::new()
+    };
     let wire = composed::C11_WIRE;
     let wire_body = format!(
         "    sce_forge_wire_t sce_wire_;\n    sce_forge_wire_t *const {wire} = &sce_wire_;\n    \
@@ -8701,6 +8745,16 @@ pub fn build_c11_event_payload(
         let event_const = c11_event_const(&sm, event);
         let tag_const = c11_payload_tag(name, event);
         let fn_name = format!("{sm}_raise_{member}_typed");
+        // docs/adr/0086, section 8, item 8: the coupling of a link is the one
+        // producer of the events it raises whose delivery is read, and it hands
+        // the machine the record, so the door lifts no record of such an event
+        // out of text: no reader of it is written, and no buffer for a byte
+        // string its record lends. A machine whose own readers read the text of
+        // every event is posted a row as that text, and lifts it. The record of
+        // such an event holds the handle of its instance, a record, so its
+        // schema holds a composition.
+        let raised_by_a_link = model.link_raised_by(event).is_some();
+        let lifts = crate::forge::link_coupling::door_lifts(model, event, wire_read);
         // A payload whose schema holds a composition (docs/adr/0086) is spelled
         // by the walks over its type ([`c11_composed_payload`]), the types its
         // members are held in declared before its struct and the functions
@@ -8714,7 +8768,8 @@ pub fn build_c11_event_payload(
             in_place,
         } = match entry_schemas.get(event) {
             None => {
-                let composed_payload = c11_composed_payload(model, &composed, event, static_enums);
+                let composed_payload =
+                    c11_composed_payload(model, &composed, event, static_enums, lifts);
                 structs.push_str(&composed_payload.defs);
                 lift_readers.push_str(&composed_payload.readers);
                 lift_storage.push_str(&composed_payload.storage);
@@ -8836,14 +8891,17 @@ return false;\n    }}\n"
                 }
             }
         };
-        let undecoded = c11_lift_reason(
-            "lift_payload_refused",
-            &[event],
-            crate::forge::c11_reasons::Quote::Published(crate::forge::c11_reasons::PAYLOAD_REFUSAL),
-            "_refusal",
-        );
-        lift_readers.push_str(&format!(
-            "/* Read `{event}`'s schema fields out of the data it carries. Answers false\n   \
+        if lifts {
+            let undecoded = c11_lift_reason(
+                "lift_payload_refused",
+                &[event],
+                crate::forge::c11_reasons::Quote::Published(
+                    crate::forge::c11_reasons::PAYLOAD_REFUSAL,
+                ),
+                "_refusal",
+            );
+            lift_readers.push_str(&format!(
+                "/* Read `{event}`'s schema fields out of the data it carries. Answers false\n   \
 with the sentence the door takes `error.execution` on, in the delivery's place. */\n\
 static bool {sm}_lift_{member}({sm}_t *sm, const char *_data, {struct_name} *out,\n                                \
 char *_message, size_t _message_cap) {{\n    \
@@ -8852,29 +8910,54 @@ const char *_refusal = {decode};\n    \
 if (_refusal != NULL) {{\n        \
 {undecoded}\n        \
 return false;\n    }}\n    (void)sm;\n{field_reads}    return true;\n}}\n\n"
-        ));
-        // A composed payload is lifted where the machine holds it, so no copy of
-        // its size stands on a stack; the tag says it is held once the whole of
-        // it was read.
-        lift_arms.push_str(&if in_place {
-            format!(
-                "    case {event_const}: {{\n        \
+            ));
+            // A composed payload is lifted where the machine holds it, so no copy of
+            // its size stands on a stack; the tag says it is held once the whole of
+            // it was read.
+            lift_arms.push_str(&if in_place {
+                format!(
+                    "    case {event_const}: {{\n        \
 memset(&sm->pending_payload.as.{member}, 0, sizeof(sm->pending_payload.as.{member}));\n        \
 if (!{sm}_lift_{member}(sm, evt->data, &sm->pending_payload.as.{member}, _message,\n                \
 SCE_SCRATCH_CAP(message))) {{\n            \
 break;\n        }}\n        \
 sm->pending_payload.tag = {tag_const};\n        return {sm_upper}_DOOR_ADMITTED;\n    }}\n"
-            )
-        } else {
-            format!(
-                "    case {event_const}: {{\n        \
+                )
+            } else {
+                format!(
+                    "    case {event_const}: {{\n        \
 {struct_name} _payload;\n        memset(&_payload, 0, sizeof(_payload));\n        \
 if (!{sm}_lift_{member}(sm, evt->data, &_payload, _message, SCE_SCRATCH_CAP(message))) {{\n            \
 break;\n        }}\n        \
 sm->pending_payload.tag = {tag_const};\n        \
 sm->pending_payload.as.{member} = _payload;\n        return {sm_upper}_DOOR_ADMITTED;\n    }}\n"
-            )
-        });
+                )
+            });
+        } else {
+            // docs/adr/0086, section 8, item 8: nothing lifts the record of an
+            // event a link's coupling raises out of text, so the event has no
+            // reader, and a delivery under its name that carries no record is
+            // refused where it is taken, in the sentence both lanes that couple a
+            // link say.
+            let refused = crate::forge::c11_reasons::LIFT_NO_RECORD
+                .writes(
+                    &[event, crate::forge::link_coupling::NO_RECORD_OF_ITS_LINK],
+                    &[],
+                    &[],
+                    "_message",
+                    "SCE_SCRATCH_CAP(message)",
+                )
+                .expect(
+                    "a door emits its reasons, each a row of the table, before the slot is computed",
+                );
+            lift_arms.push_str(&format!(
+                "    case {event_const}:\n        \
+/* docs/adr/0086, section 8, item 8: `{event}` is its link's to raise, and the\n           \
+coupling hands the machine its record. A delivery under the name that\n           \
+carries none is not read. */\n        \
+{refused}\n        break;\n"
+            ));
+        }
         structs.push_str(&format!(
             "typedef struct {name}_{member}_payload {{\n{field_lines}}} {struct_name};\n\n"
         ));
@@ -8897,7 +8980,6 @@ sm->pending_payload.as.{member} = _payload;\n        return {sm_upper}_DOOR_ADMI
         // (docs/adr/0086, section 8, item 8): by the trace port of a build that
         // has one and by the coupling of a machine whose own readers read the
         // text. A build with neither leaves it uncalled.
-        let raised_by_a_link = model.link_raised_by(event).is_some();
         let uncalled = if raised_by_a_link {
             " SCE_C_UNUSED"
         } else {

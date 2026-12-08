@@ -6790,3 +6790,37 @@ typed data (no script engine, no autoforwarded child).
   added, which `C11DataSlot::posted` counts where it counted `data_max_len`. One that calls
   `sce_build::forge::link_coupling::c11_coupling` finds `C11CouplingRow::lends` gone, `lent` (`C11LentBytes`) and
   `lent_max_len` in its place, and `C11Coupling::kept` (`C11CouplingKept`) added.
+
+## A machine refuses a delivery named as a link's event that carries no record (ADR 0086, section 8, item 8)
+
+Landing: the commit that adds this section. The committed Rust trees of machines that import a link whose rows
+raise events change one arm of `lift_event_payload` for each such event when they are generated again; this
+repository commits no generated C11 machine that imports a link. A machine that imports no link is generated as
+before. What changes is a machine whose own readers read an event's typed data (no script engine, no autoforwarded
+child) and that imports a link whose coupling raises events: a row's event, the event its refusals are posted as,
+the event it signals its backpressure by.
+
+- **Text under such an event's name is refused, in Rust and in C11.** A host that raised the event by name with its
+  record as JSON (`Engine::raise_external_by_name`, `<machine>_raise_external`), or a parent or a peer that sent
+  it, had the record lifted out of the text and the event taken. The machine refuses the delivery whole now, at the
+  door every delivery meets (ADR 0086, section 4.2): `error.execution` is taken in its place where the document
+  declares a transition on it, and where it declares none nothing is, the delivery counted as a discarded external
+  event. The reason is one sentence in both lanes, behind the event's name: "the event is its link's to raise, and
+  this delivery carries no record of its link". Hand the frame to the link, or the row to the coupling
+  (`receive_<link>` and `post_<link>` in Rust, `<machine>_receive_<link>` and `<machine>_post_<link>` in C11).
+- **So is an event of that name with no data**: one a save an earlier build wrote held, which a restore queues with
+  no record, and one whose lend ended before the machine's turn reached it (ADR 0124, D5). Each was refused before
+  too, in the words of a reader that found no JSON; the reason is this sentence now.
+- **`lifted_<event>_<field>` is no member of the C11 machine**, and `<machine>_lift_<event>` is not written for
+  such an event: nothing is read through them. The section before this one said the member stayed; it goes with
+  the lift.
+- **The longest reason the C11 machine raises may change**: the reasons of the lift it no longer has are not
+  counted and this one is, and `<MACHINE>_DATA_LEN` moves with it where a reason was the longest thing the slot
+  held.
+- **A machine whose own readers read the text of every event is as it was**, in both lanes: the C11 coupling of
+  such a machine posts a row whose record lends a byte string as its text, so text under the name is read there.
+- **A Rust machine built without `std`** has no door that refuses, and takes such a delivery as one that carries
+  no data, as it takes any delivery whose typed payload did not ride with it.
+- **A Rust crate that calls `sce_build::forge::c11_reasons`** finds the row `lift_no_record` (`LIFT_NO_RECORD`)
+  added. `sce_build::forge::link_coupling::NO_RECORD_OF_ITS_LINK` is the sentence, and `door_lifts` says which
+  events a door lifts.

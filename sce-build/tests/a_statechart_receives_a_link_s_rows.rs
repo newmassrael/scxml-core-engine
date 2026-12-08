@@ -890,24 +890,7 @@ fn a_c11_post_keeps_a_lent_byte_string_as_its_bytes_in_the_slot() {
         "once where an external event is taken, and nowhere else: no event of the internal \
          queue holds a row:\n{c11}"
     );
-    // The lift of a delivery that carries the record as text stays as it was.
-    assert!(
-        c11.contains("    sce_static_bytes_4_t lifted_noted_note_tag;\n"),
-        "the machine holds the buffer a delivery's byte string is lifted into:\n{c11}"
-    );
-    let lift = c11_function(&c11, "static bool link_events_notes_lift_noted_note(");
-    for read in [
-        "        void *const sce_into = &out->name;\n",
-        "        void *const sce_into = &sm->lifted_noted_note_tag;\n",
-        "        out->tag.data = sm->lifted_noted_note_tag.data;\n        \
-         out->tag.len = sm->lifted_noted_note_tag.len;\n    }\n",
-    ] {
-        assert!(lift.contains(read), "the lift reads by {read}:\n{lift}");
-    }
-    assert!(
-        !lift.contains("sce_into = &out->tag"),
-        "a view holds no bytes to read a delivery's into:\n{lift}"
-    );
+    // The record's JSON, which the trace port writes where it reads it.
     let wire = c11_wire_writer(
         &c11,
         "SCE_SM_FN static SCE_C_UNUSED bool link_events_notes_wire_noted_note(",
@@ -921,6 +904,197 @@ fn a_c11_post_keeps_a_lent_byte_string_as_its_bytes_in_the_slot() {
         !wire.contains("sizeof(((*payload).tag).data)"),
         "the size of a view's pointer is no bound:\n{wire}"
     );
+}
+
+/// docs/adr/0086, section 8, item 8: the coupling of a link is the one
+/// producer of the events it raises whose delivery is read, and it hands the
+/// machine the record. So the door of a machine whose own readers read typed
+/// data lifts no record of such an event out of text; one whose own readers
+/// read the text of every event is posted a row as that text, and lifts it.
+/// Any other event is lifted as it was.
+///
+/// Red if the door lifts a row's, a refusal's or a signal's record in a machine
+/// that reads typed data, or lifts none of an event no link raises, or if a
+/// machine that reads the text is left with no lift of a row.
+#[test]
+fn a_door_lifts_no_record_of_an_event_a_link_raises() {
+    use sce_build::forge::link_coupling::door_lifts;
+    let read = |name: &str| {
+        let path = fixtures().join(name);
+        SCXMLParser::new()
+            .parse_file(path.to_str().expect("a utf-8 path"))
+            .unwrap_or_else(|e| panic!("{name} parses: {:?}", e.error))
+    };
+    let mut raised = 0;
+    for (name, refuses, signals) in [
+        ("link_events_sessions.scxml", false, false),
+        ("link_events_notes.scxml", false, false),
+        ("link_events_auditor.scxml", true, false),
+        ("link_events_signalled.scxml", true, true),
+    ] {
+        let m = read(name);
+        assert_eq!(
+            m.link_kinds.iter().any(|kind| kind.refused.is_some()),
+            refuses,
+            "{name}: a link that names the event its refusals are posted as"
+        );
+        assert_eq!(
+            m.link_kinds
+                .iter()
+                .any(|kind| kind.backpressure_event.is_some()),
+            signals,
+            "{name}: a link that signals its backpressure by an event"
+        );
+        let events: Vec<String> = m
+            .link_kinds
+            .iter()
+            .flat_map(|kind| kind.raised_events())
+            .map(str::to_string)
+            .collect();
+        assert!(!events.is_empty(), "{name}: its links raise events");
+        for event in &events {
+            assert!(
+                !door_lifts(&m, event, false),
+                "{name}: {event} is its link's to raise, and no text under its name is read"
+            );
+            assert!(
+                door_lifts(&m, event, true),
+                "{name}: a machine that reads the text is posted {event} as text, and lifts it"
+            );
+            raised += 1;
+        }
+        assert!(
+            door_lifts(&m, "stop", false) && door_lifts(&m, "no.such.event", false),
+            "{name}: an event no link raises is lifted as it was"
+        );
+    }
+    assert!(
+        raised >= 6,
+        "the rows, a refusal and a signal were asked: {raised}"
+    );
+}
+
+/// docs/adr/0086, section 8, item 8: a delivery that is named as a row's event
+/// and carries no record came from elsewhere than the link's coupling: a host
+/// or a peer handed the machine text under the name, a save an earlier build
+/// wrote held one, or the call that lent the record returned before the
+/// machine's turn reached it. The C11 door refuses it whole, with the event
+/// and the sentence both lanes say, and reads no text: the machine has no
+/// reader of the row's record, and holds no buffer for the byte string the
+/// record lends.
+///
+/// Red if the machine writes a reader of the note's record or a buffer for its
+/// tag, if the arm of the note admits a delivery or fills the payload, or if
+/// its reason is another text.
+#[test]
+fn the_c11_door_refuses_a_delivery_named_as_a_row_s_event_that_carries_no_record() {
+    let c11 = c11_of(notes());
+    assert!(
+        !c11.contains("link_events_notes_lift_noted_note(")
+            && !c11.contains("lifted_noted_note_tag"),
+        "no reader lifts the note's record, and the machine holds no buffer for its tag:\n{c11}"
+    );
+    let door = c11_function(
+        &c11,
+        "static link_events_notes_door_t link_events_notes_lift_payload(link_events_notes_t *sm, \
+         link_events_notes_event_with_meta_t *evt) {",
+    );
+    let (_, arm) = door
+        .split_once("    case LINK_EVENTS_NOTES_EVENT_NOTED_NOTE:\n")
+        .unwrap_or_else(|| panic!("the door has an arm for the note:\n{door}"));
+    let (arm, _) = arm
+        .split_once("        break;\n")
+        .unwrap_or_else(|| panic!("the arm of the note leaves the switch:\n{door}"));
+    assert!(
+        arm.ends_with(
+            "        { sce_text_writer_t sce_reason_ = sce_text_writer(_message, \
+             SCE_SCRATCH_CAP(message)); SCE_TEXT_PUT_LITERAL(&sce_reason_, \"`noted.note` payload: \
+             the event is its link's to raise, and this delivery carries no record of its \
+             link\"); }\n"
+        ),
+        "the arm writes the reason the door refuses with, and nothing after it:\n{arm}"
+    );
+    assert!(
+        !arm.contains("DOOR_ADMITTED")
+            && !arm.contains("pending_payload")
+            && !arm.contains("evt->data"),
+        "the arm admits nothing and reads no text:\n{arm}"
+    );
+    // The sessions' rows, whose records lend nothing, are refused alike.
+    let c11 = c11_of(sessions());
+    for (event, constant) in [
+        (
+            "session.greeting",
+            "LINK_EVENTS_SESSIONS_EVENT_SESSION_GREETING",
+        ),
+        ("session.item", "LINK_EVENTS_SESSIONS_EVENT_SESSION_ITEM"),
+        ("session.frame", "LINK_EVENTS_SESSIONS_EVENT_SESSION_FRAME"),
+    ] {
+        assert!(
+            c11.contains(&format!(
+                "    case {constant}:\n        /* docs/adr/0086, section 8, item 8: `{event}` is its \
+                 link's to raise, and the\n"
+            )) && c11.contains(&format!(
+                "SCE_TEXT_PUT_LITERAL(&sce_reason_, \"`{event}` payload: the event is its link's to \
+                 raise, and this delivery carries no record of its link\"); }}\n        break;\n"
+            )),
+            "the door refuses a delivery named {event} that carries no record:\n{c11}"
+        );
+    }
+    assert!(
+        !c11.contains("link_events_sessions_lift_session_"),
+        "and the machine writes no reader of a row's record:\n{c11}"
+    );
+}
+
+/// docs/adr/0086, section 8, item 8: the Rust door refuses the same delivery
+/// with the same sentence, which the engine says behind the event's name as it
+/// says every refusal of a door (`crate::door::admit`), and reads no text of
+/// it: the arm of a row's event answers the refusal where it read the record
+/// out of the delivery's data.
+///
+/// Red if the arm of a row's event reads the delivery's data, or if its
+/// refusal is another sentence than the C11 door's.
+#[test]
+fn the_rust_door_refuses_a_delivery_named_as_a_row_s_event_that_carries_no_record() {
+    for (rust, machine, variants) in [
+        (rust_of(notes()), "LinkEventsNotes", &["NotedNote"][..]),
+        (
+            rust_machine(),
+            "LinkEventsSessions",
+            &["SessionGreeting", "SessionItem", "SessionFrame"][..],
+        ),
+    ] {
+        let (_, lift) = rust
+            .split_once("    fn lift_event_payload(")
+            .unwrap_or_else(|| panic!("the machine has a door of its payloads:\n{rust}"));
+        let (lift, _) = lift
+            .split_once("\n    }\n")
+            .unwrap_or_else(|| panic!("the door ends:\n{rust}"));
+        for variant in variants {
+            let opens = format!("            {machine}Event::{variant} => {{\n");
+            let (_, arm) = lift
+                .split_once(&opens)
+                .unwrap_or_else(|| panic!("the door has an arm for {variant}:\n{lift}"));
+            let (arm, _) = arm
+                .split_once("\n            }\n")
+                .unwrap_or_else(|| panic!("the arm of {variant} ends:\n{lift}"));
+            for written in [
+                "return ::core::result::Result::Err(",
+                "::sce_rust_runtime::event_payload::PayloadRefusal::new(",
+                "\"the event is its link's to raise, and this delivery carries no record of its link\",",
+            ] {
+                assert!(
+                    arm.contains(written),
+                    "the arm of {variant} refuses by {written}:\n{arm}"
+                );
+            }
+            assert!(
+                !arm.contains("PayloadFields") && !arm.contains("try_assign"),
+                "the arm of {variant} reads no text and makes no payload:\n{arm}"
+            );
+        }
+    }
 }
 
 /// docs/adr/0086, section 8, item 8: an entry keeps the byte strings a record

@@ -480,6 +480,35 @@ static void a_frame_posted_is_answered_over_the_instance_it_came_in_on(void) {
     link_events_speaker_destroy(sm);
 }
 
+/* docs/adr/0086, section 8, item 8: a row's event is its link's to raise, and
+   the coupling hands the machine its record. A delivery under the event's name
+   that carries the record as text, which a host or a peer hands the machine by
+   name, carries no record of the link: the machine refuses it whole at its
+   door and takes `error.execution` in its place, and neither transition of the
+   frame runs. The text is the JSON of a frame of message id 5 from the instance
+   the host opened, which the door lifted into the frame's record before. */
+static void a_frame_handed_by_name_as_text_is_refused_at_the_door(void) {
+    static const counted_t ONE_UNSERVED = {0u, 0u, 0u, 0u, 0u, 1u};
+    char text[96];
+    sce_slot_index_t handle;
+    link_events_speaker_event_with_meta_t evt;
+    link_events_speaker_t *sm = started();
+    serve_spoken(sm);
+    handle = open_spoken(sm);
+
+    (void)snprintf(text, sizeof(text), "{\"link\":{\"slot\":%u,\"generation\":%llu},\"msg_id\":5,\"payload_len\":0}",
+                   (unsigned)handle.slot, (unsigned long long)handle.generation);
+    memset(&evt, 0, sizeof(evt));
+    evt.event = LINK_EVENTS_SPEAKER_EVENT_SPOKEN_FRAME;
+    evt.data = text;
+    link_events_speaker_raise_external(sm, &evt);
+    link_events_speaker_run(sm);
+
+    CHECK(spoken[0].wire.sent_count == 0u, "nothing was sent");
+    CHECK(counted_is(sm, ONE_UNSERVED), "error.execution was taken in the delivery's place, and no frame was heard");
+    link_events_speaker_destroy(sm);
+}
+
 /* The sender is called inside the step the statement runs in. Under the drive
    that step runs inside the pump's call, so the host here does not hand the
    answer to the instance it is pumping and answers backpressure: the machine
@@ -536,6 +565,7 @@ int main(void) {
     a_send_no_host_serves_a_sender_for_raises_error_execution();
     a_send_the_driver_drops_fails_and_the_next_is_made();
     a_frame_posted_is_answered_over_the_instance_it_came_in_on();
+    a_frame_handed_by_name_as_text_is_refused_at_the_door();
     a_send_over_the_instance_being_pumped_under_the_drive_is_answered_at_once();
     a_registration_replaces_the_sender_registered_before_it();
     if (failures != 0) {

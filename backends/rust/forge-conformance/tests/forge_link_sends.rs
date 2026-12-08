@@ -576,6 +576,39 @@ fn a_frame_posted_is_answered_over_the_instance_it_came_in_on() {
     );
 }
 
+/// docs/adr/0086, section 8, item 8: a row's event is its link's to raise, and
+/// the coupling hands the engine its record. A delivery under the event's name
+/// that carries the record as text, which a host or a peer hands the engine by
+/// name, carries no record of the link: the door refuses it whole and takes
+/// `error.execution` in its place, and neither transition of the frame runs.
+/// The text is the JSON of a frame of message id 5 from the instance the host
+/// opened, which the door lifted into the frame's record before. Turns red if
+/// the door reads the record out of the text, when the frame is heard.
+#[test]
+fn a_frame_handed_by_name_as_text_is_refused_at_the_door() {
+    let mut engine = started();
+    let (first, second) = (spoken_instance(), spoken_instance());
+    serve_spoken(&mut engine, [&first, &second]);
+    let handle = open_spoken(&mut engine);
+
+    let text = format!(
+        "{{\"link\":{{\"slot\":{},\"generation\":{}}},\"msg_id\":5,\"payload_len\":0}}",
+        handle.slot, handle.generation
+    );
+    engine.raise_external_by_name("spoken.frame", &text);
+    engine.step();
+
+    assert!(first.sent().is_empty() && second.sent().is_empty());
+    assert_eq!(
+        counted(&engine),
+        Counted {
+            unserved: 1,
+            ..Counted::default()
+        },
+        "error.execution was taken in the delivery's place, and no frame was heard"
+    );
+}
+
 /// docs/adr/0111, D3: the sender is called inside the macrostep the statement
 /// runs in. Under the drive that macrostep runs inside the pump's call, which
 /// holds the instance, so the host here cannot hand the answer to that same

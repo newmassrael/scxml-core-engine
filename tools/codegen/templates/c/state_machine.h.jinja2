@@ -638,8 +638,8 @@ typedef struct {{ csym_prefix }}{{ model.name }}_turn_inputs {
    themselves in the entry's slot, end to end, and a NUL after them: the
    record's views are aimed at them where the machine takes the event.
    The coupling is the event's one producer: data another hands the machine
-   under the event's name is held to the slot as any data is, and refused
-   whole past it.
+   under the event's name carries no record of its link, and the machine
+   refuses it whole where it takes it (section 4.2).
 {% endif %}
 {% else %}; it receives none.
 {% endif %}

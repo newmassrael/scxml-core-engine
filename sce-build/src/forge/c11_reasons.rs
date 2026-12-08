@@ -144,6 +144,19 @@ pub const HOST_INVOKE_REFUSED: Reason = Reason {
     text: "{v}",
 };
 
+/// The reason a door raises for a delivery that is named as an event the
+/// coupling of a link raises and carries no record of it (docs/adr/0086,
+/// section 8, item 8): the event, `{0}`, and behind it the sentence the lanes
+/// that couple a link refuse such a delivery with, `{1}`. The coupling spells
+/// that sentence once
+/// ([`crate::forge::link_coupling::NO_RECORD_OF_ITS_LINK`]), so the row carries
+/// it into the C11 machine whole. The reason has the form of a refused lift's
+/// (`lift_payload_refused`), whose sentence is a reader's.
+pub const LIFT_NO_RECORD: Reason = Reason {
+    row: "lift_no_record",
+    text: "`{0}` payload: {1}",
+};
+
 /// A bound the C11 runtime publishes for the sentences it answers a machine
 /// with, or for the data a host may hand one ([`UNTYPED_EVENT_DATA`]): the
 /// macro its header defines (`name`), the most bytes a sentence or the data
@@ -259,6 +272,7 @@ pub const REASONS: &[Reason] = &[
     LOWERING,
     ACTION_PAYLOAD_ABSENT,
     HOST_INVOKE_REFUSED,
+    LIFT_NO_RECORD,
     // A typed payload's lift at the dequeue; `{0}` is the event, `{1}` the
     // field, and the quote the payload reader's sentence.
     Reason {
@@ -1327,6 +1341,39 @@ mod tests {
             published("no_such_bound"),
             Err(ReasonError::UnknownBound(_))
         ));
+    }
+
+    /// docs/adr/0086, section 8, item 8: the reason of a delivery that is
+    /// named as a link's event and carries no record of it is the event and,
+    /// behind it, the sentence the coupling spells for both lanes, written as
+    /// one literal and measured at its length.
+    ///
+    /// Red if the row loses the event or the sentence, or if the reason is
+    /// measured at another length than the text it writes.
+    #[test]
+    fn the_reason_of_a_recordless_delivery_is_the_event_and_the_coupling_s_sentence() {
+        use crate::forge::link_coupling::NO_RECORD_OF_ITS_LINK;
+        let _scope = scope();
+        let block = LIFT_NO_RECORD
+            .writes(
+                &["noted.note", NO_RECORD_OF_ITS_LINK],
+                &[],
+                &[],
+                "_message",
+                "_cap",
+            )
+            .expect("two holes and no quote");
+        let text =
+            "`noted.note` payload: the event is its link's to raise, and this delivery carries \
+                    no record of its link";
+        assert_eq!(
+            block,
+            format!(
+                "{{ sce_text_writer_t sce_reason_ = sce_text_writer(_message, _cap); \
+                 SCE_TEXT_PUT_LITERAL(&sce_reason_, \"{text}\"); }}"
+            )
+        );
+        assert_eq!(seal(), text.len() as u64);
     }
 
     /// Each bound of the runtime a machine's reasons quote is checked once,
