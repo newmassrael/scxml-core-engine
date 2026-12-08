@@ -10509,6 +10509,47 @@ mod tests {
         );
     }
 
+    /// docs/adr/0156, D17, over the fixtures every lane runs: a document that
+    /// hands an algorithm a record or a list it keeps has its model, the call
+    /// the operator's answer of the record and of the list as the datamodel
+    /// holds them, though the algorithm builds a record local or walks the
+    /// list. Turns red if a call of such an algorithm is refused where it is
+    /// written (`algorithm_terms`' `Body::built` and `Body::foreach_list`), or
+    /// a list is handed otherwise than as the `<data>` it is.
+    #[test]
+    fn a_document_hands_an_algorithm_a_record_and_a_list_it_keeps() {
+        for (fixture, expected) in [
+            (
+                "static_record_call.scxml",
+                [
+                    "DocAlgorithm_ledger_larger(data.best, ",
+                    "DocAlgorithm_ledger_line(",
+                ],
+            ),
+            (
+                "static_list_call.scxml",
+                [
+                    "DocAlgorithm_ledger_has(data.entries, ",
+                    "DocAlgorithm_ids_above(",
+                ],
+            ),
+        ] {
+            let written = write(
+                &static_file(fixture),
+                &fixture_path("static_datamodel"),
+                Options::default(),
+            )
+            .unwrap_or_else(|refused| panic!("{fixture}: {refused:?}"));
+            let text = format!("{}{}", written.text, written.flat);
+            for part in expected {
+                assert!(
+                    text.contains(part),
+                    "{fixture}: missing {part:?} in\n{text}"
+                );
+            }
+        }
+    }
+
     /// docs/adr/0156, D17: a value of an enum is its variant's name, compared
     /// by equality alone, and the enum's variants in their declared order are
     /// the predicate of its `<data>`. Turns red if a variant is written as the
