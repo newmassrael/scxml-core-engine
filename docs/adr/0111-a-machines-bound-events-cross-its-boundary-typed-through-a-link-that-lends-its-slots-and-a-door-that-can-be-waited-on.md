@@ -2291,3 +2291,86 @@ raises, a row's, a refusal's or a signal's. It is a decision of that section, si
 - **What remains of D2.** "A received event holds its frame's slot, not a copy" is built in neither lane: a post
   copies, in Rust into the record and in C11 into the entry. Until a link with an `<sce:rx-pool>` lends its slot to
   the events it posts (D4), a build with an inbox holds the bounds of a row's lent byte strings in every entry.
+
+## Amendment, 2026-12-08: a link with an rx-pool lends its frame's slot to the events it posts
+
+D2 decides that "a received event holds its frame's slot, not a copy", and D4 that the slot is lent to the events
+of its frame under a hold count. The pool's part is built in both lanes: the lending form has `lend`, `hold`,
+`release` and `lent`. The link's part and the machine's are not. A link that names an `<sce:rx-pool>` receives as
+one that names none, into a room its caller holds or out of the frame its driver holds, and a post copies: in Rust
+into the record, in C11 into the entry, where docs/adr/0086, section 8, item 8 leaves a build with an inbox holding
+the bounds of a row's lent byte strings in every entry and slot. This amendment decides what the design left open,
+for both lanes alike, and the order it is built in.
+
+- **The pool is the deployment's, in the form that lends.** Only that form has a book, a generation, an index and
+  holds (D4), so the receive path over a pool is over a `Pool<St: SlotStore>` in Rust and a `<pool>_over_t` in
+  C11. A link that names an rx-pool gains a second pump beside the one it has: `pump_over` in Rust,
+  `<link>_pump_over` in C11's `<link>_over.h`, by the rule D4 gave the send. It is handed the pool and the length
+  each slot is lent at, at most the pool's slot length, where the first pump of a stream is handed a room. The pump
+  it had stays: a host that only drives and keeps one room needs no pool.
+- **A frame is gathered in a slot the instance holds armed.** The pump arms a slot (`link_arm_rx`, `free →
+  dma-armed-rx`), writes the frame into it, the pieces of a stream as its deframer reads them or the frame of a
+  datagram, and runs the two edges RFC §synth-5-E gives the context that writes a receive slot: `dma_start_rx`
+  before its first byte and `rx_complete` when the frame is whole. The transmit side runs its two the same way
+  (`take` and `complete` of `TxLend`). The ownership machine is unchanged: no state and no edge is added.
+- **The copy into the slot is the receive path's own, and one.** `Link::rx` hands a piece or a frame the driver
+  holds until it is asked for the next, so the pump copies it into the slot: the copy a stream's deframer already
+  makes into its caller's room, and one more for a datagram than the pump that decodes in the driver's frame. A
+  world that fills the slot it is handed is the seam `link_rx`, which `sce_link_runtime::Link` stands in for and
+  no record has declared. When it is, the driver runs the same two edges, the pump copies nothing, and nothing
+  above the slot changes: what this amendment decides is everything from the slot to the machine.
+- **A pool that maintains a cache is not gathered into by copy.** `rx_complete` of a pool whose `cache-policy` is
+  `maintain` invalidates the lines of the slot, which is right after a bus master wrote it and loses what the
+  processor copied in. A link whose rx-pool maintains a cache is generated with no `pump_over`: its driver is to
+  fill the slot (`link_rx`), and until one does it receives as a link that names no pool.
+- **The slot is lent to the delivery of its frame, and each event posted holds it.** A whole frame is lent with one
+  hold, the delivery's (`lend(pool, 1)`). The pump hands `inject` each event of the frame with the index of the
+  slot, and releases the delivery's hold when the frame's last event or refusal was handed on. A frame whose event
+  the consumer did not take (`block`) keeps the delivery's hold until the pump that delivers it to its end; the
+  slot is where the frame waits, in place of the caller's room or the driver's frame. The slot returns to the pool
+  at the release that leaves no hold, and the pump arms the next.
+- **A pump that finds no free slot stops.** It reads nothing more, as a pump stopped by `block` reads nothing:
+  the bytes stay with the driver, and the next pump arms again. This is the pool's backpressure, and it holds
+  whatever the link declares for its inbox: a deployment that sizes the pool at `c` slots holds at most `c` frames
+  between the wire and the end of their events' macrosteps. The instance answers whether its last pump stopped so
+  (`is_starved`).
+- **Under the drive nothing more is held.** `receive_<link>` and `<machine>_receive_<link>` lend the record to the
+  call that processes the event, as they do, its views now of the pool's slot. The delivery's hold covers the call.
+- **A post holds the slot for its event.** The post of a link with an rx-pool is handed the frame's index. For a
+  row whose record lends a text or a byte string, the entry holds the record with its views of the slot and the
+  index, and one hold of the slot; no byte of the frame is copied. The hold is released when the macrostep of the
+  event completes (D4), and where an entry ends without one: an event discarded where it is taken (an instance the
+  table no longer holds, a delivery its door refuses), a queue or an inbox emptied (a reset, a restore, the end of
+  a run, the machine's destruction). A post the inbox refuses took no hold. A row whose record lends nothing is
+  posted as it was, its values copied, and holds nothing.
+- **In Rust the hold is a value.** The record a post makes holds a `FrameHold`: the pool behind a shared handle
+  and the index. Making one takes a hold, a clone takes another, and its drop releases, so every path an entry ends
+  on releases without being written, the engine's own among them. The record keeps each lent member as its place in
+  the frame and reads itself as the borrowed form every reader reads (docs/adr/0124), each slice good for as long
+  as the record is borrowed. A payload that is posted is `Send`, so the pool a hold names is one whose book is
+  shared (`<sce:sharing>shared</sce:sharing>`); the types refuse another.
+- **In C11 each place an entry ends is written.** The host registers the pool the instances of a link receive
+  into with the machine (`<machine>_register_link_frames_<link>`), as it registers the link's sender. The entry
+  keeps the index beside the record, whose views stay aimed at the slot, and the machine calls `<pool>_over_hold`
+  where the inbox takes the post and `<pool>_over_release` at each place named above. A post of a row that lends
+  made before a pool is registered is not taken. A pool the pumping context and the machine's both move is
+  `shared`; one moved by the holder of the drive alone is `owner`, and no check tells the two deployments apart.
+- **The slot of `_event.data` holds nothing of such a row.** In a machine whose own readers read typed data, a row
+  of a link with an rx-pool is an input of no build (docs/adr/0086, section 8, item 8, whose table gains the row):
+  an entry is the index and the record, 16 bytes and the views, where a build with an inbox held the bounds of the
+  byte strings. For a row whose body is a byte string of 262140 bytes that is 262141 bytes fewer in every queue
+  entry, inbox slot and scratch buffer.
+- **A machine whose own readers read the text of every event is not changed.** Its coupling writes the row's text
+  into the slot of `_event.data`, which is a copy, and takes no hold (docs/adr/0086, section 8, item 8, the fourth
+  row of its table).
+- **A saved state.** A save leaves out an entry that holds a coupled record (docs/adr/0086, section 8, item 8), and
+  the machine that saved still holds the entry and its slot. A restore empties the queue it replaces, releasing
+  what it held.
+- **Order.** (a) `pump_over` and `<link>_pump_over`, with a pool and a link of the conformance documents that
+  receive into it, held by each lane's host. (b) The C11 coupling: the registration, the post that holds, each
+  release, and the slot. (c) The Rust coupling: `FrameHold`, the record that holds one, and the post. (d) The
+  machine that talks to itself receives into a pool, so the two lanes' runs are held to one another with the slot
+  lent. Each step lands with its tests.
+- **What remains**: the seam `link_rx`, whose world fills the slot it is handed; an output that borrows from the
+  frame (D4, D5), which no send makes yet, since a send encodes its value; and a length each instance negotiates,
+  which the pump is handed and no document states.
