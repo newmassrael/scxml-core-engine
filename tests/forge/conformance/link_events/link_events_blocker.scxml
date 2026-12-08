@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine that takes every event of a link that blocks (docs/adr/0111, D2):
+  link_events_blocking.scxml, as `blocking`, whose pump stops at an event the
+  machine's inbox has no room for and hands it on again once the machine has
+  drained. The machine counts what it hears and holds the order it heard it
+  in:
+
+    * blocking.item carries one entry of a frame's list, its sequence number.
+      The host numbers the items of a run upward, so an item whose number is
+      not above the last one heard was handed on twice or out of its order,
+      and is counted in `unordered`;
+    * blocking.list follows the items of its frame, and `items_at_list` and
+      `refusals_at_list` keep how many items and refusals were heard before
+      the last of them;
+    * blocking.refused is a frame, or a value of one, the link refused, with
+      how many more the latch of the instance counted into it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_blocker" initial="listening">
+  <sce:import kind="link" src="link_events_blocking.scxml" as="blocking"/>
+  <datamodel>
+    <data id="greetings" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="items" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="last_seq" sce:type="uint16" expr="0" sce:direction="out"/>
+    <data id="unordered" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="lists" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="items_at_list" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="refusals_at_list" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="refusals" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="untold" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="listening">
+    <transition event="blocking.greeting">
+      <assign location="greetings" expr="greetings + 1"/>
+    </transition>
+    <transition event="blocking.item" cond="_event.data.seq &gt; last_seq">
+      <assign location="items" expr="items + 1"/>
+      <assign location="last_seq" expr="_event.data.seq"/>
+    </transition>
+    <transition event="blocking.item">
+      <assign location="items" expr="items + 1"/>
+      <assign location="unordered" expr="unordered + 1"/>
+      <assign location="last_seq" expr="_event.data.seq"/>
+    </transition>
+    <transition event="blocking.list">
+      <assign location="lists" expr="lists + 1"/>
+      <assign location="items_at_list" expr="items"/>
+      <assign location="refusals_at_list" expr="refusals"/>
+    </transition>
+    <transition event="blocking.refused">
+      <assign location="refusals" expr="refusals + 1"/>
+      <assign location="untold" expr="untold + _event.data.untold"/>
+    </transition>
+    <transition event="stop" target="stopped"/>
+  </state>
+  <final id="stopped"/>
+</scxml>

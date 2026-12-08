@@ -6252,3 +6252,27 @@ unit's tests out.
 - **Which rows a Rust build runs.** An algorithm's, of every parameter and return type a row can write (a number, a
   `bool`, a text or a byte string), and a plain codec's. A codec of a variant, a TLV chain, flag inputs, a repeat or
   a `present-if` field that states rows is refused by `generate` as before (`generate/unsupported-feature`).
+## A C11 link that blocks answers whether its consumer took each event (ADR 0111, D2)
+
+Landing: the commit that adds this section. A link whose `<sce:backpressure>` is `drop` or `signal-event` keeps the
+receive path it had, in both lanes, and so does the Rust link of any policy. What changes is the C11 header of a link
+that declares `block` and at least one `<sce:inbound>` row, which until now was written as a link that drops, and
+the post of a C11 machine that imports one.
+
+- **`<link>_inject_fn` returns `bool`.** It answers whether the consumer took the event: `true` for an event it took,
+  and for one it will never take; `false` where it has no room, at which the receive path stops. A consumer that posts
+  into a generated machine returns `<machine>_post_<link>(...) != SCE_LINK_POST_FULL`.
+- **`<link>_deliver` takes two more arguments and returns `bool`**: `size_t *done`, how many events and refusals of
+  the frame were handed on already (0 before a frame's first delivery, counted on by the call), and
+  `size_t *injected`, which the call adds the events it injected to. It returns whether the frame was delivered to its
+  end; a caller that gets `false` delivers the same bytes again later with the same `done`.
+- **A pump may return with a frame held**, which `<link>_link_is_blocked` and
+  `<link>_established_session_is_blocked` answer. The next pump hands on the event that stopped the last one before
+  it gives the driver its tick or asks it for a frame, so a host pumps a link that holds a frame again once its
+  consumer has room, whether or not the driver has more. A stream link's `slot` is lent to that pump as the last one
+  left it. `<link>_link_t` and `<link>_established_session_t` hold what the path keeps, which their `_init` builds.
+- **`<machine>_post_<link>` counts no refused post for a link that blocks.** It answers `SCE_LINK_POST_FULL` as
+  before, where the inbox has no room or the latch of the instance holds a refusal, and
+  `<machine>_refused_inbox_posts` no longer counts that answer for such a link: the link keeps the event.
+- **`sce/forge/link_stream.h` gains `sce_link_deframe_step`**, which reads a piece up to the first frame it hands on
+  and returns how many bytes it read. `sce_link_deframe_feed` reads a whole piece as it did.

@@ -1598,3 +1598,59 @@ it. The latch is now written. Writing it decided the following.
 - **What remains**: the rest of step 5's order. The inbox's backpressure policies, the send, the listeners, and the
   machine talking to itself over a loopback link; and the latch of a Rust coupling over the bounded inbox, with that
   coupling.
+
+## Amendment, 2026-12-08: the inbox's backpressure, `drop` and `block`
+
+D2 says an event the inbox refuses is the link's backpressure, and names ADR 0106's three policies for it. Two of them
+are now written, `drop` and `block`. Writing them decided the following; `signal-event` is the amendment after this
+one.
+
+- **The policies are the C11 lane's, where the inbox is bounded.** This is the latch's reason again (the amendment
+  above). The inbox a Rust machine's coupling posts into takes every event, so nothing of a link is refused for room
+  there, and the Rust link of one policy differs from another's only where it names the policy. A Rust pump that
+  stops is written with the coupling over the bounded inbox, as the latch is.
+- **What a policy governs is a row's event.** A refusal is never the inbox's to refuse (the latch holds it), and an
+  event the drive processes within the pump's call meets no inbox. So a policy is read at one place, the post of a
+  row's event off the drive, `<machine>_post_<link>`, and at the pump that hands the event to it.
+- **`drop` is what was built.** The post answers `SCE_LINK_POST_FULL`, `<machine>_refused_inbox_posts` counts it, and
+  the pump goes on to the next event. The same holds of an event behind a refusal its latch holds.
+- **`block` stops at the event, and not at the frame.** D2's words are that the pump stops and leaves the rest in the
+  driver. One frame may raise several events, the entries of a list and the rows that hold for it, and the inbox may
+  fill between two of them, so the stop cannot be decided before the frame is delivered. The link's `inject`
+  therefore answers whether its consumer took the event, a `bool` where it answered nothing, and the receive path
+  stops at the first event it did not take. Its consumer answers `true` for an event it took and for one it will never
+  take, which lets that one go.
+- **The frame is kept, and no room is reserved.** The other way to lose nothing is to reserve room for everything a
+  frame raises before delivering it. The inbox is a queue many contexts post into with no step that reserves: asking
+  how much room it has and then posting are two steps another poster comes between. And the driver has no step that
+  takes a frame back. So the link keeps the frame it stopped at and delivers it again.
+- **What a frame hands on is numbered.** Decoding is a function of the frame's bytes, so the same bytes delivered
+  again hand on the same events and refusals in the same order. The link counts how many of them a frame handed on
+  (`done`), and a delivery passes that many by before it hands on anything. A refusal is numbered as an event is:
+  left unnumbered it would be told twice. A refusal never stops the path, since the machine holds what its inbox has
+  no room for in a latch; while that latch holds one, the event behind it is answered as a full inbox answers it, so
+  the path stops there and the event stays behind the refusal.
+- **Where the frame is kept.** A driver holds the bytes of the frame it handed over until it is asked for the next
+  (`sce/forge/link.h`). A datagram link keeps the frame as the driver handed it, and asks the driver for nothing, its
+  tick among it, until that frame is delivered to its end. A stream link's frame is in the slot the instance receives
+  into, which the caller lends again as it was left; the bytes of the piece behind the frame stay with the driver, and
+  the next pump reads on from them before it asks for another piece. For that the stream's reader gains
+  `sce_link_deframe_step`, which reads a piece up to the first frame it hands on and answers how much it read;
+  `sce_link_deframe_feed` is the steps of a whole piece, as it was.
+- **A link says that it holds a frame**: `<link>_link_is_blocked`. A host that pumps when its driver has bytes would
+  wait for bytes that have already come, so it pumps a link that holds a frame again once the machine has drained.
+  Pumped before that, the link hands the same event on again and does nothing else.
+- **An event the pump keeps is no refused post.** `<machine>_refused_inbox_posts` counts what the machine is not
+  told. The post of a row's event of a link that blocks offers the event to the inbox and counts nothing where it has
+  no room (`sce_inbox_offer_with`), nor where the latch of the instance holds a refusal. The host answers the link's
+  `inject` with whether the post answered anything but `SCE_LINK_POST_FULL`: an event no record holds
+  (`SCE_LINK_POST_UNFIT`) will never be taken.
+- **Only a link that blocks is written with the stop.** The C11 header of a link that drops has the receive path it
+  had, and so has a link that declares no `<sce:inbound>` row, which injects nothing.
+- **The transmit side is not governed**, as D2 says: `send` answers its own outcome.
+- **What is not modelled.** `docs/formal/LinkChannel.tla` states no inbox, so the stop is held by the link's tests
+  (`link_events_c`) and the machine's (`c11_integration_a_machine_takes_every_event_of_a_link_that_blocks`) and by
+  no model.
+- **What remains**: `signal-event`, with the event it posts and what it counts; then the send, the listeners, and
+  the machine talking to itself over a loopback link; and, with the Rust coupling over the bounded inbox, its latch
+  and its stop.

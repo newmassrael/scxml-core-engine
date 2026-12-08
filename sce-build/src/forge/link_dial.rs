@@ -33,7 +33,7 @@
 use std::path::Path;
 
 use crate::forge::error::{ForgeError, ImportError, Located, SourceLocation, ValidationError};
-use crate::forge::model::{ForgeDocument, ForgeKind, SCE_NAMESPACE};
+use crate::forge::model::{BackpressurePolicy, ForgeDocument, ForgeKind, SCE_NAMESPACE};
 use crate::model::{
     Action, Datamodel, LinkKind, SCXMLModel, LINK_CLOSED_SRC, LINK_DIAL_FAILED_SRC,
     LINK_OPENED_SRC, LINK_REFUSAL_SRC, SLOT_INDEX_SRC,
@@ -342,6 +342,7 @@ pub fn read_kinds(
             closed: link.instances.closed.clone(),
             refused: link.instances.refused.clone(),
             refusal_codecs: Vec::new(),
+            blocks: link.backpressure == BackpressurePolicy::Block,
             rows: Vec::new(),
             framer: String::new(),
             line: import.line,

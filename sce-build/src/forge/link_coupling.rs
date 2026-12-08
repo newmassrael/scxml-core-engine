@@ -936,6 +936,10 @@ pub struct C11CouplingKind {
     pub rows: Vec<C11CouplingRow>,
     /// Its refusals, where the link names the event they are posted as.
     pub refusal: Option<C11CouplingRefusal>,
+    /// Its backpressure is `block`: an event of a row the inbox has no room
+    /// for is kept by the link's pump and handed on again, so the post that
+    /// offered it counts no refusal ([`crate::model::LinkKind::blocks`]).
+    pub blocks: bool,
 }
 
 /// The coupling of a C11 machine to the links it imports, as its templates
@@ -1109,6 +1113,7 @@ pub fn c11_coupling(
             framer: sibling(&kind.framer).member_type,
             rows,
             refusal,
+            blocks: kind.blocks,
         });
     }
     Ok((!kinds.is_empty()).then_some(C11Coupling {

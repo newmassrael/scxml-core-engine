@@ -8610,17 +8610,29 @@ SCE_SM_FN sce_link_post_t {{ _sm }}_post_{{ k.name }}({{ _sm }}_t *sm, sce_slot_
        as it is when the inbox is full. */
     if (instance.slot < {{ k.capacity }}u &&
         sce_link_latch_holds(&sm->link_latches.{{ k.name }}_latches[instance.slot], instance.generation)) {
+{% if not k.blocks %}
         sce_inbox_count_refusal(&sm->inbox);
+{% endif %}
         return SCE_LINK_POST_FULL;
     }
 {% endif %}
     posted.instance = instance;
     posted.received = received;
     posted.header = header;
+{% if k.blocks %}
+    /* docs/adr/0111, D2: the link's backpressure is `block`. An event the
+       inbox has no room for is one the link's pump keeps and hands on again,
+       so it is no post the inbox refused, and is not counted as one. */
+    return sce_inbox_offer_with(&sm->inbox, (unsigned char *)sm->inbox_slots, sizeof(sm->inbox_slots[0]),
+                                {{ _sm }}_post_write_{{ k.name }}, &posted)
+               ? SCE_LINK_POST_TAKEN
+               : SCE_LINK_POST_FULL;
+{% else %}
     return sce_inbox_post_with(&sm->inbox, (unsigned char *)sm->inbox_slots, sizeof(sm->inbox_slots[0]),
                                {{ _sm }}_post_write_{{ k.name }}, &posted)
                ? SCE_LINK_POST_TAKEN
                : SCE_LINK_POST_FULL;
+{% endif %}
 }
 {% if k.refusal %}
 

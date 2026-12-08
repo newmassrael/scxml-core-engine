@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "link_events_batching_over.h"
+#include "link_events_blocking.h"
 #include "link_events_counted.h"
 #include "link_events_direct.h"
 #include "link_events_header.h"
@@ -28,6 +29,7 @@
 #include "link_events_pooled.h"
 #include "link_events_session.h"
 #include "link_events_stream.h"
+#include "link_events_stream_blocking.h"
 #include "seams/link_lend_loopback.h"
 
 /* The seam link_lend's world calls, over the runtime's adapter to a stack. */
@@ -940,6 +942,235 @@ static void a_returned_slot_tells_the_exhausted_instance_and_a_drained_one_is_id
           "the host's own close names its cause");
 }
 
+/* ── A receive path that stops where its consumer has no room
+ * (docs/adr/0111, D2: `<sce:backpressure>block</sce:backpressure>`) ─────── */
+
+/* A consumer with room for `room` events: each event it took with the value
+ * it carries, in the order it took them, how many times it was offered one,
+ * and where each refusal it was handed was refused. */
+#define BLOCKING_HEARD 12
+
+typedef struct {
+    size_t room;
+    link_events_blocking_inbound_t events[BLOCKING_HEARD];
+    unsigned values[BLOCKING_HEARD];
+    size_t count;
+    size_t offered;
+    link_events_blocking_refusal_path_t paths[BLOCKING_HEARD];
+    size_t refused;
+} blocking_heard_t;
+
+static bool heard_blocking(void *ctx, const link_events_blocking_received_t *received,
+                           const link_events_frame_t *decoded) {
+    blocking_heard_t *heard = (blocking_heard_t *)ctx;
+    size_t at = heard->count;
+    (void)decoded;
+    ++heard->offered;
+    if (heard->room == 0u || at >= BLOCKING_HEARD) {
+        return false;
+    }
+    --heard->room;
+    heard->events[at] = received->event;
+    if (received->event == LINK_EVENTS_BLOCKING_INBOUND_BLOCKING_GREETING) {
+        heard->values[at] = received->value.ev_blocking_greeting->peer;
+    } else if (received->event == LINK_EVENTS_BLOCKING_INBOUND_BLOCKING_ITEM) {
+        heard->values[at] = received->value.ev_blocking_item->seq;
+    } else {
+        heard->values[at] = received->value.ev_blocking_list->msg_id;
+    }
+    ++heard->count;
+    return true;
+}
+
+static void refused_blocking(void *ctx, const link_events_blocking_refusal_t *refusal) {
+    blocking_heard_t *heard = (blocking_heard_t *)ctx;
+    if (heard->refused < BLOCKING_HEARD) {
+        heard->paths[heard->refused] = refusal->path;
+    }
+    ++heard->refused;
+}
+
+/* The path stops at the first event its consumer does not take and keeps the
+ * frame: the next pump offers that event again, before it gives the driver
+ * its tick or asks it for a frame, whose bytes the driver holds only until
+ * then. What the frame handed on before it stopped, an event or a refusal,
+ * is not handed on again, and the frames behind it are read once it is
+ * delivered to its end, so the consumer takes everything, in the wire's
+ * order. */
+static void a_link_that_blocks_stops_at_the_event_its_consumer_did_not_take(void) {
+    static const uint8_t items[] = {0x03, 0x05, 0x00, 0x02, 0x01, 0x00, 0x02, 0x00};
+    static const uint8_t short_list[] = {0x03, 0x03, 0x00, 0x02, 0x07, 0x00};
+    static const uint8_t no_row[] = {0x07, 0x00, 0x00};
+    static const uint8_t greeting[] = {0x01, 0x01, 0x00, 0x2A};
+    wire_t wire;
+    link_events_blocking_link_t link;
+    blocking_heard_t heard;
+    size_t injected;
+    memset(&wire, 0, sizeof wire);
+    memset(&heard, 0, sizeof heard);
+    wire_push(&wire, items, sizeof items);
+    wire_push(&wire, short_list, sizeof short_list);
+    wire_push(&wire, no_row, sizeof no_row);
+    wire_push(&wire, greeting, sizeof greeting);
+    link_events_blocking_link_init(&link, loopback_on(&wire));
+    CHECK(!link_events_blocking_link_is_blocked(&link), "a link just built holds no frame");
+
+    /* Room for one event: the first item of the list. */
+    heard.room = 1;
+    injected = link_events_blocking_link_pump(&link, 11, heard_blocking, refused_blocking, &heard);
+    CHECK(injected == 1 && heard.count == 1 && heard.offered == 2, "the first item is taken, the second offered");
+    CHECK(link_events_blocking_link_is_blocked(&link), "the path holds the frame it stopped at");
+    CHECK(wire.head == 1 && wire.last_deadline == 11, "the driver was ticked once and asked for one frame");
+
+    /* No room: the same event is offered again, and nothing else is done. */
+    injected = link_events_blocking_link_pump(&link, 22, heard_blocking, refused_blocking, &heard);
+    CHECK(injected == 0 && heard.count == 1 && heard.offered == 3, "the second item is offered again, alone");
+    CHECK(link_events_blocking_link_is_blocked(&link) && wire.head == 1 && wire.last_deadline == 11,
+          "the driver is given no tick and asked for nothing while its frame is held");
+
+    /* Room for two: the second item and the event after the list. The next
+     * frame's list is short of an item: its codec's refusal is handed on, and
+     * the event after it stops the path. */
+    heard.room = 2;
+    injected = link_events_blocking_link_pump(&link, 33, heard_blocking, refused_blocking, &heard);
+    CHECK(injected == 2 && heard.count == 3 && heard.offered == 6, "the rest of the list, then the short list's event");
+    CHECK(heard.refused == 1 && heard.paths[0] == LINK_EVENTS_BLOCKING_REFUSAL_PATH_LINK_EVENTS_BATCH,
+          "the short list's refusal was handed on before the event that stopped the path");
+    CHECK(link_events_blocking_link_is_blocked(&link) && wire.head == 2 && wire.last_deadline == 33,
+          "the driver was ticked once the frame held was delivered, and asked for the next");
+
+    /* No room: the event is offered again, and the refusal before it is not
+     * handed on a second time. */
+    injected = link_events_blocking_link_pump(&link, 44, heard_blocking, refused_blocking, &heard);
+    CHECK(injected == 0 && heard.offered == 7 && heard.refused == 1, "a refusal handed on is not handed on again");
+    CHECK(wire.head == 2 && wire.last_deadline == 33, "nor is the driver asked for anything");
+
+    /* Room for the rest: the event after the short list, the frame no row
+     * holds for, refused, and the greeting. */
+    heard.room = 4;
+    injected = link_events_blocking_link_pump(&link, 55, heard_blocking, refused_blocking, &heard);
+    CHECK(injected == 2 && heard.count == 5 && heard.offered == 9, "the event after the short list and the greeting");
+    CHECK(heard.refused == 2 && heard.paths[1] == LINK_EVENTS_BLOCKING_REFUSAL_PATH_NO_ROW,
+          "the frame no row holds for is refused once");
+    CHECK(!link_events_blocking_link_is_blocked(&link) && wire.head == 4 && wire.last_deadline == 55,
+          "the path holds nothing, and the driver gave every frame");
+    CHECK(heard.events[0] == LINK_EVENTS_BLOCKING_INBOUND_BLOCKING_ITEM && heard.values[0] == 1u &&
+              heard.events[1] == LINK_EVENTS_BLOCKING_INBOUND_BLOCKING_ITEM && heard.values[1] == 2u,
+          "each item once, in the order of the list");
+    CHECK(heard.events[2] == LINK_EVENTS_BLOCKING_INBOUND_BLOCKING_LIST && heard.values[2] == 0x03u &&
+              heard.events[3] == LINK_EVENTS_BLOCKING_INBOUND_BLOCKING_LIST && heard.values[3] == 0x03u,
+          "the event after each list once");
+    CHECK(heard.events[4] == LINK_EVENTS_BLOCKING_INBOUND_BLOCKING_GREETING && heard.values[4] == 0x2Au,
+          "the greeting last");
+}
+
+/* What a consumer with room for `room` events took of a stream that blocks:
+ * a message's address, or -2 for a keepalive. */
+#define HELD_HEARD 8
+
+typedef struct {
+    size_t room;
+    int values[HELD_HEARD];
+    size_t count;
+    size_t offered;
+    size_t refused;
+} held_heard_t;
+
+static bool heard_held(void *ctx, const link_events_stream_blocking_received_t *received,
+                       const stream_header_frame_t *decoded) {
+    held_heard_t *heard = (held_heard_t *)ctx;
+    size_t at = heard->count;
+    (void)decoded;
+    ++heard->offered;
+    if (heard->room == 0u || at >= HELD_HEARD) {
+        return false;
+    }
+    --heard->room;
+    heard->values[at] = received->event == LINK_EVENTS_STREAM_BLOCKING_INBOUND_HELD_MESSAGE
+                            ? (int)received->value.ev_held_message->address
+                            : -2;
+    ++heard->count;
+    return true;
+}
+
+static void refused_held(void *ctx, const link_events_stream_blocking_refusal_t *refusal) {
+    (void)refusal;
+    ++((held_heard_t *)ctx)->refused;
+}
+
+/* A stream that blocks keeps the frame it stopped at in the slot the
+ * instance reads into, and the bytes of the piece behind the frame stay with
+ * the driver: the next pump offers the event again from the slot, reads on
+ * from those bytes, and only then asks the driver for more. The stream comes
+ * in pieces of five bytes, which split its frames, and in one piece, which
+ * holds every frame behind the one held. */
+static void a_stream_that_blocks_keeps_its_frame_in_the_slot_and_the_rest_of_the_piece(void) {
+    static const uint8_t first[] = {0x01, 0x23, 0xAA, 0xBB, 0xCC, 0xDD};
+    static const uint8_t second[] = {0x04, 0x56, 0xAA, 0xBB, 0xCC, 0xDD};
+    static const size_t pieces[] = {5, 64};
+    /* How much of the stream the driver had handed over where the path first
+     * stopped, at the first message, which ends at byte 22, and where it
+     * stopped next, at the keepalive after it, which ends at byte 30. */
+    static const size_t first_stop[] = {25, 44};
+    static const size_t second_stop[] = {30, 44};
+    for (size_t round = 0; round < sizeof pieces / sizeof pieces[0]; ++round) {
+        uint8_t bytes[64];
+        size_t len = 0;
+        stream_t stream;
+        link_events_stream_blocking_link_t link;
+        held_heard_t heard;
+        uint8_t slot[32];
+        size_t injected;
+        len += header_frame(bytes + len, 1, 0, 0);
+        len += header_frame(bytes + len, 2, 0, sizeof first);
+        memcpy(bytes + len - sizeof first, first, sizeof first);
+        len += header_frame(bytes + len, 1, 0, 0);
+        len += header_frame(bytes + len, 2, 0, sizeof second);
+        memcpy(bytes + len - sizeof second, second, sizeof second);
+        memset(&heard, 0, sizeof heard);
+        stream.bytes = bytes;
+        stream.len = len;
+        stream.at = 0;
+        stream.piece = pieces[round];
+        link_events_stream_blocking_link_init(&link, stream_on(&stream));
+
+        /* Room for one event: the keepalive. The message behind it stops the
+         * path. */
+        heard.room = 1;
+        injected = link_events_stream_blocking_link_pump(&link, slot, sizeof slot, 0, heard_held, refused_held, &heard);
+        CHECK(len == 44 && injected == 1 && heard.count == 1 && heard.values[0] == -2 && heard.offered == 2,
+              "the keepalive is taken, the message offered");
+        CHECK(link_events_stream_blocking_link_is_blocked(&link) && stream.at == first_stop[round],
+              "the path holds the message, and the driver handed over the piece it ends in");
+
+        /* No room: the message is offered again, and the driver is asked for
+         * nothing. */
+        injected = link_events_stream_blocking_link_pump(&link, slot, sizeof slot, 0, heard_held, refused_held, &heard);
+        CHECK(injected == 0 && heard.count == 1 && heard.offered == 3 && stream.at == first_stop[round],
+              "the message is offered again, alone");
+
+        /* Room for one: the message, read from the slot it was kept in. The
+         * keepalive behind it, in the rest of the piece or in the next, stops
+         * the path. */
+        heard.room = 1;
+        injected = link_events_stream_blocking_link_pump(&link, slot, sizeof slot, 0, heard_held, refused_held, &heard);
+        CHECK(injected == 1 && heard.count == 2 && heard.values[1] == 0x0123 && heard.offered == 5,
+              "the message kept in the slot is taken, the keepalive behind it offered");
+        CHECK(link_events_stream_blocking_link_is_blocked(&link) && stream.at == second_stop[round],
+              "the path holds the keepalive");
+
+        /* Room for the rest. */
+        heard.room = 4;
+        injected = link_events_stream_blocking_link_pump(&link, slot, sizeof slot, 0, heard_held, refused_held, &heard);
+        CHECK(injected == 2 && heard.count == 4 && heard.values[2] == -2 && heard.values[3] == 0x0456 &&
+                  heard.offered == 7,
+              "the keepalive and the message behind it, each once, in the stream's order");
+        CHECK(!link_events_stream_blocking_link_is_blocked(&link) && stream.at == len && heard.refused == 0 &&
+                  !link_events_stream_blocking_link_is_lost(&link),
+              "the path holds nothing, the stream is read to its end, and nothing was refused");
+    }
+}
+
 int main(void) {
     a_pump_injects_every_row_that_holds();
     a_send_through_the_pool_is_the_frame_the_next_pump_reads();
@@ -951,6 +1182,8 @@ int main(void) {
     a_header_its_framer_refuses_loses_the_stream_with_the_framer_s_refusal();
     a_batching_instance_sends_its_batches_and_ends_by_the_host_s_close();
     a_returned_slot_tells_the_exhausted_instance_and_a_drained_one_is_idle();
+    a_link_that_blocks_stops_at_the_event_its_consumer_did_not_take();
+    a_stream_that_blocks_keeps_its_frame_in_the_slot_and_the_rest_of_the_piece();
     if (failures != 0) {
         fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

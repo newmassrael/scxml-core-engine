@@ -25,7 +25,7 @@ use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::expr::{self, ExprTarget};
 use crate::forge::expression_site::ExpressionSite;
 use crate::forge::link_rows::{RefusalCodecs, NO_ROW_PATH};
-use crate::forge::model::{LinkModel, SceType};
+use crate::forge::model::{BackpressurePolicy, LinkModel, SceType};
 use crate::forge::types::InferredType;
 use crate::generator::Language;
 
@@ -258,6 +258,11 @@ pub(super) struct LinkEvents {
     /// link answers whether it is lost. False for a link of datagrams or of a
     /// prefix of its own, and for one whose header nothing can refuse.
     loses_boundary: bool,
+    /// The receive path stops at an event its consumer does not take and
+    /// hands it on again at its next pump (`<sce:backpressure>block`,
+    /// docs/adr/0111, D2), which the C11 link writes; false for a link that
+    /// declares no `<sce:inbound>` row, which injects nothing.
+    blocks: bool,
 }
 
 /// A link's batching transmit side (docs/adr/0111, D3 and D4): its stages,
@@ -657,6 +662,7 @@ pub(super) fn resolve(
         every_frame_holds,
         stream,
         loses_boundary,
+        blocks: m.backpressure == BackpressurePolicy::Block && !m.inbound.is_empty(),
     }))
 }
 

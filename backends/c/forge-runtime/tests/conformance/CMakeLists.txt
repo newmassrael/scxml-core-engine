@@ -1025,10 +1025,13 @@ add_test(NAME broadcast_log_check_c_set
 # the framer's bytes, and a row that names a list raises its event for each entry
 # (docs/adr/0111, D1). Four links read a stream by the length their framer's
 # header states (docs/adr/0111, amendment of 2026-12-07), one for each way a
-# header can or cannot lose where frames start. The link calls the
+# header can or cannot lose where frames start, and two more, a datagram link
+# and a stream, stop where their consumer has no room and go on from the event
+# it did not take (`<sce:backpressure>block</sce:backpressure>`,
+# docs/adr/0111, D2, as amended 2026-12-08). The link calls the
 # framer's decode, each codec's decode and encode and the pool's slot functions by
 # the names their documents generate, which only compiling them together shows.
-# The eighteen documents are shared with the Rust arm, in one set, in the order
+# The twenty documents are shared with the Rust arm, in one set, in the order
 # that puts what a document imports before it.
 set(LINK_EVENTS_DIR "${REPO_ROOT}/tests/forge/conformance/link_events")
 set(LINK_EVENTS_C_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/link_events_headers")
@@ -1037,7 +1040,8 @@ set(LINK_EVENTS_C_DOCUMENTS "")
 foreach(_document link_events_frame link_events_query link_events_tx_pool link_events_pooled link_events_direct
                   link_events_batching link_events_item link_events_batch link_events_greeting link_events_session
                   stream_header_frame stream_header_message link_events_stream link_events_counted
-                  link_events_header link_events_kind link_events_kinded_frame link_events_judged)
+                  link_events_header link_events_kind link_events_kinded_frame link_events_judged
+                  link_events_blocking link_events_stream_blocking)
     list(APPEND LINK_EVENTS_C_DOCUMENTS "${LINK_EVENTS_DIR}/${_document}.scxml")
 endforeach()
 sce_codegen_generation(_LINK_EVENTS_C

@@ -774,9 +774,9 @@ impl<T: LinkTx<W>, W: LinkTxWorld + Link> {{ pascal_name }}<T, W> {
     /// Framer codec reference — `{{ framer }}`.
     pub const FRAMER_REF: &'static str = "{{ framer }}";
 
-    /// Backpressure policy — `{{ backpressure }}`. Used by the
-    /// driver impl to decide between drop / block / signal-event
-    /// when the outbound queue saturates.
+    /// Backpressure policy — `{{ backpressure }}` (docs/adr/0111, D2):
+    /// what becomes of an event of the receive path its consumer has no
+    /// room for.
     pub const BACKPRESSURE: &'static str = "{{ backpressure }}";
 {% if has_rx_pool %}
     /// `<sce:rx-pool ref="{{ rx_pool }}"/>` — RX buffer-pool name

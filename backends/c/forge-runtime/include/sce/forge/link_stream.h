@@ -29,6 +29,14 @@
  * no frame SCE_LINK_READ_LOST but where its caller breaks its contract. A slot
  * that cannot hold a header is the caller's to refuse before it takes a piece
  * of the stream: a piece taken and not read is lost with it.
+ *
+ * sce_link_deframe_step reads a piece up to the first of the three and answers
+ * how much of the piece it read, for a receive path that may stop between two
+ * frames (a link whose `<sce:backpressure>` is `block`, docs/adr/0111, D2):
+ * a frame it handed on stays in the slot until the next call, and the rest of
+ * the piece is the caller's to hand it again. sce_link_deframe_feed is the
+ * steps of a whole piece. The Rust reader has the whole piece alone, since the
+ * inbox a Rust machine's link is pumped into takes every event.
  */
 
 #ifndef SCE_FORGE_LINK_STREAM_H
@@ -142,13 +150,16 @@ static inline void sce_link_deframe_lose(sce_link_deframe_t *stream) {
 }
 
 /* Read `piece`, the next bytes of the stream, into `slot`, the room the
- * instance receives into, whose length is the most a frame holds. Each whole
- * frame, each oversize frame and a lost header are handed to `each`, in the
- * stream's order. `header_ok` judges each header once it is whole, or none
- * where it is NULL. Nothing of a lost stream is read. */
-static inline void sce_link_deframe_feed(sce_link_deframe_t *stream, const sce_link_header_length_t *length,
-                                         uint8_t *slot, size_t slot_len, const uint8_t *piece, size_t piece_len,
-                                         sce_link_header_ok_fn header_ok, sce_link_read_fn each, void *ctx) {
+ * instance receives into, whose length is the most a frame holds, up to the
+ * first thing handed to `each`: a whole frame, an oversize frame or a lost
+ * header. `header_ok` judges each header once it is whole, or none where it
+ * is NULL. Returns how many bytes of the piece were read: all of them where
+ * nothing was handed on, and at least one of a piece that holds any, unless
+ * the stream is lost, of which nothing is read. A frame handed on stays in the
+ * slot until the next call. */
+static inline size_t sce_link_deframe_step(sce_link_deframe_t *stream, const sce_link_header_length_t *length,
+                                           uint8_t *slot, size_t slot_len, const uint8_t *piece, size_t piece_len,
+                                           sce_link_header_ok_fn header_ok, sce_link_read_fn each, void *ctx) {
     size_t header = length->header;
     size_t at = 0u;
     sce_link_read_t read;
@@ -160,6 +171,7 @@ static inline void sce_link_deframe_feed(sce_link_deframe_t *stream, const sce_l
         read.len = 0u;
         read.length = 0u;
         each(ctx, &read);
+        return at;
     }
     while (at < piece_len && !stream->lost) {
         size_t goal;
@@ -187,7 +199,7 @@ static inline void sce_link_deframe_feed(sce_link_deframe_t *stream, const sce_l
                 read.len = header;
                 read.length = 0u;
                 each(ctx, &read);
-                return;
+                return at;
             }
             if (total > slot_len) {
                 stream->held = 0u;
@@ -197,7 +209,7 @@ static inline void sce_link_deframe_feed(sce_link_deframe_t *stream, const sce_l
                 read.len = header;
                 read.length = total;
                 each(ctx, &read);
-                continue;
+                return at;
             }
             stream->want = total;
             if (total > header) {
@@ -211,6 +223,22 @@ static inline void sce_link_deframe_feed(sce_link_deframe_t *stream, const sce_l
         stream->held = 0u;
         stream->want = 0u;
         each(ctx, &read);
+        return at;
+    }
+    return at;
+}
+
+/* Read `piece`, the next bytes of the stream, into `slot`, the room the
+ * instance receives into, whose length is the most a frame holds. Each whole
+ * frame, each oversize frame and a lost header are handed to `each`, in the
+ * stream's order. `header_ok` judges each header once it is whole, or none
+ * where it is NULL. Nothing of a lost stream is read. */
+static inline void sce_link_deframe_feed(sce_link_deframe_t *stream, const sce_link_header_length_t *length,
+                                         uint8_t *slot, size_t slot_len, const uint8_t *piece, size_t piece_len,
+                                         sce_link_header_ok_fn header_ok, sce_link_read_fn each, void *ctx) {
+    size_t at = sce_link_deframe_step(stream, length, slot, slot_len, piece, piece_len, header_ok, each, ctx);
+    while (at < piece_len && !stream->lost) {
+        at += sce_link_deframe_step(stream, length, slot, slot_len, piece + at, piece_len - at, header_ok, each, ctx);
     }
 }
 
