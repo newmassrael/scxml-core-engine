@@ -6077,3 +6077,54 @@ is added.
   (`type-param/instance-breaks-its-generic`): an algorithm returns either only as the buffer its body builds
   (SCE_FORGE.md §4.12), and a body builds none of `$T`. Add the class. A generic that returned an optional or a map
   of `$T` whole, from a call or from a map's value, has no class to declare yet: write the document at each type.
+## An engine's clock counts microseconds, and a delay is due at its own (ADR 0134, amended 2026-12-08)
+
+Landing: the commits that add this section. This is a change of the statechart runtimes and of the code a machine
+is generated as, not of a codec: a consumer that generates only codecs changes nothing. A consumer that generates
+a machine regenerates it at this pin, as at every pin: a machine and the runtime it calls are one pin, and what a
+generated machine calls of the scheduler's clock changed its name with its unit.
+
+- **What a machine does differently.** A `<send>` whose delay is not a whole number of milliseconds is due at its
+  own microsecond after the turn that sent it, where it waited to the next whole millisecond: `delay="0.3ms"` is
+  due 300 microseconds on, and was due a millisecond on. A delay of whole milliseconds is due when it was.
+- **A host that drives its engine in milliseconds changes nothing.** Each runtime keeps its millisecond calls with
+  the meaning they had, derived from the microsecond ones: the move (`advance_time_ms`, `AdvanceTimeMs`,
+  `advanceTimeMs`, Python's `advance_time`, C11's `<m>_advance_time_ms`), the reading (`now_ms`, `NowMs`,
+  `nowMs`), rounded down, and the wait until the next deadline (`time_until_next_scheduled_ms`,
+  `timeUntilNextScheduledMs`, C++'s `timeUntilNextScheduled()`), rounded up. A host that needs the finer unit
+  calls the same names ending `_us`, `Us`.
+- **A host that gives its engine a clock of its own gives it microseconds, and the name says so.** What stops
+  compiling, and what to write:
+
+  | Runtime | Was | Is |
+  |---|---|---|
+  | Rust | `SceClock::Source(read)`, `read` answering milliseconds | `SceClock::SourceUs(read)`, answering microseconds |
+  | Go | `SceClock.ElapsedMs()`, `ManualClock.Advance(ms)` | `ElapsedUs()`, `AdvanceUs(us)` |
+  | Kotlin | `SceClock.elapsedMs()`, `ManualClock.advance(ms)` | `elapsedUs()`, `advanceUs(us)` |
+  | Swift | `SceClock.elapsedMs()`, `ManualClock(startMs:)`, `advance(_:)` | `elapsedUs()`, `ManualClock(startUs:)`, `advanceUs(_:)` |
+  | C11 | `sce_clock_source(read, user)`, `sce_clock_read_fn` | `sce_clock_source_us(read_us, user)`, `sce_clock_read_us_fn` |
+  | C++ | `ISceClock::elapsedMs()`, `ManualClock::advance(ms)` | `elapsedUs()`, `advanceUs(us)` |
+
+  A host whose source counts milliseconds multiplies its reading by a thousand where it answers; a deadline between
+  two of its steps is then reached at the later one, never before.
+- **The origin of a manual clock is a count of microseconds under the spelling it had.** `SceClock::Manual(n)`
+  in Rust, `NewManualClock(n)` in Go, `ManualClock(n)` in Kotlin and C++ and `sce_clock_manual(n)` in C11 compile
+  unchanged and read `n` as microseconds. An origin of zero, which is what a test and a replay start at, is the
+  same instant; a host that starts a clock at a wall-clock millisecond multiplies it by a thousand, or its `now_ms`
+  reads a thousandth of what it set. No deadline moves either way: each is a sum from a reading.
+- **A bare-metal Rust HAL compiles unchanged.** `Hal::now_ticks_ms` is still the one reading a HAL must answer;
+  `Hal::now_ticks_us` is provided from it, a thousand microseconds a millisecond. A HAL with a finer tick source
+  overrides `now_ticks_us`, and a delay below a millisecond is then due at its microsecond on the target too.
+- **A C11 image links the seam it linked.** `_sce_clock_now_ms` is still the link-time clock, read as a thousand
+  microseconds a millisecond. An instance that has a finer source takes it with `sce_clock_source_us`.
+- **A saved state is the format it was.** A delayed send's `due` is a wall-clock millisecond: the wait left is
+  rounded up to the next whole millisecond where it is saved and is a thousand microseconds each where it is
+  restored, so a restored send is never due before its delay.
+- **Code that reads a scheduler's storage directly** meets its fields and calls under their unit
+  (`fireTimeUs`, `readyAtUs`, `NextReadyAtUs`, `peek_next_due_us`, Rust's `helpers::send::delay_ticks_us`),
+  and the instants it passes
+  (`PopReadyEventAt(now)`, `popReadyEvent(now)`, `drain_due(now)`) are microseconds: pass the engine's
+  `now_us`.
+- **A Kotlin consumer of `:sce-kotlin-scenarios`** passes `advanceUs = { us -> sm.advanceTimeUs(us) }` where it
+  passed `advance = { ms -> sm.advanceTimeMs(ms) }`: the replay hands a step's wait in microseconds, whichever of
+  `advance_ms` and `advance_us` states it (`backends/kotlin/scenarios/README.md`).

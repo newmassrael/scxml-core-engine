@@ -4,6 +4,8 @@
   structure, cost ignored, no workaround. A downstream bare-metal consumer generates a `no_std`, no-heap Rust
   machine whose states keep deadlines, and its first delay did not compile.
 - Date: 2026-11-25
+- Amended: 2026-12-02 (C11 computes the count too), 2026-12-08 (a delay is its microseconds from its text to its
+  deadline, on every engine; the section of that date below).
 - Scope: `backends/rust/runtime/src/helpers/send.rs`, `tools/codegen/templates/rust/actions/send.rs.jinja2`,
   `sce-build/src/forge/{delay_count,expr,static_lowering,static_datamodel}.rs`, `sce-build/src/{model,parser,
   internal_queue_bound}.rs`, `tests/durations/count_unit.json`, `backends/rust/probes/nostd-delay`, the
@@ -127,6 +129,118 @@ class on Rust and printed over its tables alone on C11 (docs/adr/0168, stage 2).
 every integer type, and any other delay is its text, written as before, read by `sce_delay_of_text`, the one
 reader. `backends/c/tests/unit/delay_count_test.c` holds the count's answer equal to the text's over the table's
 literals as the Rust runtime's test does.
+
+## Amended 2026-12-08: a delay is its microseconds from its text to its deadline
+
+A downstream consumer's protocol timers are parts of a millisecond. The reader held such a delay exactly, and every
+scheduler then counted milliseconds, so each waited to the next whole tick: `300us` was due a millisecond after its
+send. That is no earlier than the delay, which is all §scxml-6.2 asks, and it is three times the wait the document
+wrote. The amendment removes the coarser unit instead of rounding better into it: there is one unit, the microsecond,
+from the text of a delay to the deadline it becomes, as an integer, with no floating point and no count of
+milliseconds anywhere a delay passes.
+
+### A1. The reading, and the names this record uses
+
+The reader answers microseconds (ARCHITECTURE.md "Durations"): `0.3ms` is 300 and a digit past the microsecond that
+is not zero rounds up. The names above are the ones of 2026-11-25; they are now `parse_delay_to_us`,
+`MAX_DELAY_US` (2^63-1 microseconds), `StaticTarget::computes_delay_us` and `delay_us(DelayUs)`,
+`Action::native_delay_us` (`native_delay_us_fails`, `native_delay_us_total`), and C11's `sce_delay_of_text`,
+`sce_delay_of_signed_count` and `sce_delay_of_unsigned_count` answer microseconds. D1 to D4 stand as decided with
+that unit: a count joined to its unit is the count times the unit's microseconds, checked, and refused past the
+reader's cap.
+
+### A2. Every engine's clock counts microseconds
+
+A deadline is the reading of the turn that armed the send plus the delay's own microseconds, held at the latest
+instant the clock carries where the sum would pass it. Each engine makes that sum at one place, which
+ARCHITECTURE.md "Durations" lists, and its queue, its saved wait and the deadline of a host-run invocation are read
+against the same count. A signed 64-bit count of microseconds passes 292,000 years, so the width decides nothing.
+
+Rejected:
+
+- **Nanoseconds.** The grammar is a CSS2 time in `ms` or `s`; the reader's cap and every engine's count would
+  change again for digits no deadline source of any lane provides, and Kotlin's, Go's and Swift's signed count would
+  pass in 292 years in place of 292,000.
+- **A floating count of milliseconds** (`0.3`). Two engines that add the same two readings must reach the same
+  deadline, on every target, and a no-heap C11 or Rust target may have no floating point at all.
+- **Milliseconds with a remainder beside them.** Two units in one queue is the rounding this amendment removes, kept
+  as a field.
+
+### A3. A host moves and reads the clock in microseconds, and in milliseconds derived from them
+
+| Engine | Move | Read | Until the next deadline |
+|--------|------|------|-------------------------|
+| Rust | `advance_time_us`, `advance_time_ms` | `now_us`, `now_ms` | `time_until_next_scheduled_us`, `_ms` |
+| Go | `AdvanceTimeUs`, `AdvanceTimeMs` | `NowUs`, `NowMs` | `TimeUntilNextScheduled`, a `time.Duration` |
+| Kotlin | `advanceTimeUs`, `advanceTimeMs` | `nowUs`, `nowMs` | `timeUntilNextScheduledUs`, `Ms` |
+| Python | `advance_time_us`, `advance_time` (milliseconds) | `now_us`, `now_ms` | `time_until_next_scheduled_us`, `_ms` |
+| Swift | `advanceTimeUs`, `advanceTimeMs` | `nowUs`, `nowMs` | `timeUntilNextScheduled`, a `Duration` |
+| C11 | `<m>_advance_time_us`, `_ms` | `<m>_now_us`, `_ms` | `<m>_time_until_next_scheduled_us`, `_ms` |
+| C++ | `advanceTimeUs`, `advanceTimeMs` | `nowUs`, `nowMs` | `timeUntilNextScheduledUs`, `timeUntilNextScheduled` (milliseconds) |
+| Interpreter | `EventSchedulerImpl::advanceTime(std::chrono::microseconds)` | `now()`, microseconds | the scheduler's own timer |
+
+The millisecond forms are derived and are never a second clock: a move of a millisecond is a thousand microseconds,
+held at the largest count; a reading is rounded down; the wait until the next deadline is rounded UP, so a host that
+sleeps whole milliseconds never wakes before a deadline. A host that drove an engine in milliseconds is driven as it
+was.
+
+**A name that takes or answers a count of the clock says its unit.** The type of a count does not, so a name that
+kept its spelling while its unit changed would turn a host's milliseconds into microseconds with nothing said. What a
+host implements or calls to give an engine its time was therefore renamed where its unit changed: the reading of a
+host's clock (`ElapsedUs`, `elapsedUs`, C11's `sce_clock_source_us`, Rust's `SceClock::SourceUs`) and the move
+of a manual one (`AdvanceUs`, `advanceUs`). The origin a manual clock starts at (`SceClock::Manual(us)`,
+`NewManualClock(startUs)`, `ManualClock(startUs)`, `sce_clock_manual(start_us)`) keeps its spelling: it moves
+where zero is and no deadline, since every deadline is a sum from a reading.
+
+### A4. What still counts milliseconds, and how it meets the clock
+
+- **A clock source coarser than a microsecond.** C11's link-time `_sce_clock_now_ms` stays the seam an image
+  links, and a Rust `Hal` still answers `now_ticks_ms`; each reading is taken as a thousand microseconds a
+  millisecond (`Hal::now_ticks_us` is provided so, and a HAL with a finer source overrides it; a C11 instance takes
+  one with `sce_clock_source_us`). A deadline between two steps of such a source is reached at the later one,
+  never before.
+- **A saved state.** `due` is a wall-clock millisecond, as the format has it. The wait a send still has is rounded
+  UP to the next whole millisecond where it is saved and is a thousand microseconds each where it is restored, so a
+  restored send is never due before its delay, and a file one backend saved is restored by another as before.
+- **The deadline of a host-run invocation.** `_sce_deadline_ms` is a count of milliseconds by its name and is a
+  thousand microseconds each where it is armed.
+- **The instant a document reads**, `_x.now_ms` (docs/adr/0172), is the turn's reading in whole milliseconds,
+  rounded down.
+- **A served session** (docs/adr/0112) starts its engine at the pool's wall-clock millisecond, a thousand
+  microseconds each.
+- **Timers that are not an engine's scheduler** (the host-side logical-time and game-loop timers) are not delays of
+  a `<send>` and are unchanged.
+
+### A5. A replay scenario states a wait in either unit, once
+
+A step of a replay scenario moves its machine's clock with `advance_ms` or with `advance_us`, in both dialects
+(`sce-build/src/scenario_replay.rs`), and states its wait once: both members on one step are refused
+(`time-in-two-units`), because two members that must agree are two places to be wrong. Every driver hands its
+engine microseconds, `advance_ms` a thousand to one, so the two spellings of one wait are one step.
+`static_send_delay.json` holds a 200 ms delay to `199999` and then `1`, and `static_host_http.json` the
+five-second deadline of an invocation to `4999999` and then `1`, on every lane that replays them. The C11 table of
+the `c11-mcu` gate tables an `advance_us` that is a whole number of milliseconds and refuses one that is not: its
+image's clock is the millisecond counter behind `_sce_clock_now_ms`, and a wait it cannot make is said where the
+table is made, not rounded.
+
+A scenario set (`sce-codegen scenarios` over a record) and the world simulation's recorded waits keep
+`advance_ms`: those are another surface, written in the whole milliseconds an author or the world moved time by,
+and nothing in them is a part of one.
+
+### Verification of the amendment
+
+- The reading below a millisecond: `tests/durations/css2_time.json`, read by every engine's reader.
+- A delay below a millisecond is due at its microsecond, on a manual clock: Rust `hal_clock_routing.rs`
+  (`a_delay_below_a_millisecond_is_due_at_its_microsecond`), Go `a_delay_is_due_at_its_microsecond_test.go`,
+  Python `test_a_new_run_takes_nothing_an_ended_run_left.py`, Kotlin `ANewRunTakesNothingAnEndedRunLeftTest`,
+  Swift `EngineTests`, C11 `duration_test.c`, C++ `LateTickHonoursCancelAotTest`
+  (`ADeadlineIsHeldToItsMicrosecond`), the Interpreter `SchedulerManualModeTest`.
+- A wait that is not a whole millisecond is saved as the next whole one: Rust `saved_state.rs`, Go
+  `a_delay_is_due_at_its_microsecond_test.go`, Python `test_a_saved_wait_is_a_whole_millisecond.py`, Kotlin
+  `ASavedDelayedSendIsDeliveredAfterARestoreTest`, Swift `SavedStateTests`, C11 `saved_state_test.c`
+  (`sce_saved_due_on`), C++ `ASavedWaitingSendSurvivesARestoreTest`.
+- The scenario's two units: `scenario_replay.rs` (`a_step_states_its_wait_once_in_either_unit`), each driver's
+  test of its reading of a step's wait, and the two scenarios of A5.
 
 ## Not decided here
 

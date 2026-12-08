@@ -1071,23 +1071,40 @@ negative on three, and only the C++ reader had a test.
 
 A delay is a minimum (§scxml-6.2: the processor delivers the event no earlier
 than the delay), so no reading of one rounds it down. Every reader answers in
-microseconds: `0.3ms` is 300, not 0, and `1.0005ms` is 1001. Every
-scheduler's clock ticks in milliseconds, coarser than that, so the scheduler
-waits the delay rounded UP to its next whole tick — `0.3ms` waits one tick,
-never none — at the one place each runtime turns a delay into a deadline:
+microseconds: `0.3ms` is 300, not 0, and `1.0005ms` is 1001. Every engine's
+clock counts microseconds too (docs/adr/0134, amended 2026-12-08), so a
+deadline is the reading of the turn that armed the send plus the delay's own
+microseconds, an integer from the text to the deadline with no rounding and no
+floating point between them, and held at the latest instant the clock carries
+where the sum would pass it: `0.3ms` is due 300 microseconds after its turn.
+Each runtime makes that sum at one place:
 
-| Engine | Where a delay becomes ticks |
-|--------|-----------------------------|
-| C++ (Interpreter and AOT) | `SendSchedulingHelper::schedulerTicks` (`std::chrono::ceil`) |
-| Rust | `helpers::send::delay_ticks_ms` (`Engine::sched_now_plus`, the compiled body's `schedule_event_as`) |
-| Go | `delayTicksMs` (`Engine.readyAtMs`) |
-| Python | `sce_runtime.delay_ticks_ms` |
-| C11 | `sce_delay_ticks_ms` |
-| Kotlin | `SendHelper.delayTicksMs` |
-| Swift | `delayTicksMs` |
+| Engine | Where a delay becomes a deadline |
+|--------|----------------------------------|
+| C++ (AOT) | `SendSchedulingHelper::deadlineUs` |
+| Interpreter | `EventSchedulerImpl::scheduleEvent`: its logical clock under `SchedulerMode::MANUAL`, the steady clock otherwise |
+| Rust | `helpers::send::delay_ticks_us` (`Engine::sched_now_plus`, the compiled body's `schedule_event_as`) |
+| Go | `delayTicksUs` (`Engine.readyAtUs`) |
+| Python | the engine's `_now_us + delay_us` at each `Scheduler.schedule` |
+| C11 | `sce_clock_deadline` |
+| Kotlin | `saturatingAdd(engineElapsedUs(), delayUs)` in `StateMachineEngine` |
+| Swift | `delayTicksUs` (`Engine.readyAtUs`) |
 
-A platform whose timer is coarser still rounds up to its own tick for the
-same reason; none rounds down or truncates.
+A host moves and reads an engine's clock in microseconds (`advance_time_us`,
+`now_us`, `time_until_next_scheduled_us`, each spelled by its language's
+rule), and in milliseconds, which are derived and never a second clock: a move
+of a millisecond is a thousand microseconds, a reading in milliseconds is
+rounded down, and the wait until the next deadline is rounded UP, so a host
+that sleeps whole milliseconds never wakes before one is due.
+
+A clock source coarser than a microsecond answers in microseconds all the
+same: C11's link-time `_sce_clock_now_ms`, a Rust `Hal` that answers only
+`now_ticks_ms`, a platform timer. A deadline between two of its steps is
+reached at the later one; none rounds down or truncates. A saved state writes
+what a delayed send still waits as a wall-clock millisecond (`due`): the wait
+is rounded up to the next whole millisecond where it is saved and is a thousand
+microseconds each where it is restored, so a restored send is never due before
+its delay.
 
 `tests/durations/css2_time.json` holds the cases, and every reader is held to
 it:
@@ -1844,7 +1861,7 @@ Cargo.toml            Workspace (Rust 1.75+, edition 2021)
 - **Scripting**: Lua 5.4 via `mlua` crate (vendored, same as C++ default engine)
 - **JSON Builtins**: `include_str!("../../../../sce/include/scripting/json_builtins.lua")` — shared with C++/Kotlin
 - **Test Registration**: `linkme` crate for compile-time test registration (equivalent to C++ `AotTestRegistrar`)
-- **Targets with no operating-system clock** (`wasm32-unknown-unknown`): a browser module is handed no clock by its target, only by its host, so the engine does not read one it does not have. An engine starts on `SceClock::Manual(0)` there instead of `SceClock::Hal`; the host moves time with `advance_time_ms`, or installs its own reading with `SceClock::Source` before `initialize`. What would have read the system clock is absent from the build rather than left in to stop the module: `run_until_completion` (it blocks the thread), `saved_state::wall_clock_ms` and the generated `save()` / `restore()` that call it (the host passes the wall time to `save_at` / `restore_with`). Generated ids carry no timestamp there, as under `no_std`. `StdHal` still exists and says what is wrong if a host asks for `SceClock::Hal` anyway.
+- **Targets with no operating-system clock** (`wasm32-unknown-unknown`): a browser module is handed no clock by its target, only by its host, so the engine does not read one it does not have. An engine starts on `SceClock::Manual(0)` there instead of `SceClock::Hal`; the host moves time with `advance_time_us` (or `advance_time_ms`, a thousand microseconds each), or installs its own reading with `SceClock::SourceUs`, which answers microseconds, before `initialize`. What would have read the system clock is absent from the build rather than left in to stop the module: `run_until_completion` (it blocks the thread), `saved_state::wall_clock_ms` and the generated `save()` / `restore()` that call it (the host passes the wall time to `save_at` / `restore_with`). Generated ids carry no timestamp there, as under `no_std`. `StdHal` still exists and says what is wrong if a host asks for `SceClock::Hal` anyway.
 
 ### Kotlin/JVM & Android
 
