@@ -978,6 +978,12 @@ the first refusal it finds instead of the least.
   `sce-codegen model` by a `Construct` of its own, `TextCodec`, until strings have a model; it writes no partial model.
 - **A record that holds a map** (D10) has no translation while a map has none, and is refused by the same `Construct`
   that refuses a map.
+- **As built, 2026-12-08.** The `sce-static` data model has its translation (ADR 0156 D17), a text, a list, a map and
+  a set among it, so a record that holds a map is held as its fields are. A `<sce:lift>` is refused by
+  `sce-codegen model` by a `Construct` of its own, `TextLift`, where it is written
+  (`a_lift_is_refused_by_name_by_the_model_generator`), and no partial model is written. What remains of the lift
+  above is the choice itself, the domain an exploration document names for it, and the replay that makes a violation
+  concrete; the two tests item 15 of the order names for it are not written yet.
 - A plan has no TLA+ module of its own: a grammar is a function, not a protocol, and a function is judged by a theorem
   over every input (D14), where a model explores the states of a machine.
 
