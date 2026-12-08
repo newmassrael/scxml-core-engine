@@ -2620,3 +2620,31 @@ lane writes no such machine, and had not before any pool. What that decides:
   returning what its inbox held. Step (d) holds the two lanes to one another on one machine.
 - **What remains**, beside what the amendment before this one lists: a record within a record in the borrowed form
   and in the record that views, after which the Rust lane writes `link_events_holder` and `link_events_reader`.
+
+## Amendment, 2026-12-09: the machine that talks to itself receives into a pool
+
+Step (d) of the amendment "a link with an rx-pool lends its frame's slot to the events it posts" has the machine
+that talks to itself receive into a pool, "so the two lanes' runs are held to one another with the slot lent".
+Writing it met what that sentence leaves open.
+
+- **The link receives into the pool, and each host pumps over it.** `link_events_talked` names
+  `<sce:rx-pool ref="link_events_rx_pool"/>`. Each lane's host pumps the instance the machine hears on over a pool
+  of that pool's lending type, two slots of 64 bytes over storage the host holds, and its world writes each datagram
+  where the pump tells it (`LinkFill`, `sce_forge_link_fill_fn`). The pump that copies stays generated, and no
+  host of this machine calls it.
+- **What is lent, and what is copied.** Under the drive each event of a frame is processed within the delivery that
+  holds the frame's slot, in both lanes. A turn's record is a count and a frame's is the framer's numbers, so no
+  record of this link views anything of the slot: a posted event is copied and holds nothing, by "Which link
+  holds", in Rust and in C11 alike, and neither machine is handed or registered the pool. Each host holds every
+  event to have been handed on with an index its pool holds lent, and every slot to be the pool's again when its
+  pump returns, with no release counted twice.
+- **The run is not moved by the pool.** A step of the run trace says the event, the rows, the configuration and the
+  data, and the pool moves none of them. What each lane records of a conversation, and what
+  `a_machine_talks_to_itself_the_same_in_every_lane` holds the two to, are what they were, now of a link that
+  receives into a pool.
+- **Rejected: a byte string in the turn only so that a post holds.** The turn is what the machine's send encodes
+  and its row decodes; a byte string no step reads, written into it to make the post hold, would make the document
+  say a conversation it does not have.
+- **What remains**: one machine whose posted event holds its slot in both lanes, held to one run, which needs a
+  conversation whose turn carries a text or a byte string. Until then the posted hold is held lane by lane, by
+  `link_events_holder` in C11 and `link_events_keeper` in Rust.
