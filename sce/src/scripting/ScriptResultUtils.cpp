@@ -39,7 +39,7 @@ std::string resultToString(const ScriptResult &result, IScriptEngine *engine, co
         // the same language as the expression it wraps, and on a pre-lowered
         // path there is no rewriter left to repair a mismatch.
         auto stringifyResult =
-            engine->evaluateExpression(sessionId, ScriptDialect::stringify(originalExpression)).get();
+            engine->evaluateExpression(sessionId, ScriptDialect::stringify(*engine, originalExpression)).get();
         if (stringifyResult.isSuccess()) {
             return stringifyResult.getValue<std::string>();
         }
@@ -99,7 +99,7 @@ std::vector<std::string> resultToStringArray(const ScriptResult &result, IScript
     } else {
         SCE_LOG_DEBUG("resultToStringArray: Result is not string type, attempting JSON.stringify conversion");
         if (engine && !sessionId.empty() && !originalExpression.text().empty()) {
-            const ScriptSource stringifyExpr = ScriptDialect::stringify(originalExpression);
+            const ScriptSource stringifyExpr = ScriptDialect::stringify(*engine, originalExpression);
             SCE_LOG_DEBUG("resultToStringArray: Evaluating stringify expression: '{}'", stringifyExpr.source());
             auto stringifyResult = engine->evaluateExpression(sessionId, stringifyExpr).get();
             if (stringifyResult.isSuccess() &&
@@ -123,7 +123,7 @@ std::vector<std::string> resultToStringArray(const ScriptResult &result, IScript
 
         try {
             // §scxml-B-2 (test 457): Validate that value is actually an array
-            const ScriptSource arrayCheckExpr = ScriptDialect::isArray(originalExpression);
+            const ScriptSource arrayCheckExpr = ScriptDialect::isArray(*engine, originalExpression);
             SCE_LOG_DEBUG("resultToStringArray: Validating array type with expression: '{}'", arrayCheckExpr.source());
             auto arrayCheckResult = engine->evaluateExpression(sessionId, arrayCheckExpr).get();
 
@@ -178,7 +178,7 @@ std::vector<std::string> resultToStringArray(const ScriptResult &result, IScript
                         }
                     }
 
-                    const ScriptSource elementExpr = ScriptDialect::stringify(element);
+                    const ScriptSource elementExpr = ScriptDialect::stringify(*engine, element);
                     SCE_LOG_DEBUG("resultToStringArray: Element {} expression: '{}'", i, elementExpr.source());
                     auto elementResult = engine->evaluateExpression(sessionId, elementExpr).get();
 

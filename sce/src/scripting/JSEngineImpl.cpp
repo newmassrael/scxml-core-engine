@@ -711,15 +711,16 @@ ScriptResult JSEngine::setupSystemVariablesInternal(const std::string &sessionId
     JS_SetPropertyStr(ctx, stash, "ioprocessors", ioProcessorsObj);
     JS_SetPropertyStr(ctx, global, SYSTEM_VARS_STASH, stash);
 
-    std::string setupCode = R"(
-        (function() {
+    // `Object`, `Error` and `console` are the ones the session took when it
+    // was created (holdLanguageObjects): a setter below runs when a script
+    // writes a system variable, after a document's variables are initialised.
+    std::string setupCode = withLanguageObjects({"Object", "Error", "console"}, R"(
             // Take the stashed values and drop the global, so the only route to
             // them from here on is the read-only accessors defined below.
-            var __systemVars = this[')" +
-                            std::string(SYSTEM_VARS_STASH) + R"('];
-            delete this[')" +
-                            std::string(SYSTEM_VARS_STASH) +
-                            R"('];
+            var __systemVars = this[')" + std::string(SYSTEM_VARS_STASH) +
+                                                                                    R"('];
+            delete this[')" + std::string(SYSTEM_VARS_STASH) +
+                                                                                    R"('];
             var sessionId = __systemVars.sessionid;
 
             // W3C SCXML 5.10: Define read-only _sessionid with error.execution on write
@@ -768,8 +769,7 @@ ScriptResult JSEngine::setupSystemVariablesInternal(const std::string &sessionId
             });
 
             return true;
-        })();
-    )";
+    )");
 
     ::JSValue result =
         JS_Eval(ctx, setupCode.c_str(), setupCode.length(), "<system_variables_setup>", JS_EVAL_TYPE_GLOBAL);

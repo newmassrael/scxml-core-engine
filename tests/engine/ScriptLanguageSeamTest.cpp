@@ -441,6 +441,104 @@ TEST(ScriptLanguageSeam, QuickJsIsNativeEcmaScriptAndAdaptsNothing) {
     EXPECT_FALSE(engine.acceptsLanguage(SCE::ScriptLanguage::Lua));
 }
 
+/**
+ * @brief A question composed around an expression reads the objects of the
+ *        language where the engine holds them.
+ *
+ * docs/adr/0213, "The Interpreter": a document's variable is a global of the
+ * session's scope under its id, and `JSON` and `Array` are ids. QuickJS takes
+ * the objects when the session is created, under a name that holds a `$`,
+ * and `ScriptDialect` reads them there. The control asks the same question
+ * by the bare name and fails, so the variables do stand where the names of
+ * the objects are, and the two questions above it are not answered by them.
+ */
+TEST(ScriptLanguageSeam, AComposedQuestionReadsTheObjectsTheEngineHolds) {
+    auto &engine = SCE::JSEngine::instance();
+    ASSERT_TRUE(engine.initialize());
+    const std::string sessionId = "seam_held_language_objects";
+    ASSERT_TRUE(engine.createSession(sessionId, ""));
+    ASSERT_TRUE(
+        engine.executeScript(sessionId, "var JSON = 1; var Array = 2; var arr = [10, 20, 30];").get().isSuccess());
+
+    EXPECT_EQ(engine.heldLanguageObjects(), std::string(SCE::JSEngine::LANGUAGE_OBJECTS));
+    const SCE::ScriptSource arr = SCE::ScriptSource::ecmascript("arr");
+
+    auto json = engine.evaluateExpression(sessionId, SCE::ScriptDialect::stringify(engine, arr)).get();
+    ASSERT_TRUE(json.isSuccess()) << "stringify read the variable named JSON: " << json.getErrorMessage();
+    EXPECT_EQ(json.getValue<std::string>(), "[10,20,30]");
+
+    auto arrayProbe = engine.evaluateExpression(sessionId, SCE::ScriptDialect::isArray(engine, arr)).get();
+    ASSERT_TRUE(arrayProbe.isSuccess()) << "isArray read the variable named Array: " << arrayProbe.getErrorMessage();
+    EXPECT_TRUE(arrayProbe.getValue<bool>());
+
+    EXPECT_TRUE(
+        engine.evaluateExpression(sessionId, SCE::ScriptSource::ecmascript("JSON.stringify(arr)")).get().isError())
+        << "the variable named JSON does not stand where the object's name is, so the case above proves nothing";
+
+    // A script that writes the holder changes nothing the engine reads.
+    (void)engine.executeScript(sessionId, std::string(SCE::JSEngine::LANGUAGE_OBJECTS) + " = 3;").get();
+    auto again = engine.evaluateExpression(sessionId, SCE::ScriptDialect::stringify(engine, arr)).get();
+    ASSERT_TRUE(again.isSuccess()) << "a script's write moved the objects the engine holds: "
+                                   << again.getErrorMessage();
+    EXPECT_EQ(again.getValue<std::string>(), "[10,20,30]");
+
+    engine.destroySession(sessionId);
+}
+
+/**
+ * @brief The engine's own script reads the objects it holds, not the scope's.
+ *
+ * The system variables' setters, the read-only view of `_event` and of
+ * `_ioprocessors`, and `_event` itself, built on the first event, are script
+ * the engine composes, and they run after a document's variables are
+ * initialised. An `ecmascript` document may declare `Object`, `Proxy`,
+ * `Error`, `String` and `console`; here each is a global of the session
+ * before its system variables and its first event are set up, so a setup
+ * that read any of them by name would fail, or refuse a write with a
+ * `TypeError` in place of the read-only variable's own error.
+ */
+TEST(ScriptLanguageSeam, TheEnginesOwnScriptReadsTheObjectsItHolds) {
+    auto &engine = SCE::JSEngine::instance();
+    ASSERT_TRUE(engine.initialize());
+    const std::string sessionId = "seam_engine_script_held_objects";
+    ASSERT_TRUE(engine.createSession(sessionId, ""));
+    ASSERT_TRUE(engine.executeScript(sessionId, "var Object = 1, Proxy = 2, Error = 3, String = 4, console = 5;")
+                    .get()
+                    .isSuccess());
+
+    auto system = engine.setupSystemVariables(sessionId, "held", {}).get();
+    ASSERT_TRUE(system.isSuccess()) << "the system variables were not set up: " << system.getErrorMessage();
+    SCE::SetCurrentEventArgs event;
+    event.eventName = "go";
+    auto bound = engine.setCurrentEvent(sessionId, event).get();
+    ASSERT_TRUE(bound.status.isSuccess()) << bound.status.getErrorMessage();
+
+    auto name = engine.evaluateExpression(sessionId, SCE::ScriptSource::ecmascript("_event.name")).get();
+    ASSERT_TRUE(name.isSuccess()) << "_event was not built: " << name.getErrorMessage();
+    EXPECT_EQ(name.getValue<std::string>(), "go");
+
+    auto sessionWrite = engine.executeScript(sessionId, SCE::ScriptSource::ecmascript("_sessionid = 'x'")).get();
+    ASSERT_TRUE(sessionWrite.isError()) << "a write of _sessionid ran";
+    EXPECT_NE(sessionWrite.getErrorMessage().find("Cannot assign to read-only system variable _sessionid"),
+              std::string::npos)
+        << "the setter of _sessionid failed on a name of the scope: " << sessionWrite.getErrorMessage();
+
+    auto fieldWrite = engine.executeScript(sessionId, SCE::ScriptSource::ecmascript("_event.name = 'x'")).get();
+    ASSERT_TRUE(fieldWrite.isError()) << "a write of _event.name ran";
+    EXPECT_NE(fieldWrite.getErrorMessage().find("Cannot modify read-only system variable _event.name"),
+              std::string::npos)
+        << "the view of _event failed on a name of the scope: " << fieldWrite.getErrorMessage();
+
+    auto variables = engine
+                         .evaluateExpression(
+                             sessionId, SCE::ScriptSource::ecmascript("[Object, Proxy, Error, String, console].join()"))
+                         .get();
+    ASSERT_TRUE(variables.isSuccess()) << variables.getErrorMessage();
+    EXPECT_EQ(variables.getValue<std::string>(), "1,2,3,4,5") << "the engine wrote over a variable of the document";
+
+    engine.destroySession(sessionId);
+}
+
 #endif  // SCE_ENABLE_QUICKJS
 
 /**
@@ -541,8 +639,8 @@ TEST(ScriptLanguageSeam, EachComposedQuestionMeansTheSameInBothLanguages) {
     const SCE::ScriptSource asSource = SCE::ScriptSource::ecmascript("arr");
 
     // isArray — `_isArray(arr)` against `(arr) instanceof Array`
-    auto luaIsArray = lua.evaluateExpression(luaSession, SCE::ScriptDialect::isArray(asLua)).get();
-    auto jsIsArray = quickjs.evaluateExpression(jsSession, SCE::ScriptDialect::isArray(asSource)).get();
+    auto luaIsArray = lua.evaluateExpression(luaSession, SCE::ScriptDialect::isArray(lua, asLua)).get();
+    auto jsIsArray = quickjs.evaluateExpression(jsSession, SCE::ScriptDialect::isArray(quickjs, asSource)).get();
     ASSERT_TRUE(luaIsArray.isSuccess()) << "the Lua spelling of isArray did not evaluate: "
                                         << luaIsArray.getErrorMessage();
     ASSERT_TRUE(jsIsArray.isSuccess()) << jsIsArray.getErrorMessage();
@@ -580,10 +678,10 @@ TEST(ScriptLanguageSeam, EachComposedQuestionMeansTheSameInBothLanguages) {
     EXPECT_EQ(luaType.getValue<std::string>(), jsType.getValue<std::string>())
         << "the two spellings of typeOf disagree";
 
-    // stringify — the one wrapper that is the same text in both languages,
-    // because `JSON` is a real Lua table here.
-    auto luaJson = lua.evaluateExpression(luaSession, SCE::ScriptDialect::stringify(asLua)).get();
-    auto jsJson = quickjs.evaluateExpression(jsSession, SCE::ScriptDialect::stringify(asSource)).get();
+    // stringify — the same question in both languages, because `JSON` is a
+    // real Lua table here; QuickJS reads it where it holds it.
+    auto luaJson = lua.evaluateExpression(luaSession, SCE::ScriptDialect::stringify(lua, asLua)).get();
+    auto jsJson = quickjs.evaluateExpression(jsSession, SCE::ScriptDialect::stringify(quickjs, asSource)).get();
     ASSERT_TRUE(luaJson.isSuccess()) << "the Lua spelling of stringify did not evaluate: " << luaJson.getErrorMessage();
     ASSERT_TRUE(jsJson.isSuccess()) << jsJson.getErrorMessage();
     EXPECT_EQ(luaJson.getValue<std::string>(), jsJson.getValue<std::string>())
