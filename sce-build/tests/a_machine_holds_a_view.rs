@@ -274,8 +274,12 @@ fn every_lane_but_rust_refuses_a_view_held_by_name() {
 #[test]
 fn the_formal_model_refuses_a_view_held() {
     let path = fixtures().join("held_board.scxml");
-    let model = document_model::read_document(path.to_str().expect("a UTF-8 path"), None)
-        .unwrap_or_else(|e| panic!("the machine reads: {e:?}"));
+    let model = document_model::read_document(
+        path.to_str().expect("a UTF-8 path"),
+        None,
+        document_model::Reading::default(),
+    )
+    .unwrap_or_else(|e| panic!("the machine reads: {e:?}"));
     let refused = document_model::write(&model, "held_board.scxml", Default::default())
         .expect_err("a view held has no translation")
         .to_string();

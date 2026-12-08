@@ -737,7 +737,12 @@ mod tests {
     /// The documents of the properties `properties` of the fixture, explored as
     /// `exploration` is.
     fn documents_of(properties: &str, exploration: &str) -> Documents {
-        read(&fixture(properties), &fixture(exploration)).expect("the documents")
+        read(
+            &fixture(properties),
+            &fixture(exploration),
+            document_model::Reading::default(),
+        )
+        .expect("the documents")
     }
 
     /// The documents of the turnstile's refinement that holds.

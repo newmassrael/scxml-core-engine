@@ -575,6 +575,42 @@ pub fn declare_host_surfaces(
     Ok(())
 }
 
+/// The types a host declares it serves, held to [`check_host_declarations`]
+/// where they were taken: a reader that is handed one declares it to each
+/// statechart it reads and has no refusal of its own to answer for it. The
+/// default declares none, which is what a build given neither flag declares.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HostDeclaration<'a> {
+    send_types: &'a [String],
+    invoke_types: &'a [String],
+}
+
+impl<'a> HostDeclaration<'a> {
+    /// The declaration of `send_types` and `invoke_types`, refused where
+    /// either names a type under [`RESERVED_TYPE_PREFIX`].
+    pub fn checked(
+        send_types: &'a [String],
+        invoke_types: &'a [String],
+    ) -> Result<Self, ReservedHostType> {
+        check_host_declarations(send_types, invoke_types)?;
+        Ok(Self {
+            send_types,
+            invoke_types,
+        })
+    }
+
+    /// Declare the surfaces to `model` as [`declare_host_surfaces`] does. Its
+    /// one refusal is of a reserved type, which [`Self::checked`] refused
+    /// when the declaration was taken, so none is left to answer.
+    pub fn declare(self, model: &mut SCXMLModel) {
+        let declared = declare_host_surfaces(model, self.send_types, self.invoke_types);
+        debug_assert!(
+            declared.is_ok(),
+            "a declaration held to the rule is refused: {declared:?}"
+        );
+    }
+}
+
 /// A host-served `<send>` carries the `_event.invokeid` current when it
 /// executes (`HostSendRequest.invoke_id`, SCE_MESH.md §mesh-10.7), so a
 /// machine with one reads that field of every event it processes — the fact

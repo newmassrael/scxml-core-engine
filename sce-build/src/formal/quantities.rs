@@ -574,12 +574,17 @@ struct Tools<'a> {
     resources: tlc::Resources,
 }
 
-/// The JANI model of `decl`'s document as the generator writes it now, or why
-/// it writes none.
-fn generated(dir: &Path, decl: &ModelDecl) -> Result<Result<JaniModel, String>, FormalError> {
+/// The JANI model of `decl`'s document as the generator writes it now, read
+/// under what `reading` gives the build of it, or why it writes none.
+fn generated(
+    dir: &Path,
+    decl: &ModelDecl,
+    reading: document_model::Reading<'_>,
+) -> Result<Result<JaniModel, String>, FormalError> {
     let path = dir.join(&decl.document);
     let shown_path = path.display().to_string();
-    let model = match document_model::read_document(&shown_path, decl.features.as_deref()) {
+    let features = decl.features.as_deref();
+    let model = match document_model::read_document(&shown_path, features, reading) {
         Ok(model) => model,
         Err(e) => return Ok(Err(format!("{} cannot be read: {e}", decl.document))),
     };
@@ -756,8 +761,10 @@ fn runs_replayed(
 /// Check every JANI model `manifest_path` declares, against the TLA+ models
 /// beside it, as it declares them. Each line goes to `report` as it is judged.
 /// Each run of TLC is given the `resources` the judge was, one after another.
+/// Each document is read under what `reading` gives the build of it.
 pub fn check(
     manifest_path: &Path,
+    reading: document_model::Reading<'_>,
     resources: tlc::Resources,
     report: &mut Report<'_>,
 ) -> Result<(), FormalError> {
@@ -794,7 +801,7 @@ pub fn check(
     };
     let mut failures = Vec::new();
     for decl in &manifest.models {
-        let written = match generated(dir, decl)? {
+        let written = match generated(dir, decl, reading)? {
             Ok(written) => written,
             Err(why) => {
                 (report.out)(&format!("FAIL {}: {why}", decl.jani));

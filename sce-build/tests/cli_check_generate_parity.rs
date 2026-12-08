@@ -97,7 +97,16 @@ fn run(args: &[&str]) -> Run {
 
 /// Long flags a subcommand declares, read off its own help.
 fn long_flags(subcommand: &str) -> Vec<String> {
-    let out = run(&[subcommand, "--help"]);
+    long_flags_of(&[subcommand])
+}
+
+/// Long flags the command `command` names declares, a subcommand of a
+/// subcommand by each word, read off its own help.
+fn long_flags_of(command: &[&str]) -> Vec<String> {
+    let subcommand = command.join(" ");
+    let mut arguments = command.to_vec();
+    arguments.push("--help");
+    let out = run(&arguments);
     assert!(
         out.code == 0 && out.stdout.len() > 200,
         "`{subcommand} --help` did not render (exit {})",
@@ -789,6 +798,222 @@ fn check_carries_every_verdict_bearing_generate_flag() {
          asked for is one it cannot reach.\ncheck flags: {check_flags:?}",
         missing.join("\n  "),
     );
+}
+
+/// What the model of a statechart is of, said of a flag of `generate` that
+/// moves a verdict.
+#[derive(PartialEq, Eq, Debug)]
+enum ModelReach {
+    /// It moves what the statechart is, and the model is of the machine as
+    /// built (docs/adr/0156, D17): every command that reads a statechart for
+    /// its model takes it, by the flag or in the declaration
+    /// [`MODEL_READERS`] names.
+    Statechart,
+    /// It moves which lane takes the document, what a gate the build adds
+    /// says of it, the instance of a generic document, or what a deployment
+    /// makes of the machine: nothing a model of one statechart is of. The
+    /// entry says which.
+    Build,
+}
+
+/// Every flag of `generate` that moves a verdict ([`Reach::Verdict`] and
+/// [`Reach::DeployRoute`]), and what the model is of it.
+const MODEL_FLAGS: &[(&str, ModelReach, &str)] = &[
+    (
+        "--const-fold-budget",
+        ModelReach::Build,
+        "the budget of the generator's own folding: past it the build is \
+         refused, and the document is what it was",
+    ),
+    (
+        "--deploy",
+        ModelReach::Build,
+        "a deployment places the machine among others and gives it transports, \
+         a partition and a queue capacity; the model is of one statechart in \
+         one session and reads no deployment (the gap docs/adr/0156 records \
+         beside the table of these inputs)",
+    ),
+    (
+        "--error-format",
+        ModelReach::Statechart,
+        "the form a refusal is written in, the command line's for every command",
+    ),
+    (
+        "--extern",
+        ModelReach::Build,
+        "where a lane finds an imported document's unit",
+    ),
+    (
+        "--features",
+        ModelReach::Statechart,
+        "the variant of a statechart written against a feature model",
+    ),
+    (
+        "--go-module-prefix",
+        ModelReach::Build,
+        "the Go lane's module path",
+    ),
+    (
+        "--host-invoker",
+        ModelReach::Statechart,
+        "the invoke types the host serves, declared to the statechart every \
+         lane is generated from",
+    ),
+    (
+        "--host-processor",
+        ModelReach::Statechart,
+        "the Event I/O Processor types the host serves, declared as the invoke \
+         types are",
+    ),
+    (
+        "--include-dir",
+        ModelReach::Statechart,
+        "where a fragment the statechart splices is found",
+    ),
+    (
+        "--limit",
+        ModelReach::Statechart,
+        "the number of a bound a name carries, the command line's for every \
+         command (docs/adr/0050)",
+    ),
+    (
+        "--type-arg",
+        ModelReach::Build,
+        "names the instance of a generic document; a statechart declares no \
+         parameter, and every command but `generate` and `lower-algorithm` \
+         refuses the flag",
+    ),
+    ("--bound-arg", ModelReach::Build, "as `--type-arg`"),
+    ("--algorithm-arg", ModelReach::Build, "as `--type-arg`"),
+    (
+        "--language",
+        ModelReach::Build,
+        "the lane; the model is of the statechart every lane is generated from",
+    ),
+    (
+        "--lint",
+        ModelReach::Build,
+        "a gate the build adds over the design: it refuses the build and moves \
+         nothing of the machine, and `check` is the command told it",
+    ),
+    (
+        "--no-std",
+        ModelReach::Build,
+        "what the Rust lane's unit may link",
+    ),
+    ("--partition", ModelReach::Build, "as `--deploy`"),
+    (
+        "--platform-class",
+        ModelReach::Build,
+        "where a lane keeps the machine's collections",
+    ),
+    ("--profile", ModelReach::Build, "as `--lint`"),
+    (
+        "--script-engine",
+        ModelReach::Build,
+        "the engine a lane evaluates a scripted data model with",
+    ),
+    ("--strict-unresolved", ModelReach::Build, "as `--lint`"),
+    ("--target-machine", ModelReach::Build, "as `--deploy`"),
+    ("--transport-only", ModelReach::Build, "as `--deploy`"),
+];
+
+/// Each command that reads a statechart for its model, by its words, and the
+/// flags of [`ModelReach::Statechart`] it takes in a declaration instead of on
+/// its command line: the properties judges read the variant in their
+/// exploration (`<sce:machine features>`), and the quantities judge in its
+/// manifest (`features`).
+const MODEL_READERS: &[(&[&str], &[&str])] = &[
+    (&["model"], &[]),
+    (&["formal", "obligations"], &[]),
+    (&["formal", "properties"], &["--features"]),
+    (&["formal", "paths"], &["--features"]),
+    (&["formal", "quantities"], &["--features"]),
+];
+
+/// A flag that moves a verdict of `generate` is decided for the model too, so
+/// one added to `generate` cannot be left a thing only the generator is told.
+#[test]
+fn every_verdict_bearing_generate_flag_is_decided_for_the_model() {
+    let moves: std::collections::BTreeSet<&str> = GENERATE_FLAGS
+        .iter()
+        .filter(|f| matches!(f.reach, Reach::Verdict | Reach::DeployRoute))
+        .map(|f| f.flag)
+        .collect();
+    let decided: std::collections::BTreeSet<&str> =
+        MODEL_FLAGS.iter().map(|(flag, _, _)| *flag).collect();
+    assert_eq!(
+        decided.len(),
+        MODEL_FLAGS.len(),
+        "a flag is decided for the model twice"
+    );
+    let undecided: Vec<&&str> = moves.difference(&decided).collect();
+    assert!(
+        undecided.is_empty(),
+        "`generate` reads {undecided:?} into a verdict, and this file does not \
+         say what the model is of it. `Statechart` if it moves what the \
+         statechart every lane is generated from is: then `model` and each \
+         formal judge that reads a statechart must take it. `Build` if it \
+         moves only which lane takes the document or what the build adds.",
+    );
+    let stale: Vec<&&str> = decided.difference(&moves).collect();
+    assert!(
+        stale.is_empty(),
+        "this file decides {stale:?} for the model, which moves no verdict of \
+         `generate` any more",
+    );
+    for (flag, _, why) in MODEL_FLAGS {
+        assert!(!why.trim().is_empty(), "{flag} is decided with no reason");
+    }
+}
+
+/// Enough inputs must reach the comparison for a clean result to mean
+/// anything: the limits, the features, the fragment path, the two host
+/// declarations and the form of a refusal.
+const MIN_STATECHART_FLAGS: usize = 6;
+
+/// A command that reads a statechart for its model is told everything that
+/// moves what the statechart is, or it answers about a machine nobody
+/// builds: the defect this file was written for, between `generate` and the
+/// judges of the model.
+#[test]
+fn a_command_that_models_a_statechart_takes_every_input_that_moves_it() {
+    let of_the_statechart: Vec<&str> = MODEL_FLAGS
+        .iter()
+        .filter(|(_, reach, _)| *reach == ModelReach::Statechart)
+        .map(|(flag, _, _)| *flag)
+        .collect();
+    assert!(
+        of_the_statechart.len() >= MIN_STATECHART_FLAGS,
+        "only {} flag(s) decided to move the statechart (floor {}); the table \
+         has been emptied rather than the commands made alike",
+        of_the_statechart.len(),
+        MIN_STATECHART_FLAGS,
+    );
+    for (command, declared) in MODEL_READERS {
+        let flags = long_flags_of(command);
+        let stale: Vec<&&str> = declared
+            .iter()
+            .filter(|flag| flags.iter().any(|f| f == *flag))
+            .collect();
+        assert!(
+            stale.is_empty(),
+            "`{}` takes {stale:?} on its command line, and this file says its \
+             declaration names it",
+            command.join(" "),
+        );
+        let missing: Vec<&&str> = of_the_statechart
+            .iter()
+            .filter(|flag| !declared.contains(flag) && !flags.iter().any(|f| f == *flag))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "`{}` reads a statechart for its model and cannot be told \
+             {missing:?}, which `generate` reads into the statechart every \
+             lane is generated from.\nflags: {flags:?}",
+            command.join(" "),
+        );
+    }
 }
 
 /// An `Emission` classification is a claim that the flag cannot move a

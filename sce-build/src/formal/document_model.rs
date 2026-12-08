@@ -37,7 +37,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::document_tables::{DocumentTables, StateKind, TargetRef, TransitionOrigin};
 use crate::ecmascript::parser::parse_expression;
@@ -50,8 +50,8 @@ use crate::forge::narrowing::{self, Writes};
 use crate::forge::quantity::NumericBaseType;
 use crate::forge::type_ctx::{LoopVariables, StaticEnum, StaticEnumSpelling, StaticScope};
 use crate::forge::types::{InferredType, OptionalElem, TypeCtx};
+use crate::host_processor_analyzer::HostDeclaration;
 use crate::model::{Action, BlockRole, Invoke, SCXMLModel, Variable};
-use crate::parser::SCXMLParser;
 
 use super::algorithm_terms::{self, Callees};
 use super::document_flat;
@@ -624,24 +624,42 @@ impl fmt::Display for Refusal {
     }
 }
 
+/// What the build that generates a statechart is given beside the document,
+/// and each judge that reads the statechart is given alike (docs/adr/0156,
+/// the amendment "a lift is a choice made as a turn opens", "A document is
+/// read as its build reads it"): the directories a fragment is searched in
+/// (`--include-dir`) and the types the host serves (`--host-processor`,
+/// `--host-invoker`). The default is a build given none of them.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Reading<'a> {
+    /// Where the document's preprocessors resolve a fragment by name, after
+    /// the document's own directory.
+    pub include_dirs: &'a [PathBuf],
+    /// The Event I/O Processor types and the invoke types the host serves.
+    pub host: HostDeclaration<'a>,
+}
+
 /// The statechart at `path`, analysed as the generator receives it, so its
 /// tables are the ones its code is printed from: where `features` is given,
 /// the variant of the document they select (ADR 0057 §6), read through the
 /// projection `generate --features` reads, which holds the selection to the
 /// document's feature model; where it is not, the document as written, whose
-/// feature conditions [`write()`] refuses by name. Every judge that writes a
-/// document's model reads the document here, and `sce-codegen model` too.
+/// feature conditions [`write()`] refuses by name. It is read by the parser
+/// a build reads its own statechart with (`crate::statechart_parser`),
+/// under what `reading` gives it, and declared the host surfaces every build
+/// declares ([`HostDeclaration::declare`]): the events a call of a seam
+/// raises are the machine's whether the document names them or not. Every
+/// judge that writes a document's model reads the document here, and
+/// `sce-codegen model` too.
 pub fn read_document(
     path: &str,
     features: Option<&[String]>,
+    reading: Reading<'_>,
 ) -> Result<SCXMLModel, Located<ForgeError>> {
-    let parser = SCXMLParser::new();
-    let mut parser = match features {
-        Some(features) => parser.with_features(features.to_vec()),
-        None => parser,
-    };
+    let mut parser = crate::statechart_parser(reading.include_dirs, features);
     let mut model = parser.parse_file(path)?;
     crate::analyzer::analyze(&mut model, path);
+    reading.host.declare(&mut model);
     Ok(model)
 }
 
@@ -7928,6 +7946,7 @@ pub(super) fn done_event(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parser::SCXMLParser;
 
     /// `text` parsed and analysed, as `sce-codegen model` receives a document.
     fn model_of(text: &str) -> SCXMLModel {
@@ -8311,6 +8330,89 @@ mod tests {
             !found.iter().any(|refusal| refusal.contains("<sce_print>")),
             "{found:#?}"
         );
+    }
+
+    /// A statechart that splices a fragment into its one state by name.
+    const SPLICING: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:xi="http://www.w3.org/2001/XInclude"
+       version="1.0" initial="waiting" name="splicing">
+  <state id="waiting">
+    <xi:include href="splicing_row.fragment.xml"/>
+  </state>
+  <final id="done"/>
+</scxml>
+"#;
+
+    /// The fragment `SPLICING` splices: the transition that leaves its state.
+    const SPLICED_ROW: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<wrap xmlns="http://www.w3.org/2005/07/scxml">
+  <transition event="go" target="done"/>
+</wrap>
+"#;
+
+    /// docs/adr/0156, the amendment "a lift is a choice made as a turn opens",
+    /// "A document is read as its build reads it": a judge reads a statechart
+    /// with the directories its build searches a fragment in. Turns red if
+    /// `read_document` builds a parser of its own that searches none, so a
+    /// document `generate --include-dir` takes has no model.
+    #[test]
+    fn a_document_is_read_where_its_build_searches_a_fragment() {
+        use crate::forge::diagnostic::SingleDiagnostic;
+
+        let documents = tempfile::tempdir().expect("a directory of the document");
+        let fragments = tempfile::tempdir().expect("a directory of the fragment");
+        let path = documents.path().join("splicing.scxml");
+        std::fs::write(&path, SPLICING).expect("the statechart is written");
+        std::fs::write(
+            fragments.path().join("splicing_row.fragment.xml"),
+            SPLICED_ROW,
+        )
+        .expect("the fragment is written");
+        let shown = path.to_string_lossy();
+        let unsearched = read_document(&shown, None, Reading::default())
+            .expect_err("no directory searched holds the fragment");
+        assert_eq!(
+            unsearched.diagnostic_payload().code.as_str(),
+            "xml/xinclude-not-found",
+            "{unsearched}"
+        );
+        let searched = [fragments.path().to_path_buf()];
+        let model = read_document(
+            &shown,
+            None,
+            Reading {
+                include_dirs: &searched,
+                ..Reading::default()
+            },
+        )
+        .expect("the fragment is found in the directory the reading searches");
+        assert!(model.events.contains("go"), "{:?}", model.events);
+    }
+
+    /// A judge reads a statechart with the host surfaces every build of it
+    /// declares: the chart of the fixture formal_seam_call names no
+    /// transition on the event a late answer of a seam raises, and the
+    /// machine built of it has the event all the same. Turns red if
+    /// `read_document` stops at the analysis and declares nothing, so a
+    /// breach the document does not handle answers no event in the model and
+    /// one in the machine.
+    #[test]
+    fn a_document_is_read_with_the_surfaces_every_build_declares() {
+        let path = format!(
+            "{}/tests/fixtures/formal_seam_call/door.scxml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let model = read_document(&path, None, Reading::default()).expect("the fixture is read");
+        assert!(
+            model
+                .events
+                .contains(crate::forge::seam_call::TIMEOUT_EVENT),
+            "{:?}",
+            model.events
+        );
+        let reserved = ["sce:seam".to_string()];
+        assert!(HostDeclaration::checked(&[], &reserved).is_err());
     }
 
     /// The chart of the fixture formal_seam_call, which calls the seam `gate`

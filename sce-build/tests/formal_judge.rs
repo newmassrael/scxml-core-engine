@@ -737,8 +737,12 @@ fn a_recorded_judgement_is_read_only_of_what_it_judged() {
     let missing = repo_root().join("target/no-such-tla2tools.jar");
     let properties = properties_fixture("turnstile_properties.scxml");
     let exploration = properties_fixture("turnstile_exploration.scxml");
-    let documents =
-        sce_build::formal::properties::read(&properties, &exploration).expect("the fixture reads");
+    let documents = sce_build::formal::properties::read(
+        &properties,
+        &exploration,
+        sce_build::formal::document_model::Reading::default(),
+    )
+    .expect("the fixture reads");
     let within = Verdict::HoldsWithin {
         bounds: vec!["the most events from outside (4)".to_string()],
     };

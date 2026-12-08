@@ -223,7 +223,11 @@ pub struct Underived {
 /// given; or the parser's refusal of a document, a document with no model
 /// (`formal/no-translation`), or one that cannot be read
 /// (`formal/declaration`).
-pub fn derive(documents: &[PathBuf], limits: Limits<'_>) -> Result<Manifest, Unread> {
+pub fn derive(
+    documents: &[PathBuf],
+    limits: Limits<'_>,
+    reading: document_model::Reading<'_>,
+) -> Result<Manifest, Unread> {
     let semantics = semantics_digest();
     let pins = toolchain::pinned();
     let tools = [
@@ -268,14 +272,14 @@ pub fn derive(documents: &[PathBuf], limits: Limits<'_>) -> Result<Manifest, Unr
         let kind = DocumentKind::of(&text).map_or("statechart", |kind| kind.name);
         if kind != "statechart" {
             manifest.documents.push(Document {
-                source_hash: source_hash(path, &shown)?,
+                source_hash: source_hash(path, &shown, reading)?,
                 document: shown,
                 kind,
                 model: None,
             });
             continue;
         }
-        let model = document_model::read_document(&shown, limits.features)?;
+        let model = document_model::read_document(&shown, limits.features, reading)?;
         let written = document_model::write(
             &model,
             &shown,
@@ -302,7 +306,7 @@ pub fn derive(documents: &[PathBuf], limits: Limits<'_>) -> Result<Manifest, Unr
         let stated = Stated {
             document: &shown,
             inputs: Inputs {
-                document: source_hash(path, &shown)?,
+                document: source_hash(path, &shown, reading)?,
                 model: record.flat_sha256.clone(),
                 assumptions: record.assumptions_sha256.clone(),
                 semantics: semantics.clone(),
@@ -403,9 +407,18 @@ pub fn step_statement(types: Option<&str>, action: &Action, candidate: &str) -> 
     )
 }
 
-/// The source hash of the document at `path`: the digest of its input closure.
-fn source_hash(path: &Path, shown: &str) -> Result<String, Unread> {
-    InputClosure::of(&[path], ClosureOptions::default())
+/// The source hash of the document at `path`: the digest of its input closure,
+/// its fragments found where `reading` searches them.
+fn source_hash(
+    path: &Path,
+    shown: &str,
+    reading: document_model::Reading<'_>,
+) -> Result<String, Unread> {
+    let options = ClosureOptions {
+        include_dirs: reading.include_dirs,
+        ..ClosureOptions::default()
+    };
+    InputClosure::of(&[path], options)
         .map(|closure| DriftHeader::of(&closure).source_hex())
         .map_err(|e| {
             Unread::Formal(FormalError::Declaration {
@@ -519,7 +532,7 @@ mod tests {
     fn lamp(dir: &WorkDir, limits: Limits<'_>) -> Manifest {
         let path = dir.path().join("lamp.scxml");
         std::fs::write(&path, LAMP).expect("the lamp is written");
-        match derive(&[path], limits) {
+        match derive(&[path], limits, document_model::Reading::default()) {
             Ok(manifest) => manifest,
             Err(Unread::Document(refused)) => panic!("the lamp is refused: {refused:?}"),
             Err(Unread::Formal(err)) => panic!("the lamp has no obligations: {err}"),
@@ -652,7 +665,7 @@ mod tests {
         let dir = WorkDir::new("obligations-kind").expect("a scratch directory");
         let path = dir.path().join("colour.scxml");
         std::fs::write(&path, ENUM).expect("the enumeration is written");
-        let manifest = match derive(&[path], no_limits()) {
+        let manifest = match derive(&[path], no_limits(), document_model::Reading::default()) {
             Ok(manifest) => manifest,
             Err(Unread::Document(refused)) => panic!("refused: {refused:?}"),
             Err(Unread::Formal(err)) => panic!("refused: {err}"),

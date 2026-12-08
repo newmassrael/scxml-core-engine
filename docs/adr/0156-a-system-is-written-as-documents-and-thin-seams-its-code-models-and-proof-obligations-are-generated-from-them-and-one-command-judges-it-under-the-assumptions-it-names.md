@@ -1581,6 +1581,36 @@ the lift alone refused each of them whole. Two devices of this record could carr
   (`forge::expr::judge_bounded_argument`); a refusal that rests on a bound a name carries says the name and the
   option that moves it. `sce-build/tests/a_document_is_judged_alike_by_generate_and_by_model.rs` holds the two to one
   answer over a bundle of documents and over every fixture of the static data model.
+- **The inputs that move a statechart are given to every command that reads one.** A judge reads a statechart
+  through one function (`formal::document_model::read_document`), which reads it with the parser a build reads its
+  own statechart with (`statechart_parser` of the crate root: the fragment path and the variant) and declares it
+  the host surfaces every build declares (`HostDeclaration::declare`), so the events a call of a seam raises are
+  the machine's in the model as in the code, named by the document or not. Before 2026-12-08 the function built a
+  parser of its own that searched no directory and declared nothing. The flags of `generate` that move a verdict
+  (`sce-build/tests/cli_check_generate_parity.rs`, `GENERATE_FLAGS`) are each decided for the model in the same
+  file (`MODEL_FLAGS`), and a flag added to `generate` fails that file until it is decided:
+
+  | Input | `generate`, `check` | `model`, `formal obligations` | `formal properties`, `paths` | `formal quantities` |
+  |---|---|---|---|---|
+  | `--limit` | flag | flag | flag | flag |
+  | `--features` | flag | flag | the exploration's `<sce:machine features>` | the manifest's `features` |
+  | `-I/--include-dir` | flag | flag, from 2026-12-08 | flag, from 2026-12-08 | flag, from 2026-12-08 |
+  | `--host-processor` | flag | flag, from 2026-12-08 | flag, from 2026-12-08 | flag, from 2026-12-08 |
+  | `--host-invoker` | flag | flag, from 2026-12-08 | flag, from 2026-12-08 | flag, from 2026-12-08 |
+  | `--error-format` | flag | flag | flag | flag |
+
+  A `<send>` of a host's type and an `<invoke>` of another type than `sce:seam` stay refused by name, declared or
+  not: the declaration is read so the refusal is of the construct and never of the flag. What moves a verdict of
+  `generate` and is not the statechart's is left to the build, by its reason in `MODEL_FLAGS`: the lane and what a
+  lane is given (`--language`, `--script-engine`, `--no-std`, `--platform-class`, `--extern`,
+  `--go-module-prefix`, `--const-fold-budget`), the gates a build adds over the design (`--lint`, `--profile`,
+  `--strict-unresolved`), and the instance of a generic document (`--type-arg`, `--bound-arg`,
+  `--algorithm-arg`), which no statechart is. **One gap stands**: a deployment (`--deploy`, `--target-machine`,
+  `--partition`, `--transport-only`) gives the machine transports, a partition and a queue capacity, and the model
+  is of the statechart in one session as written; a judge of the machine as deployed reads none of it.
+  `formal seams` reads the statecharts its manifest names for the premises no seam covers, by their own
+  directories alone. `the_commands_judge_a_document_alike_under_each_input_of_their_command_line` gives each input
+  of the table to `check`, `model` and `formal obligations` and holds the three to one refusal.
 - **Tests**: those ADR 0163 D15 names under "As built, 2026-12-08".
 
 ## Sources

@@ -117,7 +117,11 @@ impl From<Located<ForgeError>> for Unread {
 /// Read the properties document at `properties`, the machine, the observers
 /// and the promise it names, and the exploration at `exploration`, which
 /// must name the same machine.
-pub fn read(properties: &Path, exploration: &Path) -> Result<Documents, Unread> {
+pub fn read(
+    properties: &Path,
+    exploration: &Path,
+    reading: document_model::Reading<'_>,
+) -> Result<Documents, Unread> {
     let (properties_text, properties_model) = read_forge(properties, |document| match document {
         ForgeDocument::Properties(model) => Ok(model),
         other => Err(other.kind().as_attr()),
@@ -140,7 +144,11 @@ pub fn read(properties: &Path, exploration: &Path) -> Result<Documents, Unread> 
             )],
         }));
     }
-    let machine = read_statechart(&machine_path, exploration_model.features.as_deref())?;
+    let machine = read_statechart(
+        &machine_path,
+        exploration_model.features.as_deref(),
+        reading,
+    )?;
     if exploration_model.features.is_none() {
         if let Some(line) = &machine.model.product_line {
             return Err(Unread::Formal(unselected_variant(
@@ -154,7 +162,7 @@ pub fn read(properties: &Path, exploration: &Path) -> Result<Documents, Unread> 
     for observer in &properties_model.observers {
         observers.push(ReadObserver {
             id: observer.id.clone(),
-            document: read_statechart(&beside(properties, &observer.src), None)?,
+            document: read_statechart(&beside(properties, &observer.src), None, reading)?,
         });
     }
     let promise = match &properties_model.refinement {
@@ -236,11 +244,16 @@ fn read_forge<T>(
 
 /// The statechart at `path`, analysed as the generator receives it, so its
 /// tables are the ones its code is printed from: the variant `features`
-/// select where they are given ([`document_model::read_document`]).
-fn read_statechart(path: &Path, features: Option<&[String]>) -> Result<Read<SCXMLModel>, Unread> {
+/// select where they are given, under what `reading` gives the build of it
+/// ([`document_model::read_document`]).
+fn read_statechart(
+    path: &Path,
+    features: Option<&[String]>,
+    reading: document_model::Reading<'_>,
+) -> Result<Read<SCXMLModel>, Unread> {
     let text = read_text(path)?;
     let shown = path.to_string_lossy().into_owned();
-    let model = document_model::read_document(&shown, features)?;
+    let model = document_model::read_document(&shown, features, reading)?;
     Ok(Read {
         path: path.to_path_buf(),
         text,
@@ -2526,7 +2539,11 @@ mod tests {
 
     /// The door's properties, read with the exploration `exploration`.
     fn read_door(exploration: &str) -> Result<Documents, Unread> {
-        read(&fixture("door_properties.scxml"), &fixture(exploration))
+        read(
+            &fixture("door_properties.scxml"),
+            &fixture(exploration),
+            document_model::Reading::default(),
+        )
     }
 
     /// The row of the door's one transition that only `alarm` keeps.
@@ -2567,6 +2584,7 @@ mod tests {
             &read(
                 &fixture("static_counter_properties.scxml"),
                 &fixture("static_counter_exploration.scxml"),
+                document_model::Reading::default(),
             )
             .expect("the documents"),
         )
@@ -2596,6 +2614,7 @@ mod tests {
             &read(
                 &fixture("static_shapes_properties.scxml"),
                 &fixture("static_shapes_exploration.scxml"),
+                document_model::Reading::default(),
             )
             .expect("the documents"),
         )
@@ -2630,8 +2649,12 @@ mod tests {
     fn the_connection_of_can_transport_is_written_for_tlc() {
         let written = |exploration: &str| {
             write(
-                &read(&fixture("cantp_properties.scxml"), &fixture(exploration))
-                    .expect("the documents"),
+                &read(
+                    &fixture("cantp_properties.scxml"),
+                    &fixture(exploration),
+                    document_model::Reading::default(),
+                )
+                .expect("the documents"),
             )
             .expect("a module")
         };
@@ -3201,8 +3224,12 @@ mod tests {
             ("cantp_properties.scxml", "cantp_exploration.scxml"),
             ("cantp_properties.scxml", "cantp_relay_exploration.scxml"),
         ] {
-            let documents =
-                read(&fixture(properties), &fixture(exploration)).expect("the documents");
+            let documents = read(
+                &fixture(properties),
+                &fixture(exploration),
+                document_model::Reading::default(),
+            )
+            .expect("the documents");
             written.push((
                 format!("{properties} with {exploration}"),
                 write(&documents).expect("a module"),

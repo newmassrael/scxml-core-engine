@@ -15,6 +15,13 @@
 //! generates under a limit gives `model` the same one, and the model is then
 //! of the machine as built (docs/adr/0156, D17).
 //!
+//! The same holds of every input that moves what a statechart is (the flags
+//! `sce-build/tests/cli_check_generate_parity.rs` lists as read by the model):
+//! the directories a fragment is searched in (`--include-dir`), the variant
+//! (`--features`) and the types the host serves (`--host-processor`,
+//! `--host-invoker`). Each is given to `check`, to `model` and to a formal
+//! judge, and the three refuse and take the same documents under it.
+//!
 //! The documents are written beside each other in a directory of their own,
 //! but for the fixtures of the static data model every lane runs, which are
 //! read where they are.
@@ -22,7 +29,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sce_build::formal::document_model::read_document;
+use sce_build::formal::document_model::{read_document, Reading};
 use sce_build::limits::Limits;
 use sce_build::parser::SCXMLParser;
 use tempfile::{tempdir, TempDir};
@@ -109,7 +116,7 @@ fn read_to_generate(path: &Path) -> Result<(), String> {
 
 /// What the read `model` starts from says of it.
 fn read_to_model(path: &Path) -> Result<(), String> {
-    read_document(&path.to_string_lossy(), None)
+    read_document(&path.to_string_lossy(), None, Reading::default())
         .map(|_| ())
         .map_err(|refusal| refusal.to_string())
 }
@@ -197,6 +204,11 @@ fn repo_root() -> PathBuf {
 /// What `sce-codegen` says of the document at `path` run as `command` under
 /// the limits `given`: whether it succeeded, and all it printed.
 fn run(command: &[&str], given: &[&str], path: &Path) -> (bool, String) {
+    run_given(command, given, &[], path)
+}
+
+/// As [`run`], the command given `inputs` too, each an argument of its own.
+fn run_given(command: &[&str], given: &[&str], inputs: &[String], path: &Path) -> (bool, String) {
     let mut run = Command::new(sce_codegen_bin());
     run.arg("--workspace-root")
         .arg(repo_root())
@@ -206,6 +218,7 @@ fn run(command: &[&str], given: &[&str], path: &Path) -> (bool, String) {
     }
     let out = run
         .args(command)
+        .args(inputs)
         .arg(path)
         .output()
         .expect("invoke sce-codegen");
@@ -215,12 +228,13 @@ fn run(command: &[&str], given: &[&str], path: &Path) -> (bool, String) {
     )
 }
 
-/// The binary's two commands are given the limits of one command line, and
-/// judge the bundle alike: `check`, which judges as `generate` does, and
-/// `model` refuse the same documents for the argument past its parameter's
+/// The binary's commands are given the limits of one command line, and judge
+/// the bundle alike: `check`, which judges as `generate` does, `model` and
+/// `formal obligations`, which reads each document as every formal judge
+/// does, refuse the same documents for the argument past its parameter's
 /// bound, naming the limit where one moves it, and take the same under the
 /// limit that makes the argument fit. Turns red if `--limit` reaches one
-/// command and not the other, or if one command judges the call and the other
+/// command and not another, or if one command judges the call and another
 /// does not.
 #[test]
 fn the_commands_judge_a_call_alike_under_the_limits_of_their_command_line() {
@@ -228,9 +242,11 @@ fn the_commands_judge_a_call_alike_under_the_limits_of_their_command_line() {
         let (_dir, path) = documents(held);
         let (checked, check_said) = run(&["check", "-l", "rust"], given, &path);
         let (modelled, model_said) = run(&["model"], given, &path);
+        let (listed, obligations_said) = run(&["formal", "obligations"], given, &path);
         for (command, succeeded, said) in [
             ("check", checked, &check_said),
             ("model", modelled, &model_said),
+            ("formal obligations", listed, &obligations_said),
         ] {
             assert_eq!(
                 said.contains(PAST_THE_PARAMETER),
@@ -243,6 +259,193 @@ fn the_commands_judge_a_call_alike_under_the_limits_of_their_command_line() {
                     "{command} of bytes[{held}] under {given:?}:\n{said}"
                 );
             }
+        }
+    }
+}
+
+/// A statechart that splices a fragment into its one state by name.
+const SPLICING: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:xi="http://www.w3.org/2001/XInclude"
+       version="1.0" initial="waiting" name="splicing">
+  <state id="waiting">
+    <xi:include href="splicing_row.fragment.xml"/>
+  </state>
+  <final id="done"/>
+</scxml>
+"#;
+
+/// The fragment `SPLICING` splices: the transition that leaves its state.
+const SPLICED_ROW: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<wrap xmlns="http://www.w3.org/2005/07/scxml">
+  <transition event="go" target="done"/>
+</wrap>
+"#;
+
+/// The features `GATED` is written against.
+const GATED_FEATURES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="feature-model" name="gated_features">
+  <sce:feature name="alarm"/>
+</scxml>
+"#;
+
+/// A statechart one of whose transitions only the feature `alarm` keeps.
+const GATED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" name="gated" initial="closed">
+  <sce:import kind="feature-model" src="gated_features.scxml" as="features"/>
+  <state id="closed">
+    <transition event="open" target="opened"/>
+    <transition event="tamper" sce:requires="alarm"/>
+  </state>
+  <state id="opened">
+    <transition event="close" target="closed"/>
+  </state>
+</scxml>
+"#;
+
+/// A statechart that asks nothing of what its build is given.
+const PLAIN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" name="plain" initial="closed">
+  <state id="closed">
+    <transition event="open" target="opened"/>
+  </state>
+  <state id="opened">
+    <transition event="close" target="closed"/>
+  </state>
+</scxml>
+"#;
+
+/// One input that moves what a statechart is: the flag, the statechart it is
+/// shown on with the documents beside it, a fragment kept in a directory of
+/// its own (which `{fragments}` names in an argument), the arguments under
+/// which the statechart is refused and those under which it is taken, and
+/// the code of the refusal where this file can name it.
+struct Input {
+    flag: &'static str,
+    statechart: &'static str,
+    beside: &'static [(&'static str, &'static str)],
+    fragment: Option<(&'static str, &'static str)>,
+    refused_under: &'static [&'static str],
+    taken_under: &'static [&'static str],
+    refused_as: Option<&'static str>,
+}
+
+/// The inputs but the limits, which the bundle above shows.
+const INPUTS: [Input; 4] = [
+    Input {
+        flag: "--include-dir",
+        statechart: SPLICING,
+        beside: &[],
+        fragment: Some(("splicing_row.fragment.xml", SPLICED_ROW)),
+        refused_under: &[],
+        taken_under: &["--include-dir", "{fragments}"],
+        refused_as: Some("xml/xinclude-not-found"),
+    },
+    Input {
+        flag: "--features",
+        statechart: GATED,
+        beside: &[("gated_features.scxml", GATED_FEATURES)],
+        fragment: None,
+        refused_under: &["--features=ghost"],
+        taken_under: &["--features=alarm"],
+        refused_as: None,
+    },
+    Input {
+        flag: "--host-processor",
+        statechart: PLAIN,
+        beside: &[],
+        fragment: None,
+        refused_under: &["--host-processor", "sce:bus"],
+        taken_under: &["--host-processor", "x-bus"],
+        refused_as: Some("cli/reserved-host-type"),
+    },
+    Input {
+        flag: "--host-invoker",
+        statechart: PLAIN,
+        beside: &[],
+        fragment: None,
+        refused_under: &["--host-invoker", "sce:run"],
+        taken_under: &["--host-invoker", "x-run"],
+        refused_as: Some("cli/reserved-host-type"),
+    },
+];
+
+/// The commands every input is given to: `check`, which judges as `generate`
+/// does, `model`, and a formal judge that reads each document it is given.
+const COMMANDS: [&[&str]; 3] = [
+    &["check", "-l", "rust"],
+    &["model"],
+    &["formal", "obligations"],
+];
+
+/// The code of the first refusal `said` holds, none where it holds none.
+fn first_code(said: &str) -> Option<String> {
+    let code = regex::Regex::new(r#""code":\s*"([^"]+)""#).expect("the pattern of a code");
+    code.captures(said).map(|found| found[1].to_string())
+}
+
+/// Each input that moves what a statechart is reaches `check`, `model` and a
+/// formal judge alike: under the arguments that refuse the statechart every
+/// command fails with one and the same code, and under the arguments that
+/// take it none prints that code. Turns red if a command does not take the
+/// flag (clap refuses it with a code of its own), reads the document without
+/// it (`read_document` building a parser that searches no directory, or
+/// declaring nothing to the model), or holds the argument to another rule.
+#[test]
+fn the_commands_judge_a_document_alike_under_each_input_of_their_command_line() {
+    for input in &INPUTS {
+        let dir = tempdir().expect("a directory of the documents");
+        let fragments = tempdir().expect("a directory of the fragment");
+        let path = dir.path().join("probe.scxml");
+        std::fs::write(&path, input.statechart).expect("write the statechart");
+        for (name, text) in input.beside {
+            std::fs::write(dir.path().join(name), text).expect("write a document beside it");
+        }
+        if let Some((name, text)) = input.fragment {
+            std::fs::write(fragments.path().join(name), text).expect("write the fragment");
+        }
+        let given = |arguments: &[&str]| -> Vec<String> {
+            arguments
+                .iter()
+                .map(|argument| {
+                    argument.replace("{fragments}", &fragments.path().to_string_lossy())
+                })
+                .collect()
+        };
+        let mut refusals = Vec::new();
+        for command in COMMANDS {
+            let (succeeded, said) = run_given(command, &[], &given(input.refused_under), &path);
+            let code = first_code(&said);
+            assert!(
+                !succeeded && code.is_some(),
+                "{command:?} under {:?} of {}:\n{said}",
+                input.refused_under,
+                input.flag
+            );
+            refusals.push((command, code.expect("a code")));
+        }
+        let refused_as = refusals[0].1.clone();
+        for (command, code) in &refusals {
+            assert_eq!(
+                code, &refused_as,
+                "{command:?} refuses under {:?} of {} with another code than check",
+                input.refused_under, input.flag
+            );
+        }
+        if let Some(expected) = input.refused_as {
+            assert_eq!(refused_as, expected, "{}", input.flag);
+        }
+        for command in COMMANDS {
+            let (_, said) = run_given(command, &[], &given(input.taken_under), &path);
+            assert!(
+                !said.contains(&refused_as) && !said.contains("cli/usage"),
+                "{command:?} under {:?} of {}:\n{said}",
+                input.taken_under,
+                input.flag
+            );
         }
     }
 }

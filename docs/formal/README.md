@@ -226,7 +226,11 @@ too (docs/adr/0156, "Amended: D17's lists, maps and sets, a limit as a cutoff an
 built"). A deployment that generates under a limit gives `model` and each formal judge the same one: the document is
 read by one judge whichever command reads it, so a document `generate` takes under `--limit NAME=N` is refused by a
 `model` given no limit exactly as a `generate` given none refuses it, and the refusal of a value whose bound a name
-carries names the limit (`sce-build/tests/a_document_is_judged_alike_by_generate_and_by_model.rs`).
+carries names the limit (`sce-build/tests/a_document_is_judged_alike_by_generate_and_by_model.rs`). The same holds
+of every input that moves what a statechart is: `model`, `formal properties`, `formal paths`, `formal quantities`
+and `formal obligations` take `-I/--include-dir`, `--host-processor` and `--host-invoker` as `generate` and `check`
+do, beside the limits and the features (docs/adr/0156, "Amended: a lift is a choice made as a turn opens", the
+table of inputs).
 
 What a `<sce:lift>` reads is the environment's too (docs/adr/0163, D15, "As built, 2026-12-08"): the model reads no
 text, and chooses as each turn opens whether the text is read and as what. `<sce:sampled data="V">` of the variable

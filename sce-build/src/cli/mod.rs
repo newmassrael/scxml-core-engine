@@ -2097,6 +2097,57 @@ SCE_ERROR_CONTRACT.md §10) rides there regardless of this flag.
     command: Commands,
 }
 
+/// What the build that generates a statechart is given beside the document
+/// and moves what the statechart is, given alike to each command that reads
+/// one for its model: `model`, and the `formal` judges that read a document
+/// (`properties`, `paths`, `quantities`, `obligations`). A model is of the
+/// machine as built (docs/adr/0156, D17), so a deployment that generates under
+/// one of these gives each of those commands the same one; the limits of the
+/// build are the command line's (`--limit`), and the features the model's own
+/// flag or its declaration's.
+///
+/// One struct, so the commands cannot take different lists
+/// (`sce-build/tests/cli_check_generate_parity.rs` holds the list to the
+/// flags of `generate` that move a verdict).
+#[derive(clap::Args, Clone, Debug, Default)]
+struct ReadingArgs {
+    /// Directories searched, in the order given, to resolve
+    /// `<xi:include href="...">` and `<sce:use template="...">` fragments by
+    /// name, after the including file's own directory: the same semantics as
+    /// `generate --include-dir`. Repeatable.
+    #[arg(short = 'I', long = "include-dir", value_name = "DIR")]
+    include_dir: Vec<PathBuf>,
+    /// Declare an Event I/O Processor `type` the host of the build serves, as
+    /// `generate --host-processor` takes it. Repeatable. A `<send>` of a type
+    /// other than the SCXML Event I/O Processor has no translation, declared
+    /// or not, and is refused by name.
+    #[arg(long = "host-processor", value_name = "TYPE")]
+    host_processor: Vec<String>,
+    /// Declare an `<invoke type="...">` the host of the build can run, as
+    /// `generate --host-invoker` takes it. Repeatable. An `<invoke>` of
+    /// another type than `sce:seam` has no translation, declared or not, and
+    /// is refused by name.
+    #[arg(long = "host-invoker", value_name = "TYPE")]
+    host_invoker: Vec<String>,
+}
+
+impl ReadingArgs {
+    /// How the command reads each statechart, the host's declaration held to
+    /// the rule `generate` holds it to: a reserved type is refused here, as
+    /// the argument it is.
+    fn reading(&self) -> crate::formal::document_model::Reading<'_> {
+        let host = crate::host_processor_analyzer::HostDeclaration::checked(
+            &self.host_processor,
+            &self.host_invoker,
+        )
+        .unwrap_or_else(|refused| cli_exit(refused.into()));
+        crate::formal::document_model::Reading {
+            include_dirs: &self.include_dir,
+            host,
+        }
+    }
+}
+
 /// CLI arguments for the `generate` subcommand. Extracted into a
 /// dedicated `Args` struct (rather than inline enum-variant fields) so
 /// the wide `Generate` surface does not dwarf the other `Commands`
@@ -4531,6 +4582,8 @@ enum Commands {
         /// than the document's capacity, as `--queue-slots` holds a queue.
         #[arg(long, value_name = "SLOTS")]
         delayed_slots: Option<usize>,
+        #[command(flatten)]
+        reading: ReadingArgs,
     },
 
     /// Write the contract module of a seam as a TLA+ module on stdout
@@ -5411,6 +5464,7 @@ pub fn main() {
             features,
             queue_slots,
             delayed_slots,
+            reading,
         } => {
             let environment = jani.then(|| crate::formal::document_jani::Environment {
                 outside: outside
@@ -5430,6 +5484,7 @@ pub fn main() {
             cmd_model(
                 &scxml,
                 selected_features(features).as_deref(),
+                reading.reading(),
                 crate::formal::document_model::Options {
                     module: module.as_deref(),
                     w3c_verdict,
@@ -17972,6 +18027,8 @@ enum FormalCommand {
         /// alteration no guarantee notices is listed.
         #[arg(long, conflicts_with = "recorded")]
         coverage: bool,
+        #[command(flatten)]
+        reading: ReadingArgs,
     },
     /// Choose the paths of one machine's model as its tests, with the pinned
     /// TLC (docs/adr/0156, D16): every row of the machine's transition table a
@@ -18007,6 +18064,8 @@ enum FormalCommand {
         /// there before chose, and this one does not, is removed.
         #[arg(long)]
         suite: PathBuf,
+        #[command(flatten)]
+        reading: ReadingArgs,
     },
     /// Hold every JANI model a quantities manifest declares to the TLA+ model
     /// of its document, with the pinned TLC and Storm (docs/adr/0119, D4).
@@ -18030,6 +18089,8 @@ enum FormalCommand {
         /// TLC's heap and the store off it, one run at a time.
         #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::memory_spec)]
         memory: crate::formal::tlc::Memory,
+        #[command(flatten)]
+        reading: ReadingArgs,
     },
     /// Judge every commit of the ranges given: one that changes what a formal
     /// check says changes nothing else but documents, and names its reason in
@@ -18093,6 +18154,8 @@ enum FormalCommand {
         /// `sce-codegen model --delayed-slots` takes them.
         #[arg(long, value_name = "SLOTS")]
         delayed_slots: Option<usize>,
+        #[command(flatten)]
+        reading: ReadingArgs,
     },
     /// Judge a downstream repository against its allowlist (docs/adr/0169,
     /// D13 and D14, and the amendment of 2026-12-07), at the revision of SCE
@@ -18490,15 +18553,17 @@ fn cmd_formal(judge: FormalCommand) {
             recorded,
             scenarios,
             coverage,
+            reading,
         } => {
             use crate::formal::{properties as judged_properties, verdicts};
-            let documents = match judged_properties::read(&properties, &exploration) {
-                Ok(documents) => documents,
-                Err(judged_properties::Unread::Document(refused)) => {
-                    current_error_format().emit_and_exit(&*refused, "")
-                }
-                Err(judged_properties::Unread::Formal(err)) => leave(err),
-            };
+            let documents =
+                match judged_properties::read(&properties, &exploration, reading.reading()) {
+                    Ok(documents) => documents,
+                    Err(judged_properties::Unread::Document(refused)) => {
+                        current_error_format().emit_and_exit(&*refused, "")
+                    }
+                    Err(judged_properties::Unread::Formal(err)) => leave(err),
+                };
             let judging = judged(|report| -> Result<(), FormalError> {
                 let judgement = match &recorded {
                     Some(path) => {
@@ -18563,15 +18628,17 @@ fn cmd_formal(judge: FormalCommand) {
             exploration,
             memory,
             suite,
+            reading,
         } => {
             use crate::formal::{paths, properties as judged_properties};
-            let documents = match judged_properties::read(&properties, &exploration) {
-                Ok(documents) => documents,
-                Err(judged_properties::Unread::Document(refused)) => {
-                    current_error_format().emit_and_exit(&*refused, "")
-                }
-                Err(judged_properties::Unread::Formal(err)) => leave(err),
-            };
+            let documents =
+                match judged_properties::read(&properties, &exploration, reading.reading()) {
+                    Ok(documents) => documents,
+                    Err(judged_properties::Unread::Document(refused)) => {
+                        current_error_format().emit_and_exit(&*refused, "")
+                    }
+                    Err(judged_properties::Unread::Formal(err)) => leave(err),
+                };
             let choosing = judged(|report| -> Result<(), FormalError> {
                 let chosen = paths::choose(&documents, memory, report)?;
                 paths::write_suite(&suite, &chosen)?;
@@ -18586,10 +18653,13 @@ fn cmd_formal(judge: FormalCommand) {
             manifest,
             workers,
             memory,
+            reading,
         } => {
+            let reading = reading.reading();
             if let Err(err) = judged(|report| {
                 crate::formal::quantities::check(
                     &manifest,
+                    reading,
                     crate::formal::tlc::Resources { workers, memory },
                     report,
                 )
@@ -18623,6 +18693,7 @@ fn cmd_formal(judge: FormalCommand) {
             features,
             queue_slots,
             delayed_slots,
+            reading,
         } => {
             use crate::formal::{obligations, properties::Unread};
             let features = selected_features(features);
@@ -18634,7 +18705,7 @@ fn cmd_formal(judge: FormalCommand) {
                     delayed: delayed_slots,
                 },
             };
-            let manifest = match obligations::derive(&documents, limits) {
+            let manifest = match obligations::derive(&documents, limits, reading.reading()) {
                 Ok(manifest) => manifest,
                 Err(Unread::Document(refused)) => {
                     current_error_format().emit_and_exit(&*refused, "")
@@ -18763,13 +18834,15 @@ enum ModelText<'a> {
 fn cmd_model(
     scxml: &str,
     features: Option<&[String]>,
+    reading: crate::formal::document_model::Reading<'_>,
     options: crate::formal::document_model::Options<'_>,
     text: ModelText<'_>,
     error_format: ErrorFormat,
 ) {
     // The model the generator receives, of the variant `--features` selects
-    // where it is given, so the tables are the ones its code is printed from.
-    let model = crate::formal::document_model::read_document(scxml, features)
+    // where it is given and read under what the build is given, so the tables
+    // are the ones its code is printed from.
+    let model = crate::formal::document_model::read_document(scxml, features, reading)
         .unwrap_or_else(|e| error_format.emit_and_exit(&e, "SCXML parse error: "));
     let written =
         match text {

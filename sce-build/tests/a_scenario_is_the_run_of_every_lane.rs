@@ -65,6 +65,7 @@ fn every_path_of_the_turnstile_is_the_run_of_every_lane() {
     let documents = sce_build::formal::properties::read(
         &fixtures_dir().join("turnstile_properties.scxml"),
         &fixtures_dir().join("turnstile_exploration.scxml"),
+        document_model::Reading::default(),
     )
     .unwrap_or_else(|_| panic!("the turnstile's documents read"));
     let lanes = lanes();
@@ -101,8 +102,12 @@ fn model_of(model: &sce_build::model::SCXMLModel) -> String {
 fn the_altered_turnstile_is_the_coverage_judges_alteration_of_it() {
     let read = |name: &str| {
         let path = fixtures_dir().join(name);
-        document_model::read_document(path.to_str().expect("a UTF-8 path"), None)
-            .unwrap_or_else(|_| panic!("{} is read", path.display()))
+        document_model::read_document(
+            path.to_str().expect("a UTF-8 path"),
+            None,
+            document_model::Reading::default(),
+        )
+        .unwrap_or_else(|_| panic!("{} is read", path.display()))
     };
     let taken_out = Alteration::TakenOut {
         state: "unlocked".to_string(),
