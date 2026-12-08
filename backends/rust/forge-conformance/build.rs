@@ -794,6 +794,19 @@ fn main() {
         &out_dir,
     );
 
+    // Step 15, the host's side: two machines that hand their host what a row
+    // carries (docs/adr/0124, amendment of 2026-12-08, "a host action's
+    // argument reads the record its event carries"). `link_events_relay`
+    // imports the link `link_events_session` of Step 9 and hands its host an
+    // item's sequence number and the message id of its frame;
+    // `link_events_teller` imports `link_events_noted` and hands its host a
+    // note's name and tag, lent for the call, and the two values of the handle
+    // the note came in on. `forge_link_events.rs` drives each on the host its
+    // own text records its calls with.
+    for machine in ["link_events_relay", "link_events_teller"] {
+        generate_statechart_module(machine, &link_fixtures, &rust_templates, &out_dir);
+    }
+
     // Step 16: a machine that is told what its link refused (docs/adr/0111,
     // D2, as amended 2026-12-08). `link_events_auditor` imports the link
     // `link_events_audited` of Step 9, which names the event its refusals are
