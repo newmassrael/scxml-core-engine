@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A stream link whose receive path stops where its consumer has no room
+  (docs/adr/0111, D2): link_events_stream.scxml's framing, by the eight-byte
+  header of stream_header_frame.scxml, under
+  `<sce:backpressure>block</sce:backpressure>`. A frame of payload type 1 is a
+  keepalive, carrying the framer's own value; one of payload type 2 carries a
+  message, whose payload stream_header_message.scxml decodes.
+
+  A stream comes in pieces that hold several frames or a part of one. The C11
+  pump stops at the event its consumer does not take: the frame stays in the
+  slot the instance reads into, the bytes of the piece behind it stay with the
+  driver, and the next pump goes on from that event, then from those bytes,
+  before it asks the driver for more.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_stream_blocking" version="1.0">
+  <sce:import as="stream_header_frame" src="stream_header_frame.scxml" kind="codec"/>
+  <sce:import as="stream_header_message" src="stream_header_message.scxml" kind="codec"/>
+  <sce:link-class>tcp</sce:link-class>
+  <sce:framer ref="stream_header_frame" length-field="payload_length"/>
+  <sce:backpressure>block</sce:backpressure>
+  <sce:instances capacity="1"/>
+  <sce:events>
+    <sce:inbound event="held.keepalive" when="decoded.payload_type === 1"/>
+    <sce:inbound event="held.message" when="decoded.payload_type === 2"
+                 decode="stream_header_message"/>
+  </sce:events>
+</scxml>

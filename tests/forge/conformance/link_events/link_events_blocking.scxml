@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A link whose receive path stops where its consumer has no room
+  (docs/adr/0111, D2): `<sce:backpressure>block</sce:backpressure>`. Behind the
+  three bytes of link_events_frame.scxml, a frame of message id 0x01 carries a
+  greeting; one of message id 0x03 carries a list of items, each of which is
+  an event, and raises blocking.list after them, carrying the framer's own
+  value; no row holds for any other frame. Each frame, or value of one, the
+  framer, a row's codec or every row refuses is posted as blocking.refused.
+
+  A frame of a list hands on several things, one after another: its items and
+  the event after them, or its codec's refusal and that event. The C11 pump
+  stops at the first event its consumer does not take, keeps the frame, and
+  goes on from that event at its next pump, so nothing of the frame is handed
+  on twice and nothing behind it is read meanwhile. A machine imports the link
+  (link_events_blocker.scxml) and takes every event of it, in the wire's
+  order, through an inbox smaller than what the wire holds.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_blocking" version="1.0">
+  <sce:import as="link_events_frame" src="link_events_frame.scxml" kind="codec"/>
+  <sce:link-class>udp</sce:link-class>
+  <sce:framer ref="link_events_frame"/>
+  <sce:backpressure>block</sce:backpressure>
+  <sce:instances capacity="1"/>
+  <sce:refused event="blocking.refused"/>
+  <sce:import as="link_events_greeting" src="link_events_greeting.scxml" kind="codec"/>
+  <sce:import as="link_events_batch" src="link_events_batch.scxml" kind="codec"/>
+  <sce:events>
+    <sce:inbound event="blocking.greeting" when="decoded.msg_id === 0x01"
+                 decode="link_events_greeting">
+      <sce:input name="wide" expr="0"/>
+    </sce:inbound>
+    <sce:inbound event="blocking.item" when="decoded.msg_id === 0x03"
+                 decode="link_events_batch" each="items"/>
+    <sce:inbound event="blocking.list" when="decoded.msg_id === 0x03"/>
+  </sce:events>
+</scxml>

@@ -649,9 +649,11 @@ fn main() {
     // `link_events_judged` read a stream by the length their framer's header
     // states (docs/adr/0111, amendment of 2026-12-07), one for each way a header
     // can or cannot lose where frames start. `link_events_audited` names the
-    // event its refusals are posted as, which the machine of Step 16 takes. The
-    // documents are shared with the C11 arm, in
-    // `tests/forge/conformance/link_events/`.
+    // event its refusals are posted as, which the machine of Step 16 takes.
+    // `link_events_blocking` and `link_events_stream_blocking` declare
+    // `block`, a policy of the C11 lane's bounded inbox, which a Rust link is
+    // written past (docs/adr/0111, D2, as amended 2026-12-08). The documents
+    // are shared with the C11 arm, in `tests/forge/conformance/link_events/`.
     let link_fixtures = Path::new(&manifest_dir)
         .join("../../../tests/forge/conformance/link_events")
         .canonicalize()
@@ -670,6 +672,7 @@ fn main() {
             "link_events_greeting",
             "link_events_session",
             "link_events_audited",
+            "link_events_blocking",
             "link_events_note",
             "link_events_noted",
             "stream_header_frame",
@@ -680,6 +683,7 @@ fn main() {
             "link_events_kind",
             "link_events_kinded_frame",
             "link_events_judged",
+            "link_events_stream_blocking",
         ],
         &link_fixtures,
         &out_dir,

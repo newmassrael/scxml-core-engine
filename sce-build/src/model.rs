@@ -3974,6 +3974,12 @@ pub struct LinkKind {
     /// of the IR.
     #[serde(skip)]
     pub refusal_codecs: Vec<String>,
+    /// The link's `<sce:backpressure>` is `block` (docs/adr/0111, D2): an event
+    /// of a row the machine's inbox has no room for is one the link's pump
+    /// keeps and hands on again, so the post that offered it counts no refusal.
+    /// Read where the imports resolve, so not part of the IR.
+    #[serde(skip)]
+    pub blocks: bool,
     /// The events the link's `<sce:inbound>` rows raise, in the order the rows
     /// first name them, each bound to the record its data is
     /// (`crate::forge::link_rows::type_rows`). Read where the imports resolve,

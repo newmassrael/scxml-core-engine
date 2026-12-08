@@ -13103,6 +13103,29 @@ takes another entry, or answers that the table is full. The inbox a Rust
 machine's coupling posts into (`EngineInbox`) has no bound and takes every
 refusal, so `untold` is always 0 there.
 
+A link's `<sce:backpressure>` says what becomes of a row's event the machine's
+inbox has no room for (ADR 0111, D2, as amended 2026-12-08). The policies are
+those of a bounded inbox, the C11 machine's: the inbox a Rust machine's
+coupling posts into takes every event, and the Rust link of one policy is
+written as another's. Under `drop` the event is lost and counted:
+`<machine>_post_<link>` answers `SCE_LINK_POST_FULL`,
+`<machine>_refused_inbox_posts` counts it, and the link's pump goes on. Under
+`block` nothing is lost. The C11 link's `<link>_inject_fn` answers whether its
+consumer took the event, and the receive path stops at the first event it did
+not take: the link keeps the frame, `<link>_link_is_blocked` answers true, and
+the next pump hands that event on again before it gives the driver its tick or
+asks it for more, so the frames behind it stay with the driver. What the frame
+handed on before the stop, an event or a refusal, is not handed on again. The
+frame of a datagram link stays with the driver, which holds its bytes until it
+is asked for the next; that of a stream link stays in the slot the instance
+receives into, which the host lends to the next pump as it was left. A host
+that posts into a generated machine answers `inject` with whether
+`<machine>_post_<link>` answered anything but `SCE_LINK_POST_FULL`, and pumps
+the link again once the machine has drained; that post counts no refused post,
+since the event is kept, also where it is the latch of the instance that holds
+a refusal the event may not pass. Under the drive the machine processes each
+event within the pump's call, so the path never stops there.
+
 A link's rows (`<sce:inbound>`) are events of the machine that imports it. Each
 row's event carries the record view of the value its row decodes (ADR 0102,
 section 1.1): the handle of the instance it came from as `link`, the framer's

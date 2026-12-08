@@ -3116,8 +3116,13 @@ void {{ csym_prefix }}{{ model.name }}_build_inboxes({{ csym_prefix }}{{ model.n
    `_inbox_wake_with` installed is called on this context.
    `SCE_LINK_POST_FULL` when the inbox holds no free slot{% if k.refusal %}, or the latch of
    the instance holds a refusal the inbox had no room for, which no later
-   event of the instance passes{% endif %}: the refusal is
+   event of the instance passes{% endif %}: {% if k.blocks %}the link's
+   backpressure is `block`, so the host answers the link's `inject` false
+   for this answer and true for the other two, the pump keeps the event and
+   hands it on again at its next pump, and nothing is counted.
+{% else %}the refusal is
    counted by `_refused_inbox_posts`, and the same post may be taken later.
+{% endif %}
    `SCE_LINK_POST_UNFIT`, with nothing posted or counted, for a NULL argument
    and for a value that does not fit the record its event carries: a text past
    its bound or holding a NUL, a byte string past its bound, a list past its

@@ -75,9 +75,8 @@ extern "C" {
 /* Framer codec reference — `{{ framer }}`. */
 #define {{ upper_name }}_LINK_FRAMER_REF "{{ framer }}"
 
-/* Backpressure policy — `{{ backpressure }}`. Used by the driver
- * impl to decide between drop / block / signal-event when the
- * outbound queue saturates. */
+/* Backpressure policy — `{{ backpressure }}` (docs/adr/0111, D2): what
+ * becomes of an event of the receive path its consumer has no room for. */
 #define {{ upper_name }}_LINK_BACKPRESSURE "{{ backpressure }}"
 
 {% if has_stage_pool %}
@@ -126,11 +125,23 @@ typedef struct {
     } value;
 } {{ snake_name }}_received_t;
 
+{% if events.blocks %}
+/* Where the receive path injects an event: `ctx` is the caller's,
+ * `received` the event with its value, and `decoded` the frame, each valid
+ * for the call only (it may view the received bytes). Answers whether the
+ * consumer took the event (`<sce:backpressure>block</sce:backpressure>`,
+ * docs/adr/0111, D2): at false the path stops and keeps the frame, and its
+ * next pump hands the same event on again before it reads anything more. An
+ * event the consumer will never take is answered true, which lets it go. */
+typedef bool (*{{ snake_name }}_inject_fn)(void *ctx, const {{ snake_name }}_received_t *received,
+    const {{ events.framer_type }} *decoded);
+{% else %}
 /* Where the receive path injects an event: `ctx` is the caller's,
  * `received` the event with its value, and `decoded` the frame, each valid
  * for the call only (it may view the received bytes). */
 typedef void (*{{ snake_name }}_inject_fn)(void *ctx, const {{ snake_name }}_received_t *received,
     const {{ events.framer_type }} *decoded);
+{% endif %}
 
 /* Where a frame this link received was refused (docs/adr/0111, D2): by a
  * codec of the link, named after its alias, or by every row. */
@@ -201,6 +212,29 @@ typedef struct {
 {{ pad }}received.value.{{ row.member }} = &{{ value }};
 {{ pad }}inject(ctx, &received, &decoded);
 {{ pad }}++injected;{% endif %}{% endmacro %}
+{# The same hand-on for a path that may stop (`block`): `at` counts what the
+   frame hands on, in order, and `*done` how much of it earlier pumps of the
+   frame handed on already, which this one passes by. -#}
+{% macro received_or_stop(row, value, pad) %}
+{% if row.each %}
+{{ pad }}for (size_t entry = 0; entry < (size_t){{ value }}.{{ row.each }}_len; ++entry) {
+{{ pad }}    if (at++ >= *done) {
+{{ pad }}        received.value.{{ row.member }} = &{{ value }}.{{ row.each }}[entry];
+{{ pad }}        if (!inject(ctx, &received, &decoded)) {
+{{ pad }}            return false;
+{{ pad }}        }
+{{ pad }}        ++*injected;
+{{ pad }}        *done = at;
+{{ pad }}    }
+{{ pad }}}{% else %}
+{{ pad }}if (at++ >= *done) {
+{{ pad }}    received.value.{{ row.member }} = &{{ value }};
+{{ pad }}    if (!inject(ctx, &received, &decoded)) {
+{{ pad }}        return false;
+{{ pad }}    }
+{{ pad }}    ++*injected;
+{{ pad }}    *done = at;
+{{ pad }}}{% endif %}{% endmacro %}
 {% if events and events.inbound_rows %}
 
 /* Hand `refused` the refusal of a frame or of a value of it. */
@@ -226,11 +260,27 @@ static inline void {{ snake_name }}_refuse({{ snake_name }}_refused_fn refused, 
  * the bytes after {% if events.stream %}the framer's header{% else %}the framer's{% endif %}, and a row that names a list
  * injects its event once for each entry. A frame the framer refuses raises
  * no event, a value a row's codec refuses raises no event of that row, and a
+{% if events.blocks %}
+ * frame no row holds for raises none: each is handed to `refused`.
+ *
+ * The path stops at an event `inject` answers false for
+ * (`<sce:backpressure>block</sce:backpressure>`, docs/adr/0111, D2). `*done`
+ * is how many events and refusals of this frame were handed on, 0 before its
+ * first delivery and counted on here; a delivery passes that many by, so the
+ * same bytes delivered again go on from the event that stopped the last one,
+ * and nothing of the frame is handed on twice. Returns whether the frame was
+ * delivered to its end, and adds the events injected to `*injected`. */
+static inline bool {{ snake_name }}_deliver(const uint8_t *data, size_t len,
+    {{ snake_name }}_inject_fn inject, {{ snake_name }}_refused_fn refused, void *ctx, size_t *done,
+    size_t *injected) {
+    size_t at = 0u;
+{% else %}
  * frame no row holds for raises none: each is handed to `refused`. Returns
  * how many events were injected. */
 static inline size_t {{ snake_name }}_deliver(const uint8_t *data, size_t len,
     {{ snake_name }}_inject_fn inject, {{ snake_name }}_refused_fn refused, void *ctx) {
     size_t injected = 0;
+{% endif %}
 {% if not events.every_frame_holds %}
     bool held = false;
 {% endif %}
@@ -244,9 +294,18 @@ static inline size_t {{ snake_name }}_deliver(const uint8_t *data, size_t len,
 {% else %}
     sce_forge_codec_status_t status = {{ events.framer_prefix }}_decode(&cursor, &decoded);
     if (status != SCE_FORGE_CODEC_OK) {
+{% if events.blocks %}
+        if (*done == 0u) {
+            {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
+                {{ upper_name }}_REFUSAL_REASON_CODEC, status, cursor.pos, NULL{% if events.loses_boundary %}, false{% endif %});
+            *done = 1u;
+        }
+        return true;
+{% else %}
         {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
             {{ upper_name }}_REFUSAL_REASON_CODEC, status, cursor.pos, NULL{% if events.loses_boundary %}, false{% endif %});
         return injected;
+{% endif %}
     }
 {% endif %}
 {% for row in events.inbound_rows %}
@@ -275,23 +334,48 @@ static inline size_t {{ snake_name }}_deliver(const uint8_t *data, size_t len,
         {{ row.decode.codec_type }} value;
         sce_forge_codec_status_t row_status = {{ row.decode.codec_prefix }}_decode(&body, &value{% for input in row.decode.inputs %}, {{ input }}{% endfor %});
         if (row_status != SCE_FORGE_CODEC_OK) {
+{% if events.blocks %}
+            if (at++ >= *done) {
+                {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ row.decode.path.constant }},
+                    {{ upper_name }}_REFUSAL_REASON_CODEC, row_status, behind + body.pos, &decoded{% if events.loses_boundary %}, false{% endif %});
+                *done = at;
+            }
+        } else {
+{{ received_or_stop(row, "value", "            ") }}
+        }
+{% else %}
             {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ row.decode.path.constant }},
                 {{ upper_name }}_REFUSAL_REASON_CODEC, row_status, behind + body.pos, &decoded{% if events.loses_boundary %}, false{% endif %});
         } else {
 {{ received(row, "value", "            ") }}
         }
+{% endif %}
+{% elif events.blocks %}
+{{ received_or_stop(row, "decoded", "        ") }}
 {% else %}
 {{ received(row, "decoded", "        ") }}
 {% endif %}
     }
 {% endfor %}
 {% if not events.every_frame_holds %}
+{% if events.blocks %}
+    if (!held && at++ >= *done) {
+        {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_NO_ROW,
+            {{ upper_name }}_REFUSAL_REASON_UNMATCHED, SCE_FORGE_CODEC_OK, cursor.pos, &decoded{% if events.loses_boundary %}, false{% endif %});
+        *done = at;
+    }
+{% else %}
     if (!held) {
         {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_NO_ROW,
             {{ upper_name }}_REFUSAL_REASON_UNMATCHED, SCE_FORGE_CODEC_OK, cursor.pos, &decoded{% if events.loses_boundary %}, false{% endif %});
     }
 {% endif %}
+{% endif %}
+{% if events.blocks %}
+    return true;
+{% else %}
     return injected;
+{% endif %}
 }
 {% if events.stream %}
 
@@ -327,6 +411,14 @@ typedef struct {
     {{ snake_name }}_refused_fn refused;
     void *ctx;
     size_t injected;
+{% if events.blocks %}
+    /* The frame the consumer took no event of (`block`): that there is one,
+     * its bytes in the slot, and how many of its events and refusals were
+     * handed on before the one that stopped the path. */
+    bool blocked;
+    size_t frame_len;
+    size_t done;
+{% endif %}
 } {{ snake_name }}_reading_t;
 
 /* A frame the stream's reader ended: a whole one goes to the rows; one whose
@@ -340,7 +432,16 @@ static inline void {{ snake_name }}_read(void *ctx, const sce_link_read_t *read)
     sce_forge_cursor_t cursor;
 {% endif %}
     if (read->kind == SCE_LINK_READ_FRAME) {
+{% if events.blocks %}
+        reading->done = 0u;
+        if (!{{ snake_name }}_deliver(read->bytes, read->len, reading->inject, reading->refused, reading->ctx,
+                &reading->done, &reading->injected)) {
+            reading->blocked = true;
+            reading->frame_len = read->len;
+        }
+{% else %}
         reading->injected += {{ snake_name }}_deliver(read->bytes, read->len, reading->inject, reading->refused, reading->ctx);
+{% endif %}
         return;
     }
 {% if stream.loses %}
@@ -389,6 +490,48 @@ static inline void {{ snake_name }}_read(void *ctx, const sce_link_read_t *read)
         SCE_FORGE_CODEC_OK, read->len, {% if stream.framer_is_header %}&decoded{% else %}NULL{% endif %}{% if stream.loses %}, false{% endif %});
 }
 {% endif %}
+{% if events.blocks %}
+
+/* What a receive path that stopped keeps until its next pump
+ * (`<sce:backpressure>block</sce:backpressure>`, docs/adr/0111, D2): that it
+ * holds a frame whose event the consumer did not take, how many events and
+{% if events.stream %}
+ * refusals of the frame were handed on before that one, the frame's length in
+ * the slot the instance receives into, and the bytes of the piece it came in
+ * that are still to be read, which the driver holds until it is asked for the
+ * next piece. */
+typedef struct {
+    bool blocked;
+    size_t done;
+    size_t frame_len;
+    const uint8_t *rest;
+    size_t rest_len;
+} {{ snake_name }}_held_t;
+
+static inline void {{ snake_name }}_held_init({{ snake_name }}_held_t *held) {
+    held->blocked = false;
+    held->done = 0u;
+    held->frame_len = 0u;
+    held->rest = NULL;
+    held->rest_len = 0u;
+}
+{% else %}
+ * refusals of the frame were handed on before that one, and the frame, whose
+ * bytes the driver holds until it is asked for the next. */
+typedef struct {
+    bool blocked;
+    size_t done;
+    sce_forge_link_rx_frame_t frame;
+} {{ snake_name }}_held_t;
+
+static inline void {{ snake_name }}_held_init({{ snake_name }}_held_t *held) {
+    held->blocked = false;
+    held->done = 0u;
+    held->frame.data = NULL;
+    held->frame.len = 0u;
+}
+{% endif %}
+{% endif %}
 {% endif %}
 {% macro event_paths(self_type, prefix, events, snake_name, upper_name) %}
 {% if events.inbound_rows %}
@@ -414,6 +557,85 @@ static inline void {{ snake_name }}_read(void *ctx, const sce_link_read_t *read)
  * No header can be refused, so the stream never loses where its frames start.
 {% endif %}
  * Returns how many events were injected. */
+{% if events.blocks %}
+/* The path stops at an event `inject` answers false for
+ * (`<sce:backpressure>block</sce:backpressure>`, docs/adr/0111, D2): the
+ * frame stays in `slot`, which the caller lends again as it was left, the
+ * bytes of the stream behind it stay with the driver, and the next pump goes
+ * on from that event before it gives the driver its tick or asks it for
+ * more. `{{ prefix }}_is_blocked` answers true meanwhile. */
+static inline size_t {{ prefix }}_pump(
+    {{ self_type }} *self, uint8_t *slot, size_t slot_len, uint32_t deadline_us,
+    {{ snake_name }}_inject_fn inject, {{ snake_name }}_refused_fn refused, void *ctx) {
+    {{ snake_name }}_reading_t reading;
+    sce_link_header_length_t length = {{ snake_name }}_frame_length();
+    sce_forge_link_rx_frame_t piece;
+    const uint8_t *rest = NULL;
+    size_t rest_len = 0u;
+    bool polled = false;
+    reading.inject = inject;
+    reading.refused = refused;
+    reading.ctx = ctx;
+    reading.injected = 0;
+    reading.blocked = false;
+    reading.frame_len = 0u;
+    reading.done = 0u;
+    if (slot_len < length.header) {
+        /* A slot that cannot hold a header holds no frame, so nothing of the
+         * stream is taken into it, and no pump before this one left a frame
+         * in it. */
+        self->driver.ops->poll(self->driver.self, deadline_us);
+        {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
+            {{ upper_name }}_REFUSAL_REASON_OVERSIZE, SCE_FORGE_CODEC_OK, 0u, NULL{% if stream.loses %}, false{% endif %});
+        return 0u;
+    }
+    if (self->held.blocked) {
+        /* The frame the slot still holds, from the event that stopped the
+         * last pump; then the rest of the piece it came in, which the
+         * driver holds until it is asked for the next. */
+        if (!{{ snake_name }}_deliver(slot, self->held.frame_len, inject, refused, ctx, &self->held.done,
+                &reading.injected)) {
+            return reading.injected;
+        }
+        self->held.blocked = false;
+        rest = self->held.rest;
+        rest_len = self->held.rest_len;
+    }
+    for (;;) {
+        while (rest_len > 0u && !self->deframe.lost) {
+            size_t taken = sce_link_deframe_step(&self->deframe, &length, slot, slot_len, rest, rest_len,
+                {% if stream.framer_judges %}{{ snake_name }}_header_ok{% else %}NULL{% endif %}, {{ snake_name }}_read, &reading);
+            rest += taken;
+            rest_len -= taken;
+            if (reading.blocked) {
+                self->held.blocked = true;
+                self->held.frame_len = reading.frame_len;
+                self->held.done = reading.done;
+                self->held.rest = rest;
+                self->held.rest_len = rest_len;
+                return reading.injected;
+            }
+        }
+        if (!polled) {
+            self->driver.ops->poll(self->driver.self, deadline_us);
+            polled = true;
+        }
+        if (self->deframe.lost || !self->driver.ops->rx(self->driver.self, &piece)) {
+            break;
+        }
+        rest = piece.data;
+        rest_len = piece.len;
+    }
+    return reading.injected;
+}
+
+/* The receive path holds a frame whose event the consumer did not take: its
+ * next pump hands that event on again, and asks the driver for nothing until
+ * the consumer takes it. */
+static inline bool {{ prefix }}_is_blocked(const {{ self_type }} *self) {
+    return self->held.blocked;
+}
+{% else %}
 static inline size_t {{ prefix }}_pump(
     {{ self_type }} *self, uint8_t *slot, size_t slot_len, uint32_t deadline_us,
     {{ snake_name }}_inject_fn inject, {{ snake_name }}_refused_fn refused, void *ctx) {
@@ -438,6 +660,7 @@ static inline size_t {{ prefix }}_pump(
     }
     return reading.injected;
 }
+{% endif %}
 {% if stream.loses %}
 
 /* The stream lost where its frames start, at a header refused: nothing more
@@ -456,6 +679,47 @@ static inline bool {{ prefix }}_is_lost(const {{ self_type }} *self) {
  * refused, by the framer, by a row's codec or by every row's `when`, is
  * handed to `refused` (docs/adr/0111, D2). Returns how many events were
  * injected. */
+{% if events.blocks %}
+/* The path stops at an event `inject` answers false for
+ * (`<sce:backpressure>block</sce:backpressure>`, docs/adr/0111, D2): the
+ * frame and those behind it stay with the driver, and the next pump goes on
+ * from that event before it gives the driver its tick or asks it for more.
+ * `{{ prefix }}_is_blocked` answers true meanwhile. */
+static inline size_t {{ prefix }}_pump(
+    {{ self_type }} *self, uint32_t deadline_us,
+    {{ snake_name }}_inject_fn inject, {{ snake_name }}_refused_fn refused, void *ctx) {
+    size_t injected = 0;
+    sce_forge_link_rx_frame_t frame;
+    if (self->held.blocked) {
+        /* The frame held since the pump that stopped, from the event the
+         * consumer did not take. The driver holds its bytes until it is
+         * asked for the next frame, so it is asked for nothing, its tick
+         * among it, until this one is delivered to its end. */
+        if (!{{ snake_name }}_deliver(self->held.frame.data, self->held.frame.len, inject, refused, ctx,
+                &self->held.done, &injected)) {
+            return injected;
+        }
+        self->held.blocked = false;
+    }
+    self->driver.ops->poll(self->driver.self, deadline_us);
+    while (self->driver.ops->rx(self->driver.self, &frame)) {
+        self->held.done = 0u;
+        if (!{{ snake_name }}_deliver(frame.data, frame.len, inject, refused, ctx, &self->held.done, &injected)) {
+            self->held.frame = frame;
+            self->held.blocked = true;
+            break;
+        }
+    }
+    return injected;
+}
+
+/* The receive path holds a frame whose event the consumer did not take: its
+ * next pump hands that event on again, and asks the driver for nothing until
+ * the consumer takes it. */
+static inline bool {{ prefix }}_is_blocked(const {{ self_type }} *self) {
+    return self->held.blocked;
+}
+{% else %}
 static inline size_t {{ prefix }}_pump(
     {{ self_type }} *self, uint32_t deadline_us,
     {{ snake_name }}_inject_fn inject, {{ snake_name }}_refused_fn refused, void *ctx) {
@@ -467,6 +731,7 @@ static inline size_t {{ prefix }}_pump(
     }
     return injected;
 }
+{% endif %}
 {% endif %}
 {% endif %}
 {% for row in events.outbound %}
@@ -541,6 +806,10 @@ typedef struct {
      * the slot holds, and whether the stream lost where its frames start. */
     sce_link_deframe_t deframe;
 {% endif %}
+{% if events and events.blocks %}
+    /* What the receive path keeps of a frame it stopped at. */
+    {{ snake_name }}_held_t held;
+{% endif %}
 } {{ snake_name }}_link_t;
 
 /* Build the link wrapper from a driver handle. The driver owns the
@@ -551,6 +820,9 @@ static inline void {{ snake_name }}_link_init(
     self->driver = driver;
 {% if events and events.stream %}
     sce_link_deframe_init(&self->deframe);
+{% endif %}
+{% if events and events.blocks %}
+    {{ snake_name }}_held_init(&self->held);
 {% endif %}
 }
 
@@ -614,6 +886,9 @@ typedef struct {
 {% if events and events.stream %}
     sce_link_deframe_t deframe;
 {% endif %}
+{% if events and events.blocks %}
+    {{ snake_name }}_held_t held;
+{% endif %}
 } {{ snake_name }}_established_session_t;
 
 /* Build the Sibling wrapper from a driver handle sharing the same
@@ -626,6 +901,9 @@ static inline void {{ snake_name }}_established_session_init(
     self->driver = driver;
 {% if events and events.stream %}
     sce_link_deframe_init(&self->deframe);
+{% endif %}
+{% if events and events.blocks %}
+    {{ snake_name }}_held_init(&self->held);
 {% endif %}
 }
 

@@ -50,6 +50,12 @@
 //! each refusal of the link's pump is the event the link names for it, whose
 //! record says where the frame was refused and why in the machine's own
 //! enums, with the framer's value where the framer read it.
+//!
+//! `link_events_blocking` and `link_events_stream_blocking` declare the
+//! policy `block` (docs/adr/0111, D2, as amended 2026-12-08), under which a
+//! C11 link's pump stops where its consumer has no room. The inbox a Rust
+//! machine's link is pumped into takes every event, so the Rust links are
+//! written as any other and their pump reads every frame its driver has.
 
 mod link_modules {
     // The generated modules open with `#![allow(...)]`, which `build.rs` strips
@@ -101,6 +107,10 @@ mod link_modules {
     pub mod link_events_audited {
         include!(concat!(env!("OUT_DIR"), "/link_events_audited.rs"));
     }
+    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    pub mod link_events_blocking {
+        include!(concat!(env!("OUT_DIR"), "/link_events_blocking.rs"));
+    }
     #[allow(clippy::all, unused_imports, dead_code)]
     pub mod link_events_note {
         include!(concat!(env!("OUT_DIR"), "/link_events_note.rs"));
@@ -141,6 +151,10 @@ mod link_modules {
     pub mod link_events_judged {
         include!(concat!(env!("OUT_DIR"), "/link_events_judged.rs"));
     }
+    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    pub mod link_events_stream_blocking {
+        include!(concat!(env!("OUT_DIR"), "/link_events_stream_blocking.rs"));
+    }
 }
 
 // The statecharts of Steps 12 and 14 to 16, each written as the module
@@ -176,6 +190,7 @@ use link_modules::link_events_audited::{
 use link_modules::link_events_batching::{
     event_name, LinkEventsBatchingLend, LinkEventsBatchingOutbound,
 };
+use link_modules::link_events_blocking::{LinkEventsBlocking, LinkEventsBlockingReceived};
 use link_modules::link_events_counted::{
     LinkEventsCounted, LinkEventsCountedReceived, LinkEventsCountedRefusalPath,
     LinkEventsCountedRefusalReason,
@@ -504,6 +519,75 @@ fn a_row_decodes_its_value_behind_the_framer_and_each_entry_of_its_list_is_an_ev
     );
     assert_eq!(count, 8);
     assert_eq!(refused, 1, "the short list is refused by its codec alone");
+}
+
+/// docs/adr/0111, D2, as amended 2026-12-08: the policies of
+/// `<sce:backpressure>` are those of a bounded inbox, the C11 lane's. A Rust
+/// link is pumped into an inbox that takes every event, so the pump of a link
+/// that declares `block` reads every frame its driver has, as any link's
+/// does, and its `inject` answers nothing. Red if the Rust pump stops with a
+/// frame left in the driver.
+#[test]
+fn a_rust_link_that_declares_block_pumps_every_frame_its_driver_has() {
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    {
+        let mut wire = wire.borrow_mut();
+        // A list of two items (0x03), which raises the event after them.
+        wire.pending
+            .push_back(vec![0x03, 0x05, 0x00, 0x02, 0x01, 0x00, 0x02, 0x00]);
+        // A list that says two items and holds one: its codec refuses it.
+        wire.pending
+            .push_back(vec![0x03, 0x03, 0x00, 0x02, 0x07, 0x00]);
+        // A frame no row holds for.
+        wire.pending.push_back(vec![0x07, 0x00, 0x00]);
+        // A greeting (0x01).
+        wire.pending.push_back(vec![0x01, 0x01, 0x00, 0x2A]);
+    }
+    let mut link = LinkEventsBlocking::new(copying(&wire));
+
+    let mut heard = Vec::new();
+    let mut refused = 0;
+    let count = link.pump(
+        0,
+        |received, _frame: &LinkEventsFrame| {
+            heard.push(match received {
+                LinkEventsBlockingReceived::BlockingGreeting(greeting) => Heard::Greeting {
+                    peer: greeting.peer,
+                    version: greeting.version.as_option().copied(),
+                },
+                LinkEventsBlockingReceived::BlockingItem(item) => Heard::Item { seq: item.seq },
+                LinkEventsBlockingReceived::BlockingList(frame) => Heard::Frame {
+                    msg_id: frame.msg_id,
+                },
+            })
+        },
+        |_| refused += 1,
+    );
+
+    assert_eq!(
+        heard,
+        [
+            Heard::Item { seq: 1 },
+            Heard::Item { seq: 2 },
+            Heard::Frame { msg_id: 0x03 },
+            Heard::Frame { msg_id: 0x03 },
+            Heard::Greeting {
+                peer: 0x2A,
+                version: None
+            },
+        ],
+        "every event of every frame, in the wire's order"
+    );
+    assert_eq!(count, 5);
+    assert_eq!(refused, 2, "the short list and the frame no row holds for");
+    assert!(
+        wire.borrow().pending.is_empty(),
+        "the pump left no frame in the driver"
+    );
+    assert_eq!(
+        LinkEventsBlocking::<CopyingLinkTx, Loopback>::BACKPRESSURE,
+        "block"
+    );
 }
 
 /// What a pump of a stream link read, in the order it read it: each event

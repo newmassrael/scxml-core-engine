@@ -4859,6 +4859,62 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0111, D2, as amended 2026-12-08: a machine that takes every event
+    # of a link that blocks (`<sce:backpressure>block</sce:backpressure>`)
+    # through an inbox smaller than what the wire holds (SCE_MAX_INBOX), on the
+    # host's atomics: the link's pump stops at an event the inbox has no room
+    # for and hands it on again once the machine has drained. The link and its
+    # codecs are generated as one set into a directory of their own, as the
+    # links whose rows a machine receives are.
+    sce_generate_static_integration_c_test(link_events_blocker "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${_ROW_LINKS_FIXTURES}/link_events_blocker.scxml"
+        STAGE_ALSO link_events_blocking.scxml link_events_frame.scxml link_events_greeting.scxml
+                   link_events_batch.scxml link_events_item.scxml
+    )
+    set(_BLOCKING_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_blocking_links")
+    file(MAKE_DIRECTORY "${_BLOCKING_LINKS_DIR}")
+    set(_BLOCKING_LINKS_DOCUMENTS "")
+    foreach(_document link_events_frame link_events_item link_events_batch link_events_greeting
+                      link_events_blocking)
+        list(APPEND _BLOCKING_LINKS_DOCUMENTS "${_ROW_LINKS_FIXTURES}/${_document}.scxml")
+    endforeach()
+    sce_codegen_generation(_BLOCKING_LINKS
+        DOCUMENTS ${_BLOCKING_LINKS_DOCUMENTS}
+        OUTPUT_DIR "${_BLOCKING_LINKS_DIR}"
+        LANGUAGE c11
+        COMMENT "Generating the C11 link that blocks, with its codecs")
+    add_executable(sce_c_integration_a_machine_takes_every_event_of_a_link_that_blocks
+        integration/test_a_machine_takes_every_event_of_a_link_that_blocks.c
+        ${INTEGRATION_C_TEST_link_events_blocker_SOURCES}
+        ${_BLOCKING_LINKS_SOURCES}
+        ${_BLOCKING_LINKS_HEADERS}
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/tests/conformance/sce_atomic_host.c"
+    )
+    # No script engine: the link excludes `lua` and `dom`, so the configure
+    # refuses the target the day the generator states either.
+    sce_c_link_runtime(sce_c_integration_a_machine_takes_every_event_of_a_link_that_blocks EXCLUDES lua dom)
+    target_include_directories(sce_c_integration_a_machine_takes_every_event_of_a_link_that_blocks PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${_BLOCKING_LINKS_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    target_compile_definitions(sce_c_integration_a_machine_takes_every_event_of_a_link_that_blocks PRIVATE
+        SCE_MAX_INBOX=16
+        SCE_INBOX_ATOMIC_RMW_WIDTH=64
+    )
+    set_target_properties(sce_c_integration_a_machine_takes_every_event_of_a_link_that_blocks PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_machine_takes_every_event_of_a_link_that_blocks
+        COMMAND sce_c_integration_a_machine_takes_every_event_of_a_link_that_blocks
+    )
+    set_tests_properties(c11_integration_a_machine_takes_every_event_of_a_link_that_blocks PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # SCE Accepted Subset §2.15: a delayed `<send>` the host serves, in a
     # `datamodel="sce-static"` machine — typed `<param>`s read from the machine's
     # own fields when the send is made, and carried by the wait. The document the
