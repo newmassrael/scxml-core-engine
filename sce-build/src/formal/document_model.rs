@@ -57,7 +57,9 @@ use crate::forge::error::{ForgeError, Located, SourceLocation};
 use crate::forge::model::{ExploredValues, RecordFieldInit, SceType};
 use crate::forge::narrowing::{self, Writes};
 use crate::forge::quantity::NumericBaseType;
-use crate::forge::type_ctx::{LoopVariables, StaticEnum, StaticEnumSpelling, StaticScope};
+use crate::forge::type_ctx::{
+    LoopVariables, StateContext, StaticEnum, StaticEnumSpelling, StaticScope,
+};
 use crate::forge::types::{InferredType, OptionalElem, TypeCtx};
 use crate::host_processor_analyzer::HostDeclaration;
 use crate::model::{Action, BlockRole, Invoke, SCXMLModel, Variable};
@@ -3227,6 +3229,11 @@ struct Writer<'m> {
     /// The same variables as every lane's judge types an expression of the
     /// body over them, one entry a loop, the outermost first.
     loops: Vec<LoopVariables>,
+    /// Each item and each key of those loops that is a record, by its name,
+    /// with the alias the document names the record's schema by: what a call
+    /// in the body may hand an algorithm that takes a record
+    /// ([`StateContext::loop_records`]).
+    loop_records: Vec<(String, String)>,
 }
 
 impl<'m> Writer<'m> {
@@ -3265,6 +3272,7 @@ impl<'m> Writer<'m> {
             algorithm_text: String::new(),
             locals: Locals::new(),
             loops: Vec::new(),
+            loop_records: Vec::new(),
         }
     }
 
@@ -6116,11 +6124,39 @@ impl<'m> Writer<'m> {
         expected: Option<InferredType>,
     ) -> Option<Result<Computed, Construct>> {
         let model = self.model;
-        let typed = self.typed_here(trigger, |_, ctx| match expected {
-            Some(ty) => {
-                crate::forge::expr::judged(text, ctx, crate::forge::expr::Expected::Slot(ty))
+        // A record, a list, a union or a map the document hands an algorithm
+        // is named where the call is written, and no expression reads one as
+        // a value. Every lane's judge types the call with each such argument
+        // under a placeholder and the callee under a name that says how each
+        // is held ([`StaticScope::rewrite_state_calls`]), so that expression
+        // is the one typed here, and a call the document cannot make is
+        // refused in the judge's words.
+        let rewritten = {
+            let statics = self.statics.as_ref()?;
+            let paths = statics.scope.event_data(trigger);
+            let context = StateContext::of(
+                &statics.scope.type_scope,
+                &self.loop_records,
+                paths.first().map(|(_, place)| place),
+            );
+            statics.scope.rewrite_state_calls(text, &context)
+        };
+        let rewrite = match rewritten {
+            Ok(rewrite) => rewrite,
+            Err(refusal) => {
+                return Some(Err(expression_refusal(
+                    text,
+                    format!("a call of `{}`: {}", refusal.callee, refusal.reason),
+                )));
             }
-            None => crate::forge::expr::resolve(text, ctx),
+        };
+        let typed = self.typed_here(trigger, |_, ctx| match expected {
+            Some(ty) => crate::forge::expr::judged(
+                &rewrite.text,
+                ctx,
+                crate::forge::expr::Expected::Slot(ty),
+            ),
+            None => crate::forge::expr::resolve(&rewrite.text, ctx),
         })?;
         // What the computation reads is borrowed from the document's scope
         // until the computation is made, and no longer.
@@ -6151,6 +6187,10 @@ impl<'m> Writer<'m> {
                         enums: &model.imported_enums,
                         algorithms: &statics.algorithms,
                         locals: &self.locals,
+                        state: static_terms::StateCalls {
+                            names: statics.scope.state_calls(),
+                            args: &rewrite.args,
+                        },
                     };
                     static_terms::computation(&tree, &reading).map(|value| Computed {
                         ty: value.snowcat(&reading),
@@ -7055,16 +7095,37 @@ impl<'m> Writer<'m> {
         let variables = self.typed_here(trigger, |scope, ctx| {
             let walk = crate::forge::static_datamodel::loop_walk(scope, ctx, array);
             walk.element.as_ref().map(|element| {
-                crate::forge::static_datamodel::foreach_variables(
+                // A record item, and a record key of a map's entry, is a
+                // record a call in the body may hand an algorithm by its
+                // name, under the alias the document names its schema by, as
+                // the data model's judge holds it there.
+                let alias = |at: &crate::forge::value_path::Place| {
+                    crate::forge::static_datamodel::statechart_record_alias(&scope.type_scope, at)
+                };
+                let records: Vec<(String, String)> = [
+                    (item, alias(element)),
+                    (
+                        key,
+                        walk.key
+                            .as_ref()
+                            .filter(|_| !key.is_empty())
+                            .and_then(alias),
+                    ),
+                ]
+                .into_iter()
+                .filter_map(|(name, alias)| alias.map(|alias| (name.to_string(), alias)))
+                .collect();
+                let variables = crate::forge::static_datamodel::foreach_variables(
                     scope,
                     &self.model.entry_records(),
                     action,
                     element,
                     walk.key.as_ref(),
-                )
+                );
+                (variables, records)
             })
         });
-        let Some(variables) = variables.flatten() else {
+        let Some((variables, records)) = variables.flatten() else {
             self.refuse(
                 place,
                 expression_refusal(
@@ -7079,12 +7140,15 @@ impl<'m> Writer<'m> {
             self.locals.insert(name.clone(), local.clone());
         }
         self.loops.push(variables);
+        let records_before = self.loop_records.len();
+        self.loop_records.extend(records);
         let entry_facts = self.proven.clone();
         self.proven = narrowing::loop_entry(&entry_facts, &action.actions);
         let actions: Vec<&Action> = action.actions.iter().collect();
         let body = self.static_block(place, &actions, trigger, &pass);
         self.proven = entry_facts;
         self.loops.pop();
+        self.loop_records.truncate(records_before);
         for (name, _) in &bound {
             self.locals.remove(name);
         }
@@ -12591,6 +12655,82 @@ topology:
                 );
             }
         }
+    }
+
+    /// docs/adr/0156, D17: a call that hands an algorithm the item of a loop
+    /// over records is the operator's answer of the item as the fold names
+    /// it, the record every lane's judge holds the item as in the loop's
+    /// body. Turns red if the item of a loop is no record a call in its body
+    /// hands over (`Writer::loop_records`), or is read as a `<data>`.
+    #[test]
+    fn a_call_hands_an_algorithm_the_item_of_a_loop_over_records() {
+        let document = static_fixture(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="open">
+                <sce:import kind="event-schema" src="schema_entry.scxml" as="Entry"/>
+                <sce:import kind="algorithm" src="algorithm_ledger_amount.scxml" as="AmountOf"/>
+                <datamodel>
+                    <data id="entries" sce:type="list&lt;record:Entry&gt;[8]"/>
+                    <data id="total" sce:type="int32" expr="0"/>
+                </datamodel>
+                <state id="open">
+                    <transition event="go" type="internal">
+                        <foreach array="entries" item="row">
+                            <assign location="total" expr="total + AmountOf(row)"/>
+                        </foreach>
+                    </transition>
+                </state>
+            </scxml>"#,
+        );
+        let written = write(
+            &document,
+            &fixture_path("static_datamodel"),
+            Options::default(),
+        )
+        .unwrap_or_else(|refused| panic!("{refused:?}"));
+        let text = format!("{}{}", written.text, written.flat);
+        assert!(
+            text.contains("DocAlgorithm_ledger_amount(DocItem"),
+            "{text}"
+        );
+    }
+
+    /// docs/adr/0156, D17: a call that hands an algorithm what no variable
+    /// of the type it takes holds is refused where it is written, in the
+    /// words every lane's judge refuses it in, and typed no further. That
+    /// judge refuses such a document where it is read, so the call is
+    /// written into a document read whole. Turns red if the call is typed as
+    /// the document writes it, under a name no scope declares.
+    #[test]
+    fn a_call_the_document_cannot_make_is_refused_as_the_judge_refuses_it() {
+        let mut document = static_file("static_record_call.scxml");
+        let assign = document
+            .states
+            .get_mut("open")
+            .and_then(|state| state.transitions.first_mut())
+            .and_then(|taken| {
+                taken
+                    .actions
+                    .iter_mut()
+                    .find(|action| action.expr.starts_with("Larger("))
+            })
+            .expect("the assignment of the call");
+        assign.expr = "Larger(large, _event.data)".to_string();
+        let found = match write(
+            &document,
+            &fixture_path("static_datamodel"),
+            Options::default(),
+        ) {
+            Err(FormalError::NoTranslation { refusals, .. }) => refusals,
+            other => panic!("expected the document refused, got {other:?}"),
+        };
+        assert!(
+            found.iter().any(|refusal| refusal.contains(
+                "`Larger(large, _event.data)`: a call of `Larger`: `large` is not a record \
+                 variable"
+            )),
+            "{found:#?}"
+        );
     }
 
     /// docs/adr/0156, D17: a value of an enum is its variant's name, compared

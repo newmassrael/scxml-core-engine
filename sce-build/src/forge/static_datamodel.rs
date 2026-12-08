@@ -1038,7 +1038,7 @@ fn record_schema<'r>(
 /// scope, `base`, and otherwise the alias of the statechart's import of the
 /// same record document. `None` for a value that is no record, or a record
 /// the statechart does not import.
-fn statechart_record_alias(
+pub(crate) fn statechart_record_alias(
     base: &crate::forge::value_type::TypeScope,
     place: &crate::forge::value_path::Place,
 ) -> Option<String> {

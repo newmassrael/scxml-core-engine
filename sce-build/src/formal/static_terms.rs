@@ -38,6 +38,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::forge::expr::{BinOp, CheckedOp, ExprKind, TypedExpr, UnaryOp};
 use crate::forge::model::{EnumModel, SceType};
 use crate::forge::ring_ops::{LatticeOp, OverflowRule, RingOp, TotalOp};
+use crate::forge::type_ctx::{StateArg, StateCallName, StaticSlot};
 use crate::forge::types::InferredType;
 use crate::forge::value_type::{Bound, BoundSlot, MapOrder, TypeOf, TypeScope};
 
@@ -751,6 +752,49 @@ pub type Locals = BTreeMap<String, Local>;
 /// reads.
 pub static NO_LOCALS: Locals = BTreeMap::new();
 
+/// The calls of an expression that hand an algorithm a record, a list, a
+/// union or a map the document keeps, or a value of an enum, as the
+/// expression every lane's judge types writes them
+/// ([`crate::forge::type_ctx::StaticScope::rewrite_state_calls`]): the call
+/// under a name that says how each such argument is held, and the argument
+/// under a name that stands in its place.
+#[derive(Debug, Clone, Copy)]
+pub struct StateCalls<'r> {
+    /// Every such call the document makes, by the name the expression gives
+    /// it, with the alias the document imports its algorithm under.
+    pub names: &'r [StateCallName],
+    /// Each argument the expression hands whole, by the name that stands in
+    /// its place, with what the document wrote there.
+    pub args: &'r [StateArg],
+}
+
+/// The calls of an expression that hands no algorithm a value the document
+/// keeps: what an algorithm's own body reads.
+pub const NO_STATE_CALLS: StateCalls<'static> = StateCalls {
+    names: &[],
+    args: &[],
+};
+
+impl<'r> StateCalls<'r> {
+    /// The alias the document imports the algorithm under that a call by
+    /// `name` calls: the alias of the call `name` stands for, and `name`
+    /// itself where it stands for none.
+    fn alias<'n>(&self, name: &'n str) -> &'n str
+    where
+        'r: 'n,
+    {
+        self.names
+            .iter()
+            .find(|call| call.name == name)
+            .map_or(name, |call| call.alias.as_str())
+    }
+
+    /// The argument `name` stands in the place of, where it stands in one.
+    fn argument(&self, name: &str) -> Option<&'r StateArg> {
+        self.args.iter().find(|arg| arg.placeholder == name)
+    }
+}
+
 /// What an expression of a document reads, beside its literals.
 #[derive(Debug, Clone, Copy)]
 pub struct Reading<'r> {
@@ -774,6 +818,9 @@ pub struct Reading<'r> {
     /// The variables the loops around the expression bind
     /// ([`NO_LOCALS`] outside every loop).
     pub locals: &'r Locals,
+    /// The calls of the expression that hand an algorithm a value the
+    /// document keeps ([`NO_STATE_CALLS`] where it makes none).
+    pub state: StateCalls<'r>,
 }
 
 /// Why an expression has no computation here.
@@ -807,26 +854,10 @@ pub fn computation(expr: &TypedExpr, reading: &Reading<'_>) -> Result<Computatio
             .map(Computation::Integer)
             .ok_or_else(|| why(format!("`{written}` is no integer"))),
         ExprKind::BoolLit(value) => Ok(Computation::Boolean(*value)),
-        ExprKind::Ident(name) => {
-            // A loop's variable is a name nothing else in scope means: the
-            // data model's judge refuses one that hides another.
-            if let Some(local) = reading.locals.get(name) {
-                Ok(Computation::Local {
-                    term: local.term.clone(),
-                    held: local.held.clone(),
-                })
-            } else if reading.variables.contains_key(name) {
-                Ok(Computation::Data(name.clone()))
-            } else if reading.inputs.iter().any(|id| id == name) {
-                Err(Untranslated::Input(name.clone()))
-            } else if reading.unheld.contains(name) {
-                Err(why(format!(
-                    "`{name}` holds a value the model refuses where it is declared"
-                )))
-            } else {
-                Err(why(format!("`{name}` is no <data> of the document")))
-            }
-        }
+        ExprKind::Ident(name) => match reading.state.argument(name) {
+            Some(arg) => state_argument(arg, reading),
+            None => named(name, reading),
+        },
         ExprKind::Member { object, property } => member(expr, object, property, reading),
         ExprKind::Unary { op, operand } => match op {
             UnaryOp::Not => Ok(Computation::Not(boxed(operand, reading)?)),
@@ -922,6 +953,63 @@ pub fn computation(expr: &TypedExpr, reading: &Reading<'_>) -> Result<Computatio
         ExprKind::NullLit => Ok(Computation::Absent),
         ExprKind::Raw(text) => Err(why(format!("`{text}`, which no translation reads"))),
     }
+}
+
+/// What the name `name` reads: a variable a loop around the expression
+/// binds, a `<data>` the model holds, or why it reads no value here.
+fn named(name: &str, reading: &Reading<'_>) -> Result<Computation, Untranslated> {
+    // A loop's variable is a name nothing else in scope means: the data
+    // model's judge refuses one that hides another.
+    if let Some(local) = reading.locals.get(name) {
+        Ok(Computation::Local {
+            term: local.term.clone(),
+            held: local.held.clone(),
+        })
+    } else if reading.variables.contains_key(name) {
+        Ok(Computation::Data(name.to_string()))
+    } else if reading.inputs.iter().any(|id| id == name) {
+        Err(Untranslated::Input(name.to_string()))
+    } else if reading.unheld.contains(name) {
+        Err(why(format!(
+            "`{name}` holds a value the model refuses where it is declared"
+        )))
+    } else {
+        Err(why(format!("`{name}` is no <data> of the document")))
+    }
+}
+
+/// The value an algorithm is handed whole ("State an algorithm takes and
+/// gives back" of docs/SCE_ACCEPTED_SUBSET.md), which the data model's judge
+/// has held to the type the algorithm takes: a `<data>` or a loop's item by
+/// its name, the event's data as the record it is, or `null`. A record handed
+/// where the algorithm takes an optional record is the present value of one
+/// (docs/adr/0055, step 9), and an optional record `<data>` the value it is.
+fn state_argument(arg: &StateArg, reading: &Reading<'_>) -> Result<Computation, Untranslated> {
+    let value = match arg.code {
+        'n' => return Ok(Computation::Absent),
+        'p' => match reading.payload {
+            Some(payload) => Computation::PayloadRecord(payload.record.to_string()),
+            None => {
+                return Err(why(format!(
+                    "`{}` reads no event's data the model holds",
+                    crate::forge::event_schema_check::EVENT_DATA_PATH
+                )))
+            }
+        },
+        // A name, however it is parenthesised.
+        _ => named(
+            arg.written
+                .trim_matches(|c: char| c == '(' || c == ')' || c.is_whitespace()),
+            reading,
+        )?,
+    };
+    Ok(
+        if matches!(arg.slot, StaticSlot::OptionalRecord(_)) && arg.code != 'o' {
+            Computation::Present(Box::new(value))
+        } else {
+            value
+        },
+    )
 }
 
 /// `object[index]`: the byte of a byte string or the element of a list at
@@ -1174,6 +1262,9 @@ fn call(
         ExprKind::Ident(name) | ExprKind::Raw(name) => name.as_str(),
         _ => return Err(why("a call of a value that is no name")),
     };
+    // A call that hands the algorithm a value the document keeps is written
+    // under a name that says how each is held: the algorithm is its alias's.
+    let name = reading.state.alias(name);
     if name == "In" {
         return match args {
             [TypedExpr {
@@ -1830,6 +1921,156 @@ fn record_text(fields: &[(String, Computation)], values: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formal::algorithm_terms::Callee;
+
+    /// docs/adr/0156, D17: a call that hands an algorithm a value the
+    /// document keeps is read from the expression every lane's judge types:
+    /// the callee is the algorithm of the alias its name stands for, and each
+    /// argument what the document wrote where its placeholder stands, a
+    /// `<data>` and a loop's item by name, the event's data as its record,
+    /// `null` as the absent value, and a record handed where an optional
+    /// record is taken as the present value of one. Turns red if the call is
+    /// looked up under the name that says how its arguments are held, a
+    /// placeholder is read as a `<data>`, or a record is handed bare where an
+    /// optional record is taken.
+    #[test]
+    fn a_call_reads_each_value_the_document_hands_it_as_it_is_held() {
+        let fields = vec![(
+            "amount".to_string(),
+            Held::Integer(Width {
+                signed: true,
+                bits: 32,
+            }),
+        )];
+        let entry = Held::Record {
+            alias: "Entry".to_string(),
+            fields: fields.clone(),
+        };
+        let variables = BTreeMap::from([
+            ("best".to_string(), entry.clone()),
+            ("kept".to_string(), Held::Optional(Box::new(entry.clone()))),
+        ]);
+        let locals = Locals::from([(
+            "row".to_string(),
+            Local {
+                term: "DocItem1".to_string(),
+                held: entry.clone(),
+            },
+        )]);
+        let (unheld, states, enums) = (BTreeSet::new(), BTreeSet::new(), BTreeMap::new());
+        let algorithms = Callees::from([(
+            "Larger".to_string(),
+            Ok(Callee {
+                operator: "DocAlgorithm_larger".to_string(),
+                returns: entry.clone(),
+            }),
+        )]);
+        let names = [StateCallName {
+            name: "Larger__vp".to_string(),
+            alias: "Larger".to_string(),
+            codes: vec!['v', 'p'],
+        }];
+        let arg = |code: char, written: &str, slot: StaticSlot| {
+            let placeholder = if code == 'p' { "__st1" } else { "__st0" };
+            StateArg {
+                placeholder: placeholder.to_string(),
+                code,
+                written: written.to_string(),
+                slot,
+                callee: "Larger".to_string(),
+            }
+        };
+        let record = || StaticSlot::Record("Entry".to_string());
+        let optional = || StaticSlot::OptionalRecord("Entry".to_string());
+        let args = [
+            arg('v', "best", record()),
+            arg('p', "_event.data", record()),
+        ];
+        let reading = Reading {
+            variables: &variables,
+            unheld: &unheld,
+            inputs: &[],
+            payload: Some(Payload {
+                fields: &fields,
+                record: "DocData1",
+                schema: "Entry",
+            }),
+            states: &states,
+            enums: &enums,
+            algorithms: &algorithms,
+            locals: &locals,
+            state: StateCalls {
+                names: &names,
+                args: &args,
+            },
+        };
+        let data = || Computation::Data("best".to_string());
+        let payload = || Computation::PayloadRecord("DocData1".to_string());
+        let item = || Computation::Local {
+            term: "DocItem1".to_string(),
+            held: entry.clone(),
+        };
+        let call = crate::forge::expr::parse_to_ast("Larger__vp(__st0, __st1)").expect("a call");
+        assert_eq!(
+            computation(&call, &reading),
+            Ok(Computation::Call {
+                operator: "DocAlgorithm_larger".to_string(),
+                args: vec![data(), payload()],
+                returns: entry.clone(),
+            })
+        );
+        // A name that stands for no such call is the algorithm's own alias,
+        // and one that stands in no argument's place a `<data>`.
+        let plain = crate::forge::expr::parse_to_ast("Larger(best)").expect("a call");
+        assert_eq!(
+            computation(&plain, &reading),
+            Ok(Computation::Call {
+                operator: "DocAlgorithm_larger".to_string(),
+                args: vec![data()],
+                returns: entry.clone(),
+            })
+        );
+        for (handed, expected) in [
+            (arg('i', "(row)", record()), item()),
+            (arg('n', "null", optional()), Computation::Absent),
+            (
+                arg('v', "best", optional()),
+                Computation::Present(Box::new(data())),
+            ),
+            (
+                arg('i', "row", optional()),
+                Computation::Present(Box::new(item())),
+            ),
+            (
+                arg('p', "_event.data", optional()),
+                Computation::Present(Box::new(payload())),
+            ),
+            (
+                arg('o', "kept", optional()),
+                Computation::Data("kept".to_string()),
+            ),
+        ] {
+            assert_eq!(
+                state_argument(&handed, &reading),
+                Ok(expected),
+                "{handed:?}"
+            );
+        }
+        // The data of an event the model holds none of, and a name that is
+        // no `<data>`, are each named.
+        let no_event = Reading {
+            payload: None,
+            ..reading
+        };
+        assert_eq!(
+            state_argument(&arg('p', "_event.data", record()), &no_event),
+            Err(why("`_event.data` reads no event's data the model holds"))
+        );
+        assert_eq!(
+            state_argument(&arg('v', "gone", record()), &reading),
+            Err(why("`gone` is no <data> of the document"))
+        );
+    }
 
     /// docs/adr/0108, D2: a list, a map or a set is no value an expression
     /// compares, and a value that holds one is none either, so a comparison
@@ -1849,6 +2090,7 @@ mod tests {
             enums: &enums,
             algorithms: &algorithms,
             locals: &NO_LOCALS,
+            state: NO_STATE_CALLS,
         };
         let set = Held::Set {
             key: Box::new(Held::Boolean),
