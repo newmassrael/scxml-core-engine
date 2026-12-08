@@ -143,6 +143,11 @@ pub struct RustCouplingRefusal {
     /// Whether a text or a byte string of the framer's value can fail to fit
     /// the record's.
     pub fallible: bool,
+    /// The link's refusal says whether the instance closes for it
+    /// (`crate::model::LinkKind::refusal_closes`), which the record's
+    /// `closes` is then; the refusal of any other link has no such member,
+    /// and the record says the instance stays open.
+    pub closes: bool,
 }
 
 /// One link the machine imports whose rows raise events, as the coupling
@@ -592,6 +597,7 @@ fn rust_refusal(
         other: value(reason, REASON_OTHER)?,
         header,
         fallible,
+        closes: kind.refusal_closes,
     })
 }
 
@@ -1452,11 +1458,19 @@ impl C11Maker<'_> {
 
         // How far the frame was read, a `size_t` held to the record's 32 bits
         // by the function that compares a length of any width
-        // (sce/forge/codec.h), and whether the instance closes.
+        // (sce/forge/codec.h), and whether the instance closes: what the
+        // link's refusal says where it has the member, a link whose stream
+        // can lose where its frames start, and that it stays open for the
+        // refusal of any other.
+        let closes = if kind.refusal_closes {
+            "refusal->closes"
+        } else {
+            "false"
+        };
         writes.push_str(&format!(
             "    _row->{OFFSET_FIELD} = sce_forge_length_within_bound(refusal->offset, UINT32_MAX) \
              ? (uint32_t)refusal->offset : UINT32_MAX;\n    \
-             _row->{CLOSES_FIELD} = refusal->closes;\n"
+             _row->{CLOSES_FIELD} = {closes};\n"
         ));
 
         // The framer's value, where the framer read it: the link's refusal

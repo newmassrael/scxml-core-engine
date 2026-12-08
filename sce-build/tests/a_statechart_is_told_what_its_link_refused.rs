@@ -24,13 +24,15 @@ use std::path::{Path, PathBuf};
 use sce_build::forge::codec_failure::CodecFailure;
 use sce_build::forge::error::{ForgeError, GenerateError, ValidationError};
 use sce_build::forge::link_rows::{
-    judge_refusal_codecs, refusal_path_alias, refusal_path_enum, row_alias, view_alias,
-    RefusalCodecs, CLOSES_FIELD, HEADER_FIELD, LINK_FIELD, NO_ROW_VARIANT, OFFSET_FIELD,
-    PATH_FIELD, REASON_FIELD, REASON_OTHER, REASON_OVERSIZE, REASON_UNMATCHED, UNTOLD_FIELD,
+    judge_refusal_codecs, refusal_closes, refusal_path_alias, refusal_path_enum, row_alias,
+    view_alias, RefusalCodecs, CLOSES_FIELD, HEADER_FIELD, LINK_FIELD, NO_ROW_VARIANT,
+    OFFSET_FIELD, PATH_FIELD, REASON_FIELD, REASON_OTHER, REASON_OVERSIZE, REASON_UNMATCHED,
+    UNTOLD_FIELD,
 };
 use sce_build::forge::model::{EnumModel, EnumRef, ForgeDocument, SceType};
-use sce_build::forge::parser::parse_forge;
+use sce_build::forge::parser::{parse_forge, parse_forge_with_imports};
 use sce_build::forge::value_type::ValueType;
+use sce_build::generator::Language;
 use sce_build::import_closure::{walk, WalkOptions};
 use sce_build::model::{SCXMLModel, LINK_REFUSAL_SRC, SLOT_INDEX_SRC};
 use sce_build::parser::SCXMLParser;
@@ -543,7 +545,9 @@ fn the_rust_machine_is_told_each_refusal_through_its_coupling() {
         "_ => LinkEventsAuditorRefusalReasonEnum::Other,",
         "LinkEventsAuditorEvent::AuditedRefused,",
         "link: LinkEventsAuditorSlotIndexRecord { slot: link.slot, generation: link.generation },",
-        "closes: refusal.closes,",
+        // The link reads datagrams, so its refusal has no member that says
+        // the instance closes, and none of them closes it.
+        "closes: false,",
         // The inbox this coupling posts into takes every refusal, so the
         // latch of an instance counts none into another.
         "untold: 0,",
@@ -562,6 +566,151 @@ fn the_rust_machine_is_told_each_refusal_through_its_coupling() {
         !sessions.contains("fn refused_session("),
         "a link that posts no refusal is told none"
     );
+}
+
+/// Whether a refusal of the link `name`, a document of `dir`, says the
+/// instance closes, as a machine that imports the link reads it.
+fn says_it_closes(dir: &Path, name: &str) -> bool {
+    let text = std::fs::read_to_string(dir.join(name)).expect("read the link");
+    let parsed = match parse_forge_with_imports(
+        &text,
+        DocumentLabel {
+            identifier: name,
+            diagnostic_label: name,
+        },
+    ) {
+        Ok(Some(parsed)) => parsed,
+        other => panic!("{name} parses as a document of its kind: {other:?}"),
+    };
+    let ForgeDocument::Link(link) = &parsed.document else {
+        panic!("{name} is a link");
+    };
+    refusal_closes(link, dir, &parsed.imports)
+}
+
+/// The link `name`, a document of the committed ones, as `language` writes
+/// its own types.
+fn link_of(name: &str, language: Language) -> String {
+    sce_build::compile_forge_file(
+        &fixtures().join(name),
+        language,
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|refused| panic!("{name} generates for {language:?}: {}", refused.error))
+    .files
+    .iter()
+    .map(|(_, text)| text.as_str())
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+/// docs/adr/0111, D2, and the amendment of 2026-12-07: a refusal says the
+/// instance closes only where the link's stream can lose where its frames
+/// start, and the refusal of any other link has no member for it. A machine
+/// that imports a link reads which it is as the link's own generation does,
+/// so its coupling reads the member only of a refusal that has it. Red if
+/// `refusal_closes` reads another fact than the one the link's types are
+/// written from.
+#[test]
+fn a_machine_reads_whether_a_refusal_closes_as_its_link_s_own_types_say_it() {
+    for (name, closes) in [
+        // A link that reads datagrams reads no stream.
+        ("link_events_audited.scxml", false),
+        // The framer reads past its header, so it judges no header alone.
+        ("link_events_stream.scxml", false),
+        // The framer's decode of a header refuses none, and its length
+        // counts what follows.
+        ("link_events_header.scxml", false),
+        // A length that counts the whole frame can state one shorter than
+        // the header.
+        ("link_events_counted.scxml", true),
+        // The framer's closed enum refuses a header.
+        ("link_events_judged.scxml", true),
+    ] {
+        assert_eq!(says_it_closes(&fixtures(), name), closes, "{name}");
+        assert_eq!(
+            link_of(name, Language::C11).contains("    bool closes;"),
+            closes,
+            "{name}: the C11 refusal"
+        );
+        assert_eq!(
+            link_of(name, Language::Rust).contains("    pub closes: bool,"),
+            closes,
+            "{name}: the Rust refusal"
+        );
+    }
+}
+
+/// A framer's enum whose set is open reads a value from every carrier, so
+/// its decode of a header refuses none: the judged link, its framer's enum
+/// opened, loses no boundary, and its refusal says nothing of closing. Red
+/// if a machine reads every enum of a framer as closed, or reads the framer's
+/// enums from another directory than the framer's own.
+#[test]
+fn a_framer_s_open_enum_refuses_no_header_where_a_machine_reads_the_link() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    for name in ["link_events_kinded_frame.scxml", "link_events_judged.scxml"] {
+        let committed = std::fs::read_to_string(fixtures().join(name)).expect("read a document");
+        std::fs::write(dir.path().join(name), committed).expect("copy a document");
+    }
+    let closed =
+        std::fs::read_to_string(fixtures().join("link_events_kind.scxml")).expect("read the enum");
+    let open = closed.replace(
+        "sce:underlying-type=\"uint8\">",
+        "sce:underlying-type=\"uint8\" sce:strict-variants=\"false\">",
+    );
+    assert_ne!(open, closed, "the enum's set is opened");
+    std::fs::write(dir.path().join("link_events_kind.scxml"), open).expect("write the enum");
+    assert!(!says_it_closes(dir.path(), "link_events_judged.scxml"));
+}
+
+/// The coupling of each lane writes the record's `closes` from the link's
+/// refusal where the refusal has the member, and that the instance stays open
+/// where it has none: the committed link reads datagrams, and a copy of it
+/// reads a stream by its framer's header, whose length counts the whole
+/// frame. Red if a coupling reads the member of a refusal that has none,
+/// which no compiler takes, or writes that an instance a lost boundary
+/// closes stays open.
+#[test]
+fn a_coupling_reads_closes_only_of_a_refusal_that_says_it() {
+    let datagram = auditor();
+    assert!(!datagram.link_kinds[0].refusal_closes);
+    let rust = rust_of(datagram).unwrap_or_else(|refused| panic!("it is written: {refused:?}"));
+    assert!(rust.contains("closes: false,"));
+    assert!(!rust.contains("closes: refusal.closes"));
+    let c11 = c11_of(auditor()).unwrap_or_else(|refused| panic!("it is written: {refused:?}"));
+    assert!(c11.contains("    _row->closes = false;\n"));
+    assert!(!c11.contains("_row->closes = refusal->closes"));
+
+    let stream = audited_link()
+        .replace(
+            "<sce:link-class>udp</sce:link-class>",
+            "<sce:link-class>tcp</sce:link-class>",
+        )
+        .replace(
+            "<sce:framer ref=\"link_events_frame\"/>",
+            "<sce:framer ref=\"link_events_frame\" length-field=\"payload_len\" \
+             length-counts=\"frame\"/>",
+        );
+    assert!(
+        stream.contains("<sce:link-class>tcp</sce:link-class>")
+            && stream.contains("length-counts=\"frame\""),
+        "the copy reads a stream by its framer's header"
+    );
+    let state = r#"<transition event="audited.refused" cond="_event.data.closes"><assign location="count" expr="count + 1"/></transition>"#;
+    let read = || {
+        read_beside(
+            &document(AUDITED, state),
+            &[("link_events_audited.scxml", stream.as_str())],
+        )
+        .unwrap_or_else(|error| panic!("the document parses: {error:?}"))
+    };
+    assert!(read().link_kinds[0].refusal_closes);
+    let rust = rust_of(read()).unwrap_or_else(|refused| panic!("it is written: {refused:?}"));
+    assert!(rust.contains("closes: refusal.closes,"));
+    let c11 = c11_of(read()).unwrap_or_else(|refused| panic!("it is written: {refused:?}"));
+    assert!(c11.contains("    _row->closes = refusal->closes;\n"));
 }
 
 /// An event is posted by one producer: a refused event another link's table
@@ -690,7 +839,7 @@ fn the_c11_machine_is_told_each_refusal_through_its_coupling() {
          _row->reason = REFUSAL_REASON_LINE_BAD_VALUE;\n            break;\n        \
          default:\n            _row->reason = REFUSAL_REASON_OTHER;\n            break;\n",
         "    _row->offset = sce_forge_length_within_bound(refusal->offset, UINT32_MAX) \
-         ? (uint32_t)refusal->offset : UINT32_MAX;\n    _row->closes = refusal->closes;\n    \
+         ? (uint32_t)refusal->offset : UINT32_MAX;\n    _row->closes = false;\n    \
          _row->header.present = refusal->header != NULL;\n    \
          if (refusal->header != NULL) {\n        \
          _row->header.value.msg_id = (*refusal->header).msg_id;\n        \

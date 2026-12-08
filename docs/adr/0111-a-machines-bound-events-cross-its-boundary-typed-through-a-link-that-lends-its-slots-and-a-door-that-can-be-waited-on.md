@@ -1449,7 +1449,9 @@ decision is recorded here.
 - **The standard record holds what every link's refusal says alike.** `sce:std/link/refusal.scxml` declares `reason`,
   `offset` (a `uint32`, the bytes of the frame read) and `closes`. The machine holds it with what the link itself
   adds: `link` and `path` before its fields, and `header` after them. `dropped` is not carried, as the pump's
-  refusal carries none.
+  refusal carries none. `closes` is the link's own where its refusal has the field, a link whose stream can lose
+  where its frames start (the amendment of 2026-12-07), and false for the refusal of any other link, which has none:
+  the machine reads which it is from the link's framer as the link's own generation does (`refusal_closes`).
 - **`path` is an enum of the link's own, and no document.** Its variants are the codecs the link's refusals name, each
   by the alias the link imports it under (the framer first, then each codec a row decodes by, in the order the rows
   first name them), and `noRow` last, numbered from 0: the values the C11 link gives its own path. One list

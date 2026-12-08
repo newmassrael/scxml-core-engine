@@ -704,6 +704,31 @@ impl Views {
     }
 }
 
+/// Whether a refusal of `link` says the instance closes for it (docs/adr/0111,
+/// D2, and the amendment of 2026-12-07): the link frames a stream by its
+/// framer's header and a header can be refused, which loses where the
+/// stream's frames start
+/// ([`crate::forge::link_framing::FrameLength::loses_boundary`]). The refusal
+/// of any other link has no such member in either target, nothing of it
+/// closing its instance. `dir` is the directory the link's imports,
+/// `imports`, resolve against.
+///
+/// The framer is read as the link's own generation reads it
+/// ([`crate::forge::link_framing::judge_link`]), so a machine that imports the
+/// link reads of a refusal what the link's type holds. A framer the link's
+/// own check refuses states no frame, and nothing is read of it here.
+pub fn refusal_closes(link: &LinkModel, dir: &Path, imports: &[ForgeImport]) -> bool {
+    let Some(length) = &link.framer_length else {
+        return false;
+    };
+    let Some(framer) = read_codec(dir, imports, &link.framer) else {
+        return false;
+    };
+    let open = crate::forge::link_framing::open_enums(&framer.imports, &framer.dir);
+    crate::forge::link_framing::frame_length(&framer.model, length, &open)
+        .is_ok_and(|frame| frame.loses_boundary())
+}
+
 /// What a machine that imports `link` reads of its transmit side, to send over
 /// it (`<send type="sce:link">`, docs/adr/0111, D3): whether the link batches,
 /// whether it lends from a transmit pool, and each `<sce:outbound>` row with

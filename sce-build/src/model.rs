@@ -4011,6 +4011,14 @@ pub struct LinkKind {
     /// Read where the imports resolve, so not part of the IR.
     #[serde(skip)]
     pub blocks: bool,
+    /// A refusal of the link says whether the instance closes for it
+    /// (`crate::forge::link_rows::refusal_closes`): the link frames a stream
+    /// by its framer's header and a header can be refused. The refusal of any
+    /// other link has no such member, and the record the machine makes of one
+    /// says the instance stays open. Read where the imports resolve, so not
+    /// part of the IR.
+    #[serde(skip)]
+    pub refusal_closes: bool,
     /// The events the link's `<sce:inbound>` rows raise, in the order the rows
     /// first name them, each bound to the record its data is
     /// (`crate::forge::link_rows::type_rows`). Read where the imports resolve,
