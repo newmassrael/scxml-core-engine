@@ -7,6 +7,10 @@
  * atomics (sce_atomic_host.c): the steps a poster and the machine take through
  * its word, one after the other, as a generated machine takes them
  * (`<machine>_post_refused_<link>`, its drain and its open of an instance).
+ *
+ * And the tally of an instance beside it ("signal-event"): the word that
+ * counts the events of a link's rows the inbox had no room for, as
+ * `<machine>_post_<link>` counts them and the machine's drain takes the count.
  */
 
 #include <stdbool.h>
@@ -195,7 +199,75 @@ static void test_a_table_with_latches_mints_past_a_latch_being_written(void) {
     CHECK(reports == 0u, "no step of a latch reports a violation");
 }
 
+static const sce_link_tally_t NONE_LOST = {0u};
+
+/* An event the inbox did not take is counted, the first of a run answered as
+   such, and while the tally counts anything each event that asks first is
+   counted too. The machine takes the count, and the next event is posted. */
+static void test_a_tally_counts_a_run_of_events_and_is_taken_whole(void) {
+    sce_link_tally_t tally = NONE_LOST;
+    CHECK(!sce_link_tally_pending(&tally, 0u), "a tally that counted nothing owes the machine nothing");
+    CHECK(!sce_link_tally_follow(&tally, 0u), "and an event that asks first is not counted");
+    CHECK(tally.word == 0u, "nor is the tally changed by the asking");
+    CHECK(sce_link_tally_take(&tally) == 0u, "the machine takes none out of it");
+
+    CHECK(sce_link_tally_count(&tally, 0u) == SCE_LINK_TALLY_FIRST, "the first event lost begins a run");
+    CHECK(sce_link_tally_pending(&tally, 0u), "which the machine has not been told of");
+    CHECK(sce_link_tally_follow(&tally, 0u), "an event that asks while it has not is counted into the run");
+    CHECK(sce_link_tally_count(&tally, 0u) == SCE_LINK_TALLY_MORE, "and so is one that found the inbox full");
+    CHECK(sce_link_tally_take(&tally) == 3u, "the machine takes the three");
+    CHECK(tally.word == 0u, "and the tally counts nothing");
+    CHECK(!sce_link_tally_pending(&tally, 0u) && !sce_link_tally_follow(&tally, 0u), "so the next event is posted");
+    CHECK(sce_link_tally_count(&tally, 0u) == SCE_LINK_TALLY_FIRST, "or begins the next run");
+    CHECK(sce_link_tally_take(&tally) == 1u, "of one");
+}
+
+/* The count stays at its most. */
+static void test_a_tally_stays_at_its_most(void) {
+    sce_link_tally_t tally = NONE_LOST;
+    CHECK(sce_link_tally_count(&tally, 9u) == SCE_LINK_TALLY_ANOTHER, "an entry never opened stands for generation 0");
+    sce_link_tally_open(&tally, 9u);
+    CHECK(sce_link_tally_count(&tally, 9u) == SCE_LINK_TALLY_FIRST, "the first");
+    for (uint32_t event = 0u; event < SCE_LINK_TALLY_COUNT_MOST + 3u; ++event) {
+        CHECK(sce_link_tally_follow(&tally, 9u), "each is counted, or stands for those past the most");
+    }
+    CHECK(sce_link_tally_count(&tally, 9u) == SCE_LINK_TALLY_MORE, "one that found the inbox full among them");
+    CHECK(sce_link_tally_pending(&tally, 9u), "the tally stands for its instance still");
+    CHECK(sce_link_tally_take(&tally) == SCE_LINK_TALLY_COUNT_MOST, "and the machine is answered the most");
+    CHECK(sce_link_tally_count(&tally, 9u) == SCE_LINK_TALLY_FIRST, "after which a run begins anew");
+}
+
+/* The tally stands for one instance of its entry, named as a latch names it.
+   An event of another, which the machine closed, is counted by neither of a
+   poster's steps; and opening an instance in the entry lets go of what was
+   counted of the one before. */
+static void test_a_tally_stands_for_the_instance_its_entry_holds(void) {
+    sce_link_tally_t tally = NONE_LOST;
+    sce_link_tally_open(&tally, 5u);
+    CHECK(sce_link_tally_count(&tally, 4u) == SCE_LINK_TALLY_ANOTHER, "the instance before it is counted nowhere");
+    CHECK(!sce_link_tally_pending(&tally, 5u) && !sce_link_tally_pending(&tally, 4u), "the tally counted nothing");
+
+    CHECK(sce_link_tally_count(&tally, 5u) == SCE_LINK_TALLY_FIRST, "the open instance's loss is counted");
+    CHECK(!sce_link_tally_follow(&tally, 4u), "the closed one's is not counted into it");
+    CHECK(sce_link_tally_count(&tally, 4u) == SCE_LINK_TALLY_ANOTHER, "by either step");
+    CHECK(!sce_link_tally_pending(&tally, 4u), "and no event of the closed instance waits for the signal");
+    CHECK(sce_link_tally_count(&tally, 5u + 65535u) == SCE_LINK_TALLY_ANOTHER, "65535 later is another");
+    CHECK(sce_link_tally_follow(&tally, 5u + 65536u), "65536 later answers as the instance itself");
+
+    sce_link_tally_open(&tally, 6u);
+    CHECK(!sce_link_tally_pending(&tally, 6u) && !sce_link_tally_pending(&tally, 5u),
+          "opened for the next instance, the tally counts nothing");
+    CHECK(sce_link_tally_take(&tally) == 0u, "what it counted of the instance before is let go");
+    CHECK(sce_link_tally_count(&tally, 5u) == SCE_LINK_TALLY_ANOTHER, "generation 5 is counted no more");
+    CHECK(sce_link_tally_count(&tally, 6u) == SCE_LINK_TALLY_FIRST, "and generation 6 is");
+    CHECK(sce_link_tally_take(&tally) == 1u, "the machine takes its one");
+    CHECK(sce_link_tally_count(&tally, 6u) == SCE_LINK_TALLY_FIRST, "and the tally stands for generation 6 still");
+}
+
 int main(void) {
+    test_a_tally_counts_a_run_of_events_and_is_taken_whole();
+    test_a_tally_stays_at_its_most();
+    test_a_tally_stands_for_the_instance_its_entry_holds();
     test_a_refusal_is_held_and_those_after_it_counted();
     test_a_refusal_put_back_keeps_what_was_counted();
     test_the_count_stays_at_its_most();

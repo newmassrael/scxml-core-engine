@@ -1076,7 +1076,8 @@ add_test(NAME host_handle_c COMMAND host_handle_test_c)
 
 # The refusal latch of an instance of a link (docs/adr/0111, D2, as amended
 # 2026-12-08): sce/link_latch.h of the C11 runtime, the word a poster and the
-# machine order themselves through, run on the host's atomics.
+# machine order themselves through, run on the host's atomics; and the tally
+# beside it, which counts the events an inbox had no room for.
 add_executable(link_latch_test_c "${CMAKE_CURRENT_SOURCE_DIR}/link_latch_test.c")
 target_compile_options(link_latch_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
 target_link_libraries(link_latch_test_c PRIVATE sce_queue_host_intrinsics)

@@ -3544,6 +3544,16 @@ SCE_SM_FN static void drain_inbox({{ csym_prefix }}{{ model.name }}_t *sm);
 SCE_SM_FN static void link_latches_flush({{ csym_prefix }}{{ model.name }}_t *sm);
 #endif
 {% endif %}
+{% set tallied_links = (link_coupling.kinds | selectattr('signal') | list) if link_coupling else [] %}
+{% set tallied_names = tallied_links | map(attribute='name') | list %}
+{% if tallied_links %}
+#if SCE_MAX_INBOX > 0
+/* docs/adr/0111, D2: the machine's side of the tallies of its links that signal
+   their backpressure, defined with the posts of their events at the bottom of
+   this file; declared here because the drain comes long before that. */
+SCE_SM_FN static void link_tallies_flush({{ csym_prefix }}{{ model.name }}_t *sm);
+#endif
+{% endif %}
 {% if host_door %}
 /* docs/adr/0111, D3: the machine's side of the door of its host handles,
    defined with the inbox at the bottom of this file; declared here because the
@@ -4731,6 +4741,12 @@ SCE_SM_FN static bool {{ _sm }}_row_held(const {{ _sm }}_t *sm) {
         return sce_link_holds(sm->links.{{ k.name }}_entries, {{ k.capacity }}u,
                               sce_slot_index(sm->event_data.as.{{ k.refusal.member }}->link.slot,
                                              sm->event_data.as.{{ k.refusal.member }}->link.generation));
+{% endif %}
+{% if k.signal %}
+    case {{ k.signal.tag }}:
+        return sce_link_holds(sm->links.{{ k.name }}_entries, {{ k.capacity }}u,
+                              sce_slot_index(sm->event_data.as.{{ k.signal.member }}->link.slot,
+                                             sm->event_data.as.{{ k.signal.member }}->link.generation));
 {% endif %}
 {% endfor %}
     default:
@@ -7300,9 +7316,31 @@ SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_fail_link_dial({{ csym_prefix }
    instance its entry holds. Taking the entry opens its latch for the new
    instance, empty, and lets go of a refusal it still held of the instance
    before, which is closed; an entry whose latch a post of that instance is
-   writing this moment is not free yet, and is passed over.{% endif %} */
+   writing this moment is not free yet, and is passed over.{% endif %}{% if k.name in tallied_names %}
+
+   D2: each entry of this table has a tally of the events of its instance's
+   rows the inbox had no room for. Taking the entry opens its tally for the new
+   instance, counting nothing, and lets go of what it counted of the instance
+   before, which is closed and is told nothing more.{% endif %} */
 SCE_SM_FN static bool link_mint_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t *handle) {
+{% if k.name in tallied_names %}
+#if SCE_MAX_INBOX > 0
 {% if k.name in latched_names %}
+    if (!sce_link_mint_latched(sm->links.{{ k.name }}_entries, sm->link_latches.{{ k.name }}_latches, {{ k.capacity }}u,
+                               handle)) {
+        return false;
+    }
+{% else %}
+    if (!sce_link_mint(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, handle)) {
+        return false;
+    }
+{% endif %}
+    sce_link_tally_open(&sm->link_tallies.{{ k.name }}_tallies[handle->slot], handle->generation);
+    return true;
+#else
+    return sce_link_mint(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, handle);
+#endif
+{% elif k.name in latched_names %}
 #if SCE_MAX_INBOX > 0
     return sce_link_mint_latched(sm->links.{{ k.name }}_entries, sm->link_latches.{{ k.name }}_latches, {{ k.capacity }}u,
                                  handle);
@@ -8218,6 +8256,11 @@ SCE_SM_FN static void drain_inbox({{ csym_prefix }}{{ model.name }}_t *sm) {
        for want of room go in now, behind what the drain applied. */
     link_latches_flush(sm);
 {% endif %}
+{% if tallied_links %}
+    /* docs/adr/0111, D2: and so does the signal of each run of events the
+       inbox had no room for, with how many they were. */
+    link_tallies_flush(sm);
+{% endif %}
 #else
     (void)sm;
 #endif
@@ -8534,6 +8577,32 @@ SCE_SM_FN uint32_t {{ csym_prefix }}{{ model.name }}_refused_inbox_posts(const {
 {% if link_coupling %}
 {% set _sm = csym_prefix ~ model.name %}
 {% for k in link_coupling.kinds %}
+{% if k.signal %}
+
+/* docs/adr/0111, D2: the link `{{ k.alias }}` signals its backpressure, so an
+   event of a row of `instance` the inbox did not take is lost and counted in
+   the tally of the instance (sce/link_latch.h), which the machine is told as
+   the `{{ k.signal.lost }}` of `{{ k.signal.name }}`. The first of a run wakes the
+   owner as a post the inbox took wakes it, since the drain that made room may
+   have passed before the event was counted: its next drain posts the signal.
+   An event of an instance whose entry the machine has since opened for
+   another, or of none of the table's entries, has no one to be told to, and
+   is counted as a post the inbox refused. */
+SCE_SM_FN static void {{ _sm }}_lost_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t instance) {
+    if (instance.slot < {{ k.capacity }}u) {
+        switch (sce_link_tally_count(&sm->link_tallies.{{ k.name }}_tallies[instance.slot], instance.generation)) {
+        case SCE_LINK_TALLY_FIRST:
+            sce_inbox_wake(&sm->inbox);
+            return;
+        case SCE_LINK_TALLY_MORE:
+            return;
+        default:
+            break;
+        }
+    }
+    sce_inbox_count_refusal(&sm->inbox);
+}
+{% endif %}
 
 /* docs/adr/0111, D2: what `_post_{{ k.name }}` hands its writer: the handle of
    the instance and what its pump handed on, each the poster's and read until
@@ -8610,7 +8679,9 @@ SCE_SM_FN sce_link_post_t {{ _sm }}_post_{{ k.name }}({{ _sm }}_t *sm, sce_slot_
        as it is when the inbox is full. */
     if (instance.slot < {{ k.capacity }}u &&
         sce_link_latch_holds(&sm->link_latches.{{ k.name }}_latches[instance.slot], instance.generation)) {
-{% if not k.blocks %}
+{% if k.signal %}
+        {{ _sm }}_lost_{{ k.name }}(sm, instance);
+{% elif not k.blocks %}
         sce_inbox_count_refusal(&sm->inbox);
 {% endif %}
         return SCE_LINK_POST_FULL;
@@ -8619,7 +8690,23 @@ SCE_SM_FN sce_link_post_t {{ _sm }}_post_{{ k.name }}({{ _sm }}_t *sm, sce_slot_
     posted.instance = instance;
     posted.received = received;
     posted.header = header;
-{% if k.blocks %}
+{% if k.signal %}
+    /* docs/adr/0111, D2: the link's backpressure is `signal-event`. While the
+       machine has not been told of a run of events of the instance its inbox
+       had no room for, no later event of the instance passes it: this one is
+       counted into the run, so the signal stands where the run was in the
+       order of the instance's events. */
+    if (instance.slot < {{ k.capacity }}u &&
+        sce_link_tally_follow(&sm->link_tallies.{{ k.name }}_tallies[instance.slot], instance.generation)) {
+        return SCE_LINK_POST_FULL;
+    }
+    if (sce_inbox_offer_with(&sm->inbox, (unsigned char *)sm->inbox_slots, sizeof(sm->inbox_slots[0]),
+                             {{ _sm }}_post_write_{{ k.name }}, &posted)) {
+        return SCE_LINK_POST_TAKEN;
+    }
+    {{ _sm }}_lost_{{ k.name }}(sm, instance);
+    return SCE_LINK_POST_FULL;
+{% elif k.blocks %}
     /* docs/adr/0111, D2: the link's backpressure is `block`. An event the
        inbox has no room for is one the link's pump keeps and hands on again,
        so it is no post the inbox refused, and is not counted as one. */
@@ -8758,7 +8845,73 @@ SCE_SM_FN static void {{ _sm }}_latched_write_refused_{{ k.name }}(void *slot, c
 {% endif %}
 }
 {% endif %}
+{% if k.signal %}
+
+/* docs/adr/0111, D2: what the machine hands the writer of the signal of a run
+   of events its inbox had no room for: the tally of the instance, and its
+   handle. */
+typedef struct {
+    sce_link_tally_t *tally;
+    sce_slot_index_t instance;
+} {{ _sm }}_signalled_{{ k.name }}_t;
+
+/* Write `context`, the signal of a run of events of an instance of the link
+   `{{ k.alias }}` the inbox had no room for, into the inbox slot `slot` as the
+   external event `{{ k.signal.name }}`, its record made where the inbox keeps
+   it. The slot is the signal's once this is called, so the tally is emptied
+   here, in the step that answers how many events the run was, the record's
+   `{{ k.signal.lost }}`: an event counted before that step is in the count, and one
+   that comes after it finds the tally empty and is posted behind this. The
+   record's JSON is written beside it as a row's is, into the slot the build
+   sized for it (`_DATA_LEN`). */
+SCE_SM_FN static void {{ _sm }}_signal_write_{{ k.name }}(void *slot, const void *context) {
+    {{ _sm }}_inbox_input_t *const input = ({{ _sm }}_inbox_input_t *)slot;
+    const {{ _sm }}_signalled_{{ k.name }}_t *const signalled = (const {{ _sm }}_signalled_{{ k.name }}_t *)context;
+    const sce_slot_index_t instance = signalled->instance;
+    {{ k.signal.payload }} *const _row = &input->as.event.payload.as.{{ k.signal.member }};
+    memset(input, 0, sizeof(*input));
+    input->kind = {{ csym_prefix | upper }}{{ model.name | upper }}_INBOX_EXTERNAL_EVENT;
+    input->as.event.event = {{ k.signal.event }};
+    input->as.event.payload.tag = {{ k.signal.tag }};
+{{ k.signal.writes }}    _row->{{ k.signal.lost }} = sce_link_tally_take(signalled->tally);
+{% if not link_coupling.wire %}
+#if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
+{% endif %}
+    (void){{ k.signal.wire }}(_row, input->as.event.data, sizeof(input->as.event.data));
+{% if not link_coupling.wire %}
+#endif
+{% endif %}
+}
+{% endif %}
 {% endfor %}
+{% if tallied_links %}
+
+/* docs/adr/0111, D2: post the signal of each run of events the inbox of this
+   machine had no room for, now that a drain made room, for each instance its
+   links' tables hold whose tally counts any, until the inbox has no room for
+   one, whose tally stays as it is for the next drain. The signal is posted
+   behind the refusals the latches held, which the drain flushes first. What
+   the tally of an entry counted of an instance the table no longer holds is
+   told no one: a closed instance is told nothing after its close, and the
+   count is let go where the next instance is opened in the entry. */
+SCE_SM_FN static void link_tallies_flush({{ _sm }}_t *sm) {
+{% for k in tallied_links %}
+    for (uint32_t slot = 0u; slot < {{ k.capacity }}u; ++slot) {
+        {{ _sm }}_signalled_{{ k.name }}_t signalled;
+        signalled.tally = &sm->link_tallies.{{ k.name }}_tallies[slot];
+        signalled.instance = sce_slot_index(slot, sm->links.{{ k.name }}_entries[slot].generation);
+        if (!sce_link_holds(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, signalled.instance) ||
+            !sce_link_tally_pending(signalled.tally, signalled.instance.generation)) {
+            continue;
+        }
+        if (!sce_inbox_offer_with(&sm->inbox, (unsigned char *)sm->inbox_slots, sizeof(sm->inbox_slots[0]),
+                                  {{ _sm }}_signal_write_{{ k.name }}, &signalled)) {
+            return;
+        }
+    }
+{% endfor %}
+}
+{% endif %}
 {% if latched_links %}
 
 /* docs/adr/0111, D2: post the refusals the latches of this machine's links hold

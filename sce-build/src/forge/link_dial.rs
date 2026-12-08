@@ -17,7 +17,9 @@
 //!   and a close `sce:std/link/closed.scxml`, so a document that imports a link
 //!   imports all four, under the alias its own import gives where it writes one;
 //!   and `sce:std/link/refusal.scxml` beside them where a link it imports
-//!   posts its refusals (`<sce:refused event>`, D2).
+//!   posts its refusals (`<sce:refused event>`, D2), and
+//!   `sce:std/link/backpressure.scxml` where one signals its backpressure
+//!   (`<sce:backpressure event>`, D2).
 //! - **A dial** ([`read`], [`resolve`]). `<invoke type="sce:link-dial"
 //!   sce:link="<alias>">` asks the host to reach one locator by the link the
 //!   alias names; its completion `done.invoke.<id>` carries the record
@@ -35,8 +37,8 @@ use std::path::Path;
 use crate::forge::error::{ForgeError, ImportError, Located, SourceLocation, ValidationError};
 use crate::forge::model::{BackpressurePolicy, ForgeDocument, ForgeKind, SCE_NAMESPACE};
 use crate::model::{
-    Action, Datamodel, LinkKind, SCXMLModel, LINK_CLOSED_SRC, LINK_DIAL_FAILED_SRC,
-    LINK_OPENED_SRC, LINK_REFUSAL_SRC, SLOT_INDEX_SRC,
+    Action, Datamodel, LinkKind, SCXMLModel, LINK_BACKPRESSURE_SRC, LINK_CLOSED_SRC,
+    LINK_DIAL_FAILED_SRC, LINK_OPENED_SRC, LINK_REFUSAL_SRC, SLOT_INDEX_SRC,
 };
 use crate::scxml_semantic::ScxmlSemanticError;
 
@@ -226,11 +228,12 @@ pub fn read(
 }
 
 /// Import each record a link's table is typed by that the document's text does
-/// not import (`crate::forge::host_handle::derive_import`), and the record a
-/// refusal carries where a link the document imports, read from the files
-/// beside it in `base_dir`, posts its refusals (docs/adr/0111, D2). Nothing for
-/// a document that imports no link; a link that cannot be read adds nothing
-/// here and is refused where the kinds are read ([`read_kinds`]).
+/// not import (`crate::forge::host_handle::derive_import`), and, where a link
+/// the document imports, read from the files beside it in `base_dir`, posts its
+/// refusals or signals its backpressure (docs/adr/0111, D2), the record a
+/// refusal carries or the one a signal does. Nothing for a document that
+/// imports no link; a link that cannot be read adds nothing here and is refused
+/// where the kinds are read ([`read_kinds`]).
 pub fn derive_imports(model: &mut SCXMLModel, base_dir: Option<&Path>) {
     if !model
         .forge_imports
@@ -247,23 +250,28 @@ pub fn derive_imports(model: &mut SCXMLModel, base_dir: Option<&Path>) {
     ] {
         crate::forge::host_handle::derive_import(model, src, name);
     }
-    let posts_refusals = base_dir.is_some_and(|dir| {
-        model
-            .forge_imports
-            .iter()
-            .filter(|import| import.kind == ForgeKind::Link)
-            .any(|import| {
-                let read = crate::forge::import_source::imported(dir, import)
-                    .ok()
-                    .and_then(|imported| imported.parsed);
-                matches!(
-                    read.map(|parsed| parsed.document),
-                    Some(ForgeDocument::Link(link)) if link.instances.refused.is_some()
-                )
-            })
-    });
+    let Some(dir) = base_dir else {
+        return;
+    };
+    let (mut posts_refusals, mut signals) = (false, false);
+    for import in model
+        .forge_imports
+        .iter()
+        .filter(|import| import.kind == ForgeKind::Link)
+    {
+        let read = crate::forge::import_source::imported(dir, import)
+            .ok()
+            .and_then(|imported| imported.parsed);
+        if let Some(ForgeDocument::Link(link)) = read.map(|parsed| parsed.document) {
+            posts_refusals |= link.instances.refused.is_some();
+            signals |= link.instances.backpressure_event.is_some();
+        }
+    }
     if posts_refusals {
         crate::forge::host_handle::derive_import(model, LINK_REFUSAL_SRC, "refusal");
+    }
+    if signals {
+        crate::forge::host_handle::derive_import(model, LINK_BACKPRESSURE_SRC, "backpressure");
     }
 }
 
@@ -342,6 +350,7 @@ pub fn read_kinds(
             closed: link.instances.closed.clone(),
             refused: link.instances.refused.clone(),
             refusal_codecs: Vec::new(),
+            backpressure_event: link.instances.backpressure_event.clone(),
             blocks: link.backpressure == BackpressurePolicy::Block,
             rows: Vec::new(),
             framer: String::new(),

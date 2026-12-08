@@ -6292,3 +6292,29 @@ Landing: the commit that adds this section. It changes which link documents are 
 - **A Rust crate that builds `sce_build`'s `LinkInstances` field by field names one more field**,
   `backpressure_event`; one that builds it from `Default::default()` is unchanged. The page of a link (`pseudo`) has a
   line `backpressure-event <e>` for it, and `apis/forge-ast.v1.schema.json` the property.
+
+## A C11 machine is told how many events a link that signals lost (ADR 0111, D2)
+
+Landing: the commit that adds this section. A machine that imports no link whose `<sce:backpressure>` is
+`signal-event` with an `event` is generated as before, in every lane. What changes is the machine that imports one.
+
+- **The event the link names is an event of the machine**, typed by a record the build derives, `<Event>Row`: `link`,
+  the handle of the instance, and `lost`, a `uint32`. The machine imports `sce:std/link/backpressure.scxml` whether
+  its text does or not; a document that already holds a record under the derived name, or whose other link's table
+  posts the event, is refused (`validation/duplicate-id`).
+- **`<machine>_post_<link>` of a C11 machine counts a lost event in a tally, not in `<machine>_refused_inbox_posts`.**
+  It answers `SCE_LINK_POST_FULL` as before where the inbox has no room or the latch of the instance holds a refusal,
+  and now also while the machine has not been told of a run of events of that instance. A host that read
+  `<machine>_refused_inbox_posts` to learn of lost events of such a link reads the machine's event instead; the
+  counter still counts an event of an instance whose entry was opened for another since.
+- **The machine posts the event itself**, at the end of the drain that made room, so a host calls no function for
+  it and finds none: the event has no `_raise_` entry and no lend. The first lost event of a run calls the waker
+  installed with `<machine>_inbox_wake_with`, as a post the inbox took does.
+- **The C11 machine holds `sce_link_tally_t <link>_tallies[capacity]`** in `<machine>_link_tallies_t`, beside its
+  inbox, and includes `sce/link_latch.h`, which gains the tally: `sce_link_tally_count`, `sce_link_tally_follow`,
+  `sce_link_tally_pending`, `sce_link_tally_take` and `sce_link_tally_open`. Its size grows by four bytes for each
+  entry of the link's table.
+- **The C11 and Rust headers of the link itself do not change**: a link that signals is pumped as one that drops.
+- **A Rust machine holds the event's type and is never told it**, since the inbox its coupling posts into takes every
+  event. A Rust crate that builds `sce_build`'s `LinkKind` field by field names one more field,
+  `backpressure_event`, and `apis/forge-ast.v1.schema.json` has the property.

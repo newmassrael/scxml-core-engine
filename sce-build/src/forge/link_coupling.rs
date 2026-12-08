@@ -43,6 +43,14 @@
 //! the refusals that come meanwhile are counted into it, and the record's
 //! `untold` tells the count. The inbox a Rust coupling posts into takes every
 //! refusal, so its record's `untold` is always zero.
+//!
+//! A link whose backpressure is `signal-event` names the event a machine is
+//! told by of the events of its rows the inbox had no room for (docs/adr/0111,
+//! D2, as amended 2026-12-08). A C11 machine counts each in the tally of its
+//! instance (`sce/link_latch.h`), and posts the event into its own inbox once
+//! a drain made room, its record made of the handle of the instance and the
+//! count ([`C11CouplingSignal`]). The inbox a Rust coupling posts into takes
+//! every event, so a Rust machine holds the event's type and is never told it.
 
 use std::collections::BTreeMap;
 
@@ -50,8 +58,9 @@ use crate::forge::codec_failure::CodecFailure;
 use crate::forge::composed_lowering::{ComposedSpelling, RustCarrier, RustComposed};
 use crate::forge::error::GenerateError;
 use crate::forge::link_rows::{
-    row_alias, CLOSES_FIELD, HEADER_FIELD, LINK_FIELD, NO_ROW_PATH, NO_ROW_VARIANT, OFFSET_FIELD,
-    PATH_FIELD, REASON_FIELD, REASON_OTHER, REASON_OVERSIZE, REASON_UNMATCHED, UNTOLD_FIELD,
+    row_alias, CLOSES_FIELD, HEADER_FIELD, LINK_FIELD, LOST_FIELD, NO_ROW_PATH, NO_ROW_VARIANT,
+    OFFSET_FIELD, PATH_FIELD, REASON_FIELD, REASON_OTHER, REASON_OVERSIZE, REASON_UNMATCHED,
+    UNTOLD_FIELD,
 };
 use crate::forge::model::SceType;
 use crate::forge::static_lowering::StaticEnumType;
@@ -410,6 +419,41 @@ fn refusal_fields_are_made(
     if !record.fields.iter().any(|(id, _)| id == UNTOLD_FIELD) {
         return Err(format!(
             "the record {alias} holds no `{UNTOLD_FIELD}`, which a coupling writes of a refusal"
+        ));
+    }
+    Ok(())
+}
+
+/// Hold the fields of `record`, the statechart's `alias`, the record of the
+/// event a link signals its backpressure by, to what a machine writes of it:
+/// the handle of the instance, and how many events were lost, a `uint32`, and
+/// no field a machine does not make.
+fn signal_fields_are_made(
+    alias: &str,
+    record: &crate::forge::value_type::ScopedRecord,
+) -> Result<(), String> {
+    for (id, ty) in &record.fields {
+        match id.as_str() {
+            LINK_FIELD => {}
+            LOST_FIELD if matches!(ty, ValueType::Scalar(SceType::Uint32)) => {}
+            LOST_FIELD => {
+                return Err(format!(
+                    "the field '{id}' of the record {alias} is of the type {ty}, which a machine \
+                     does not write a count of lost events in"
+                ))
+            }
+            _ => {
+                return Err(format!(
+                    "the field '{id}' of the record {alias} is none a machine makes of the \
+                     events its inbox lost"
+                ))
+            }
+        }
+    }
+    if !record.fields.iter().any(|(id, _)| id == LOST_FIELD) {
+        return Err(format!(
+            "the record {alias} holds no `{LOST_FIELD}`, which a machine writes of the events \
+             its inbox lost"
         ));
     }
     Ok(())
@@ -914,6 +958,34 @@ pub struct C11CouplingRefusal {
     pub untold: String,
 }
 
+/// The event a link signals its backpressure by, as a C11 machine makes its
+/// record (docs/adr/0111, D2): the machine posts it into its own inbox once a
+/// drain made room, for the events of an instance's rows the inbox had no room
+/// for, counted in the tally of the instance (sce/link_latch.h).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct C11CouplingSignal {
+    /// The event, as the link's document names it.
+    pub name: String,
+    /// The event's constant in the machine's event enum.
+    pub event: String,
+    /// The struct the machine holds the event's data in.
+    pub payload: String,
+    /// The member of the machine's payload and event data the event's record
+    /// is held in.
+    pub member: String,
+    /// The tag of the event's data.
+    pub tag: String,
+    /// The machine's function that writes the record as the JSON its event
+    /// carries ([`crate::forge::generator::c11_payload_wire_fn`]).
+    pub wire: String,
+    /// The statements that write the handle `instance` into the record at
+    /// `_row`, which its holder zeroed.
+    pub writes: String,
+    /// The record's member that holds how many events were lost, which the
+    /// machine writes of the tally it takes.
+    pub lost: String,
+}
+
 /// One link a C11 machine imports whose rows raise events, as its coupling
 /// receives them.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -940,6 +1012,10 @@ pub struct C11CouplingKind {
     /// for is kept by the link's pump and handed on again, so the post that
     /// offered it counts no refusal ([`crate::model::LinkKind::blocks`]).
     pub blocks: bool,
+    /// The event it signals its backpressure by, where its policy is
+    /// `signal-event`: an event of a row the inbox has no room for is counted
+    /// in the tally of its instance, and the machine is told the count.
+    pub signal: Option<C11CouplingSignal>,
 }
 
 /// The coupling of a C11 machine to the links it imports, as its templates
@@ -1114,6 +1190,12 @@ pub fn c11_coupling(
             rows,
             refusal,
             blocks: kind.blocks,
+            signal: kind
+                .backpressure_event
+                .as_deref()
+                .map(|event| maker.signal(event))
+                .transpose()
+                .map_err(unmade)?,
         });
     }
     Ok((!kinds.is_empty()).then_some(C11Coupling {
@@ -1333,6 +1415,40 @@ impl C11Maker<'_> {
         ))
     }
 
+    /// The event `event` a link signals its backpressure by, as the C11
+    /// machine makes its record: the handle of the instance written into its
+    /// `link`, and the count of the tally into its `lost`.
+    fn signal(&self, event: &str) -> Result<C11CouplingSignal, String> {
+        use crate::forge::generator::{
+            c11_event_const, c11_event_token, c11_payload_struct, c11_payload_tag,
+            c11_payload_wire_fn,
+        };
+        let (sm, model) = (self.sm, self.model);
+        let alias = row_alias(event);
+        let record = model
+            .imported_type_scope
+            .records
+            .get(&alias)
+            .ok_or_else(|| format!("the event {event} carries no record {alias}"))?;
+        signal_fields_are_made(&alias, record)?;
+        let writes = record
+            .fields
+            .iter()
+            .find(|(held, _)| held == LINK_FIELD)
+            .ok_or_else(|| format!("the record {alias} holds no `{LINK_FIELD}`"))
+            .and_then(|(_, ty)| self.handle(&alias, ty, &format!("_row->{LINK_FIELD}")))?;
+        Ok(C11CouplingSignal {
+            name: event.to_string(),
+            event: c11_event_const(sm, event),
+            payload: c11_payload_struct(&model.name, event),
+            member: c11_event_token(event).to_lowercase(),
+            tag: c11_payload_tag(&model.name, event),
+            wire: c11_payload_wire_fn(sm, event),
+            writes,
+            lost: LOST_FIELD.to_string(),
+        })
+    }
+
     /// What makes the machine's value of `ty` at `out` of the link's value at
     /// `input`, each statement written after `pad`: a number copied, a text
     /// and a byte string copied into the buffer of their bound, a record field
@@ -1496,10 +1612,56 @@ impl C11Maker<'_> {
 #[cfg(test)]
 mod tests {
     use super::{
-        lent_made, lent_member, made, refusal_fields_are_made, C11Maker, LentMember, RustCarrier,
-        RustComposed, SCXMLModel, SceType, ValueType, CLOSES_FIELD, OFFSET_FIELD, UNTOLD_FIELD,
+        lent_made, lent_member, made, refusal_fields_are_made, signal_fields_are_made, C11Maker,
+        LentMember, RustCarrier, RustComposed, SCXMLModel, SceType, ValueType, CLOSES_FIELD,
+        LINK_FIELD, LOST_FIELD, OFFSET_FIELD, UNTOLD_FIELD,
     };
     use crate::forge::value_type::{Bound, ScopedRecord};
+
+    /// docs/adr/0111, D2: the record of the event a link signals its
+    /// backpressure by is held to what a machine writes of it, the handle and
+    /// a `uint32` count. Red if a record without the count, with a count of
+    /// another width, or with a field no machine makes is taken.
+    #[test]
+    fn a_signal_s_record_is_held_to_what_a_machine_writes_of_it() {
+        let record = |fields: &[(&str, ValueType)]| ScopedRecord {
+            fields: fields
+                .iter()
+                .map(|(id, ty)| (id.to_string(), ty.clone()))
+                .collect(),
+            ..ScopedRecord::default()
+        };
+        let handle = ValueType::Record {
+            alias: "slot_index".to_string(),
+        };
+        let count = ValueType::Scalar(SceType::Uint32);
+        let standard = [(LINK_FIELD, handle), (LOST_FIELD, count.clone())];
+        assert_eq!(signal_fields_are_made("S", &record(&standard)), Ok(()));
+
+        let without = signal_fields_are_made("S", &record(&standard[..1]))
+            .expect_err("a record without the count is refused");
+        assert!(
+            without.contains("the record S holds no `lost`"),
+            "{without}"
+        );
+        let narrow = signal_fields_are_made(
+            "S",
+            &record(&[(LOST_FIELD, ValueType::Scalar(SceType::Uint16))]),
+        )
+        .expect_err("a count of another width is refused");
+        assert!(
+            narrow.contains("the field 'lost' of the record S is of the type"),
+            "{narrow}"
+        );
+        let mut spare = standard.to_vec();
+        spare.push(("spare", count));
+        let extra = signal_fields_are_made("S", &record(&spare))
+            .expect_err("a field no machine makes is refused");
+        assert!(
+            extra.contains("the field 'spare' of the record S is none a machine makes"),
+            "{extra}"
+        );
+    }
 
     /// docs/adr/0111, D2: the fields of a refusal's record a coupling writes,
     /// each held to the type it writes it in, the count of its latch among
