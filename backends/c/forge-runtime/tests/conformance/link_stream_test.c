@@ -48,11 +48,12 @@ static size_t frame(uint8_t *out, uint16_t kind, const uint8_t *payload, uint32_
     return 8u + (size_t)len;
 }
 
-/* The framer's judgment of a header: every type but 9. */
-static bool header_ok(void *ctx, const uint8_t *header, size_t len) {
+/* The framer's judgment of a header: every type but 9, which it refuses by
+   its type. */
+static int judge(void *ctx, const uint8_t *header, size_t len) {
     (void)ctx;
     (void)len;
-    return header[3] != 9u;
+    return header[3] == 9u ? 9 : 0;
 }
 
 static sce_link_read_t no_read(void) {
@@ -61,6 +62,7 @@ static sce_link_read_t no_read(void) {
     read.bytes = NULL;
     read.len = 0u;
     read.length = 0u;
+    read.refused = 0;
     return read;
 }
 
@@ -81,22 +83,22 @@ static void test_a_reader_asks_for_a_header_then_for_the_frame_it_states(void) {
     ask = sce_link_deframe_ask(&stream, &HEADER);
     CHECK(!ask.skip && ask.at == 0u && ask.len == 8u, "a reader at a frame's start asks for its header");
     memcpy(slot, one, 3u);
-    CHECK(!sce_link_deframe_stored(&stream, &HEADER, slot, sizeof slot, 3u, header_ok, NULL, &read),
+    CHECK(!sce_link_deframe_stored(&stream, &HEADER, slot, sizeof slot, 3u, judge, NULL, &read),
           "a part of a header ends nothing");
     ask = sce_link_deframe_ask(&stream, &HEADER);
     CHECK(!ask.skip && ask.at == 3u && ask.len == 5u, "it asks for the rest of the header");
     memcpy(slot + 3, one + 3, 5u);
-    CHECK(!sce_link_deframe_stored(&stream, &HEADER, slot, sizeof slot, 5u, header_ok, NULL, &read),
+    CHECK(!sce_link_deframe_stored(&stream, &HEADER, slot, sizeof slot, 5u, judge, NULL, &read),
           "a whole header of a frame with a payload ends nothing");
     ask = sce_link_deframe_ask(&stream, &HEADER);
     CHECK(!ask.skip && ask.at == 8u && ask.len == 6u, "it asks for the payload the header states");
     memcpy(slot + 8, one + 8, 4u);
-    CHECK(!sce_link_deframe_stored(&stream, &HEADER, slot, sizeof slot, 4u, header_ok, NULL, &read),
+    CHECK(!sce_link_deframe_stored(&stream, &HEADER, slot, sizeof slot, 4u, judge, NULL, &read),
           "a part of the payload ends nothing");
     ask = sce_link_deframe_ask(&stream, &HEADER);
     CHECK(!ask.skip && ask.at == 12u && ask.len == 2u, "it asks for the rest of the payload");
     memcpy(slot + 12, one + 12, 2u);
-    CHECK(sce_link_deframe_stored(&stream, &HEADER, slot, sizeof slot, 2u, header_ok, NULL, &read),
+    CHECK(sce_link_deframe_stored(&stream, &HEADER, slot, sizeof slot, 2u, judge, NULL, &read),
           "the last bytes of the frame end it");
     CHECK(read.kind == SCE_LINK_READ_FRAME && read.bytes == slot && read.len == len && read.length == len,
           "as a whole frame in the slot");
@@ -106,7 +108,7 @@ static void test_a_reader_asks_for_a_header_then_for_the_frame_it_states(void) {
     CHECK(!ask.skip && ask.at == 0u && ask.len == 8u, "it asks for the next frame's header");
     (void)frame(empty, 1u, NULL, 0u);
     memcpy(slot, empty, 8u);
-    CHECK(sce_link_deframe_stored(&stream, &HEADER, slot, sizeof slot, 8u, header_ok, NULL, &read),
+    CHECK(sce_link_deframe_stored(&stream, &HEADER, slot, sizeof slot, 8u, judge, NULL, &read),
           "a frame of no payload is whole with its header");
     CHECK(read.kind == SCE_LINK_READ_FRAME && read.len == 8u, "and is its header");
 }
@@ -125,7 +127,7 @@ static void test_a_reader_asks_for_what_is_left_of_an_oversize_frame(void) {
     sce_link_deframe_init(&stream);
 
     memcpy(slot, big, 8u);
-    CHECK(sce_link_deframe_stored(&stream, &HEADER, slot, sizeof slot, 8u, header_ok, NULL, &read),
+    CHECK(sce_link_deframe_stored(&stream, &HEADER, slot, sizeof slot, 8u, judge, NULL, &read),
           "a header that states a frame past the slot ends the frame");
     CHECK(read.kind == SCE_LINK_READ_OVERSIZE && read.bytes == slot && read.len == 8u && read.length == 48u,
           "as oversize, with its header and the length it states");
@@ -140,7 +142,8 @@ static void test_a_reader_asks_for_what_is_left_of_an_oversize_frame(void) {
     CHECK(!stream.lost, "an oversize frame keeps the boundary");
 }
 
-/* A header the framer refuses ends the reading of the stream. */
+/* A header the framer refuses ends the reading of the stream, and is handed
+   back with the judgment's refusal. */
 static void test_a_reader_given_a_refused_header_is_lost(void) {
     static const uint8_t payload[1] = {1u};
     uint8_t bad[9];
@@ -151,10 +154,79 @@ static void test_a_reader_given_a_refused_header_is_lost(void) {
     sce_link_deframe_init(&stream);
     memcpy(slot, bad, 8u);
     read.kind = SCE_LINK_READ_FRAME;
-    CHECK(sce_link_deframe_stored(&stream, &HEADER, slot, sizeof slot, 8u, header_ok, NULL, &read),
+    CHECK(sce_link_deframe_stored(&stream, &HEADER, slot, sizeof slot, 8u, judge, NULL, &read),
           "a refused header ends the reading");
     CHECK(read.kind == SCE_LINK_READ_LOST && read.bytes == slot && read.len == 8u, "as a lost stream, with the header");
+    CHECK(read.refused == 9, "and the judgment's refusal of it");
     CHECK(stream.lost && stream.held == 0u, "and the reader holds nothing more");
+}
+
+/* What a reading judged and ended: how many headers were judged, how many
+   frames were whole, and the refusal a lost header was handed on with. */
+typedef struct {
+    size_t judged;
+    size_t frames;
+    int refused;
+} judging_t;
+
+/* `judge`, counted. */
+static int counted_judge(void *ctx, const uint8_t *header, size_t len) {
+    judging_t *judging = (judging_t *)ctx;
+    ++judging->judged;
+    return judge(NULL, header, len);
+}
+
+static void judging_read(void *ctx, const sce_link_read_t *read) {
+    judging_t *judging = (judging_t *)ctx;
+    if (read->kind == SCE_LINK_READ_FRAME) {
+        ++judging->frames;
+    } else if (read->kind == SCE_LINK_READ_LOST) {
+        judging->refused = read->refused;
+    }
+}
+
+/* The judgment is asked once of each header, in whatever pieces the header
+   comes, and a header it refuses is handed on with the refusal: what lost the
+   stream is known with no second judgment. Red if a header is judged again,
+   or the refusal handed on is not the judgment's. */
+static void test_each_header_is_judged_once_and_its_refusal_handed_on(void) {
+    static const uint8_t seven[1] = {7u};
+    static const uint8_t one[1] = {1u};
+    uint8_t bytes[18];
+    uint8_t slot[32];
+    sce_link_deframe_t stream;
+    judging_t judging = {0u, 0u, 0};
+    size_t total = 0u;
+    total += frame(bytes + total, 2u, seven, 1u);
+    total += frame(bytes + total, 9u, one, 1u);
+    sce_link_deframe_init(&stream);
+
+    for (size_t at = 0u; at < total; at += 3u) {
+        size_t len = total - at < 3u ? total - at : 3u;
+        sce_link_deframe_feed(&stream, &HEADER, slot, sizeof slot, bytes + at, len, counted_judge, judging_read,
+                              &judging);
+    }
+    CHECK(judging.judged == 2u, "each header is judged once, the header in three pieces");
+    CHECK(judging.frames == 1u && judging.refused == 9, "and the refused one is handed on with the refusal");
+    CHECK(stream.lost, "which loses the stream");
+}
+
+/* A length that counts the frame and states less than the header loses the
+   stream before the judgment is asked, so no refusal comes with it. */
+static void test_a_length_short_of_its_header_is_lost_unjudged(void) {
+    static const sce_link_header_length_t TOTAL = {4u, 2u, 2u, false, SCE_LINK_COUNTS_FRAME};
+    static const uint8_t short_frame[4] = {0xabu, 0xcdu, 3u, 0u};
+    uint8_t slot[16];
+    sce_link_deframe_t stream;
+    judging_t judging = {0u, 0u, 0};
+    sce_link_read_t read = no_read();
+    sce_link_deframe_init(&stream);
+    memcpy(slot, short_frame, sizeof short_frame);
+    read.refused = -1;
+    CHECK(sce_link_deframe_stored(&stream, &TOTAL, slot, sizeof slot, 4u, counted_judge, &judging, &read),
+          "a length short of its header ends the reading");
+    CHECK(read.kind == SCE_LINK_READ_LOST && read.refused == 0 && judging.judged == 0u,
+          "as a lost stream, unjudged and with no refusal");
 }
 
 typedef struct {
@@ -170,11 +242,11 @@ static void count(void *ctx, const sce_link_read_t *read) {
     }
 }
 
-static bool every_header(void *ctx, const uint8_t *header, size_t len) {
+static int every_header(void *ctx, const uint8_t *header, size_t len) {
     (void)ctx;
     (void)header;
     (void)len;
-    return true;
+    return 0;
 }
 
 /* A piece is read a step at a time, each step up to the frame it ends, and a
@@ -206,6 +278,8 @@ int main(void) {
     test_a_reader_asks_for_a_header_then_for_the_frame_it_states();
     test_a_reader_asks_for_what_is_left_of_an_oversize_frame();
     test_a_reader_given_a_refused_header_is_lost();
+    test_each_header_is_judged_once_and_its_refusal_handed_on();
+    test_a_length_short_of_its_header_is_lost_unjudged();
     test_a_piece_is_read_by_what_the_reader_asks_for();
     if (failures != 0) {
         fprintf(stderr, "%d failure(s)\n", failures);

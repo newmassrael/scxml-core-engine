@@ -252,6 +252,8 @@ typedef struct {
     size_t length;
     /* What the delivery's count was when the frame was handed on. */
     size_t done;
+    /* The judgment's refusal a lost header was handed on with. */
+    int refused;
     uint8_t bytes[SLOT_LEN];
 } seen_t;
 
@@ -267,6 +269,8 @@ typedef struct {
     bool held_once;
     /* The slot of the last frame handed on. */
     sce_slot_index_t last;
+    /* How many headers were judged. */
+    size_t judged;
 } catch_t;
 
 static void catch_init(catch_t *caught, shelf_t *shelf) {
@@ -276,11 +280,13 @@ static void catch_init(catch_t *caught, shelf_t *shelf) {
     caught->last = sce_slot_index_none();
 }
 
-/* The framer's judgment of a header: every type but 9. */
-static bool header_ok(void *ctx, const uint8_t *header, size_t len) {
-    (void)ctx;
+/* The framer's judgment of a header, counted: every type but 9, which it
+   refuses by its type. */
+static int judge(void *ctx, const uint8_t *header, size_t len) {
+    catch_t *caught = (catch_t *)ctx;
     (void)len;
-    return header[3] != 9u;
+    ++caught->judged;
+    return header[3] == 9u ? 9 : 0;
 }
 
 static bool each(void *ctx, const sce_link_gathered_t *gathered) {
@@ -297,6 +303,7 @@ static bool each(void *ctx, const sce_link_gathered_t *gathered) {
     seen->len = gathered->len;
     seen->length = gathered->length;
     seen->done = gathered->done != NULL ? *gathered->done : SIZE_MAX;
+    seen->refused = gathered->refused;
     if (gathered->len > 0u) {
         memcpy(seen->bytes, gathered->bytes, gathered->len < SLOT_LEN ? gathered->len : SLOT_LEN);
     }
@@ -327,7 +334,7 @@ static bool was_frame(const catch_t *caught, size_t at, uint32_t slot, const uin
    `caught`. */
 static void pump(sce_link_gather_t *gather, sce_link_deframe_t *stream, shelf_t *shelf, wire_t *wire, catch_t *caught) {
     caught->count = 0u;
-    sce_link_gather_stream(gather, stream, &HEADER, &SHELF, shelf, wire_fill, wire, header_ok, each, caught);
+    sce_link_gather_stream(gather, stream, &HEADER, &SHELF, shelf, wire_fill, wire, judge, each, caught);
 }
 
 /* One pump of `gather` over `shelf` and `post`. */
@@ -476,8 +483,8 @@ static void test_an_oversize_frame_is_read_past_and_the_stream_goes_on(void) {
     CHECK(!stream.lost && wire.at == wire.len && shelf_free(&shelf) == 1u, "an oversize frame keeps the boundary");
 }
 
-/* A header the framer refuses loses the stream: the slot returns, and nothing
-   more is asked of the world. */
+/* A header the framer refuses loses the stream, handed on with the judgment's
+   refusal: the slot returns, and nothing more is asked of the world. */
 static void test_a_refused_header_loses_the_stream_and_returns_the_slot(void) {
     static const uint8_t one[1] = {1u};
     uint8_t bad[9];
@@ -501,12 +508,47 @@ static void test_a_refused_header_loses_the_stream_and_returns_the_slot(void) {
     pump(&gather, &stream, &shelf, &wire, &caught);
     CHECK(caught.count == 1u && caught.seen[0].kind == SCE_LINK_GATHERED_LOST && caught.seen[0].len == 8u,
           "the refused header is handed on as a lost stream");
+    CHECK(caught.seen[0].refused == 9, "with the judgment's refusal of it");
     CHECK(stream.lost && shelf_free(&shelf) == 1u && wire.at == 8u, "the slot returns, and only the header was read");
 
     asks = wire.asks;
     pump(&gather, &stream, &shelf, &wire, &caught);
     CHECK(caught.count == 0u && wire.asks == asks && !sce_link_gather_is_starved(&gather),
           "a lost stream is asked for nothing");
+}
+
+/* The judgment is asked once of each header, whether the world writes it in
+   one fill or in several, and a header it refuses is handed on with the
+   refusal: what lost the stream is known with no second judgment. Red if the
+   reader judges a header again, or hands on a refusal that is not the
+   judgment's. */
+static void test_each_header_is_judged_once_and_its_refusal_handed_on(void) {
+    static const uint8_t two[2] = {1u, 2u};
+    static const uint8_t one[1] = {3u};
+    uint8_t good[10];
+    uint8_t bad[9];
+    shelf_t shelf;
+    wire_t wire;
+    catch_t caught;
+    sce_link_gather_t gather;
+    sce_link_deframe_t stream;
+    size_t good_len = frame(good, 2u, two, 2u);
+    size_t bad_len = frame(bad, 9u, one, 1u);
+    shelf_init(&shelf, 1u, 64u);
+    wire_init(&wire);
+    wire_add(&wire, good, good_len);
+    wire_add(&wire, bad, bad_len);
+    wire.most = 3u;
+    catch_init(&caught, &shelf);
+    sce_link_gather_init(&gather);
+    sce_link_deframe_init(&stream);
+
+    pump(&gather, &stream, &shelf, &wire, &caught);
+    CHECK(caught.judged == 2u, "one judgment of each of the two headers, each written in three fills");
+    CHECK(caught.count == 2u && was_frame(&caught, 0u, 0u, good, good_len), "the frame is handed on");
+    CHECK(caught.seen[1].kind == SCE_LINK_GATHERED_LOST && caught.seen[1].len == 8u && caught.seen[1].refused == 9,
+          "and the refused header with the judgment's refusal");
+    CHECK(stream.lost && shelf_free(&shelf) == 1u, "which loses the stream and returns the slot");
 }
 
 /* A pool whose slots cannot hold a header reads no boundary: the stream is
@@ -530,6 +572,7 @@ static void test_a_pool_whose_slots_hold_no_header_loses_the_stream(void) {
     pump(&gather, &stream, &shelf, &wire, &caught);
     CHECK(caught.count == 1u && caught.seen[0].kind == SCE_LINK_GATHERED_LOST && caught.seen[0].len == 0u,
           "a slot that holds no header loses the stream, with no header to show");
+    CHECK(caught.seen[0].refused == 0 && caught.judged == 0u, "and no judgment asked or refusal to show");
     CHECK(stream.lost && wire.asks == 0u && shelf_free(&shelf) == 1u, "before the world is asked for a byte");
 }
 
@@ -748,6 +791,7 @@ int main(void) {
     test_a_frame_partly_read_keeps_its_slot_between_pumps();
     test_an_oversize_frame_is_read_past_and_the_stream_goes_on();
     test_a_refused_header_loses_the_stream_and_returns_the_slot();
+    test_each_header_is_judged_once_and_its_refusal_handed_on();
     test_a_pool_whose_slots_hold_no_header_loses_the_stream();
     test_a_slot_the_pool_does_not_lend_raises_no_frame();
     test_an_instance_closed_with_a_frame_partly_read_returns_its_slot();

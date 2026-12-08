@@ -434,12 +434,14 @@ static inline sce_link_header_length_t {{ snake_name }}_frame_length(void) {
 {% if stream.framer_judges %}
 /* The framer's judgment of a whole header: the framer is its header alone,
  * so its decode of the header's bytes, which its field
- * `{{ stream.judged_field }}` can refuse. */
-static inline bool {{ snake_name }}_header_ok(void *ctx, const uint8_t *header, size_t len) {
+ * `{{ stream.judged_field }}` can refuse. The decode's status is the
+ * judgment, SCE_FORGE_CODEC_OK taking the header, and the reader hands a
+ * refusal on with the header, so a header is decoded once to judge it. */
+static inline int {{ snake_name }}_judge_header(void *ctx, const uint8_t *header, size_t len) {
     {{ events.framer_type }} decoded;
     sce_forge_cursor_t cursor = sce_forge_cursor_init(header, len);
     (void)ctx;
-    return {{ events.framer_prefix }}_decode(&cursor, &decoded) == SCE_FORGE_CODEC_OK;
+    return (int){{ events.framer_prefix }}_decode(&cursor, &decoded);
 }
 
 {% endif %}
@@ -462,37 +464,44 @@ typedef struct {
 /* Hand `refused` the refusal of a header, `len` bytes at `bytes`, that ended
  * a frame's reading: a frame read past because its header states a length
  * past the slot, the instance staying open{% if stream.loses %}; or, `lost`, a header refused,
- * which loses where the stream's frames start and closes the instance{% endif %}. The
+ * which loses where the stream's frames start and closes the instance{% endif %}{% if stream.framer_judges %}, `judged`
+ * the framer's refusal of it, 0 where its judgment refused none{% endif %}. The
  * reader that reads into the instance's slot and the one that gathers into a
  * receive pool hand their headers here alike. */
 static inline void {{ snake_name }}_refuse_header({{ snake_name }}_refused_fn refused, void *ctx,
-    const uint8_t *bytes, size_t len{% if stream.loses %}, bool lost{% endif %}) {
+    const uint8_t *bytes, size_t len{% if stream.loses %}, bool lost{% endif %}{% if stream.framer_judges %}, int judged{% endif %}) {
 {% if stream.framer_is_header %}
     {{ events.framer_type }} decoded;
     sce_forge_cursor_t cursor;
 {% endif %}
 {% if stream.loses %}
     if (lost) {
-{% if stream.framer_judges %}
+{% if stream.framer_judges and stream.counts_frame %}
         sce_forge_codec_status_t status;
+        if (judged != 0) {
+            /* The framer's decode refused the header when the reader judged
+             * it, and its status is handed on: the header is decoded once. */
+            {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
+                {{ upper_name }}_REFUSAL_REASON_CODEC, (sce_forge_codec_status_t)judged, len, NULL, true);
+            return;
+        }
+        /* The header states a frame shorter than itself, so the judgment was
+         * not asked of it: this is its one decode. */
         cursor = sce_forge_cursor_init(bytes, len);
         status = {{ events.framer_prefix }}_decode(&cursor, &decoded);
-{% if stream.counts_frame %}
         if (status == SCE_FORGE_CODEC_OK) {
-            /* The framer read the header, which states a frame shorter than
-             * itself. */
             {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
                 {{ upper_name }}_REFUSAL_REASON_CODEC, SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE, len, &decoded, true);
         } else {
             {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
                 {{ upper_name }}_REFUSAL_REASON_CODEC, status, len, NULL, true);
         }
-{% else %}
+{% elif stream.framer_judges %}
         /* The length counts what follows the header, so only the framer's
-         * decode loses one. */
+         * decode loses one: its status, handed on when the reader judged
+         * the header. */
         {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
-            {{ upper_name }}_REFUSAL_REASON_CODEC, status, len, NULL, true);
-{% endif %}
+            {{ upper_name }}_REFUSAL_REASON_CODEC, (sce_forge_codec_status_t)judged, len, NULL, true);
 {% elif stream.framer_is_header %}
         /* The header states a frame shorter than itself; the framer's decode
          * of a header refuses none. */
@@ -539,7 +548,7 @@ static inline void {{ snake_name }}_read(void *ctx, const sce_link_read_t *read)
         return;
     }
     {{ snake_name }}_refuse_header(reading->refused, reading->ctx, read->bytes, read->len{% if stream.loses %},
-        read->kind == SCE_LINK_READ_LOST{% endif %});
+        read->kind == SCE_LINK_READ_LOST{% endif %}{% if stream.framer_judges %}, read->refused{% endif %});
 }
 {% endif %}
 {% if events.blocks %}
@@ -656,7 +665,7 @@ static inline size_t {{ prefix }}_pump(
     for (;;) {
         while (rest_len > 0u && !self->deframe.lost) {
             size_t taken = sce_link_deframe_step(&self->deframe, &length, slot, slot_len, rest, rest_len,
-                {{ (snake_name ~ "_header_ok") if stream.framer_judges else "NULL" }}, {{ snake_name }}_read, &reading);
+                {{ (snake_name ~ "_judge_header") if stream.framer_judges else "NULL" }}, {{ snake_name }}_read, &reading);
             rest += taken;
             rest_len -= taken;
             if (reading.blocked) {
@@ -708,7 +717,7 @@ static inline size_t {{ prefix }}_pump(
     }
     while ({% if stream.loses %}!self->deframe.lost && {% endif %}self->driver.ops->rx(self->driver.self, &piece)) {
         sce_link_deframe_feed(&self->deframe, &length, slot, slot_len, piece.data, piece.len,
-            {{ (snake_name ~ "_header_ok") if stream.framer_judges else "NULL" }}, {{ snake_name }}_read, &reading);
+            {{ (snake_name ~ "_judge_header") if stream.framer_judges else "NULL" }}, {{ snake_name }}_read, &reading);
     }
     return reading.injected;
 }

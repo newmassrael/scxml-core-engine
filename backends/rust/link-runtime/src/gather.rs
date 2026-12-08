@@ -32,7 +32,7 @@
 use sce_portable_bytes::SlotIndex;
 
 use crate::generated::link_tx::{LinkTx, LinkTxWorld};
-use crate::stream::{Ask, Deframe, HeaderLength, Read};
+use crate::stream::{Ask, Deframe, Framed, HeaderLength};
 use crate::Driver;
 
 /// The receive side of a world that writes where it is told (docs/adr/0111,
@@ -91,9 +91,10 @@ pub trait RxLend {
     fn release(&self, index: SlotIndex) -> bool;
 }
 
-/// What the reading of a stream over a pool hands on.
+/// What the reading of a stream over a pool hands on; `J` is the framer's
+/// refusal of a header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Gathered<'f> {
+pub enum Gathered<'f, J> {
     /// A whole frame, in the slot `index` names, which the call holds.
     Frame {
         /// The slot the frame is in.
@@ -109,9 +110,18 @@ pub enum Gathered<'f> {
         /// The length the header states.
         length: usize,
     },
-    /// A header refused: the stream has no boundary to read on from.
+    /// A header the framer's judgment refused: the stream has no boundary to
+    /// read on from.
+    Refused {
+        /// The refused header.
+        header: &'f [u8],
+        /// The judgment's refusal of it.
+        refused: J,
+    },
+    /// A header that states a frame shorter than itself, of which the
+    /// judgment was not asked: the stream has no boundary to read on from.
     Lost {
-        /// The refused header; empty where a slot cannot hold a header.
+        /// The header; empty where a slot cannot hold a header.
         header: &'f [u8],
     },
 }
@@ -185,26 +195,29 @@ impl<A> Gather<A> {
     /// `deframe` asks for and writes it in the slot, and each whole frame is
     /// handed to `each` in the slot it was read into, with the slot's index.
     /// A frame whose header states a length past the slot is read past and
-    /// handed on as oversize, and a header `header_ok` refuses, or one a slot
-    /// cannot hold, loses the stream.
+    /// handed on as oversize. `judge` judges each header once it is whole
+    /// and states a frame, and once only: a header it refuses is handed on
+    /// with its refusal ([`Gathered::Refused`]), and loses the stream, as a
+    /// header that states a frame shorter than itself, or one a slot cannot
+    /// hold, does ([`Gathered::Lost`]).
     ///
     /// The reading stops when the world has nothing more pending, the slot
     /// kept while it holds a part of a frame and returned otherwise; when the
     /// stream is lost; and when the pool has no free slot, which
     /// [`Self::is_starved`] answers.
-    pub fn stream<P, W, H, E>(
+    pub fn stream<P, W, H, J, E>(
         &mut self,
         deframe: &mut Deframe,
         length: &HeaderLength,
         pool: &P,
         world: &mut W,
-        mut header_ok: H,
+        mut judge: H,
         mut each: E,
     ) where
         P: RxLend<Armed = A>,
         W: LinkFill + ?Sized,
-        H: FnMut(&[u8]) -> bool,
-        E: FnMut(Gathered<'_>),
+        H: FnMut(&[u8]) -> Result<(), J>,
+        E: FnMut(Gathered<'_, J>),
     {
         self.starved = false;
         while !deframe.is_lost() {
@@ -217,7 +230,7 @@ impl<A> Gather<A> {
                 length,
                 pool.room(&mut slot),
                 world,
-                &mut header_ok,
+                &mut judge,
                 &mut each,
             );
             match ended {
@@ -290,18 +303,18 @@ impl<A> Gather<A> {
 /// has nothing more pending, or the stream is lost. An oversize frame is
 /// handed to `each` and read past through the room, which holds nothing of a
 /// frame meanwhile.
-fn read<W, H, E>(
+fn read<W, H, J, E>(
     deframe: &mut Deframe,
     length: &HeaderLength,
     room: &mut [u8],
     world: &mut W,
-    header_ok: &mut H,
+    judge: &mut H,
     each: &mut E,
 ) -> Ended
 where
     W: LinkFill + ?Sized,
-    H: FnMut(&[u8]) -> bool,
-    E: FnMut(Gathered<'_>),
+    H: FnMut(&[u8]) -> Result<(), J>,
+    E: FnMut(Gathered<'_, J>),
 {
     if length.header == 0 || room.len() < length.header {
         // No header fits the slot, so no boundary is ever read.
@@ -323,17 +336,21 @@ where
                     Some(n) if n > 0 => n.min(len),
                     _ => return Ended::Idle,
                 };
-                match deframe.stored(length, room, n, &mut *header_ok) {
+                match deframe.stored(length, room, n, &mut *judge) {
                     None => {}
-                    Some(Read::Frame(frame)) => return Ended::Frame(frame.len()),
-                    Some(Read::Oversize {
+                    Some(Framed::Frame(frame)) => return Ended::Frame(frame.len()),
+                    Some(Framed::Oversize {
                         header,
                         length: stated,
                     }) => each(Gathered::Oversize {
                         header,
                         length: stated,
                     }),
-                    Some(Read::Lost { header }) => {
+                    Some(Framed::Refused { header, refused }) => {
+                        each(Gathered::Refused { header, refused });
+                        return Ended::Lost;
+                    }
+                    Some(Framed::Lost { header }) => {
                         each(Gathered::Lost { header });
                         return Ended::Lost;
                     }
@@ -569,7 +586,18 @@ mod tests {
     enum Seen {
         Frame(u32, Vec<u8>),
         Oversize(usize),
+        Refused(usize, u8),
         Lost(usize),
+    }
+
+    /// The framer's judgment of a header: every type but 9, which it refuses
+    /// by its type.
+    fn judge(head: &[u8]) -> Result<(), u8> {
+        if head[3] == 9 {
+            Err(head[3])
+        } else {
+            Ok(())
+        }
     }
 
     /// One pump of `gather` over `shelf` and `wire`, every header accepted
@@ -583,30 +611,24 @@ mod tests {
         keep: bool,
     ) -> Vec<Seen> {
         let mut seen = Vec::new();
-        gather.stream(
-            deframe,
-            &HEADER,
-            shelf,
-            wire,
-            |head| head[3] != 9,
-            |gathered| {
-                seen.push(match gathered {
-                    Gathered::Frame { index, frame } => {
-                        assert_eq!(
-                            shelf.spot(index.slot as usize),
-                            Spot::Lent(1),
-                            "the delivery holds the slot its frame is in"
-                        );
-                        if keep {
-                            assert!(shelf.hold(index));
-                        }
-                        Seen::Frame(index.slot, frame.to_vec())
+        gather.stream(deframe, &HEADER, shelf, wire, judge, |gathered| {
+            seen.push(match gathered {
+                Gathered::Frame { index, frame } => {
+                    assert_eq!(
+                        shelf.spot(index.slot as usize),
+                        Spot::Lent(1),
+                        "the delivery holds the slot its frame is in"
+                    );
+                    if keep {
+                        assert!(shelf.hold(index));
                     }
-                    Gathered::Oversize { length, .. } => Seen::Oversize(length),
-                    Gathered::Lost { header } => Seen::Lost(header.len()),
-                })
-            },
-        );
+                    Seen::Frame(index.slot, frame.to_vec())
+                }
+                Gathered::Oversize { length, .. } => Seen::Oversize(length),
+                Gathered::Refused { header, refused } => Seen::Refused(header.len(), refused),
+                Gathered::Lost { header } => Seen::Lost(header.len()),
+            })
+        });
         seen
     }
 
@@ -716,8 +738,9 @@ mod tests {
         assert_eq!(shelf.free(), 1);
     }
 
-    /// A header the framer refuses loses the stream: the slot returns, and
-    /// nothing more is asked of the world.
+    /// A header the framer refuses loses the stream, handed on with the
+    /// judgment's refusal: the slot returns, and nothing more is asked of the
+    /// world.
     #[test]
     fn a_refused_header_loses_the_stream_and_returns_the_slot() {
         let bad = frame(9, &[1]);
@@ -727,7 +750,7 @@ mod tests {
         let mut gather = Gather::new();
         let mut deframe = Deframe::new();
         let seen = pump(&mut gather, &mut deframe, &shelf, &mut wire, false);
-        assert_eq!(seen, alloc::vec![Seen::Lost(8)]);
+        assert_eq!(seen, alloc::vec![Seen::Refused(8, 9)]);
         assert!(deframe.is_lost());
         assert_eq!(shelf.free(), 1);
         assert_eq!(wire.at, 8, "only the header was read");
@@ -741,6 +764,46 @@ mod tests {
             "a lost stream is asked for nothing"
         );
         assert!(!gather.is_starved());
+    }
+
+    /// The judgment is asked once of each header, whether the world writes it
+    /// in one fill or in several, and a header it refuses is handed on with
+    /// the refusal: what lost the stream is known with no second judgment.
+    /// Red if the reader judges a header again, or hands on a refusal that is
+    /// not the judgment's.
+    #[test]
+    fn each_header_is_judged_once_and_its_refusal_handed_on() {
+        let good = frame(2, &[1, 2]);
+        let bad = frame(9, &[3]);
+        let shelf = Shelf::new(1, 64);
+        let mut wire = Wire::of(&[&good, &bad]);
+        wire.most = 3;
+        let mut gather = Gather::new();
+        let mut deframe = Deframe::new();
+        let judged = Cell::new(0);
+        let mut seen = Vec::new();
+        gather.stream(
+            &mut deframe,
+            &HEADER,
+            &shelf,
+            &mut wire,
+            |head| {
+                judged.set(judged.get() + 1);
+                judge(head)
+            },
+            |gathered| {
+                seen.push(match gathered {
+                    Gathered::Frame { index, frame } => Seen::Frame(index.slot, frame.to_vec()),
+                    Gathered::Oversize { length, .. } => Seen::Oversize(length),
+                    Gathered::Refused { header, refused } => Seen::Refused(header.len(), refused),
+                    Gathered::Lost { header } => Seen::Lost(header.len()),
+                })
+            },
+        );
+        assert_eq!(judged.get(), 2, "one judgment of each of the two headers");
+        assert_eq!(seen, alloc::vec![Seen::Frame(0, good), Seen::Refused(8, 9)]);
+        assert!(deframe.is_lost());
+        assert_eq!(shelf.free(), 1);
     }
 
     /// A pool whose slots cannot hold a header reads no boundary: the stream
