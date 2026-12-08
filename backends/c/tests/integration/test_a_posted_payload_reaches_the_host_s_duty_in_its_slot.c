@@ -191,10 +191,11 @@ static void on_put_can(void *user_data, uint16_t can_id, const uint8_t *frame, s
     ++host->cans;
 }
 
-static void on_forward(void *user_data, uint16_t source, uint16_t target, const uint8_t *payload, size_t payload_len) {
-    host_t *host = (host_t *)user_data;
+static void on_forward(void *context, uint16_t source, uint16_t target, const uint8_t *user_data,
+                       size_t user_data_len) {
+    host_t *host = (host_t *)context;
     if (host->datas < HANDED) {
-        keep(&host->data[host->datas], source, target, payload, payload_len);
+        keep(&host->data[host->datas], source, target, user_data, user_data_len);
     }
     ++host->datas;
 }
