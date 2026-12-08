@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  What a host tells `static_invoke_channels.scxml` of one camera's link: the
+  camera's number, and whether the link is up (`true`) or was lost (`false`).
+  The machine names the channel of that camera by the number, so the number is
+  all that tells one delivery from another.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="schema_camera_link"
+       sce:event-name="camera.link">
+  <datamodel>
+    <data id="camera" sce:type="uint8" sce:direction="in"/>
+    <data id="up" sce:type="bool" sce:direction="in"/>
+  </datamodel>
+</scxml>

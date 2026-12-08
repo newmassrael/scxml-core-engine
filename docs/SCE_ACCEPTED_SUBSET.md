@@ -5385,6 +5385,30 @@ left out and reported, each starting with the value its `<data>` gave it. A boun
 counted in characters lets the second through, and a child that took a value past
 its bound never ends.
 
+**One document started more than once.** Several `<invoke>`s of one state may name
+one document by `src`, each under an `id` of its own and each handed its own values:
+the child's machine is generated once, and each invoke holds a session of it, with
+the variables that session was handed and the ones it changed since. Nothing of the
+child tells its sessions apart but what they were handed, so the invoking machine
+tells them apart by three things it already has: the id it sends to
+(`<send target="#_cam2">` reaches that session alone), the id a session ends under
+(`done.invoke.cam2`), and what a session sends back, a field of the event's typed
+payload that carries a value it was handed. A `sce-static` document reads an event's
+payload and not who sent it, so a child that must be told from its siblings by its
+own events is handed its number and sends it. A saved tree holds each session under
+its invoke's id, and a restore resumes each where it stood. The witness is
+`sce-build/tests/fixtures/static_datamodel/static_invoke_channels.scxml`, which
+starts `static_channel.scxml` four times, each handed a camera's number: a channel
+handed N ends at its (N+1)th fault, the machine lets one channel recover at a time
+and keeps the others waiting, and leaving the state cancels the four and entering it
+again starts four that hold nothing of the old ones. Its scenario,
+`static_invoke_channels`, is replayed on Rust, Kotlin, Go, Python, Swift, C++, C11
+and the Interpreter, and `static_invoke_channels_restored`, the same steps with the
+tree saved and restored between them, on the seven that save. On C11 each of the four
+is a struct of the parent (`sm->child_cam0` to `sm->child_cam3`), started through the
+one `static_channel_invoked_begin`, so four from one state is the whole of the
+default `SCE_MAX_INVOKES`.
+
 **A child's optional variable** (docs/adr/0055, step 10). A child's top-level
 `<data>` of `optional<T>` over a bool, a number or a text is handed the whole
 optional value its `<param>` (or `namelist` name) computes: a value of `T` is

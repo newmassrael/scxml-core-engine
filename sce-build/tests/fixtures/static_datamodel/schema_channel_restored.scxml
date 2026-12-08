@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  What a channel (`static_channel.scxml`) tells the machine that started it when
+  it has its camera back: the number of the camera it was handed when it was
+  started.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="schema_channel_restored"
+       sce:event-name="channel.restored">
+  <datamodel>
+    <data id="camera" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

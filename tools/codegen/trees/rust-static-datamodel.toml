@@ -33,11 +33,13 @@ committed = false
 # datamodel="sce-static" that the Rust backend lowers. A construct Rust gains
 # the lowering of joins the tree by itself; one it refuses by name (exit
 # status 7) is left out, and any other refusal fails the tree. The documents
-# a hybrid `<invoke>` declares in `sce:candidates` are left out as members:
-# each is generated as the child of the machine that starts it, in that
-# machine's generation.
+# a hybrid `<invoke>` declares in `sce:candidates`, and the one an
+# `<invoke src>` names (`static_channel`), are left out as members: each is
+# generated as the child of the machine that starts it, in that machine's
+# generation.
 [[generation]]
 each = { files = "sce-build/tests/fixtures/static_datamodel/*.scxml", containing = 'datamodel="sce-static"', except = [
+    "static_channel",
     "static_hosted_first",
     "static_hosted_second",
     "static_hybrid_first",
@@ -218,6 +220,7 @@ keep = ["*.rs"]
 # scenario is replayed under both classes.
 [[generation]]
 each = { files = "sce-build/tests/fixtures/static_datamodel/*.scxml", containing = 'datamodel="sce-static"', except = [
+    "static_channel",
     "static_hosted_first",
     "static_hosted_second",
     "static_hybrid_first",

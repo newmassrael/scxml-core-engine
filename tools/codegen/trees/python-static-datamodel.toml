@@ -28,10 +28,12 @@ committed = false
 # backend lowers, of the fixture directory and of the documents a test keeps
 # beside itself under tests/integration. A refusal by name (exit status 7)
 # leaves the document out; any other fails the tree. The documents a hybrid
-# `<invoke>` declares in `sce:candidates` are generated as children of the
-# machine that starts them, and are no member of their own.
+# `<invoke>` declares in `sce:candidates`, and the one an `<invoke src>`
+# names (`static_channel`), are generated as children of the machine that
+# starts them, and are no member of their own.
 [[generation]]
 each = { files = "sce-build/tests/fixtures/static_datamodel/*.scxml", containing = 'datamodel="sce-static"', except = [
+    "static_channel",
     "static_hosted_first",
     "static_hosted_second",
     "static_hybrid_first",

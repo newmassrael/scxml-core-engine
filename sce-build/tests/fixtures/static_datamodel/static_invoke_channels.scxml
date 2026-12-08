@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15, "Child sessions"):
+  one document started four times at once. `watching` invokes
+  `static_channel.scxml` by `src` under four ids, `cam0` to `cam3`, and hands
+  each start the number of its camera in `camera` (docs/adr/0098), 0 to 3. The
+  four sessions are one machine's code and four states: each holds the number it
+  was handed and the faults it took, and none reads another's.
+
+  What tells them apart, to this machine:
+
+    * the id it sends to. A host's `camera.link` names a camera and says whether
+      its link is up; the machine passes a lost link to that camera's channel as
+      `fault` (`#_cam2` for camera 2) and a link that is back as `ready`, and no
+      other channel hears of it;
+    * the number a channel sends. `channel.lost` and `channel.restored` carry the
+      `camera` their sender was handed, so the machine knows which channel
+      speaks without reading who sent the event, which a sce-static document
+      does not read;
+    * the id a channel ends under. The channel of camera N gives up at its
+      (N+1)th fault, and `done.invoke.cam0` to `done.invoke.cam3` each add a
+      number of their own to `retired`, 1, 2, 4 and 8, so the sum says which
+      channels ended.
+
+  One channel recovers at a time. `steady` is no channel recovering, and the
+  first `channel.lost` takes the machine to `repairing`, whose entry tells the
+  channel `mending` names to `recover` and counts the telling in `grants`. A
+  channel lost while another recovers is told nothing: the machine keeps that it
+  asked (`asked0` to `asked3`, counted in `queued`). When the recovering
+  channel is back (`channel.restored`, counted in `mends`, the camera it
+  carries kept in `mended`) the machine enters `repairing` again for the lowest
+  camera that asked, or goes back to `steady` when none did. A `ready` for a
+  channel that was not told to recover is dropped by that channel, so `grants`
+  is never more than one ahead of `mends`.
+
+  `park` leaves `watching`, which cancels the four sessions, whatever each was
+  doing, and `unpark` starts four new ones, each handed its number again and
+  holding no fault of the one it replaces.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="watching" datamodel="sce-static" name="static_invoke_channels">
+  <sce:import kind="event-schema" src="schema_camera_link.scxml" as="CameraLink"/>
+  <sce:import kind="event-schema" src="schema_channel_lost.scxml" as="ChannelLost"/>
+  <sce:import kind="event-schema" src="schema_channel_restored.scxml" as="ChannelRestored"/>
+  <datamodel>
+    <data id="mending" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="mended" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="queued" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="grants" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="mends" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="retired" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="asked0" sce:type="bool" expr="false"/>
+    <data id="asked1" sce:type="bool" expr="false"/>
+    <data id="asked2" sce:type="bool" expr="false"/>
+    <data id="asked3" sce:type="bool" expr="false"/>
+  </datamodel>
+  <state id="watching" initial="steady">
+    <onentry>
+      <assign location="queued" expr="0"/>
+      <assign location="retired" expr="0"/>
+      <assign location="asked0" expr="false"/>
+      <assign location="asked1" expr="false"/>
+      <assign location="asked2" expr="false"/>
+      <assign location="asked3" expr="false"/>
+    </onentry>
+    <invoke type="scxml" id="cam0" src="static_channel.scxml">
+      <param name="camera" expr="0"/>
+    </invoke>
+    <invoke type="scxml" id="cam1" src="static_channel.scxml">
+      <param name="camera" expr="1"/>
+    </invoke>
+    <invoke type="scxml" id="cam2" src="static_channel.scxml">
+      <param name="camera" expr="2"/>
+    </invoke>
+    <invoke type="scxml" id="cam3" src="static_channel.scxml">
+      <param name="camera" expr="3"/>
+    </invoke>
+    <transition event="camera.link" type="internal">
+      <if cond="_event.data.up">
+        <if cond="_event.data.camera === 0"><send event="ready" target="#_cam0"/></if>
+        <if cond="_event.data.camera === 1"><send event="ready" target="#_cam1"/></if>
+        <if cond="_event.data.camera === 2"><send event="ready" target="#_cam2"/></if>
+        <if cond="_event.data.camera === 3"><send event="ready" target="#_cam3"/></if>
+      <else/>
+        <if cond="_event.data.camera === 0"><send event="fault" target="#_cam0"/></if>
+        <if cond="_event.data.camera === 1"><send event="fault" target="#_cam1"/></if>
+        <if cond="_event.data.camera === 2"><send event="fault" target="#_cam2"/></if>
+        <if cond="_event.data.camera === 3"><send event="fault" target="#_cam3"/></if>
+      </if>
+    </transition>
+    <transition event="done.invoke.cam0" type="internal">
+      <assign location="retired" expr="retired + 1"/>
+    </transition>
+    <transition event="done.invoke.cam1" type="internal">
+      <assign location="retired" expr="retired + 2"/>
+    </transition>
+    <transition event="done.invoke.cam2" type="internal">
+      <assign location="retired" expr="retired + 4"/>
+    </transition>
+    <transition event="done.invoke.cam3" type="internal">
+      <assign location="retired" expr="retired + 8"/>
+    </transition>
+    <transition event="park" target="parked"/>
+    <state id="steady">
+      <transition event="channel.lost" target="repairing">
+        <assign location="mending" expr="_event.data.camera"/>
+      </transition>
+    </state>
+    <state id="repairing">
+      <onentry>
+        <assign location="grants" expr="grants + 1"/>
+        <if cond="mending === 0"><send event="recover" target="#_cam0"/></if>
+        <if cond="mending === 1"><send event="recover" target="#_cam1"/></if>
+        <if cond="mending === 2"><send event="recover" target="#_cam2"/></if>
+        <if cond="mending === 3"><send event="recover" target="#_cam3"/></if>
+      </onentry>
+      <transition event="channel.lost" type="internal">
+        <if cond="_event.data.camera === 0"><assign location="asked0" expr="true"/></if>
+        <if cond="_event.data.camera === 1"><assign location="asked1" expr="true"/></if>
+        <if cond="_event.data.camera === 2"><assign location="asked2" expr="true"/></if>
+        <if cond="_event.data.camera === 3"><assign location="asked3" expr="true"/></if>
+        <assign location="queued" expr="queued + 1"/>
+      </transition>
+      <transition event="channel.restored" cond="asked0" target="repairing">
+        <assign location="mends" expr="mends + 1"/>
+        <assign location="mended" expr="_event.data.camera"/>
+        <assign location="asked0" expr="false"/>
+        <assign location="queued" expr="queued - 1"/>
+        <assign location="mending" expr="0"/>
+      </transition>
+      <transition event="channel.restored" cond="asked1" target="repairing">
+        <assign location="mends" expr="mends + 1"/>
+        <assign location="mended" expr="_event.data.camera"/>
+        <assign location="asked1" expr="false"/>
+        <assign location="queued" expr="queued - 1"/>
+        <assign location="mending" expr="1"/>
+      </transition>
+      <transition event="channel.restored" cond="asked2" target="repairing">
+        <assign location="mends" expr="mends + 1"/>
+        <assign location="mended" expr="_event.data.camera"/>
+        <assign location="asked2" expr="false"/>
+        <assign location="queued" expr="queued - 1"/>
+        <assign location="mending" expr="2"/>
+      </transition>
+      <transition event="channel.restored" cond="asked3" target="repairing">
+        <assign location="mends" expr="mends + 1"/>
+        <assign location="mended" expr="_event.data.camera"/>
+        <assign location="asked3" expr="false"/>
+        <assign location="queued" expr="queued - 1"/>
+        <assign location="mending" expr="3"/>
+      </transition>
+      <transition event="channel.restored" target="steady">
+        <assign location="mends" expr="mends + 1"/>
+        <assign location="mended" expr="_event.data.camera"/>
+      </transition>
+    </state>
+  </state>
+  <state id="parked">
+    <transition event="unpark" target="watching"/>
+  </state>
+</scxml>

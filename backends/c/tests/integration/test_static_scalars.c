@@ -194,6 +194,8 @@
 #include "static_history_sm.h"
 #include "static_host_call_sm.h"
 #include "static_host_duty_sm.h"
+#include "static_invoke_channels_saved.h"
+#include "static_invoke_channels_sm.h"
 #include "static_invoke_optional_sm.h"
 #include "static_invoke_params_sm.h"
 #include "static_invoke_sm.h"
@@ -2940,6 +2942,60 @@ STATIC_SCENARIO_CORE_RESTORING(
     REQUIRE_STARTED(static_invoke_tree_init_with_clock(&sm, sce_clock_manual(0u)), STATIC_INVOKE_TREE_START_OK),
     static_invoke_tree_advance_clock, NULL, NULL, NULL, NULL, NULL, static_invoke_tree_save_and_restore)
 
+// static_invoke_channels: one document started four times at once. `watching` starts
+// `static_channel.scxml` by `src` under four ids and hands each start its camera's number, so
+// the four children are one machine's code and four structs of the parent
+// (`sm->child_cam0` to `sm->child_cam3`), each begun, handed its number and entered by itself.
+// What tells them apart is the id the parent sends to (`#_cam2`), the number each sends back
+// in `channel.lost` and `channel.restored`, and the id each ends under (`done.invoke.cam1`);
+// a channel handed N ends at its (N+1)th fault, which only a child holding its own number and
+// its own count does. `mending` is the one channel told to recover, `queued` the ones that
+// wait. The second scenario saves the tree, discards it and restores it between steps
+// (docs/adr/0045): each of the sessions is resumed under its own id where it stood.
+VARIABLE_READER(static_invoke_channels, mending)
+VARIABLE_READER(static_invoke_channels, mended)
+VARIABLE_READER(static_invoke_channels, queued)
+VARIABLE_READER(static_invoke_channels, grants)
+VARIABLE_READER(static_invoke_channels, mends)
+VARIABLE_READER(static_invoke_channels, retired)
+
+static const name_value_t channels_states[] = {
+    {"watching", STATIC_INVOKE_CHANNELS_STATE_WATCHING},
+    {"steady", STATIC_INVOKE_CHANNELS_STATE_STEADY},
+    {"repairing", STATIC_INVOKE_CHANNELS_STATE_REPAIRING},
+    {"parked", STATIC_INVOKE_CHANNELS_STATE_PARKED},
+};
+static const variable_t channels_variables[] = {
+    {"mending", static_invoke_channels_read_mending}, {"mended", static_invoke_channels_read_mended},
+    {"queued", static_invoke_channels_read_queued},   {"grants", static_invoke_channels_read_grants},
+    {"mends", static_invoke_channels_read_mends},     {"retired", static_invoke_channels_read_retired},
+};
+
+// The wall-clock moment the channels are saved at and restored at; no session of the tree waits
+// on a clock, so nothing is read against it.
+#define CHANNELS_SAVED_AT_MS INT64_C(1700000000000)
+
+static bool static_invoke_channels_save_and_restore(void *sm) {
+    static char text[32768];
+    size_t len = 0u;
+    sce_saved_error_t err;
+    if (!static_invoke_channels_save((const static_invoke_channels_t *)sm, CHANNELS_SAVED_AT_MS, text, sizeof(text),
+                                     &len, &err)) {
+        (void)fprintf(stderr, "static_invoke_channels: the tree was not saved: %s\n", err.message);
+        return false;
+    }
+    static_invoke_channels_destroy((static_invoke_channels_t *)sm);
+    if (!static_invoke_channels_restore((static_invoke_channels_t *)sm, text, len, CHANNELS_SAVED_AT_MS, &err)) {
+        (void)fprintf(stderr, "static_invoke_channels: the tree was not restored: %s\n%s\n", err.message, text);
+        return false;
+    }
+    return true;
+}
+STATIC_SCENARIO_CORE_RESTORING(static_invoke_channels, channels_states, channels_variables, NULL, no_lists, no_records,
+                               NULL, NULL, NULL, NULL,
+                               REQUIRE_STARTED(static_invoke_channels_init(&sm), STATIC_INVOKE_CHANNELS_START_OK), NULL,
+                               NULL, NULL, NULL, NULL, NULL, static_invoke_channels_save_and_restore)
+
 // static_donedata_record: a top-level final whose `<donedata>` names a record in
 // its `<content expr>` hands its done event the pairs of the record's fields, read
 // when the state is entered — an enum field as the name its enum declares.
@@ -4391,6 +4447,8 @@ int main(void) {
     bad |= static_timers_scenario("static_timers", 6);
     bad |= static_timers_scenario("static_timers_stop", 5);
     bad |= static_invoke_tree_scenario("static_invoke_tree", 7);
+    bad |= static_invoke_channels_scenario("static_invoke_channels", 18);
+    bad |= static_invoke_channels_scenario("static_invoke_channels_restored", 18);
     bad |= sync_client_scenario("sync_client", 30);
     bad |= todo_peer_scenario("todo_peer_alice", 13);
     bad |= todo_peer_scenario("todo_peer_bob", 13);

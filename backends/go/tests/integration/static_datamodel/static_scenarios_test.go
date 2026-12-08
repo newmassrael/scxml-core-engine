@@ -65,6 +65,7 @@ import (
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_host_call_arguments"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_host_duty"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_invoke"
+	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_invoke_channels"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_invoke_optional"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_invoke_params"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_invoke_tree"
@@ -2576,6 +2577,113 @@ func staticInvokeTree(t *testing.T) machine {
 
 func TestAnInvokeTreeRestoresBetweenItsSteps(t *testing.T) {
 	replay(t, "static_invoke_tree", staticInvokeTree(t))
+}
+
+// One document started four times at once by `src`, each start handed its
+// camera's number: the machine tells the four apart by the id it sends to, the
+// number each sends back and the id each ends under, and lets one recover at a
+// time. A channel handed N ends at its (N+1)th fault, which only a child that
+// holds its own number and its own count does.
+func TestFourChildrenOfOneDocumentAreToldApart(t *testing.T) {
+	policy := static_invoke_channels.NewStaticInvokeChannelsPolicy()
+	policy.SessionID = sce.GenerateSessionID()
+	replay(t, "static_invoke_channels", drive[static_invoke_channels.StaticInvokeChannelsState, static_invoke_channels.StaticInvokeChannelsEvent](&policy, map[string]func() any{
+		"mending": func() any { return policy.Mending() },
+		"mended":  func() any { return policy.Mended() },
+		"queued":  func() any { return policy.Queued() },
+		"grants":  func() any { return policy.Grants() },
+		"mends":   func() any { return policy.Mends() },
+		"retired": func() any { return policy.Retired() },
+	}))
+}
+
+// staticInvokeChannels drives the four channels' machine, restoring it between
+// the steps that say so: it saves the tree, discards it and restores it from the
+// text, each of the sessions of the one document resumed under its own invoke id
+// where it stood (docs/adr/0045, section 8).
+func staticInvokeChannels(t *testing.T) machine {
+	t.Helper()
+	type channels = static_invoke_channels.StaticInvokeChannelsPolicy
+	start := func() (*channels, *sce.Engine[static_invoke_channels.StaticInvokeChannelsState, static_invoke_channels.StaticInvokeChannelsEvent]) {
+		policy := static_invoke_channels.NewStaticInvokeChannelsPolicy()
+		if err := policy.SetSessionID("fixture-root"); err != nil {
+			t.Fatal(err)
+		}
+		engine := sce.NewEngine[static_invoke_channels.StaticInvokeChannelsState, static_invoke_channels.StaticInvokeChannelsEvent](&policy)
+		engine.SetClock(sce.NewManualClock(0))
+		if err := engine.Initialize(); err != nil {
+			t.Fatal(err)
+		}
+		return &policy, engine
+	}
+	policy, engine := start()
+	settle := func() {
+		for i := 0; i < settleTicks; i++ {
+			engine.Tick()
+		}
+	}
+	settle()
+	return machine{
+		send: func(name, data string) {
+			engine.RaiseExternalByName(name, data)
+			settle()
+		},
+		resolves: func(name string) bool {
+			_, ok := engine.ResolveEventByName(name)
+			return ok
+		},
+		advance: engine.AdvanceTimeUs,
+		state: func() string {
+			var atomic []string
+			for _, state := range engine.GetActiveStates() {
+				if !policy.IsCompoundState(state) {
+					atomic = append(atomic, state.String())
+				}
+			}
+			if len(atomic) != 1 {
+				return fmt.Sprintf("<%d active atomic states>", len(atomic))
+			}
+			return atomic[0]
+		},
+		configuration: func() []string {
+			var ids []string
+			for _, state := range engine.GetActiveStates() {
+				ids = append(ids, state.String())
+			}
+			return ids
+		},
+		ended:    func() bool { return engine.IsInFinalState() },
+		donedata: func() string { return engine.DonedataAtFinal() },
+		variables: map[string]func() any{
+			"mending": func() any { return policy.Mending() },
+			"mended":  func() any { return policy.Mended() },
+			"queued":  func() any { return policy.Queued() },
+			"grants":  func() any { return policy.Grants() },
+			"mends":   func() any { return policy.Mends() },
+			"retired": func() any { return policy.Retired() },
+		},
+		restore: func() {
+			saved, err := static_invoke_channels.StaticInvokeChannelsSaveAt(engine, savedAtMs)
+			if err != nil {
+				t.Fatalf("the tree saves: %v", err)
+			}
+			// Through its text, as a state that crossed a process boundary would.
+			again, err := sce.SavedStateFromJSON(saved.ToJSON())
+			if err != nil {
+				t.Fatalf("the saved text reads: %v", err)
+			}
+			next := static_invoke_channels.NewStaticInvokeChannelsPolicy()
+			restored, err := static_invoke_channels.StaticInvokeChannelsRestoreAt(&next, again, sce.NewManualClock(0), savedAtMs)
+			if err != nil {
+				t.Fatalf("the tree restores: %v", err)
+			}
+			policy, engine = &next, restored
+		},
+	}
+}
+
+func TestFourChildrenOfOneDocumentAreEachResumedWhereTheyStood(t *testing.T) {
+	replay(t, "static_invoke_channels_restored", staticInvokeChannels(t))
 }
 
 // An <invoke> hands its child the values its <param>s and `namelist` name, as
