@@ -15,9 +15,12 @@
 //! Each statement answers the state after it (`Ok`), or the failure or
 //! `Beyond` of what it computed, which ends the body; a `<sce:while>` is a
 //! bounded fold (Apalache's `Repeat`) of at most one pass more than its
-//! `max-iter`, the pass past it failing `loop-passes` (docs/adr/0169, D2), and a
+//! `max-iter`, the pass past it failing `loop-passes` (docs/adr/0169, D2), a
 //! `<sce:foreach>` over a byte string a fold of as many passes as the bound
-//! of the string. No operator is recursive, and no fold is of a set.
+//! of the string, and one over a list a parameter takes a fold over the list
+//! itself (Apalache's `ApaFoldSeqLeft`), as long as its argument is. A record
+//! local is the record its `<sce:set>` children build or a call answers. No
+//! operator is recursive, and no fold is of a set.
 //!
 //! What has no translation is refused by name, never approximated: the
 //! refusal is the reason a call of the algorithm gives where it is written
@@ -30,7 +33,7 @@ use crate::forge::expr::{self, Expected, TypedExpr};
 use crate::forge::generator::{import_type_scope, AlgorithmTypes};
 use crate::forge::model::{
     AlgorithmBinding, AlgorithmModel, AlgorithmStmt, AlgorithmValueType, EnumModel, ForgeDocument,
-    ForgeImport, ForgeKind,
+    ForgeImport, ForgeKind, RecordFieldInit,
 };
 use crate::forge::narrowing::{self, Chain, Facts};
 use crate::forge::static_js::{read_algorithm, ReadAlgorithm};
@@ -224,6 +227,7 @@ impl Translator<'_> {
             params.push((param.name.clone(), held));
         }
         let mut locals: BTreeSet<String> = BTreeSet::new();
+        let mut records: BTreeSet<String> = BTreeSet::new();
         for binding in m.body_bindings() {
             let (name, held) = match binding {
                 AlgorithmBinding::Local { name, sce_type } => (
@@ -234,18 +238,21 @@ impl Translator<'_> {
                 ),
                 AlgorithmBinding::ForeachItem { name, source } => match vars.get(source.trim()) {
                     Some(Held::Bytes { .. }) => (name, Held::Integer(BYTE)),
-                    _ => {
-                        return Err(unwritten(format!(
-                            "<sce:foreach item=\"{name}\" in=\"{source}\">, a walk over a value \
-                             that is no byte string"
-                        )))
-                    }
+                    Some(Held::List { elem, .. }) => (name, (**elem).clone()),
+                    _ => return Err(unwalked(name, source)),
                 },
                 AlgorithmBinding::ForeachKey { name, .. } => {
                     return Err(unwritten(format!("the key `{name}` of a walk over a map")))
                 }
-                AlgorithmBinding::RecordLocal { name, .. } => {
-                    return Err(unwritten(format!("the record local `{name}`")))
+                AlgorithmBinding::RecordLocal { name, alias } => {
+                    let record = TypeOf::Record {
+                        alias: alias.to_string(),
+                    };
+                    let held = kind_of(&record, &scope).map_err(|why| {
+                        format!("the record local `{name}` of type `record:{alias}`: {why}")
+                    })?;
+                    records.insert(name.to_string());
+                    (name, held)
                 }
                 AlgorithmBinding::UnionLocal { name, .. } => {
                     return Err(unwritten(format!("the union local `{name}`")))
@@ -288,6 +295,7 @@ impl Translator<'_> {
                 locals: &static_terms::NO_LOCALS,
             },
             locals: &locals,
+            records: &records,
             returns: &returns,
             answer_type: &answer_type,
             prefix: self.prefix,
@@ -365,8 +373,9 @@ fn imported_enums(imports: &[ForgeImport], dir: &Path) -> BTreeMap<String, EnumM
 }
 
 /// What a value of `ty` holds, or why it has no form here. A list, a map and
-/// a set are held by a document's `<data>` and by no value of a body yet: a
-/// body's statements over one have no translation.
+/// a set are held by a document's `<data>` and by no local or return of a
+/// body yet: a body's statements that write one have no translation. A list
+/// a parameter takes is read and walked ([`parameter_kind`]).
 fn kind_of(ty: &AlgorithmValueType, scope: &TypeScope) -> Result<Held, String> {
     if let Some(kind) = collection_named(ty) {
         return Err(unwritten(kind.to_string()));
@@ -398,14 +407,40 @@ fn collection_named(ty: &AlgorithmValueType) -> Option<&'static str> {
 }
 
 /// What a parameter of `ty` holds: a byte string or a text of no stated bound
-/// takes an argument of any bound ([`UNSTATED`]), and every other type
-/// holds what a value of it holds.
+/// takes an argument of any bound ([`UNSTATED`]), a list is the sequence of
+/// its elements, a view of its argument no statement of the body writes
+/// (SCE_FORGE.md section 4.12), of the bound it states or of any, and every
+/// other type holds what a value of it holds.
 fn parameter_kind(ty: &AlgorithmValueType, scope: &TypeScope) -> Result<Held, String> {
     match ty {
         TypeOf::Bytes { max: None } => Ok(Held::Bytes { bound: UNSTATED }),
         TypeOf::Text { max: None } => Ok(Held::Text { bound: UNSTATED }),
+        TypeOf::List { elem, max } => {
+            let bound = match max {
+                None => UNSTATED,
+                Some(bound) if bound.expr.is_none() && bound.min == 0 => bound.max,
+                Some(_) => {
+                    return Err(unwritten(
+                        "a list of a bound parameter or of a lower count".to_string(),
+                    ))
+                }
+            };
+            Ok(Held::List {
+                elem: Box::new(kind_of(elem, scope)?),
+                bound,
+            })
+        }
         _ => kind_of(ty, scope),
     }
+}
+
+/// Why the `<sce:foreach item in>` of `item` over `source` has no fold: what
+/// it walks is no byte string and no list a parameter takes.
+fn unwalked(item: &str, source: &str) -> String {
+    unwritten(format!(
+        "<sce:foreach item=\"{item}\" in=\"{source}\">, a walk over a value that is no byte \
+         string and no list a parameter takes"
+    ))
 }
 
 /// The type of a body's state, as Snowcat writes it: whether it has returned,
@@ -479,6 +514,9 @@ struct Body<'b, 'c> {
     reading: Reading<'b>,
     /// The names the body declares, which an assignment may write.
     locals: &'b BTreeSet<String>,
+    /// The record locals among them, a field of which an assignment may
+    /// write.
+    records: &'b BTreeSet<String>,
     /// The kind the algorithm returns.
     returns: &'b Held,
     /// The type of the answer of a statement, as Snowcat writes it.
@@ -552,12 +590,18 @@ impl Body<'_, '_> {
             }
             AlgorithmStmt::Assign { target, expr, .. } => {
                 let target = target.trim();
-                if !self.locals.contains(target) {
-                    return Err(unwritten(format!(
-                        "an assignment to `{target}`, which is no local of the algorithm"
-                    )));
+                if self.locals.contains(target) {
+                    return self.set(target, expr, state, proven);
                 }
-                self.set(target, expr, state, proven)
+                match target.split_once('.') {
+                    Some((record, field)) if self.records.contains(record) => {
+                        self.set_field(record, field, expr, state, proven)
+                    }
+                    _ => Err(unwritten(format!(
+                        "an assignment to `{target}`, which is no local of the algorithm and no \
+                         field of a record local of it"
+                    ))),
+                }
             }
             AlgorithmStmt::Append { target, expr, .. } => {
                 self.append(target.trim(), expr, state, proven)
@@ -648,9 +692,11 @@ impl Body<'_, '_> {
                     })
                     .text)
             }
-            AlgorithmStmt::RecordVar { name, .. } | AlgorithmStmt::RecordFromCall { name, .. } => {
-                Err(unwritten(format!("the record local `{name}`")))
+            AlgorithmStmt::RecordVar { name, fields, .. } => {
+                self.built(name, fields, state, proven)
             }
+            // A record a call answers is held whole, as the call answers it.
+            AlgorithmStmt::RecordFromCall { name, init, .. } => self.set(name, init, state, proven),
             AlgorithmStmt::UnionVar { name, .. } | AlgorithmStmt::UnionCopied { name, .. } => {
                 Err(unwritten(format!("the union local `{name}`")))
             }
@@ -680,6 +726,73 @@ impl Body<'_, '_> {
         Ok(self
             .sequence(vec![printed], |values| {
                 Printed::value(format!("[{state} EXCEPT !.vars.{name} = {}]", values[0]))
+            })
+            .as_answer())
+    }
+
+    /// The record local `name` built whole from its `<sce:set>` children
+    /// (SCE_FORGE.md section 4.12): each field of its schema, in the schema's
+    /// order as every lane writes them, the value the `<sce:set>` of its name
+    /// computes, held to the field's kind. The first that fails ends the
+    /// body, and nothing is declared.
+    fn built(
+        &mut self,
+        name: &str,
+        sets: &[RecordFieldInit],
+        state: &str,
+        proven: &Facts,
+    ) -> Result<String, String> {
+        let Held::Record { fields, .. } = self.held(name)? else {
+            return Err(format!("`{name}` is no record local of the algorithm"));
+        };
+        let mut built = Vec::with_capacity(fields.len());
+        for (field, kind) in &fields {
+            let Some(set) = sets.iter().find(|set| set.name == *field) else {
+                return Err(format!(
+                    "the record local `{name}` gives its field `{field}` no value"
+                ));
+            };
+            built.push((field.clone(), self.value(kind, &set.expr, proven)?));
+        }
+        let printed = self.print(&Computation::Record(built), state);
+        Ok(self
+            .sequence(vec![printed], |values| {
+                Printed::value(format!("[{state} EXCEPT !.vars.{name} = {}]", values[0]))
+            })
+            .as_answer())
+    }
+
+    /// The field `field` of the record local `record` given the value `text`
+    /// computes, held to the field's kind: the record with that field
+    /// changed and every other as it was.
+    fn set_field(
+        &mut self,
+        record: &str,
+        field: &str,
+        text: &str,
+        state: &str,
+        proven: &Facts,
+    ) -> Result<String, String> {
+        let kind = match self.held(record)? {
+            Held::Record { fields, .. } => fields
+                .into_iter()
+                .find(|(name, _)| name == field)
+                .map(|(_, kind)| kind),
+            _ => None,
+        };
+        let Some(kind) = kind else {
+            return Err(unwritten(format!(
+                "an assignment to `{record}.{field}`, which is no field of the record local"
+            )));
+        };
+        let value = self.value(&kind, text, proven)?;
+        let printed = self.print(&value, state);
+        Ok(self
+            .sequence(vec![printed], |values| {
+                Printed::value(format!(
+                    "[{state} EXCEPT !.vars.{record}.{field} = {}]",
+                    values[0]
+                ))
             })
             .as_answer())
     }
@@ -771,10 +884,42 @@ impl Body<'_, '_> {
         Ok(self.folded(&fold, &step, "", u64::from(max_iter) + 1, state))
     }
 
+    /// A `<sce:foreach>` over the list `source`, a parameter, holds: a fold
+    /// over the list itself (Apalache's `ApaFoldSeqLeft`), each pass binding
+    /// `item` to the next element, of the type `elem`, and running the body, a
+    /// pass after one that failed or returned leaving the answer as it was.
+    /// No statement of a body writes a list a parameter takes, so the walk
+    /// is as long as the argument and needs no bound of its own.
+    fn foreach_list(
+        &mut self,
+        item: &str,
+        source: &str,
+        elem: &str,
+        body: &[AlgorithmStmt],
+        state: &str,
+        proven: &Facts,
+    ) -> Result<String, String> {
+        let facts = narrowing::loop_entry(proven, body);
+        let Fold { pass, acc, turn } = self.fold();
+        let now = self.fresh("Now");
+        let ran = self.fresh("Ran");
+        let ran_body = self.block(body, &now, &facts)?;
+        let accumulator = format!("{{at: {}, going: Bool}}", self.answer_type);
+        Ok(format!(
+            "(LET \\* @type: ({accumulator}, {elem}) => {accumulator};\n        \
+             {pass}({acc}, {turn}) == IF ~{acc}.going THEN {acc} ELSE LET {now} == \
+             [ValueOf({acc}.at) EXCEPT !.vars.{item} = {turn}]\n            {ran} == \
+             {ran_body}\n            IN [at |-> {ran}, going |-> IF IsOk({ran}) THEN \
+             ~ValueOf({ran}).done ELSE FALSE]\n    \
+             IN ApaFoldSeqLeft({pass}, [at |-> Ok({state}), going |-> TRUE], \
+             {state}.vars.{source}).at)"
+        ))
+    }
+
     /// A `<sce:foreach>` over the byte string `source` holds when it starts: a
     /// fold of as many passes as its bound, each binding `item` to the next byte
     /// and running the body, ending past its last byte and where a pass fails
-    /// or returns.
+    /// or returns. One over a list is [`Self::foreach_list`].
     fn foreach(
         &mut self,
         item: &str,
@@ -791,11 +936,11 @@ impl Body<'_, '_> {
                      no bound holds its passes"
                 ))
             }
-            _ => {
-                return Err(unwritten(format!(
-                    "<sce:foreach in=\"{source}\">, a walk over a value that is no byte string"
-                )))
+            Some(Held::List { elem, .. }) => {
+                let elem = elem.snowcat();
+                return self.foreach_list(item, source, &elem, body, state, proven);
             }
+            _ => return Err(unwalked(item, source)),
         };
         if bound == 0 {
             return Ok(format!("Ok({state})"));
@@ -971,5 +1116,141 @@ impl Body<'_, '_> {
     /// A name no other definition of the module takes.
     fn fresh(&mut self, what: &str) -> String {
         Printer::new(self.prefix, &mut *self.fresh).fresh(what)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::SCXMLParser;
+
+    /// The algorithms the fixture `name` of the static data model imports and
+    /// calls, written as `sce-codegen model` writes them.
+    fn translated(name: &str) -> Translated {
+        let dir = format!(
+            "{}/tests/fixtures/static_datamodel",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let path = format!("{dir}/{name}");
+        let mut model = SCXMLParser::new()
+            .parse_file(&path)
+            .expect("the fixture is valid as a file is");
+        crate::analyzer::analyze(&mut model, &path);
+        let mut fresh = 0;
+        translate(&model, Path::new(&dir), "Doc", &mut fresh)
+    }
+
+    /// The operator the callee `alias` of `written` is written as.
+    fn operator(written: &Translated, alias: &str) -> String {
+        match written.callees.get(alias) {
+            Some(Ok(callee)) => callee.operator.clone(),
+            other => panic!("`{alias}` has no operator: {other:?}\n{}", written.text),
+        }
+    }
+
+    /// docs/adr/0156, D17, over the fixture every lane runs: a record local
+    /// is the record its `<sce:set>` children build, each field in the
+    /// schema's order, an assignment to a field of it leaves every other
+    /// field as it was, and the local returned by name is returned whole.
+    /// Turns red if a record local is refused (`Body::built`), a field's
+    /// assignment is refused or writes the whole local (`Body::set_field`),
+    /// or the operator loses the record it answers.
+    #[test]
+    fn a_record_local_is_built_whole_and_written_by_field() {
+        let written = translated("static_record_call.scxml");
+        assert_eq!(operator(&written, "LineOf"), "DocAlgorithm_ledger_line");
+        assert_eq!(operator(&written, "Larger"), "DocAlgorithm_ledger_larger");
+        for expected in [
+            "\\* @type: (Int, Int) => Ok({amount: Int, id: Int}) | Fail(Str) | Beyond(UNIT);\n\
+             DocAlgorithm_ledger_line(",
+            " EXCEPT !.vars.out = [id |-> ",
+            ".vars.id, amount |-> ",
+            ".vars.amount]])",
+            " EXCEPT !.vars.out.id = ",
+            ".vars.b.id])",
+            " EXCEPT !.vars.out.amount = ",
+            ".vars.out])",
+        ] {
+            assert!(
+                written.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.text
+            );
+        }
+    }
+
+    /// docs/adr/0156, D17, over the fixture every lane runs: a list a
+    /// parameter takes is the sequence of its elements, of any bound, and a
+    /// walk over it is a fold over the list itself, each pass binding the
+    /// item to the next element. Turns red if a list parameter is refused
+    /// (`parameter_kind`), the walk is refused or given a count of passes of
+    /// its own (`Body::foreach_list`), or the item is bound to an index.
+    #[test]
+    fn a_list_a_parameter_takes_is_walked_by_a_fold_over_it() {
+        let written = translated("static_list_call.scxml");
+        assert_eq!(operator(&written, "Has"), "DocAlgorithm_ledger_has");
+        assert_eq!(operator(&written, "Above"), "DocAlgorithm_ids_above");
+        for expected in [
+            "\\* @type: (Seq({amount: Int, id: Int}), Int) => Ok(Bool) | Fail(Str) | \
+             Beyond(UNIT);\nDocAlgorithm_ledger_has(",
+            "\\* @type: (Seq(Int), Int) => Ok(Bool) | Fail(Str) | Beyond(UNIT);\n\
+             DocAlgorithm_ids_above(",
+            "going: Bool}, {amount: Int, id: Int}) => {at: ",
+            "going: Bool}, Int) => {at: ",
+            " EXCEPT !.vars.e = DocTurn",
+            " EXCEPT !.vars.id = DocTurn",
+            ".vars.entries).at)",
+            ".vars.ids).at)",
+            "IN ApaFoldSeqLeft(DocLoop",
+        ] {
+            assert!(
+                written.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.text
+            );
+        }
+        assert!(!written.text.contains("Repeat("), "{}", written.text);
+    }
+
+    /// docs/adr/0156, D17: a list an algorithm returns or builds in a local
+    /// has no form in a body yet, so the algorithm has no operator and says
+    /// why, while the algorithms beside it that walk a list and build a
+    /// record are written, a field of a record local written inside the walk
+    /// among them. Turns red if a list a body builds is written as a
+    /// parameter's is, or the refusal of one algorithm refuses the others.
+    #[test]
+    fn a_list_a_body_returns_is_refused_by_name_beside_the_ones_written() {
+        let written = translated("static_state_algorithm.scxml");
+        match written.callees.get("AddEntry") {
+            Some(Err(why)) => {
+                assert!(
+                    why.starts_with("the algorithm `ledger_add`: a return of type `list<")
+                        && why.ends_with(
+                            ": a list, whose form (docs/adr/0156, D17) no translation writes yet"
+                        ),
+                    "{why}"
+                );
+            }
+            other => panic!("expected `AddEntry` refused, got {other:?}"),
+        }
+        for alias in ["TotalOf", "AmountOf", "Bump", "IdSum"] {
+            assert!(
+                operator(&written, alias).starts_with("DocAlgorithm_ledger_"),
+                "{alias}"
+            );
+        }
+        for expected in [
+            " EXCEPT !.vars.t = [count |-> 0, sum |-> 0]])",
+            " EXCEPT !.vars.t.count = ",
+            " EXCEPT !.vars.t.sum = ",
+            " EXCEPT !.vars.next = ValueOf(DocAnswer",
+            "Ok([count |-> ValueOf(DocAnswer",
+        ] {
+            assert!(
+                written.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.text
+            );
+        }
     }
 }
