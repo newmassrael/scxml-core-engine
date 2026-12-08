@@ -63,8 +63,8 @@ PY
 
 mutation_case "a delayed external send waits without the name it was sent under" <<'PY'
 edit("backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
-     "if (sendEvent != null) scheduleSend(\"__send_1\", 20L, sendEvent, EventMetadata.sentBy(sessionId, sendId = \"__send_1\", data = sendData).copy(name = arrivalNameOf(sendEvent, sendEventName)))",
-     "if (sendEvent != null) scheduleSend(\"__send_1\", 20L, sendEvent, EventMetadata.sentBy(sessionId, sendId = \"__send_1\", data = sendData))")
+     "if (sendEvent != null) scheduleSend(\"__send_1\", 20000L, sendEvent, EventMetadata.sentBy(sessionId, sendId = \"__send_1\", data = sendData).copy(name = arrivalNameOf(sendEvent, sendEventName)))",
+     "if (sendEvent != null) scheduleSend(\"__send_1\", 20000L, sendEvent, EventMetadata.sentBy(sessionId, sendId = \"__send_1\", data = sendData))")
 PY
 
 mutation_case "an immediate internal send does not carry the name it was sent under" <<'PY'
@@ -75,6 +75,6 @@ PY
 
 mutation_case "a delayed internal send waits without the name it was sent under" <<'PY'
 edit("backends/kotlin/tests/src/main/kotlin/com/sce/integration/a_computed_event_name_is_matched_like_any_other/a_computed_event_name_is_matched_like_any_otherSm.kt",
-     "if (sendEvent != null) scheduleInternalSend(\"__send_3\", 20L, sendEvent, EventMetadata.internal(sendData).copy(name = arrivalNameOf(sendEvent, sendEventName)))",
-     "if (sendEvent != null) scheduleInternalSend(\"__send_3\", 20L, sendEvent, EventMetadata.internal(sendData))")
+     "if (sendEvent != null) scheduleInternalSend(\"__send_3\", 20000L, sendEvent, EventMetadata.internal(sendData).copy(name = arrivalNameOf(sendEvent, sendEventName)))",
+     "if (sendEvent != null) scheduleInternalSend(\"__send_3\", 20000L, sendEvent, EventMetadata.internal(sendData))")
 PY
