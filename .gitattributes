@@ -4,3 +4,11 @@
 # were written with, whatever a Windows clone's `core.autocrlf` says. `text=auto` keeps
 # git's own detection of binary files in force.
 /sce-specs/** text=auto eol=lf
+
+# The consumer migration record is a file every landing appends a section to. Two branches that
+# each append meet at its end, which a line merge reports as a conflict though neither changed
+# what the other wrote, and the landing queue then returns every waiting item each time one lands
+# (2026-12-08: items 817, 818 and 819 after 816). `merge=union` keeps the lines of both sides, the
+# target's first. It is for this file alone: a union of two edits of the same lines keeps both, so
+# a section is corrected by a commit that follows it, as the record asks anyway.
+/docs/SCE_CODEC_CONSUMER_MIGRATION.md merge=union
