@@ -785,7 +785,7 @@ fn a_c11_post_keeps_a_lent_byte_string_as_its_bytes_in_the_slot() {
          link_events_notes_row_make_noted_note(&input->as.event.payload.as.noted_note, \
          posted->instance, posted->received,\n                posted->header);\n";
     let kept =
-        "        link_events_notes_row_keep_noted_note(&input->as.event.payload.as.noted_note, \
+        "        link_events_notes_link_row_keep_noted_note(&input->as.event.payload.as.noted_note, \
          input->as.event.data);\n        break;\n";
     for written in [posted, kept] {
         assert!(
@@ -799,7 +799,7 @@ fn a_c11_post_keeps_a_lent_byte_string_as_its_bytes_in_the_slot() {
     );
     let keep = c11_function(
         &c11,
-        "SCE_SM_FN static void link_events_notes_row_keep_noted_note(\
+        "SCE_SM_FN static void link_events_notes_link_row_keep_noted_note(\
          link_events_notes_noted_note_payload_t *_row, char *slot) {",
     );
     assert!(
@@ -817,12 +817,15 @@ fn a_c11_post_keeps_a_lent_byte_string_as_its_bytes_in_the_slot() {
         c11.contains(
             "SCE_STATIC_ASSERT((size_t)LINK_EVENTS_NOTES_DATA_LEN > (size_t)4u,\n                  \
              \"the slot of _event.data holds the byte strings a posted row lends\");\n\
-             SCE_SM_FN static void link_events_notes_row_keep_noted_note("
+             SCE_SM_FN static void link_events_notes_link_row_keep_noted_note("
         ),
         "the build holds the slot to the bytes the writer copies into it:\n{c11}"
     );
     // Each holder copies what the record counts.
-    let counted = c11_function(&c11, "SCE_SM_FN static bool link_events_notes_event_kept(");
+    let counted = c11_function(
+        &c11,
+        "SCE_SM_FN static bool link_events_notes_link_event_kept(",
+    );
     assert!(
         counted.contains(
             "    switch (src->payload.tag) {\n    \
@@ -844,7 +847,7 @@ fn a_c11_post_keeps_a_lent_byte_string_as_its_bytes_in_the_slot() {
     assert!(
         holder.contains(
             "    size_t len = 0u;\n    \
-             if (!link_events_notes_event_kept(src, &len)) {\n        return false;\n    }\n    \
+             if (!link_events_notes_link_event_kept(src, &len)) {\n        return false;\n    }\n    \
              if (len >= sizeof(dst->data)) {\n        return false;\n    }\n"
         ) && holder.ends_with(
             "    memcpy(dst->data, data, len);\n    dst->data[len] = '\\0';\n    return true;"
@@ -858,7 +861,7 @@ fn a_c11_post_keeps_a_lent_byte_string_as_its_bytes_in_the_slot() {
     // The take aims the views, before the event's data is bound.
     let aim = c11_function(
         &c11,
-        "SCE_SM_FN static void link_events_notes_aim_kept(link_events_notes_t *sm) {",
+        "SCE_SM_FN static void link_events_notes_link_aim_kept(link_events_notes_t *sm) {",
     );
     assert!(
         aim.ends_with(
@@ -871,7 +874,7 @@ fn a_c11_post_keeps_a_lent_byte_string_as_its_bytes_in_the_slot() {
         "the view is aimed at the slot of the machine's current external event:\n{aim}"
     );
     let aimed = c11
-        .find("        link_events_notes_aim_kept(sm);\n")
+        .find("        link_events_notes_link_aim_kept(sm);\n")
         .expect("the take aims the views");
     let taken = c11[..aimed]
         .rfind("event_queue_pop(sm, &sm->external_queue, &sm->current_external)")
@@ -884,7 +887,7 @@ fn a_c11_post_keeps_a_lent_byte_string_as_its_bytes_in_the_slot() {
         "the views are aimed once the machine holds the record, before a reader is bound:\n{between}"
     );
     assert_eq!(
-        c11.matches("link_events_notes_aim_kept(sm);").count(),
+        c11.matches("link_events_notes_link_aim_kept(sm);").count(),
         c11.matches("event_queue_pop(sm, &sm->external_queue, &sm->current_external)")
             .count(),
         "once where an external event is taken, and nowhere else: no event of the internal \
@@ -1136,7 +1139,10 @@ fn a_c11_entry_keeps_the_byte_strings_a_record_lends_end_to_end() {
         c11.contains("SCE_STATIC_ASSERT((size_t)LINK_EVENTS_NOTES_DATA_LEN > (size_t)12u,\n"),
         "the slot is held to the sum of the bounds:\n{c11}"
     );
-    let counted = c11_function(&c11, "SCE_SM_FN static bool link_events_notes_event_kept(");
+    let counted = c11_function(
+        &c11,
+        "SCE_SM_FN static bool link_events_notes_link_event_kept(",
+    );
     assert!(
         counted.contains(
             "        size_t kept = 0u;\n        \
@@ -1150,7 +1156,7 @@ fn a_c11_entry_keeps_the_byte_strings_a_record_lends_end_to_end() {
     );
     let keep = c11_function(
         &c11,
-        "SCE_SM_FN static void link_events_notes_row_keep_noted_note(",
+        "SCE_SM_FN static void link_events_notes_link_row_keep_noted_note(",
     );
     assert!(
         keep.ends_with(
@@ -1169,7 +1175,7 @@ fn a_c11_entry_keeps_the_byte_strings_a_record_lends_end_to_end() {
     );
     let aim = c11_function(
         &c11,
-        "SCE_SM_FN static void link_events_notes_aim_kept(link_events_notes_t *sm) {",
+        "SCE_SM_FN static void link_events_notes_link_aim_kept(link_events_notes_t *sm) {",
     );
     assert!(
         aim.contains(

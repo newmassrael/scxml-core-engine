@@ -2968,7 +2968,7 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_event_keep_
    string may hold a NUL. The data of any other event is a text, counted to its
    NUL. False for a record whose counts no post wrote: one past the bound of
    its field, or bytes with nowhere to read them from. */
-SCE_SM_FN static bool {{ csym_prefix }}{{ model.name }}_event_kept(
+SCE_SM_FN static bool {{ csym_prefix }}{{ model.name }}_link_event_kept(
         const {{ csym_prefix }}{{ model.name }}_event_with_meta_t *src, size_t *len) {
     switch (src->payload.tag) {
 {% for row in link_coupling.kept %}
@@ -3004,7 +3004,7 @@ SCE_SM_FN static SCE_C_UNUSED bool {{ csym_prefix }}{{ model.name }}_event_keep(
     const char *data = src->data != NULL ? src->data : "";
 {% if keeps_bytes %}
     size_t len = 0u;
-    if (!{{ csym_prefix }}{{ model.name }}_event_kept(src, &len)) {
+    if (!{{ csym_prefix }}{{ model.name }}_link_event_kept(src, &len)) {
         return false;
     }
 {% else %}
@@ -4968,9 +4968,9 @@ SCE_SM_FN static bool {{ _sm }}_row_held(const {{ _sm }}_t *sm) {
    there until it takes the next: a row of a link whose record holds a byte
    string lent, which a post kept with the bytes of each end to end in the
    order the record declares them. The entry held each count to the bound of
-   its field and their sum to the slot where it copied them (`_event_kept`).
-   Nothing for any other event. */
-SCE_SM_FN static void {{ _sm }}_aim_kept({{ _sm }}_t *sm) {
+   its field and their sum to the slot where it copied them
+   (`_link_event_kept`). Nothing for any other event. */
+SCE_SM_FN static void {{ _sm }}_link_aim_kept({{ _sm }}_t *sm) {
     const uint8_t *at = (const uint8_t *)sm->current_external.data;
     switch (sm->pending_payload.tag) {
 {% for row in link_coupling.kept %}
@@ -8998,12 +8998,12 @@ typedef struct {
    record declares them, and a NUL after them. Each view keeps its count and
    is aimed nowhere, so no holder of the entry keeps a pointer into the
    poster's bytes or into another holder: the machine aims each at its own
-   slot where it takes the event (`_aim_kept`). `{{ row.fits }}`
+   slot where it takes the event (`_link_aim_kept`). `{{ row.fits }}`
    held each count to the bound of its field, and the slot of a build with an
    inbox holds the sum of those bounds and the NUL. */
 SCE_STATIC_ASSERT((size_t){{ data_slot.name }} > (size_t){{ row.lent_max_len }}u,
                   "the slot of _event.data holds the byte strings a posted row lends");
-SCE_SM_FN static void {{ _sm }}_row_keep_{{ row.member }}({{ row.payload }} *_row, char *slot) {
+SCE_SM_FN static void {{ _sm }}_link_row_keep_{{ row.member }}({{ row.payload }} *_row, char *slot) {
     size_t at = 0u;
 {% for lent in row.lent %}
     if (_row->{{ lent.id }}.len != 0u) {
@@ -9042,8 +9042,8 @@ SCE_SM_FN static void {{ _sm }}_row_keep_{{ row.member }}({{ row.payload }} *_ro
 {% else %}
    A record that holds a byte string as a view of the pump's bytes is kept
    with the bytes: they are the pump's again once the post returns, so the
-   slot holds them beside the record (`_row_keep_<event>`), the one copy a
-   post makes of a byte string. */
+   slot holds them beside the record (`_link_row_keep_<event>`), the one
+   copy a post makes of a byte string. */
 {% endif %}
 SCE_SM_FN static void {{ _sm }}_post_write_{{ k.name }}(void *slot, const void *context) {
     {{ _sm }}_inbox_input_t *const input = ({{ _sm }}_inbox_input_t *)slot;
@@ -9072,7 +9072,7 @@ SCE_SM_FN static void {{ _sm }}_post_write_{{ k.name }}(void *slot, const void *
 {% elif row.lent %}
         /* The slot keeps the bytes the record's views name beside the record:
            they are the poster's again once this returns. */
-        {{ _sm }}_row_keep_{{ row.member }}(&input->as.event.payload.as.{{ row.member }}, input->as.event.data);
+        {{ _sm }}_link_row_keep_{{ row.member }}(&input->as.event.payload.as.{{ row.member }}, input->as.event.data);
 {% endif %}
 {% endif %}
         break;
