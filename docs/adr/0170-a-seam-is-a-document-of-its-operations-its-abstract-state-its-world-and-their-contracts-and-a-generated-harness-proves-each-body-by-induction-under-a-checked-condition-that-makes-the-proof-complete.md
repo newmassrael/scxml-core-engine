@@ -31,6 +31,9 @@
 - Amended 2026-12-08: eleven decisions a C11 machine that calls a seam needed: the checked caller in the seam's C11
   header, the start site, the delivery of its outcome and an action's call (section "Amended for a C11 machine that
   calls a seam").
+- Amended 2026-12-08: the completion of a call of a seam keeps the marks (`sce:sensitivity`) of the record its
+  operation answers (section "Amended 2026-12-08: the completion of a call keeps the marks of the record it
+  carries").
 - Amended by: ADR 0197 (2026-12-07): D5 clause 5's shared seam is declared, placed by the deployment and judged by
   linearizability to its contract module, by a monitor the generator writes or a body proved as ADR 0147 proves the
   door.
@@ -1679,3 +1682,37 @@ held by `c11_unit_seam_call` (`backends/c/tests/unit/seam_call_test.c`) and the 
 late clock, by `c11_integration_a_statechart_calls_a_seam`
 (`backends/c/tests/integration/test_a_statechart_calls_a_seam.c`), on the statecharts `shop` and `desk` the Rust lane
 runs.
+
+## Amended 2026-12-08: the completion of a call keeps the marks of the record it carries
+
+Item 6 of the amendment of 2026-12-07 carries a record an operation answers field by field: the build derives the
+completion's record from the fields of the record the seam's document names. It derived each field from its type
+alone, so a field its schema marks (`sce:sensitivity`, ADR 0109 D14) reached `_event.data` with no mark, and a
+`<log>` of the bytes `sce:std/crypto/random_source.scxml` draws, which `random_drawn` marks secret, wrote them in the
+clear. Decided by the standing rule, with what each rests on:
+
+1. **A field of the completion is the declared field, carried on.** The completion's record takes each field's type
+   and its mark from the declaration of the record the operation answers, read in one place
+   (`forge::seam::ResultRecord::of`, through `sensitivity::field_marks`, the reading `Marks::note` makes of an imported
+   schema). ADR 0109 D14 puts a mark on the schema so that it is declared once and followed by type; a second
+   declaration of the same field that dropped it is what the rule is there to prevent.
+2. **The marks are held under the derived record's identity.** A mark is found by the identity of the record a place
+   holds (`sensitivity::Marks`). The completion is a record of its own (`sce:seam-result#<id>`), so
+   `seam_call::resolve` holds its marks under that identity beside the marks the imports were read with
+   (`SCXMLModel::imported_marks`), and every judgement of a mark reads it as it reads an imported schema's: the
+   marker a `<log>` writes (ADR 0109, Open question 9), the read a secret request field is given from (ADR 0193, D6),
+   and the TTCN-3 export's log.
+3. **One lowering, every lane.** The marker is written where the expression is lowered, before any lane, so Rust and
+   C11 write the same text, and so does each lane that comes to call a seam.
+4. **What has no mark.** A value an operation answers that is no record is the completion's one field `result`, and
+   a parameter is a field of the request: a seam's document declares a type for each and no mark, so neither has
+   one. A value that is a secret is answered in a record that marks it.
+
+**Progress (2026-12-08).** Held by `forge::seam_call::tests::a_derived_record_keeps_the_marks_of_the_fields_it_takes`
+and, in `sce-build/tests/a_statechart_calls_a_seam.rs`, by
+`a_log_of_a_marked_field_of_a_completion_writes_its_marker` (Rust and C11),
+`a_completion_of_an_unmarked_record_logs_every_field_as_it_is` and
+`the_bytes_the_standard_random_source_draws_are_secret_in_a_log` (Rust and C11); each step of the carrying is a
+mutant of `sce-build/tests/mutations/a_completion_keeps_the_marks_of_its_record.cases`. A `<send>` that carries a
+marked value to a place of no mark is judged by no rule of this tree: the judgements of a mark are the marker a
+`<log>` writes and the read a secret request field takes (ADR 0193, D6), and this amendment adds none.

@@ -307,10 +307,7 @@ pub(super) fn result_records(imports: &[ImportContext]) -> BTreeMap<String, Resu
             let record = import.record_type.as_ref()?;
             Some((
                 import.alias.clone(),
-                ResultRecord {
-                    document: record.name.clone(),
-                    fields: record.fields.clone(),
-                },
+                ResultRecord::of_types(record.name.clone(), record.fields.clone()),
             ))
         })
         .collect()

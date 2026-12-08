@@ -274,6 +274,9 @@ fn resolve_one(
                 ValueType::Scalar(count_type(query.result.total_bits)),
             ),
         ],
+        // The value's own two fields are the build's; a field of a row keeps
+        // the mark its schema declares, under the row's own identity.
+        &crate::forge::sensitivity::FieldMarks::new(),
         TypeScope {
             records: [(row.0.clone(), row.1)].into_iter().collect(),
             ..TypeScope::default()

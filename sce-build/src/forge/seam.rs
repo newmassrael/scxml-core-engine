@@ -267,10 +267,18 @@ pub(crate) struct ResultRecord {
     pub(crate) document: String,
     /// Each field, by its id, and its type.
     pub(crate) fields: Vec<(String, ValueType)>,
+    /// The marks the document declares on its fields (`sce:sensitivity`,
+    /// docs/adr/0109, D14), by field id: what the completion of a call that
+    /// answers the record holds each field under
+    /// ([`crate::forge::seam_call::resolve`]), so that a value a seam answers
+    /// in a marked field is a marked value where a statechart reads it. Empty
+    /// for a record no document was read for ([`Self::of_types`]).
+    pub(crate) marks: crate::forge::sensitivity::FieldMarks,
 }
 
 impl ResultRecord {
-    /// The record `schema` declares.
+    /// The record `schema` declares: each field's type and its mark, read
+    /// from the field's declaration here and nowhere else.
     fn of(schema: &EventSchemaModel) -> Self {
         Self {
             document: schema.name.clone(),
@@ -279,6 +287,19 @@ impl ResultRecord {
                 .iter()
                 .map(|f| (f.id.clone(), f.sce_type.clone()))
                 .collect(),
+            marks: crate::forge::sensitivity::field_marks(schema),
+        }
+    }
+
+    /// The record of the document `document` as its fields' types alone,
+    /// `fields`: what a seam's unit and its harnesses are written from, which
+    /// name a field's type and read no mark, since a mark is a rule of what a
+    /// statechart writes of a value and a unit writes none.
+    pub(crate) fn of_types(document: String, fields: Vec<(String, ValueType)>) -> Self {
+        Self {
+            document,
+            fields,
+            marks: crate::forge::sensitivity::FieldMarks::new(),
         }
     }
 }

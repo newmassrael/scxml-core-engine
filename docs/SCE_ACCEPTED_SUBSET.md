@@ -3539,6 +3539,12 @@ no request record and no completion function for the host, and queues the
 outcome itself; a text or a byte string a C body answers is read within the
 bound the operation declares.
 
+Amended by: ADR 0170 (the amendment of 2026-12-08 on the marks of a
+completion): a field of the completion of a call that answers a record keeps
+the mark (`sce:sensitivity`) the record's schema declares on it, so
+`_event.data.<field>` of a marked field is a marked value wherever a mark is
+judged (a `<log>` writes its marker, docs/adr/0109).
+
 Amended by: ADR 0170 (the amendment for the first seam written above
 another, item 1): a call carries an enumeration as a parameter and as the
 result. The statechart imports the enumeration from the document the seam

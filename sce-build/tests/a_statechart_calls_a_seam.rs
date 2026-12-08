@@ -1430,3 +1430,200 @@ fn the_c11_machine_builds_a_records_completion_field_by_field() {
         "the completion of a record holds no `result` field:\n{code}"
     );
 }
+
+/// A record that marks two of its fields (docs/adr/0109, D14): the subject
+/// names a person, the token is never written, and the code is of no mark.
+const VERDICT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="verdict"
+       sce:event-name="vault.opened">
+  <datamodel>
+    <data id="subject" sce:type="string[16]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="token" sce:type="bytes[8]" sce:direction="in" sce:sensitivity="secret"/>
+    <data id="code" sce:type="uint16" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// [`VERDICT`] with no mark.
+fn unmarked_verdict() -> String {
+    VERDICT
+        .replace(r#" sce:sensitivity="personal""#, "")
+        .replace(r#" sce:sensitivity="secret""#, "")
+}
+
+/// A seam whose operation `open` answers the record [`VERDICT`].
+const VAULT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="vault">
+  <sce:import kind="event-schema" src="verdict.scxml" as="verdict"/>
+  <sce:operation name="open" result="record:verdict">
+    <sce:param name="key" type="uint16"/>
+  </sce:operation>
+</scxml>
+"#;
+
+/// A `sce-static` statechart that calls `vault.open` and logs each field of
+/// the completion, each `<log>` on a row of its own, its label naming what it
+/// logs: the personal subject, the length of the secret token, and the code.
+const VAULT_CALLER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="asking" datamodel="sce-static" name="caller">
+  <sce:import kind="seam" src="vault.scxml" as="vault"/>
+  <datamodel>
+    <data id="key" sce:type="uint16" expr="7"/>
+  </datamodel>
+  <state id="asking">
+    <invoke type="sce:seam" id="open" sce:operation="vault.open">
+      <param name="key" expr="key"/>
+    </invoke>
+    <transition event="done.invoke.open" target="opened">
+      <log label="logged_subject" expr="_event.data.subject"/>
+      <log label="logged_token" expr="len(_event.data.token)"/>
+      <log label="logged_code" expr="_event.data.code"/>
+    </transition>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="opened"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>
+"#;
+
+/// The rows of `code` that hold `label`.
+fn rows<'c>(code: &'c str, label: &str) -> Vec<&'c str> {
+    code.lines().filter(|row| row.contains(label)).collect()
+}
+
+/// What the Rust lane and the C11 lane write for [`VAULT_CALLER`] beside
+/// [`VAULT`] and `verdict`, the record its operation answers: each lane's name
+/// with its code.
+fn vault_callers(verdict: &str) -> Vec<(&'static str, String)> {
+    let beside = [("vault.scxml", VAULT), ("verdict.scxml", verdict)];
+    vec![
+        (
+            "rust",
+            generated_rust_beside(&beside, &[], VAULT_CALLER)
+                .unwrap_or_else(|why| panic!("the Rust machine is written:\n{why}")),
+        ),
+        (
+            "c11",
+            generated_c11_beside(&beside, VAULT_CALLER)
+                .unwrap_or_else(|why| panic!("the C11 machine is written:\n{why}")),
+        ),
+    ]
+}
+
+/// docs/adr/0109, D14, held of the completion of a call of a seam (docs/adr/0170,
+/// the amendment of 2026-12-08 on the marks of a completion): a field of
+/// `_event.data` keeps the mark the record the operation answers declares on
+/// it, so a `<log>` of the personal subject writes `sce-personal` and one of a
+/// value computed from the secret token writes `sce-secret`, on every lane that
+/// calls a seam, while the unmarked code is logged as it is. Red if
+/// `forge::seam::ResultRecord::of` reads no mark, if `seam_call`'s `judge`
+/// derives the completion with none, or if `seam_call::resolve` does not hold
+/// the derived record's marks under its identity
+/// (`SCXMLModel::imported_marks`): each wrote the subject and the token's
+/// length in the clear.
+#[test]
+fn a_log_of_a_marked_field_of_a_completion_writes_its_marker() {
+    for (lane, code) in vault_callers(VERDICT) {
+        for (label, marker) in [
+            ("logged_subject", "sce-personal"),
+            ("logged_token", "sce-secret"),
+        ] {
+            let held = rows(&code, label);
+            assert!(
+                held.iter().any(|row| row.contains(marker)),
+                "{lane}: `{label}` is logged as `{marker}`; its rows:\n{}",
+                held.join("\n")
+            );
+        }
+        let plain = rows(&code, "logged_code");
+        assert!(
+            !plain.is_empty()
+                && plain
+                    .iter()
+                    .all(|row| !row.contains("sce-secret") && !row.contains("sce-personal")),
+            "{lane}: the code is logged as it is; its rows:\n{}",
+            plain.join("\n")
+        );
+    }
+}
+
+/// The control of the case above: the same call of the same seam, whose record
+/// marks no field, logs every field as it is. What the marker rests on is the
+/// record's own declaration and nothing of the call.
+#[test]
+fn a_completion_of_an_unmarked_record_logs_every_field_as_it_is() {
+    for (lane, code) in vault_callers(&unmarked_verdict()) {
+        assert!(
+            !code.contains("sce-secret") && !code.contains("sce-personal"),
+            "{lane}: no marker where the record marks no field:\n{code}"
+        );
+    }
+}
+
+/// A `sce-static` statechart that draws bytes from the standard source of
+/// random bytes and logs how many it was given, and how many it asked for.
+const DRAWER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="drawing" datamodel="sce-static" name="caller">
+  <sce:import kind="seam" src="sce:std/crypto/random_source.scxml" as="random"/>
+  <sce:import kind="enum" src="sce:std/crypto/random_outcome.scxml" as="outcome"/>
+  <datamodel>
+    <data id="want" sce:type="uint16" expr="16"/>
+  </datamodel>
+  <state id="drawing">
+    <invoke type="sce:seam" id="draw" sce:operation="random.draw">
+      <param name="length" expr="want"/>
+    </invoke>
+    <transition event="done.invoke.draw" cond="_event.data.outcome === outcome.drawn" target="drawn">
+      <log label="logged_drawn" expr="len(_event.data.bytes)"/>
+      <log label="logged_asked" expr="want"/>
+    </transition>
+    <transition event="done.invoke.draw" cond="_event.data.outcome !== outcome.drawn" target="refused"/>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="drawn"/>
+  <final id="refused"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>
+"#;
+
+/// The standard seam `sce:std/crypto/random_source.scxml` answers the record
+/// `random_drawn`, which marks the bytes it drew secret: a statechart that
+/// logs a value computed from them writes `sce-secret`, and what it asked for
+/// is logged as it is. Red for the reasons of
+/// [`a_log_of_a_marked_field_of_a_completion_writes_its_marker`], on the record
+/// of the standard library.
+#[test]
+fn the_bytes_the_standard_random_source_draws_are_secret_in_a_log() {
+    let lanes = [
+        (
+            "rust",
+            generated_rust_beside(&[], &[], DRAWER).expect("the Rust machine is written"),
+        ),
+        (
+            "c11",
+            generated_c11_beside(&[], DRAWER).expect("the C11 machine is written"),
+        ),
+    ];
+    for (lane, code) in lanes {
+        let drawn = rows(&code, "logged_drawn");
+        assert!(
+            drawn.iter().any(|row| row.contains("sce-secret")),
+            "{lane}: the length of the drawn bytes is logged as `sce-secret`; its rows:\n{}",
+            drawn.join("\n")
+        );
+        let asked = rows(&code, "logged_asked");
+        assert!(
+            !asked.is_empty() && asked.iter().all(|row| !row.contains("sce-secret")),
+            "{lane}: what was asked for is logged as it is; its rows:\n{}",
+            asked.join("\n")
+        );
+    }
+}

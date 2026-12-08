@@ -64,6 +64,7 @@ use crate::forge::model::{
     EnumModel, EventSchemaModel, ForgeDocument, ForgeImport, ForgeKind, ParsedForge, SceType,
     SeamModel, SeamOperation, SeamType, SCE_NAMESPACE,
 };
+use crate::forge::sensitivity::FieldMarks;
 use crate::forge::standard_host::HostLane;
 use crate::forge::value_type::{ScopedRecord, TypeScope, ValueType};
 use crate::generator::Language;
@@ -418,6 +419,12 @@ pub fn resolve(
     }
     for one in derived {
         for (alias, schema, scoped) in one.records {
+            // docs/adr/0109, D14: the marks a derived record took from the
+            // record the operation answers are held under its identity, as the
+            // marks of an imported schema are (`import_source::imported_types`),
+            // so a read of `_event.data.<field>` of the completion is a read of
+            // a marked field wherever a mark is judged.
+            model.imported_marks.note(scoped.identity.clone(), &schema);
             model.imported_records.insert(alias.clone(), schema);
             model.imported_type_scope.records.insert(alias, scoped);
         }
@@ -790,9 +797,10 @@ fn judge(
         ));
     };
     // A record the operation answers is carried field by field, each field a
-    // field of the completion (the amendment of 2026-12-07); a value is carried
-    // as the completion's one field, `result`.
-    let (result_type, result_fields) = match result.record_alias() {
+    // field of the completion (the amendment of 2026-12-07), under the mark the
+    // record's document declares on it; a value is carried as the completion's
+    // one field, `result`, which no document marks.
+    let (result_type, result_fields, result_marks) = match result.record_alias() {
         Some(alias) => {
             let Some(answered) = found.imported.records.get(alias) else {
                 return Err(refuse(
@@ -823,7 +831,7 @@ fn judge(
                         })
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            (None, fields)
+            (None, fields, answered.marks.clone())
         }
         None => {
             let held = carried(result, found.imported).map_err(|why| {
@@ -837,7 +845,11 @@ fn judge(
                     ),
                 )
             })?;
-            (Some(held.clone()), vec![(RESULT_FIELD.to_string(), held)])
+            (
+                Some(held.clone()),
+                vec![(RESULT_FIELD.to_string(), held)],
+                FieldMarks::new(),
+            )
         }
     };
     let params = found.params;
@@ -882,6 +894,8 @@ fn judge(
             format!("sce.seam.request.{invoke_id}"),
             format!("sce:seam-request#{invoke_id}"),
             params.clone(),
+            // A parameter of an operation declares a type and no mark.
+            &FieldMarks::new(),
             record_scope(found.imported, params.iter().map(|(_, ty)| ty)),
         ));
     }
@@ -891,6 +905,7 @@ fn judge(
         format!("done.invoke.{invoke_id}"),
         format!("sce:seam-result#{invoke_id}"),
         result_fields.clone(),
+        &result_marks,
         record_scope(found.imported, result_fields.iter().map(|(_, ty)| ty)),
     ));
     Ok(Derived {
@@ -955,13 +970,18 @@ fn record_scope<'t>(
 /// A record the build derives, for a call of a seam or for the value of a view
 /// a machine holds (docs/adr/0151, D9), `fields` its fields and `scope` the
 /// scope it names their types in: the schema the typed paths read it by and its
-/// scoped description, under `alias`.
+/// scoped description, under `alias`. `marks` are the marks
+/// (`sce:sensitivity`, docs/adr/0109, D14) of the fields the record takes from
+/// a document that declares them, by field id: a derived field is the declared
+/// field carried on, so it keeps the mark; empty for a record whose fields no
+/// document declares.
 pub(crate) fn record(
     alias: &str,
     name: String,
     event_name: String,
     identity: String,
     fields: Vec<(String, ValueType)>,
+    marks: &FieldMarks,
     scope: TypeScope,
 ) -> (String, EventSchemaModel, ScopedRecord) {
     let schema = EventSchemaModel {
@@ -969,7 +989,10 @@ pub(crate) fn record(
         event_name,
         fields: fields
             .iter()
-            .map(|(id, ty)| crate::forge::journal::derived_field(id, ty.clone()))
+            .map(|(id, ty)| crate::forge::model::SchemaField {
+                sensitivity: marks.get(id).copied(),
+                ..crate::forge::journal::derived_field(id, ty.clone())
+            })
             .collect(),
         payload_none: false,
         datamodel_markers: Vec::new(),
@@ -2206,5 +2229,72 @@ mod tests {
         }
         assert!(why_not(HostLane::Generated(Language::Cpp)).contains("C++ machine"));
         assert!(!why_not(HostLane::Interpreter).is_empty());
+    }
+
+    /// A record the build derives keeps the mark of each field it takes from a
+    /// document that declares one (docs/adr/0109, D14), on the schema the typed
+    /// paths read and under the record's identity where a mark is judged; a
+    /// field no document marks has none. Red if `record` derives its fields
+    /// with no mark, which is how the completion of a call of a seam lost the
+    /// marks of the record its operation answers.
+    #[test]
+    fn a_derived_record_keeps_the_marks_of_the_fields_it_takes() {
+        use crate::forge::model::Sensitivity;
+        let marks = FieldMarks::from([
+            ("subject".to_string(), Sensitivity::Personal),
+            ("token".to_string(), Sensitivity::Secret),
+        ]);
+        let (alias, schema, scoped) = record(
+            "SeamResultOfOpen",
+            "seam_result_open".to_string(),
+            "done.invoke.open".to_string(),
+            "sce:seam-result#open".to_string(),
+            vec![
+                (
+                    "subject".to_string(),
+                    ValueType::Text { max: Bound::of(16) },
+                ),
+                ("token".to_string(), ValueType::Bytes { max: Bound::of(8) }),
+                ("code".to_string(), ValueType::Scalar(SceType::Uint16)),
+            ],
+            &marks,
+            TypeScope::default(),
+        );
+        assert_eq!(alias, "SeamResultOfOpen");
+        let declared: Vec<(&str, Option<Sensitivity>)> = schema
+            .fields
+            .iter()
+            .map(|field| (field.id.as_str(), field.sensitivity))
+            .collect();
+        assert_eq!(
+            declared,
+            [
+                ("subject", Some(Sensitivity::Personal)),
+                ("token", Some(Sensitivity::Secret)),
+                ("code", None),
+            ]
+        );
+        let mut held = crate::forge::sensitivity::Marks::default();
+        held.note(scoped.identity.clone(), &schema);
+        assert_eq!(
+            held.field("sce:seam-result#open", "token"),
+            Some(Sensitivity::Secret)
+        );
+        assert_eq!(
+            held.field("sce:seam-result#open", "subject"),
+            Some(Sensitivity::Personal)
+        );
+        assert_eq!(held.field("sce:seam-result#open", "code"), None);
+        // A record whose fields no document declares marks none.
+        let (_, unmarked, _) = record(
+            "SeamRequestOfOpen",
+            "seam_request_open".to_string(),
+            "sce.seam.request.open".to_string(),
+            "sce:seam-request#open".to_string(),
+            vec![("key".to_string(), ValueType::Scalar(SceType::Uint16))],
+            &FieldMarks::new(),
+            TypeScope::default(),
+        );
+        assert!(unmarked.fields.iter().all(|f| f.sensitivity.is_none()));
     }
 }

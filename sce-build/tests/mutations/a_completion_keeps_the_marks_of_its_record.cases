@@ -1,0 +1,52 @@
+# Mutation cases for "the completion of a call of a seam keeps the marks of the
+# record its operation answers" (docs/adr/0170, the amendment of 2026-12-08 on
+# the marks of a completion; docs/adr/0109, D14).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_completion_keeps_the_marks_of_its_record.cases`.
+#
+# A field of the completion is the declared field of the record the operation
+# answers, carried on: its mark is read where the record's fields are, carried
+# into the record the build derives, and held under that record's identity,
+# where a <log> finds it. Each mutant takes one of those steps away, which is
+# the tree as it was while a marked field reached `_event.data` with no mark:
+#
+#   the record's marks are not read from its document;
+#   the completion is derived from the record with no mark;
+#   the derived record's marks are not held under its identity;
+#   a derived field takes no mark, whatever it is given.
+#
+# The first three write the subject and the length of the token in the clear on
+# every lane (the integration tests); the fourth is the derivation alone (the
+# unit test), and the integration tests with it.
+#
+# Anchors are literal slices of the source as `rustfmt` keeps it; an edit that
+# moves one is reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --test a_statechart_calls_a_seam --lib
+mutation_targets sce-build/src/forge/seam.rs sce-build/src/forge/seam_call.rs
+mutation_oracles sce-build/tests/a_statechart_calls_a_seam.rs sce-build/src/forge/seam_call.rs
+
+mutation_case "the record's marks are not read from its document" <<'PY'
+edit("sce-build/src/forge/seam.rs",
+     "            marks: crate::forge::sensitivity::field_marks(schema),\n",
+     "            marks: crate::forge::sensitivity::FieldMarks::new(),\n")
+PY
+
+mutation_case "the completion is derived from the record with no mark" <<'PY'
+edit("sce-build/src/forge/seam_call.rs",
+     "            (None, fields, answered.marks.clone())\n",
+     "            (None, fields, FieldMarks::new())\n")
+PY
+
+mutation_case "the derived record's marks are not held under its identity" <<'PY'
+edit("sce-build/src/forge/seam_call.rs",
+     "            model.imported_marks.note(scoped.identity.clone(), &schema);\n",
+     "            let _ = &scoped.identity;\n")
+PY
+
+mutation_case "a derived field takes no mark" <<'PY'
+edit("sce-build/src/forge/seam_call.rs",
+     "                sensitivity: marks.get(id).copied(),\n",
+     "                sensitivity: marks.get(id).copied().and(None),\n")
+PY

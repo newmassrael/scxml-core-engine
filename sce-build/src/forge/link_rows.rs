@@ -696,6 +696,8 @@ impl Views {
             format!("sce.link.view.{}", codec.model.name),
             identity,
             fields,
+            // A codec declares each field's type and wire and no mark.
+            &crate::forge::sensitivity::FieldMarks::new(),
             scope,
         );
         let scoped = record.2.clone();
@@ -1057,6 +1059,9 @@ fn link_rows(
             event.clone(),
             format!("sce:link-row#{}#{event}", link.name),
             fields,
+            // The fields of a row are the build's own and a codec's, which
+            // declare no mark.
+            &crate::forge::sensitivity::FieldMarks::new(),
             scope,
         );
         out.events.push(event.clone());

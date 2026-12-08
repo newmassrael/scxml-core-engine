@@ -74,11 +74,7 @@ impl Marks {
     /// Hold the marks `schema` declares under `identity`; nothing for a schema
     /// that marks no field.
     pub fn note<T>(&mut self, identity: String, schema: &EventSchemaModel<T>) {
-        let marks: FieldMarks = schema
-            .fields
-            .iter()
-            .filter_map(|field| field.sensitivity.map(|mark| (field.id.clone(), mark)))
-            .collect();
+        let marks = field_marks(schema);
         if !marks.is_empty() {
             self.by_record.insert(identity, marks);
         }
@@ -108,6 +104,18 @@ impl Marks {
         }
         marks
     }
+}
+
+/// The marks `schema` declares on its fields (`sce:sensitivity`), by field id:
+/// the one reading of a field's mark, which a record the build derives from
+/// the schema's fields takes them from (the completion of a call of a seam,
+/// `crate::forge::seam_call`). Empty for a schema that marks none.
+pub fn field_marks<T>(schema: &EventSchemaModel<T>) -> FieldMarks {
+    schema
+        .fields
+        .iter()
+        .filter_map(|field| field.sensitivity.map(|mark| (field.id.clone(), mark)))
+        .collect()
 }
 
 /// The stronger of two marks either may lack.

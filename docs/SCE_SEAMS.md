@@ -397,7 +397,10 @@ header is generated beside the machine's or onto its include path (section 4.2).
   `_event.data.<field>`, each of the field's type and an enumeration's in the statechart's own, in place of
   `_event.data.result` (ADR 0170, "Amended 2026-12-07: the host features are standard seams", item 6).
   `tests/seam_consumer/documents/signer.scxml` reads `_event.data.outcome` and `_event.data.tag` of
-  `sce:std/crypto/mac.scxml`'s `tag`.
+  `sce:std/crypto/mac.scxml`'s `tag`. Each field keeps the mark the record's schema declares on it
+  (`sce:sensitivity`, ADR 0109 D14): `_event.data.bytes` of `sce:std/crypto/random_source.scxml`'s `draw` is a secret
+  value, so a `<log>` of it, or of a value computed from it, writes `sce-secret` in its place ("Amended 2026-12-08:
+  the completion of a call keeps the marks of the record it carries").
 - What a call may not be is refused where it is written, `validation/seam-call`: a `sce:seam` invoke with no
   `sce:operation` or no `id`; a `src`, `srcexpr`, `typeexpr`, `idlocation`, `namelist`, `autoforward`, `<content>`,
   `<finalize>`, `sce:request`, `sce:result` or deadline parameter (the operation's `within` is the deadline); an alias
