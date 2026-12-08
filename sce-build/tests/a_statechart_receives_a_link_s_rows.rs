@@ -1533,6 +1533,49 @@ fn a_rust_post_that_copies_a_row_holds_its_text_and_byte_string_on_the_heap() {
     );
 }
 
+/// docs/adr/0111, amendment of 2026-12-09, "A copy holds the bytes it has":
+/// a Rust machine whose own readers read the text of every event (a script
+/// engine) holds the record of a link's row as a machine that copies does,
+/// each text and byte string on the heap, and its door lifts the row out of
+/// the text onto the heap too: the lift makes no value of the member's bound
+/// on the stack, and the machine's payload of every event is a few words.
+///
+/// Red if the record holds a member in the storage the machine keeps in place
+/// (`SceStorage`), or if the lift reads one into it: either is an array of
+/// the row's bound in every frame that makes or holds the event.
+#[test]
+fn a_rust_machine_that_reads_text_lifts_a_row_s_text_and_byte_string_onto_the_heap() {
+    const HELD: [&str; 2] = [
+        "pub name: ::sce_rust_runtime::portable::SceString<8, ::sce_rust_runtime::portable::Heap>,",
+        "pub tag: ::sce_rust_runtime::portable::SceBytes<4, ::sce_rust_runtime::portable::Heap>,",
+    ];
+    const LIFTED: [&str; 2] = [
+        "name: fields.field(\"name\").and_then(|v| v.text::<8, ::sce_rust_runtime::portable::Heap>())?,",
+        "tag: fields.field(\"tag\").and_then(|v| v.bytes::<4, ::sce_rust_runtime::portable::Heap>())?,",
+    ];
+    const IN_PLACE: [&str; 4] = [
+        "pub name: ::sce_rust_runtime::portable::SceString<8, SceStorage>,",
+        "pub tag: ::sce_rust_runtime::portable::SceBytes<4, SceStorage>,",
+        "name: fields.field(\"name\").and_then(|v| v.text::<8, SceStorage>())?,",
+        "tag: fields.field(\"tag\").and_then(|v| v.bytes::<4, SceStorage>())?,",
+    ];
+    let mut m = notes();
+    m.needs_script_engine = true;
+    let rust = rust_of(m);
+    for written in HELD.into_iter().chain(LIFTED) {
+        assert!(
+            rust.contains(written),
+            "the row is held and lifted onto the heap: {written}\n{rust}"
+        );
+    }
+    for unwritten in IN_PLACE {
+        assert!(
+            !rust.contains(unwritten),
+            "no array of the bound is held or lifted: {unwritten}\n{rust}"
+        );
+    }
+}
+
 /// docs/adr/0111, amendment of 2026-12-08, "where a C11 entry holds its
 /// frame's slot, and where it lets go": the post takes the one hold of an
 /// event, which moves with the entry and is released once where the entry
