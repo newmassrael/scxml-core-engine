@@ -5811,11 +5811,21 @@ where it looped over `ByteRun::slices` around `cold::put_slice`.
   let payload = Bounded::new(FrameRun::walked(&chained)).expect("within the payload's bound");
   ```
 
-  What a walk answers: `len` is the bytes `each` hands, the same each time it is asked (a bound, a length prefix and
-  a size read it); `each` hands the slices in order, each once, an empty one adding no byte. The walk is lent for the
-  run's lifetime, nothing is boxed, and it is `Sync` (`RunWalk: Sync`), as the bytes a run lends are. A walk whose
-  `len` is not the bytes it hands panics when the run is written, naming the run: the length prefix is written
-  before the bytes, so the frame would not be the value.
+  What a walk answers: `len` is the bytes `each` hands, asked once, where `FrameRun::walked` makes the run, which
+  keeps the answer (a bound, a length prefix and a size read the run, so `FrameRun::walked` is not `const`); `each`
+  hands the slices in order, each once, an empty one adding no byte. The walk is lent for the run's lifetime, nothing
+  is boxed, and it is `Sync` (`RunWalk: Sync`), as the bytes a run lends are. A walk whose `len` is not the bytes it
+  hands panics when the run is written, naming the run: the length prefix is written before the bytes, so the frame
+  would not be the value.
+- **An encode calls through the walker in one function**, `sce_forge_runtime::bounded::write_walked::<K>`, out of
+  line and one for each sink `K`: it calls the walker's `each` with a closure that writes each slice. A consumer
+  that reads the worst-case stack of its images statically states that call to its reader and needs no allowance
+  for it: `write_walked::<K>` reaches each `<W as sce_forge_runtime::table::layout::RunWalk>::each` of the image,
+  and each of those reaches `write_walked::<K>::{closure#0}`. `scripts/codec_frame_probe.sh` states the two pairs
+  for `tools/mcu_stack/worst_case_stack.py` (`--dyn`). A cold body writes a run as a walk of itself
+  (`cold::put_run`): there `put_run` asks the run's length through the pointer, and the walk `write_walked` calls
+  is `<FrameRun as RunWalk>::each`, which calls on through the walker the run holds, so an image with a cold write
+  of a run states those two calls as well.
 - **Only an encode reads a walked run.** A decode yields `FrameBytes` as before, and a walked run's length, its
   write, its bound and its comparison are the run laid out's: `FrameRun::len` is the one length of a run in either
   form, and two runs are equal where their bytes are, whatever their forms.
@@ -5827,6 +5837,6 @@ where it looped over `ByteRun::slices` around `cold::put_slice`.
   - `FrameRun::pieces()` answers `Option<&[FrameBytes]>`: the slices of a run laid out, `None` for a walked run.
   - A `FrameRun`'s entries (`Entries::entries`, `Bounded::iter`) are its bytes by value, `u8`, where they were
     `&u8`: drop a `.copied()`.
-  - `FrameRun` is no longer `#[repr(C)]` and is three words, its form held in a discriminant; it stays `Copy`,
-    `Send` and `Sync`, and is no longer `UnwindSafe`. No generated type names its layout but through
-    `Layout::new::<FrameRun>()`.
+  - `FrameRun` is no longer `#[repr(C)]` and is three words, a walked run holding its walker and the length it
+    keeps; it stays `Copy`, `Send` and `Sync`, and is no longer `UnwindSafe`. No generated type names its layout
+    but through `Layout::new::<FrameRun>()`.

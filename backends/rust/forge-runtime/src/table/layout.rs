@@ -438,9 +438,9 @@ impl<'f> From<&'f str> for FrameText<'f> {
 /// bytes.
 pub trait RunWalk: Sync {
     /// The bytes of every slice together: what the run's length prefix says.
-    /// It answers the same each time it is asked, and `each` hands that many
-    /// bytes; a write that is handed another count panics, naming the run
-    /// (docs/adr/0204, decision 4).
+    /// A run asks it once, where it is made ([`FrameRun::walked`]), and keeps
+    /// the answer; `each` hands that many bytes, and a write that is handed
+    /// another count panics, naming the run (docs/adr/0204, decision 4).
     fn len(&self) -> usize;
 
     /// Whether the run holds no byte.
@@ -489,7 +489,10 @@ impl RunWalk for FrameBytes<'_> {
 /// codec's parts hold, which an encode alone reads ([`super::Form::Run`]).
 /// Each reader of a run, its length, its write and its comparison, answers
 /// for both forms, so a codec holds one writer of a run whichever form a
-/// sender lends.
+/// sender lends. A walked run keeps the length its walker answered where it
+/// was made, so a codec calls through the walker for its slices alone, and
+/// in one function ([`crate::codec::ByteRun::write_to`]; docs/adr/0204,
+/// decision 8).
 #[derive(Clone, Copy)]
 pub struct FrameRun<'a> {
     form: RunForm<'a>,
@@ -500,8 +503,14 @@ pub struct FrameRun<'a> {
 pub(crate) enum RunForm<'a> {
     /// The slices, laid out in order where the sender holds them.
     Laid(FrameSlice<'a, FrameBytes<'a>>),
-    /// A walk the sender lends, which hands the slices in order.
-    Walked(&'a dyn RunWalk),
+    /// A walk the sender lends, which hands the slices in order, and the
+    /// length it answered where the run was made.
+    Walked {
+        /// The walk.
+        walk: &'a dyn RunWalk,
+        /// The bytes of its slices together, as it answered once.
+        len: usize,
+    },
 }
 
 impl<'a> FrameRun<'a> {
@@ -524,10 +533,17 @@ impl<'a> FrameRun<'a> {
     }
 
     /// The run `walk` hands, slice by slice: no array of its slices is laid
-    /// out, so it may lie in any number of them (docs/adr/0204).
-    pub const fn walked(walk: &'a dyn RunWalk) -> Self {
+    /// out, so it may lie in any number of them (docs/adr/0204). The walk's
+    /// length is asked here, once, and kept: a bound, a length prefix, a size
+    /// and the write's own count read the run, so a codec asks the walker
+    /// for nothing but its slices.
+    #[inline]
+    pub fn walked(walk: &'a dyn RunWalk) -> Self {
         Self {
-            form: RunForm::Walked(walk),
+            form: RunForm::Walked {
+                walk,
+                len: walk.len(),
+            },
         }
     }
 
@@ -541,22 +557,23 @@ impl<'a> FrameRun<'a> {
     pub fn pieces(&self) -> Option<&'a [FrameBytes<'a>]> {
         match self.form {
             RunForm::Laid(slices) => Some(slices.as_slice()),
-            RunForm::Walked(_) => None,
+            RunForm::Walked { .. } => None,
         }
     }
 
     /// The bytes of every slice together, in either form: the one length a
-    /// length prefix, a bound and a size are read from. A walked run's is its
-    /// walker's answer; a run laid out counts its slices, and a count past
-    /// `usize::MAX`, which only slices of one memory named again and again
-    /// can make, is `usize::MAX`.
+    /// length prefix, a bound and a size are read from. A walked run's is the
+    /// answer its walker gave where the run was made, read with no call; a
+    /// run laid out counts its slices, and a count past `usize::MAX`, which
+    /// only slices of one memory named again and again can make, is
+    /// `usize::MAX`.
     pub fn len(&self) -> usize {
         match self.form {
             RunForm::Laid(slices) => slices
                 .as_slice()
                 .iter()
                 .fold(0usize, |count, slice| count.saturating_add(slice.len())),
-            RunForm::Walked(walk) => walk.len(),
+            RunForm::Walked { len, .. } => len,
         }
     }
 
@@ -573,7 +590,7 @@ impl<'a> FrameRun<'a> {
                     f(slice.as_slice());
                 }
             }
-            RunForm::Walked(walk) => walk.each(f),
+            RunForm::Walked { walk, .. } => walk.each(f),
         }
     }
 }

@@ -128,14 +128,15 @@ pub fn put_slice<E: core::fmt::Debug>(
 /// A byte string's run written, each slice it hands by one write in order:
 /// [`crate::codec::ByteRun::write_to`] out of line, over the run as the walk
 /// of its slices, so one copy writes a slice, a run laid out and a walked run
-/// alike (docs/adr/0204). A walk that hands other bytes than its length
-/// panics, as the run's own write does.
+/// alike (docs/adr/0204). The run's length is asked here, of the run: a
+/// walked run answers what it keeps. A walk that hands other bytes than that
+/// length panics, as the run's own write does.
 #[inline(never)]
 pub fn put_run<E: core::fmt::Debug>(
     sink: &mut dyn SceSink<Error = E>,
     run: &dyn RunWalk,
 ) -> Result<(), E> {
-    crate::bounded::write_walked(run, sink)
+    crate::bounded::write_walked(run, run.len(), sink)
 }
 
 #[cfg(test)]
