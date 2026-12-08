@@ -29,6 +29,11 @@
 //!   algorithm an error, and a program of them decodes a frame, answers it
 //!   encoded again, and fails as the codec for a frame that ends early, for
 //!   octets a decode left unread and for a value an encode refuses.
+//! * An encode appended whole counts, in the proof of a byte string returned
+//!   with no `may-fail` (SCE_FORGE.md §4.12), as the most bytes its codec
+//!   writes: a body those bounds keep within its buffer is proven and its
+//!   function answers nothing, and one they can carry past it is refused
+//!   (`algorithm/append-past-capacity`) until it declares `may-fail`.
 //! * A Rust machine whose action calls such an algorithm is generated: the
 //!   failure of a codec's call reaches the machine as the algorithm's.
 //! * A statechart's call of a codec is refused by name where its expression is
@@ -204,14 +209,16 @@ const BUILD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 "#;
 
 /// Writes a hello it is handed twice into six bytes, which hold one frame and
-/// half of the next: an encode past the bound of the byte buffer.
+/// half of the next: an encode past the bound of the byte buffer. No proof
+/// holds the second frame within the six bytes, so the algorithm declares
+/// `may-fail` (SCE_FORGE.md §4.12).
 const TWICE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="twice_hello" version="1.0">
   <sce:import kind="codec" src="hello.scxml" as="Hello"/>
   <sce:signature>
     <sce:param name="value" type="record:Hello"/>
-    <sce:return type="bytes[6]"/>
+    <sce:return type="bytes[6]" may-fail="true"/>
   </sce:signature>
   <sce:body>
     <sce:var name="out" type="bytes[6]"/>
@@ -903,6 +910,50 @@ fn rust_decodes_the_whole_byte_string_and_encodes_into_the_buffer() {
     );
 }
 
+/// SCE_FORGE.md §4.12: an encode appended whole adds at most the most bytes
+/// its codec writes, which is what the proof of a body that declares no
+/// `may-fail` reads of it. Two frames of four bytes are refused in a buffer
+/// of six at the second, by `algorithm/append-past-capacity`, and one frame in
+/// a buffer of four is proven: its `<symbol>` answers nothing, and reads what
+/// its body answers over the whole destination as proven. Turns red where the
+/// proof reads no bound of an encode (`text_bound::called_bound`, read by
+/// `int_ranges::appended_length`), or where a body that calls a codec is left
+/// unjudged and its function answers nothing all the same.
+#[test]
+fn an_encode_is_counted_by_the_most_bytes_its_codec_writes() {
+    let undeclared = TWICE.replacen(r#" may-fail="true""#, "", 1);
+    assert_ne!(undeclared, TWICE, "the fixture no longer declares may-fail");
+    let dir = staged(&[
+        ("hello.scxml", HELLO),
+        ("build_hello.scxml", BUILD),
+        ("twice_hello.scxml", undeclared.as_str()),
+    ]);
+    let said = Route::Lane(Language::Rust)
+        .first_said(&dir.path().join("twice_hello.scxml"))
+        .unwrap_or_else(|| panic!("two frames of four bytes are admitted into six"));
+    assert_eq!(
+        said.code,
+        DiagnosticCode::AlgorithmAppendPastCapacity,
+        "{}",
+        said.message
+    );
+    assert!(
+        said.message.contains(
+            "the append of `Hello.encode(value)` to `out` is not proven to keep it within its 6 \
+             bytes (it can reach 8 bytes)"
+        ),
+        "{}",
+        said.message
+    );
+    let (_, built) = rust_unit(&dir.path().join("build_hello.scxml"));
+    let proven = "sce_forge_runtime::algorithm::proven::appended(\
+                  build_hello_into(first, &mut out.destination()))";
+    assert!(
+        built.contains(proven),
+        "the Rust builder holds no `{proven}`:\n{built}"
+    );
+}
+
 /// The program [`the_rust_of_a_call_of_a_codec_compiles_and_runs`] builds
 /// over the generated units: what each algorithm answers, and how it fails.
 const PROBE: &str = r#"
@@ -929,9 +980,11 @@ fn main() {
         Err(AlgorithmError::Codec(CodecError::UnreadBytes))
     );
 
-    // A record the body builds is written as its codec's bytes.
+    // A record the body builds is written as its codec's bytes. The frame's
+    // four bytes are the most its codec writes and the buffer holds four, so
+    // the append is proven and the call answers nothing.
     let mut built = Bytes::<4>::new();
-    assert_eq!(build_hello::build_hello(7, &mut built), Ok(()));
+    build_hello::build_hello(7, &mut built);
     assert_eq!(built.as_slice(), &[7, 2, 2, 1]);
 
     // A record lent to a parameter is written twice, and the second frame
@@ -940,7 +993,7 @@ fn main() {
     let mut twice = Bytes::<6>::new();
     assert_eq!(
         twice_hello::twice_hello(&hello, &mut twice),
-        Err(sce_forge_runtime::portable::CapacityExceeded)
+        Err(AlgorithmError::CapacityExceeded)
     );
     // It is answered whole as a value of its own, the caller's left as it was.
     assert_eq!(pass_hello::pass_hello(&hello), hello);
