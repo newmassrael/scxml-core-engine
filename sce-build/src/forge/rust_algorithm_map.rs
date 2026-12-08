@@ -1357,12 +1357,16 @@ mod tests {
         .expect("held");
         assert_eq!(
             lent.ty,
-            "::sce_portable_bytes::BoundedMap<u32, u32, N0, S0, O0>"
+            "::sce_forge_runtime::portable::BoundedMap<u32, u32, N0, S0, O0>"
         );
         assert_eq!(lent.key, "u32");
         let built = MapSpelling::of(
             &read("set<uint32, order:After>[4]"),
-            ("4", "::sce_portable_bytes::Inline", Some("TopAfterOrder")),
+            (
+                "4",
+                "::sce_forge_runtime::portable::Inline",
+                Some("TopAfterOrder"),
+            ),
             &scalar,
             None,
         )
@@ -1370,11 +1374,11 @@ mod tests {
         .expect("held");
         assert_eq!(
             built.ty,
-            "::sce_portable_bytes::BoundedSet<u32, 4, ::sce_portable_bytes::Inline, TopAfterOrder>"
+            "::sce_forge_runtime::portable::BoundedSet<u32, 4, ::sce_forge_runtime::portable::Inline, TopAfterOrder>"
         );
         assert_eq!(
             order_bound("O0", "u32"),
-            "O0: ::sce_portable_bytes::MapOrder<u32>"
+            "O0: ::sce_forge_runtime::portable::MapOrder<u32>"
         );
         assert_eq!(order_type("rank_entry", "After"), "RankEntryAfterOrder");
     }
@@ -1388,12 +1392,12 @@ mod tests {
         let maps = fixture_maps("algorithm_rank_entry.scxml", false).expect("held");
         assert_eq!(
             maps.generics(),
-            "<const N0: usize, S0: ::sce_portable_bytes::MapStorage, \
-             O0: ::sce_portable_bytes::MapOrder<u32>>"
+            "<const N0: usize, S0: ::sce_forge_runtime::portable::MapStorage, \
+             O0: ::sce_forge_runtime::portable::MapOrder<u32>>"
         );
         assert_eq!(
             maps.param_type("ranked").as_deref(),
-            Some("&mut ::sce_portable_bytes::BoundedMap<u32, i32, N0, S0, O0>")
+            Some("&mut ::sce_forge_runtime::portable::BoundedMap<u32, i32, N0, S0, O0>")
         );
         assert_eq!(
             maps.order_defs(),
@@ -1403,7 +1407,7 @@ mod tests {
              pub struct RankEntryAfterOrder;\n\n\
              /// docs/adr/0207, D2: a key of `u32` is walked before another where `After` \
              answers so, asked by a put of an absent key alone (D4).\n\
-             impl ::sce_portable_bytes::MapOrder<u32> for RankEntryAfterOrder {\n    \
+             impl ::sce_forge_runtime::portable::MapOrder<u32> for RankEntryAfterOrder {\n    \
              #[inline]\n    \
              fn before(a: &u32, b: &u32) -> bool {\n        \
              id_after::id_after(*a, *b)\n    }\n}\n\n"
@@ -1418,26 +1422,26 @@ mod tests {
         let maps = fixture_maps("algorithm_ranked_above.scxml", false).expect("held");
         assert_eq!(
             maps.generics(),
-            "<const N0: usize, S0: ::sce_portable_bytes::MapStorage, \
-             O0: ::sce_portable_bytes::MapOrder<u32>, SR: ::sce_portable_bytes::MapStorage, \
-             OR: ::sce_portable_bytes::MapOrder<u32>>"
+            "<const N0: usize, S0: ::sce_forge_runtime::portable::MapStorage, \
+             O0: ::sce_forge_runtime::portable::MapOrder<u32>, SR: ::sce_forge_runtime::portable::MapStorage, \
+             OR: ::sce_forge_runtime::portable::MapOrder<u32>>"
         );
         assert_eq!(
             maps.param_type("ranked").as_deref(),
-            Some("&::sce_portable_bytes::BoundedMap<u32, i32, N0, S0, O0>")
+            Some("&::sce_forge_runtime::portable::BoundedMap<u32, i32, N0, S0, O0>")
         );
         let local = |name: &str| name.to_string();
         assert_eq!(
             maps.destination(&local).as_deref(),
-            Some("kept: &mut ::sce_portable_bytes::BoundedMap<u32, i32, 2, SR, OR>")
+            Some("kept: &mut ::sce_forge_runtime::portable::BoundedMap<u32, i32, 2, SR, OR>")
         );
         let declared = maps.order_defs();
         for order in [
             "pub struct RankedAboveAfterOrder;",
-            "impl ::sce_portable_bytes::MapOrder<u32> for RankedAboveAfterOrder {",
+            "impl ::sce_forge_runtime::portable::MapOrder<u32> for RankedAboveAfterOrder {",
             "id_after::id_after(*a, *b)",
             "pub struct RankedAboveBeforeOrder;",
-            "impl ::sce_portable_bytes::MapOrder<u32> for RankedAboveBeforeOrder {",
+            "impl ::sce_forge_runtime::portable::MapOrder<u32> for RankedAboveBeforeOrder {",
             "id_before::id_before(*a, *b)",
         ] {
             assert_eq!(
@@ -1456,23 +1460,24 @@ mod tests {
         let maps = fixture_maps("algorithm_highest_id.scxml", false).expect("held");
         assert_eq!(
             maps.generics(),
-            "<const N0: usize, S0: ::sce_portable_bytes::MapStorage>"
+            "<const N0: usize, S0: ::sce_forge_runtime::portable::MapStorage>"
         );
         assert_eq!(
             maps.param_type("amounts").as_deref(),
-            Some("&::sce_portable_bytes::BoundedMap<u32, i32, N0, S0>")
+            Some("&::sce_forge_runtime::portable::BoundedMap<u32, i32, N0, S0>")
         );
         assert_eq!(
             maps.declare("    ", "ids", "ids", true).as_deref(),
             Some(
-                "    let mut ids: ::sce_portable_bytes::BoundedSet<u32, 5, \
-                 <S0 as ::sce_portable_bytes::MapStorage>::Owned, HighestIdAfterOrder> = \
-                 ::sce_portable_bytes::FromSeed::from_seed(amounts.derived_seed(0));\n"
+                "    let mut ids: ::sce_forge_runtime::portable::BoundedSet<u32, 5, \
+                 <S0 as ::sce_forge_runtime::portable::MapStorage>::Owned, HighestIdAfterOrder> = \
+                 ::sce_forge_runtime::portable::FromSeed::from_seed(amounts.derived_seed(0));\n"
             )
         );
         assert!(
-            maps.order_defs()
-                .contains("impl ::sce_portable_bytes::MapOrder<u32> for HighestIdAfterOrder {"),
+            maps.order_defs().contains(
+                "impl ::sce_forge_runtime::portable::MapOrder<u32> for HighestIdAfterOrder {"
+            ),
             "{}",
             maps.order_defs()
         );
@@ -1501,14 +1506,14 @@ mod tests {
     #[test]
     fn the_units_own_order_is_declared_over_what_its_key_leaves_open() {
         let read = |text: &str| AlgorithmValueType::algorithm_from_attr(text).expect("a type");
-        let storage = "SceStorage: ::sce_portable_bytes::ListStorage";
+        let storage = "SceStorage: ::sce_forge_runtime::portable::ListStorage";
         assert_eq!(
             order_key(
                 &read("string[8]"),
-                "::sce_portable_bytes::SceString<8, SceStorage>"
+                "::sce_forge_runtime::portable::SceString<8, SceStorage>"
             ),
             (
-                "::sce_portable_bytes::SceString<N, SceStorage>".to_string(),
+                "::sce_forge_runtime::portable::SceString<N, SceStorage>".to_string(),
                 format!("<const N: usize, {storage}>")
             )
         );

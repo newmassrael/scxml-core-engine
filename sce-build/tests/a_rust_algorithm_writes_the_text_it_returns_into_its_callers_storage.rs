@@ -172,16 +172,16 @@ fn a_rust_algorithm_that_returns_a_text_is_its_body_over_the_whole_destination()
     let source = rust_of(LABEL_OF);
     let function = function_of(&source);
     let code = compact(&source);
-    let storage = "SceStorage:::sce_portable_bytes::ListStorage";
+    let storage = "SceStorage:::sce_forge_runtime::portable::ListStorage";
     for held in [
         format!(
             "pubfn{function}<{storage}>(n:u8,sce_text_out:\
-             &mut::sce_portable_bytes::SceString<16,SceStorage>)\
+             &mut::sce_forge_runtime::portable::SceString<16,SceStorage>)\
              ->Result<(),CapacityExceeded>{{{function}_into(n,&mutsce_text_out.destination())}}"
         ),
         format!(
             "pubfn{function}_into<{storage},constSCE_ROOM:usize>(n:u8,sce_text_out:\
-             &mut::sce_portable_bytes::TextDestination<'_,SCE_ROOM,SceStorage>)\
+             &mut::sce_forge_runtime::portable::TextDestination<'_,SCE_ROOM,SceStorage>)\
              ->Result<(),CapacityExceeded>{{"
         ),
     ] {
@@ -204,8 +204,8 @@ fn a_may_fail_rust_algorithms_body_answers_the_error_its_function_does() {
     let function = function_of(&source);
     let code = compact(&source);
     let held = format!(
-        "pubfn{function}_into<SceStorage:::sce_portable_bytes::ListStorage,constSCE_ROOM:usize>(\
-         n:u8,sce_text_out:&mut::sce_portable_bytes::TextDestination<'_,SCE_ROOM,SceStorage>)\
+        "pubfn{function}_into<SceStorage:::sce_forge_runtime::portable::ListStorage,constSCE_ROOM:usize>(\
+         n:u8,sce_text_out:&mut::sce_forge_runtime::portable::TextDestination<'_,SCE_ROOM,SceStorage>)\
          ->Result<(),sce_forge_runtime::algorithm::AlgorithmError>{{"
     );
     assert!(
@@ -280,7 +280,7 @@ fn the_body_writes_the_room_a_text_has_left_within_the_smaller_bound() {
         dir.join("main.rs"),
         format!(
             "mod probe {{\n{source}\n}}\n\
-             use ::sce_portable_bytes::{{Inline, SceString}};\n\
+             use ::sce_forge_runtime::portable::{{Inline, SceString}};\n\
              fn main() {{\n\
              \x20   let mut whole = SceString::<16, Inline>::from_text(\"held\").expect(\"fits\");\n\
              \x20   probe::{function}(1, &mut whole).expect(\"the text fits its bound\");\n\

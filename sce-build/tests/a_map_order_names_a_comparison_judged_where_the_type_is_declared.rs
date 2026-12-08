@@ -810,20 +810,20 @@ fn a_rust_algorithm_walks_a_map_in_the_order_its_type_names() {
     );
     for part in [
         // The map lent to be written in place, in its lender's order.
-        "O0: ::sce_portable_bytes::MapOrder<u32>",
-        "&mut ::sce_portable_bytes::BoundedMap<u32, i32, N0, S0, O0>",
+        "O0: ::sce_forge_runtime::portable::MapOrder<u32>",
+        "&mut ::sce_forge_runtime::portable::BoundedMap<u32, i32, N0, S0, O0>",
         "pub struct RankEntryAfterOrder;",
-        "impl ::sce_portable_bytes::MapOrder<u32> for RankEntryAfterOrder {",
+        "impl ::sce_forge_runtime::portable::MapOrder<u32> for RankEntryAfterOrder {",
         // The map returned, built in the caller's destination and its order.
-        "OR: ::sce_portable_bytes::MapOrder<u32>",
-        "&mut ::sce_portable_bytes::BoundedMap<u32, i32, 2, SR, OR>",
+        "OR: ::sce_forge_runtime::portable::MapOrder<u32>",
+        "&mut ::sce_forge_runtime::portable::BoundedMap<u32, i32, 2, SR, OR>",
         "pub struct RankedAboveBeforeOrder;",
         // The set of the algorithm's own, in the unit's own order.
-        "::sce_portable_bytes::BoundedSet<u32, 5, <S0 as ::sce_portable_bytes::MapStorage>::Owned, \
+        "::sce_forge_runtime::portable::BoundedSet<u32, 5, <S0 as ::sce_forge_runtime::portable::MapStorage>::Owned, \
          HighestIdAfterOrder>",
-        "impl ::sce_portable_bytes::MapOrder<u32> for HighestIdAfterOrder {",
+        "impl ::sce_forge_runtime::portable::MapOrder<u32> for HighestIdAfterOrder {",
         // A map of the put order beside it names none.
-        "&::sce_portable_bytes::BoundedMap<u32, i32, N0, S0>",
+        "&::sce_forge_runtime::portable::BoundedMap<u32, i32, N0, S0>",
         // The machine: its variables, the adapter's lent map and the
         // destination of the map an algorithm returns.
         "::sce_rust_runtime::BoundedMap<u32, i32, 4, SceStorage, StaticMapKeyOrderLentIdAfterOrder>",
@@ -838,10 +838,10 @@ fn a_rust_algorithm_walks_a_map_in_the_order_its_type_names() {
     }
     // Each unit's own order calls the comparison its document imports.
     for order in [
-        "impl ::sce_portable_bytes::MapOrder<u32> for RankEntryAfterOrder {",
-        "impl ::sce_portable_bytes::MapOrder<u32> for RankedAboveAfterOrder {",
-        "impl ::sce_portable_bytes::MapOrder<u32> for RankedAboveBeforeOrder {",
-        "impl ::sce_portable_bytes::MapOrder<u32> for HighestIdAfterOrder {",
+        "impl ::sce_forge_runtime::portable::MapOrder<u32> for RankEntryAfterOrder {",
+        "impl ::sce_forge_runtime::portable::MapOrder<u32> for RankedAboveAfterOrder {",
+        "impl ::sce_forge_runtime::portable::MapOrder<u32> for RankedAboveBeforeOrder {",
+        "impl ::sce_forge_runtime::portable::MapOrder<u32> for HighestIdAfterOrder {",
     ] {
         assert_eq!(units.matches(order).count(), 1, "`{order}` in\n{units}");
     }
@@ -965,7 +965,7 @@ fn a_generics_algorithm_parameter_orders_the_maps_of_its_instance() {
             "rs",
             [
                 "BeforeOrder;",
-                "impl ::sce_portable_bytes::MapOrder<u16> for ",
+                "impl ::sce_forge_runtime::portable::MapOrder<u16> for ",
                 "protocol_before::protocol_before(*a, *b)",
             ],
         ),

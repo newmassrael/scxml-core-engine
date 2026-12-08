@@ -581,7 +581,7 @@ fn the_rust_of_a_frame_built_of_its_parts_compiles_and_runs() {
         &rustc,
         crate_dir.path(),
         &declared,
-        "use sce_portable_bytes::{Heap, Inline, SceBytes, SceString};",
+        "use sce_forge_runtime::portable::{Heap, Inline, SceBytes, SceString};",
         &body,
         "a caller does not answer what its parts make",
     );
@@ -620,7 +620,7 @@ fn the_rust_of_the_call_compiles_with_no_allocator() {
             "#![no_std]\n\
              #![allow(dead_code)]\n\
              {declared}\n\
-             use sce_portable_bytes::{{CapacityExceeded, Inline, SceBytes, SceString}};\n\
+             use sce_forge_runtime::portable::{{CapacityExceeded, Inline, SceBytes, SceString}};\n\
              pub fn framed(id: u32, flag: u8) -> Result<usize, CapacityExceeded> {{\n\
              \x20   let mut out = SceBytes::<16, Inline>::new();\n\
              \x20   {frame}(id, flag, &mut out)?;\n\
@@ -646,16 +646,14 @@ fn the_rust_of_the_call_compiles_with_no_allocator() {
              \n\
              [dependencies]\n\
              sce-forge-runtime = {{ path = {forge:?}, default-features = false }}\n\
-             sce-portable-bytes = {{ path = {bytes:?}, default-features = false }}\n\
              \n\
              # Declared and left off, so a unit's `cfg(feature = \"alloc\")` names a\n\
              # feature the crate has.\n\
              [features]\n\
-             alloc = [\"sce-forge-runtime/alloc\", \"sce-portable-bytes/alloc\"]\n\
+             alloc = [\"sce-forge-runtime/alloc\"]\n\
              \n\
              [workspace]\n",
             forge = root.join("backends/rust/forge-runtime").to_string_lossy(),
-            bytes = root.join("backends/rust/portable-bytes").to_string_lossy(),
         ),
     )
     .expect("write Cargo.toml");
@@ -1164,7 +1162,7 @@ fn the_rust_of_a_record_written_by_instances_compiles_and_runs() {
         &rustc,
         crate_dir.path(),
         &declared,
-        "use sce_portable_bytes::{Inline, SceBytes};",
+        "use sce_forge_runtime::portable::{Inline, SceBytes};",
         &body,
         "the record is not written as its fields",
     );
@@ -1223,7 +1221,7 @@ fn an_instance_at_each_width_returns_the_buffer_its_body_builds() {
         &rustc,
         crate_dir.path(),
         &declared,
-        "use sce_portable_bytes::{Inline, SceBytes};",
+        "use sce_forge_runtime::portable::{Inline, SceBytes};",
         &body,
         "an instance does not write as many bytes as its width has",
     );
