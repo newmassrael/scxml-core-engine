@@ -75,7 +75,7 @@ pub enum Activity {
     Drain,
     /// A typed raise seam (`_raise_<event>_typed`).
     Seam,
-    /// A typed host-run result's completion (`_complete_<invoke>`).
+    /// A typed host-run result's completion (`_complete_invoke_<invoke>`).
     Result,
     /// A host-run invocation's failure a restore found
     /// (`raise_host_invoke_failure`).

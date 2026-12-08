@@ -971,8 +971,8 @@ typedef struct {
     uint64_t cancelled;
 } perm_host_t;
 
-static bool perm_start(void *user_data, const statechart_host_invoker_perm_request_t *request, uint64_t token,
-                       statechart_host_invoker_perm_result_t *result) {
+static bool perm_start(void *user_data, const statechart_host_invoker_invoke_perm_request_t *request, uint64_t token,
+                       statechart_host_invoker_invoke_perm_result_t *result) {
     (void)result;
     perm_host_t *host = (perm_host_t *)user_data;
     host->starts++;
@@ -1025,17 +1025,17 @@ static int a_typed_request_reaches_its_invoker_as_its_record(void) {
     bad |= check("typed-request", "level is the datamodel's", host.level, 2);
     bad |=
         expect("typed-request", "the untyped probe reached the fallback", count_lines(&run.rec, "START id=probe") == 1);
-    statechart_host_invoker_perm_result_t granted;
+    statechart_host_invoker_invoke_perm_result_t granted;
     memset(&granted, 0, sizeof(granted));
     granted.granted = true;
     bad |= expect("typed-request", "the typed completion was accepted",
-                  statechart_host_invoker_complete_perm(&sm, host.token, &granted));
+                  statechart_host_invoker_complete_invoke_perm(&sm, host.token, &granted));
     statechart_host_invoker_step(&sm);
     bad |= check("typed-request", "granted", counter(&sm, "granted"), 1);
     bad |= check("typed-request", "unreadable", counter(&sm, "unreadable"), 0);
     // A completion is accepted once: the token now names nothing running.
     bad |= expect("typed-request", "a second completion was refused",
-                  !statechart_host_invoker_complete_perm(&sm, host.token, &granted));
+                  !statechart_host_invoker_complete_invoke_perm(&sm, host.token, &granted));
     statechart_host_invoker_destroy(&sm);
     return bad;
 }

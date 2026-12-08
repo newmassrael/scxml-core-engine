@@ -112,7 +112,7 @@ protected:
     /// Complete the lookup with `result` through the typed interface, and settle
     /// the machine.
     Answer complete(const LookupResult &result) {
-        EXPECT_TRUE(sm.completeLookup(token, result)) << "a running invocation's typed completion was refused";
+        EXPECT_TRUE(sm.completeInvokeLookup(token, result)) << "a running invocation's typed completion was refused";
         sm.step();
         return read();
     }

@@ -3878,8 +3878,22 @@ interface with a `start_<id>` taking the request record and a
 `cancel_<id>` per typed invoke, an adapter that registers that interface
 as the type's handler — dispatching by invoke id, and handing an invoke of
 the same type the document does not type to a fallback handler the host
-supplies with it — and a `complete_<id>` taking the result record. The
+supplies with it — and a completion taking the result record. The
 engine's own contract is unchanged; the interface is generated above it.
+
+Every name of that interface is built from the invoke's id, in the case of
+the backend, between a half and a tail that no name the engine or the
+machine fixes begins and ends with (docs/adr/0213, step 8b), so an invoke
+may have any id. Where the completion stands among the engine's own
+functions it is `complete_invoke_<id>` (Rust, a function of the engine;
+C11, `<machine>_complete_invoke_<id>`) or `completeInvoke<Id>`, with
+`postCompleteInvoke<Id>` for a host on another thread (C++ and Kotlin,
+members of the machine); elsewhere it is a function of the package or
+module: `Complete<Machine><Id>` (Go), `complete<Machine><Id>` (Swift),
+`complete_<id>` (Python). The records are `<Machine><Id>Request` and
+`<Machine><Id>Result` (`<Id>Request` and `<Id>Result` on C++ and
+Python), and on C11, whose one namespace holds every name of a machine,
+`<machine>_invoke_<id>_request_t` and `<machine>_invoke_<id>_result_t`.
 
 **A field that may be absent** (docs/adr/0055, step 10). A `sce:result` schema's
 field may be `optional<T>` of a number, a `bool`, a text or a byte string: the

@@ -17,7 +17,9 @@
 //! - an adapter that registers that interface as the type's generic handler,
 //!   dispatching by invoke id, and hands an invoke of the same type that is
 //!   NOT typed to a fallback handler the host supplies with it;
-//! - a typed `complete_<id>` for a typed result.
+//! - a typed completion for a typed result: `complete_invoke_<id>` where it
+//!   stands among the engine's own functions ([`COMPLETION_HALF`]), and a
+//!   function of the module or package elsewhere.
 //!
 //! The adapter's reading of a request cannot fail: every value was held to
 //! its field where the invocation started (the generated start site calls
@@ -51,6 +53,51 @@ use crate::model::{Invoke, SCXMLModel};
 const ENUM_FIELD_NOT_HERE: &str = "an enum field of a host-run record reaches only the Rust and \
      C++ renderers: typed_invoke::validate refuses one in a result, and \
      standard_host::refuse_enum_request_fields one in a request on every other lane";
+
+/// The half a typed completion is spelled behind where it stands among the
+/// engine's own functions: a function of the Rust engine (through
+/// `<Machine>HostInvokers`) and of the C11 machine, in snake_case, and in
+/// camelCase ([`COMPLETION_HALF_CAMEL`], [`POSTED_COMPLETION_HALF`]) a member
+/// of the C++ and the Kotlin machine, which extend their engine.
+///
+/// A name built from an invoke's id ends in the id, behind a half that begins
+/// no other name the lane builds from one and no function the lane fixes
+/// (docs/adr/0213, "What a lane builds from an invoke's id", step 8b).
+/// `complete_` began the engine's own `complete_host_invoke`,
+/// `complete_host_invoke_from`, `complete_host_invoke_in`, `complete_seam_call`
+/// and `complete_link_dial`, so a typed `<invoke id="host_invoke">` was handed a
+/// function of the engine's: one the host's call by method syntax reached
+/// instead of its own on Rust, one that hid the engine's on C++, and one
+/// defined twice on C11. No function of an engine begins `complete_invoke_`.
+/// Go, Swift and Python write the completion as a function of the package or
+/// module, where nothing fixed begins with the half it has.
+pub const COMPLETION_HALF: &str = "complete_invoke_";
+
+/// [`COMPLETION_HALF`] as the C++ and the Kotlin machine spell a member.
+pub const COMPLETION_HALF_CAMEL: &str = "completeInvoke";
+
+/// The half the C++ and the Kotlin machine spell the completion posted from
+/// another thread behind ([`COMPLETION_HALF`]).
+pub const POSTED_COMPLETION_HALF: &str = "postCompleteInvoke";
+
+/// What C11 declares for the record `what` (`Request` or `Result`) of the
+/// typed invocation whose identifier is `field_suffix`, in the machine whose
+/// symbol stem is `sm`, without its last part: the type is the stem and `_t`,
+/// its tag the stem and `_s`, and a result's writer the stem and `_wire`.
+///
+/// C has one namespace for every name of a machine, so the id stands behind a
+/// half of its own, `invoke_` (docs/adr/0213, step 8b). Written as
+/// `<machine>_<id>_request_t`, the id came first, and the type was one the
+/// machine fixes (`<machine>_host_request_t`, for `<invoke id="host">`) or one
+/// another invoke's completion spells (`<invoke id="complete_x">`'s request
+/// was `<invoke id="x_request_t">`'s completion).
+pub fn c11_record_stem(sm: &str, field_suffix: &str, what: &str) -> String {
+    format!(
+        "{sm}_invoke_{}_{}",
+        filters::to_snake_case(field_suffix.to_string()),
+        what.to_ascii_lowercase()
+    )
+}
 
 /// One host-run `<invoke>` that names a request or a result record.
 pub struct TypedHostInvoke<'m> {
@@ -353,6 +400,7 @@ pub fn render_rust(
             let id = invoke.invoke_id;
             let pascal = filters::to_pascal_case(invoke.field_suffix.to_string());
             let snake = filters::to_snake_case(invoke.field_suffix.to_string());
+            let complete = format!("{COMPLETION_HALF}{snake}");
             let request_param = invoke
                 .request
                 .map(|_| format!("request: {machine_name}{pascal}Request, "))
@@ -364,7 +412,7 @@ pub fn render_rust(
             };
             methods.push_str(&format!(
                 "    /// \u{a7}scxml-6.4: begin `<invoke id=\"{id}\">`. `token` names this start;\n    \
-/// a host that finishes later hands it back to `complete_{snake}` (or\n    \
+/// a host that finishes later hands it back to `{complete}` (or\n    \
 /// `complete_host_invoke`). `Some` completes the invocation now.\n    \
 fn start_{snake}(&mut self, {request_param}token: u64) -> Option<{returns}>;\n    \
 /// \u{a7}scxml-6.4: `<invoke id=\"{id}\">`'s state exited while the start\n    \
@@ -421,10 +469,10 @@ invoker\n                        .start_{snake}({typed_arg}request.token){answer
                     "    /// Complete `<invoke id=\"{id}\">`'s start `token` with its record —\n    \
 /// `complete_host_invoke` with the record's JSON, so a stale or unknown\n    \
 /// token is refused the same way (`false`).\n    \
-fn complete_{snake}(&mut self, token: u64, result: {machine_name}{pascal}Result) -> bool;\n"
+fn {complete}(&mut self, token: u64, result: {machine_name}{pascal}Result) -> bool;\n"
                 ));
                 ext_impls.push_str(&format!(
-                    "    fn complete_{snake}(&mut self, token: u64, result: {machine_name}{pascal}Result) -> bool {{\n        \
+                    "    fn {complete}(&mut self, token: u64, result: {machine_name}{pascal}Result) -> bool {{\n        \
 self.complete_host_invoke(\"{invoke_type}\", \"{id}\", token, &result.wire())\n    }}\n"
                 ));
             }
@@ -1174,6 +1222,8 @@ data class {machine_name}{pascal}{what}(\n{}){body}\n\n",
         for invoke in invokes {
             let id = invoke.invoke_id;
             let pascal = filters::to_pascal_case(invoke.field_suffix.to_string());
+            let complete = format!("{COMPLETION_HALF_CAMEL}{pascal}");
+            let posted = format!("{POSTED_COMPLETION_HALF}{pascal}");
             let request_param = invoke
                 .request
                 .map(|_| format!("request: {machine_name}{pascal}Request, "))
@@ -1185,7 +1235,7 @@ data class {machine_name}{pascal}{what}(\n{}){body}\n\n",
             };
             methods.push_str(&format!(
                 "    /**\n     * \u{a7}scxml-6.4: begin `<invoke id=\"{id}\">`. [token] names this start;\n     \
-* a host that finishes later hands it back to `complete{pascal}` (or\n     \
+* a host that finishes later hands it back to `{complete}` (or\n     \
 * `completeHostInvoke`). Non-null completes the invocation now.\n     */\n    \
 fun start{pascal}({request_param}token: Long): {returns}\n\n    \
 /** \u{a7}scxml-6.4: `<invoke id=\"{id}\">`'s state exited while the start [token] names was still running. */\n    \
@@ -1236,14 +1286,14 @@ invoker.{start_method}({typed_arg}start.token){answer}\n                    }}\n
                     "\n    /**\n     * Complete `<invoke id=\"{id}\">`'s start [token] with its record —\n     \
 * `completeHostInvoke` with the record's JSON, so a stale or unknown token is\n     \
 * refused the same way (`false`). An owner-thread operation; from another\n     \
-* thread, [postComplete{pascal}].\n     */\n    \
-fun complete{pascal}(token: Long, result: {machine_name}{pascal}Result): Boolean =\n        \
+* thread, [{posted}].\n     */\n    \
+fun {complete}(token: Long, result: {machine_name}{pascal}Result): Boolean =\n        \
 completeHostInvoke(\"{invoke_type}\", \"{id}\", token, result.wire())\n\n    \
-/**\n     * [complete{pascal}] from any thread: the completion is posted to this\n     \
+/**\n     * [{complete}] from any thread: the completion is posted to this\n     \
 * machine's `inbox`, and its owner applies it with `completeHostInvoke` at\n     \
 * its next macrostep boundary, where the token is checked. `true` when the\n     \
 * inbox took it.\n     */\n    \
-fun postComplete{pascal}(token: Long, result: {machine_name}{pascal}Result): Boolean =\n        \
+fun {posted}(token: Long, result: {machine_name}{pascal}Result): Boolean =\n        \
 inbox.post(\n            \
 com.sce.runtime.InboxInput.HostInvokeEnding(\n                \
 sessionId = null,\n                \
@@ -1433,6 +1483,8 @@ struct {record_type} {{\n{fields}{wire}\n{comparison}}};\n\n",
         for invoke in invokes {
             let id = invoke.invoke_id;
             let pascal = filters::to_pascal_case(invoke.field_suffix.to_string());
+            let complete = format!("{COMPLETION_HALF_CAMEL}{pascal}");
+            let posted = format!("{POSTED_COMPLETION_HALF}{pascal}");
             let request_param = invoke
                 .request
                 .map(|_| format!("const {pascal}Request &request, "))
@@ -1444,7 +1496,7 @@ struct {record_type} {{\n{fields}{wire}\n{comparison}}};\n\n",
             };
             methods.push_str(&format!(
                 "    /// \u{a7}scxml-6.4: begin `<invoke id=\"{id}\">`. `token` names this start; a\n    \
-/// host that finishes later hands it back to `complete{pascal}` (or\n    \
+/// host that finishes later hands it back to `{complete}` (or\n    \
 /// `completeHostInvoke`). A value completes the invocation now.\n    \
 virtual {returns} start{pascal}({request_param}uint64_t token) = 0;\n    \
 /// \u{a7}scxml-6.4: `<invoke id=\"{id}\">`'s state exited while the start `token`\n    \
@@ -1520,7 +1572,7 @@ invoker->cancel{pascal}(cancel.token);\n                    return std::nullopt;
                     // its origin is none rather than half of a pair.
                     ("origin", "std::nullopt".to_string()),
                 ]);
-                let posted = crate::forge::generator::cpp_positional_init(&[
+                let posted_init = crate::forge::generator::cpp_positional_init(&[
                     ("sessionId", "\"\"".to_string()),
                     ("ending", format!("::SCE::HostInvokeEnding{{{ending}}}")),
                 ]);
@@ -1528,16 +1580,16 @@ invoker->cancel{pascal}(cancel.token);\n                    return std::nullopt;
                     "    /// Complete `<invoke id=\"{id}\">`'s start `token` with its record —\n    \
 /// `completeHostInvoke` with the record's JSON, so a stale or unknown token\n    \
 /// is refused the same way (`false`). An owner-thread operation; from another\n    \
-/// thread, `postComplete{pascal}`.\n    \
-bool complete{pascal}(uint64_t token, const {pascal}Result &result) {{\n        \
+/// thread, `{posted}`.\n    \
+bool {complete}(uint64_t token, const {pascal}Result &result) {{\n        \
 return this->completeHostInvoke(\"{invoke_type}\", \"{id}\", token, result.wire());\n    }}\n\n    \
-/// `complete{pascal}` from any thread: the completion is posted to this\n    \
+/// `{complete}` from any thread: the completion is posted to this\n    \
 /// machine's `inbox()`, and its owner applies it with `completeHostInvoke` at\n    \
 /// its next macrostep boundary, where the token is checked. `true` when the\n    \
 /// inbox took it.\n    \
-bool postComplete{pascal}(uint64_t token, const {pascal}Result &result) const {{\n        \
+bool {posted}(uint64_t token, const {pascal}Result &result) const {{\n        \
 using Posted = typename ::SCE::Static::StaticExecutionEngine<PolicyType>::InboxHostInvokeEnding;\n        \
-return this->inbox().post(Posted{{{posted}}});\n    }}\n\n"
+return this->inbox().post(Posted{{{posted_init}}});\n    }}\n\n"
                 ));
             }
         }
@@ -1786,11 +1838,10 @@ pub fn render_c11(
             }
             continue;
         }
-        let snake = filters::to_snake_case(invoke.field_suffix.to_string());
         for (record, what, role) in records_of(invoke) {
             let Some(schema) = record else { continue };
-            let what_snake = what.to_ascii_lowercase();
-            let name = format!("{sm}_{snake}_{what_snake}_t");
+            let stem = c11_record_stem(sm, invoke.field_suffix, what);
+            let name = format!("{stem}_t");
             for field in &schema.fields {
                 let EntryType::Optional { elem } = &field.sce_type else {
                     continue;
@@ -1835,7 +1886,7 @@ pub fn render_c11(
             decls.push_str(&format!(
                 "/* {role} `<invoke id=\"{id}\">` with (SCE Accepted Subset \u{a7}2.12).\n   \
 A text field of a request is borrowed from it, valid for the start call. */\n\
-typedef struct {sm}_{snake}_{what_snake}_s {{\n{fields}}} {name};\n\n",
+typedef struct {stem}_s {{\n{fields}}} {name};\n\n",
                 id = invoke.invoke_id,
             ));
             if what == "Result" {
@@ -1844,7 +1895,7 @@ typedef struct {sm}_{snake}_{what_snake}_s {{\n{fields}}} {name};\n\n",
                 defs.push_str(&format!(
                     "/* The JSON `done.invoke.{id}` carries `result` as, into `out` of `cap` bytes;\n   \
 false when it does not fit. */\n\
-static bool {sm}_{snake}_result_wire(const {name} *result, char *out, size_t cap) {{\n\
+static bool {stem}_wire(const {name} *result, char *out, size_t cap) {{\n\
 {body}    return true;\n}}\n\n",
                     id = invoke.invoke_id,
                 ));
@@ -1866,14 +1917,17 @@ static bool {sm}_{snake}_result_wire(const {name} *result, char *out, size_t cap
         for invoke in invokes {
             let id = invoke.invoke_id;
             let snake = filters::to_snake_case(invoke.field_suffix.to_string());
+            let request_t = format!("{}_t", c11_record_stem(sm, invoke.field_suffix, "Request"));
+            let result_stem = c11_record_stem(sm, invoke.field_suffix, "Result");
+            let complete = format!("{sm}_{COMPLETION_HALF}{snake}");
             let request_param = invoke
                 .request
-                .map(|_| format!("const {sm}_{snake}_request_t *request, "))
+                .map(|_| format!("const {request_t} *request, "))
                 .unwrap_or_default();
             let (returns, answer_param, answer_doc) = if invoke.result.is_some() {
                 (
                     "bool",
-                    format!(", {sm}_{snake}_result_t *result"),
+                    format!(", {result_stem}_t *result"),
                     "Return true with `*result` filled to complete the invocation now.",
                 )
             } else {
@@ -1885,7 +1939,7 @@ static bool {sm}_{snake}_result_wire(const {name} *result, char *out, size_t cap
             };
             members.push_str(&format!(
                 "    /* \u{a7}scxml-6.4: begin `<invoke id=\"{id}\">`. `token` names this start; a host\n       \
-that finishes later hands it back to `{sm}_complete_{snake}`. {answer_doc} */\n    \
+that finishes later hands it back to `{complete}`. {answer_doc} */\n    \
 {returns} (*start_{snake})(void *user_data, {request_param}uint64_t token{answer_param});\n    \
 /* \u{a7}scxml-6.4: `<invoke id=\"{id}\">`'s state exited while the start `token` names\n       \
 was still running. Stop it. */\n    \
@@ -1899,7 +1953,7 @@ void (*cancel_{snake})(void *user_data, uint64_t token);\n"
                         .map(|f| c11_request_read(f.sce_type.present_type(), &f.id))
                         .collect();
                     format!(
-                        "            {sm}_{snake}_request_t request;\n            \
+                        "            {request_t} request;\n            \
 memset(&request, 0, sizeof(request));\n            \
 /* The start site checked every field, so a reading that fails is a broken\n               \
 promise between two halves of generated code; stop rather than hand the\n               \
@@ -1917,12 +1971,12 @@ if (!({})) {{\n                SCE_UNREACHED();\n            }}\n",
             };
             let start = if invoke.result.is_some() {
                 format!(
-                    "            {sm}_{snake}_result_t result;\n            \
+                    "            {result_stem}_t result;\n            \
 memset(&result, 0, sizeof(result));\n            \
 if (invoker->start_{snake}(invoker->user_data, {request_arg}event->token, &result)) {{\n                \
 /* docs/adr/0086, section 8.5 (b): written into the machine's storage, or\n                   \
 refused whole, which the machine counts and raises. */\n                \
-if (out->text != NULL && {sm}_{snake}_result_wire(&result, out->text, out->text_cap)) {{\n                    \
+if (out->text != NULL && {result_stem}_wire(&result, out->text, out->text_cap)) {{\n                    \
 out->has_done_data = true;\n                    \
 out->done_data = out->text;\n                \
 }} else {{\n                    \
@@ -1947,13 +2001,13 @@ invoker->cancel_{snake}(invoker->user_data, event->token);\n            return;\
                     "/* Complete `<invoke id=\"{id}\">`'s start `token` with its record —\n   \
 `_complete_host_invoke` with the record's JSON, so a stale or unknown token is\n   \
 refused the same way (false), as is a record too long for {data_len}. */\n\
-bool {sm}_complete_{snake}({sm}_t *sm, uint64_t token, const {sm}_{snake}_result_t *result);\n\n"
+bool {complete}({sm}_t *sm, uint64_t token, const {result_stem}_t *result);\n\n"
                 ));
                 defs.push_str(&format!(
-                    "bool {sm}_complete_{snake}({sm}_t *sm, uint64_t token, const {sm}_{snake}_result_t *result) {{\n    \
+                    "bool {complete}({sm}_t *sm, uint64_t token, const {result_stem}_t *result) {{\n    \
 /* sce-scratch-activity: result */\n    \
 /* docs/adr/0086, section 8.5 (d): written into the machine's scratch. */\n    \
-if (sm == NULL || !{sm}_{snake}_result_wire(result, sm->scratch.result, sizeof(sm->scratch.result))) {{\n        \
+if (sm == NULL || !{result_stem}_wire(result, sm->scratch.result, sizeof(sm->scratch.result))) {{\n        \
 return false;\n    }}\n    \
 return {sm}_complete_host_invoke(sm, \"{invoke_type}\", \"{id}\", token, sm->scratch.result);\n}}\n\n"
                 ));

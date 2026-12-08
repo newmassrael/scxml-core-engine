@@ -7000,3 +7000,36 @@ what a host wrote to reach it is:
   it answered `generate/unsupported-feature`. A consumer that matched that text no longer sees it.
 - No tracked document is read otherwise: of the 28 tracked procedures and validators, 13 import, under the aliases
   `frame`, `env` and `smoother` for the kinds that keep state.
+
+## A typed completion stands behind a half of its own, and a C11 record behind `invoke_` (ADR 0213, step 8b)
+
+Landing: the commit that adds this section. Every generated machine with a typed host-run `<invoke>` changes text
+on Rust, C++, Kotlin and C11; a consumer that commits one generates it again. No diagnostic code is added.
+
+A typed host-run invoke's completion was `complete_<id>`, the half the engine's own `complete_host_invoke` begins
+with: an `<invoke id="host_invoke">` typed with a result was given a function the engine already had, defined
+twice on C11 and hiding the engine's on C++. On C11 a record began with the id, so `<invoke id="host">` typed
+with a request spelled the machine's own `<machine>_host_request_t`, and the request of `<invoke id="complete_x">`
+was the completion of `<invoke id="x_request_t">`. The completion stands behind a half no name of the engine or
+the machine begins, and C11's records behind `invoke_`. For `<invoke id="perm" sce:request="PermRequest"
+sce:result="PermResult">` in a machine `statechart_host_invoker` (`StatechartHostInvoker`), a host writes:
+
+| Backend | Before | Now |
+|---|---|---|
+| Rust | `engine.complete_perm(token, result)` (`<Machine>HostInvokers`) | `engine.complete_invoke_perm(token, result)` |
+| C++ | `sm.completePerm(token, result)`, `sm.postCompletePerm(token, result)` | `sm.completeInvokePerm(token, result)`, `sm.postCompleteInvokePerm(token, result)` |
+| Kotlin | `sm.completePerm(token, result)`, `sm.postCompletePerm(token, result)` | `sm.completeInvokePerm(token, result)`, `sm.postCompleteInvokePerm(token, result)` |
+| C11 | `statechart_host_invoker_complete_perm(sm, token, &result)` | `statechart_host_invoker_complete_invoke_perm(sm, token, &result)` |
+| C11 | `statechart_host_invoker_perm_request_t`, `statechart_host_invoker_perm_result_t` | `statechart_host_invoker_invoke_perm_request_t`, `statechart_host_invoker_invoke_perm_result_t` |
+| Go | `CompleteStatechartHostInvokerPerm(engine, token, result)` | unchanged |
+| Swift | `completeStatechartHostInvokerPerm(on: engine, token: token, result: result)` | unchanged |
+| Python | `complete_perm(engine, token, result)` (a function of the module) | unchanged |
+
+- **What a host implements does not change**: `start_<id>` and `cancel_<id>` on every backend (`startPerm`,
+  `cancelPerm` where the backend writes camelCase), the registration, the fallback, and the records of every
+  backend but C11 (`StatechartHostInvokerPermRequest` and `PermRequest`, as before).
+- **The engine's own functions do not change**: `complete_host_invoke`, `completeHostInvoke`,
+  `CompleteHostInvoke` and their like keep their names on every backend, and a C11 machine still holds what a
+  start was handed in `<machine>_host_request_t`.
+- **The rename is mechanical**: no name a host wrote before is another's now, and an invoke of any id is
+  completed through a name of its own.
