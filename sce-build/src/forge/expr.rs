@@ -10166,7 +10166,9 @@ fn reject_unknown_names(expr: &TypedExpr, ctx: &TypeCtx<'_>) -> Result<(), Refus
             }
         }
         ExprKind::Call { callee, args, .. }
-            if matches!(callee.kind, ExprKind::Ident(_)) || is_enum_conversion(callee, ctx) =>
+            if matches!(callee.kind, ExprKind::Ident(_))
+                || is_enum_conversion(callee, ctx)
+                || is_member_function(callee, ctx) =>
         {
             for arg in args {
                 reject_unknown_names(arg, ctx)?;
@@ -10193,6 +10195,24 @@ fn reject_unknown_names(expr: &TypedExpr, ctx: &TypeCtx<'_>) -> Result<(), Refus
         reject_unknown_names(child, ctx)?;
     }
     Ok(())
+}
+
+/// Whether `callee` is `<object>.<method>` for a function the context
+/// registers under that whole name ([`TypeCtx::lookup_member_func`]): the
+/// decode or the encode of a codec an algorithm imports (docs/adr/0205), whose
+/// `<object>` is the alias of the import and no value the body declares. Such
+/// a callee is a name [`reject_unknown_callees`] judges, as a bare one is, so
+/// [`reject_unknown_names`] walks the arguments alone and does not ask the
+/// alias for a value.
+fn is_member_function(callee: &TypedExpr, ctx: &TypeCtx<'_>) -> bool {
+    let ExprKind::Member { object, property } = &callee.kind else {
+        return false;
+    };
+    let ExprKind::Ident(object) = &object.kind else {
+        return false;
+    };
+    ctx.funcs
+        .contains_key(format!("{object}.{property}").as_str())
 }
 
 /// Refuse `<base>.<member>` unless `<base>` declares `<member>`: a declared
@@ -21169,6 +21189,58 @@ mod tests {
         )
         .expect_err("an unclosed parenthesis");
         assert_eq!(unclosed.span, Some(6..6));
+    }
+
+    /// docs/adr/0205: the decode of a codec an algorithm imports is called as
+    /// `<alias>.decode(bytes)`, a function the scope registers under that whole
+    /// name. The alias is the name of the import and no value, so the call's
+    /// arguments are the names judged, and the alias alone is still no value.
+    /// Turns red where `reject_unknown_names` does not ask
+    /// `is_member_function`: the first call is refused as naming `Frame`.
+    #[test]
+    fn a_registered_member_function_is_called_by_an_alias_that_is_no_value() {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("raw", InferredType::Bytes);
+        ctx.insert_func(
+            "Frame.decode",
+            FuncSig::new(vec![InferredType::Bytes], int(false, 8)),
+        );
+        ctx.reject_unknown_identifiers = true;
+        ctx.reject_unknown_callees = true;
+
+        let call = resolve("Frame.decode(raw)", &ctx).expect("the call of a registered member");
+        assert_eq!(call.ty, int(false, 8));
+
+        let argument = resolve("Frame.decode(rwa)", &ctx).expect_err("an undeclared argument");
+        assert!(
+            matches!(
+                &argument.error,
+                ExprError::UnknownIdentifier { name, .. } if name == "rwa"
+            ),
+            "{:?}",
+            argument.error
+        );
+        assert_eq!(argument.span, Some(13..16));
+
+        let alias = resolve("Frame", &ctx).expect_err("the alias is no value");
+        assert!(
+            matches!(
+                &alias.error,
+                ExprError::UnknownIdentifier { name, .. } if name == "Frame"
+            ),
+            "{:?}",
+            alias.error
+        );
+
+        let unregistered = resolve("Frame.size(raw)", &ctx).expect_err("no such function");
+        assert!(
+            matches!(
+                &unregistered.error,
+                ExprError::UnsupportedBuiltin { name, .. } if name == "Frame.size"
+            ),
+            "{:?}",
+            unregistered.error
+        );
     }
 
     /// `<sce:call args>` is split where a call's parentheses would split it:
