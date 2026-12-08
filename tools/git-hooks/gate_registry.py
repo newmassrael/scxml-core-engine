@@ -90,6 +90,7 @@ from trigger_globs import (  # noqa: E402
     BUILT_INPUTS,
     GENERATOR_WITNESS,
     MAIN_TREE_CONFIGURE,
+    READS_DERIVED_FROM,
     built_inputs,
     built_reads,
     cargo_build_closure,
@@ -99,6 +100,7 @@ from trigger_globs import (  # noqa: E402
     enrolled_globs,
     generator_run_time_schemas,
     generator_witness_globs,
+    loaded_program,
     named_files_in,
     pathspec_pattern,
     schema_imports,
@@ -121,7 +123,9 @@ from trigger_globs import (  # noqa: E402
 # `BUILT_INPUTS`, and joins the trigger of every gate that names it (see
 # "What a build reads" in trigger_globs.py). `searched_by` names the script
 # whose text says what the gate reads of the tracked tree ("What a gate's
-# own script reads" there); that joins the gate's key and never its trigger.
+# own script reads" there), and `reads_declared_by` the program that says
+# what a run of it reads ("What a gate's program says it reads"); either
+# joins the gate's key and never its trigger.
 #
 # `cost_s` is wall-clock seconds, MEASURED by `scripts/gate --measure --all`
 # on a warm tree, not estimated. Warm is the right basis: a push happens on
@@ -662,7 +666,10 @@ PACE_NORMALISED: dict[str, str] = {
 #     the self-test asks git for the paths and holds each to the inputs;
 #   * a commit. The copy's one commit is not HEAD, so a gate that reads HEAD
 #     or the change set keeps `inputs: None` until it is split (ADR 0120 D2).
-#     `a-narrowed-gate-reads-no-commit` in the self-test holds that.
+#     `a-narrowed-gate-reads-no-commit` in the self-test holds that. A gate
+#     whose verdict needs no commit reads the tree in HEAD's place and is
+#     narrowed whole: `embed-manifest-stamp` compared HEAD's inputs with
+#     HEAD's stamp, which the checkout it runs in holds as files.
 #
 # What whole-tree keys buy, measured against what was asked of them: one tree
 # is judged once (a push retried over the same commits, a full run after a
@@ -2172,13 +2179,12 @@ def drop_ci_only(selected) -> set[str]:
 def tracked_tree_is_head(repo_root: Path) -> bool:
     """Whether every tracked file holds what HEAD holds.
 
-    A kept verdict's key is made of the working tree's content, and two gates
-    judge HEAD instead (`embed-manifest-stamp` reads its objects,
-    `regen-reproduces` regenerates in a worktree of it). The two are the same
-    tree only when the working tree is HEAD's, so a plan made over any other
-    keeps no verdict. The push hook already refuses such a tree; this is what
-    makes a set run by hand just as safe. Anything git cannot answer counts as
-    a difference.
+    A kept verdict's key is made of the working tree's content, and a gate
+    may judge HEAD instead (`regen-reproduces` regenerates in a worktree of
+    it). The two are the same tree only when the working tree is HEAD's, so a
+    plan made over any other keeps no verdict. The push hook already refuses
+    such a tree; this is what makes a set run by hand just as safe. Anything
+    git cannot answer counts as a difference.
     """
     try:
         done = subprocess.run(["git", "diff", "--quiet", "HEAD", "--"],
@@ -2513,11 +2519,13 @@ def script_read_failures(repo_root: Path, table=None, triggers=None,
       * for a gate keyed on its reads (`INPUTS_ARE_READS`), a tracked file
         its script names as a value (`script_read_paths`, the reader
         `script-read-coverage` holds a trigger to) that the inputs leave out.
-    And of a gate keyed on its reads: an entry that names no script to derive
-    them from, and a derivation that could not be read, which keys the unit on
-    the whole tree while its entry says otherwise.
+    And of a gate keyed on its reads: an entry that names nothing to derive
+    them from (`READS_DERIVED_FROM`), and of any gate that names something, a
+    derivation that could not be read, which keys the unit on the whole tree
+    while its entry says otherwise.
 
-    See "What a gate's own script reads" in trigger_globs.py.
+    See "What a gate's own script reads" and "What a gate's program says it
+    reads" in trigger_globs.py.
     """
     table = GATES if table is None else table
     tracked = set(tracked_paths(repo_root))
@@ -2525,21 +2533,23 @@ def script_read_failures(repo_root: Path, table=None, triggers=None,
     for slug in sorted(table):
         spec = table[slug]
         on_reads = spec.get("inputs") == INPUTS_ARE_READS
+        sources = [spec[name] for name in READS_DERIVED_FROM if spec.get(name)]
         named = spec.get("searched_by")
-        if on_reads and not named:
+        if on_reads and not sources:
             failures.append(
-                f"{slug} is keyed on its reads and names no script they are "
-                f"derived from (`searched_by`)")
+                f"{slug} is keyed on its reads and names nothing they are "
+                f"derived from ({', '.join(sorted(READS_DERIVED_FROM))})")
             continue
         if gate_inputs(slug, table, triggers, reads) is None:
-            if named and spec.get("inputs") is not None:
+            if sources and spec.get("inputs") is not None:
                 failures.append(
-                    f"{slug} names {named} in `searched_by` and what a run of "
-                    f"it reads could not be derived: a search there cannot be "
-                    f"read, or it searches nothing, so the unit is keyed on the "
-                    f"whole tree while its entry says otherwise. Write each "
-                    f"pathspec of the search as a single-quoted word after "
-                    f"`--`, or declare `inputs: None`")
+                    f"{slug} names {', '.join(sources)} for what its run reads "
+                    f"and that could not be derived, so the unit is keyed on "
+                    f"the whole tree while its entry says otherwise. A script "
+                    f"is read when it searches, each pathspec a single-quoted "
+                    f"word after `--`; a program when it loads and its "
+                    f"`reads()` names literal paths. Repair it, or declare "
+                    f"`inputs: None`")
             continue
         inputs = unit_inputs({slug} | transitive_deps(slug, table), table,
                              triggers, reads)
@@ -6568,7 +6578,7 @@ def self_test(repo_root: Path) -> int:
     if readers_seen == 0:
         failures.append(
             "commits: no gate script hands git HEAD, so the scan above read "
-            "nothing; `embed-manifest-stamp` and `regen-reproduces` do")
+            "nothing; `regen-reproduces` does")
 
     # a-verdict-that-reads-the-change-set-carries-it. A gate script that
     # reads `SCE_GATE_CHANGED_FILE` does its work per changed path, and one
@@ -6962,7 +6972,10 @@ def self_test(repo_root: Path) -> int:
             pass
     for table, given, want in (
             ({"r": {"inputs": INPUTS_ARE_READS}}, {"r": ["a"]},
-             "names no script"),
+             "names nothing they are derived from"),
+            ({"r": {"inputs": INPUTS_ARE_READS,
+                    "reads_declared_by": "no/such.py"}},
+             {"r": None}, "could not be derived"),
             ({"r": {"inputs": INPUTS_ARE_READS, "searched_by": "no/such.sh"}},
              {"r": None}, "could not be derived"),
             ({"t": {"inputs": INPUTS_ARE_TRIGGERS, "searched_by": "no/such.sh"}},
@@ -6989,6 +7002,60 @@ def self_test(repo_root: Path) -> int:
             failures.append(f"keyed-on-reads: {slug} keyed on {derived[:1]} "
                             f"alone of {len(derived)} patterns was refused "
                             f"with {said}")
+
+    # the-embed-stamp's-gate-is-keyed-on-what-its-program-reads.
+    # `embed-manifest-stamp` is keyed on what `scripts/embed_manifest.py`
+    # says a run of it reads (`reads_declared_by`, the program's `reads()`).
+    # Held here against what the program does: the inputs its own `inputs`
+    # names in this tree, each of which a check hashes, and the stamp it
+    # compares them with, are every one given by the unit's inputs. So a
+    # prefix `inputs` starts to ask git for, or an input `is_input` starts
+    # to admit, that `reads()` does not name fails here, before a landing
+    # runs the unit in a copy without it. The program is one of its own
+    # inputs, which is the floor: a reading that lost it read nothing.
+    cases += 1
+    stamp_gate = "embed-manifest-stamp"
+    stamp_program = GATES[stamp_gate].get("reads_declared_by")
+    stamp_loaded = (loaded_program(repo_root, stamp_program)
+                    if stamp_program else None)
+    stamp_inputs = unit_inputs({stamp_gate} | transitive_deps(stamp_gate),
+                               None, triggers_of_inputs, reads_of_inputs)
+    if stamp_loaded is None or stamp_inputs is None:
+        failures.append(
+            f"embed-stamp: {stamp_gate} names {stamp_program!r} for what its "
+            f"run reads, and it "
+            + ("could not be loaded" if stamp_loaded is None
+               else "is keyed on the whole tree"))
+    else:
+        stamp_module = stamp_loaded[0]
+        stamp_files = [glob_to_regex(p) for p in stamp_inputs
+                       if not p.endswith("/")]
+        try:
+            judged = sorted({path.split("#", 1)[0] for _, path in
+                             stamp_module.inputs(stamp_module.Snapshot())})
+        except (Exception, SystemExit) as err:
+            failures.append(f"embed-stamp: {stamp_program} could not name its "
+                            f"inputs in this tree: {err}")
+            judged = []
+        if stamp_program not in judged:
+            failures.append(
+                f"embed-stamp: {stamp_program} names {len(judged)} input(s) "
+                f"and is not one of them, so the check that the gate's key "
+                f"holds them read nothing")
+        for path in judged + [stamp_module.STAMP]:
+            if not any(r.match(path) for r in stamp_files):
+                failures.append(
+                    f"embed-stamp: a check of the tree reads {path}, and the "
+                    f"inputs of {stamp_gate}'s unit hold no pattern for it; "
+                    f"name it in `reads()` of {stamp_program}")
+        stamp_script = gate_script(repo_root, stamp_gate)
+        if stamp_program not in named_files_in(
+                stamp_script.read_text(encoding="utf-8")
+                if stamp_script.is_file() else "", {stamp_program}):
+            failures.append(
+                f"embed-stamp: scripts/gates/{stamp_gate}.sh does not run "
+                f"{stamp_program}, the program its entry says its reads are "
+                f"those of")
 
     # The trees and triggers the two checks below read, as they stand.
     tracked_now = tracked_paths(repo_root)

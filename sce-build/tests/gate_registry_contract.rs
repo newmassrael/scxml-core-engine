@@ -1576,8 +1576,10 @@ fn the_push_hands_bx_the_set_the_registry_plans() {
         &["README.md"][..],
         &["sce-build/src/lib.rs"][..],
         &["backends/go/forge-runtime/go.mod"][..],
-        // Selects `embed-manifest-stamp`, which reads HEAD, so the plan's
-        // `--at` is asked of at least one unit.
+        // Selects `embed-manifest-stamp`, a unit keyed on the files its
+        // program reads. It read HEAD until 2026-12-08; every gate that
+        // still does is left to hosted CI, so no unit below carries `--at`,
+        // and the registry's self-test plans one that does.
         &["embed/MANIFEST.inputs"][..],
     ];
     // What the push of another ref selected for the change asked just before,

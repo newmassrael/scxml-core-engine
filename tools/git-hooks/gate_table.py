@@ -141,9 +141,10 @@ PARALLELISM_SCRIPT = 1
 INPUTS_ARE_TRIGGERS = "triggers"
 
 # A gate whose entry says `"inputs": INPUTS_ARE_READS` is keyed on what its
-# run reads as the registry derives it from the program the entry names
-# (`gate_reads`; "What a gate's own script reads" in trigger_globs.py), with
-# the listings in its `lists`, and not on its triggers. It is for a gate whose
+# run reads as the registry derives it from the script or the program the
+# entry names (`gate_reads`; "What a gate's own script reads" and "What a
+# gate's program says it reads" in trigger_globs.py), with the listings in
+# its `lists`, and not on its triggers. It is for a gate whose
 # trigger is wider than what it reads: one its workflow starts on every push,
 # whose catch-all as a key would be the whole tree. What is derived selects
 # nothing, as what a build reads beside its sources selects nothing. A

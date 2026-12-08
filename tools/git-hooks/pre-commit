@@ -186,7 +186,7 @@ fi
 # git object id of every input; this compares the index with it, in well
 # under a second, so the commit that moves an input carries the regenerated
 # manifest or is refused. `scripts/gates/embed-manifest-stamp.sh` runs the
-# same comparison over HEAD at the push and in CI.
+# same comparison over the checked-out tree at the push and in CI.
 #
 # The hooks are the main checkout's and every worktree shares them, so a tree
 # that predates the stamp has no scripts/embed_manifest.py; the stage is

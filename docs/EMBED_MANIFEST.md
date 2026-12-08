@@ -154,10 +154,11 @@ Two questions, asked at different costs:
   second, and names each input that differs. The pre-commit hook asks it of
   the index (`check --staged`), so the commit that edits a public header
   carries the regenerated manifest or is refused; the gate
-  `embed-manifest-stamp` asks it of HEAD at the push and in CI, the backstop
-  for a commit made with the hook skipped. Until this check the drift was
-  found after the push, and five of eight manifest commits in October and
-  November 2026 were repairs made after the fact.
+  `embed-manifest-stamp` asks it of the checked-out tree at the push and in
+  CI (`check --tree`), the backstop for a commit made with the hook skipped.
+  Until this check the drift was found after the push, and five of eight
+  manifest commits in October and November 2026 were repairs made after the
+  fact.
 - **Is the manifest's content right?** `scripts/verify_embed_manifest.sh`
   packages, re-emits and compares against `embed/MANIFEST.json`, label fields
   aside; any mismatch exits non-zero with the diff. It runs in the CI lane

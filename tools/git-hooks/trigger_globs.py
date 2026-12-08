@@ -5,8 +5,10 @@
 # workflows it mirrors, the builds it names (`builds`, "What a build reads"
 # below) and the ledgers it names (`enrolled_by`); and what its run reads
 # that does not select it: what its builds read beside their sources ("What a
-# build reads that does not select it"), and what the script it names
-# searches and names (`searched_by`, "What a gate's own script reads").
+# build reads that does not select it"), what the script it names searches
+# and names (`searched_by`, "What a gate's own script reads"), and what the
+# program it names says it reads (`reads_declared_by`, "What a gate's
+# program says it reads").
 #
 # Apart from `gate_table.py` because a gate's run never asks it. The
 # registry asks it for every gate, to choose what a change reaches and to key
@@ -23,6 +25,7 @@ import importlib.util
 import posixpath
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 from gate_table import glob_to_regex
@@ -918,6 +921,122 @@ def searched_reads(repo_root: Path, script: str):
     return None if found is None else list(found)
 
 
+# ── What a gate's program says it reads: `reads_declared_by` ──────
+#
+# A gate whose verdict is one Python program's (`embed-manifest-stamp` runs
+# `scripts/embed_manifest.py`) reads what that program reads, and the program
+# is the one place that says what that is: the paths it asks git for and the
+# files it opens by name are lists it already holds for its own work. It
+# gives them as one function, `reads()`, and a gate names the program in
+# `reads_declared_by`. The program's source is loaded and that function
+# asked (`declared_reads`), as `enrolled_globs` asks the citation gate's own
+# reader, so the registry restates none of the paths. Each is a literal
+# pathspec, read as a search's is (`pathspec_pattern`): a file, or a
+# directory and what is under it.
+#
+# To those are added what Python itself reads to run the program, which the
+# program does not say because it is the same of every one: the listing of
+# the directory the program is in, which Python puts first on its import
+# path, the listing of each directory the program adds to that path, and each
+# module it imports from the tree. They are read off the load (the path and
+# the modules it left behind), not written here. Measured by `check learn`
+# for `embed-manifest-failfast` (2026-11-24), which runs the same program:
+# its run lists `scripts/`, and importing the record's reader lists
+# `scripts/lib/`.
+#
+# These join the gate's KEY (`reads_of`), never its trigger, as a script's
+# searches do.
+_DECLARED_CACHE: dict[tuple[str, str], list[str] | None] = {}
+_PROGRAMS: dict[tuple[str, str], tuple | None] = {}
+
+
+def loaded_program(repo_root: Path, program: str):
+    """The Python program at `program`, loaded from its source without
+    running its command line, with what the load left behind: `(module,
+    directories, modules)`, the directories it added to the import path and
+    the files of the modules it imported, those inside the repository, as
+    repository-relative paths. `None` when it cannot be loaded.
+
+    The import path, the modules table and whether Python writes a compiled
+    copy are put back as they were, so a load leaves this process, and the
+    tree's `__pycache__/`, as it found them. Loaded once per process and
+    root."""
+    key = (str(repo_root.resolve()), program)
+    if key not in _PROGRAMS:
+        _PROGRAMS[key] = _load_program(repo_root.resolve(), program)
+    return _PROGRAMS[key]
+
+
+def _load_program(root: Path, program: str):
+    """`loaded_program` without the cache; `root` is resolved."""
+    def inside(path) -> str | None:
+        try:
+            return Path(path).resolve().relative_to(root).as_posix()
+        except (OSError, ValueError, TypeError):
+            return None
+
+    path_before, modules_before = list(sys.path), set(sys.modules)
+    writes_before = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "_sce_reads_declarer", root / program)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        directories = [inside(p) for p in sys.path if p not in path_before]
+        modules = [inside(getattr(sys.modules[name], "__file__", None))
+                   for name in sys.modules if name not in modules_before]
+    except (Exception, SystemExit):
+        return None
+    finally:
+        sys.path[:] = path_before
+        sys.dont_write_bytecode = writes_before
+        for name in set(sys.modules) - modules_before:
+            if inside(getattr(sys.modules[name], "__file__", None)) is not None:
+                del sys.modules[name]
+    return (module, sorted({d for d in directories if d}),
+            sorted({m for m in modules if m}))
+
+
+def declared_reads(repo_root: Path, program: str):
+    """What a run of the Python program at `program` reads of the tracked
+    tree, as input patterns: each path its `reads()` names
+    (`pathspec_pattern`: a file, or a directory and what is under it), the
+    program, each module it imports from the tree, and the listing
+    (`<dir>/`) of the program's directory and of each directory it adds to
+    the import path. `None` when the program cannot be loaded, has no
+    `reads()`, or names a path that is no literal one under the root, which
+    a caller reads as the whole tree, the safe direction. See "What a gate's
+    program says it reads"."""
+    key = (str(repo_root.resolve()), program)
+    if key not in _DECLARED_CACHE:
+        _DECLARED_CACHE[key] = _declared_reads(repo_root, program)
+    found = _DECLARED_CACHE[key]
+    return None if found is None else list(found)
+
+
+def _declared_reads(repo_root: Path, program: str):
+    """`declared_reads` without the cache."""
+    loaded = loaded_program(repo_root, program)
+    if loaded is None:
+        return None
+    module, directories, modules = loaded
+    try:
+        named = list(module.reads())
+    except (Exception, SystemExit):
+        return None
+    if not named or any(not isinstance(path, str) or "*" in path
+                        for path in named):
+        return None
+    patterns = [pathspec_pattern(repo_root, path) for path in named]
+    if any(pattern is None for pattern in patterns):
+        return None
+    listed = [posixpath.dirname(program), *directories]
+    return list(dict.fromkeys(
+        patterns + [program] + modules
+        + [f"{directory}/" if directory else "./" for directory in listed]))
+
+
 def image_context(containerfile: str) -> str:
     """The glob of the build context of the image `containerfile` builds:
     the directory that holds it. The image is built from every file of that
@@ -974,19 +1093,31 @@ def triggers_of(repo_root: Path, spec: dict) -> list[str]:
 def reads_of(repo_root: Path, spec: dict):
     """What one gate's run reads that does not select it, from its entry
     `spec`, sorted: `built_reads` of each shared build it names (`builds`,
-    "What a build reads that does not select it"), and what a run of the
-    script it names in `searched_by` reads (`searched_reads`, "What a gate's
-    own script reads"). A gate keyed on its triggers is keyed on these too,
-    and a gate keyed on its reads is keyed on these and not on its triggers
+    "What a build reads that does not select it"), what a run of the script
+    it names in `searched_by` reads (`searched_reads`, "What a gate's own
+    script reads"), and what a run of the program it names in
+    `reads_declared_by` reads (`declared_reads`, "What a gate's program says
+    it reads"). A gate keyed on its triggers is keyed on these too, and a gate
+    keyed on its reads is keyed on these and not on its triggers
     (`gate_inputs` in gate_table.py).
 
-    `None` when the entry names a script whose reads cannot be derived: what
-    the gate reads is then not known, and its key is the whole tree."""
+    `None` when the entry names a script or a program whose reads cannot be
+    derived: what the gate reads is then not known, and its key is the whole
+    tree."""
     reads = {p for built in spec.get("builds", [])
              for p in built_reads(repo_root, built)}
-    if spec.get("searched_by"):
-        searched = searched_reads(repo_root, spec["searched_by"])
-        if searched is None:
-            return None
-        reads.update(searched)
+    for name, derive in READS_DERIVED_FROM.items():
+        if spec.get(name):
+            derived = derive(repo_root, spec[name])
+            if derived is None:
+                return None
+            reads.update(derived)
     return sorted(reads)
+
+
+# The names of an entry that say where a gate's reads are derived from, each
+# with the function that derives them from the file the entry names.
+READS_DERIVED_FROM = {
+    "searched_by": searched_reads,
+    "reads_declared_by": declared_reads,
+}
