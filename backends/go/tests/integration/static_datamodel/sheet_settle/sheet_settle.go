@@ -54,7 +54,7 @@ func SheetSettle(cells []sce_lww_cell.LwwCellPayload, rows []sce_rga_node.RgaNod
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        passes = scealgorithm.AddInt64(&sceFailure, passes, 1);
+        passes = passes + 1;
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
@@ -79,7 +79,7 @@ func SheetSettle(cells []sce_lww_cell.LwwCellPayload, rows []sce_rga_node.RgaNod
                 if !sceCond3 {
                     break
                 }
-                if sceCond4 := scealgorithm.At(&sceFailure, trail[:], int64(d)) == at; sceFailure.Failed() {
+                if sceCond4 := trail[d] == at; sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 } else if sceCond4 {
                     settled = true;
@@ -87,7 +87,7 @@ func SheetSettle(cells []sce_lww_cell.LwwCellPayload, rows []sce_rga_node.RgaNod
                         return sceValue, sceFailure.Err()
                     }
                 }
-                d = scealgorithm.AddInt64(&sceFailure, d, 3);
+                d = d + 3;
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }
@@ -215,23 +215,23 @@ func SheetSettle(cells []sce_lww_cell.LwwCellPayload, rows []sce_rga_node.RgaNod
                                 if !sceCond7 {
                                     break
                                 }
-                                if sceCond8 := scealgorithm.At(&sceFailure, trail[:], int64(m)) == holder; sceFailure.Failed() {
+                                if sceCond8 := trail[m] == holder; sceFailure.Failed() {
                                     return sceValue, sceFailure.Err()
                                 } else if sceCond8 {
                                     hit = true;
                                     if sceFailure.Failed() {
                                         return sceValue, sceFailure.Err()
                                     }
-                                    xv = scealgorithm.At(&sceFailure, trail[:], int64(scealgorithm.AddInt64(&sceFailure, m, 1)));
+                                    xv = scealgorithm.At(&sceFailure, trail[:], int64(m + 1));
                                     if sceFailure.Failed() {
                                         return sceValue, sceFailure.Err()
                                     }
-                                    xf = scealgorithm.At(&sceFailure, trail[:], int64(scealgorithm.AddInt64(&sceFailure, m, 2)));
+                                    xf = scealgorithm.At(&sceFailure, trail[:], int64(m + 2));
                                     if sceFailure.Failed() {
                                         return sceValue, sceFailure.Err()
                                     }
                                 }
-                                m = scealgorithm.AddInt64(&sceFailure, m, 3);
+                                m = m + 3;
                                 if sceFailure.Failed() {
                                     return sceValue, sceFailure.Err()
                                 }
@@ -267,7 +267,7 @@ func SheetSettle(cells []sce_lww_cell.LwwCellPayload, rows []sce_rga_node.RgaNod
                             return sceValue, sceFailure.Err()
                         }
                     }
-                    side = scealgorithm.AddInt64(&sceFailure, side, 1);
+                    side = side + 1;
                     if sceFailure.Failed() {
                         return sceValue, sceFailure.Err()
                     }
@@ -528,18 +528,18 @@ func SheetSettle(cells []sce_lww_cell.LwwCellPayload, rows []sce_rga_node.RgaNod
                                     if !sceCond8 {
                                         break
                                     }
-                                    if sceCond9 := scealgorithm.At(&sceFailure, trail[:], int64(w)) == walked; sceFailure.Failed() {
+                                    if sceCond9 := trail[w] == walked; sceFailure.Failed() {
                                         return sceValue, sceFailure.Err()
                                     } else if sceCond9 {
                                         seen = true;
                                         if sceFailure.Failed() {
                                             return sceValue, sceFailure.Err()
                                         }
-                                        var mv int64 = scealgorithm.At(&sceFailure, trail[:], int64(scealgorithm.AddInt64(&sceFailure, w, 1)))
+                                        var mv int64 = scealgorithm.At(&sceFailure, trail[:], int64(w + 1))
                                         if sceFailure.Failed() {
                                             return sceValue, sceFailure.Err()
                                         }
-                                        var mf int64 = scealgorithm.At(&sceFailure, trail[:], int64(scealgorithm.AddInt64(&sceFailure, w, 2)))
+                                        var mf int64 = scealgorithm.At(&sceFailure, trail[:], int64(w + 2))
                                         if sceFailure.Failed() {
                                             return sceValue, sceFailure.Err()
                                         }
@@ -594,7 +594,7 @@ func SheetSettle(cells []sce_lww_cell.LwwCellPayload, rows []sce_rga_node.RgaNod
                                             }
                                         }
                                     }
-                                    w = scealgorithm.AddInt64(&sceFailure, w, 3);
+                                    w = w + 3;
                                     if sceFailure.Failed() {
                                         return sceValue, sceFailure.Err()
                                     }

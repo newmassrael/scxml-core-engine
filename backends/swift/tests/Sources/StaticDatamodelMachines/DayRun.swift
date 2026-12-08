@@ -32,7 +32,7 @@ public enum DayRun {
         var i: UInt8 = 0
         while i < count {
             out.append((try Checked.add(first, i)))
-            i = (try Checked.add(i, 1))
+            i = i + 1
         }
         return out
     }

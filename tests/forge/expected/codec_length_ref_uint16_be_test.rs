@@ -1,16 +1,23 @@
 // SCE Forge: Auto-generated codec test-vector sidecar (RFC §synth-5-B)
 // Companion to codec_length_ref_uint16_be.rs — do not edit; regenerate from the source SCXML.
 
+use super::codec_length_ref_uint16_be::*;
+
 #[test]
 fn test_vector_codec_length_ref_uint16_be_l20() {
     let actual = CodecLengthRefUint16Be {
         payload_len: 0x0u16,
         payload: (b"").into(),
     };
-    let encoded = actual.encode_to_vec();
+    let mut encoded_bytes = [0u8; 2];
+    let mut sink = ::sce_forge_runtime::codec::SliceSink::new(&mut encoded_bytes);
+    actual.encode(&mut sink).expect(
+        "<sce:test-vector> at SCXML L20: encode refused the value or wrote past the 2 bytes the row expects",
+    );
+    let encoded: &[u8] = sink.into_written();
     let expected: &[u8] = &[0x00u8, 0x00u8];
     assert_eq!(
-        encoded.as_slice(), expected,
+        encoded, expected,
         "<sce:test-vector> at SCXML L20: encode produced {:?}, expected {:?}",
         encoded, expected
     );
@@ -20,7 +27,7 @@ fn test_vector_codec_length_ref_uint16_be_l20() {
         "<sce:test-vector> at SCXML L20: size_of said {} bytes, encode wrote {}",
         sized, encoded.len()
     );
-    let mut cursor = SceCursor::new(expected);
+    let mut cursor = ::sce_forge_runtime::codec::SceCursor::new(expected);
     let decoded = CodecLengthRefUint16Be::decode(&mut cursor)
         .expect("<sce:test-vector> at SCXML L20: decode failed");
     assert_eq!(
@@ -43,7 +50,7 @@ fn test_vector_codec_length_ref_uint16_be_l20() {
     // `&str` literal (docs/adr/0077 §3). `try_into_owned` is fallible (the bounded
     // copy re-checks the decode bound); the decode above already proved the
     // value fits, so the projection cannot fail here.
-    let owned = CodecLengthRefUint16Be::decode(&mut SceCursor::new(expected))
+    let owned = CodecLengthRefUint16Be::decode(&mut ::sce_forge_runtime::codec::SceCursor::new(expected))
         .expect("<sce:test-vector> at SCXML L20: decode for into_owned failed")
         .try_into_owned()
         .expect("<sce:test-vector> at SCXML L20: try_into_owned exceeded a bounded field");
@@ -61,8 +68,14 @@ fn test_vector_codec_length_ref_uint16_be_l20() {
     // an owned value reaches the borrowed-only `encode`. Every sidecar-
     // eligible codec is scalar / bytes / string (no bounded list reaches
     // this gate), so the projection is infallible.
+    let mut reencoded_bytes = [0u8; 2];
+    let mut sink = ::sce_forge_runtime::codec::SliceSink::new(&mut reencoded_bytes);
+    owned.as_borrowed().encode(&mut sink).expect(
+        "<sce:test-vector> at SCXML L20: as_borrowed encode refused the value or wrote past the 2 bytes the row expects",
+    );
+    let reencoded: &[u8] = sink.into_written();
     assert_eq!(
-        owned.as_borrowed().encode_to_vec().as_slice(), expected,
+        reencoded, expected,
         "<sce:test-vector> at SCXML L20: as_borrowed re-encode mismatch"
     );
 }
@@ -72,10 +85,15 @@ fn test_vector_codec_length_ref_uint16_be_l24() {
         payload_len: 0x4u16,
         payload: (b"\xaa\xbb\xcc\xdd").into(),
     };
-    let encoded = actual.encode_to_vec();
+    let mut encoded_bytes = [0u8; 6];
+    let mut sink = ::sce_forge_runtime::codec::SliceSink::new(&mut encoded_bytes);
+    actual.encode(&mut sink).expect(
+        "<sce:test-vector> at SCXML L24: encode refused the value or wrote past the 6 bytes the row expects",
+    );
+    let encoded: &[u8] = sink.into_written();
     let expected: &[u8] = &[0x00u8, 0x04u8, 0xaau8, 0xbbu8, 0xccu8, 0xddu8];
     assert_eq!(
-        encoded.as_slice(), expected,
+        encoded, expected,
         "<sce:test-vector> at SCXML L24: encode produced {:?}, expected {:?}",
         encoded, expected
     );
@@ -85,7 +103,7 @@ fn test_vector_codec_length_ref_uint16_be_l24() {
         "<sce:test-vector> at SCXML L24: size_of said {} bytes, encode wrote {}",
         sized, encoded.len()
     );
-    let mut cursor = SceCursor::new(expected);
+    let mut cursor = ::sce_forge_runtime::codec::SceCursor::new(expected);
     let decoded = CodecLengthRefUint16Be::decode(&mut cursor)
         .expect("<sce:test-vector> at SCXML L24: decode failed");
     assert_eq!(
@@ -108,7 +126,7 @@ fn test_vector_codec_length_ref_uint16_be_l24() {
     // `&str` literal (docs/adr/0077 §3). `try_into_owned` is fallible (the bounded
     // copy re-checks the decode bound); the decode above already proved the
     // value fits, so the projection cannot fail here.
-    let owned = CodecLengthRefUint16Be::decode(&mut SceCursor::new(expected))
+    let owned = CodecLengthRefUint16Be::decode(&mut ::sce_forge_runtime::codec::SceCursor::new(expected))
         .expect("<sce:test-vector> at SCXML L24: decode for into_owned failed")
         .try_into_owned()
         .expect("<sce:test-vector> at SCXML L24: try_into_owned exceeded a bounded field");
@@ -126,8 +144,14 @@ fn test_vector_codec_length_ref_uint16_be_l24() {
     // an owned value reaches the borrowed-only `encode`. Every sidecar-
     // eligible codec is scalar / bytes / string (no bounded list reaches
     // this gate), so the projection is infallible.
+    let mut reencoded_bytes = [0u8; 6];
+    let mut sink = ::sce_forge_runtime::codec::SliceSink::new(&mut reencoded_bytes);
+    owned.as_borrowed().encode(&mut sink).expect(
+        "<sce:test-vector> at SCXML L24: as_borrowed encode refused the value or wrote past the 6 bytes the row expects",
+    );
+    let reencoded: &[u8] = sink.into_written();
     assert_eq!(
-        owned.as_borrowed().encode_to_vec().as_slice(), expected,
+        reencoded, expected,
         "<sce:test-vector> at SCXML L24: as_borrowed re-encode mismatch"
     );
 }
@@ -137,10 +161,15 @@ fn test_vector_codec_length_ref_uint16_be_l28() {
         payload_len: 0x100u16,
         payload: (b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff").into(),
     };
-    let encoded = actual.encode_to_vec();
+    let mut encoded_bytes = [0u8; 258];
+    let mut sink = ::sce_forge_runtime::codec::SliceSink::new(&mut encoded_bytes);
+    actual.encode(&mut sink).expect(
+        "<sce:test-vector> at SCXML L28: encode refused the value or wrote past the 258 bytes the row expects",
+    );
+    let encoded: &[u8] = sink.into_written();
     let expected: &[u8] = &[0x01u8, 0x00u8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8];
     assert_eq!(
-        encoded.as_slice(), expected,
+        encoded, expected,
         "<sce:test-vector> at SCXML L28: encode produced {:?}, expected {:?}",
         encoded, expected
     );
@@ -150,7 +179,7 @@ fn test_vector_codec_length_ref_uint16_be_l28() {
         "<sce:test-vector> at SCXML L28: size_of said {} bytes, encode wrote {}",
         sized, encoded.len()
     );
-    let mut cursor = SceCursor::new(expected);
+    let mut cursor = ::sce_forge_runtime::codec::SceCursor::new(expected);
     let decoded = CodecLengthRefUint16Be::decode(&mut cursor)
         .expect("<sce:test-vector> at SCXML L28: decode failed");
     assert_eq!(
@@ -173,7 +202,7 @@ fn test_vector_codec_length_ref_uint16_be_l28() {
     // `&str` literal (docs/adr/0077 §3). `try_into_owned` is fallible (the bounded
     // copy re-checks the decode bound); the decode above already proved the
     // value fits, so the projection cannot fail here.
-    let owned = CodecLengthRefUint16Be::decode(&mut SceCursor::new(expected))
+    let owned = CodecLengthRefUint16Be::decode(&mut ::sce_forge_runtime::codec::SceCursor::new(expected))
         .expect("<sce:test-vector> at SCXML L28: decode for into_owned failed")
         .try_into_owned()
         .expect("<sce:test-vector> at SCXML L28: try_into_owned exceeded a bounded field");
@@ -191,8 +220,14 @@ fn test_vector_codec_length_ref_uint16_be_l28() {
     // an owned value reaches the borrowed-only `encode`. Every sidecar-
     // eligible codec is scalar / bytes / string (no bounded list reaches
     // this gate), so the projection is infallible.
+    let mut reencoded_bytes = [0u8; 258];
+    let mut sink = ::sce_forge_runtime::codec::SliceSink::new(&mut reencoded_bytes);
+    owned.as_borrowed().encode(&mut sink).expect(
+        "<sce:test-vector> at SCXML L28: as_borrowed encode refused the value or wrote past the 258 bytes the row expects",
+    );
+    let reencoded: &[u8] = sink.into_written();
     assert_eq!(
-        owned.as_borrowed().encode_to_vec().as_slice(), expected,
+        reencoded, expected,
         "<sce:test-vector> at SCXML L28: as_borrowed re-encode mismatch"
     );
 }

@@ -516,7 +516,7 @@ class StaticSendIdlocationStateMachine(
             val sendIdGenerated: String = vFirst
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend(sendIdGenerated, com.sce.runtime.SendHelper.delayTicksMs(200000L), StaticSendIdlocationEvent.First.Due, EventMetadata.sentBy(sessionId, sendId = sendIdGenerated, data = sendData))
+            scheduleSend(sendIdGenerated, 200000L, StaticSendIdlocationEvent.First.Due, EventMetadata.sentBy(sessionId, sendId = sendIdGenerated, data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -534,7 +534,7 @@ class StaticSendIdlocationStateMachine(
             val sendIdGenerated: String = vSecond
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend(sendIdGenerated, com.sce.runtime.SendHelper.delayTicksMs(200000L), StaticSendIdlocationEvent.Second.Due, EventMetadata.sentBy(sessionId, sendId = sendIdGenerated, data = sendData))
+            scheduleSend(sendIdGenerated, 200000L, StaticSendIdlocationEvent.Second.Due, EventMetadata.sentBy(sessionId, sendId = sendIdGenerated, data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -571,7 +571,7 @@ class StaticSendIdlocationStateMachine(
             }
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend(sendIdGenerated, com.sce.runtime.SendHelper.delayTicksMs(sendDelayUs), StaticSendIdlocationEvent.First.Due, EventMetadata.sentBy(sessionId, sendId = sendIdGenerated, data = sendData))
+            scheduleSend(sendIdGenerated, sendDelayUs, StaticSendIdlocationEvent.First.Due, EventMetadata.sentBy(sessionId, sendId = sendIdGenerated, data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

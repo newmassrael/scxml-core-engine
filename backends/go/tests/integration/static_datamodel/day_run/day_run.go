@@ -45,7 +45,7 @@ func DayRun(first uint8, count uint8) (sceValue []uint8, sceErr error) {
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        i = scealgorithm.AddUint8(&sceFailure, i, 1);
+        i = i + 1;
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }

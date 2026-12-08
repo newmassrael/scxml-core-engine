@@ -121,18 +121,6 @@ class ADelayedSendReachesWhatItsTargetNamesStateMachine(
         com.sce.runtime.DatamodelRead.readInt(scriptEngine, scriptSessionId, "commErrors")
 
     /**
-     * §scxml-5.3: what the `lostArrived` datamodel variable is holding now.
-     *
-     * The live value, not the authored one: `<assign>` writes into the
-     * session, so a reader frozen at generation time would answer the
-     * document's literal for the whole run. `null` means the machine cannot
-     * answer — no script engine is set, the session is not initialised yet,
-     * `lostArrived` was assigned a value of another type, or the engine refused.
-     */
-    fun lostArrived(): Long? =
-        com.sce.runtime.DatamodelRead.readInt(scriptEngine, scriptSessionId, "lostArrived")
-
-    /**
      * §scxml-5.3: what the `afterStranger` datamodel variable is holding now.
      *
      * The live value, not the authored one: `<assign>` writes into the
@@ -688,7 +676,7 @@ class ADelayedSendReachesWhatItsTargetNamesStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_4", com.sce.runtime.SendHelper.delayTicksMs(10000L), ADelayedSendReachesWhatItsTargetNamesEvent.Early, EventMetadata.sentBy(sessionId, sendId = "__send_4", data = sendData))
+            scheduleSend("__send_4", 10000L, ADelayedSendReachesWhatItsTargetNamesEvent.Early, EventMetadata.sentBy(sessionId, sendId = "__send_4", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -703,7 +691,7 @@ class ADelayedSendReachesWhatItsTargetNamesStateMachine(
             // external one does.
             // W3C SCXML 6.2.4: a delay postpones the send, it does not change
             // where it goes — the event joins the internal queue when due.
-            scheduleInternalSend("__send_5", com.sce.runtime.SendHelper.delayTicksMs(20000L), ADelayedSendReachesWhatItsTargetNamesEvent.Inner, EventMetadata.internal(sendData))
+            scheduleInternalSend("__send_5", 20000L, ADelayedSendReachesWhatItsTargetNamesEvent.Inner, EventMetadata.internal(sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -726,7 +714,7 @@ class ADelayedSendReachesWhatItsTargetNamesStateMachine(
                 return@send true
             }
             // W3C SCXML 6.2.4: this session's own external queue, when due.
-            scheduleSend("__send_6", com.sce.runtime.SendHelper.delayTicksMs(20000L), ADelayedSendReachesWhatItsTargetNamesEvent.Lost, EventMetadata.sentBy(sessionId, sendId = "__send_6", data = sendData))
+            scheduleSend("__send_6", 20000L, ADelayedSendReachesWhatItsTargetNamesEvent.Lost, EventMetadata.sentBy(sessionId, sendId = "__send_6", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -944,7 +932,7 @@ class ADelayedSendReachesWhatItsTargetNamesStateMachine(
             // W3C SCXML 6.2.4 + 6.4: a delayed send to an invoked child. Whether
             // it is still running is judged when the send comes due; if not,
             // the sender hears error.communication then (W3C SCXML C.1).
-            scheduleChildSend("__send_0", com.sce.runtime.SendHelper.delayTicksMs(20000L), "kid", "ping", sendData, ADelayedSendReachesWhatItsTargetNamesEvent.Error.Communication)
+            scheduleChildSend("__send_0", 20000L, "kid", "ping", sendData, ADelayedSendReachesWhatItsTargetNamesEvent.Error.Communication)
             paramFailed
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -958,7 +946,7 @@ class ADelayedSendReachesWhatItsTargetNamesStateMachine(
             // W3C SCXML 6.2.4 + 6.4: a delayed send to an invoked child. Whether
             // it is still running is judged when the send comes due; if not,
             // the sender hears error.communication then (W3C SCXML C.1).
-            scheduleChildSend("__send_1", com.sce.runtime.SendHelper.delayTicksMs(100000L), "gone", "lost", sendData, ADelayedSendReachesWhatItsTargetNamesEvent.Error.Communication)
+            scheduleChildSend("__send_1", 100000L, "gone", "lost", sendData, ADelayedSendReachesWhatItsTargetNamesEvent.Error.Communication)
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -1022,7 +1010,7 @@ class ADelayedSendReachesWhatItsTargetNamesStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_3", com.sce.runtime.SendHelper.delayTicksMs(300000L), ADelayedSendReachesWhatItsTargetNamesEvent.Settle, EventMetadata.sentBy(sessionId, sendId = "__send_3", data = sendData))
+            scheduleSend("__send_3", 300000L, ADelayedSendReachesWhatItsTargetNamesEvent.Settle, EventMetadata.sentBy(sessionId, sendId = "__send_3", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

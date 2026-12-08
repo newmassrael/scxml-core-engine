@@ -165,6 +165,14 @@ class JobTesterStateMachine(
         bindRootSessionId(sessionId)
     }
 
+    // docs/adr/0156, D17: the events whose data the document's model gives a
+    // type, whose delivery's data a run trace says.
+    private val sceTracedDataEvents: Set<JobTesterEvent> = setOf(
+        JobTesterEvent.Job.Status,
+    )
+
+    override fun tracesEventData(event: JobTesterEvent): Boolean = event in sceTracedDataEvents
+
     // ── SCE Accepted Subset §2.15: the datamodel="sce-static" variables ─────
     /**
      * docs/SCE_TEST_PROFILE.md §11.5: the module parameter `elapsed_limit`, which takes the

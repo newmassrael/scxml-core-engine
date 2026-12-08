@@ -42,15 +42,15 @@ static inline bool algorithm_cobs_encode(sce_forge_bytes_view_t data, algorithm_
         uint16_t run = 0;
         if (sce_failure_.failed) { sce_forge_algorithm_fail(sce_caller_failure_, sce_failure_.error); return false; }
         while (true) {
-            const bool sce_cond2_ = q < n && run < 254 && (sce_forge_checked_index_from_u(&sce_failure_, q, data.len) ? data.data[q] : 0) != 0;
+            const bool sce_cond2_ = q < n && run < 254 && data.data[q] != 0;
             if (sce_failure_.failed) { sce_forge_algorithm_fail(sce_caller_failure_, sce_failure_.error); return false; }
             if (!sce_cond2_) break;
-            q = sce_forge_checked_add_u32(&sce_failure_, q, 1);
+            q = q + 1;
             if (sce_failure_.failed) { sce_forge_algorithm_fail(sce_caller_failure_, sce_failure_.error); return false; }
-            run = sce_forge_checked_add_u16(&sce_failure_, run, 1);
+            run = run + 1;
             if (sce_failure_.failed) { sce_forge_algorithm_fail(sce_caller_failure_, sce_failure_.error); return false; }
         }
-        uint8_t code = sce_forge_checked_narrow_u8_from_u(&sce_failure_, sce_forge_checked_add_u16(&sce_failure_, run, 1));
+        uint8_t code = run + 1;
         if (sce_failure_.failed) { sce_forge_algorithm_fail(sce_caller_failure_, sce_failure_.error); return false; }
         if ((*out).len < 32u) { (*out).bytes[(*out).len++] = (uint8_t)(code); } else { sce_forge_algorithm_fail(sce_caller_failure_, SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED); return false; }
         if (sce_failure_.failed) { sce_forge_algorithm_fail(sce_caller_failure_, sce_failure_.error); return false; }
@@ -60,9 +60,9 @@ static inline bool algorithm_cobs_encode(sce_forge_bytes_view_t data, algorithm_
             const bool sce_cond2_ = k < q;
             if (sce_failure_.failed) { sce_forge_algorithm_fail(sce_caller_failure_, sce_failure_.error); return false; }
             if (!sce_cond2_) break;
-            if ((*out).len < 32u) { (*out).bytes[(*out).len++] = (uint8_t)(sce_forge_checked_index_from_u(&sce_failure_, k, data.len) ? data.data[k] : 0); } else { sce_forge_algorithm_fail(sce_caller_failure_, SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED); return false; }
+            if ((*out).len < 32u) { (*out).bytes[(*out).len++] = (uint8_t)(data.data[k]); } else { sce_forge_algorithm_fail(sce_caller_failure_, SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED); return false; }
             if (sce_failure_.failed) { sce_forge_algorithm_fail(sce_caller_failure_, sce_failure_.error); return false; }
-            k = sce_forge_checked_add_u32(&sce_failure_, k, 1);
+            k = k + 1;
             if (sce_failure_.failed) { sce_forge_algorithm_fail(sce_caller_failure_, sce_failure_.error); return false; }
         }
         {
@@ -76,7 +76,7 @@ static inline bool algorithm_cobs_encode(sce_forge_bytes_view_t data, algorithm_
                     const bool sce_cond4_ = run < 254;
                     if (sce_failure_.failed) { sce_forge_algorithm_fail(sce_caller_failure_, sce_failure_.error); return false; }
                     if (sce_cond4_) {
-                        p = sce_forge_checked_add_u32(&sce_failure_, q, 1);
+                        p = q + 1;
                         if (sce_failure_.failed) { sce_forge_algorithm_fail(sce_caller_failure_, sce_failure_.error); return false; }
                         {
                             const bool sce_cond6_ = p >= n;

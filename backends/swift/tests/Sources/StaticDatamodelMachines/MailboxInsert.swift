@@ -45,7 +45,7 @@ public enum MailboxInsert {
             out.append(s)
         }
         if !held {
-            let fresh: MailboxSlotPayload = MailboxSlotPayload(id: (try Checked.add(counter, 1)), hi: hi, lo: lo)
+            let fresh: MailboxSlotPayload = MailboxSlotPayload(id: counter + 1, hi: hi, lo: lo)
             out.append(fresh)
         }
         return out

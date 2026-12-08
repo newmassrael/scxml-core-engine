@@ -40,22 +40,22 @@ public enum EventAgenda {
             let count: Int64 = s.count
             let until: Int64 = s.until
             let hasSP: Bool = s.spPos | s.spNeg != 0
-            let timeOfDay: Int64 = (try Checked.rem(startAt, day))
-            let startDay: Int64 = (try Checked.div(try Checked.sub(startAt, timeOfDay), day))
-            let endDay: Int64 = (try Checked.div(try Checked.sub(try Checked.add(windowEnd, day), 1), day))
-            let startWeekday: Int64 = (try Checked.rem(try Checked.add(try Checked.rem(startDay, 7), 11), 7))
+            let timeOfDay: Int64 = startAt % day
+            let startDay: Int64 = (startAt - timeOfDay) / day
+            let endDay: Int64 = ((try Checked.add(windowEnd, day)) - 1) / day
+            let startWeekday: Int64 = (startDay % 7 + 11) % 7
             let wkst0: Int64 = s.wkst
             let wkst: Int64 = wkst0 >= 0 && wkst0 <= 6 ? wkst0 : 1
-            let week0Start: Int64 = (try Checked.sub(startDay, try Checked.rem(try Checked.add(try Checked.sub(startWeekday, wkst), 7), 7)))
-            let z: Int64 = (try Checked.add(startDay, 719468))
-            let era: Int64 = (try Checked.div(z, 146097))
-            let doe: Int64 = (try Checked.sub(z, try Checked.mul(era, 146097)))
-            let yoe: Int64 = (try Checked.div(try Checked.sub(try Checked.add(try Checked.sub(doe, try Checked.div(doe, 1460)), try Checked.div(doe, 36524)), try Checked.div(doe, 146096)), 365))
-            let doy: Int64 = (try Checked.sub(doe, try Checked.sub(try Checked.add(try Checked.mul(365, yoe), try Checked.div(yoe, 4)), try Checked.div(yoe, 100))))
-            let mp: Int64 = (try Checked.div(try Checked.add(try Checked.mul(5, doy), 2), 153))
-            let m0: Int64 = mp < 10 ? try Checked.add(mp, 3) : (try Checked.sub(mp, 9))
-            let y0: Int64 = m0 <= 2 ? try Checked.add(try Checked.add(yoe, try Checked.mul(era, 400)), 1) : (try Checked.add(yoe, try Checked.mul(era, 400)))
-            let months0: Int64 = (try Checked.sub(try Checked.add(try Checked.mul(y0, 12), m0), 1))
+            let week0Start: Int64 = startDay - (startWeekday - wkst + 7) % 7
+            let z: Int64 = startDay + 719468
+            let era: Int64 = z / 146097
+            let doe: Int64 = z - era * 146097
+            let yoe: Int64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+            let doy: Int64 = doe - (365 * yoe + yoe / 4 - yoe / 100)
+            let mp: Int64 = (5 * doy + 2) / 153
+            let m0: Int64 = mp < 10 ? mp + 3 : mp - 9
+            let y0: Int64 = m0 <= 2 ? yoe + era * 400 + 1 : yoe + era * 400
+            let months0: Int64 = y0 * 12 + m0 - 1
             var p: Int64 = 0
             var nth: Int64 = 0
             var going: Bool = true
@@ -70,15 +70,15 @@ public enum EventAgenda {
                     plen = 7
                 }
                 if freq == 3 || freq == 4 {
-                    let pty: Int64 = freq == 3 ? try Checked.div(try Checked.add(months0, try Checked.mul(p, every)), 12) : (try Checked.add(y0, try Checked.mul(p, every)))
-                    let ptm: Int64 = freq == 3 ? try Checked.add(try Checked.rem(try Checked.add(months0, try Checked.mul(p, every)), 12), 1) : 1
-                    let pleap: Bool = (try Checked.or(try Checked.and((try Checked.rem(pty, 4)) == 0, { () throws(AlgorithmError) -> Bool in (try Checked.rem(pty, 100)) != 0 }), { () throws(AlgorithmError) -> Bool in (try Checked.rem(pty, 400)) == 0 }))
+                    let pty: Int64 = freq == 3 ? (try Checked.add(months0, try Checked.mul(p, every))) / 12 : (try Checked.add(y0, try Checked.mul(p, every)))
+                    let ptm: Int64 = freq == 3 ? (try Checked.add(months0, try Checked.mul(p, every))) % 12 + 1 : 1
+                    let pleap: Bool = pty % 4 == 0 && pty % 100 != 0 || pty % 400 == 0
                     let pcy: Int64 = ptm <= 2 ? try Checked.sub(pty, 1) : pty
-                    let pcera: Int64 = (try Checked.div(pcy, 400))
-                    let pcyoe: Int64 = (try Checked.sub(pcy, try Checked.mul(pcera, 400)))
-                    let pcmp: Int64 = ptm > 2 ? try Checked.sub(ptm, 3) : (try Checked.add(ptm, 9))
-                    let pcdoy: Int64 = (try Checked.div(try Checked.add(try Checked.mul(153, pcmp), 2), 5))
-                    ps = (try Checked.sub(try Checked.add(try Checked.sub(try Checked.add(try Checked.add(try Checked.mul(pcera, 146097), try Checked.mul(pcyoe, 365)), try Checked.div(pcyoe, 4)), try Checked.div(pcyoe, 100)), pcdoy), 719468))
+                    let pcera: Int64 = pcy / 400
+                    let pcyoe: Int64 = (try Checked.sub(pcy, pcera * 400))
+                    let pcmp: Int64 = ptm > 2 ? ptm - 3 : ptm + 9
+                    let pcdoy: Int64 = (153 * pcmp + 2) / 5
+                    ps = (try Checked.sub(try Checked.add(try Checked.sub(try Checked.add(try Checked.add(try Checked.mul(pcera, 146097), try Checked.mul(pcyoe, 365)), pcyoe / 4), pcyoe / 100), pcdoy), 719468))
                     plen = freq == 4 ? pleap ? 366 : 365 : ptm == 2 ? pleap ? 29 : 28 : ptm == 4 || ptm == 6 || ptm == 9 || ptm == 11 ? 30 : 31
                 }
                 if (try Checked.or(ps >= endDay, { () throws(AlgorithmError) -> Bool in try Checked.and(until > 0, { () throws(AlgorithmError) -> Bool in (try Checked.mul(ps, day)) > until }) })) {
@@ -90,7 +90,7 @@ public enum EventAgenda {
                         if (try EventSelects.eventSelects(s, try Checked.add(ps, k), startDay)) {
                             n = (try Checked.add(n, 1))
                         }
-                        k = (try Checked.add(k, 1))
+                        k = k + 1
                     }
                     var i: Int64 = 0
                     var rank: Int64 = 0
@@ -115,7 +115,7 @@ public enum EventAgenda {
                                             var excluded: Bool = false
                                             var mark: UInt8 = (try Checked.narrow(s.flag, to: UInt8.self))
                                             if dd >= 0 && dd < 65472 {
-                                                let xfield: UInt64 = (try Checked.narrow(try Checked.add(dd, 64), to: UInt64.self))
+                                                let xfield: UInt64 = UInt64(truncatingIfNeeded: dd + 64)
                                                 var xfound: Bool = false
                                                 var xheld: Int64 = 0
                                                 var xw: Int64 = 0
@@ -142,7 +142,7 @@ public enum EventAgenda {
                                             if !excluded {
                                                 let line: EventOccurrencePayload = EventOccurrencePayload(id: id, start: occStart, end: occEnd, nth: (try Checked.narrow(nth, to: UInt32.self)), conflict: mark)
                                                 out.append(line)
-                                                emitted = (try Checked.add(emitted, 1))
+                                                emitted = emitted + 1
                                             }
                                         }
                                         nth = (try Checked.add(nth, 1))
@@ -153,7 +153,7 @@ public enum EventAgenda {
                         if emitted >= 64 {
                             going = false
                         }
-                        i = (try Checked.add(i, 1))
+                        i = i + 1
                     }
                     if freq == 0 {
                         going = false

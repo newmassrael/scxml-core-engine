@@ -30,20 +30,20 @@ public enum UtcOffsetAt {
         if !(starts.count == offsets.count && starts.count > 0) {
             throw AlgorithmError.precondition
         }
-        if !(t >= (try Checked.at(starts, 0))) {
+        if !(t >= starts[0]) {
             throw AlgorithmError.precondition
         }
         var k: UInt32 = 0
         var i: UInt32 = 1
         while i < UInt32(truncatingIfNeeded: starts.count) {
-            if !((try Checked.at(starts, i)) > (try Checked.at(starts, try Checked.sub(i, 1)))) {
+            if !(starts[Int(i)] > starts[Int(i - 1)]) {
                 throw AlgorithmError.precondition
             }
-            if (try Checked.at(starts, i)) <= t {
+            if starts[Int(i)] <= t {
                 k = i
             }
-            i = (try Checked.add(i, 1))
+            i = i + 1
         }
-        return (try Checked.at(offsets, k))
+        return offsets[Int(k)]
     }
 }

@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 23b734cba3b99db67184128a8a40e156adea520255d96934f32e5bd6eef884be
+// source-hash: 81f734c3724e47c4a986f8b60c6ac57bcd32240d6a8bc20961bd1ab55abda345
 // source: error_reason.scxml
-// SCE-MAP: error_reason.scxml:60 :: _forge_body
+// SCE-MAP: error_reason.scxml:71 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="enum")
 // Runtime: none
@@ -13,7 +13,7 @@ import "github.com/newmassrael/sce-forge-runtime/optional"
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x23b734cba3b99db6
+const SceDocumentDigest uint64 = 0x81f734c3724e47c4
 
 type ErrorReason uint8
 
@@ -58,6 +58,10 @@ const (
 	ErrorReasonCausalViewMismatch ErrorReason = 83
 	ErrorReasonResponseUnauthenticated ErrorReason = 84
 	ErrorReasonOutcomeUnknown ErrorReason = 85
+	ErrorReasonStaleLink ErrorReason = 112
+	ErrorReasonPoolExhausted ErrorReason = 113
+	ErrorReasonPastLimit ErrorReason = 114
+	ErrorReasonEncodeRefused ErrorReason = 115
 )
 
 // ToUnderlying returns the carrier value this holds.
@@ -152,6 +156,14 @@ func (v ErrorReason) DeclaredName() optional.Of[string] {
 		return optional.Some("responseUnauthenticated")
 	case ErrorReasonOutcomeUnknown:
 		return optional.Some("outcomeUnknown")
+	case ErrorReasonStaleLink:
+		return optional.Some("staleLink")
+	case ErrorReasonPoolExhausted:
+		return optional.Some("poolExhausted")
+	case ErrorReasonPastLimit:
+		return optional.Some("pastLimit")
+	case ErrorReasonEncodeRefused:
+		return optional.Some("encodeRefused")
 	}
 	return optional.None[string]()
 }
@@ -240,6 +252,14 @@ func ErrorReasonFromUnderlying(raw uint8) optional.Of[ErrorReason] {
 		return optional.Some(ErrorReasonResponseUnauthenticated)
 	case 85:
 		return optional.Some(ErrorReasonOutcomeUnknown)
+	case 112:
+		return optional.Some(ErrorReasonStaleLink)
+	case 113:
+		return optional.Some(ErrorReasonPoolExhausted)
+	case 114:
+		return optional.Some(ErrorReasonPastLimit)
+	case 115:
+		return optional.Some(ErrorReasonEncodeRefused)
 	}
 	return optional.None[ErrorReason]()
 }

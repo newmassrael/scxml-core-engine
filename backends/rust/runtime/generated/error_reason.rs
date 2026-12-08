@@ -1,8 +1,8 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 23b734cba3b99db67184128a8a40e156adea520255d96934f32e5bd6eef884be
+// source-hash: 81f734c3724e47c4a986f8b60c6ac57bcd32240d6a8bc20961bd1ab55abda345
 // source: error_reason.scxml
-#![doc = "SCE-MAP: error_reason.scxml:60 :: _forge_body"]
-// SCE-MAP: error_reason.scxml:60 :: _forge_body
+#![doc = "SCE-MAP: error_reason.scxml:71 :: _forge_body"]
+// SCE-MAP: error_reason.scxml:71 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="enum")
 // Runtime: none
@@ -11,7 +11,7 @@
 /// The digest of the document this unit is generated from (docs/adr/0174): a unit
 /// that names this one by its path is held to it where the two are compiled.
 #[allow(dead_code)]
-pub const SCE_DOCUMENT_DIGEST: u64 = 0x23b734cba3b99db6;
+pub const SCE_DOCUMENT_DIGEST: u64 = 0x81f734c3724e47c4;
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -57,6 +57,10 @@ pub enum ErrorReason {
     CausalViewMismatch = 83,
     ResponseUnauthenticated = 84,
     OutcomeUnknown = 85,
+    StaleLink = 112,
+    PoolExhausted = 113,
+    PastLimit = 114,
+    EncodeRefused = 115,
 }
 
 #[allow(dead_code)]
@@ -110,6 +114,10 @@ impl ErrorReason {
             83 => Some(Self::CausalViewMismatch),
             84 => Some(Self::ResponseUnauthenticated),
             85 => Some(Self::OutcomeUnknown),
+            112 => Some(Self::StaleLink),
+            113 => Some(Self::PoolExhausted),
+            114 => Some(Self::PastLimit),
+            115 => Some(Self::EncodeRefused),
             _ => None,
         }
     }
@@ -157,6 +165,10 @@ impl ErrorReason {
             Self::CausalViewMismatch => "causalViewMismatch",
             Self::ResponseUnauthenticated => "responseUnauthenticated",
             Self::OutcomeUnknown => "outcomeUnknown",
+            Self::StaleLink => "staleLink",
+            Self::PoolExhausted => "poolExhausted",
+            Self::PastLimit => "pastLimit",
+            Self::EncodeRefused => "encodeRefused",
         }
     }
 }

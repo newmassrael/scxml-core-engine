@@ -13,9 +13,9 @@
 # the body author's responsibility (e.g. `crc & 0xFFFF`).
 #
 # SCE_FORGE.md §3.4.1: this algorithm declares may-fail. Each integer
-# operation goes through `sce_algorithm`, which holds it to its declared
-# width, and a failure raises `sce_algorithm.AlgorithmFailure` to the caller
-# in place of a value.
+# operation the build does not prove goes through `sce_algorithm`, which
+# holds it to its declared width, and a failure raises
+# `sce_algorithm.AlgorithmFailure` to the caller in place of a value.
 
 from sce_forge_runtime import algorithm as sce_algorithm
 
@@ -27,20 +27,20 @@ def algorithm_cobs_encode(data: bytes) -> bytes:
     while done == False:
         q: int = p
         run: int = 0
-        while q < n and run < 254 and sce_algorithm.at(data, q) != 0:
-            q = sce_algorithm.U32.add(q, 1)
-            run = sce_algorithm.U16.add(run, 1)
-        code: int = sce_algorithm.U8.narrow(sce_algorithm.U16.add(run, 1))
+        while q < n and run < 254 and data[q] != 0:
+            q = q + 1 & 0xFFFFFFFF
+            run = run + 1 & 0xFFFF
+        code: int = run + 1 & 0xFFFF & 0xFF
         out.append(code)
         k: int = p
         while k < q:
-            out.append(sce_algorithm.at(data, k))
-            k = sce_algorithm.U32.add(k, 1)
+            out.append(data[k])
+            k = k + 1 & 0xFFFFFFFF
         if q >= n:
             done = True
         else:
             if run < 254:
-                p = sce_algorithm.U32.add(q, 1)
+                p = q + 1 & 0xFFFFFFFF
                 if p >= n:
                     last: int = 1
                     out.append(last)

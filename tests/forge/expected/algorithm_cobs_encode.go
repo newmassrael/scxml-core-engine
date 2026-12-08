@@ -51,23 +51,23 @@ func AlgorithmCobsEncode(data []byte) (sceValue []byte, sceErr error) {
             return sceValue, sceFailure.Err()
         }
         for {
-            sceCond2 := q < n && run < 254 && scealgorithm.AtU(&sceFailure, data[:], uint64(q)) != 0
+            sceCond2 := q < n && run < 254 && data[q] != 0
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }
             if !sceCond2 {
                 break
             }
-            q = scealgorithm.AddUint32(&sceFailure, q, 1);
+            q = q + 1;
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }
-            run = scealgorithm.AddUint16(&sceFailure, run, 1);
+            run = run + 1;
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }
         }
-        var code uint8 = scealgorithm.NarrowUint8FromUint(&sceFailure, uint64(scealgorithm.AddUint16(&sceFailure, run, 1)))
+        var code uint8 = uint8(run + 1)
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
@@ -87,11 +87,11 @@ func AlgorithmCobsEncode(data []byte) (sceValue []byte, sceErr error) {
             if !sceCond2 {
                 break
             }
-            out = append(out, byte(scealgorithm.AtU(&sceFailure, data[:], uint64(k))))
+            out = append(out, byte(data[k]))
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }
-            k = scealgorithm.AddUint32(&sceFailure, k, 1);
+            k = k + 1;
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }
@@ -107,7 +107,7 @@ func AlgorithmCobsEncode(data []byte) (sceValue []byte, sceErr error) {
             if sceCond3 := run < 254; sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             } else if sceCond3 {
-                p_ = scealgorithm.AddUint32(&sceFailure, q, 1);
+                p_ = q + 1;
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }

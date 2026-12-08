@@ -967,6 +967,17 @@ func (p *JobTesterPolicy) GetEventFromName(name string) (JobTesterEvent, bool) {
 	return JobTesterEventNull, false
 }
 
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *JobTesterPolicy) TracesEventData(event JobTesterEvent) bool {
+	switch event {
+	case JobTesterEventJobStatus:
+		return true
+	}
+	return false
+}
+
 // HostInvokeIDs lists the invokes the host runs (sce.HostInvokePolicy). W3C
 // SCXML 6.4: their `done.invoke` is accepted only through
 // Engine.CompleteHostInvoke.

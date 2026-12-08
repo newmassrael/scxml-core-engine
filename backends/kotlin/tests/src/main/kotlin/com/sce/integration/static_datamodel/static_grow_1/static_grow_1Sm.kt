@@ -180,6 +180,7 @@ class StaticGrow1StateMachine(
     // docs/adr/0156, D17: the events whose data the document's model gives a
     // type, whose delivery's data a run trace says.
     private val sceTracedDataEvents: Set<StaticGrow1Event> = setOf(
+        StaticGrow1Event.Grow.Holding,
         StaticGrow1Event.Grow.Inner,
         StaticGrow1Event.Grow.Item,
         StaticGrow1Event.Grow.Maybe,

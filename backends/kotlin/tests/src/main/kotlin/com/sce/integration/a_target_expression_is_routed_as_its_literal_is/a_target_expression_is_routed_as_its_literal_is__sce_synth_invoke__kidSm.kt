@@ -646,7 +646,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.KAckNow,
             // report for an act nobody performed. W3C SCXML 6.3: it lands in
             // the delayed-send queue under the send id, so a `<cancel>`
             // reaches it and the host never sees the act.
-            scheduleHostSend("__send_1", com.sce.runtime.SendHelper.delayTicksMs(10000L), hostRequest)
+            scheduleHostSend("__send_1", 10000L, hostRequest)
             } else {
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
@@ -657,7 +657,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.KAckNow,
 ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.KAckLater,
 "kAckLater",
                 sendData,
-com.sce.runtime.SendHelper.delayTicksMs(10000L),
+10000L,
                 "__send_1",
                 ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.Error.Communication,
             )) {
@@ -826,7 +826,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.SAckNow,
             // report for an act nobody performed. W3C SCXML 6.3: it lands in
             // the delayed-send queue under the send id, so a `<cancel>`
             // reaches it and the host never sees the act.
-            scheduleHostSend("__send_3", com.sce.runtime.SendHelper.delayTicksMs(10000L), hostRequest)
+            scheduleHostSend("__send_3", 10000L, hostRequest)
             } else {
             // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
             // routed as the same value written in `target` is, at once or after
@@ -837,7 +837,7 @@ ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.SAckNow,
 ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.SAckLater,
 "sAckLater",
                 sendData,
-com.sce.runtime.SendHelper.delayTicksMs(10000L),
+10000L,
                 "__send_3",
                 ATargetExpressionIsRoutedAsItsLiteralIsSceSynthInvokeKidEvent.Error.Communication,
             )) {

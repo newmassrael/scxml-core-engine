@@ -32,7 +32,7 @@ public enum DayRepeat {
         var i: UInt8 = 0
         while i < count {
             out.append(value)
-            i = (try Checked.add(i, 1))
+            i = i + 1
         }
         return out
     }

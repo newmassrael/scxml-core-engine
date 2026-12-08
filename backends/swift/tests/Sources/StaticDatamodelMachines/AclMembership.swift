@@ -38,10 +38,10 @@ public enum AclMembership {
                     var seen: Bool = false
                     var k: UInt32 = 0
                     while k < UInt32(truncatingIfNeeded: found.count) {
-                        if (try Checked.at(found, k)) == e.group {
+                        if found[Int(k)] == e.group {
                             seen = true
                         }
-                        k = (try Checked.add(k, 1))
+                        k = k + 1
                     }
                     if !seen {
                         found.append(e.group)

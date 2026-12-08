@@ -29,18 +29,18 @@ fun sheetApply(op: UByte, a: Long, b: Long): com.sce.forge.runtime.AlgorithmResu
     // boundary hands it to the caller as a value — never as an exception.
     try {
         var top: Long = 9223372036854775807
-        var bottom: Long = com.sce.forge.runtime.SceChecked.sub(com.sce.forge.runtime.SceChecked.neg(top), 1)
+        var bottom: Long = -top - 1
         var value: Long = 0
         var fault: UByte = 0.toUByte()
         if (op == 2.toUByte()) {
-            if (b > 0 && a > com.sce.forge.runtime.SceChecked.sub(top, b) || b < 0 && a < com.sce.forge.runtime.SceChecked.sub(bottom, b)) {
+            if (b > 0 && a > top - b || b < 0 && a < bottom - b) {
                 fault = 3.toUByte()
             } else {
                 value = com.sce.forge.runtime.SceChecked.add(a, b)
             }
         } else {
             if (op == 3.toUByte()) {
-                if (b < 0 && a > com.sce.forge.runtime.SceChecked.add(top, b) || b > 0 && a < com.sce.forge.runtime.SceChecked.add(bottom, b)) {
+                if (b < 0 && a > top + b || b > 0 && a < bottom + b) {
                     fault = 3.toUByte()
                 } else {
                     value = com.sce.forge.runtime.SceChecked.sub(a, b)
@@ -50,7 +50,7 @@ fun sheetApply(op: UByte, a: Long, b: Long): com.sce.forge.runtime.AlgorithmResu
                     if (a == 0L || b == 0L) {
                         value = 0
                     } else {
-                        if (a > 0 && b > 0 && a > com.sce.forge.runtime.SceChecked.div(top, b) || a > 0 && b < 0 && b < com.sce.forge.runtime.SceChecked.div(bottom, a) || a < 0 && b > 0 && a < com.sce.forge.runtime.SceChecked.div(bottom, b) || a < 0 && b < 0 && b < com.sce.forge.runtime.SceChecked.div(top, a)) {
+                        if (a > 0 && b > 0 && a > top / b || a > 0 && b < 0 && b < bottom / a || a < 0 && b > 0 && a < bottom / b || a < 0 && b < 0 && b < top / a) {
                             fault = 3.toUByte()
                         } else {
                             value = com.sce.forge.runtime.SceChecked.mul(a, b)

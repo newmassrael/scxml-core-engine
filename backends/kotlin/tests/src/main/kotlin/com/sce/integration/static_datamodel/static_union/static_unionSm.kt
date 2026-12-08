@@ -407,6 +407,9 @@ class StaticUnionStateMachine(
         StaticUnionEvent.Shape.Boarded,
         StaticUnionEvent.Shape.Held,
         StaticUnionEvent.Shape.Said,
+        StaticUnionEvent.Shapes.Grouped,
+        StaticUnionEvent.Shapes.Picked,
+        StaticUnionEvent.Shapes.Rowed,
     )
 
     override fun tracesEventData(event: StaticUnionEvent): Boolean = event in sceTracedDataEvents

@@ -38,16 +38,16 @@ fun sheetSettle(cells: List<LwwCellPayload>, rows: List<RgaNodePayload>, gone: L
         var passes: Long = 0
         while (moving && passes <= cells.size) {
             moving = false
-            passes = com.sce.forge.runtime.SceChecked.add(passes, 1)
+            passes = passes + 1
             var at: Long = 0
             for (c in cells) {
                 var settled: Boolean = false
                 var d: Long = 0
                 while (d < trail.size) {
-                    if (trail.getLong(com.sce.forge.runtime.SceChecked.index(d.toLong(), trail.size)) == at) {
+                    if (trail.getLong(d.toInt()) == at) {
                         settled = true
                     }
-                    d = com.sce.forge.runtime.SceChecked.add(d, 3)
+                    d = d + 3
                 }
                 if (!settled) {
                     var ready: Boolean = true
@@ -81,12 +81,12 @@ fun sheetSettle(cells: List<LwwCellPayload>, rows: List<RgaNodePayload>, gone: L
                                 var hit: Boolean = false
                                 var m: Long = 0
                                 while (m < trail.size) {
-                                    if (trail.getLong(com.sce.forge.runtime.SceChecked.index(m.toLong(), trail.size)) == holder) {
+                                    if (trail.getLong(m.toInt()) == holder) {
                                         hit = true
-                                        xv = trail.getLong(com.sce.forge.runtime.SceChecked.index(com.sce.forge.runtime.SceChecked.add(m, 1).toLong(), trail.size))
-                                        xf = trail.getLong(com.sce.forge.runtime.SceChecked.index(com.sce.forge.runtime.SceChecked.add(m, 2).toLong(), trail.size))
+                                        xv = trail.getLong(com.sce.forge.runtime.SceChecked.index((m + 1).toLong(), trail.size))
+                                        xf = trail.getLong(com.sce.forge.runtime.SceChecked.index((m + 2).toLong(), trail.size))
                                     }
-                                    m = com.sce.forge.runtime.SceChecked.add(m, 3)
+                                    m = m + 3
                                 }
                                 if (!hit) {
                                     ready = false
@@ -100,7 +100,7 @@ fun sheetSettle(cells: List<LwwCellPayload>, rows: List<RgaNodePayload>, gone: L
                             vb = xv
                             fb = xf
                         }
-                        side = com.sce.forge.runtime.SceChecked.add(side, 1)
+                        side = side + 1
                     }
                     if (c.op == 0.toUByte()) {
                         v = c.value
@@ -190,10 +190,10 @@ fun sheetSettle(cells: List<LwwCellPayload>, rows: List<RgaNodePayload>, gone: L
                                     var seen: Boolean = false
                                     var w: Long = 0
                                     while (w < trail.size) {
-                                        if (trail.getLong(com.sce.forge.runtime.SceChecked.index(w.toLong(), trail.size)) == walked) {
+                                        if (trail.getLong(w.toInt()) == walked) {
                                             seen = true
-                                            var mv: Long = trail.getLong(com.sce.forge.runtime.SceChecked.index(com.sce.forge.runtime.SceChecked.add(w, 1).toLong(), trail.size))
-                                            var mf: Long = trail.getLong(com.sce.forge.runtime.SceChecked.index(com.sce.forge.runtime.SceChecked.add(w, 2).toLong(), trail.size))
+                                            var mv: Long = trail.getLong(com.sce.forge.runtime.SceChecked.index((w + 1).toLong(), trail.size))
+                                            var mf: Long = trail.getLong(com.sce.forge.runtime.SceChecked.index((w + 2).toLong(), trail.size))
                                             if (mf != 0L) {
                                                 worst = if (worst == 0L) mf else if (mf < worst) mf else worst
                                             }
@@ -214,7 +214,7 @@ fun sheetSettle(cells: List<LwwCellPayload>, rows: List<RgaNodePayload>, gone: L
                                                 }
                                             }
                                         }
-                                        w = com.sce.forge.runtime.SceChecked.add(w, 3)
+                                        w = w + 3
                                     }
                                     if (!seen) {
                                         ready = false

@@ -1,5 +1,5 @@
-#![doc = "SCE-MAP: algorithm_cobs_encode:42 :: _forge_body"]
-// SCE-MAP: algorithm_cobs_encode:42 :: _forge_body
+#![doc = "SCE-MAP: algorithm_cobs_encode:46 :: _forge_body"]
+// SCE-MAP: algorithm_cobs_encode:46 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: sce_forge_runtime
@@ -9,11 +9,11 @@
 // function, no instance state. `#![no_std]`-clean when no `bytes`
 // parameter (this fixture: no_std_clean = false).
 
-use sce_portable_bytes::{SceBytes, CapacityExceeded};
+use sce_forge_runtime::portable::SceBytes;
 
 #[allow(clippy::all)]
 #[inline]
-pub fn algorithm_cobs_encode<SceStorage: ::sce_portable_bytes::ListStorage>(data: &[u8], out: &mut SceBytes<32, SceStorage>) -> Result<(), CapacityExceeded> {
+pub fn algorithm_cobs_encode<SceStorage: ::sce_forge_runtime::portable::ListStorage>(data: &[u8], out: &mut SceBytes<32, SceStorage>) -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
     algorithm_cobs_encode_into(data, &mut out.destination())
 }
 
@@ -22,7 +22,7 @@ pub fn algorithm_cobs_encode<SceStorage: ::sce_portable_bytes::ListStorage>(data
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
 #[inline]
-pub fn algorithm_cobs_encode_into<SceStorage: ::sce_portable_bytes::ListStorage, const SCE_ROOM: usize>(data: &[u8], out: &mut ::sce_portable_bytes::Destination<'_, u8, SCE_ROOM, SceStorage>) -> Result<(), CapacityExceeded> {
+pub fn algorithm_cobs_encode_into<SceStorage: ::sce_forge_runtime::portable::ListStorage, const SCE_ROOM: usize>(data: &[u8], out: &mut ::sce_forge_runtime::portable::Destination<'_, u8, SCE_ROOM, SceStorage>) -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
     let n: u32 = data.len() as u32;
     out.clear();
     out.reserve(32);

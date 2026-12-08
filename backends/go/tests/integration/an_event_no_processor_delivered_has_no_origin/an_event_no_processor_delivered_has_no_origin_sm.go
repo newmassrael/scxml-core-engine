@@ -230,18 +230,6 @@ func NewAnEventNoProcessorDeliveredHasNoOriginPolicy() AnEventNoProcessorDeliver
 	}
 }
 
-// PostedBlank reports what the `postedBlank` datamodel variable is holding now
-// (W3C SCXML 5.3).
-//
-// The live value, not the authored one: `<assign>` writes into the session, so
-// a reader frozen at generation time would answer the document's literal for
-// the whole run. The second return value is false when the machine cannot
-// answer — no script engine is set, the session is not initialised yet,
-// `postedBlank` was assigned a value of another type, or the engine refused.
-func (p *AnEventNoProcessorDeliveredHasNoOriginPolicy) PostedBlank() (int64, bool) {
-	return sce.ReadDatamodelInt(p.ScriptEngine, p.SessionID, "postedBlank")
-}
-
 // ReplyBlank reports what the `replyBlank` datamodel variable is holding now
 // (W3C SCXML 5.3).
 //

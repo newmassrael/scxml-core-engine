@@ -77,19 +77,19 @@ func EventAgenda(s sce_event_schedule.EventSchedulePayload, values []sce_mv_valu
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        var timeOfDay int64 = scealgorithm.RemInt64(&sceFailure, startAt, day)
+        var timeOfDay int64 = startAt % day
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        var startDay int64 = scealgorithm.DivInt64(&sceFailure, scealgorithm.SubInt64(&sceFailure, startAt, timeOfDay), day)
+        var startDay int64 = (startAt - timeOfDay) / day
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        var endDay int64 = scealgorithm.DivInt64(&sceFailure, scealgorithm.SubInt64(&sceFailure, scealgorithm.AddInt64(&sceFailure, windowEnd, day), 1), day)
+        var endDay int64 = (scealgorithm.AddInt64(&sceFailure, windowEnd, day) - 1) / day
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        var startWeekday int64 = scealgorithm.RemInt64(&sceFailure, scealgorithm.AddInt64(&sceFailure, scealgorithm.RemInt64(&sceFailure, startDay, 7), 11), 7)
+        var startWeekday int64 = (startDay % 7 + 11) % 7
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
@@ -101,43 +101,43 @@ func EventAgenda(s sce_event_schedule.EventSchedulePayload, values []sce_mv_valu
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        var week0Start int64 = scealgorithm.SubInt64(&sceFailure, startDay, scealgorithm.RemInt64(&sceFailure, scealgorithm.AddInt64(&sceFailure, scealgorithm.SubInt64(&sceFailure, startWeekday, wkst), 7), 7))
+        var week0Start int64 = startDay - (startWeekday - wkst + 7) % 7
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        var z int64 = scealgorithm.AddInt64(&sceFailure, startDay, 719468)
+        var z int64 = startDay + 719468
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        var era int64 = scealgorithm.DivInt64(&sceFailure, z, 146097)
+        var era int64 = z / 146097
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        var doe int64 = scealgorithm.SubInt64(&sceFailure, z, scealgorithm.MulInt64(&sceFailure, era, 146097))
+        var doe int64 = z - era * 146097
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        var yoe int64 = scealgorithm.DivInt64(&sceFailure, scealgorithm.SubInt64(&sceFailure, scealgorithm.AddInt64(&sceFailure, scealgorithm.SubInt64(&sceFailure, doe, scealgorithm.DivInt64(&sceFailure, doe, 1460)), scealgorithm.DivInt64(&sceFailure, doe, 36524)), scealgorithm.DivInt64(&sceFailure, doe, 146096)), 365)
+        var yoe int64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        var doy int64 = scealgorithm.SubInt64(&sceFailure, doe, scealgorithm.SubInt64(&sceFailure, scealgorithm.AddInt64(&sceFailure, scealgorithm.MulInt64(&sceFailure, 365, yoe), scealgorithm.DivInt64(&sceFailure, yoe, 4)), scealgorithm.DivInt64(&sceFailure, yoe, 100)))
+        var doy int64 = doe - (365 * yoe + yoe / 4 - yoe / 100)
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        var mp int64 = scealgorithm.DivInt64(&sceFailure, scealgorithm.AddInt64(&sceFailure, scealgorithm.MulInt64(&sceFailure, 5, doy), 2), 153)
+        var mp int64 = (5 * doy + 2) / 153
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        var m0 int64 = func() int64 { if mp < 10 { return scealgorithm.AddInt64(&sceFailure, mp, 3) }; return scealgorithm.SubInt64(&sceFailure, mp, 9) }()
+        var m0 int64 = func() int64 { if mp < 10 { return mp + 3 }; return mp - 9 }()
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        var y0 int64 = func() int64 { if m0 <= 2 { return scealgorithm.AddInt64(&sceFailure, scealgorithm.AddInt64(&sceFailure, yoe, scealgorithm.MulInt64(&sceFailure, era, 400)), 1) }; return scealgorithm.AddInt64(&sceFailure, yoe, scealgorithm.MulInt64(&sceFailure, era, 400)) }()
+        var y0 int64 = func() int64 { if m0 <= 2 { return yoe + era * 400 + 1 }; return yoe + era * 400 }()
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
-        var months0 int64 = scealgorithm.SubInt64(&sceFailure, scealgorithm.AddInt64(&sceFailure, scealgorithm.MulInt64(&sceFailure, y0, 12), m0), 1)
+        var months0 int64 = y0 * 12 + m0 - 1
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
@@ -192,15 +192,15 @@ func EventAgenda(s sce_event_schedule.EventSchedulePayload, values []sce_mv_valu
             if sceCond3 := freq == 3 || freq == 4; sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             } else if sceCond3 {
-                var pty int64 = func() int64 { if freq == 3 { return scealgorithm.DivInt64(&sceFailure, scealgorithm.AddInt64(&sceFailure, months0, scealgorithm.MulInt64(&sceFailure, p_, every)), 12) }; return scealgorithm.AddInt64(&sceFailure, y0, scealgorithm.MulInt64(&sceFailure, p_, every)) }()
+                var pty int64 = func() int64 { if freq == 3 { return scealgorithm.AddInt64(&sceFailure, months0, scealgorithm.MulInt64(&sceFailure, p_, every)) / 12 }; return scealgorithm.AddInt64(&sceFailure, y0, scealgorithm.MulInt64(&sceFailure, p_, every)) }()
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }
-                var ptm int64 = func() int64 { if freq == 3 { return scealgorithm.AddInt64(&sceFailure, scealgorithm.RemInt64(&sceFailure, scealgorithm.AddInt64(&sceFailure, months0, scealgorithm.MulInt64(&sceFailure, p_, every)), 12), 1) }; return 1 }()
+                var ptm int64 = func() int64 { if freq == 3 { return scealgorithm.AddInt64(&sceFailure, months0, scealgorithm.MulInt64(&sceFailure, p_, every)) % 12 + 1 }; return 1 }()
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }
-                var pleap bool = scealgorithm.RemInt64(&sceFailure, pty, 4) == 0 && scealgorithm.RemInt64(&sceFailure, pty, 100) != 0 || scealgorithm.RemInt64(&sceFailure, pty, 400) == 0
+                var pleap bool = pty % 4 == 0 && pty % 100 != 0 || pty % 400 == 0
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }
@@ -208,23 +208,23 @@ func EventAgenda(s sce_event_schedule.EventSchedulePayload, values []sce_mv_valu
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }
-                var pcera int64 = scealgorithm.DivInt64(&sceFailure, pcy, 400)
+                var pcera int64 = pcy / 400
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }
-                var pcyoe int64 = scealgorithm.SubInt64(&sceFailure, pcy, scealgorithm.MulInt64(&sceFailure, pcera, 400))
+                var pcyoe int64 = scealgorithm.SubInt64(&sceFailure, pcy, pcera * 400)
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }
-                var pcmp int64 = func() int64 { if ptm > 2 { return scealgorithm.SubInt64(&sceFailure, ptm, 3) }; return scealgorithm.AddInt64(&sceFailure, ptm, 9) }()
+                var pcmp int64 = func() int64 { if ptm > 2 { return ptm - 3 }; return ptm + 9 }()
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }
-                var pcdoy int64 = scealgorithm.DivInt64(&sceFailure, scealgorithm.AddInt64(&sceFailure, scealgorithm.MulInt64(&sceFailure, 153, pcmp), 2), 5)
+                var pcdoy int64 = (153 * pcmp + 2) / 5
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }
-                ps = scealgorithm.SubInt64(&sceFailure, scealgorithm.AddInt64(&sceFailure, scealgorithm.SubInt64(&sceFailure, scealgorithm.AddInt64(&sceFailure, scealgorithm.AddInt64(&sceFailure, scealgorithm.MulInt64(&sceFailure, pcera, 146097), scealgorithm.MulInt64(&sceFailure, pcyoe, 365)), scealgorithm.DivInt64(&sceFailure, pcyoe, 4)), scealgorithm.DivInt64(&sceFailure, pcyoe, 100)), pcdoy), 719468);
+                ps = scealgorithm.SubInt64(&sceFailure, scealgorithm.AddInt64(&sceFailure, scealgorithm.SubInt64(&sceFailure, scealgorithm.AddInt64(&sceFailure, scealgorithm.AddInt64(&sceFailure, scealgorithm.MulInt64(&sceFailure, pcera, 146097), scealgorithm.MulInt64(&sceFailure, pcyoe, 365)), pcyoe / 4), pcyoe / 100), pcdoy), 719468);
                 if sceFailure.Failed() {
                     return sceValue, sceFailure.Err()
                 }
@@ -265,7 +265,7 @@ func EventAgenda(s sce_event_schedule.EventSchedulePayload, values []sce_mv_valu
                             return sceValue, sceFailure.Err()
                         }
                     }
-                    k = scealgorithm.AddInt64(&sceFailure, k, 1);
+                    k = k + 1;
                     if sceFailure.Failed() {
                         return sceValue, sceFailure.Err()
                     }
@@ -350,7 +350,7 @@ func EventAgenda(s sce_event_schedule.EventSchedulePayload, values []sce_mv_valu
                                         if sceCond10 := dd >= 0 && dd < 65472; sceFailure.Failed() {
                                             return sceValue, sceFailure.Err()
                                         } else if sceCond10 {
-                                            var xfield uint64 = scealgorithm.NarrowUint64FromInt(&sceFailure, int64(scealgorithm.AddInt64(&sceFailure, dd, 64)))
+                                            var xfield uint64 = uint64(dd + 64)
                                             if sceFailure.Failed() {
                                                 return sceValue, sceFailure.Err()
                                             }
@@ -436,7 +436,7 @@ func EventAgenda(s sce_event_schedule.EventSchedulePayload, values []sce_mv_valu
                                             if sceFailure.Failed() {
                                                 return sceValue, sceFailure.Err()
                                             }
-                                            emitted = scealgorithm.AddInt64(&sceFailure, emitted, 1);
+                                            emitted = emitted + 1;
                                             if sceFailure.Failed() {
                                                 return sceValue, sceFailure.Err()
                                             }
@@ -458,7 +458,7 @@ func EventAgenda(s sce_event_schedule.EventSchedulePayload, values []sce_mv_valu
                             return sceValue, sceFailure.Err()
                         }
                     }
-                    i = scealgorithm.AddInt64(&sceFailure, i, 1);
+                    i = i + 1;
                     if sceFailure.Failed() {
                         return sceValue, sceFailure.Err()
                     }

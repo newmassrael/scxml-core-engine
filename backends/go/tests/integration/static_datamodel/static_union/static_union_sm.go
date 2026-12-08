@@ -2538,6 +2538,12 @@ func (p *StaticUnionPolicy) TracesEventData(event StaticUnionEvent) bool {
 		return true
 	case StaticUnionEventShapeSaid:
 		return true
+	case StaticUnionEventShapesGrouped:
+		return true
+	case StaticUnionEventShapesPicked:
+		return true
+	case StaticUnionEventShapesRowed:
+		return true
 	}
 	return false
 }

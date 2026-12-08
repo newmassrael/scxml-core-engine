@@ -571,7 +571,7 @@ class SendNamelistOverHttpStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_2", com.sce.runtime.SendHelper.delayTicksMs(2000000L), SendNamelistOverHttpEvent.TimeoutDiscard, EventMetadata.sentBy(sessionId, sendId = "__send_2", data = sendData))
+            scheduleSend("__send_2", 2000000L, SendNamelistOverHttpEvent.TimeoutDiscard, EventMetadata.sentBy(sessionId, sendId = "__send_2", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -677,7 +677,7 @@ class SendNamelistOverHttpStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_0", com.sce.runtime.SendHelper.delayTicksMs(3000000L), SendNamelistOverHttpEvent.TimeoutMap, EventMetadata.sentBy(sessionId, sendId = "__send_0", data = sendData))
+            scheduleSend("__send_0", 3000000L, SendNamelistOverHttpEvent.TimeoutMap, EventMetadata.sentBy(sessionId, sendId = "__send_0", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

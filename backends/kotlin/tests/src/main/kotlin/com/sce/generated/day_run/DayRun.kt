@@ -33,7 +33,7 @@ fun dayRun(first: UByte, count: UByte): com.sce.forge.runtime.AlgorithmResult<UB
         var i: UByte = 0.toUByte()
         while (i < count) {
             out.add(com.sce.forge.runtime.SceChecked.add(first, i))
-            i = com.sce.forge.runtime.SceChecked.add(i, 1.toUByte())
+            i = (i.toUInt() + 1.toUInt()).toUByte()
         }
         return com.sce.forge.runtime.AlgorithmResult.Ok(out.toUByteArray())
     } catch (failure: com.sce.forge.runtime.AlgorithmFailure) {

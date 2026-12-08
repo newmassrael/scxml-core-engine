@@ -54,7 +54,7 @@ public enum ChangesSince {
                 }
                 if !superseded {
                     out.append(e)
-                    taken = (try Checked.add(taken, 1))
+                    taken = taken + 1
                 }
             }
             i = (try Checked.add(i, 1))

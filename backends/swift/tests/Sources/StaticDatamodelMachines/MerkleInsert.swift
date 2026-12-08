@@ -44,33 +44,33 @@ public enum MerkleInsert {
             prevDepth = Int32(x.depth)
             prevPrefix = x.prefix
             while pd <= 30 && (pd < UInt32(x.depth) || pd == UInt32(x.depth) && pp < x.prefix) {
-                let created: MerkleNodePayload = MerkleNodePayload(depth: (try Checked.narrow(pd, to: UInt8.self)), prefix: pp, hash: hash)
+                let created: MerkleNodePayload = MerkleNodePayload(depth: UInt8(truncatingIfNeeded: pd), prefix: pp, hash: hash)
                 out.append(created)
-                pd = (try Checked.add(pd, 1))
+                pd = pd + 1
                 pp = (try Checked.narrow(try Checked.div(minute, div), to: UInt64.self))
                 if div > 1 {
-                    div = (try Checked.div(div, 3))
+                    div = div / 3
                 }
             }
             if pd <= 30 && pd == UInt32(x.depth) && pp == x.prefix {
                 let merged: MerkleNodePayload = MerkleNodePayload(depth: x.depth, prefix: x.prefix, hash: x.hash ^ hash)
                 out.append(merged)
-                pd = (try Checked.add(pd, 1))
+                pd = pd + 1
                 pp = (try Checked.narrow(try Checked.div(minute, div), to: UInt64.self))
                 if div > 1 {
-                    div = (try Checked.div(div, 3))
+                    div = div / 3
                 }
             } else {
                 out.append(x)
             }
         }
         while pd <= 30 {
-            let tail: MerkleNodePayload = MerkleNodePayload(depth: (try Checked.narrow(pd, to: UInt8.self)), prefix: pp, hash: hash)
+            let tail: MerkleNodePayload = MerkleNodePayload(depth: UInt8(truncatingIfNeeded: pd), prefix: pp, hash: hash)
             out.append(tail)
-            pd = (try Checked.add(pd, 1))
+            pd = pd + 1
             pp = (try Checked.narrow(try Checked.div(minute, div), to: UInt64.self))
             if div > 1 {
-                div = (try Checked.div(div, 3))
+                div = div / 3
             }
         }
         return out

@@ -33,23 +33,23 @@ public enum MailboxResume {
         var next: Int64 = restored
         var i: UInt32 = 0
         while i < UInt32(truncatingIfNeeded: held.count) {
-            if !((try Checked.at(held, i)) >= 0) {
+            if !(held[Int(i)] >= 0) {
                 throw AlgorithmError.precondition
             }
-            if (try Checked.at(held, i)) > next {
-                next = (try Checked.at(held, i))
+            if held[Int(i)] > next {
+                next = held[Int(i)]
             }
-            i = (try Checked.add(i, 1))
+            i = i + 1
         }
         i = 0
         while i < UInt32(truncatingIfNeeded: cursors.count) {
-            if !((try Checked.at(cursors, i)) >= 0) {
+            if !(cursors[Int(i)] >= 0) {
                 throw AlgorithmError.precondition
             }
-            if (try Checked.at(cursors, i)) > next {
-                next = (try Checked.at(cursors, i))
+            if cursors[Int(i)] > next {
+                next = cursors[Int(i)]
             }
-            i = (try Checked.add(i, 1))
+            i = i + 1
         }
         if !(next < 9223372036854775807) {
             throw AlgorithmError.precondition

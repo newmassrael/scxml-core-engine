@@ -839,7 +839,7 @@ class StaticInvokeTreeSceSynthInvokeWorkerStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.4 (test187): Delayed send to parent — cancelled when child stops
-            scheduleParentSend("report", com.sce.runtime.SendHelper.delayTicksMs(5000000L), "report", sendData, StaticInvokeTreeSceSynthInvokeWorkerEvent.Error.Communication)
+            scheduleParentSend("report", 5000000L, "report", sendData, StaticInvokeTreeSceSynthInvokeWorkerEvent.Error.Communication)
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

@@ -11,6 +11,7 @@
 //! Each module is one document; they name one another as siblings
 //! (`super::link_tx`), which is why they share this parent.
 
+pub mod backpressure;
 pub mod badge;
 pub mod close_cause;
 pub mod close_reason;
@@ -22,9 +23,11 @@ pub mod label;
 pub mod lend_completion;
 pub mod lend_outcome;
 pub mod link_lend;
+pub mod link_refusal;
 pub mod link_tx;
 pub mod measure;
 pub mod opened;
+pub mod refusal_reason;
 pub mod sender;
 pub mod slot_index;
 pub mod slot_outcome;

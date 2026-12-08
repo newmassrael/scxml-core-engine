@@ -78,6 +78,14 @@ class StaticRecordListFieldsStateMachine(
         bindRootSessionId(sessionId)
     }
 
+    // docs/adr/0156, D17: the events whose data the document's model gives a
+    // type, whose delivery's data a run trace says.
+    private val sceTracedDataEvents: Set<StaticRecordListFieldsEvent> = setOf(
+        StaticRecordListFieldsEvent.Shipment.Packed,
+    )
+
+    override fun tracesEventData(event: StaticRecordListFieldsEvent): Boolean = event in sceTracedDataEvents
+
     // ── SCE Accepted Subset §2.15: the datamodel="sce-static" variables ─────
     /** W3C SCXML 5.2: the `last` datamodel variable, published (`sce:direction="out"`). */
     private var vLast: StaticRecordListFieldsShipmentRecord = StaticRecordListFieldsShipmentRecord(code = "".toByteArray(), label = "", tags = emptyList(), weight = 0.toUInt(), due = null)

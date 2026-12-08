@@ -42,10 +42,10 @@ public enum UndoSetReadds {
             var listed: Bool = false
             var i: UInt32 = 0
             while i < UInt32(truncatingIfNeeded: out.count) {
-                if (try Checked.at(out, i)) == t.element {
+                if out[Int(i)] == t.element {
                     listed = true
                 }
-                i = (try Checked.add(i, 1))
+                i = i + 1
             }
             if !held && !listed {
                 out.append(t.element)

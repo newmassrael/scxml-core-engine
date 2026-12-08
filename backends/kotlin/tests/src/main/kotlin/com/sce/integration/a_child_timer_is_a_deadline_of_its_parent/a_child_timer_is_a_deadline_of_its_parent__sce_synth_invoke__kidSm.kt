@@ -185,7 +185,7 @@ class AChildTimerIsADeadlineOfItsParentSceSynthInvokeKidStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_0", com.sce.runtime.SendHelper.delayTicksMs(200000L), AChildTimerIsADeadlineOfItsParentSceSynthInvokeKidEvent.One, EventMetadata.sentBy(sessionId, sendId = "__send_0", data = sendData))
+            scheduleSend("__send_0", 200000L, AChildTimerIsADeadlineOfItsParentSceSynthInvokeKidEvent.One, EventMetadata.sentBy(sessionId, sendId = "__send_0", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
@@ -204,7 +204,7 @@ class AChildTimerIsADeadlineOfItsParentSceSynthInvokeKidStateMachine(
             if (run send@{
             val sendData = ""
             // W3C SCXML 6.2: Delayed send
-            scheduleSend("__send_1", com.sce.runtime.SendHelper.delayTicksMs(200000L), AChildTimerIsADeadlineOfItsParentSceSynthInvokeKidEvent.Two, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData))
+            scheduleSend("__send_1", 200000L, AChildTimerIsADeadlineOfItsParentSceSynthInvokeKidEvent.Two, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData))
             false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was

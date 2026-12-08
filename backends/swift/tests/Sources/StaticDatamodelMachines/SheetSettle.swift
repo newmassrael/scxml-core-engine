@@ -33,16 +33,16 @@ public enum SheetSettle {
         var passes: Int64 = 0
         while moving && passes <= Int64(truncatingIfNeeded: cells.count) {
             moving = false
-            passes = (try Checked.add(passes, 1))
+            passes = passes + 1
             var at: Int64 = 0
             for c in cells {
                 var settled: Bool = false
                 var d: Int64 = 0
                 while d < Int64(truncatingIfNeeded: trail.count) {
-                    if (try Checked.at(trail, d)) == at {
+                    if trail[Int(d)] == at {
                         settled = true
                     }
-                    d = (try Checked.add(d, 3))
+                    d = d + 3
                 }
                 if !settled {
                     var ready: Bool = true
@@ -76,12 +76,12 @@ public enum SheetSettle {
                                 var hit: Bool = false
                                 var m: Int64 = 0
                                 while m < Int64(truncatingIfNeeded: trail.count) {
-                                    if (try Checked.at(trail, m)) == holder {
+                                    if trail[Int(m)] == holder {
                                         hit = true
-                                        xv = (try Checked.at(trail, try Checked.add(m, 1)))
-                                        xf = (try Checked.at(trail, try Checked.add(m, 2)))
+                                        xv = (try Checked.at(trail, m + 1))
+                                        xf = (try Checked.at(trail, m + 2))
                                     }
-                                    m = (try Checked.add(m, 3))
+                                    m = m + 3
                                 }
                                 if !hit {
                                     ready = false
@@ -95,7 +95,7 @@ public enum SheetSettle {
                             vb = xv
                             fb = xf
                         }
-                        side = (try Checked.add(side, 1))
+                        side = side + 1
                     }
                     if c.op == 0 {
                         v = c.value
@@ -185,10 +185,10 @@ public enum SheetSettle {
                                     var seen: Bool = false
                                     var w: Int64 = 0
                                     while w < Int64(truncatingIfNeeded: trail.count) {
-                                        if (try Checked.at(trail, w)) == walked {
+                                        if trail[Int(w)] == walked {
                                             seen = true
-                                            let mv: Int64 = (try Checked.at(trail, try Checked.add(w, 1)))
-                                            let mf: Int64 = (try Checked.at(trail, try Checked.add(w, 2)))
+                                            let mv: Int64 = (try Checked.at(trail, w + 1))
+                                            let mf: Int64 = (try Checked.at(trail, w + 2))
                                             if mf != 0 {
                                                 worst = worst == 0 ? mf : mf < worst ? mf : worst
                                             }
@@ -209,7 +209,7 @@ public enum SheetSettle {
                                                 }
                                             }
                                         }
-                                        w = (try Checked.add(w, 3))
+                                        w = w + 3
                                     }
                                     if !seen {
                                         ready = false

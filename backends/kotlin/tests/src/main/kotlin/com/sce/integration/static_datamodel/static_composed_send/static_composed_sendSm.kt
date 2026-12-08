@@ -120,6 +120,14 @@ class StaticComposedSendStateMachine(
         bindRootSessionId(sessionId)
     }
 
+    // docs/adr/0156, D17: the events whose data the document's model gives a
+    // type, whose delivery's data a run trace says.
+    private val sceTracedDataEvents: Set<StaticComposedSendEvent> = setOf(
+        StaticComposedSendEvent.Batch.Sent,
+    )
+
+    override fun tracesEventData(event: StaticComposedSendEvent): Boolean = event in sceTracedDataEvents
+
     // ── SCE Accepted Subset §2.15: the datamodel="sce-static" variables ─────
     /** W3C SCXML 5.2: the `deliveries` datamodel variable, published (`sce:direction="out"`). */
     private var vDeliveries: UInt = 0.toUInt()

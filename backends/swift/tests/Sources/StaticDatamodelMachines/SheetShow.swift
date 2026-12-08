@@ -53,11 +53,11 @@ public enum SheetShow {
                 var shownFault: UInt8 = 1
                 var u: Int64 = 0
                 while u < Int64(truncatingIfNeeded: trail.count) {
-                    if (try Checked.at(trail, u)) == bestAt {
-                        shownValue = (try Checked.at(trail, try Checked.add(u, 1)))
-                        shownFault = (try Checked.narrow(try Checked.at(trail, try Checked.add(u, 2)), to: UInt8.self))
+                    if trail[Int(u)] == bestAt {
+                        shownValue = (try Checked.at(trail, u + 1))
+                        shownFault = (try Checked.narrow(try Checked.at(trail, u + 2), to: UInt8.self))
                     }
-                    u = (try Checked.add(u, 3))
+                    u = u + 3
                 }
                 let line: SheetShownPayload = SheetShownPayload(row: bestRow, col: bestCol, value: shownValue, fault: shownFault)
                 out.append(line)

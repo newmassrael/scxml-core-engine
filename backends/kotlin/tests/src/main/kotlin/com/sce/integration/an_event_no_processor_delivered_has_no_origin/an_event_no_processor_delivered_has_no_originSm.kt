@@ -41,18 +41,6 @@ class AnEventNoProcessorDeliveredHasNoOriginStateMachine(
     // ── §scxml-5.3: read the datamodel this machine is holding ──────────
 
     /**
-     * §scxml-5.3: what the `postedBlank` datamodel variable is holding now.
-     *
-     * The live value, not the authored one: `<assign>` writes into the
-     * session, so a reader frozen at generation time would answer the
-     * document's literal for the whole run. `null` means the machine cannot
-     * answer — no script engine is set, the session is not initialised yet,
-     * `postedBlank` was assigned a value of another type, or the engine refused.
-     */
-    fun postedBlank(): Long? =
-        com.sce.runtime.DatamodelRead.readInt(scriptEngine, scriptSessionId, "postedBlank")
-
-    /**
      * §scxml-5.3: what the `replyBlank` datamodel variable is holding now.
      *
      * The live value, not the authored one: `<assign>` writes into the

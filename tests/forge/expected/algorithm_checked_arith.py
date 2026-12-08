@@ -13,9 +13,9 @@
 # the body author's responsibility (e.g. `crc & 0xFFFF`).
 #
 # SCE_FORGE.md §3.4.1: this algorithm declares may-fail. Each integer
-# operation goes through `sce_algorithm`, which holds it to its declared
-# width, and a failure raises `sce_algorithm.AlgorithmFailure` to the caller
-# in place of a value.
+# operation the build does not prove goes through `sce_algorithm`, which
+# holds it to its declared width, and a failure raises
+# `sce_algorithm.AlgorithmFailure` to the caller in place of a value.
 
 from sce_forge_runtime import algorithm as sce_algorithm
 
