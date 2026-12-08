@@ -1867,6 +1867,17 @@ pub struct MapCursor<G = ()> {
     generation: G,
 }
 
+impl<G> MapCursor<G> {
+    /// The number of the slot the entry at this position is held in, from 0
+    /// and below the map's bound: a position kept as one number, which
+    /// [`BoundedMap::position_of_slot`] reads back while the map is not
+    /// written. What a caller that ranks a map's entries keeps of each
+    /// (docs/adr/0165, D5), in place of a copy of its key.
+    pub fn slot_number(self) -> u32 {
+        self.link - 1
+    }
+}
+
 impl MapCursor<u64> {
     /// The slot of the entry at this position (docs/adr/0154, D2).
     pub fn slot(self) -> MapSlot {
@@ -2181,6 +2192,18 @@ impl<K, V, const N: usize, S: MapStorage, O> BoundedMap<K, V, N, S, O> {
     /// As [`Self::key_at`].
     pub fn value_at(&self, at: MapCursor<S::Generation>) -> &V {
         &self.entry_at(at).1
+    }
+
+    /// The position of the entry held in the slot numbered `number`
+    /// ([`MapCursor::slot_number`]), or `None` where that slot holds no
+    /// entry or the number names no slot the map took.
+    pub fn position_of_slot(&self, number: u32) -> Option<MapCursor<S::Generation>> {
+        let slot = self.slots.taken().get(number as usize)?;
+        slot.entry.as_ref()?;
+        Some(MapCursor {
+            link: link_to(number as usize),
+            generation: slot.generation,
+        })
     }
 
     fn entry_at(&self, at: MapCursor<S::Generation>) -> &(K, V) {
@@ -2615,6 +2638,38 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
         else {
             return RemoveOutcome::Absent;
         };
+        self.take_out(slot, place);
+        RemoveOutcome::Removed
+    }
+
+    /// Take the entry at `at` out of the map, the others keeping their order
+    /// and their slots, as [`Self::remove`] of its key does; a position that
+    /// names no entry, since the map was written after it was read, leaves the
+    /// map as it was. What removes an entry a caller holds the position of,
+    /// with no copy of its key (docs/adr/0165, D2: a prune).
+    pub fn remove_at(&mut self, at: MapCursor<S::Generation>) -> RemoveOutcome {
+        let Some((key, _)) = self
+            .slots
+            .taken()
+            .get(slot_number(at.link))
+            .filter(|slot| slot.generation == at.generation)
+            .and_then(|slot| slot.entry.as_ref())
+        else {
+            return RemoveOutcome::Absent;
+        };
+        let Lookup::Found { slot, place } =
+            self.index
+                .find(&self.seed, self.slots.taken(), self.head, key)
+        else {
+            return RemoveOutcome::Absent;
+        };
+        self.take_out(slot, place);
+        RemoveOutcome::Removed
+    }
+
+    /// Take the entry in the slot `slot` links to out of the map's order and
+    /// its index, which found it at `place`.
+    fn take_out(&mut self, slot: u32, place: <S::Cells<N> as storage::KeyIndex<S::Stamp>>::Place) {
         if O::PLACES {
             self.unplace(slot);
         } else {
@@ -2624,7 +2679,6 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
         self.live -= 1;
         let live = self.len();
         self.index.leave(self.slots.taken(), self.head, place, live);
-        RemoveOutcome::Removed
     }
 }
 
@@ -2996,6 +3050,12 @@ impl<K, const N: usize, S: MapStorage, O> BoundedSet<K, N, S, O> {
     pub fn key_at(&self, at: MapCursor<S::Generation>) -> &K {
         self.0.key_at(at)
     }
+
+    /// The position of the key held in the slot numbered `number`, or `None`
+    /// where that slot holds none ([`BoundedMap::position_of_slot`]).
+    pub fn position_of_slot(&self, number: u32) -> Option<MapCursor<S::Generation>> {
+        self.0.position_of_slot(number)
+    }
 }
 
 impl<K: MapKey, const N: usize, S: MapStorage, O> BoundedSet<K, N, S, O> {
@@ -3029,6 +3089,11 @@ impl<K: MapKey, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedSet<K, N, 
     /// Take `key` out of the set, the others keeping their order.
     pub fn remove<Q: MapKey + ?Sized>(&mut self, key: &Q) -> RemoveOutcome {
         self.0.remove(key)
+    }
+
+    /// Take the key at `at` out of the set ([`BoundedMap::remove_at`]).
+    pub fn remove_at(&mut self, at: MapCursor<S::Generation>) -> RemoveOutcome {
+        self.0.remove_at(at)
     }
 
     /// [`Self::put`] of the key `found` was searched for, with no search of
@@ -3603,6 +3668,65 @@ mod tests {
         // The slot a remove gave back is the one the next put takes.
         assert_eq!(map.put(100, 1), PutOutcome::Inserted);
         assert_eq!(slot_of(&map, 100), before[6]);
+    }
+
+    /// docs/adr/0165, D5: a position kept as the number of its slot reads
+    /// back the entry it named while the map is not written, and an entry is
+    /// taken out at its position as a remove of its key takes it, the others
+    /// keeping their order and their slots. A number of a slot that holds no
+    /// entry, freed or never taken, reads nothing, and a position read before
+    /// its entry was removed removes nothing. In a storage that hashes its keys,
+    /// one that compares them one by one, and one its host lends.
+    #[test]
+    fn an_entry_is_read_and_removed_by_the_number_of_its_slot() {
+        fn check<S: MapStorage>(map: &mut BoundedMap<u16, u16, 8, S>) {
+            for key in 0..6u16 {
+                assert_eq!(map.put(key, key * 10), PutOutcome::Inserted);
+            }
+            let mut numbers = [0u32; 6];
+            let mut at = map.first();
+            while let Some(cursor) = at {
+                numbers[*map.key_at(cursor) as usize] = cursor.slot_number();
+                at = map.next_after(cursor);
+            }
+            for key in 0..6u16 {
+                let cursor = map.position_of_slot(numbers[key as usize]).expect("held");
+                assert_eq!(
+                    (*map.key_at(cursor), *map.value_at(cursor)),
+                    (key, key * 10)
+                );
+            }
+            assert!(map.position_of_slot(7).is_none(), "a slot never taken");
+            let two = map.position_of_slot(numbers[2]).expect("held");
+            assert_eq!(map.remove_at(two), RemoveOutcome::Removed);
+            assert_eq!(map.remove_at(two), RemoveOutcome::Absent);
+            assert!(map.position_of_slot(numbers[2]).is_none(), "a slot freed");
+            assert!(!map.contains_key(&2u16));
+            let four = map.position_of_slot(numbers[4]).expect("held");
+            assert_eq!(map.remove_at(four), RemoveOutcome::Removed);
+            let keys: heapless::Vec<u16, 8> = map.iter().map(|(key, _)| *key).collect();
+            assert_eq!(&keys[..], &[0, 1, 3, 5]);
+            for key in [0u16, 1, 3, 5] {
+                let cursor = map.position_of_slot(numbers[key as usize]).expect("kept");
+                assert_eq!(*map.key_at(cursor), key);
+                assert_eq!(map.get(&key), Some(&(key * 10)));
+            }
+            assert_eq!(map.len(), 4);
+        }
+        check(&mut BoundedMap::<u16, u16, 8, Inline>::with_seed(SEED));
+        check(&mut BoundedMap::<u16, u16, 8, Linear>::with_seed(SEED));
+        let mut slots: [LentSlot<u16, u16>; 8] = lent_run();
+        check(&mut BoundedMap::<u16, u16, 8, Lent<'_>>::over(SEED, &mut slots).expect("the bound"));
+
+        let mut set = BoundedSet::<u16, 4, Inline>::with_seed(SEED);
+        assert_eq!(set.put(9), PutOutcome::Inserted);
+        assert_eq!(set.put(4), PutOutcome::Inserted);
+        let nine = set.first().expect("held");
+        let number = nine.slot_number();
+        assert_eq!(*set.key_at(set.position_of_slot(number).expect("held")), 9);
+        assert_eq!(set.remove_at(nine), RemoveOutcome::Removed);
+        assert!(set.position_of_slot(number).is_none());
+        assert!(!set.contains_key(&9u16) && set.contains_key(&4u16));
     }
 
     /// A deterministic source of operations: xorshift64.
