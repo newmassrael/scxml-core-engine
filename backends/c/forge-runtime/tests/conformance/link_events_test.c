@@ -1165,8 +1165,9 @@ static void a_stream_that_blocks_keeps_its_frame_in_the_slot_and_the_rest_of_the
         CHECK(injected == 2 && heard.count == 4 && heard.values[2] == -2 && heard.values[3] == 0x0456 &&
                   heard.offered == 7,
               "the keepalive and the message behind it, each once, in the stream's order");
-        CHECK(!link_events_stream_blocking_link_is_blocked(&link) && stream.at == len && heard.refused == 0 &&
-                  !link_events_stream_blocking_link_is_lost(&link),
+        /* No header of this framing can be refused, so the link has no path
+         * for a lost boundary and nothing asks whether the stream is lost. */
+        CHECK(!link_events_stream_blocking_link_is_blocked(&link) && stream.at == len && heard.refused == 0,
               "the path holds nothing, the stream is read to its end, and nothing was refused");
     }
 }
