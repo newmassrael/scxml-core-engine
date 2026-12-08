@@ -11,14 +11,17 @@
 //!
 //! | Kind | What it says |
 //! |---|---|
-//! | `receive` | `event`, the event the chart was given from outside; `data`, its fields |
+//! | `receive` | `event`, the event the chart was given from outside; `data`, its data |
 //! | `call` | `name`, the operation an `<sce:action>` called; `arguments`; `result`, what it answered |
-//! | `send` | `event`, the event the chart sent out of its session; `data`, its fields |
+//! | `send` | `event`, the event the chart sent out of its session; `data`, its data |
 //!
 //! Each may carry `at`, the milliseconds from the start of the session to
 //! the moment it was seen; the times of one run never go back. `data` and
 //! `arguments` are absent where there are none, and `result` is absent where the
-//! call answered nothing.
+//! call answered nothing. An event's `data` is one value (docs/adr/0190, the
+//! amendment of 2026-12-09): the object of a record's fields, or any other
+//! value the model's type of the event's data reads; a call's `arguments` are
+//! the fields of a record.
 //!
 //! What a run does not say is what no one at the boundary sees: the
 //! interpreter's steps, the delayed sends that come due and the internal
@@ -50,7 +53,7 @@ pub const VERSION: u64 = 1;
 /// Every kind of observation the form has.
 pub const KINDS: &[&str] = &["receive", "call", "send"];
 
-/// The fields of one observation's data or of one call's arguments, by name.
+/// The fields of one call's arguments, by name.
 pub type Fields = Map<String, Value>;
 
 /// What one observation saw.
@@ -60,8 +63,8 @@ pub enum Observed {
     Receive {
         /// Its name, as `_event.name` holds it once it is taken.
         event: String,
-        /// The fields of its data, or none where it carries none.
-        data: Option<Fields>,
+        /// Its data, one value, or none where it carries none.
+        data: Option<Value>,
     },
     /// A call the chart made of its host.
     Call {
@@ -76,8 +79,8 @@ pub enum Observed {
     Send {
         /// Its name.
         event: String,
-        /// The fields of its data, or none where it carries none.
-        data: Option<Fields>,
+        /// Its data, one value, or none where it carries none.
+        data: Option<Value>,
     },
 }
 
@@ -179,7 +182,7 @@ struct ObservationWire {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    data: Option<Fields>,
+    data: Option<Value>,
     #[serde(
         default,
         deserialize_with = "present",
@@ -259,6 +262,19 @@ impl ObservationWire {
             }
             Ok(held)
         };
+        // An event's data is one value: `null` is none, which an event that
+        // carries no data says by leaving `data` out, and the fields of an
+        // object are named.
+        let data = |held: Option<Value>| -> Result<Option<Value>, ObservedError> {
+            match held {
+                Some(Value::Null) => Err(refuse(
+                    "`data` is null, and an event that carries no data leaves `data` out"
+                        .to_string(),
+                )),
+                Some(Value::Object(record)) => Ok(fields("data", Some(record))?.map(Value::Object)),
+                other => Ok(other),
+            }
+        };
         let event = |name: Option<String>| -> Result<String, ObservedError> {
             let name = name.unwrap_or_default();
             if name.is_empty() || name.split('.').any(str::is_empty) {
@@ -271,11 +287,11 @@ impl ObservationWire {
         let observed = match self.kind {
             KindWire::Receive => Observed::Receive {
                 event: event(self.event)?,
-                data: fields("data", self.data)?,
+                data: data(self.data)?,
             },
             KindWire::Send => Observed::Send {
                 event: event(self.event)?,
-                data: fields("data", self.data)?,
+                data: data(self.data)?,
             },
             KindWire::Call => {
                 let name = self.name.unwrap_or_default();
@@ -549,7 +565,7 @@ mod tests {
         for (place, field, value, refusal) in [
             (1, "event", json!("a..b"), "is no event name"),
             (0, "name", json!(""), "names no operation"),
-            (1, "data", json!(null), "not an observed run"),
+            (1, "data", json!(null), "`data` is null"),
             (1, "data", json!({"": 1}), "names a field by an empty name"),
             (0, "at", json!(-1), "not an observed run"),
             (0, "kind", json!("pause"), "not an observed run"),
@@ -559,6 +575,48 @@ mod tests {
             let found = refused(&run);
             assert!(found.contains(refusal), "{field}: {found}");
         }
+    }
+
+    /// docs/adr/0190, the amendment of 2026-12-09: an event's data is one
+    /// value, the object of a record's fields or any other value, read and
+    /// written back as it is, sent or received alike, and an instance of the
+    /// schema. Turns red if a value that is no object is refused or changed on
+    /// the way through the form or by the schema, or a `null` is taken for one.
+    #[test]
+    fn an_events_data_is_one_value() {
+        let validator = validator();
+        for data in [
+            json!(7),
+            json!(true),
+            json!("A1"),
+            json!([1, 2]),
+            json!({"count": 2}),
+        ] {
+            let mut sent = full();
+            sent["observations"][4]["data"] = data.clone();
+            let read = ObservedRun::from_json(&sent.to_string()).expect("one value reads");
+            assert_eq!(
+                read.observations[4].observed,
+                Observed::Send {
+                    event: "order.accepted".to_string(),
+                    data: Some(data.clone()),
+                }
+            );
+            let again = ObservedRun::from_json(&read.to_json()).expect("what is written reads");
+            assert_eq!(again, read, "{data}");
+            assert!(validator.validate(&sent).is_ok(), "{data}");
+            let mut received = full();
+            received["observations"][1]["data"] = data.clone();
+            assert!(
+                ObservedRun::from_json(&received.to_string()).is_ok(),
+                "{data}"
+            );
+            assert!(validator.validate(&received).is_ok(), "{data}");
+        }
+        let mut run = full();
+        run["observations"][4]["data"] = Value::Null;
+        assert!(refused(&run).contains("observations[4] (send): `data` is null"));
+        assert!(validator.validate(&run).is_err());
     }
 
     /// Every record the reader reads, and the writer writes, is an instance of
@@ -593,7 +651,7 @@ mod tests {
             "the control record must be valid, or a refusal below shows nothing"
         );
         assert!(ObservedRun::from_json(&valid.to_string()).is_ok());
-        let cases: [Mutation; 8] = [
+        let cases: [Mutation; 9] = [
             ("a record of another name", |run| {
                 run["record"] = json!("sce-observation-trace");
             }),
@@ -610,6 +668,9 @@ mod tests {
             }),
             ("an event name with an empty token", |run| {
                 run["observations"][1]["event"] = json!("order..placed");
+            }),
+            ("data that is null", |run| {
+                run["observations"][1]["data"] = Value::Null;
             }),
             ("a time before the start", |run| {
                 run["observations"][0]["at"] = json!(-5)

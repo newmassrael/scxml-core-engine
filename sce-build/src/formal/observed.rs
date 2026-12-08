@@ -34,7 +34,7 @@ use serde_json::Value;
 use super::document_model::{self, tla_string};
 use super::snowcat::{alias_text, parse_type, Snowcat};
 use super::traces::{AlteredObservation, UNFINISHED};
-use crate::observed_run::{self, Fields, Observed, ObservedRun};
+use crate::observed_run::{self, Observed, ObservedRun};
 
 /// The types a model gives its calls and its events: the aliases `call` and
 /// `event` its flat module declares.
@@ -330,17 +330,15 @@ fn union(
     }
 }
 
-/// The value of the variant `tag` of the type `ty` that carries `fields`
-/// (`UNIT` where it carries none), or none where the type has no such
-/// variant or the fields are no value of what it carries. A type with no
-/// variant, `Str`, is a model's that makes no call. An error names a type no
-/// observation is written as.
-fn variant_value(
-    ty: &Snowcat,
-    tag: &str,
-    fields: Option<&Fields>,
-) -> Result<Option<String>, String> {
-    variant_in(ty, tag, fields, Form::Observed, &mut Found::default())
+/// The value of the variant `tag` of the type `ty` that carries `data`, one
+/// value (`UNIT` where it carries none): the object of a record's fields, or
+/// any other value of what the variant carries (docs/adr/0190, the amendment
+/// of 2026-12-09); or none where the type has no such variant or the data
+/// are no value of what it carries. A type with no variant, `Str`, is a
+/// model's that makes no call. An error names a type no observation is
+/// written as.
+fn variant_value(ty: &Snowcat, tag: &str, data: Option<&Value>) -> Result<Option<String>, String> {
+    variant_in(ty, tag, data, Form::Observed, &mut Found::default())
 }
 
 /// The value of the variant `tag` of the type `ty` that carries `fields`
@@ -353,13 +351,15 @@ pub fn saved_variant(
     fields: Option<&serde_json::Map<String, Value>>,
 ) -> Result<Option<(String, Found)>, String> {
     let mut found = Found::default();
-    variant_in(ty, tag, fields, Form::Saved, &mut found).map(|value| value.map(|v| (v, found)))
+    let data = fields.map(|fields| Value::Object(fields.clone()));
+    variant_in(ty, tag, data.as_ref(), Form::Saved, &mut found)
+        .map(|value| value.map(|v| (v, found)))
 }
 
 fn variant_in(
     ty: &Snowcat,
     tag: &str,
-    fields: Option<&serde_json::Map<String, Value>>,
+    data: Option<&Value>,
     form: Form,
     found: &mut Found,
 ) -> Result<Option<String>, String> {
@@ -372,12 +372,10 @@ fn variant_in(
         return Ok(None);
     };
     writable_in(carried, form)?;
-    let value = match (carried, fields) {
+    let value = match (carried, data) {
         (Snowcat::Unit, None) => Some("UNIT".to_string()),
-        (Snowcat::Record(_), Some(fields)) => {
-            write(carried, &Value::Object(fields.clone()), form, found)
-        }
-        _ => None,
+        (Snowcat::Unit, Some(_)) | (_, None) => None,
+        (_, Some(data)) => write(carried, data, form, found),
     };
     Ok(value.map(|value| format!("Variant({}, {value})", tla_string(tag))))
 }
@@ -927,6 +925,45 @@ mod tests {
                  Due(i)\n    /\\ tracePending' = told'.called\n    /\\ UNCHANGED traceCursor\n"
             ),
             "{module}"
+        );
+    }
+
+    /// docs/adr/0190, the amendment of 2026-12-09: an event whose data the
+    /// model types as one value is the variant of that value, written by its
+    /// type, sent or received alike. Turns red if a value that is no record
+    /// is written as none, a value of another kind is written as one, or an
+    /// event that carries a value is read with none, or one that carries
+    /// none with a value, as a value any behaviour makes.
+    #[test]
+    fn an_events_data_of_one_value_is_written_by_its_type() {
+        let types = ModelTypes {
+            event: parse_type(
+                "Ev_(UNIT) | Ev_count(Int) | Ev_go(UNIT) | Ev_mode(Str) | Ev_seat(Seq(Int))",
+            )
+            .expect("a type"),
+            ..sending()
+        };
+        let run = ObservedRun::from_json(
+            r#"{"record": "sce-observed-run", "v": 1, "observer": "a test", "observations": [
+                {"kind": "send", "event": "count", "data": 3},
+                {"kind": "send", "event": "seat", "data": "A1"},
+                {"kind": "receive", "event": "mode", "data": "open"},
+                {"kind": "send", "event": "count", "data": "3"},
+                {"kind": "send", "event": "count"},
+                {"kind": "send", "event": "go", "data": 1}
+            ]}"#,
+        )
+        .expect("an observed run");
+        assert_eq!(
+            values(&run, &types).expect("values"),
+            vec![
+                Some("Variant(\"Ev_count\", 3)".to_string()),
+                Some("Variant(\"Ev_seat\", << 65, 49 >>)".to_string()),
+                Some("Variant(\"Ev_mode\", \"open\")".to_string()),
+                None,
+                None,
+                None,
+            ]
         );
     }
 
