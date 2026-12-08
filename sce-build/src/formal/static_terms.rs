@@ -1957,31 +1957,24 @@ fn compare(
     reading: &Reading<'_>,
 ) -> Result<Computation, Untranslated> {
     // docs/adr/0108, D2, and docs/adr/0156, the amendment of 2026-12-09: a
-    // test against `null` asks whether the other side is present, and reads
-    // nothing of what it holds. A value that holds a list is otherwise
-    // compared by equality as the value it is, a list the sequence of its
-    // elements, which is the one form the model holds it in; no order is
-    // read of one. A value that holds a map or a set is compared by nothing
-    // else: the model holds one in the order its keys were first put, which
-    // is no part of whether two hold the same entries.
-    let holding = |kind: fn(&Held) -> Option<&'static str>| {
-        [&l, &r]
+    // value that holds a list, a map or a set is compared by equality as the
+    // value it is. The model holds a list as the sequence of its elements, and
+    // a map or a set as the sequence of its entries in the order their keys
+    // were first put, the order a walk, the saved form and a snapshot read; so
+    // two are equal exactly when they hold equal entries in one order, the
+    // equality the Rust runtime's `BoundedMap` and `BoundedSet` give a host.
+    // A test against `null` asks whether the other side is present. No order
+    // is read of a value that holds one.
+    if relation.orders() {
+        if let Some(kind) = [&l, &r]
             .into_iter()
-            .find_map(|side| side.held(reading).as_ref().and_then(kind))
-    };
-    let tests_null = matches!(l, Computation::Absent) || matches!(r, Computation::Absent);
-    let refused = if relation.orders() {
-        holding(Held::collection)
-    } else if tests_null {
-        None
-    } else {
-        holding(Held::keyed_collection)
-    };
-    if let Some(kind) = refused {
-        return Err(why(format!(
-            "compares a value that holds {kind}, which no expression reads as a value \
-             (docs/adr/0108, D2)"
-        )));
+            .find_map(|side| side.held(reading).and_then(|held| held.collection()))
+        {
+            return Err(why(format!(
+                "orders a value that holds {kind}, which the model compares by equality \
+                 alone (docs/adr/0108, D2)"
+            )));
+        }
     }
     if is_optional(&l, reading) || is_optional(&r, reading) {
         if relation.orders() {
@@ -2678,13 +2671,15 @@ mod tests {
 
     /// docs/adr/0108, D2, and docs/adr/0156, the amendment of 2026-12-09: a
     /// value that holds a map or a set, at any depth and inside a list too,
-    /// is compared by nothing but a test against `null`, which asks whether
-    /// it is present; one that holds a list is ordered by nothing. Turns red
-    /// if a map's or a set's held order is read as its equality, a test
-    /// against `null` of an optional value that holds one is refused, or a
-    /// value that holds a list is ordered.
+    /// is compared by equality as the value it is, the sequence of its entries
+    /// in the order their keys were first put, which is the equality the Rust
+    /// runtime gives two maps and two sets; an optional one is tested against
+    /// `null` by whether it is present, and no value that holds a list, a map
+    /// or a set is ordered. Turns red if such an equality is refused or
+    /// written otherwise than the equality of the two values, a test against
+    /// `null` reads the value, or such a value is ordered.
     #[test]
-    fn a_value_that_holds_a_map_or_a_set_is_compared_only_with_null() {
+    fn a_value_that_holds_a_map_or_a_set_is_compared_as_its_entries_in_order() {
         let (variables, unheld, states) = (BTreeMap::new(), BTreeSet::new(), BTreeSet::new());
         let (enums, algorithms) = (BTreeMap::new(), Callees::new());
         let types = TypeScope::default();
@@ -2698,30 +2693,21 @@ mod tests {
             identity: "Seat".to_string(),
             fields: vec![("codes".to_string(), set.clone())],
         };
-        let local = |term: &str, held: Held| Computation::Local {
+        let local = |term: &str, held: &Held| Computation::Local {
             term: term.to_string(),
-            held,
+            held: held.clone(),
         };
-        let one = || Computation::Integer(1);
-        let refused = |kind: &str| -> Result<Computation, Untranslated> {
-            Err(why(format!(
-                "compares a value that holds {kind}, which no expression reads as a value \
-                 (docs/adr/0108, D2)"
-            )))
+        let equal = |relation: Relation, held: &Held| {
+            assert_eq!(
+                compare(relation, local("a", held), local("b", held), &reading),
+                Ok(Computation::Compare(
+                    relation,
+                    Box::new(local("a", held)),
+                    Box::new(local("b", held))
+                )),
+                "{relation:?} of {held:?}"
+            );
         };
-        assert_eq!(
-            compare(Relation::Equal, Computation::Empty(set), one(), &reading),
-            refused("a set")
-        );
-        assert_eq!(
-            compare(
-                Relation::NotEqual,
-                one(),
-                local("item", seat.clone()),
-                &reading
-            ),
-            refused("a set")
-        );
         // A map held by the records a list holds is held by the list.
         let rows = Held::List {
             elem: Box::new(Held::Record {
@@ -2738,15 +2724,17 @@ mod tests {
             }),
             bound: 3,
         };
-        assert_eq!(
-            compare(
-                Relation::Equal,
-                local("a", rows.clone()),
-                local("b", rows),
-                &reading
-            ),
-            refused("a map")
-        );
+        for relation in [Relation::Equal, Relation::NotEqual] {
+            equal(relation, &set);
+            equal(relation, &seat);
+            equal(relation, &rows);
+        }
+        let ordered = |kind: &str| -> Result<Computation, Untranslated> {
+            Err(why(format!(
+                "orders a value that holds {kind}, which the model compares by equality \
+                 alone (docs/adr/0108, D2)"
+            )))
+        };
         let tags = Held::Record {
             alias: "Tagged".to_string(),
             identity: "Tagged".to_string(),
@@ -2761,15 +2749,24 @@ mod tests {
         assert_eq!(
             compare(
                 Relation::Less,
-                local("a", tags.clone()),
-                local("b", tags),
+                local("a", &tags),
+                local("b", &tags),
                 &reading
             ),
-            refused("a list")
+            ordered("a list")
+        );
+        assert_eq!(
+            compare(
+                Relation::GreaterOrEqual,
+                local("a", &seat),
+                local("b", &seat),
+                &reading
+            ),
+            ordered("a set")
         );
         // `kept === null` and `kept !== null` of an optional record that holds
         // a set: whether it is present, nothing of the set read.
-        let kept = || local("kept", Held::Optional(Box::new(seat.clone())));
+        let kept = || local("kept", &Held::Optional(Box::new(seat.clone())));
         let present = || Computation::IsPresent(Box::new(kept()));
         assert_eq!(
             compare(Relation::Equal, kept(), Computation::Absent, &reading),
@@ -2778,14 +2775,6 @@ mod tests {
         assert_eq!(
             compare(Relation::NotEqual, kept(), Computation::Absent, &reading),
             Ok(present())
-        );
-        assert_eq!(
-            compare(Relation::Equal, one(), one(), &reading),
-            Ok(Computation::Compare(
-                Relation::Equal,
-                Box::new(one()),
-                Box::new(one())
-            ))
         );
     }
 
