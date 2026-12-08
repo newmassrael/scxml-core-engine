@@ -4590,16 +4590,16 @@ struct ExploredProduct {
     composed: bool,
 }
 
-/// The `most` of `node`, the `<sce:{element}>` of an exploration of a
-/// deployment: a count above 0, of what `rule` says.
-fn read_product_most(
+/// The count `attr` of `node`, the `<sce:{element}>` of an exploration of
+/// a deployment: a count above 0, of what `rule` says.
+fn read_product_count(
     node: &roxmltree::Node,
-    element: &str,
+    (element, attr): (&str, &str),
     rule: &str,
     doc: &str,
 ) -> Result<u32, Located<ForgeError>> {
     let named = format!("<sce:{element}>");
-    let written = required_text(node, &named, "most", doc)?;
+    let written = required_text(node, &named, attr, doc)?;
     match parse_int(&written) {
         Some(count) if count > 0 => Ok(count),
         _ => Err(located(
@@ -4607,7 +4607,7 @@ fn read_product_most(
             doc,
             ValidationError::AttributeRuleViolated {
                 element: named,
-                attr: "most".into(),
+                attr: attr.into(),
                 value: written,
                 rule: rule.into(),
             },
@@ -4617,7 +4617,9 @@ fn read_product_most(
 
 /// The members and the bounds of an exploration (docs/adr/0214, D7). Of a
 /// deployment (`of_deployment`): one `<sce:member machine exploration>` for
-/// each machine of the product, at least one, each machine named once; the
+/// each machine of the product, at least one, each machine named once, with
+/// the count of its `sessions` where the product holds a family of them
+/// (the amendment of 2026-12-09, S1); the
 /// `most` of at most one `<sce:wire>` and of at most one `<sce:journal>`
 /// (D5), each a count above 0, or in their place one `<sce:composed/>`,
 /// which searches no product (D9); and no `<sce:outside>`, `<sce:deployed>`
@@ -4688,9 +4690,22 @@ fn read_explored_product(
             ));
         }
         let exploration = required_text(&node, "<sce:member>", "exploration", doc)?;
+        // docs/adr/0214, the amendment of 2026-12-09, S1: how many sessions of
+        // the machine the product holds, a count above 0.
+        let sessions = match node.attribute("sessions") {
+            Some(_) => Some(read_product_count(
+                &node,
+                ("member", "sessions"),
+                "the most sessions of the machine the product holds, an integer from 1 to \
+                 4294967295",
+                doc,
+            )?),
+            None => None,
+        };
         members.push(ExploredMember {
             machine,
             exploration,
+            sessions,
             line: Some(row_of(&node)),
         });
     }
@@ -4714,9 +4729,9 @@ fn read_explored_product(
         ));
     }
     let wire = match wires.first() {
-        Some(node) => Some(read_product_most(
+        Some(node) => Some(read_product_count(
             node,
-            "wire",
+            ("wire", "most"),
             "the most events a wire holds at once, an integer from 1 to 4294967295",
             doc,
         )?),
@@ -4734,9 +4749,9 @@ fn read_explored_product(
         ));
     }
     let journal = match journals.first() {
-        Some(node) => Some(read_product_most(
+        Some(node) => Some(read_product_count(
             node,
-            "journal",
+            ("journal", "most"),
             "the most entries a journal holds, an integer from 1 to 4294967295",
             doc,
         )?),

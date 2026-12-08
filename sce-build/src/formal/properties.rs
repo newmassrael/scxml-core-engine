@@ -3294,13 +3294,15 @@ mod tests {
     /// may be of a deployment of machines in place of one machine, and an
     /// exploration of one then names the machines of the product, each with
     /// the exploration it is judged alone with, the most a wire holds and
-    /// the most entries a journal a member follows holds (D5). Turns red if
-    /// the deployment, a member, the wire's most or the journal's is read
-    /// otherwise than written, or if a document of both a machine and a
-    /// deployment, a member, a wire or a journal in an exploration of one
-    /// machine, an event from outside in an exploration of a deployment, a
-    /// product of no member, a member named twice, a second wire or journal,
-    /// or one that holds nothing is taken.
+    /// the most entries a journal a member follows holds (D5), and the
+    /// sessions of a member held as a family (the amendment of 2026-12-09,
+    /// S1). Turns red if the deployment, a member, its sessions, the wire's
+    /// most or the journal's is read otherwise than written, or if a document
+    /// of both a machine and a deployment, a member, a wire or a journal in an
+    /// exploration of one machine, an event from outside in an exploration of
+    /// a deployment, a product of no member, a member named twice, a family
+    /// of no session or of no count, a second wire or journal, or one that
+    /// holds nothing is taken.
     #[test]
     fn a_document_may_be_of_a_deployment_of_machines() {
         const PRODUCT: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
@@ -3331,6 +3333,28 @@ mod tests {
                 ("ledger", "ledger_exploration.scxml")
             ]
         );
+        // A member that names no sessions is the one session of D6; one that
+        // names them is a family of that many (the amendment of 2026-12-09,
+        // S1).
+        assert!(product
+            .members
+            .iter()
+            .all(|member| member.sessions.is_none()));
+        let ForgeDocument::Exploration(family) = forge(
+            &PRODUCT.replace(
+                r#"exploration="ledger_exploration.scxml"/>"#,
+                r#"exploration="ledger_exploration.scxml" sessions="3"/>"#,
+            ),
+            "hall_exploration",
+        ) else {
+            panic!("an exploration document");
+        };
+        let sessions: Vec<Option<u32>> = family
+            .members
+            .iter()
+            .map(|member| member.sessions)
+            .collect();
+        assert_eq!(sessions, [None, Some(3)]);
         assert_eq!(product.wire, Some(2));
         assert_eq!(product.journal, None);
         assert!(product.outside.is_empty());
@@ -3451,6 +3475,22 @@ mod tests {
                 PRODUCT.replace(wire, &format!("{wire}{wire}")),
                 "hall_exploration",
                 "a second wire",
+            ),
+            (
+                PRODUCT.replace(
+                    ledger,
+                    r#"<sce:member machine="ledger" exploration="ledger_exploration.scxml" sessions="0"/>"#,
+                ),
+                "hall_exploration",
+                "a family of no session",
+            ),
+            (
+                PRODUCT.replace(
+                    ledger,
+                    r#"<sce:member machine="ledger" exploration="ledger_exploration.scxml" sessions="some"/>"#,
+                ),
+                "hall_exploration",
+                "a family of no count",
             ),
             (
                 PRODUCT.replace(wire, r#"<sce:wire most="0"/>"#),
