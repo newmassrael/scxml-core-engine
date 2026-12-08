@@ -646,24 +646,59 @@ fn the_c11_machine_receives_each_row_s_event_through_its_coupling() {
 
 /// docs/adr/0111, D2, as amended 2026-12-08: a C11 machine reads a text as a
 /// buffer that ends in a NUL, and the codec's text in the slot ends in none, so
-/// the coupling copies a row's text and byte string into the record's buffers
-/// of their bound. A text past its buffer or holding a NUL and a byte string
-/// past its buffer are refused before anything is written: the function that
-/// holds the value to the record's bounds returns for them, and the function
-/// that writes the record returns nowhere but at its end. The committed
-/// document is `tests/forge/conformance/link_events/link_events_notes.scxml`.
+/// the coupling copies a row's text into the record's buffer of its bound. A
+/// byte string the row carries as a field of its own is lent, as the Rust
+/// machine is lent it: the record holds a view, which the coupling aims at the
+/// bytes the pump decoded, once their count was held to the bound of the
+/// field's type, and nothing of them is copied. A text past its buffer or
+/// holding a NUL and a byte string past its bound are refused before anything
+/// is written: the function that holds the value to the record's bounds
+/// returns for them, and the function that writes the record returns nowhere
+/// but at its end. The record is unmade when the call that lent it returns,
+/// so the machine holds no view of bytes that are the pump's again. The
+/// committed document is
+/// `tests/forge/conformance/link_events/link_events_notes.scxml`.
+///
+/// Red if the record holds the byte string in a buffer of its bound
+/// (`sce_static_bytes_4_t tag;`), if the coupling copies a byte of it
+/// (`memcpy`), if its count is held to the size of the view's pointer
+/// (`sizeof(_row->tag.data)`), or if the record outlives the call.
 #[test]
-fn a_c11_row_s_text_and_byte_string_are_copied_into_the_record_s_buffers() {
+fn a_c11_row_s_text_is_copied_and_its_byte_string_is_lent() {
     let c11 = c11_of(notes());
     for written in [
         "#include \"link_events_noted.h\"",
         "SCE_SM_FN static bool link_events_notes_received_text_fits(size_t cap, const char *text, size_t len) {",
         "        if (text[at] == '\\0') {\n            return false;\n        }",
         "SCE_SM_FN static void link_events_notes_received_text(char *out, const char *text, size_t len) {",
-        "        return link_events_notes_lend_noted_note(sm, &sm->received.noted_note);\n",
+        "            const bool _taken = link_events_notes_lend_noted_note(sm, &sm->received.noted_note);\n\
+         \x20           memset(&sm->received.noted_note, 0, sizeof(sm->received.noted_note));\n\
+         \x20           return _taken;\n",
     ] {
         assert!(c11.contains(written), "the C11 machine writes {written}:\n{c11}");
     }
+    // The record: the text in a buffer that ends in a NUL, the byte string a
+    // view of bytes another holds.
+    let closes = c11
+        .find("} link_events_notes_noted_note_payload_t;")
+        .expect("the record of the note is declared");
+    let opens = c11[..closes]
+        .rfind("typedef struct ")
+        .expect("the record is a struct");
+    let record = &c11[opens..closes];
+    for member in [
+        "    sce_static_string_8_t name;\n",
+        "    sce_forge_bytes_view_t tag;\n",
+    ] {
+        assert!(
+            record.contains(member),
+            "the record holds {member}:\n{record}"
+        );
+    }
+    assert!(
+        !record.contains("sce_static_bytes_"),
+        "the record holds no buffer of a byte string's bound:\n{record}"
+    );
     let fits = c11_function(
         &c11,
         "SCE_SM_FN static bool link_events_notes_row_fits_noted_note(",
@@ -672,14 +707,16 @@ fn a_c11_row_s_text_and_byte_string_are_copied_into_the_record_s_buffers() {
         "    if (!link_events_notes_received_text_fits(sizeof(_row->name.data), \
          received->value.ev_noted_note->name, (size_t)received->value.ev_noted_note->name_len)) {\n\
          \x20       return false;\n    }\n",
-        "    if ((size_t)received->value.ev_noted_note->tag_len > sizeof(_row->tag.data)) {\n\
+        "    if ((size_t)received->value.ev_noted_note->tag_len > 4u) {\n\
          \x20       return false;\n    }\n",
     ] {
         assert!(fits.contains(held), "the value is held by {held}:\n{fits}");
     }
     assert!(
-        !fits.contains("memcpy(") && !fits.contains("link_events_notes_received_text("),
-        "holding a value to its bounds writes nothing:\n{fits}"
+        !fits.contains("memcpy(")
+            && !fits.contains("link_events_notes_received_text(")
+            && !fits.contains("_row->tag"),
+        "holding a value to its bounds writes nothing, and reads no bound off a view:\n{fits}"
     );
     let make = c11_function(
         &c11,
@@ -688,15 +725,87 @@ fn a_c11_row_s_text_and_byte_string_are_copied_into_the_record_s_buffers() {
     for written in [
         "    link_events_notes_received_text(_row->name.data, received->value.ev_noted_note->name, \
          (size_t)received->value.ev_noted_note->name_len);\n",
-        "    memcpy(_row->tag.data, received->value.ev_noted_note->tag, \
-         (size_t)received->value.ev_noted_note->tag_len);\n",
+        "    _row->tag.data = received->value.ev_noted_note->tag;\n",
         "    _row->tag.len = (size_t)received->value.ev_noted_note->tag_len;\n",
     ] {
         assert!(make.contains(written), "the record is written by {written}:\n{make}");
     }
     assert!(
+        !make.contains("memcpy("),
+        "no byte of the byte string is copied:\n{make}"
+    );
+    assert!(
         !make.contains("return"),
         "the writer of a record cannot fail, as the inbox's writer that calls it cannot:\n{make}"
+    );
+}
+
+/// docs/adr/0111, D2, as amended 2026-12-08: a post is taken after the pump's
+/// call returned, when the bytes a view is of are the pump's again, so a row
+/// whose record holds a byte string lent is posted as the record's JSON alone,
+/// in every build, and the slot keeps no record. The machine lifts the record
+/// out of that text where it takes the event, the byte string into its own
+/// buffer of the field, at which the record's view is then aimed. The JSON's
+/// writer holds the view to the bound of the field's type.
+///
+/// Red if the post keeps the record it made (a tag in the slot, or no
+/// `memset` of the payload), if the JSON is written under the trace port
+/// alone, if the lift reads the byte string into the view itself, or if the
+/// writer reads the bound off the view (`sizeof`).
+#[test]
+fn a_c11_post_hands_on_a_lent_byte_string_as_the_record_s_json() {
+    let c11 = c11_of(notes());
+    assert!(
+        c11.contains("    sce_static_bytes_4_t lifted_noted_note_tag;\n"),
+        "the machine holds the buffer a delivery's byte string is lifted into:\n{c11}"
+    );
+    let writer = c11_function(
+        &c11,
+        "SCE_SM_FN static void link_events_notes_post_write_noted(",
+    );
+    let posted = "    case LINK_EVENTS_NOTED_INBOUND_NOTED_NOTE:\n        \
+         input->as.event.event = LINK_EVENTS_NOTES_EVENT_NOTED_NOTE;\n";
+    let made =
+        "        link_events_notes_row_make_noted_note(&input->as.event.payload.as.noted_note, \
+         posted->instance, posted->received,\n                posted->header);\n        \
+         (void)link_events_notes_wire_noted_note(&input->as.event.payload.as.noted_note, \
+         input->as.event.data,\n                sizeof(input->as.event.data));\n        \
+         memset(&input->as.event.payload, 0, sizeof(input->as.event.payload));\n        break;\n";
+    for written in [posted, made] {
+        assert!(
+            writer.contains(written),
+            "the post writes {written}:\n{writer}"
+        );
+    }
+    assert!(
+        !writer.contains("input->as.event.payload.tag =") && !writer.contains("_TRACE_PORT"),
+        "the slot keeps no record, and its JSON in every build:\n{writer}"
+    );
+    let lift = c11_function(&c11, "static bool link_events_notes_lift_noted_note(");
+    for read in [
+        "        void *const sce_into = &out->name;\n",
+        "        void *const sce_into = &sm->lifted_noted_note_tag;\n",
+        "        out->tag.data = sm->lifted_noted_note_tag.data;\n        \
+         out->tag.len = sm->lifted_noted_note_tag.len;\n    }\n",
+    ] {
+        assert!(lift.contains(read), "the lift reads by {read}:\n{lift}");
+    }
+    assert!(
+        !lift.contains("sce_into = &out->tag"),
+        "a view holds no bytes to read a delivery's into:\n{lift}"
+    );
+    let wire = c11_function(
+        &c11,
+        "SCE_SM_FN static SCE_C_UNUSED bool link_events_notes_wire_noted_note(",
+    );
+    assert!(
+        wire.contains("if (((*payload).tag).len > 4u) {\n")
+            && wire.contains("sce_forge_wire_bytes(((*payload).tag))"),
+        "the writer holds the view to the bound of its field and writes it as it is:\n{wire}"
+    );
+    assert!(
+        !wire.contains("sizeof(((*payload).tag).data)"),
+        "the size of a view's pointer is no bound:\n{wire}"
     );
 }
 

@@ -27,9 +27,14 @@
 //! machine's own storage and lends it to the call that processes the event
 //! (docs/adr/0124, D2), and `<machine>_post_<link>` makes it in the slot of
 //! the machine's inbox that holds the event until the machine takes it
-//! (docs/adr/0084). Both copy a text and a byte string into the record's
-//! buffers, since a C machine reads a text as a buffer that ends in a NUL. The
-//! machine holds the handle to the link's table where it takes the event. A
+//! (docs/adr/0084). Both copy a text into the record's buffer, since a C
+//! machine reads a text as a buffer that ends in a NUL. A byte string the
+//! row's record holds as a field of its own is lent and never copied
+//! ([`c11_lent_bytes`]): the record holds it as a view, under the drive of the
+//! bytes the pump decoded in its slot, and a post, whose event the machine
+//! takes after the pump's call returned, hands the event on as its JSON,
+//! which the machine lifts where it takes it. The machine holds the handle to
+//! the link's table where it takes the event. A
 //! refusal reaches it the same two ways, through `<machine>_refused_<link>`
 //! and `<machine>_post_refused_<link>`, its record made of the refusal the
 //! link's header declares: the path and the reason each matched to the
@@ -910,14 +915,93 @@ pub struct C11CouplingRow {
     /// on, once `fits` answered that the record holds it.
     pub make: String,
     /// The statements of `fits`: each bound of the record at `_row`, which they
-    /// read by `sizeof` alone, held against the value the pump handed on in
-    /// `received` and the framer's value at `header`, a value past one a
+    /// read by `sizeof` alone, and the bound of each byte string the record
+    /// holds lent, which they name, held against the value the pump handed on
+    /// in `received` and the framer's value at `header`, a value past one a
     /// `return false;`.
     pub checks: String,
     /// The statements of `make`: the record at `_row`, zeroed by its holder,
     /// written of the handle `instance`, the value in `received` and the
     /// framer's value at `header`. None of them fails.
     pub writes: String,
+    /// The record holds a byte string lent ([`c11_lent_bytes`]): a view of
+    /// the bytes the pump decoded, which are the pump's once its call returns.
+    /// A post of the event therefore keeps no record of it, and hands the
+    /// event on as the record's JSON alone.
+    pub lends: bool,
+}
+
+/// A byte string a C11 machine is lent ([`c11_lent_bytes`]): the field of the
+/// record that holds it, and the bound of the field's type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct C11LentBytes {
+    pub id: String,
+    pub max: u32,
+}
+
+/// The bound of the byte string the field `id` of a row's record, of the type
+/// `ty`, holds lent in a C11 machine; none for a field that is copied. A byte
+/// string the record holds as a field of its own is lent. The handle and the
+/// framer's value are records, made field by field, and a byte string inside a
+/// record, a list or an optional value is held in the type its holder
+/// declares, a buffer of its bound, so it is copied with its holder.
+fn c11_lends(id: &str, ty: &ValueType) -> Option<u32> {
+    match (id, ty) {
+        (LINK_FIELD | HEADER_FIELD, _) => None,
+        (_, ValueType::Bytes { max }) => Some(max.max),
+        _ => None,
+    }
+}
+
+/// The byte strings the record of `event` holds lent in the C11 machine
+/// `model` (docs/adr/0111, D2, as amended 2026-12-08): those a row of a link
+/// the document imports carries as fields of its record's own; none for any
+/// other event.
+///
+/// The record holds each as a view of bytes another holder keeps
+/// ([`crate::forge::composed_lowering::C11_LENT_BYTES`]), whose `data` and `len`
+/// a reader names as it names a buffer's. Under the drive the coupling aims it
+/// at the bytes the link's pump decoded in its slot, which stand until the
+/// pump's call returns, and the event is processed within that call: nothing
+/// is copied, and the record holds no buffer of the bound. A delivery that
+/// carries the record as JSON, a post among them, is lifted into the machine's
+/// own buffer of the field, and the view aimed at that
+/// ([`crate::forge::generator::build_c11_event_payload`]).
+pub(crate) fn c11_lent_bytes(model: &SCXMLModel, event: &str) -> Vec<C11LentBytes> {
+    if !model.is_link_row(event) {
+        return Vec::new();
+    }
+    model
+        .imported_type_scope
+        .records
+        .get(&row_alias(event))
+        .map(|record| {
+            record
+                .fields
+                .iter()
+                .filter_map(|(id, ty)| {
+                    c11_lends(id, ty).map(|max| C11LentBytes {
+                        id: id.clone(),
+                        max,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// What a C11 coupling makes a byte string the record holds lent with
+/// ([`c11_lends`]): the view at `out` aimed at the bytes the link's value
+/// holds at `input`, their count beside them (`<field>_len`), once the count
+/// was held to `max`, the bound of the field's type. Nothing is copied.
+fn c11_lent(out: &str, input: &str, max: u32, pad: &str) -> C11Made {
+    C11Made {
+        checks: format!(
+            "{pad}if ((size_t){input}_len > {max}u) {{\n{pad}    return false;\n{pad}}}\n"
+        ),
+        writes: format!("{pad}{out}.data = {input};\n{pad}{out}.len = (size_t){input}_len;\n"),
+        texts: false,
+    }
 }
 
 /// The refusals of a link, as a C11 machine's coupling makes the record of the
@@ -1077,9 +1161,11 @@ struct C11Maker<'a> {
 /// instance, the value the row carries and the framer's value) into the record
 /// the event carries: in the machine's own storage, lent to the call that
 /// processes it (docs/adr/0124, D2), or in the slot of the machine's inbox a
-/// post writes (docs/adr/0084). A text and a byte string are copied into the
-/// record's buffer of their bound: a C machine reads a text as a buffer that
-/// ends in a NUL, and the codec's text in the slot ends in none.
+/// post writes (docs/adr/0084). A text is copied into the record's buffer of
+/// its bound: a C machine reads a text as a buffer that ends in a NUL, and the
+/// codec's text in the slot ends in none. A byte string the record holds as a
+/// field of its own is lent ([`c11_lent_bytes`]): the record's view is aimed
+/// at the bytes in the pump's slot, and nothing of them is copied.
 ///
 /// A record is made in two steps, each a function of the machine's source: the
 /// value is held to every bound of the record, and written once it held. The
@@ -1135,6 +1221,7 @@ pub fn c11_coupling(
             let value_member = format!("ev_{}", constant.to_ascii_lowercase());
             let member = crate::forge::generator::c11_event_token(event).to_lowercase();
             let mut made = C11Made::default();
+            let mut lends = false;
             for (id, ty) in &record.fields {
                 let out = format!("_row->{id}");
                 let field_of =
@@ -1158,7 +1245,13 @@ pub fn c11_coupling(
                             "received->value.{value_member}->{}",
                             crate::filters::to_snake_case(id.clone())
                         );
-                        made.push(maker.made(ty, &out, &input, 0, "    ").map_err(field_of)?);
+                        made.push(match c11_lends(id, ty) {
+                            Some(max) => {
+                                lends = true;
+                                c11_lent(&out, &input, max, "    ")
+                            }
+                            None => maker.made(ty, &out, &input, 0, "    ").map_err(field_of)?,
+                        });
                     }
                 }
             }
@@ -1174,6 +1267,7 @@ pub fn c11_coupling(
                 make: format!("{sm}_row_make_{member}"),
                 checks: made.checks,
                 writes: made.writes,
+                lends,
                 member,
             });
         }
@@ -1618,9 +1712,10 @@ impl C11Maker<'_> {
 #[cfg(test)]
 mod tests {
     use super::{
-        lent_made, lent_member, made, refusal_fields_are_made, signal_fields_are_made, C11Maker,
-        LentMember, RustCarrier, RustComposed, SCXMLModel, SceType, ValueType, CLOSES_FIELD,
-        LINK_FIELD, LOST_FIELD, OFFSET_FIELD, UNTOLD_FIELD,
+        c11_lends, c11_lent, lent_made, lent_member, made, refusal_fields_are_made,
+        signal_fields_are_made, C11Maker, LentMember, RustCarrier, RustComposed, SCXMLModel,
+        SceType, ValueType, CLOSES_FIELD, HEADER_FIELD, LINK_FIELD, LOST_FIELD, OFFSET_FIELD,
+        UNTOLD_FIELD,
     };
     use crate::forge::value_type::{Bound, ScopedRecord};
 
@@ -1949,6 +2044,47 @@ mod tests {
         );
     }
 
+    /// docs/adr/0111, D2, as amended 2026-12-08: a byte string a row's record
+    /// holds as a field of its own is lent, the record's view aimed at the
+    /// bytes the pump decoded once their count was held to the bound of the
+    /// field's type; the handle, the framer's value and a byte string inside
+    /// an optional value are made as their holder is. Red if the bound is
+    /// read off the view (`sizeof`), if a byte is copied, or if a field the
+    /// record holds in a buffer is spelled as a view.
+    #[test]
+    fn a_c11_byte_string_of_a_row_s_own_is_lent_and_copied_nowhere() {
+        let bytes = ValueType::Bytes { max: Bound::of(8) };
+        assert_eq!(c11_lends("tag", &bytes), Some(8));
+        assert_eq!(c11_lends("tag", &text()), None);
+        assert_eq!(
+            c11_lends(
+                "tag",
+                &ValueType::Optional {
+                    elem: Box::new(bytes.clone()),
+                }
+            ),
+            None
+        );
+        assert_eq!(c11_lends(LINK_FIELD, &bytes), None);
+        assert_eq!(c11_lends(HEADER_FIELD, &bytes), None);
+        let lent = c11_lent("_row->f", "value->f", 8, "    ");
+        assert_eq!(
+            lent.checks,
+            "    if ((size_t)value->f_len > 8u) {\n        return false;\n    }\n"
+        );
+        assert_eq!(
+            lent.writes,
+            "    _row->f.data = value->f;\n    _row->f.len = (size_t)value->f_len;\n"
+        );
+        assert!(
+            !lent.texts,
+            "a lent byte string asks for no helper of a text"
+        );
+    }
+
+    /// What `made` makes of a value its holder keeps in a buffer: a text
+    /// anywhere, and a byte string inside a record, a list or an optional
+    /// value, which is not lent ([`c11_lends`]).
     #[test]
     fn a_c11_text_and_byte_string_are_held_to_their_buffer_and_then_copied() {
         assert_eq!(

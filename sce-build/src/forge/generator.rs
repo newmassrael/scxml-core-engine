@@ -7784,7 +7784,9 @@ pub(crate) fn c11_event_token(event: &str) -> String {
 /// payload of `event`, which the payload channel's field points into: where the
 /// lift reads a delivery's text ([`build_c11_event_payload`]), and where a test
 /// component's receive branch copies the text of the message it took
-/// (`StaticTarget::take_branch`).
+/// (`StaticTarget::take_branch`). A byte string the record of a row of a link
+/// holds lent is lifted into a member of this name too, the buffer of its bound
+/// ([`c11_composed_payload`]).
 pub(crate) fn c11_lifted_text(event: &str, id: &str) -> String {
     format!("lifted_{}_{id}", c11_event_token(event).to_lowercase())
 }
@@ -8314,11 +8316,14 @@ struct C11PayloadParts {
 
 /// [`C11PayloadParts`] of a payload whose schema holds a composition, with the
 /// declarations of the types its members are held in, which its struct comes
-/// after, and the functions its lift reads them by, which its lift comes after.
+/// after, the functions its lift reads them by, which its lift comes after, and
+/// the members of the machine its lift puts a byte string the payload holds lent
+/// in ([`crate::forge::link_coupling::c11_lent_bytes`]).
 struct C11ComposedPayload {
     parts: C11PayloadParts,
     defs: String,
     readers: String,
+    storage: String,
 }
 
 /// [`C11ComposedPayload`] of the payload of `event`, whose schema holds a
@@ -8333,6 +8338,16 @@ struct C11ComposedPayload {
 /// part, each part held to its type as it is written (section 5.4), and the
 /// machine lifts what arrives from that JSON, so the payload rides no typed
 /// carrier.
+///
+/// A byte string the record of a row of a link holds as a field of its own is
+/// lent (docs/adr/0111, D2, as amended 2026-12-08;
+/// [`crate::forge::link_coupling::c11_lent_bytes`]): the payload's member is a
+/// view ([`crate::forge::composed_lowering::C11_LENT_BYTES`]), which the
+/// coupling aims at the bytes the link's pump decoded. A view has no buffer, so
+/// the lift reads the byte string of a delivery into a member of the machine,
+/// the buffer of the field's bound, and aims the view at that, as a text of a
+/// schema of entries is lifted ([`c11_lifted_text`]); and the writer holds its
+/// length to the bound of the field's type.
 ///
 /// The static lowering declared every record and enum the payload names before
 /// the channel is built ([`crate::forge::static_lowering::lower_c11`]), so a
@@ -8372,14 +8387,33 @@ fn c11_composed_payload(
     let held = records
         .record(None, alias)
         .unwrap_or_else(|why| panic!("{}", unlowered(&why)));
-    let members = walked(composed::record_members(alias, &records, &enums, spelling));
+    let mut members = walked(composed::record_members(alias, &records, &enums, spelling));
     let readers = walked(composed::field_readers(held, &records, &enums, spelling));
-    let writers = walked(composed::field_writers(
-        held,
-        &records,
-        spelling,
-        &composed::Held::reference("payload"),
-    ));
+    let written = composed::Held::reference("payload");
+    let mut writers = walked(composed::field_writers(held, &records, spelling, &written));
+    // docs/adr/0111, D2: each byte string the record holds lent. Its member is
+    // the view, the buffer the walk held it in is the machine's, where the lift
+    // reads a delivery's into, and its writer holds the view to the bound.
+    let mut lifted: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    let mut storage = String::new();
+    for lent in crate::forge::link_coupling::c11_lent_bytes(model, event) {
+        let id = &lent.id;
+        let (Some(member), Some(writer)) = (
+            members.iter_mut().find(|(field, _)| field == id),
+            writers.iter_mut().find(|(field, _)| field == id),
+        ) else {
+            panic!("{}", unlowered("a byte string its record does not hold"));
+        };
+        let buffer = std::mem::replace(&mut member.1, composed::C11_LENT_BYTES.to_string());
+        writer.1 = spelling.write_lent_bytes(lent.max, &written, id);
+        let place = c11_lifted_text(event, id);
+        storage.push_str(&format!(
+            "    /* docs/adr/0111, D2: where the byte string `{id}` of `{event}` lives when the\n       \
+             event's record is lifted out of its data, the record's field being a view\n       \
+             of it: the buffer of its bound. */\n    {buffer} {place};\n"
+        ));
+        lifted.insert(lent.id, place);
+    }
     // The longest path a refusal can name: a field's id, and the longest path
     // below its value.
     let mut path_len = 0u64;
@@ -8410,15 +8444,27 @@ fn c11_composed_payload(
     );
     for (id, read) in &readers {
         let named = filters::escape_c(id.clone());
+        // A lent byte string is read into the machine's buffer of it, and the
+        // payload's view aimed at what was read.
+        let (into, aimed) = match lifted.get(id) {
+            Some(place) => (
+                format!("&sm->{place}"),
+                format!(
+                    "        out->{id}.data = sm->{place}.data;\n        \
+                     out->{id}.len = sm->{place}.len;\n"
+                ),
+            ),
+            None => (format!("&out->{id}"), String::new()),
+        };
         field_reads.push_str(&format!(
-            "    {{\n        const char *sce_at = NULL;\n        void *const sce_into = &out->{id};\n        \
+            "    {{\n        const char *sce_at = NULL;\n        void *const sce_into = {into};\n        \
 sce_path[0] = '\\0';\n        \
 (void)sce_payload_path_join(sce_path, sce_path_cap, sce_path, \"{named}\");\n        \
 _refusal = sce_payload_field(&_fields, \"{named}\", &sce_at);\n        \
 if (_refusal == NULL) {{\n            _refusal = {read};\n        }}\n        \
 if (_refusal != NULL) {{\n            \
 {refused}\n            \
-return false;\n        }}\n    }}\n"
+return false;\n        }}\n{aimed}    }}\n"
         ));
     }
     let wire = composed::C11_WIRE;
@@ -8457,6 +8503,7 @@ return false;\n    }}\n",
             .into_iter()
             .map(|reader| format!("{reader}\n"))
             .collect(),
+        storage,
     }
 }
 
@@ -8694,6 +8741,7 @@ pub fn build_c11_event_payload(
                 let composed_payload = c11_composed_payload(model, &composed, event, static_enums);
                 structs.push_str(&composed_payload.defs);
                 lift_readers.push_str(&composed_payload.readers);
+                lift_storage.push_str(&composed_payload.storage);
                 composed_payload.parts
             }
             Some(schema) => {

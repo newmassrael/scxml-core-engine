@@ -6465,3 +6465,23 @@ A consumer's Rust link that declares such a row gains a type alias when it is ge
 - **A Rust crate that calls `sce_build::forge::link_dial::table_context`** passes one more argument, the name of
   the types of a link's module, and `LinkKindContext` gains `sends`.
 - **The C11 lane still refuses the statement by name.**
+
+## A C11 machine is lent a row's byte string as a view (ADR 0111, D2)
+
+Landing: the commit that adds this section. No committed tree changes: this repository commits no generated C11
+machine that imports a link. What changes is a C11 machine generated from a document that imports a link whose row
+carries a byte string as a field of its own; every other machine is generated as before, in every lane.
+
+- **The field is a `sce_forge_bytes_view_t` in the record of the row's event**, `<machine>_<event>_payload_t`, where
+  it was the buffer of its bound, `sce_static_bytes_<N>_t`. Both have the members `data` and `len`, so code that reads
+  `.data[i]` and `.len` compiles as it did; code that names the type, takes `sizeof` of the field or of the record,
+  or copies the record to keep it, changes. The record no longer grows with the bound.
+- **Under `<machine>_receive_<link>` the view is of the bytes the link's pump decoded**, read in place, and nothing
+  is copied. It is good until that call returns: a host action handed the bytes copies what it keeps before it
+  returns, and the statechart keeps them by assigning them to a variable.
+- **`<machine>_post_<link>` keeps such a row in the inbox's slot as the record's JSON**, in every build, and the
+  machine reads the byte string into a member of its own, `lifted_<event>_<field>`, where it takes the event. The
+  machine grows by one buffer of the bound for each such field. A row with no such field is posted as before.
+- **A text, and a byte string inside a record, a list or an optional value a row carries, are copied as before.**
+- **`<MACHINE>_DATA_LEN` is as it was**: sized for the JSON of every row's record, a byte string at up to six bytes
+  of text for each of its own.

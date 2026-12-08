@@ -1400,7 +1400,10 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
        `_refused_<link>` the record of the event a refusal is posted as, which
        each lends to the call that processes the event (docs/adr/0124, D2): the
        machine's own storage, never a stack's, as every buffer of an event's
-       size is (docs/adr/0086, section 8.5 (d)). */
+       size is (docs/adr/0086, section 8.5 (d)). A byte string a row's record
+       holds as a field of its own is a view of the bytes the pump decoded,
+       held from the call that hands them on until it returns, and unmade
+       then. */
     union {
 {% for k in link_coupling.kinds %}
 {% for row in k.rows %}
@@ -3005,9 +3008,14 @@ void {{ csym_prefix }}{{ model.name }}_raise_external({{ csym_prefix }}{{ model.
    instance, which the host opened or a dial completed. The event's record is
    made of what the pump handed on in this machine's own storage and lent to
    the call that processes it (docs/adr/0124, D2): the value is held to every
-   bound of the record first, a text and a byte string are then copied into
-   the record's buffer of their bound, and nothing of the pump's is kept once
-   the call returns. An event of an instance the link's
+   bound of the record first, and a text is then copied into the record's
+   buffer of its bound, ended in a NUL. A byte string the row carries as a
+   field of its own is lent and not copied: the record holds a view
+   (`sce_forge_bytes_view_t`) of the bytes in `received`, which the machine,
+   and a host action it hands the bytes to, read until this call returns and
+   never after. A byte string inside a record, a list or an optional value
+   the row carries is copied with its holder. Nothing of the pump's is kept
+   once the call returns. An event of an instance the link's
    table no longer holds when the machine takes it is discarded. Returns
    false, and processes nothing, for a NULL `received` or `header`, for a
    call made while another lends, for a machine that is not running, and for
@@ -3147,8 +3155,13 @@ void {{ csym_prefix }}{{ model.name }}_build_inboxes({{ csym_prefix }}{{ model.n
    event's record is made of what the pump handed on in the slot the inbox
    keeps it in, so nothing of the pump's is read once the post returns, and
    the machine takes the event at its next boundary, in the order the inbox
-   took it. An event of an instance the link's table no longer holds when the
-   machine takes it is discarded.
+   took it. A row whose record holds a byte string as a view is kept in the
+   slot as the record's JSON instead, which holds the bytes themselves: the
+   one copy a post makes of them, which the drive makes none of. The machine
+   reads the byte string out of that text into its own buffer of the field
+   where it takes the event, and the record's view is of that buffer until
+   the next event of the row is taken. An event of an instance the link's
+   table no longer holds when the machine takes it is discarded.
 
    `SCE_LINK_POST_TAKEN` when the inbox took it, after which the waker
    `_inbox_wake_with` installed is called on this context.

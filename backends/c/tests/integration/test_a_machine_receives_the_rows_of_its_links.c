@@ -13,7 +13,11 @@
 // under the drive through `<machine>_receive_<link>`, which processes the event
 // within the call, its record made in the machine's own storage and lent; off
 // it through `<machine>_post_<link>`, which makes the record in the slot of the
-// machine's inbox, for the machine to take at its next step. An event of an
+// machine's inbox, for the machine to take at its next step. A byte string a
+// row carries as a field of its own is lent and not copied: under the drive
+// the record views the bytes the link decoded, and holds no view of them once
+// the call returns; a post hands the event on as the record's JSON, which the
+// machine lifts into its own buffer where it takes the event. An event of an
 // instance the link's table no longer holds is discarded where the machine
 // takes it. A post the inbox has no room for answers so and is counted, and a
 // value no record holds, a text with a NUL in it, is refused before a slot is
@@ -387,10 +391,13 @@ static void holds_the_first_note(const link_events_notes_t *sm) {
           "the tag of the first note");
 }
 
-/* Under the drive, a row's text and byte string are copied into the record the
-   machine lends the event: a guard reads the name as a text that ends in a
-   NUL, which the codec's does not, and the content keeps the name and the tag,
-   which the note decoded after it leaves as they were. */
+/* Under the drive, a row's text is copied into the record the machine lends
+   the event, and its byte string is lent as a view of the bytes the link
+   decoded: a guard reads the name as a text that ends in a NUL, which the
+   codec's does not, and the content keeps the name and the tag in variables of
+   their own, which the note decoded after it leaves as they were. The record
+   is unmade when the call returns, so the machine holds no view of bytes that
+   are the link's again. */
 static void a_machine_under_the_drive_reads_a_row_s_text_and_keeps_a_copy(void) {
     sce_slot_index_t instance;
     link_events_notes_t *sm = notes_with_an_instance(&instance);
@@ -400,11 +407,17 @@ static void a_machine_under_the_drive_reads_a_row_s_text_and_keeps_a_copy(void) 
     CHECK(noted.processed == 2u && noted.unprocessed == 0u && noted.refused == 0u, "the machine processed each");
     holds_the_first_note(sm);
     CHECK(link_events_notes_discarded_external_events(sm) == 0u, "a transition took each note");
+    CHECK(sm->received.noted_note.tag.data == NULL && sm->received.noted_note.tag.len == 0u,
+          "no view of the link's bytes outlives the call that lent them");
     link_events_notes_destroy(sm);
 }
 
-/* Off the drive, a posted row's record holds its own copy of the text and the
-   byte string, made in the inbox's slot, and the machine reads it alike. */
+/* Off the drive, the bytes a row's record views are the link's again before the
+   machine takes the event, so the post hands the event on as the record's
+   JSON, which holds the text and the byte string themselves, and the machine
+   lifts the record out of it at its step: the tag of the first note is the
+   first note's, though the second was decoded where the first was before
+   either was taken. */
 static void a_machine_off_the_drive_reads_a_posted_row_s_text_alike(void) {
     sce_slot_index_t instance;
     link_events_notes_t *sm = notes_with_an_instance(&instance);

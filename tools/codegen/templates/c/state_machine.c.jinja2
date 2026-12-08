@@ -4676,7 +4676,9 @@ SCE_SM_FN static void {{ _sm }}_received_text(char *out, const char *text, size_
    pump of the link `{{ k.alias }}` handed on, the value in `received` and the
    framer's value `header`: each text, byte string and list of the value held
    to the bound of the record's. `_row` names the record for those bounds
-   alone, which `sizeof` reads of its type. */
+   alone, which `sizeof` reads of its type{% if row.lends %}; a byte string the record holds
+   as a view has no buffer to read one of, and is held to the bound its type
+   declares{% endif %}. */
 SCE_SM_FN static bool {{ row.fits }}(const {{ k.received }} *received, const {{ k.framer }} *header) {
     const {{ row.payload }} *const _row = NULL;
     (void)_row;
@@ -4688,7 +4690,10 @@ SCE_SM_FN static bool {{ row.fits }}(const {{ k.received }} *received, const {{ 
 /* Make the record of `{{ row.event }}` at `_row`, which its holder zeroed, of
    the handle `instance` and of what `{{ row.fits }}` held to its bounds.
    Nothing here fails, so the inbox's writer, which cannot, makes a record by
-   it as the drive does. */
+   it as the drive does.{% if row.lends %} A byte string the record holds as a field of its
+   own is lent, never copied: the record's view of it is aimed at the bytes
+   `received` holds, so the record is read while `received` stands and no
+   longer.{% endif %} */
 SCE_SM_FN static void {{ row.make }}({{ row.payload }} *_row, sce_slot_index_t instance,
         const {{ k.received }} *received, const {{ k.framer }} *header) {
     (void)instance;
@@ -4768,7 +4773,18 @@ SCE_SM_FN bool {{ _sm }}_receive_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t 
         }
         memset(&sm->received.{{ row.member }}, 0, sizeof(sm->received.{{ row.member }}));
         {{ row.make }}(&sm->received.{{ row.member }}, instance, received, header);
+{% if row.lends %}
+        {
+            /* The record views bytes of `received`, the pump's again once this
+               call returns: the event was processed with them lent, and the
+               machine keeps no view of them past it. */
+            const bool _taken = {{ row.lend }}(sm, &sm->received.{{ row.member }});
+            memset(&sm->received.{{ row.member }}, 0, sizeof(sm->received.{{ row.member }}));
+            return _taken;
+        }
+{% else %}
         return {{ row.lend }}(sm, &sm->received.{{ row.member }});
+{% endif %}
 {% endfor %}
     default:
         break;
@@ -8640,7 +8656,14 @@ typedef struct {
    with its trace port, the record's JSON is written beside it, the text the
    run trace says the event's data in{% endif %}: the build sized the slot
    for every row's record (`_DATA_LEN`), so the writer, which answers false
-   only for a text past its buffer, writes all of it. */
+   only for a text past its buffer, writes all of it.
+
+   A record that holds a byte string as a view of the pump's bytes cannot be
+   kept: those bytes are the pump's again once the post returns. Its event is
+   handed on as the record's JSON alone, in every build, which holds the bytes
+   themselves, and the machine lifts the record out of it where it takes the
+   event, as it lifts any delivery that carries its data as text
+   (`_lift_payload`): the one copy a post makes of a byte string. */
 SCE_SM_FN static void {{ _sm }}_post_write_{{ k.name }}(void *slot, const void *context) {
     {{ _sm }}_inbox_input_t *const input = ({{ _sm }}_inbox_input_t *)slot;
     const {{ _sm }}_posted_{{ k.name }}_t *const posted = (const {{ _sm }}_posted_{{ k.name }}_t *)context;
@@ -8650,6 +8673,15 @@ SCE_SM_FN static void {{ _sm }}_post_write_{{ k.name }}(void *slot, const void *
 {% for row in k.rows %}
     case {{ row.inbound }}:
         input->as.event.event = {{ row.event }};
+{% if row.lends %}
+        /* The record is made where the slot would keep one, written as its
+           JSON, and unmade: the slot keeps the text, and no view. */
+        {{ row.make }}(&input->as.event.payload.as.{{ row.member }}, posted->instance, posted->received,
+                posted->header);
+        (void){{ row.wire }}(&input->as.event.payload.as.{{ row.member }}, input->as.event.data,
+                sizeof(input->as.event.data));
+        memset(&input->as.event.payload, 0, sizeof(input->as.event.payload));
+{% else %}
         input->as.event.payload.tag = {{ row.tag }};
         {{ row.make }}(&input->as.event.payload.as.{{ row.member }}, posted->instance, posted->received,
                 posted->header);
@@ -8660,6 +8692,7 @@ SCE_SM_FN static void {{ _sm }}_post_write_{{ k.name }}(void *slot, const void *
                 sizeof(input->as.event.data));
 {% if not link_coupling.wire %}
 #endif
+{% endif %}
 {% endif %}
         break;
 {% endfor %}
