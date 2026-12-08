@@ -39,7 +39,7 @@ use crate::forge::expr::{BinOp, CheckedOp, ExprKind, TypedExpr, UnaryOp};
 use crate::forge::model::{EnumModel, SceType};
 use crate::forge::ring_ops::{LatticeOp, OverflowRule, RingOp, TotalOp};
 use crate::forge::types::InferredType;
-use crate::forge::value_type::{Bound, BoundSlot, TypeOf, TypeScope};
+use crate::forge::value_type::{Bound, BoundSlot, MapOrder, TypeOf, TypeScope};
 
 use super::algorithm_terms::Callees;
 use super::document_model::{
@@ -92,15 +92,26 @@ pub fn held<B: BoundSlot>(ty: &TypeOf<B>, scope: &TypeScope) -> Result<Held, Unh
                 bound: bound.max,
             })
         }
-        TypeOf::Map { key, value, max } => Ok(Held::Map {
-            key: Box::new(held(key, scope)?),
-            value: Box::new(held(value, scope)?),
-            bound: counted(max.stated(), &MAP_COUNT)?.max,
-        }),
-        TypeOf::Set { key, max } => Ok(Held::Set {
-            key: Box::new(held(key, scope)?),
-            bound: counted(max.stated(), &SET_COUNT)?.max,
-        }),
+        TypeOf::Map {
+            key,
+            value,
+            max,
+            order,
+        } => {
+            walked_as_put(order, MAP_OF_AN_ORDER)?;
+            Ok(Held::Map {
+                key: Box::new(held(key, scope)?),
+                value: Box::new(held(value, scope)?),
+                bound: counted(max.stated(), &MAP_COUNT)?.max,
+            })
+        }
+        TypeOf::Set { key, max, order } => {
+            walked_as_put(order, SET_OF_AN_ORDER)?;
+            Ok(Held::Set {
+                key: Box::new(held(key, scope)?),
+                bound: counted(max.stated(), &SET_COUNT)?.max,
+            })
+        }
         TypeOf::Param { .. } => Err(Unheld::Kind(
             "a type parameter, which a generic document's instance fixes",
         )),
@@ -164,6 +175,26 @@ const SET_COUNT: Uncounted = Uncounted {
 /// appended (docs/adr/0086, section 15.2).
 const LIST_OF_A_LOWER_COUNT: &str =
     "a list of a lower count, whose form (docs/adr/0156, D17) no translation writes yet";
+
+/// A map whose type names a comparison is walked in that comparison's order
+/// (docs/adr/0207, D1), and the model holds a map as the sequence of its
+/// entries in the order their keys were first put (`docs/formal/Map.tla`).
+const MAP_OF_AN_ORDER: &str = "a map walked in the order of a comparison (docs/adr/0207, D1), \
+     whose form no translation writes yet";
+
+/// As [`MAP_OF_AN_ORDER`], of a set.
+const SET_OF_AN_ORDER: &str = "a set walked in the order of a comparison (docs/adr/0207, D1), \
+     whose form no translation writes yet";
+
+/// Whether a map or a set of `order` is walked in the order its keys were
+/// first put, the one order the model holds one in; one of the order of a
+/// comparison is refused by `why`.
+fn walked_as_put(order: &MapOrder, why: &'static str) -> Result<(), Unheld> {
+    match order {
+        MapOrder::Put => Ok(()),
+        MapOrder::By(_) => Err(Unheld::Kind(why)),
+    }
+}
 
 /// The bound `max` states for a list, a map or a set (docs/adr/0156, D17):
 /// the most elements, entries or keys it holds, the number a build's limit
@@ -1889,6 +1920,46 @@ mod tests {
         assert_eq!(
             key_fitted(&narrow, &Computation::Integer(1), None, "Int"),
             Err("a key that is no string[8]".to_string())
+        );
+    }
+
+    /// docs/adr/0207, D1: a map or a set whose type names a comparison is
+    /// walked in that order, which the model holds none in, so it is named;
+    /// one of no order is held as the sequence its keys were first put in.
+    /// Turns red if a map of a comparison's order is held as a map of the
+    /// put order.
+    #[test]
+    fn a_map_or_a_set_of_a_comparison_s_order_is_named() {
+        let scope = TypeScope::default();
+        let flag = || Box::new(TypeOf::<Bound>::Scalar(SceType::Bool));
+        let map = |order: MapOrder| TypeOf::Map {
+            key: flag(),
+            value: flag(),
+            max: Bound::of(4),
+            order,
+        };
+        let set = |order: MapOrder| TypeOf::Set {
+            key: flag(),
+            max: Bound::of(4),
+            order,
+        };
+        let by = || MapOrder::By("by_rank".to_string());
+        assert_eq!(held(&map(by()), &scope), Err(Unheld::Kind(MAP_OF_AN_ORDER)));
+        assert_eq!(held(&set(by()), &scope), Err(Unheld::Kind(SET_OF_AN_ORDER)));
+        assert_eq!(
+            held(&map(MapOrder::Put), &scope),
+            Ok(Held::Map {
+                key: Box::new(Held::Boolean),
+                value: Box::new(Held::Boolean),
+                bound: 4,
+            })
+        );
+        assert_eq!(
+            held(&set(MapOrder::Put), &scope),
+            Ok(Held::Set {
+                key: Box::new(Held::Boolean),
+                bound: 4,
+            })
         );
     }
 }
