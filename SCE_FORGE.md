@@ -590,7 +590,7 @@ Each name is unique among the document's parameters, and each parameter is named
 | `signed` | `int8` to `int64` | as `integer` | `integer` |
 | `float` | `float32` and `float64` | the operations and literals of a float; `_x.types.$W.bits` | `scalar` |
 
-Nothing else is granted: a value of a parameter's type is reached only through a class it holds, an algorithm parameter whose signature names its type, or a CBOR codec imported under `cbor`.
+Nothing else is granted: a value of a parameter's type is reached only through a class it holds, an algorithm parameter whose signature names its type, or a CBOR codec imported under `cbor`. A value a body returns where its signature returns `$T` needs one of `fixed`, `entry` or `key`: an algorithm returns a byte string or a list only as the buffer its body builds (§4.12), a body builds none of `$T`, and each of the three says `$T` is neither at its top.
 
 **A record's fields** are decided by [ADR 0209](docs/adr/0209-a-generic-walks-the-fields-of-a-record-its-parameter-names-branches-on-each-fields-type-by-arms-judged-apart-and-each-instance-is-the-statements-its-record-makes.md). `product` is `record`'s predicate under a grant of another kind: a generic over `record` moves a record and cannot tell its fields, and one over `product` computes from them, by the static statements below. A static statement is one an instance decides and no lane meets: an instance of a generic that holds one is the statements its record makes ("An instance writes the statements its record makes", below), which each lane lowers as it lowers the same statements written by hand.
 

@@ -453,6 +453,8 @@ kind is checked by, under these rules. A refusal is reported at the generic's li
   `record` (SCE_FORGE §4.12 refuses a text element, and a list of records is a rule of its own); a local initialised
   or assigned whole needs `scalar` (SCE_FORGE §4.12 builds a record local by `<sce:set>` alone, with no copy in its
   `init` and no assignment of the whole); a value of a parameter declared `$T` in a place of `$T` needs `fixed` (D3);
+  a value a body returns where its signature returns `$T` needs `fixed`, `entry` or `key` (SCE_FORGE §4.12 returns a
+  byte string or a list only as the buffer the body builds, and a body builds none of `$T`);
   a union's case needs `record` (ADR 0092 §1); and a CBOR codec whose entry holds a parameter declares
   `sce:encode-may-fail`, since whether its encode can refuse is decided per type and per backend (ADR 0101 §5.2) and
   no class entails that it cannot. A type that contains itself cannot be written through a parameter: an argument is
@@ -1293,6 +1295,17 @@ Step 5 on every other lane, the Interpreter and the conformance harness (D6, ite
     `entry_equal.scxml`, a generic algorithm over two entries, imported at `uint64` beside the entry by
     `tag_equal.scxml` and a copy of it; a record crosses that call on every lane. `tag_union.scxml` stays the
     importer of the union on Rust.
+53. **A value returned where the signature returns `$T`.** Item 38's rule holds every `<sce:return>` of an algorithm
+    that returns a byte string or a list to the name of the buffer its body builds, and item 40 held to it only a
+    parameter returned by name. A body builds no buffer of `$T` (a local of `$T` is initialised whole, item 3), so
+    whatever a generic whose signature returns `$T` returns, its instance at a byte string or a list breaks that rule:
+    C1 found `m[0]` of a `map<uint8, $T>` returned at `T` of `wire` and of `cbor`, at `list<uint16>[4]` and
+    `list<int16>[8]`. The table gains a row, `check_once::Site::ReturnedValue`, held at each `<sce:return>` of such a
+    body after item 40's: the value is returned where `fixed`, `entry` or `key` holds, each of which says `$T` is
+    neither at its top. No class of D2 is that predicate alone, so a generic that returns an optional or a map of
+    `$T` whole from a call or a map's value is refused until one joins D2; none is written today. The gap was in the
+    check once before ADR 0209: `product` made the classes thirteen, so a form is declared at fifteen sets of them
+    where item 21 says fourteen, and the constant seed of item 23 draws other generics and instances than it did.
 
 ADR 0192, built on step 4: a bound may be an expression of the bound parameters (its D1), the check once compares
 two by their normal forms (D2), an algorithm's parameter may state the bound of what it takes (D3), and an instance

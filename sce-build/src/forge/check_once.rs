@@ -126,6 +126,8 @@ pub enum Site {
     /// A value of an algorithm's parameter declared `$T`, a view, where a
     /// value of `$T` is held.
     ViewInPlace,
+    /// A value a body returns where its signature returns `$T`.
+    ReturnedValue,
     /// A union's case.
     UnionCase,
     /// The type a CBOR codec is imported at.
@@ -212,6 +214,13 @@ pub const RULES: &[Rule] = &[
         position: "a parameter's value held where a value of its type is held",
         needs: &[TypeClass::Fixed],
         basis: "docs/adr/0166, D3: an algorithm's parameter is a view of its argument",
+    },
+    Rule {
+        site: Site::ReturnedValue,
+        position: "a value returned where the signature returns the parameter's type",
+        needs: &[TypeClass::Fixed, TypeClass::Entry, TypeClass::Key],
+        basis: "SCE_FORGE.md section 4.12: a byte string or a list is returned as the buffer \
+                its body builds",
     },
     Rule {
         site: Site::UnionCase,
@@ -1658,10 +1667,11 @@ impl<'p> Generic<'p> {
     }
 
     /// The operations of an algorithm's body on values of its type parameters
-    /// (docs/adr/0166, D2 and D4), and a value of a parameter declared `$T`
-    /// returned where a value of `$T` is. Each operation reached through a
-    /// place an import types is answered, to be judged where the imports are
-    /// read.
+    /// (docs/adr/0166, D2 and D4), and each value returned where the
+    /// signature returns `$T`: a parameter declared `$T`, a view
+    /// ([`Generic::view_returned`]), and any value at all
+    /// ([`Generic::value_returned`]). Each operation reached through a place
+    /// an import types is answered, to be judged where the imports are read.
     fn operations(&self, root: &roxmltree::Node) -> Result<Vec<Residual>, Located<ForgeError>> {
         let scope = Scope::of(root, self.parameters);
         let mut residual = Vec::new();
@@ -1708,6 +1718,7 @@ impl<'p> Generic<'p> {
                 continue;
             };
             self.view_returned(&scope, &node, text, &tree)?;
+            self.value_returned(&scope, &node, text)?;
         }
         Ok(residual)
     }
@@ -2184,6 +2195,40 @@ impl<'p> Generic<'p> {
                     node,
                     self.doc,
                     self.class_not_held(place, rule, viewed),
+                ))
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// A `<sce:return>` of a value where the signature returns `$T`. An
+    /// algorithm returns a byte string or a list only as the buffer its body
+    /// builds (SCE_FORGE.md section 4.12), and a body builds none of `$T`: a
+    /// local of `$T` is initialised whole ([`Site::WholeLocal`]). So whatever
+    /// the expression is, the instance at a byte string or a list returns a
+    /// value that is no buffer of its body, and the value is returned only
+    /// where a class of `$T` says it is neither at its top. A view returned
+    /// by name is refused first, by the rule of its own
+    /// ([`Generic::view_returned`]).
+    fn value_returned(
+        &self,
+        scope: &Scope,
+        node: &roxmltree::Node,
+        text: &str,
+    ) -> Result<(), Located<ForgeError>> {
+        let Some(returned) = scope.returned.as_ref() else {
+            return Ok(());
+        };
+        match self
+            .held(returned)
+            .and_then(|held| unmet(Site::ReturnedValue, held))
+        {
+            Some(rule) => {
+                let place = format!("<return> expr=\"{}\"", text.trim());
+                Err(located(
+                    node,
+                    self.doc,
+                    self.class_not_held(place, rule, returned),
                 ))
             }
             None => Ok(()),

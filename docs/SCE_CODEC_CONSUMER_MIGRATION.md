@@ -6063,3 +6063,17 @@ from one changes: the statements are new, and only a generic that holds one is r
   (`validation/cross-kind-circular-dependency`).
 - **`type-param/field-shape-unmatched` is a new diagnostic code**, the catalogue's 689th. A consumer that matches
   over every code adds it.
+
+## A generic that returns its parameter's type declares a class that is no list and no byte string (ADR 0166, D4)
+
+Landing: the commit that adds this section. No committed document is read otherwise and no committed generated tree
+changes: no committed generic returns its type parameter's type without one of the three classes. No diagnostic code
+is added.
+
+- **A generic algorithm whose signature returns `$T` declares `fixed`, `entry` or `key` of `T`**, or a class that
+  implies one of them (`scalar`, `record`, `product`, a numeric class). One that declares none is refused where it is
+  read (`type-param/class-not-held`, at the first `<sce:return>` of its body, naming the three). Before, such a
+  generic was accepted, and its instance at a list or a byte string was refused where it was made
+  (`type-param/instance-breaks-its-generic`): an algorithm returns either only as the buffer its body builds
+  (SCE_FORGE.md §4.12), and a body builds none of `$T`. Add the class. A generic that returned an optional or a map
+  of `$T` whole, from a call or from a map's value, has no class to declare yet: write the document at each type.

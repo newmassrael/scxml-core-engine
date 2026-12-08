@@ -106,6 +106,17 @@ fn members_named(err: &Located<ForgeError>) -> Vec<String> {
         .collect()
 }
 
+/// An algorithm that returns the value its map holds at a key, its
+/// signature returning its type parameter `T` of `classes`.
+fn a_maps_value_returned(classes: &str) -> String {
+    algorithm(
+        &format!(r#"  <sce:type-param name="T" of="{classes}"/>"#),
+        r#"    <sce:param name="m" type="map&lt;uint8, $T&gt;"/>
+    <sce:return type="$T" may-fail="true"/>"#,
+        r#"    <sce:return expr="m[0]"/>"#,
+    )
+}
+
 // ── An accepted case for each class ─────────────────────────────────────────
 
 #[test]
@@ -148,6 +159,11 @@ fn each_class_admits_what_it_grants() {
     <sce:return type="$T"/>"#,
         r#"    <sce:return expr="x"/>"#,
     ));
+    // fixed, entry and key: a value returned where the signature returns $T,
+    // each of which says $T is no byte string and no list at its top.
+    for classes in ["fixed", "entry", "key"] {
+        parse(&a_maps_value_returned(classes));
+    }
     // record: a union's case.
     parse(&union("record"));
     // cbor: a CBOR codec's entry, the codec saying its encode may refuse.
@@ -281,10 +297,37 @@ fn each_rule_of_the_table_refuses_a_parameter_whose_classes_do_not_entail_it() {
         Site::ViewInPlace,
         "T",
     );
+    // A map's value returned where the signature returns $T, at a parameter
+    // that may be a byte string or a list: a body returns one only as the
+    // buffer it builds, and it builds none of $T. `wire`, `cbor` and
+    // `present` hold of both, so none of them entails the condition.
+    for classes in ["wire", "cbor", "present wire"] {
+        refused_by(&a_maps_value_returned(classes), Site::ReturnedValue, "T");
+    }
     // A union's case, at a parameter that is fixed and no record.
     refused_by(&union("fixed"), Site::UnionCase, "R");
     // A CBOR codec at a parameter, without sce:encode-may-fail.
     refused_by(&codec("cbor", false), Site::CborCodec, "V");
+}
+
+/// A conditional returns the value of one of its branches, so a parameter a
+/// branch holds is returned as a parameter returned by name is. `key` meets
+/// the rule of a value returned and not the rule of a view, so the refusal is
+/// the walk into the branches alone.
+#[test]
+fn a_view_returned_through_a_branch_is_held_to_fixed() {
+    refused_by(
+        &algorithm(
+            r#"  <sce:type-param name="T" of="key"/>"#,
+            r#"    <sce:param name="c" type="bool"/>
+    <sce:param name="a" type="$T"/>
+    <sce:param name="b" type="$T"/>
+    <sce:return type="$T"/>"#,
+            r#"    <sce:return expr="c ? a : b"/>"#,
+        ),
+        Site::ViewInPlace,
+        "T",
+    );
 }
 
 #[test]

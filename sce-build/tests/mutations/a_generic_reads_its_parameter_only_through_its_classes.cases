@@ -18,12 +18,15 @@
 #   the rule of an optional's value leaves the table, so `optional<$T>` needs
 #   no class and a generic of it is accepted at no class;
 #   a view returned through a branch of a conditional is not judged, so a
-#   generic of `wire` returns a list parameter whole.
+#   generic of `key` returns a text parameter through one.
 #
-# The last is also the case of C1 (D9): beside the test of step 3, which
-# names the rule, the property test of step 4 finds it with no knowledge of
-# the table, as an instance at an optional argument refused where its generic
-# was accepted (`type-param/instance-breaks-its-generic`). Each mutant runs
+# The last was the case of C1 (D9) at a generic of `wire`: the property test
+# of step 4 found it with no knowledge of the table, as an instance at a list
+# refused where its generic was accepted
+# (`type-param/instance-breaks-its-generic`). The row of a value returned
+# (docs/adr/0166, "Decided while building", item 53) now refuses that generic
+# whatever it returns, so the test of step 3 names the rule at a parameter of
+# `key`, which meets that row and not the rule of a view. Each mutant runs
 # both tests.
 #
 # Anchors are literal slices of the source as `rustfmt` keeps it; an edit that
@@ -72,8 +75,8 @@ PY
 
 # A view returned through a branch of a conditional stands in the return as a
 # view returned by name does, and needs `fixed`: without the walk into the
-# branches, a generic of `wire` returns a list parameter whole, which the
-# instance at a list refuses.
+# branches, a generic of `key` returns a text parameter through a branch as a
+# text of its bound.
 mutation_case "a view returned through a conditional is not judged" <<'PY'
 edit("sce-build/src/forge/check_once.rs",
      "                self.view_returned(scope, node, text, consequent)?;\n                return self.view_returned(scope, node, text, alternate);\n",
