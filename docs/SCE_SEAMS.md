@@ -1076,12 +1076,17 @@ judges them: under the guarantee the session passes and every call keeps the gat
 a session that ends in `fail` (`Door_without_contracts.cfg`) and a call made while the gate is shut
 (`Door_without_contracts_precondition.cfg`).
 
-**What the model refuses by name** (`formal/no-translation`, item 6; "Amended for a call that carries a byte string and
-a text", item 5): an `<invoke>` of another type than `sce:seam`; an `<sce:action>` of a statechart that imports a seam,
-whose breach ends its block; a seam whose state, world state or contract reads a byte string, a fixed array or a seam
-below; a call whose parameter or result is a byte string or a text; and a statechart a properties document observes.
-So the model judges a chart that calls seams through `<invoke type="sce:seam">` of truth values, integers and
-enumerations; `shop.scxml`, which also calls an `<sce:action>`, has none yet.
+**What the model holds of a call** (ADR 0170, "Amended 2026-12-08: the model of a call holds what a call carries"): a
+truth value, an integer and an enumeration; a byte string as its bytes and a text as its code points, each explored
+over the constants `ByteValues` and `MaxBytesLength` of the document's assumptions module, which a verdict holds
+within; a record an operation answers, as a completion that carries its fields; and a function of the world as the
+graph of its answers so far, fixed at its first application to each argument.
+
+**What the model refuses by name** (`formal/no-translation`, item 6; that amendment, item 5): an `<invoke>` of another
+type than `sce:seam`; an `<sce:action>` of a statechart that imports a seam, whose breach ends its block; a seam whose
+state or world state holds a fixed array or a seam below; a parameter, a result or a record field that is a list, a
+map or a set; a precondition or an init's contract that applies a function of the world; and a statechart a
+properties document observes. `shop.scxml`, which also calls an `<sce:action>`, has no model yet.
 
 ## 8. Testing under the simulation host
 

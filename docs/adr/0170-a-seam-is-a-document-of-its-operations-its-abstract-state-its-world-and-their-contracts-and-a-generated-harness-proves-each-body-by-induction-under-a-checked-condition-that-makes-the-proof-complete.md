@@ -950,7 +950,8 @@ item 6 of the amendment in order step 8.
 5. **The model of a call holds no byte string and no text.** The document model refuses a call one of whose
    parameters or whose result is a byte string or a text, by its name (`formal/no-translation`, "a call of a seam
    whose contract the model cannot read"), as item 6 of the amendment in order step 8 refuses a seam whose state
-   reads one; the reason that item gives is now the model's, not the call's.
+   reads one; the reason that item gives is now the model's, not the call's. Lifted on 2026-12-08 ("Amended
+   2026-12-08: the model of a call holds what a call carries", item 1).
 
 **Progress (2026-12-05).** Items 1 to 5 are in the generator and the Rust runtime. The seam
 `backends/rust/seam-conformance/documents/label.scxml` takes and answers a `string[8]`, a `string[16]` and a
@@ -1526,4 +1527,51 @@ carries a byte string and a text); item 7 is the refusals; item 8 is what the fo
    so far, a partial function that grows at each first application (the random oracle of item 3, sampled lazily, as
    TLA+ writes it: a variable `f \in [D -> R \cup {None}]` that an action sets at an argument still `None`). The
    contract module of a seam with no abstract state writes no module today, and a seam that applies a function gains
-   one only with that change.
+   one only with that change. The document model's part is built ("Amended 2026-12-08: the model of a call holds what
+   a call carries"); the contract module's is not.
+
+## Amended 2026-12-08: the model of a call holds what a call carries
+
+Item 8 of the amendment above left the document model owing three things, and item 5 of the amendment for a call that
+carries a byte string and a text left it a fourth: a call whose parameter or result is a byte string or a text was
+refused by name. All four are built in `formal::document_model` and `formal::seam_model`, in the forms that item 8
+names, so a statechart that calls a standard seam of a host feature has a model.
+
+1. **A call carries a byte string and a text.** The model holds each as the statechart's model holds it
+   (docs/adr/0156, D17): a byte string as the sequence of its bytes, a text as the sequence of its code points, of at
+   most its bound's UTF-8 bytes (`Values.tla`'s `IsText`). A call explores one over two constants of the document's
+   assumptions module, `ByteValues`, the values of a byte, and `MaxBytesLength`, the longest explored, which a run's
+   configuration gives as it gives `IntValues`: `<Seam>BytesUpTo(n)` is every sequence of at most `n` and at most
+   `MaxBytesLength` values of `ByteValues`. Both are bounds of the exploration, and a verdict holds within them.
+2. **The reader of a contract for a call holds them wherever it held a scalar.** `CallReader` read a seam whose
+   state, world state, parameters and results were truth values, integers and enumerations; it reads as well a byte
+   string and a text of a written bound in each of those places and in a field of a record an operation answers. The
+   contract's `len` of a text is its UTF-8 bytes (`Utf8Length`), as every lane measures it, and a `slice` of a text is
+   refused, since the model of a call holds its code points.
+3. **A function of the world is the graph of its answers so far.** The seam's record in `services` holds, for each
+   `<sce:function>`, a set of pairs of a tuple of arguments and an answer, empty as the seam starts. A postcondition
+   that applies the function is answered by a value the outcome of the call chooses, which agrees with every answer
+   the graph holds for the same arguments and with every other application of the function in the same call, and the
+   graph then holds it: the function is fixed at its first application to each argument and never changes (item 3 of
+   the amendment above; the variable `f \in [D -> R \cup {None}]` of its item 8, written as the set of the pairs that
+   are not `None`, so no value stands for an argument not yet applied). It holds whether or not the seam keeps its
+   contracts: it is the world's, not the body's. A precondition and the init's contract are read where no outcome is
+   chosen, so one that applies a function is refused by the function's name.
+4. **A record an operation answers is a completion of several fields.** The completion of such a call carries each
+   field of the record, `_event.data.<field>`, each a value the outcome chooses in its field's kind, in place of
+   `result` (item 6 of the amendment above); the document's schema of the completion names the same fields, or the
+   call is refused.
+5. **What stays refused** by name (`formal/no-translation`): a seam whose state or world state holds a fixed array or
+   a seam below; a parameter, a result or a record field that is a list, a map or a set, of which no call explores a
+   value; a byte string or a text whose bound is no written number; a function of the world with no
+   parameter; an `<sce:action>` of a statechart that imports a seam; and a statechart a properties document observes.
+
+**Progress (2026-12-08).** Items 1 to 5 are in the generator, with no committed model of a chart that calls such a
+seam yet. The fixtures are in `sce-build/tests/fixtures/formal_seam_call`: `stamp.scxml`, whose operation takes a
+byte string and answers a text, `notary.scxml`, whose state holds a text and whose operations apply a function of
+its world, in a postcondition and in a precondition, and `tape.scxml`, whose state holds a fixed array. The tests are
+`a_call_that_carries_a_byte_string_and_a_text_is_modelled`,
+`a_function_of_the_world_is_held_as_the_graph_of_its_answers`,
+`a_precondition_that_applies_a_function_of_the_world_is_refused_by_its_name` and
+`a_call_that_answers_a_record_and_applies_a_function_is_modelled` (the standard seam `sce:std/crypto/mac.scxml`), in
+`sce-build/src/formal/document_model.rs`.
