@@ -1870,6 +1870,116 @@
       ]
     },
     {
+      "module": "IntegerTextLaws",
+      "decision": "docs/adr/0156",
+      "parts": {
+        "SignWritten": "TRUE",
+        "HighOmitted": "TRUE"
+      },
+      "no_progress": "it states the laws of the text of an integer, which take no step: every state is one choice of two integers",
+      "runs": [
+        {
+          "config": "IntegerTextLaws.cfg",
+          "expect": "holds",
+          "states": 1089
+        },
+        {
+          "config": "IntegerTextLaws_without_high_omitted.cfg",
+          "expect": "violates",
+          "invariant": "SpelledAsDecimal",
+          "without": "HighOmitted"
+        },
+        {
+          "config": "IntegerTextLaws_without_sign.cfg",
+          "expect": "violates",
+          "invariant": "Injective",
+          "without": "SignWritten"
+        },
+        {
+          "config": "IntegerTextLaws_without_sign_joined.cfg",
+          "expect": "violates",
+          "invariant": "SpelledAsLanes",
+          "without": "SignWritten"
+        }
+      ]
+    },
+    {
+      "module": "TextOrderLaws",
+      "decision": "docs/adr/0156",
+      "parts": {
+        "LengthDecides": "TRUE",
+        "PrefixBefore": "TRUE",
+        "ByCodePoint": "TRUE"
+      },
+      "no_progress": "it states the laws of the order of two texts, which take no step: every state is one choice of three texts",
+      "runs": [
+        {
+          "config": "TextOrderLaws.cfg",
+          "expect": "holds",
+          "states": 9261
+        },
+        {
+          "config": "TextOrderLaws_without_length.cfg",
+          "expect": "violates",
+          "invariant": "TotalOrder",
+          "without": "LengthDecides"
+        },
+        {
+          "config": "TextOrderLaws_without_prefix_first.cfg",
+          "expect": "violates",
+          "invariant": "PrefixFirst",
+          "without": "PrefixBefore"
+        },
+        {
+          "config": "TextOrderLaws_without_code_point.cfg",
+          "expect": "violates",
+          "invariant": "FirstCodePointDecides",
+          "without": "ByCodePoint"
+        },
+        {
+          "config": "TextOrderLaws_without_code_point_bytes.cfg",
+          "expect": "violates",
+          "invariant": "OrderOfUtf8Bytes",
+          "without": "ByCodePoint"
+        }
+      ]
+    },
+    {
+      "module": "RegexpLaws",
+      "decision": "docs/adr/0156",
+      "parts": {
+        "ClosureFollowed": "TRUE",
+        "WholeTextMatched": "TRUE",
+        "SearchAnywhere": "TRUE"
+      },
+      "no_progress": "it states the laws of the test of a text by an automaton, which take no step: every state is one choice of an automaton and a text",
+      "runs": [
+        {
+          "config": "RegexpLaws.cfg",
+          "expect": "holds",
+          "states": 255
+        },
+        {
+          "config": "RegexpLaws_without_closure.cfg",
+          "expect": "violates",
+          "invariant": "MatchesTheLanguage",
+          "without": "ClosureFollowed"
+        },
+        {
+          "config": "RegexpLaws_without_whole_text.cfg",
+          "expect": "violates",
+          "invariant": "ExamplesAsTheBuildTests",
+          "without": "WholeTextMatched"
+        },
+        {
+          "config": "RegexpLaws_without_search_anywhere.cfg",
+          "expect": "violates",
+          "invariant": "SearchIsSomePart",
+          "without": "SearchAnywhere"
+        }
+      ]
+    },
+    {
       "module": "CheckedLaws",
       "decision": "docs/adr/0156",
       "parts": {
