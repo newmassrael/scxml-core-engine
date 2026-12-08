@@ -1890,8 +1890,9 @@ const COMPUTED_PEER: &str =
 const UNADDRESSED_TARGET: &str = "a target the SCXML Event I/O Processor cannot address";
 
 /// Why a `sce-static` document's `<send>` is refused whose `eventexpr`
-/// reads its name from a place (docs/adr/0214, D2): the events of a model
-/// are the ones its document writes, and a text a place holds may be any.
+/// reads its name from a place that may hold a text the document does not
+/// write (docs/adr/0214, D2): the events of a model are the ones its
+/// document writes, and a text such a place holds may be any.
 const COMPUTED_EVENT: &str = "an eventexpr that is no choice among names the document writes";
 
 /// Why a fact said into the journal (`<send type="sce:journal">`) is refused
@@ -2870,7 +2871,7 @@ enum Route<'a> {
 
 /// The event a `<send>` names (docs/adr/0214, D2): the one its `event`
 /// writes, or each its `eventexpr` chooses among, under the condition that
-/// chooses it.
+/// chooses it, or by the name a place holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Named {
     /// One name, as written; empty where the expression writes no name.
@@ -2878,22 +2879,24 @@ enum Named {
     /// The first name where the condition holds, the second where it does
     /// not.
     Either(Computation, Box<Named>, Box<Named>),
+    /// The name the place read holds, each of the names it can hold
+    /// ([`Writer::held_names`]), in order: the last where it holds none of
+    /// the others.
+    Held(Computation, Vec<String>),
 }
 
-impl Named {
-    /// The names `value`, what an `eventexpr` computes, chooses among: a
-    /// text the document writes, or a choice between two of them. None for
-    /// any other, whose value is a text no table of the model lists.
-    fn of(value: &Computation) -> Option<Self> {
-        match value {
-            Computation::Text(name) => Some(Named::One(name.clone())),
-            Computation::Choose(test, yes, no) => Some(Named::Either(
-                (**test).clone(),
-                Box::new(Self::of(yes)?),
-                Box::new(Self::of(no)?),
-            )),
-            _ => None,
+/// Each text `value` may compute, a text the document writes or a choice
+/// between such texts, gathered into `names`; false where it may compute
+/// another.
+fn written_texts(value: &Computation, names: &mut BTreeSet<String>) -> bool {
+    match value {
+        Computation::Text(name) => {
+            names.insert(name.clone());
+            true
         }
+        Computation::StoreText(_, stored) => written_texts(stored, names),
+        Computation::Choose(_, yes, no) => written_texts(yes, names) && written_texts(no, names),
+        _ => false,
     }
 }
 
@@ -7533,7 +7536,8 @@ impl<'m> Writer<'m> {
 
     /// The event a `<send>` names ([`Named`]): the one its `event` writes,
     /// or each its `eventexpr` chooses among. None, its refusal recorded,
-    /// for an `eventexpr` that computes no text, or one read from a place.
+    /// for an `eventexpr` that computes no text, or one read from a place
+    /// whose names the document does not write ([`Self::held_names`]).
     fn send_names(&mut self, place: &str, action: &Action, trigger: Option<&str>) -> Option<Named> {
         let text = action.eventexpr.trim();
         if text.is_empty() {
@@ -7541,7 +7545,7 @@ impl<'m> Writer<'m> {
         }
         let got = self.computed(place, text, trigger, Some(InferredType::Str))?;
         let named = if got.ty == static_terms::TEXT_TYPE {
-            Named::of(&got.value)
+            self.named_of(&got.value)
         } else {
             None
         };
@@ -7549,6 +7553,95 @@ impl<'m> Writer<'m> {
             self.refuse(place, Construct::Send(COMPUTED_EVENT));
         }
         named
+    }
+
+    /// The names `value`, what an `eventexpr` computes, chooses among: a
+    /// text the document writes, the name a `<data>` holds where the
+    /// document writes each it can hold ([`Self::held_names`]), or a choice
+    /// between two of them. None for any other, whose value is a text no
+    /// table of the model lists.
+    fn named_of(&mut self, value: &Computation) -> Option<Named> {
+        match value {
+            Computation::Text(name) => Some(Named::One(name.clone())),
+            Computation::Data(id) => {
+                let names = self.held_names(id)?;
+                Some(Named::Held(value.clone(), names))
+            }
+            Computation::Choose(test, yes, no) => Some(Named::Either(
+                (**test).clone(),
+                Box::new(self.named_of(yes)?),
+                Box::new(self.named_of(no)?),
+            )),
+            _ => None,
+        }
+    }
+
+    /// The names the text `<data>` `id` can hold, where the document writes
+    /// each (docs/adr/0214, D2): its `expr` and every `<assign>` to it
+    /// compute a text the document writes or a choice between such texts,
+    /// and nothing else writes it. None for a place the host, the
+    /// deployment, the journal, whoever opens the machine, a lift, a
+    /// generated id or any other statement may write, whose names no table
+    /// of the model lists.
+    fn held_names(&mut self, id: &str) -> Option<Vec<String>> {
+        let model = self.model;
+        let variable = model.variables.iter().find(|variable| variable.id == id)?;
+        if variable.is_input()
+            || variable.from_deployment
+            || variable.from_journal
+            || variable.from_open
+            || !matches!(self.statics.as_ref()?.held.get(id), Some(Held::Text { .. }))
+        {
+            return None;
+        }
+        let mut names = BTreeSet::new();
+        let mut written = vec![variable.expr.as_str()];
+        let mut writers: Vec<&Action> = Vec::new();
+        for block in model.content_blocks() {
+            for action in block.actions() {
+                action.walk(&mut |nested| writers.push(nested));
+            }
+        }
+        let below = |place: &str| {
+            place == id
+                || place
+                    .strip_prefix(id)
+                    .is_some_and(|rest| rest.starts_with(['.', '[']))
+        };
+        for action in writers {
+            for (_, _, place) in crate::forge::static_datamodel::places_written(action) {
+                if !below(place.trim()) {
+                    continue;
+                }
+                if action.action_type != "assign"
+                    || action.location.trim() != id
+                    || !action.content.trim().is_empty()
+                {
+                    return None;
+                }
+                written.push(action.expr.as_str());
+            }
+        }
+        if model
+            .states
+            .values()
+            .flat_map(|state| &state.invokes)
+            .any(|invoke| invoke.base().idlocation.trim() == id)
+        {
+            return None;
+        }
+        for text in written {
+            if text.trim().is_empty() {
+                return None;
+            }
+            let Ok(got) = self.computation_of(text, None, Some(InferredType::Str))? else {
+                return None;
+            };
+            if !written_texts(&got.value, &mut names) {
+                return None;
+            }
+        }
+        Some(names.into_iter().collect())
     }
 
     /// The send `making` reads, of each event `named` chooses among under
@@ -7572,6 +7665,25 @@ impl<'m> Writer<'m> {
                 let (yes, no) = (sends.0?, sends.1?);
                 let chosen = format!("(IF {holds} THEN {yes} ELSE {no})");
                 Some(self.binding(&test, making.d, &holds, chosen))
+            }
+            // The place holds one of the names, so where it holds none of
+            // the others it holds the last.
+            Named::Held(held, names) => {
+                let value = self.print(held, making.d);
+                let name = self.bound_name(&value);
+                let mut sends = Vec::with_capacity(names.len());
+                for each in names {
+                    sends.push(self.send_named(place, making, &Named::One(each.clone())));
+                }
+                let sends: Vec<String> = sends.into_iter().collect::<Option<_>>()?;
+                let mut chosen = sends.last()?.clone();
+                for (each, sent) in names.iter().zip(&sends).rev().skip(1) {
+                    chosen = format!(
+                        "IF {name} = {} THEN {sent} ELSE {chosen}",
+                        static_terms::code_points(each)
+                    );
+                }
+                Some(self.binding(&value, making.d, &name, format!("({chosen})")))
             }
         }
     }
@@ -12306,7 +12418,7 @@ topology:
             version="1.0" datamodel="sce-static" initial="idle">
         <datamodel>
             <data id="seat" sce:type="uint8" expr="0"/>
-            <data id="word" sce:type="string[8]" expr="'granted'"/>
+            <data id="word" sce:type="string[16]" expr="'granted'"/>
         </datamodel>
         <state id="idle">
             <transition event="go">
@@ -12381,12 +12493,28 @@ topology:
     }
 
     /// docs/adr/0214, D2: an `eventexpr` that reads its name from a place
-    /// may compute a text no table of the model lists, and is refused by
-    /// name. Turns red if such a send is written, or refused as an
-    /// `eventexpr` of any form is under another data model.
+    /// a statement may write with a text the document does not write may
+    /// compute a text no table of the model lists, and is refused by name.
+    /// Turns red if such a send is written, a place written by anything but
+    /// a text the document writes is read as one whose names it lists, or
+    /// such a send is refused as an `eventexpr` of any form is under
+    /// another data model.
     #[test]
     fn a_computed_event_read_from_a_place_is_refused_by_name() {
-        let found = refused(&choosing("word"), Options::default());
+        let mut model = choosing("word");
+        model
+            .states
+            .get_mut("idle")
+            .expect("the state idle")
+            .transitions[1]
+            .actions
+            .push(Action {
+                action_type: "assign".to_string(),
+                location: "word".to_string(),
+                expr: "seat > 0 ? word : 'denied'".to_string(),
+                ..Action::default()
+            });
+        let found = refused(&model, Options::default());
         let named = format!(
             "transition 0 of state `idle`: {}",
             Construct::Send(COMPUTED_EVENT)
@@ -12394,6 +12522,55 @@ topology:
         assert!(
             !found.is_empty() && found.iter().all(|refusal| *refusal == named),
             "{found:#?}"
+        );
+    }
+
+    /// docs/adr/0214, D2: an `eventexpr` that reads a text `<data>` the
+    /// document writes only with texts it writes is the send of each name
+    /// the place can hold, its initial one and each an `<assign>` gives it,
+    /// chosen by the name the place holds, the last where it holds none of
+    /// the others. Turns red if such a send is refused again, a name the
+    /// place can hold is left out or sent under another's test, or a name
+    /// is chosen by another value than the place's.
+    #[test]
+    fn a_computed_event_read_from_a_place_the_document_writes_is_each_name_it_holds() {
+        let mut model = choosing("word");
+        model
+            .states
+            .get_mut("idle")
+            .expect("the state idle")
+            .transitions[1]
+            .actions
+            .push(Action {
+                action_type: "assign".to_string(),
+                location: "word".to_string(),
+                expr: "seat > 0 ? 'denied.late' : 'granted'".to_string(),
+                ..Action::default()
+            });
+        let written = write(&model, "doc.scxml", Options::default()).expect("a model");
+        let sent = |event: &str| Sent {
+            to: "#_parent".to_string(),
+            via: String::new(),
+            event: event.to_string(),
+        };
+        assert_eq!(
+            written.tables.sends,
+            BTreeSet::from([sent("denied.late"), sent("granted")])
+        );
+        let text = format!("{}{}", written.text, written.flat);
+        let late = static_terms::code_points("denied.late");
+        for expected in [
+            format!(
+                "(IF data.word = {late} THEN Sent(data, Variant(\"Ev_denied_2elate\", UNIT)) \
+                 ELSE Sent(data, Variant(\"Ev_granted\", UNIT)))"
+            ),
+            format!("(IF data.word = {late} THEN Called(data, Variant(\"Send\", "),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        assert!(
+            !text.contains(&format!("= {} THEN", static_terms::code_points("granted"))),
+            "the last name is chosen by a test in\n{text}"
         );
     }
 
