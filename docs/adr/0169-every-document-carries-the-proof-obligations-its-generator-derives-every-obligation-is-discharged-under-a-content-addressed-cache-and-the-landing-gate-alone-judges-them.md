@@ -960,6 +960,58 @@ rows that wait owe, `obligation/property-undeclared` among it (item 5), lands wh
    module is not held; in `sce-build/src/formal/requires.rs`, a write with no modules read and one holding a module
    under another name.
 
+## Amended 2026-12-09: a loop's bound in a generic, and the loops of the standard library
+
+A census of the formal judge over a downstream repository found an instance of `sce:std/text/hex`, a generic over the
+bound `N` of the byte string it takes, refused by the model because its `<sce:while>` stated no `max-iter` (D2.3).
+The bound of that loop is `N` and could not be written: `max-iter` took a number alone. The decisions below settle
+how a generic states it and what the standard library states, ahead of the refusal of order step 1.
+
+1. **The grammar.** `max-iter` is a non-negative number that fits 32 bits, or, in a generic, an expression of the
+   document's bound parameters as a type's bracket writes one (ADR 0192 D1): `$N`, `($N + 4) / 5`. Its parameters
+   are held as every other use of one is (ADR 0166 D1): a name the document does not declare is
+   `type-param/unknown-parameter`, an expression in a document that declares no bound parameter
+   `bound-expr/no-parameter`, one of no parameter `bound-expr/constant`. A lower count or a named limit
+   (`2..$N`, `frame_max=64`) is no count of passes and is `validation/attribute-rule-violated`. Each instance writes
+   the expression as its number (ADR 0192 D4), refusing a value of 0 or past 32 bits as a type's bound is refused, so
+   what the model, `loop-passes` and the cost term of D2.5 read is a number. A generic itself is never modelled: the
+   model refuses a loop whose bound is still an expression by name, as one only an instance gives a number. The
+   grammar (`schemas/sce-forge-ext.xsd`) takes the attribute as a string, the forge AST carries `max_iter` as a
+   bound does, a number or the expression's normal form, and the rendering writes the expression in its bracket
+   (`while max [($N + 4) / 5] i < n:`), which the reader takes back. Both wire surfaces are `pre-release`.
+2. **The standard library.** Of its 52 `<sce:while>`, 44 stated no bound. Each was read for the count its loop is
+   held to, and none is a bound the build guessed:
+   - 31 state it now: the byte and text codecs by their generic's parameter (`hex` `$N` and 2; `base32`
+     `($N + 4) / 5` and 8; `base64url` `($N + 2) / 3` and 4; `base64url_bytes` `($M + 3) / 4`, 4 and 3); the rest
+     by the count the loop is held to: the rounds of `sha256` (64, 4) and the digits of `hlc_text` (7, 4, 4, 16); the
+     depths of the Merkle documents (`merkle_insert` 31 and 31, `merkle_prune` 30, `merkle_diff`'s descent 30); an
+     output a pass appends to (`acl_membership`, `changes_apply` and `sheet_show` 257, one past the 256 a pass that
+     finds something adds, and `sheet_settle` 257 by its trail of 256 cells, with 256 for each walk of the trail and
+     2 for a cell's operands); a walk of a local list of 256 (`acl_membership`, `undo_set_readds`); the
+     continuation bytes of a UTF-8 sequence (`utf8_length`, 3); the years without a 29 February that follow one year
+     (`resolve_date`, 7: 2097 to 2103).
+   - 6 were walks of a list parameter by its index, and are `<sce:foreach>` now (`mailbox_resume` two,
+     `stable_point`, `utc_offset_at`, `utc_from_local` two), a counter beside the item where a second list is read
+     at the same place. A walk of a list is as long as the list, and the model holds it as a fold over the list itself
+     (`foreach_list` in `sce-build/src/formal/algorithm_terms.rs`), so it needs no `max-iter` of its own.
+   - 7 state none yet, and each waits for what can state it: the walks of a byte string parameter of no bound
+     (`murmur3_32`, `sha256`'s blocks, `utf8_length`'s characters) and of list parameters of no bound
+     (`acl_granted`'s climb, `merkle_diff`'s scan of the children of the root, `sheet_show`'s walk of the trail in
+     threes) wait for the bounds of their parameters (D2.4, chosen by a person in step 1, D9); `register_values`
+     is held to one pass past the named limit `merge_values`, a term no bound states before ADR 0118 D2's terms are
+     bounds. `murmur3_32` stays a walk by index, a byte string's walk being no fold until its parameter states a
+     bound, and `sheet_show`'s trail is read in threes, which a walk item by item reads with a failure of its own
+     where the trail is no list of threes.
+   Outside the standard library, 16 loops of test fixtures and the algorithm kind's example state no bound.
+3. **The refusal at generation.** The generator does not refuse a `<sce:while>` with no bound yet: the model refuses
+   it where a call reaches it (`algorithm_terms.rs`), and the generator ignores `max-iter`. `algorithm/while-unbounded`
+   lands in step 1 with `algorithm/param-unbounded`, as the order of work couples them, since 7 of the library's
+   loops can state a bound only once their parameters do; landing it first would refuse `sha256` and every document
+   that calls it.
+4. **Tests.** `a_loops_bound_of_the_bound_parameters_is_written_by_each_instance_as_its_number` and
+   `a_loops_bound_names_only_the_documents_bound_parameters` in
+   `sce-build/tests/a_bound_is_an_expression_of_a_generics_bound_parameters.rs`.
+
 ## Sources
 
 Anderson 1972 (*Computer Security Technology Planning Study*, ESD-TR-73-51); Saltzer and Schroeder 1975 ("The
