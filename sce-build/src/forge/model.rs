@@ -7577,7 +7577,7 @@ pub struct LinkInstances {
     pub closed: Option<String>,
     /// `<sce:refused event="E"/>`: posted for each frame, or value of one, an
     /// instance received and its framer, a row's codec or every row refused
-    /// (docs/adr/0111, D2), with the record `sce:std/link/refusal.scxml`.
+    /// (docs/adr/0111, D2), with the record `sce:std/link/link_refusal.scxml`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
     /// `<sce:backpressure event="E">signal-event</sce:backpressure>`: posted once

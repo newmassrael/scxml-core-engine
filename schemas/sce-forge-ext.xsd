@@ -3828,7 +3828,7 @@
     `<sce:refused event="E"/>` (docs/adr/0111, D2): the event each frame, or
     value of one, an instance of the link received and its framer, a row's
     codec or every row refused is posted as, carrying
-    sce:std/link/refusal.scxml. A link that declares no `<sce:inbound>` row
+    sce:std/link/link_refusal.scxml. A link that declares no `<sce:inbound>` row
     declares none, and the event is no row's, nor the one `<sce:opened>` or
     `<sce:closed>` names.
   -->

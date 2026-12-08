@@ -2,10 +2,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
 <!--
-  sce:std/link/refusal.scxml - the record the event a link posts its refusals as
-  carries (docs/adr/0111, D2), one for each frame, or value of one, an instance
-  received and its framer, a row's codec or every row refused; its
+  sce:std/link/link_refusal.scxml - the record the event a link posts its
+  refusals as carries (docs/adr/0111, D2), one for each frame, or value of one,
+  an instance received and its framer, a row's codec or every row refused; its
   _event.origin is the instance's handle.
+
+  It is named for the link: a standard document's name is its own across the
+  library, and sce:std/lift/refusal.scxml is the record a lift keeps why not in.
 
   `reason` is why it was refused (sce:std/link/refusal_reason.scxml), `offset`
   how many bytes of the frame the codec had read when it refused, and `closes`
@@ -28,7 +31,7 @@
        xmlns:sce="http://sce.dev/ext"
        version="1.0"
        sce:kind="event-schema"
-       name="refusal"
+       name="link_refusal"
        sce:event-name="link.refused">
   <sce:import kind="enum" src="sce:std/link/refusal_reason.scxml" as="refusal_reason"/>
   <datamodel>

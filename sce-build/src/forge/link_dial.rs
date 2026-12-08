@@ -18,7 +18,7 @@
 //!   `sce:std/link/opened.scxml`, a failed dial `sce:std/link/dial_failed.scxml`
 //!   and a close `sce:std/link/closed.scxml`, so a document that imports a link
 //!   imports all four, under the alias its own import gives where it writes one;
-//!   and `sce:std/link/refusal.scxml` beside them where a link it imports
+//!   and `sce:std/link/link_refusal.scxml` beside them where a link it imports
 //!   posts its refusals (`<sce:refused event>`, D2), and
 //!   `sce:std/link/backpressure.scxml` where one signals its backpressure
 //!   (`<sce:backpressure event>`, D2).
@@ -270,7 +270,7 @@ pub fn derive_imports(model: &mut SCXMLModel, base_dir: Option<&Path>) {
         }
     }
     if posts_refusals {
-        crate::forge::host_handle::derive_import(model, LINK_REFUSAL_SRC, "refusal");
+        crate::forge::host_handle::derive_import(model, LINK_REFUSAL_SRC, "link_refusal");
     }
     if signals {
         crate::forge::host_handle::derive_import(model, LINK_BACKPRESSURE_SRC, "backpressure");

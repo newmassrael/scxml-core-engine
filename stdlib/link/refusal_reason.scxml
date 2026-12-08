@@ -4,7 +4,7 @@
 <!--
   sce:std/link/refusal_reason.scxml - why a link refused a frame it received, or
   a value of one (docs/adr/0111, D2), the `reason` of its refusal record
-  (sce:std/link/refusal.scxml):
+  (sce:std/link/link_refusal.scxml):
 
   - `oversize`: the frame's header states a length past the slot the instance
     reads into, or the slot cannot hold a header;

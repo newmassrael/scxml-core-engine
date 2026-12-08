@@ -57,6 +57,48 @@ fn the_embedded_library_is_the_tree_on_disk() {
     assert_eq!(embedded, on_disk);
 }
 
+/// A standard document's name is the stem of its file, and no other standard
+/// document has it, whichever directory of the library each is in. The unit a
+/// document is written as is named for the document on every backend (a Swift
+/// file of a target with no namespace of its own, a Kotlin or Go package), so
+/// a consumer that generates two directories of the library into one place
+/// writes two documents of one name as one file. Red if two standard
+/// documents share a `name`, as a record of `sce:std/link` named `refusal`
+/// did beside `sce:std/lift/refusal.scxml`, or if one is named apart from its
+/// file, which two documents of one stem then hide.
+#[test]
+fn every_standard_document_has_a_name_no_other_has() {
+    let mut named: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (path, content) in sce_build::forge::stdlib::documents() {
+        let document = roxmltree::Document::parse(content).expect("a standard document parses");
+        let name = document
+            .root_element()
+            .attribute("name")
+            .unwrap_or_else(|| panic!("{path} states its name"))
+            .to_string();
+        let stem = Path::new(&path)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .expect("a standard document has a stem")
+            .to_string();
+        assert_eq!(name, stem, "{path} is named as its file is");
+        named.entry(name).or_default().push(path);
+    }
+    assert!(
+        named.contains_key("link_refusal") && named.contains_key("refusal"),
+        "the records of a link's refusal and of a lift's are in the library"
+    );
+    let shared: Vec<String> = named
+        .iter()
+        .filter(|(_, paths)| paths.len() > 1)
+        .map(|(name, paths)| format!("{name}: {paths:?}"))
+        .collect();
+    assert!(
+        shared.is_empty(),
+        "standard documents of one name: {shared:?}"
+    );
+}
+
 fn options_for(language: Language) -> ForgeCompileOptions {
     let mut options = ForgeCompileOptions::default();
     if matches!(language, Language::Go) {

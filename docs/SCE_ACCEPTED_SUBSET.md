@@ -5239,6 +5239,14 @@ parent under its stem (`record_list.scxml`), rewriting the parent's `src` to tha
 (`sce-codegen lower --out-dir`, §2.15).
 `sce-build/tests/a_standard_document_is_imported_by_name.rs` holds this.
 
+A standard document's `name` is the stem of its file and is its own across the whole
+library, whichever directory it is in: the unit a document is written as is named for
+the document on every backend, and a consumer that generates two directories of the
+library into one namespace (a Swift target has none of its own) would write two units
+of one name as one file. So the record a link's refusal carries is
+`sce:std/link/link_refusal.scxml`, beside `sce:std/lift/refusal.scxml`. The same test
+file holds it (`every_standard_document_has_a_name_no_other_has`).
+
 A child written inline has no place of its own, so it is read from the directory of the
 document whose `<content>` holds it: its `<sce:import>`s resolve as that document's do, a
 library name (`sce:std/...`) from the library and any other `src` beside the document that
@@ -13129,7 +13137,7 @@ event carries one record. Both are judged where the link is read, alone or
 through a machine that imports it.
 
 The refused event is an event of the machine that imports the link, as a
-row's is. It carries the record `sce:std/link/refusal.scxml`, which the
+row's is. It carries the record `sce:std/link/link_refusal.scxml`, which the
 document imports whether its text does or not, as the machine holds it:
 
 - `link`, the handle of the instance the frame came in on;
