@@ -24065,7 +24065,10 @@ impl StaticTarget for CTarget {
                     slot: StaticSlot::Map(map),
                     ..
                 } => {
-                    declarations.push(format!("{} {p}", c11_lent_map_type(map.inout)));
+                    declarations.push(crate::forge::generator::c_declaration(
+                        c11_lent_map_type(map.inout),
+                        &p,
+                    ));
                     arguments.push(p);
                 }
                 AdapterParam::State {

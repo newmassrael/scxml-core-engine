@@ -587,8 +587,10 @@ fn rust_saves_a_byte_string_of_a_map_as_its_latin1_text() {
         "::sce_rust_runtime::BoundedMap<::sce_rust_runtime::portable::SceBytes<16, SceStorage>, \
          ::sce_rust_runtime::portable::SceBytes<4, SceStorage>, 2, SceStorage>"
             .to_string(),
+        // The policy writes its own variables, for a saved state and for a run
+        // trace alike (docs/adr/0156, D17), so each is written from `self`.
         format!(
-            "::sce_rust_runtime::saved_state::map_to_saved(&policy.blobs, {bytes_writer}, \
+            "::sce_rust_runtime::saved_state::map_to_saved(&self.blobs, {bytes_writer}, \
              {bytes_writer})"
         ),
         format!(
@@ -597,7 +599,7 @@ fn rust_saves_a_byte_string_of_a_map_as_its_latin1_text() {
         ),
         format!(">, saved.variable(\"blobs\")?, \"blobs\", {bytes_reader}, {bytes_reader})?"),
         format!(
-            "::sce_rust_runtime::saved_state::map_to_saved(&policy.tags, {bytes_writer}, \
+            "::sce_rust_runtime::saved_state::map_to_saved(&self.tags, {bytes_writer}, \
              {own_writer})"
         ),
         format!(
@@ -605,7 +607,7 @@ fn rust_saves_a_byte_string_of_a_map_as_its_latin1_text() {
              saved.variable(\"tags\")?, \"tags\", {bytes_reader}, {own_reader})?"
         ),
         format!(">, saved.variable(\"tags\")?, \"tags\", {bytes_reader}, {own_reader})?"),
-        format!("::sce_rust_runtime::saved_state::set_to_saved(&policy.ids, {bytes_writer})"),
+        format!("::sce_rust_runtime::saved_state::set_to_saved(&self.ids, {bytes_writer})"),
         format!(
             "::sce_rust_runtime::saved_state::set_read_into(&mut policy.ids, \
              saved.variable(\"ids\")?, \"ids\", {bytes_reader})?"
@@ -617,7 +619,7 @@ fn rust_saves_a_byte_string_of_a_map_as_its_latin1_text() {
         "::sce_rust_runtime::saved_state::set_judge(::core::marker::PhantomData::<".to_string(),
         // A map of no byte string writes each part by its own form.
         format!(
-            "::sce_rust_runtime::saved_state::map_to_saved(&policy.counts, {own_writer}, \
+            "::sce_rust_runtime::saved_state::map_to_saved(&self.counts, {own_writer}, \
              {own_writer})"
         ),
     ] {
@@ -2889,7 +2891,7 @@ fn c11_lends_an_algorithm_its_map_by_address_and_copies_none() {
     let line = c11_definition(&code, " take_generation(");
     assert_eq!(
         c11_parameters(line).first().map(String::as_str),
-        Some("sce_map_core_t * resets"),
+        Some("sce_map_core_t *resets"),
         "the inout table is the address of the caller's storage: {line}"
     );
     let body = c11_function(&code, line);
@@ -2940,7 +2942,7 @@ fn c11_lends_an_algorithm_its_map_by_address_and_copies_none() {
     let line = c11_definition(&code, " any_above(");
     assert_eq!(
         c11_parameters(line).first().map(String::as_str),
-        Some("const sce_map_core_t * m"),
+        Some("const sce_map_core_t *m"),
         "a read-only slot is a const view of the caller's storage: {line}"
     );
     let body = c11_function(&code, line);
@@ -2993,7 +2995,7 @@ fn a_c11_walk_that_writes_its_map_walks_a_copy_its_caller_holds() {
     assert_eq!(
         c11_parameters(line),
         [
-            "sce_map_core_t * m",
+            "sce_map_core_t *m",
             "uint64_t least",
             "sce_map_core_t *sce_walk_0_"
         ],
@@ -3133,9 +3135,9 @@ fn a_c11_map_return_is_built_in_the_destination_its_caller_hands_it() {
     assert_eq!(
         c11_parameters(line),
         [
-            "const sce_map_core_t * m",
+            "const sce_map_core_t *m",
             "uint64_t least",
-            "sce_map_core_t * kept",
+            "sce_map_core_t *kept",
             "sce_forge_algorithm_failure_t *sce_caller_failure_"
         ],
         "the destination and the caller's failure record are handed last: {line}"
@@ -3178,7 +3180,7 @@ fn a_c11_statechart_lends_its_map_to_an_algorithm_where_it_holds_it() {
         code.contains("&(sm->policy.v_resets).core"),
         "the table is not lent by its address:\n{code}"
     );
-    let line = c11_definition(&code, "(sce_map_core_t * p0");
+    let line = c11_definition(&code, "(sce_map_core_t *p0");
     assert!(
         line.contains(" call_"),
         "the table's address is taken by no adapter: {line}"

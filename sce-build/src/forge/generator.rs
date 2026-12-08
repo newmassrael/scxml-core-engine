@@ -2357,7 +2357,11 @@ pub(crate) fn c_type(ty: &SceType) -> &'static str {
 /// [`host_param_type`] spell it, a pointer's ending in its `*`. The one rule
 /// every generated C11 parameter is declared by: a host method's
 /// (`forge::native_action`'s `params_for`), an algorithm's
-/// ([`LangCtx::place_param`]) and a procedure's (`c_param` of its inputs).
+/// ([`LangCtx::place_param`]), the storage its maps take from its caller
+/// (the destination of a map it returns and the copy a writing walk walks),
+/// the map a machine's adapter hands an algorithm on
+/// (`forge::static_lowering`'s `state_adapter`) and a procedure's (`c_param`
+/// of its inputs).
 pub(crate) fn c_declaration(ty: &str, name: &str) -> String {
     match ty.strip_suffix('*') {
         Some(pointee) => format!("{} *{name}", pointee.trim_end()),
@@ -46492,7 +46496,10 @@ impl<'a> C11AlgorithmMaps<'a> {
                     copies.push((walk, format!("&{C11_MAPS}->{copy}")));
                 }
                 None => {
-                    handed.push(format!("sce_map_core_t *{copy}"));
+                    handed.push(c_declaration(
+                        crate::forge::static_lowering::c11_lent_map_type(true),
+                        &copy,
+                    ));
                     copies.push((walk, copy));
                 }
             }
@@ -48827,9 +48834,12 @@ impl<'a> HeldMaps<'a> {
         match self {
             Self::C11(maps) => maps.output.map(|output| {
                 format!(
-                    "{} {}, sce_forge_algorithm_failure_t *{C11_CALLER_FAILURE}",
-                    crate::forge::static_lowering::c11_lent_map_type(true),
-                    l.local_id(output)
+                    "{}, {}",
+                    c_declaration(
+                        crate::forge::static_lowering::c11_lent_map_type(true),
+                        &l.local_id(output)
+                    ),
+                    c_declaration("sce_forge_algorithm_failure_t *", C11_CALLER_FAILURE)
                 )
             }),
             Self::Rust(maps) => maps.destination(&|name: &str| l.local_id(name)),
