@@ -1372,7 +1372,8 @@ fn parse_buffer_pool(head: &Line<'_>, body: &[&Line<'_>]) -> Result<BufferPoolMo
 /// lines of a batching transmit side: `headroom <h>` (of the transmit
 /// pool), `stages <n>`, `tx-room <e>` and `tx-idle <e>`; and the lines of a
 /// machine's table of its instances, `instances <n>`, `opened <e>` and
-/// `closed <e>`; `refused <e>`, the event its refusals are posted as; and
+/// `closed <e>`; `refused <e>`, the event its refusals are posted as;
+/// `backpressure-event <e>`, the event the policy `signal-event` posts; and
 /// `length-field <f> [counts frame]` for a link its framer's header frames.
 fn parse_link(head: &Line<'_>, body: &[&Line<'_>]) -> Result<LinkModel, ParseError> {
     let w: Vec<&str> = head.text.split_whitespace().collect();
@@ -1486,6 +1487,10 @@ fn parse_link(head: &Line<'_>, body: &[&Line<'_>]) -> Result<LinkModel, ParseErr
             }
             Some("refused") => {
                 m.instances.refused = Some(undo(lw.get(1).copied().unwrap_or(""), l.number)?)
+            }
+            Some("backpressure-event") => {
+                m.instances.backpressure_event =
+                    Some(undo(lw.get(1).copied().unwrap_or(""), l.number)?)
             }
             Some("stage-pool") => {
                 m.stage_pool = Some(undo(lw.get(1).copied().unwrap_or(""), l.number)?)

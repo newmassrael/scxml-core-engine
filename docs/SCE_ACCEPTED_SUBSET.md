@@ -13126,6 +13126,20 @@ since the event is kept, also where it is the latch of the instance that holds
 a refusal the event may not pass. Under the drive the machine processes each
 event within the pump's call, so the path never stops there.
 
+A link that declares rows and the policy `signal-event` names the event it
+signals by, `<sce:backpressure event="session.lost">signal-event</sce:backpressure>`
+(ADR 0111, D2, as amended 2026-12-08): the event that tells the machine how
+many events of an instance its inbox had no room for. Such a link that names
+none is `validation/missing-attribute`, since a signal with no event is `drop`
+under another name. The attribute is the policy's own: an `event` written with
+`drop` or `block`, which post none, is `validation/attribute-rule-violated`,
+and so is one on a link that declares no `<sce:inbound>` row, which raises no
+event an inbox could have no room for; that link's policy governs nothing, and
+`signal-event` with no event is read there as any policy is. An event a row
+raises, or `<sce:opened>`, `<sce:closed>` or `<sce:refused>` names, is
+`validation/duplicate-id`, since an event carries one record. All are judged
+where the link is read, alone or through a machine that imports it.
+
 A link's rows (`<sce:inbound>`) are events of the machine that imports it. Each
 row's event carries the record view of the value its row decodes (ADR 0102,
 section 1.1): the handle of the instance it came from as `link`, the framer's

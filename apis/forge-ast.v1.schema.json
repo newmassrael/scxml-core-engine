@@ -1223,24 +1223,24 @@
       "type": "object"
     },
     "BackpressurePolicy": {
-      "description": "`<sce:backpressure>` policy — RFC §synth-5-C body. All three policies parse, and the rust template lowers them uniformly (the policy threading into the runtime crate is an implementation concern of `sce-link-runtime`).",
+      "description": "`<sce:backpressure>` policy (docs/adr/0111, D2): what becomes of an event of a link's receive path the inbox of the machine that imports the link has no room for. The policies are those of a bounded inbox, a C11 machine's; the inbox a Rust machine's link is pumped into takes every event.",
       "oneOf": [
         {
-          "description": "Drop incoming bytes when the consumer cannot keep up.",
+          "description": "The event is lost, and counted as a post the inbox refused.",
           "enum": [
             "drop"
           ],
           "type": "string"
         },
         {
-          "description": "Block the driver until the consumer drains.",
+          "description": "The link's pump stops at the event, keeps its frame, and hands the event on again at its next pump.",
           "enum": [
             "block"
           ],
           "type": "string"
         },
         {
-          "description": "Inject an `sce.link.<name>.overflow` event on the SCXML side.",
+          "description": "The event is lost and counted, and the event `<sce:backpressure event>` names tells the machine how many were, once its inbox has room.",
           "enum": [
             "signal-event"
           ],
@@ -7587,6 +7587,13 @@
     "LinkInstances": {
       "description": "What a link declares of the table a machine keeps of its instances (docs/adr/0111, D1): how many it holds at once, and the event the host's own open of one posts. A machine that imports the link keeps one table of it, whose handles are of the type `link:<alias>`.",
       "properties": {
+        "backpressure_event": {
+          "description": "`<sce:backpressure event=\"E\">signal-event</sce:backpressure>`: posted once the inbox of the machine has room again, for the events of the instance it had no room for (docs/adr/0111, D2), with the record `sce:std/link/backpressure.scxml`, which says how many were lost.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "capacity": {
           "description": "`<sce:instances capacity=\"N\"/>`: how many instances of the link a machine holds open at once, the number of entries of its table (a positive `u32`). `None` for a link that declares none, which no machine imports.",
           "format": "uint32",

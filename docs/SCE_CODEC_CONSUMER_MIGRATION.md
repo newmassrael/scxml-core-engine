@@ -6276,3 +6276,19 @@ the post of a C11 machine that imports one.
   `<machine>_refused_inbox_posts` no longer counts that answer for such a link: the link keeps the event.
 - **`sce/forge/link_stream.h` gains `sce_link_deframe_step`**, which reads a piece up to the first frame it hands on
   and returns how many bytes it read. `sce_link_deframe_feed` reads a whole piece as it did.
+
+## A link that signals its backpressure names the event it signals by (ADR 0111, D2)
+
+Landing: the commit that adds this section. It changes which link documents are read; no generated file differs.
+
+- **A link whose `<sce:backpressure>` is `signal-event` and which declares an `<sce:inbound>` row writes
+  `event="E"` on that element**, the event that tells a machine how many events of an instance its inbox had no room
+  for. Such a link without it is refused with `validation/missing-attribute`; until now it was read, and written as a
+  link that drops. A link that means to drop says `drop`.
+- **`event` is refused anywhere else**: with the policy `drop` or `block`, and on a link that declares no row
+  (`validation/attribute-rule-violated`). A link with no row and `signal-event` is read as before.
+- **The event is one nothing else of the link names**: not a row's event, nor the one `<sce:opened>`, `<sce:closed>`
+  or `<sce:refused>` names (`validation/duplicate-id`).
+- **A Rust crate that builds `sce_build`'s `LinkInstances` field by field names one more field**,
+  `backpressure_event`; one that builds it from `Default::default()` is unchanged. The page of a link (`pseudo`) has a
+  line `backpressure-event <e>` for it, and `apis/forge-ast.v1.schema.json` the property.
