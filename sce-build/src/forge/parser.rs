@@ -2373,7 +2373,7 @@ fn required_name(
 
 /// A type the test profile reads in the type grammar of an event schema's
 /// fields (docs/SCE_TEST_PROFILE.md §11.4), every bound in it stated. A map
-/// or a set is refused as an event schema's field refuses one: a test's
+/// or a set is refused at any depth, as a wire position refuses one: a test's
 /// values cross the wire, where none has a form yet (docs/adr/0108, D7).
 fn read_profile_type(
     node: &roxmltree::Node,
@@ -18703,7 +18703,7 @@ fn parse_event_schema(
         ForgeKind::EventSchema,
         "EventSchema",
         revision,
-        FieldPlace::Wire,
+        FieldPlace::Schema,
     )?;
 
     // A schema with no field has to say why it has none. Silence is refused:
@@ -20403,18 +20403,18 @@ fn legacy_number(
     })
 }
 
-/// The refusal of a map or a set in the type `written`, read from `attr` of
-/// `node`, at a place that crosses the wire (docs/adr/0108, D7): an event
-/// schema's field, and so a payload and a lift's answer, a union's tag, a text
-/// template's hole, a codec's entry and a test message's type. No wire form
-/// holds a map yet, so it is refused where it is declared, naming the
-/// outermost one, before anything sizes or lowers the type.
 /// Where a field read as an event schema's field is ([`read_schema_value_type`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FieldPlace {
-    /// A position a wire form holds: an event schema's field, a template's
-    /// hole, a union's tag. No map stands in one (docs/adr/0108, D7).
+    /// A position a wire form holds: a template's hole, a union's tag. No map
+    /// stands in one (docs/adr/0108, D7).
     Wire,
+    /// An event schema's field (docs/adr/0108, D13 item 2): its type may be a
+    /// map or a set, outermost, which no wire form holds, so the record that
+    /// holds one is refused at each wire use of it, not where it is declared.
+    /// A map or a set inside another type of the field (a list's element, an
+    /// optional value) is refused here as a wire position refuses one.
+    Schema,
     /// A field of a record member of an inductive document (docs/adr/0164,
     /// D1), a part of a tree whose map of children is the tree's: a member that
     /// holds a map stands in no wire position, which is judged where the
@@ -20422,6 +20422,12 @@ enum FieldPlace {
     Member,
 }
 
+/// The refusal of a map or a set in the type `written`, read from `attr` of
+/// `node`, at a place that crosses the wire (docs/adr/0108, D7): a union's
+/// tag, a text template's hole, a codec's entry, a test message's type, and
+/// inside another type of an event schema's field (D13 item 2). No wire form
+/// holds a map yet, so it is refused where it is declared, naming the
+/// outermost one, before anything sizes or lowers the type.
 fn refuse_map_on_the_wire(
     node: &roxmltree::Node,
     doc_name: &str,
@@ -20454,8 +20460,10 @@ fn refuse_map_on_the_wire(
 /// field's own included (section 1.4). Every type of the grammar is a field's
 /// type: a position that does not lower a composition yet refuses it where it
 /// reads the schema (section 7.3), not here. A map and a set are the
-/// exception, refused here at any depth: no wire form holds one yet
-/// (`validation/map-in-wire-position`, docs/adr/0108, D7). A `sce:max-size`
+/// exception, refused here at any depth in a wire position: no wire form holds
+/// one yet (`validation/map-in-wire-position`, docs/adr/0108, D7). An event
+/// schema's field may be a map or a set outermost (D13 item 2), and holds none
+/// inside another type. A `sce:max-size`
 /// beside a type with no length is handed back with the `sce:limit` beside
 /// it, kept as the field's bound as it always was; its rule is the
 /// validators'.
@@ -20474,8 +20482,15 @@ fn read_schema_value_type(
         text,
         OptionalElems::Scalar,
     )?;
-    if place == FieldPlace::Wire {
-        refuse_map_on_the_wire(data, doc_name, element, "sce:type", text, &written)?;
+    let outermost_keyed = matches!(written, WrittenType::Map { .. } | WrittenType::Set { .. });
+    match place {
+        FieldPlace::Wire => {
+            refuse_map_on_the_wire(data, doc_name, element, "sce:type", text, &written)?;
+        }
+        FieldPlace::Schema if !outermost_keyed => {
+            refuse_map_on_the_wire(data, doc_name, element, "sce:type", text, &written)?;
+        }
+        FieldPlace::Schema | FieldPlace::Member => {}
     }
     let bound_attr = match written.outermost_bounded() {
         Some(WrittenType::List { .. }) => "max-count",

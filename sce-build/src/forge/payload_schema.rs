@@ -584,8 +584,9 @@ mod tests {
 
     /// Every event schema of the conformance fixtures that has a grammar,
     /// with the payload schema the build writes for it, and the names of
-    /// those that have none, each refused for an open enum. A fixture is
-    /// named by its path from the crate's directory.
+    /// those that have none, each refused for an open enum or for a map or a
+    /// set its record holds, which has no wire form (docs/adr/0108, D13 item
+    /// 2). A fixture is named by its path from the crate's directory.
     fn fixture_schemas() -> (Vec<(String, PayloadSchema)>, Vec<String>) {
         let mut written = Vec::new();
         let mut refused = Vec::new();
@@ -602,7 +603,9 @@ mod tests {
                 match of_document(&path) {
                     None => {}
                     Some(Ok(schema)) => written.push((name, schema)),
-                    Some(Err(GrammarError::OpenEnum { .. })) => refused.push(name),
+                    Some(Err(GrammarError::OpenEnum { .. } | GrammarError::NoWireForm { .. })) => {
+                        refused.push(name)
+                    }
                     Some(Err(other)) => panic!("{name} has no payload schema: {other}"),
                 }
             }
@@ -1285,9 +1288,10 @@ mod tests {
         }
     }
 
-    /// Why the walks of a value below meet no map: a map has no wire form, so
-    /// no event schema's field holds one (docs/adr/0108, D7).
-    const NO_MAP_PAYLOAD: &str = "no fixture schema holds a map, which has no wire form";
+    /// Why the walks of a value below meet no map: a map has no wire form
+    /// (docs/adr/0108, D7), so a schema whose record holds one has no grammar
+    /// (D13 item 2), and the walks read the schemas that have one.
+    const NO_MAP_PAYLOAD: &str = "no schema with a grammar holds a map, which has no wire form";
 
     /// Why the walks of a value below meet no member of an inductive document:
     /// no fixture schema holds one (docs/adr/0164, D2).

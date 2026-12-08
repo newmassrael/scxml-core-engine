@@ -4616,6 +4616,10 @@ impl SCXMLParser {
             // renamed here to this document's name for that enum, once, before
             // anything reads the field's enum by name.
             crate::forge::event_schema_check::name_schema_enums(&mut model);
+            // A record that holds a map or a set has no wire form: a read of
+            // its event's data, a send of its event and a lift into it are
+            // each refused where they are written (docs/adr/0108, D13).
+            crate::forge::record_map::check_statechart(&model, diag_label)?;
             let held_enums = model.held_enums();
             let entry_schemas = model.entry_event_schemas();
             crate::forge::event_schema_check::check(

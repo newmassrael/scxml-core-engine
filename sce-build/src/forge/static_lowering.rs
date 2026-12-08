@@ -10449,7 +10449,9 @@ fn composed_record_of<'v>(
 /// value its `<sce:set>` gives, built as a record variable of entries builds
 /// it ([`record_start_values`]); an optional composed field absent
 /// ([`absent_value`]); a list of no lower count empty
-/// ([`crate::forge::composed_lowering::ComposedSpelling::empty_list`]); and the
+/// ([`crate::forge::composed_lowering::ComposedSpelling::empty_list`]); a map
+/// and a set empty (docs/adr/0108, D13 item 2,
+/// [`crate::forge::composed_lowering::ComposedSpelling::empty_map`]); and the
 /// record spelled whole by the composed walk
 /// ([`crate::forge::composed_lowering::ComposedSpelling::record_of`]). The judge
 /// refused a field with no such start where the document was read
@@ -10499,7 +10501,11 @@ fn composed_record_start(
     let mut fields = Vec::with_capacity(record.schema.fields.len());
     let mut empty_lists = Vec::with_capacity(record.schema.fields.len());
     for field in &record.schema.fields {
-        empty_lists.push(matches!(field.start(), FieldStart::Empty));
+        // A map and a set start empty as a list does, and are no list: a
+        // backend that writes the record field by field empties each by its
+        // own type.
+        let keyed = field.sce_type.map_key().is_some();
+        empty_lists.push(!keyed && matches!(field.start(), FieldStart::Empty));
         let value = match field.start() {
             FieldStart::Given => given
                 .next()
@@ -10510,6 +10516,17 @@ fn composed_record_start(
                     .optional_elem()
                     .ok_or_else(|| refused(format!("`{}` holds no optional value", field.id)))?;
                 absent_value(target, &typed(elem)?, what)?
+            }
+            FieldStart::Empty if keyed => {
+                let map_ty = typed(&field.sce_type)?;
+                spelling.empty_map(&map_ty).ok_or_else(|| {
+                    refused(format!(
+                        "{} spells no empty map or set of `{}` yet ({})",
+                        target.name(),
+                        field.sce_type,
+                        crate::forge::value_type::HELD_RECORD_LANDING
+                    ))
+                })?
             }
             FieldStart::Empty => {
                 let list_ty = typed(&field.sce_type)?;

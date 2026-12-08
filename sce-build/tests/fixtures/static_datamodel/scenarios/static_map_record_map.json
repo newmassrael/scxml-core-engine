@@ -1,0 +1,41 @@
+{
+  "machine": "static_map_record_map",
+  "about": "A map whose value is a record that holds a map (docs/adr/0108, D13 item 2): a record variable put at a key, a copy the map holds, its map field empty where the variable is declared; the record's map written through the place `hats[1].subs` by a put and a remove, the outcome the inner map's; the inner map full, answered as its own outcome, and a put that names none raising error.execution and ending the block; `has`, a read, `len` and a walk through the place, and a field of the record read beside it; a write through a key that is absent, which raises error.execution and creates nothing; and `<sce:clear>` of the inner map where it stands. A map is stated as the array of its entries, each [key, value], a record as its object, its map field as its own array. Expected values are derived from the document, not observed from a backend.",
+  "steps": [
+    { "expect": { "state": "wearing", "variables": { "hats": [], "hat": { "id": 7, "subs": [] }, "putResult": "inserted", "removeResult": "absent", "held": 0, "found": false, "amount": 0, "total": 0, "hatId": 0, "after": 0, "errors": 0 } } },
+
+    { "note": "hat 2 is absent: the put through it fails before anything is written, and the block ends before `after` counts it",
+      "event": "stray",
+      "expect": { "variables": { "hats": [], "after": 0, "errors": 1 } } },
+
+    { "event": "open",
+      "expect": { "variables": { "hats": [[1, { "id": 7, "subs": [] }]] } } },
+    { "note": "the map holds a copy: the record variable's own map stays empty",
+      "event": "fill",
+      "expect": { "variables": { "hats": [[1, { "id": 7, "subs": [[10, 5], [20, 7]] }]], "hat": { "id": 7, "subs": [] }, "putResult": "inserted", "held": 2 } } },
+    { "note": "the inner map holds its two: the third key is refused as its outcome, and nothing is raised",
+      "event": "overfill",
+      "expect": { "variables": { "hats": [[1, { "id": 7, "subs": [[10, 5], [20, 7]] }]], "putResult": "full", "held": 2, "errors": 1 } } },
+    { "note": "a put that names no outcome into the full inner map fails: error.execution is raised and the block ends before `after` counts it",
+      "event": "crowd",
+      "expect": { "variables": { "hats": [[1, { "id": 7, "subs": [[10, 5], [20, 7]] }]], "after": 0, "errors": 2 } } },
+    { "note": "a key the inner map holds takes the new amount where it stands",
+      "event": "replace",
+      "expect": { "variables": { "hats": [[1, { "id": 7, "subs": [[10, 6], [20, 7]] }]], "errors": 2 } } },
+    { "event": "read",
+      "expect": { "variables": { "found": true, "amount": 7, "after": 1, "errors": 2 } } },
+    { "event": "sum",
+      "expect": { "variables": { "total": 13 } } },
+    { "event": "look",
+      "expect": { "variables": { "hatId": 7 } } },
+
+    { "event": "drop",
+      "expect": { "variables": { "hats": [[1, { "id": 7, "subs": [[10, 6]] }]], "removeResult": "removed", "held": 1 } } },
+    { "note": "key 20 is gone: the read of it fails, error.execution is raised and the block ends before `after` counts it",
+      "event": "read",
+      "expect": { "variables": { "found": false, "amount": 7, "after": 1, "errors": 3 } } },
+
+    { "event": "clear",
+      "expect": { "variables": { "hats": [[1, { "id": 7, "subs": [] }]], "hat": { "id": 7, "subs": [] }, "held": 0, "errors": 3 } } }
+  ]
+}

@@ -795,6 +795,22 @@ pub trait ComposedSpelling {
     fn empty_list(&self, _ty: &str) -> Option<String> {
         None
     }
+    /// The type the machine holds a field of a record in where the field is a
+    /// map of at most `max` entries from `key` to `value`, each the type the
+    /// machine holds it in, or a set of `key` where `value` is `None`
+    /// (docs/adr/0108, D13 item 2). `None` for a backend whose records hold
+    /// no map yet, which the walk refuses by name ([`machine_type`]).
+    fn map_type(&self, _key: &str, _value: Option<&str>, _max: u32) -> Option<String> {
+        None
+    }
+    /// The empty map or set held in `ty`, the type the machine holds one in
+    /// ([`Self::map_type`]): what a map or a set field starts at where a
+    /// `record:R` variable of the record that holds it is declared
+    /// (docs/adr/0108, D13 item 2). `None` for a backend that spells none,
+    /// which the lowering refuses by name.
+    fn empty_map(&self, _ty: &str) -> Option<String> {
+        None
+    }
     /// The member of a value of the machine's record that holds the field `id`,
     /// for a backend that writes a record's fields one at a time where the
     /// record lives rather than building the value [`Self::record_of`] spells
@@ -1451,9 +1467,21 @@ pub fn machine_type(
         ValueType::Union { alias } => {
             spelling.union_type(&records.union(within, alias)?.union.name)
         }
-        // docs/adr/0108, D10: no machine holds a map yet.
-        ValueType::Map { .. } | ValueType::Set { .. } => {
-            return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
+        // docs/adr/0108, D13 item 2: a map or a set a record's field holds, in
+        // the type the backend holds one in; a backend whose records hold none
+        // yet refuses it by name (D10).
+        ValueType::Map { key, value, max } => {
+            let key = machine_type(key, within, records, enums, spelling)?;
+            let value = machine_type(value, within, records, enums, spelling)?;
+            spelling
+                .map_type(&key, Some(&value), max.max)
+                .ok_or_else(|| crate::forge::value_type::map_unlowered(&ty.to_string()))?
+        }
+        ValueType::Set { key, max } => {
+            let key = machine_type(key, within, records, enums, spelling)?;
+            spelling
+                .map_type(&key, None, max.max)
+                .ok_or_else(|| crate::forge::value_type::map_unlowered(&ty.to_string()))?
         }
         ValueType::Decimal(_) => {
             return Err(crate::forge::value_type::decimal_unlowered(&ty.to_string()))
@@ -1544,9 +1572,16 @@ pub fn held_records(
                 reached.unions.push(held.key);
             }
         }
-        // docs/adr/0108, D10: no machine holds a map yet.
-        ValueType::Map { .. } | ValueType::Set { .. } => {
-            return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
+        // docs/adr/0108, D13 item 2: what the key and the value of a map a
+        // record's field holds name, the key first. A backend whose records
+        // hold no map refuses the field where it spells its type
+        // ([`machine_type`]).
+        ValueType::Map { key, value, .. } => {
+            held_records(key, within, records, reached)?;
+            held_records(value, within, records, reached)?;
+        }
+        ValueType::Set { key, .. } => {
+            held_records(key, within, records, reached)?;
         }
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -2339,6 +2374,37 @@ mod tests {
             vec!["Item".to_string(), "Batch".to_string()]
         );
         assert_eq!(reached.enums.into_iter().collect::<Vec<_>>(), vec!["Level"]);
+    }
+
+    /// docs/adr/0108, D13 item 2: a map or a set a record's field holds names
+    /// what its key and its value name, the key first, and is held in the type
+    /// the backend spells for it; a backend whose records hold none refuses it
+    /// by name where it spells the type.
+    #[test]
+    fn a_map_names_what_its_key_and_its_value_name_and_is_refused_where_none_is_spelled() {
+        let held = held();
+        let enums = enums();
+        let mut reached = Reached::default();
+        held_records(
+            &ty("map<enum:Level, record:Item>[2]"),
+            None,
+            &held,
+            &mut reached,
+        )
+        .expect("reached");
+        held_records(&ty("set<uint8>[2]"), None, &held, &mut reached).expect("reached");
+        assert_eq!(reached.records, vec!["Item".to_string()]);
+        assert_eq!(reached.enums.into_iter().collect::<Vec<_>>(), vec!["Level"]);
+        let rust = RustComposed {
+            machine: "M",
+            carrier: RustCarrier::Json,
+        };
+        for refused in ["map<uint8, uint16>[2]", "set<uint8>[2]"] {
+            assert_eq!(
+                machine_type(&ty(refused), None, &held, &enums, &rust),
+                Err(crate::forge::value_type::map_unlowered(refused))
+            );
+        }
     }
 
     /// A backend whose union is written in place writes a field through the

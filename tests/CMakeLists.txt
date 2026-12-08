@@ -671,7 +671,9 @@ apply_sce_test_policies(static_datamodel_generated_cpp_test)
 # (docs/adr/0086, section 7.3) is held by the Interpreter, Rust and C11, and the
 # generator refuses it for C++ by name until its own step (static_list_text), and so
 # is a list whose element is a record that holds a list (docs/adr/0108, D13 item 1,
-# static_record_list_rows). A print of a value as the JSON text of its schema (docs/adr/0185, D8), and a lift of
+# static_record_list_rows). A record that holds a map (D13 item 2,
+# static_map_record_map) is held by the Interpreter alone, and every generated lane
+# refuses it by name. A print of a value as the JSON text of its schema (docs/adr/0185, D8), and a lift of
 # a text by the grammar of a text codec (docs/adr/0163, D12), are served on Rust
 # alone, and C++ refuses each by name as a text codec it does not serve
 # (`codegen/text-codec-not-served`, static_print and static_lift_version).
@@ -683,6 +685,7 @@ sce_add_static_scenario_suite(
                     static_map_order static_map_take static_map_returned static_map_nested
                     static_map_list static_map_record_list linkstate_interest static_list_text
                     static_print static_lift_version static_record_list_rows
+                    static_map_record_map
 )
 # The machines of the target's other tests that no scenario replays: a BasicHTTP
 # send, whose request a scenario has no word for; the hybrid invokes held to which

@@ -303,6 +303,15 @@ pub struct ComposedLowering {
     /// records. A lowering that holds a record of that kind but no list of
     /// them refuses such a variable by name, naming that section.
     pub record_lists: bool,
+    /// Whether it holds a record whose field is a map or a set (docs/adr/0108,
+    /// D13 item 2) in the two places such a record stands in, each the
+    /// machine's own record: a `record:R` variable, each map and set of it
+    /// starting empty, and the value of a map, put whole and written through
+    /// its place (`m[k].field`). Such a record has no wire form, so no other
+    /// position holds one whatever the lowering. A lowering that holds a
+    /// record and a map but no map inside a record refuses such a variable by
+    /// name, naming that section.
+    pub record_maps: bool,
 }
 
 impl ComposedLowering {
@@ -321,10 +330,12 @@ impl ComposedLowering {
     /// array, each write through a nested place copying the path to the root
     /// (D12), and a list of texts as an array of strings, each appended held to
     /// its element's bound by the library's `bounded`, and a list of records
-    /// that hold a list as the array of their plain objects (D13 item 1). It
-    /// walks no map in the order of a comparison its type names yet
-    /// (docs/adr/0207, D8). Pinned beside that spelling
-    /// (`composed_lowering/ecmascript.rs`).
+    /// that hold a list as the array of their plain objects (D13 item 1), and
+    /// a record that holds a map as the plain object whose field is the array
+    /// of the map's entries, written through its place as a nested map is
+    /// (D13 item 2). It walks no map in the order of a comparison its type
+    /// names yet (docs/adr/0207, D8).
+    /// Pinned beside that spelling (`composed_lowering/ecmascript.rs`).
     pub const ECMASCRIPT: Self = Self {
         name: "ecmascript",
         reads: true,
@@ -337,6 +348,7 @@ impl ComposedLowering {
         map_orders: false,
         text_lists: true,
         record_lists: true,
+        record_maps: true,
     };
 
     /// What some generated backend lowers: the gate every route asks before a
@@ -346,7 +358,8 @@ impl ComposedLowering {
     /// but a map: the checker judges one before any lowering holds one
     /// (docs/adr/0108, "Order of work", step 3), so `check` accepts a well-formed
     /// map and every lowering that holds none refuses it by name ([`Self::maps`]),
-    /// and so a map of a nested value ([`Self::map_values`]).
+    /// and so a map of a nested value ([`Self::map_values`]) and a record that
+    /// holds a map ([`Self::record_maps`]).
     pub const ANY_BACKEND: Self = Self {
         name: "backend",
         reads: true,
@@ -359,6 +372,7 @@ impl ComposedLowering {
         map_orders: true,
         text_lists: true,
         record_lists: true,
+        record_maps: true,
     };
 
     /// What the backend `language` lowers: the one table of what each
@@ -392,6 +406,7 @@ impl ComposedLowering {
             map_orders: false,
             text_lists: false,
             record_lists: false,
+            record_maps: false,
         };
         let walks = Self {
             reads: true,
@@ -480,7 +495,11 @@ impl ComposedLowering {
 /// sends one, [`ComposedLowering::sends`]) and a `<raise>` of it, a read of a
 /// payload that holds a union at any depth where `lowering` holds none
 /// ([`ComposedLowering::unions`]), and a list taken whole into a list variable
-/// from a place.
+/// from a place. A record that holds a map or a set (docs/adr/0108, D13 item 2)
+/// is refused in every place but the two it stands in, a `record:R` variable
+/// and the value of a map, whatever `lowering` is, and in those two, and where
+/// the statechart imports one at all, by a lowering whose records hold no map
+/// ([`ComposedLowering::record_maps`]).
 ///
 /// Each refusal names the construct and the lowering that asks and has none of
 /// it, as every backend's refusal of what it does not lower yet names the
@@ -554,6 +573,7 @@ fn first_unlowered_composed_use(
         map_orders: lowers_map_orders,
         text_lists: lowers_text_lists,
         record_lists: lowers_record_lists,
+        record_maps: lowers_record_maps,
     } = lowering;
     // Each refusal names the construct and the lowering that has none of it,
     // as every backend's refusal of what it does not lower yet does.
@@ -587,10 +607,86 @@ fn first_unlowered_composed_use(
             .flat_map(|state| state.datamodel.iter()),
     );
     let mut lists = std::collections::BTreeSet::new();
+    // The scope the statechart names its types in, read once and only where a
+    // variable names a record.
+    let mut type_scope: Option<crate::forge::value_type::TypeScope> = None;
     for var in variables {
         let Some(ty) = var.value_type.as_ref() else {
             continue;
         };
+        let at = var
+            .value_type_spelling
+            .as_ref()
+            .map(|spelling| SourceLocation {
+                file: file.clone(),
+                line: Some(spelling.row()),
+                col: Some(spelling.col()),
+            });
+        // docs/adr/0108, D13 item 2: a record that holds a map or a set has no
+        // wire form, and stands in two places, each the machine's own record:
+        // a `record:R` variable, and the value of a map at any depth of a map
+        // held at a key, which a statement puts whole. Every other place that
+        // names one is refused by name whatever the lowering, and those two by
+        // a lowering whose records hold no map yet.
+        for alias in ty.record_aliases() {
+            let scope: &crate::forge::value_type::TypeScope =
+                type_scope.get_or_insert_with(|| crate::forge::value_path::statechart_scope(scxml));
+            let Some(found) = crate::forge::value_type::record_held_map(alias, scope) else {
+                continue;
+            };
+            let whole = ty.record_alias() == Some(alias);
+            let names = format!(
+                "<data id=\"{}\">: `{ty}` in a statechart's variable names record:{alias}, \
+                 whose field `{}` holds `{}`",
+                var.id, found.field, found.place
+            );
+            let stands = !var.from_deployment && found.held && ty.holds_whole_or_at_a_key(alias);
+            if !stands {
+                return not_lowered(
+                    format!(
+                        "{names}, and a record that holds a map or a set is held by a \
+                         `record:{alias}` variable and as the value of a map, which a statement \
+                         puts whole, and nowhere else: in no list, no optional value, no key and \
+                         no value a deployment supplies ({})",
+                        crate::forge::value_type::HELD_RECORD_LANDING
+                    ),
+                    at,
+                );
+            }
+            let lowered = lowers_records
+                && lowers_record_maps
+                && (whole || (lowers_maps && lowers_map_values));
+            if !lowered {
+                return not_lowered(
+                    format!(
+                        "{names}, and has no {lowering} lowering of a record that holds a map or \
+                         a set yet ({})",
+                        crate::forge::value_type::HELD_RECORD_LANDING
+                    ),
+                    at,
+                );
+            }
+        }
+        // ... and no union holds one: a union whose case does is refused where
+        // a variable names it, whatever the lowering.
+        for alias in ty.union_aliases() {
+            let scope: &crate::forge::value_type::TypeScope =
+                type_scope.get_or_insert_with(|| crate::forge::value_path::statechart_scope(scxml));
+            if let Some(found) = crate::forge::value_type::union_held_map(alias, scope) {
+                return not_lowered(
+                    format!(
+                        "<data id=\"{}\">: `{ty}` in a statechart's variable names union:{alias}, \
+                         a case of which holds `{}` in `{}`, and a record that holds a map or a \
+                         set is held in no union ({})",
+                        var.id,
+                        found.place,
+                        found.field,
+                        crate::forge::value_type::HELD_RECORD_LANDING
+                    ),
+                    at,
+                );
+            }
+        }
         // A value the deployment supplies (docs/adr/0109, D12) is no slot of
         // the machine's: it is held in the type the walks over a composed value
         // give it, read out of the configuration by their reader, and only read
@@ -603,14 +699,6 @@ fn first_unlowered_composed_use(
         if var.from_deployment && lowers_reads && lowers_unions {
             continue;
         }
-        let at = var
-            .value_type_spelling
-            .as_ref()
-            .map(|spelling| SourceLocation {
-                file: file.clone(),
-                line: Some(spelling.row()),
-                col: Some(spelling.col()),
-            });
         // A variable that is itself a map or a set is held where the lowering
         // holds one (docs/adr/0108, D10); the checker refuses one held inside
         // another type, and one of a value it does not read
@@ -734,6 +822,30 @@ fn first_unlowered_composed_use(
         }
         if ty.list_elem().is_some() {
             lists.insert(var.id.as_str());
+        }
+    }
+    // ... and a lowering whose records hold no map reads no record that holds
+    // one, whatever names it: the statechart's import of it is refused by name
+    // where no variable was (docs/adr/0108, D13 item 2), so no walk of that
+    // lowering meets a type it spells nothing for.
+    if !lowers_record_maps && !scxml.imported_records.is_empty() {
+        let scope: &crate::forge::value_type::TypeScope =
+            type_scope.get_or_insert_with(|| crate::forge::value_path::statechart_scope(scxml));
+        for (alias, schema) in &scxml.imported_records {
+            if let Some(found) = crate::forge::value_type::record_held_map(alias, scope) {
+                return not_lowered(
+                    format!(
+                        "{}: the field `{}` holds `{}`, and a statechart that imports it as \
+                         record:{alias} has no {lowering} lowering of a record that holds a map \
+                         or a set yet ({})",
+                        schema.name,
+                        found.field,
+                        found.place,
+                        crate::forge::value_type::HELD_RECORD_LANDING
+                    ),
+                    None,
+                );
+            }
         }
     }
     let composed_schema = |event: &str| {
@@ -923,7 +1035,7 @@ fn reads_a_place(expr: &str) -> bool {
 /// Whether an expression `action` itself carries, not one of an action nested
 /// inside it, reads `_event.data`: the attributes a statement, a condition, a
 /// loop, a send and its params are written in.
-fn action_reads_event_data(action: &Action) -> bool {
+pub(crate) fn action_reads_event_data(action: &Action) -> bool {
     [
         &action.expr,
         &action.location,
@@ -3045,7 +3157,228 @@ mod tests {
         // whatever the rows say, which the gate's own walk is held to
         // (`a_map_variable_passes_the_gate_and_is_refused_by_each_lowering_that_holds_none`),
         // and so a map walked in the order its type names (docs/adr/0207, D8,
-        // `an_ordered_map_passes_the_gate_and_is_refused_by_each_lowering_that_walks_none`).
+        // `an_ordered_map_passes_the_gate_and_is_refused_by_each_lowering_that_walks_none`),
+        // and so a record that holds a map (D13 item 2,
+        // `a_record_that_holds_a_map_stands_in_two_places_where_the_row_holds_one`).
+        assert!(ComposedLowering::ANY_BACKEND.record_maps);
+    }
+
+    /// A record whose field is a map, as the reader reads its document
+    /// (docs/adr/0108, D13 item 2).
+    fn hat() -> EventSchemaModel {
+        const HAT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="event-schema" name="hat" sce:event-name="hat.worn">
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="subs" sce:type="map&lt;uint8, uint16&gt;[2]" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+        match crate::forge::parser::parse_forge_with_imports(
+            HAT,
+            crate::DocumentLabel::symmetric("hat"),
+        )
+        .expect("the schema parses")
+        .expect("a forge document")
+        .document
+        {
+            crate::forge::model::ForgeDocument::EventSchema(schema) => schema,
+            _ => panic!("an event schema"),
+        }
+    }
+
+    /// A `sce-static` statechart that imports [`hat`] as `Hat` and declares
+    /// one variable of each type of `held`.
+    fn holding_hats(held: &[&str]) -> SCXMLModel {
+        let mut model = SCXMLModel {
+            datamodel: crate::model::Datamodel::SceStatic,
+            ..SCXMLModel::default()
+        };
+        model.imported_records.insert("Hat".to_string(), hat());
+        for (at, ty) in held.iter().enumerate() {
+            model.variables.push(crate::model::Variable {
+                id: format!("held{at}"),
+                value_type: crate::forge::model::AlgorithmValueType::read(ty).ok(),
+                ..crate::model::Variable::default()
+            });
+        }
+        model
+    }
+
+    /// docs/adr/0108, D13 item 2: a record that holds a map stands in a
+    /// `record:R` variable and as the value of a map at any depth of a map held
+    /// at a key. Both pass the gate every route asks and the Interpreter's
+    /// lowering, and each generated lowering whose row holds none refuses
+    /// them by name, naming the section, as it refuses the import alone.
+    #[test]
+    fn a_record_that_holds_a_map_stands_in_two_places_where_the_row_holds_one() {
+        use crate::generator::Language;
+        let unheld = || {
+            Language::ALL
+                .iter()
+                .map(|language| ComposedLowering::of(*language))
+                .filter(|lowering| !lowering.record_maps)
+        };
+        for held in [
+            "record:Hat",
+            "map<uint32, record:Hat>[2]",
+            "map<uint8, map<uint32, record:Hat>[2]>[2]",
+        ] {
+            let model = holding_hats(&[held]);
+            for lowering in [ComposedLowering::ANY_BACKEND, ComposedLowering::ECMASCRIPT] {
+                assert!(
+                    first_unlowered_composed_use(&model, lowering).is_none(),
+                    "{held} on {}",
+                    lowering.name
+                );
+            }
+            for lowering in unheld() {
+                let (refusal, _) = first_unlowered_composed_use(&model, lowering)
+                    .unwrap_or_else(|| panic!("{} holds no {held}", lowering.name));
+                assert!(
+                    refusal.contains(&format!("`{held}` in a statechart's variable"))
+                        && refusal.contains(
+                            "names record:Hat, whose field `subs` holds `map<uint8, uint16>[2]`"
+                        )
+                        && refusal.contains(&format!(
+                            "has no {} lowering of a record that holds a map or a set yet \
+                             (docs/adr/0108, D13)",
+                            lowering.name
+                        )),
+                    "{}: {refusal}",
+                    lowering.name
+                );
+            }
+        }
+        // The import alone, which no variable names.
+        let model = holding_hats(&[]);
+        for lowering in [ComposedLowering::ANY_BACKEND, ComposedLowering::ECMASCRIPT] {
+            assert!(
+                first_unlowered_composed_use(&model, lowering).is_none(),
+                "{}",
+                lowering.name
+            );
+        }
+        for lowering in unheld() {
+            let (refusal, at) = first_unlowered_composed_use(&model, lowering)
+                .unwrap_or_else(|| panic!("{} reads no such record", lowering.name));
+            assert!(
+                refusal.starts_with("hat: the field `subs` holds `map<uint8, uint16>[2]`")
+                    && refusal.contains(&format!(
+                        "a statechart that imports it as record:Hat has no {} lowering",
+                        lowering.name
+                    ))
+                    && refusal.ends_with("(docs/adr/0108, D13)"),
+                "{}: {refusal}",
+                lowering.name
+            );
+            assert!(at.is_none(), "{}", lowering.name);
+        }
+    }
+
+    /// ... and in no other place, whatever the lowering: a list, an optional
+    /// value and a value the deployment supplies that name one are each
+    /// refused by name, naming the section, by the gate every route asks, by
+    /// the Interpreter's lowering and by every generated one.
+    #[test]
+    fn a_record_that_holds_a_map_is_refused_in_every_other_place_by_every_lowering() {
+        use crate::generator::Language;
+        let every = || {
+            Language::ALL
+                .iter()
+                .map(|language| ComposedLowering::of(*language))
+                .chain([ComposedLowering::ECMASCRIPT, ComposedLowering::ANY_BACKEND])
+        };
+        let refused = |model: &SCXMLModel, written: &str| {
+            for lowering in every() {
+                let (refusal, _) = first_unlowered_composed_use(model, lowering)
+                    .unwrap_or_else(|| panic!("{} holds {written}", lowering.name));
+                assert!(
+                    refusal.contains(&format!("`{written}` in a statechart's variable"))
+                        && refusal.contains(
+                            "names record:Hat, whose field `subs` holds `map<uint8, uint16>[2]`"
+                        )
+                        && refusal.contains("and nowhere else")
+                        && refusal.ends_with("(docs/adr/0108, D13)"),
+                    "{}: {refusal}",
+                    lowering.name
+                );
+            }
+        };
+        for misplaced in ["optional<record:Hat>", "list<record:Hat>[2]"] {
+            refused(&holding_hats(&[misplaced]), misplaced);
+        }
+        let mut supplied = holding_hats(&["record:Hat"]);
+        supplied.variables[0].from_deployment = true;
+        refused(&supplied, "record:Hat");
+    }
+
+    /// ... and in no union: a variable that names a union one of whose cases
+    /// holds such a record, the record read in the union's own scope, is
+    /// refused by name, naming the section, by the gate every route asks and
+    /// by every lowering.
+    #[test]
+    fn a_union_whose_case_holds_a_map_is_refused_where_a_variable_names_it() {
+        use crate::forge::value_type::{
+            ScopedCase, ScopedRecord, ScopedUnion, ScopedVariant, TypeScope,
+        };
+        use crate::generator::Language;
+        let mut within = TypeScope::default();
+        within.records.insert(
+            "Hat".to_string(),
+            ScopedRecord {
+                fields: hat()
+                    .fields
+                    .iter()
+                    .map(|field| (field.id.clone(), field.sce_type.clone()))
+                    .collect(),
+                ..ScopedRecord::default()
+            },
+        );
+        let mut model = SCXMLModel {
+            datamodel: crate::model::Datamodel::SceStatic,
+            ..SCXMLModel::default()
+        };
+        model.imported_type_scope.unions.insert(
+            "Wear".to_string(),
+            ScopedUnion {
+                cases: vec![ScopedCase {
+                    variant: ScopedVariant {
+                        name: "hat".to_string(),
+                        value: 0,
+                    },
+                    record: Some("Hat".to_string()),
+                }],
+                scope: within,
+                ..ScopedUnion::default()
+            },
+        );
+        for written in ["union:Wear", "list<union:Wear>[2]"] {
+            model.variables = vec![crate::model::Variable {
+                id: "worn".to_string(),
+                value_type: crate::forge::model::AlgorithmValueType::read(written).ok(),
+                ..crate::model::Variable::default()
+            }];
+            let every = Language::ALL
+                .iter()
+                .map(|language| ComposedLowering::of(*language))
+                .chain([ComposedLowering::ECMASCRIPT, ComposedLowering::ANY_BACKEND]);
+            for lowering in every {
+                let (refusal, _) = first_unlowered_composed_use(&model, lowering)
+                    .unwrap_or_else(|| panic!("{} holds {written}", lowering.name));
+                assert_eq!(
+                    refusal,
+                    format!(
+                        "<data id=\"worn\">: `{written}` in a statechart's variable names \
+                         union:Wear, a case of which holds `map<uint8, uint16>[2]` in `subs`, and \
+                         a record that holds a map or a set is held in no union \
+                         (docs/adr/0108, D13)"
+                    ),
+                    "{}",
+                    lowering.name
+                );
+            }
+        }
     }
 
     /// docs/adr/0108, D10: a statechart's map or set variable passes the gate
@@ -3288,6 +3621,18 @@ mod tests {
             assert_eq!(
                 lowering.record_lists,
                 lowering.records && target.nested_value(Some("row")).is_some(),
+                "{language:?}"
+            );
+            // ... and a record that holds a map exactly where it holds a record
+            // and a nested value and its spelling names the type a record holds
+            // a map in (docs/adr/0108, D13 item 2).
+            assert_eq!(
+                lowering.record_maps,
+                lowering.records
+                    && lowering.map_values
+                    && read
+                        .as_ref()
+                        .is_some_and(|spelling| spelling.map_type("K", Some("V"), 1).is_some()),
                 "{language:?}"
             );
             assert_eq!(lowering.name, language.canonical_name());

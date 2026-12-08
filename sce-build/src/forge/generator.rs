@@ -5299,7 +5299,8 @@ fn render_event_schema(
                 ValueType::Bytes { .. } => ("bytes", "MAX_SIZE", "MaxSize"),
                 ValueType::List { .. } => ("elements", "MAX_COUNT", "MaxCount"),
                 // A map's bound is its most entries (docs/adr/0108, D1); an
-                // event schema's field holds none (D7), refused where it is read.
+                // event schema's field may be one (D13 item 2), which the unit
+                // refuses by name where it spells the field.
                 ValueType::Map { .. } | ValueType::Set { .. } => {
                     ("entries", "MAX_COUNT", "MaxCount")
                 }

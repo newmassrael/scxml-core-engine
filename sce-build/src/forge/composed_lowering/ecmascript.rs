@@ -286,6 +286,20 @@ impl ComposedSpelling for JsComposed {
     fn empty_list(&self, _ty: &str) -> Option<String> {
         Some("[]".to_string())
     }
+    // The language's own spelling, no bound in it, as every type here is
+    // (docs/adr/0108, D13 item 2).
+    fn map_type(&self, key: &str, value: Option<&str>, _max: u32) -> Option<String> {
+        Some(match value {
+            Some(value) => format!("map<{key}, {value}>"),
+            None => format!("set<{key}>"),
+        })
+    }
+    // A map and a set are the array of their entries in the order each key was
+    // first put (docs/adr/0108, D8), so an empty one is a new empty array, as
+    // a map variable starts (`JsTarget::map_empty`).
+    fn empty_map(&self, _ty: &str) -> Option<String> {
+        Some("[]".to_string())
+    }
 
     // A union is the wire's own object (docs/adr/0092, section 2.1, and section
     // 7, the Interpreter row): the tag's key holding the declared name of the
@@ -492,13 +506,44 @@ mod tests {
         );
     }
 
+    /// A map and a set a record's field holds are spelled as the language
+    /// spells them, no bound in them, and start at an empty array where a
+    /// `record:R` variable of the record is declared (docs/adr/0108, D13 item 2).
+    #[test]
+    fn a_map_a_record_holds_is_the_language_spelling_and_starts_empty() {
+        let held = held();
+        let enums = enums();
+        let spelled =
+            |text: &str| machine_type(&ty(text), None, &held, &enums, &JsComposed).expect("a type");
+        assert_eq!(spelled("map<uint8, uint16>[2]"), "map<uint8, uint16>");
+        assert_eq!(spelled("set<string[8]>[4]"), "set<string>");
+        assert_eq!(
+            spelled("map<string[8], list<uint8>[2]>[3]"),
+            "map<string, list<uint8>>"
+        );
+        assert_eq!(
+            spelled("map<uint8, uint16>[2]"),
+            spelled("map<uint8, uint16>[9]")
+        );
+        assert_eq!(
+            JsComposed
+                .empty_map(&spelled("map<uint8, uint16>[2]"))
+                .as_deref(),
+            Some("[]")
+        );
+        assert_eq!(
+            JsComposed.empty_map(&spelled("set<uint8>[2]")).as_deref(),
+            Some("[]")
+        );
+    }
+
     /// The Interpreter's row of the one table of what is lowered of a composed
     /// value: a payload read at any depth, a list taken whole and a composed
     /// value sent (docs/adr/0086, sections 5 and 6), and a union held
     /// (docs/adr/0092, section 7), named as its refusals are, a variable of a
     /// record that holds a composition, lifted whole (docs/adr/0087, Landing
-    /// order item 8), and a map or a set variable (docs/adr/0108, "Order of
-    /// work", step 4).
+    /// order item 8), a map or a set variable (docs/adr/0108, "Order of
+    /// work", step 4), and a record that holds a map (D13 item 2).
     #[test]
     fn the_interpreter_row_lowers_every_composed_position() {
         use crate::forge::event_schema_check::ComposedLowering;
@@ -516,6 +561,7 @@ mod tests {
                 map_orders: false,
                 text_lists: true,
                 record_lists: true,
+                record_maps: true,
             }
         );
     }

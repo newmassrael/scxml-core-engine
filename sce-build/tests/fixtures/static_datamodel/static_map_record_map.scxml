@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15, "A record that
+  holds a map"; docs/adr/0108, D13 item 2): a map whose value is a record that
+  holds a map, the inner map written through the place `hats[1].subs`.
+
+  `open` puts the record `hat` at key 1, a copy of it: what is written through
+  the map later leaves `hat` as it was, a map being a value, and the map field
+  of a record variable starts empty and is written by no statement. `fill`
+  puts two amounts through `hats[1].subs` and `overfill` a third, which the
+  inner map of two refuses as `full`, the outcome the inner map's; `crowd`
+  puts a third naming no outcome, which raises error.execution and ends the
+  block before `after` counts it. `replace` puts at a key the inner map
+  holds. `read` asks `has(hats[1].subs, 20)` and reads `hats[1].subs[20]`,
+  which fails for a key that is absent; `sum` walks the inner map, `look`
+  reads a field of the record beside it, `drop` removes through the place and
+  says what it did, and `clear` empties the inner map where it stands.
+  `stray` puts through hat 2, which is absent: the put fails before anything
+  is written, and nothing is created at the key (D12 rule 3).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="wearing" datamodel="sce-static" name="static_map_record_map">
+  <sce:import kind="event-schema" src="schema_hat.scxml" as="Hat"/>
+  <sce:import kind="enum" src="sce:std/collection/put_outcome.scxml" as="PutOutcome"/>
+  <sce:import kind="enum" src="sce:std/collection/remove_outcome.scxml" as="RemoveOutcome"/>
+  <datamodel>
+    <data id="hats" sce:type="map&lt;uint32, record:Hat&gt;[2]" sce:direction="out"/>
+    <data id="hat" sce:type="record:Hat" sce:direction="out">
+      <sce:set name="id" expr="7"/>
+    </data>
+    <data id="putResult" sce:type="enum:PutOutcome" expr="PutOutcome.inserted" sce:direction="out"/>
+    <data id="removeResult" sce:type="enum:RemoveOutcome" expr="RemoveOutcome.absent" sce:direction="out"/>
+    <data id="held" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="found" sce:type="bool" expr="false" sce:direction="out"/>
+    <data id="amount" sce:type="uint16" expr="0" sce:direction="out"/>
+    <data id="total" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="hatId" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="after" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="errors" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="wearing">
+    <transition event="open" type="internal">
+      <sce:put target="hats" key="1" expr="hat"/>
+    </transition>
+    <transition event="fill" type="internal">
+      <sce:put target="hats[1].subs" key="10" expr="5" outcome="putResult"/>
+      <sce:put target="hats[1].subs" key="20" expr="7" outcome="putResult"/>
+      <assign location="held" expr="len(hats[1].subs)"/>
+    </transition>
+    <transition event="overfill" type="internal">
+      <sce:put target="hats[1].subs" key="30" expr="9" outcome="putResult"/>
+      <assign location="held" expr="len(hats[1].subs)"/>
+    </transition>
+    <transition event="crowd" type="internal">
+      <sce:put target="hats[1].subs" key="40" expr="1"/>
+      <assign location="after" expr="after + 1"/>
+    </transition>
+    <transition event="replace" type="internal">
+      <sce:put target="hats[1].subs" key="10" expr="6"/>
+    </transition>
+    <transition event="read" type="internal">
+      <assign location="found" expr="has(hats[1].subs, 20)"/>
+      <assign location="amount" expr="hats[1].subs[20]"/>
+      <assign location="after" expr="after + 1"/>
+    </transition>
+    <transition event="sum" type="internal">
+      <assign location="total" expr="0"/>
+      <foreach array="hats[1].subs" item="v" sce:key="s">
+        <assign location="total" expr="total + v"/>
+      </foreach>
+    </transition>
+    <transition event="look" type="internal">
+      <assign location="hatId" expr="hats[1].id"/>
+    </transition>
+    <transition event="drop" type="internal">
+      <sce:remove target="hats[1].subs" key="20" outcome="removeResult"/>
+      <assign location="held" expr="len(hats[1].subs)"/>
+    </transition>
+    <transition event="stray" type="internal">
+      <sce:put target="hats[2].subs" key="10" expr="1"/>
+      <assign location="after" expr="after + 1"/>
+    </transition>
+    <transition event="clear" type="internal">
+      <sce:clear target="hats[1].subs"/>
+      <assign location="held" expr="len(hats[1].subs)"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="errors + 1"/>
+    </transition>
+  </state>
+</scxml>

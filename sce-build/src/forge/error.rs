@@ -2094,16 +2094,22 @@ pub enum ValidationError {
         rule: String,
     },
 
-    /// docs/adr/0108, D7: a map or a set, spelled `place`, in a type that
-    /// crosses the wire — an event schema's field, and so a payload and a
-    /// lift's answer, a codec's entry, a union's or a text template's place,
-    /// a test message's type — where no wire form holds one yet. `value` is
-    /// the type as the document spells it, the record's `actual`.
+    /// docs/adr/0108, D7 and D13: a map or a set, spelled `place`, in a
+    /// type that crosses the wire — a payload and a lift's answer, a codec's
+    /// entry, a union's or a text template's place, a test message's type, an
+    /// event schema's field inside a list or an optional value — where no wire
+    /// form holds one yet. An event schema's field that is a map or a set
+    /// outermost is held (D13 item 2), and its record has no wire form: each
+    /// wire use of it is refused here, `place` naming the field that holds
+    /// the map (`subs: map<uint8, uint16>[2]`). `value` is the type as the
+    /// document spells it, or the event a statechart names, the record's
+    /// `actual`.
     ///
     /// Wire code: `validation/map-in-wire-position`.
     #[error(
         "{element}: {attr} '{value}' holds `{place}`, and a map or a set has no wire form yet, \
-         so no event schema's field, codec's entry or payload holds one (docs/adr/0108, D7): \
+         so no payload, codec's entry, union's case, template's hole or test message holds one, \
+         nor does an event schema's field inside another type (docs/adr/0108, D7 and D13): \
          a table crosses the wire as a list of its entries"
     )]
     MapInWirePosition {

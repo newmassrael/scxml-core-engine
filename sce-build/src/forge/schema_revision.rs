@@ -176,7 +176,8 @@ pub fn composed_defaults_wire(
                 Err(_) => match &f.sce_type {
                     ValueType::List { .. } => "[]".to_string(),
                     ValueType::Optional { .. } => "null".to_string(),
-                    // No event schema's field holds a map (docs/adr/0108, D7).
+                    // A map or a set a schema holds has no wire form, so no
+                    // delivery lacks one (docs/adr/0108, D13 item 2).
                     ValueType::Scalar(_)
                     | ValueType::Text { .. }
                     | ValueType::Bytes { .. }

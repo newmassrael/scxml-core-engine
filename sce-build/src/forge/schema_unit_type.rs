@@ -114,9 +114,10 @@ pub(crate) fn unit_type(
             .union(alias)
             .ok_or_else(|| format!("`union:{alias}` names no union the document imports"))
     };
-    // No unit holds a map or a set: it has no wire form, so no event schema's
-    // field holds one (docs/adr/0108, D7), and it is refused by name.
-    let keyed = |ty: &ValueType| crate::forge::value_type::map_unlowered(&ty.to_string());
+    // No unit holds a map or a set yet. An event schema's field may be one
+    // (docs/adr/0108, D13 item 2), which has no wire form and is held by the
+    // machine in a record of its own, so the unit refuses it by name.
+    let keyed = |ty: &ValueType| crate::forge::value_type::record_map_unlowered(&ty.to_string());
     // No unit holds a value of a member of an inductive document yet
     // (docs/adr/0164, D13), and it is refused by name.
     let tree = |ty: &ValueType| crate::forge::value_type::inductive_unlowered(&ty.to_string());
@@ -328,7 +329,7 @@ fn c11_mangle(ty: &ValueType, names: &dyn UnitNames) -> String {
         ),
         ValueType::List { elem, max } => format!("list_{}_{}", max.max, c11_mangle(elem, names)),
         // By its bound, its key and its value, as a list is; [`unit_type`]
-        // refuses a map before it names one (docs/adr/0108, D7).
+        // refuses a map before it names one (docs/adr/0108, D13 item 2).
         ValueType::Map {
             key, value, max, ..
         } => format!(
@@ -357,7 +358,7 @@ fn c11_mangle(ty: &ValueType, names: &dyn UnitNames) -> String {
 /// those names the storage its holder chose, so a record or a union that holds
 /// one is generic over that storage, `<SceStorage: ListStorage>`, and every
 /// type that names it names the storage too. A map or a set is held by no
-/// unit (docs/adr/0108, D7).
+/// unit yet (docs/adr/0108, D13 item 2).
 pub(crate) fn rust_holds_storage(ty: &ValueType, scope: &TypeScope) -> bool {
     match ty {
         ValueType::Text { .. } | ValueType::Bytes { .. } | ValueType::List { .. } => true,

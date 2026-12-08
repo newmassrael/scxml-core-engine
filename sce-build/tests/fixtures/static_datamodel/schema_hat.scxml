@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A record that holds a map (docs/adr/0108, D13 item 2): what
+  static_map_record_map keeps of each hat by its key, the map of its subscribers
+  written through the place `hats[1].subs`. A map has no wire form, so the
+  record has none: its event is never raised, sent or lifted, and the schema
+  types the value a machine holds.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="schema_hat"
+       sce:event-name="hat.worn">
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="subs" sce:type="map&lt;uint8, uint16&gt;[2]" sce:direction="in"/>
+  </datamodel>
+</scxml>

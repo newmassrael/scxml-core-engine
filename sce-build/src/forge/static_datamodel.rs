@@ -4523,7 +4523,8 @@ impl<'a> Judge<'a> {
     /// `<sce:set>`, judged as a field of a record of entries is
     /// ([`Self::record_starts`]), and each composed field starting at the one
     /// value its type has without a writer ([`SchemaField::start`]): absent for
-    /// an optional one, empty for a list of no lower count. A `<sce:set>` of a
+    /// an optional one, empty for a list of no lower count, a map and a set
+    /// (docs/adr/0108, D13 item 2). A `<sce:set>` of a
     /// composed field is refused by name, since no expression of the language
     /// builds a list, a union or a record, and so is a field with no such
     /// value, naming the repair: `optional<record:R>`, which starts absent and
@@ -4558,14 +4559,31 @@ impl<'a> Judge<'a> {
                 FieldStart::Empty => "empty",
             };
             let spelling = init.name_spelling.as_ref();
-            return Err(self.rule_at(
-                format!("<sce:set name=\"{}\" expr=\"{}\">", init.name, init.expr),
-                &format!(
+            // A map and a set have no wire form, so no lift writes the record
+            // (docs/adr/0108, D13 item 2): the field is written where a map
+            // holds the record, through its place.
+            let rule = if field.sce_type.map_key().is_some() {
+                format!(
+                    "the field `{}` of record:{alias} holds `{}`, and no expression of the \
+                     language builds a map or a set: it starts {starts} where the record is \
+                     declared, and is written where a map holds the record, through its place \
+                     (`m[k].{}`, {})",
+                    field.id,
+                    field.sce_type,
+                    field.id,
+                    crate::forge::value_type::HELD_RECORD_LANDING
+                )
+            } else {
+                format!(
                     "the field `{}` of record:{alias} holds `{}`, and no expression of the \
                      language builds a list, a union or a record: it starts {starts} where \
                      the record is declared, and a lift writes the record whole",
                     field.id, field.sce_type
-                ),
+                )
+            };
+            return Err(self.rule_at(
+                format!("<sce:set name=\"{}\" expr=\"{}\">", init.name, init.expr),
+                &rule,
                 spelling.map(|s| s.row()),
                 spelling.map(|s| s.col()),
                 "",
@@ -4750,7 +4768,9 @@ impl<'a> Judge<'a> {
     /// of its keys and values closed and bounded as a list's records are. A map
     /// held inside another type (a list's element, an optional value) and a map
     /// of any other value are the language's, and no judgment reads them yet:
-    /// each is refused by name (`generate/unsupported-feature`, D10). Whether a
+    /// each is refused by name (`generate/unsupported-feature`, D10). A key that
+    /// is none is refused in a type that is no map too, where a record it
+    /// names holds the map (D13 item 3). Whether a
     /// lane generates a map is that lane's to say
     /// ([`crate::forge::event_schema_check::ComposedLowering::maps`]), and a map
     /// of a nested value
@@ -4764,12 +4784,12 @@ impl<'a> Judge<'a> {
         ty: &crate::forge::model::AlgorithmValueType,
         records: &std::collections::BTreeMap<String, crate::forge::model::EntrySchema>,
     ) -> Result<bool, Located<ForgeError>> {
-        let Some(keyed) = ty.keyed() else {
-            return Ok(false);
-        };
         let spelling = var.value_type_spelling.as_ref();
         let (line, col) = (spelling.map(|s| s.row()), spelling.map(|s| s.col()));
         let element = format!("<data id=\"{}\">", var.id);
+        // A key is judged by one rule at every depth a map is held, the maps
+        // and sets of a record the type names among them (docs/adr/0108, D13
+        // item 3), so a type that is itself no map is judged too.
         if let Some(refusal) = crate::forge::value_type::map_key_refusal(ty, &self.type_scope) {
             // The type as the document spells it, the record's `actual`.
             let value = spelling
@@ -4788,6 +4808,9 @@ impl<'a> Judge<'a> {
                 col,
             ));
         }
+        let Some(keyed) = ty.keyed() else {
+            return Ok(false);
+        };
         // docs/adr/0207, D2: each order a map's type names is a comparison of
         // its key, judged here, where the type is declared, and not where the
         // map is walked.
@@ -4853,13 +4876,9 @@ impl<'a> Judge<'a> {
             }
         };
         if let Some(value) = value.filter(|v| !v.held_at_a_key()) {
-            return Err(unread(format!(
-                "`{value}` as the value of `{ty}`: a map's entry is read here when its value is \
-                 a number, a bool, an enum, a text, a byte string, a record, a list of numbers, \
-                 bools or records, a set, or a map of such a value ({}), and a map of any other \
-                 value is a type of the language no judgment or lowering holds yet ({})",
-                crate::forge::value_type::MAP_VALUE_LANDING,
-                crate::forge::value_type::MAP_LANDING
+            return Err(unread(crate::forge::value_type::map_value_unread(
+                &value.to_string(),
+                &ty.to_string(),
             )));
         }
         // A record key or value is held to what a list's record element is:

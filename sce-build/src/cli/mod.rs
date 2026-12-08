@@ -16471,6 +16471,12 @@ fn cmd_payload_schema(
     if let Err(e) = crate::forge::inductive::check(&parsed, base_dir, doc_label.diagnostic_label) {
         error_format.emit_forge_and_exit(&positions.authored(e));
     }
+    // A record that holds a map or a set has no wire form, and so no payload
+    // schema (docs/adr/0108, D13 item 2): a union whose case holds one is
+    // refused where the case is written.
+    if let Err(e) = crate::forge::record_map::check(&parsed, base_dir, doc_label.diagnostic_label) {
+        error_format.emit_forge_and_exit(&positions.authored(e));
+    }
     let format = match format {
         PayloadSchemaFormat::JsonSchema => crate::forge::payload_schema::PayloadFormat::JsonSchema,
         PayloadSchemaFormat::Gbnf => crate::forge::payload_schema::PayloadFormat::Gbnf,

@@ -7098,6 +7098,40 @@ generated lane refuses the variable by name (`generate/unsupported-feature`,
 naming D13). `scenarios/static_record_list_rows.json` holds this on the
 Interpreter, Rust and C11, and the C++ suite lists it as not yet lowered.
 
+**A record that holds a map** (docs/adr/0108, D13 item 2). An event schema's field
+may be `map<K, V>[B]` or `set<K>[B]`, outermost: `sce:type="map&lt;uint8,
+uint16&gt;[2]"` on a field `subs` of the schema `Hat`. Its key is judged as a
+variable's is, through every record it names (`validation/map-key-type`), and its
+value is one a map holds at a key (D12). A map inside another type of the field (a
+list's element, an optional value) is refused where the type is read
+(`validation/map-in-wire-position`). The record of such a schema has no wire form,
+so its event carries no payload, and each wire use of it is refused where it is
+written, by the same code, naming the field that holds the map (`subs:
+map<uint8, uint16>[2]`): a transition on its event that reads `_event.data`, a
+`<send>` of its event, a `<sce:lift>` into it, a codec's entry, a rule of a
+grammar, a union's case, a test template's type and a test port's message that
+name it at any depth. A transition on its event that reads no data is taken as on
+any event. A statechart holds the record in two places, each the machine's own
+record: a `record:Hat` variable, whose map and set fields start empty and are
+written by no statement, and the value of a map (`map<uint32, record:Hat>[2]`),
+which `<sce:put target="hats" key="k" expr="hat"/>` puts whole, a copy. The map
+the record holds there is written through its place, `<sce:put
+target="hats[k].subs" key="z" expr="n"/>`, `<sce:remove>` and `<sce:clear>`
+alike, the outcome a statement names the inner map's and a key of the outer map
+that is absent a failure before anything is written (D12 rules 2 and 3); and read
+through it, `has(hats[k].subs, z)`, `hats[k].subs[z]`, `len(hats[k].subs)` and
+`<foreach array="hats[k].subs">`. No list, optional value or union holds such a
+record, it is no key, no deployment supplies one, and another record's schema
+holds it whole or as the value of its own map; each other place is refused by name
+(`generate/unsupported-feature`, naming D13) whatever the lane. The Interpreter
+holds the record as the plain object whose field is the array of the map's
+entries, each write through the place a `<script>` that writes the variable
+again, the record written again with its field changed. Every generated lane
+refuses a statechart that imports such a record, and the unit of its schema, by
+name (`generate/unsupported-feature`, naming D13), until its own step.
+`scenarios/static_map_record_map.json` holds this on the Interpreter, and the C++
+suite lists it as not yet lowered.
+
 **Iterating a list.** `<foreach array="picked" item="v" index="i">`
 (W3C SCXML 4.6) walks a list variable: `array` names one the machine
 declares, `item` is each element typed as the list's element, and `index`,

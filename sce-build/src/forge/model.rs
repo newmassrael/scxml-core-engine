@@ -1531,7 +1531,9 @@ impl SchemaField {
     /// the record that holds it, by definite assignment (docs/adr/0087, "Decided
     /// while landing item 8", decision 10): a field of one entry is given by its
     /// `<sce:set>`, a composed one starts at the one value its type has without a
-    /// writer, and a composed one with no such value has no start at all. The one
+    /// writer (absent, or empty for a list of no lower count, a map and a set,
+    /// docs/adr/0108, D13 item 2), and a composed one with no such value has no
+    /// start at all. The one
     /// reading of the rule, so the judge that refuses a field with no start and
     /// the lowering that spells each start cannot disagree.
     pub fn start(&self) -> FieldStart {
@@ -1549,11 +1551,10 @@ impl SchemaField {
             )),
             ValueType::Union { .. } => FieldStart::Unstarted("a union".to_string()),
             ValueType::Record { .. } => FieldStart::Unstarted("a record".to_string()),
-            // No event schema's field holds a map (docs/adr/0108, D7): one is
-            // refused where the schema is read, and has no start here.
-            ValueType::Map { .. } | ValueType::Set { .. } => {
-                FieldStart::Unstarted("a map or a set".to_string())
-            }
+            // docs/adr/0108, D13 item 2: a map or a set starts empty, as a
+            // list of no lower count does, and is filled where a map holds the
+            // record.
+            ValueType::Map { .. } | ValueType::Set { .. } => FieldStart::Empty,
             // docs/adr/0162, D6: a decimal a later revision adds starts at the
             // default its revision states, which is read with its text.
             ValueType::Decimal(_) => FieldStart::Unstarted("a decimal".to_string()),
@@ -1583,7 +1584,8 @@ pub enum FieldStart {
     Given,
     /// `optional<T>` over a composition: it starts absent.
     Absent,
-    /// A list whose type states no lower count, or one of 0: it starts empty.
+    /// A list whose type states no lower count, or one of 0, a map or a set
+    /// (docs/adr/0108, D13 item 2): it starts empty.
     Empty,
     /// A union, a record, or a list whose type states a lower count above 0: no
     /// value of it exists without a writer, and no expression of the language

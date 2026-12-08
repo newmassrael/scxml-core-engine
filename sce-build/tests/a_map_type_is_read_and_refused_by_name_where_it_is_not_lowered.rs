@@ -9,7 +9,10 @@
 //! position a later step lands them in, a map held inside another type of a
 //! statechart's variable and an algorithm's slot
 //! (`generate/unsupported-feature`, D10). A statechart's variable that is
-//! itself a map or a set is checked.
+//! itself a map or a set is checked, and so is an event schema's field that
+//! is one outermost (D13 item 2): its record has no wire form, each wire use
+//! of it is refused where it is written, and each unit that declares none
+//! refuses it by name.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -155,6 +158,11 @@ fn record(name: &str, fields: &[(&str, &str)]) -> String {
 /// scratch directory beside each of `siblings` (a file name and its text):
 /// whether it passed, and what it printed.
 fn check(document: &str, siblings: &[(&str, String)]) -> (bool, String) {
+    check_with(document, siblings, &[])
+}
+
+/// [`check`] with `extra` after the document, `-l rust` to ask one backend.
+fn check_with(document: &str, siblings: &[(&str, String)], extra: &[&str]) -> (bool, String) {
     let dir = tempfile::tempdir().expect("a scratch directory");
     for (name, text) in siblings {
         std::fs::write(dir.path().join(name), text).expect("write a sibling");
@@ -167,6 +175,7 @@ fn check(document: &str, siblings: &[(&str, String)]) -> (bool, String) {
         .arg("--error-format=json")
         .arg("check")
         .arg(&path)
+        .args(extra)
         .output()
         .expect("invoke sce-codegen");
     (
@@ -175,22 +184,35 @@ fn check(document: &str, siblings: &[(&str, String)]) -> (bool, String) {
     )
 }
 
-/// docs/adr/0108, D7: an event schema's field holds no map or set at any
-/// depth, and neither does a codec's entry. Each is refused where its type is
+/// docs/adr/0108, D7 and D13: a codec's entry holds no map or set at any
+/// depth, and an event schema's field holds one outermost and none inside
+/// another type (D13 item 2). Each other one is refused where its type is
 /// read, naming the map and the record that decides its wire form, the type
 /// as the document spells it the record's `actual`.
 #[test]
 fn a_map_is_refused_in_a_wire_position() {
-    for (ty, place) in [
-        ("map<uint32, bool>[4]", "map<uint32, bool>[4]"),
-        ("set<string[8]>[2]", "set<string[8]>[2]"),
-        ("list<set<uint8>[2]>[3]", "set<uint8>[2]"),
+    for (ty, place, a_field_holds_it) in [
+        ("map<uint32, bool>[4]", "map<uint32, bool>[4]", true),
+        ("set<string[8]>[2]", "set<string[8]>[2]", true),
+        ("list<set<uint8>[2]>[3]", "set<uint8>[2]", false),
         (
             "optional<map<uint8, uint8>[faces=4]>",
             "map<uint8, uint8>[faces=4]",
+            false,
         ),
     ] {
-        for document in [schema(ty), cbor_codec(ty)] {
+        let mut refused_in = vec![cbor_codec(ty)];
+        if a_field_holds_it {
+            match parse_forge(&schema(ty), label()) {
+                Ok(Some(ForgeDocument::EventSchema(held))) => {
+                    assert_eq!(held.fields[1].sce_type.to_string(), ty);
+                }
+                other => panic!("{ty}: a field holds it outermost, got {other:?}"),
+            }
+        } else {
+            refused_in.push(schema(ty));
+        }
+        for document in refused_in {
             let refused = parse_forge(&document, label()).expect_err(ty);
             assert_eq!(code_of(&refused), "validation/map-in-wire-position", "{ty}");
             let ForgeError::Validation(why) = &refused.error else {
@@ -205,7 +227,7 @@ fn a_map_is_refused_in_a_wire_position() {
             assert_eq!(value, &escaped(ty), "{ty}: the type as written");
             assert_eq!(held, place, "{ty}: the map it holds");
             assert!(
-                refused.to_string().contains("(docs/adr/0108, D7)"),
+                refused.to_string().contains("(docs/adr/0108, D7 and D13)"),
                 "{ty}: {refused}"
             );
         }
@@ -286,6 +308,153 @@ fn a_record_key_is_judged_through_its_fields() {
         &siblings,
     );
     assert!(ok, "a map variable of a record key:\n{out}");
+}
+
+/// The record `hat` beside a probe: an id, and a map of two amounts.
+fn hat() -> (&'static str, String) {
+    (
+        "hat.scxml",
+        record(
+            "hat",
+            &[("id", "uint32"), ("subs", "map<uint8, uint16>[2]")],
+        ),
+    )
+}
+
+/// What every refusal of a wire use of [`hat`] names: the field that holds
+/// the map.
+const HAT_HOLDS: &str = "holds `subs: map<uint8, uint16>[2]`";
+
+/// docs/adr/0108, D13 item 2: an event schema whose field is a map is checked,
+/// and each backend asked for its unit refuses it by name, naming the section
+/// that lands it: no unit of a schema declares a map yet.
+#[test]
+fn a_schema_that_holds_a_map_is_checked_and_each_unit_refuses_it_by_name() {
+    let document = record(
+        "probe",
+        &[("id", "uint32"), ("subs", "map<uint8, uint16>[2]")],
+    );
+    let (ok, out) = check(&document, &[]);
+    assert!(ok, "a schema whose field is a map is checked:\n{out}");
+    for lang in ["rust", "cpp", "kotlin", "go", "python", "c11", "swift"] {
+        let (ok, out) = check_with(&document, &[], &["-l", lang]);
+        assert!(!ok, "{lang} declares no map in a unit:\n{out}");
+        assert!(
+            out.contains("\"code\":\"generate/unsupported-feature\"")
+                && out.contains("the field `subs`: `map<uint8, uint16>[2]`: ")
+                && out.contains(
+                    "a map or a set a record holds is a type of the language, and no unit of \
+                     an event schema declares one yet (docs/adr/0108, D13)"
+                ),
+            "{lang}: {out}"
+        );
+    }
+}
+
+/// ... and a field of a schema holds a record that holds a map whole or as
+/// the value of its own map and nowhere else, its key judged through the
+/// records it names (item 3): each refusal is the document's, whatever
+/// backend is asked.
+#[test]
+fn a_schema_field_is_judged_through_the_records_it_names() {
+    let siblings = [
+        hat(),
+        (
+            "ratio.scxml",
+            record("ratio", &[("id", "uint8"), ("ratio", "float64")]),
+        ),
+    ];
+    // The probe imports each record its field names, and no other.
+    let field = |ty: &str| {
+        let imports: String = [("Hat", "hat.scxml"), ("Ratio", "ratio.scxml")]
+            .iter()
+            .filter(|(alias, _)| ty.contains(*alias))
+            .map(|(alias, src)| {
+                format!("\n  <sce:import kind=\"event-schema\" src=\"{src}\" as=\"{alias}\"/>")
+            })
+            .collect();
+        let document = record("probe", &[("n", "uint8"), ("f", ty)])
+            .replace("\n  <datamodel>", &format!("{imports}\n  <datamodel>"));
+        assert!(document.contains("<sce:import"), "{ty}: the probe imports");
+        check(&document, &siblings)
+    };
+    for misplaced in ["list<record:Hat>[2]", "optional<record:Hat>"] {
+        let (ok, out) = field(misplaced);
+        assert!(!ok, "{misplaced} in a field:\n{out}");
+        assert!(
+            out.contains("\"code\":\"validation/map-in-wire-position\"")
+                && out.contains(HAT_HOLDS)
+                && out.contains(&format!("\"actual\":\"{misplaced}\"")),
+            "{misplaced}: {out}"
+        );
+    }
+    let (ok, out) = field("map<record:Ratio, uint8>[2]");
+    assert!(!ok, "a record key with a float field:\n{out}");
+    assert!(
+        out.contains("\"code\":\"validation/map-key-type\"")
+            && out.contains("its field `ratio` is a `float64`"),
+        "{out}"
+    );
+    for held in ["record:Hat", "map<uint8, record:Hat>[2]"] {
+        let (ok, out) = field(held);
+        assert!(ok, "{held} in a field is checked:\n{out}");
+    }
+}
+
+/// ... and a statechart holds such a record as the value of a map, which
+/// every backend that lowers none refuses by name, and makes no wire use of
+/// it: a send of its event is refused where it is written, naming the field
+/// that holds the map.
+#[test]
+fn a_statechart_holds_a_record_that_holds_a_map_and_sends_none() {
+    let siblings = [hat()];
+    let holding = statechart(&[("Hat", "hat.scxml")], "map<uint32, record:Hat>[2]");
+    let (ok, out) = check(&holding, &siblings);
+    assert!(ok, "a map of a record that holds a map is checked:\n{out}");
+    for lang in ["cpp", "kotlin", "go", "python", "swift"] {
+        let (ok, out) = check_with(&holding, &siblings, &["-l", lang]);
+        assert!(!ok, "{lang} holds no map in a record:\n{out}");
+        assert!(
+            out.contains("\"code\":\"generate/unsupported-feature\"")
+                && out.contains("(docs/adr/0108, D13)"),
+            "{lang}: {out}"
+        );
+    }
+    // In a list no lowering holds it, whichever is asked.
+    let (ok, out) = check_with(
+        &statechart(&[("Hat", "hat.scxml")], "list<record:Hat>[2]"),
+        &siblings,
+        &["-l", "rust"],
+    );
+    assert!(!ok, "a list of records that hold a map:\n{out}");
+    assert!(
+        out.contains("\"code\":\"generate/unsupported-feature\"")
+            && out.contains("whose field `subs` holds `map<uint8, uint16>[2]`")
+            && out.contains("and nowhere else")
+            && out.contains("(docs/adr/0108, D13)"),
+        "{out}"
+    );
+    let sending = holding.replace(
+        "<state id=\"s\"/>",
+        "<state id=\"s\">\n    <transition event=\"go\" type=\"internal\">\n      \
+         <send event=\"hat.sent\"/>\n    </transition>\n  </state>",
+    );
+    assert_ne!(
+        sending, holding,
+        "the probe has the state the send is written in"
+    );
+    let (ok, out) = check(&sending, &siblings);
+    assert!(
+        !ok,
+        "a send of the event of a record that holds a map:\n{out}"
+    );
+    assert!(
+        out.contains("\"code\":\"validation/map-in-wire-position\"")
+            && out.contains("<send event=")
+            && out.contains(HAT_HOLDS)
+            && out.contains("\"actual\":\"hat.sent\""),
+        "{out}"
+    );
 }
 
 /// docs/adr/0108, D3 and D10: a statechart's variable that is itself a map or

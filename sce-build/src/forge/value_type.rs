@@ -61,9 +61,10 @@
 //! ([`TypeRefusal::NotAKey`]), and neither is a record one of whose fields is
 //! not a key ([`map_key_refusal`], which reads the record's fields). A map
 //! and a set state no lower count, and no wire form holds one yet
-//! (docs/adr/0108, D7): an event schema's field holds none, and the sizes and
-//! the grammars of a value refuse one by name ([`SizeError::NoWireForm`],
-//! [`GrammarError::NoWireForm`]).
+//! (docs/adr/0108, D7): the sizes and the grammars of a value refuse one by
+//! name ([`SizeError::NoWireForm`], [`GrammarError::NoWireForm`]). An event
+//! schema's field may be one, outermost (D13 item 2), and the record that
+//! holds it then has no wire form either ([`record_held_map`]).
 //!
 //! Every constructor takes every type, and a bound is written in the type it
 //! bounds, at every depth: `list<list<string[8]>[4]>[3]` is at most 3 lists of
@@ -1136,6 +1137,21 @@ impl<B> TypeOf<B> {
             | Self::Param { .. }
             | Self::Inductive { .. } => None,
         }
+    }
+
+    /// Whether the record `alias` stands in the type where a record that holds
+    /// a map is held (docs/adr/0108, D13 item 2): the type is that record
+    /// whole, or a map that holds it as its value, at any depth of a map held
+    /// at a key.
+    pub fn holds_whole_or_at_a_key(&self, alias: &str) -> bool {
+        let mut part = Some(self);
+        while let Some(ty) = part {
+            if matches!(ty, Self::Record { alias: named } if named == alias) {
+                return true;
+            }
+            part = ty.map_value();
+        }
+        false
     }
 
     /// Whether the type is a value a statechart's map holds at a key
@@ -3077,6 +3093,31 @@ pub fn map_unlowered(place: &str) -> String {
     )
 }
 
+/// The sentence of the refusal of `value`, the value of the map `map`, where
+/// a map's entry is read and its value is none a map holds at a key
+/// ([`TypeOf::held_at_a_key`], docs/adr/0108, D3 and D12): one wording for a
+/// statechart's own map and for a map a record holds (D13 item 2).
+pub fn map_value_unread(value: &str, map: &str) -> String {
+    format!(
+        "`{value}` as the value of `{map}`: a map's entry is read here when its value is a \
+         number, a bool, an enum, a text, a byte string, a record, a list of numbers, bools or \
+         records, a set, or a map of such a value ({MAP_VALUE_LANDING}), and a map of any other \
+         value is a type of the language no judgment or lowering holds yet ({MAP_LANDING})"
+    )
+}
+
+/// The sentence of the refusal of a map or a set a record holds, spelled
+/// `place`, by the unit of the record's schema: an event schema's field may be
+/// one (docs/adr/0108, D13 item 2), which the machine that holds the record
+/// keeps in a record of its own, and no unit declares yet. One wording for
+/// every backend's unit, as [`map_unlowered`] is for a slot.
+pub fn record_map_unlowered(place: &str) -> String {
+    format!(
+        "`{place}`: a map or a set a record holds is a type of the language, and no unit of an \
+         event schema declares one yet ({HELD_RECORD_LANDING})"
+    )
+}
+
 /// The sentence of the refusal of `union:<alias>` by a walk of a type that
 /// does not lower a union yet (docs/adr/0092, section 7): what each such walk
 /// answers, one wording for all, as [`Composition::sentence`] is for a slot.
@@ -3935,8 +3976,8 @@ pub enum SizeError {
 /// of its own (docs/adr/0108, D7 and its first open question).
 fn no_wire_form(place: &str) -> String {
     format!(
-        "`{place}` is a map or a set, which has no wire form yet (docs/adr/0108, D7): an event \
-         schema's field, a codec's entry and a payload hold none"
+        "`{place}` is a map or a set, which has no wire form yet (docs/adr/0108, D7): a payload \
+         and a codec's entry hold none, and a record that holds one crosses no wire"
     )
 }
 
@@ -4430,6 +4471,19 @@ pub fn contains_itself(alias: &str, env: &dyn TypeEnv) -> Option<Vec<String>> {
 /// is no refusal here: the first is its import's, the second
 /// [`contains_itself`]'s.
 pub fn map_key_refusal<B: BoundSlot>(ty: &TypeOf<B>, env: &dyn TypeEnv) -> Option<TypeRefusal> {
+    own_map_key_refusal(ty, env).or_else(|| {
+        // ... and the key of every map or set a record the type names holds,
+        // through every record its fields name, by the same rule at every
+        // depth (docs/adr/0108, D13 item 3).
+        ty.record_aliases()
+            .into_iter()
+            .find_map(|alias| held_map_key_refusal(alias, env, &mut Vec::new()))
+    })
+}
+
+/// [`map_key_refusal`] of the maps and sets `ty` itself holds, outermost
+/// first, the records it names left unread.
+fn own_map_key_refusal<B: BoundSlot>(ty: &TypeOf<B>, env: &dyn TypeEnv) -> Option<TypeRefusal> {
     let mut found = None;
     ty.walk(&mut |part| {
         if found.is_some() {
@@ -4451,6 +4505,170 @@ pub fn map_key_refusal<B: BoundSlot>(ty: &TypeOf<B>, env: &dyn TypeEnv) -> Optio
             });
         }
     });
+    found
+}
+
+/// The refusal of the first map or set a field of the record `alias` holds,
+/// in the schema's order and through every record a field names, whose key is
+/// no key (docs/adr/0108, D13 item 3), each read in its record's own scope.
+/// `on_path` holds the key of each record on the way, so a record met again
+/// inside itself ends the walk ([`contains_itself`] refuses it).
+fn held_map_key_refusal(
+    alias: &str,
+    env: &dyn TypeEnv,
+    on_path: &mut Vec<String>,
+) -> Option<TypeRefusal> {
+    let record = env.record_key(alias);
+    if on_path.contains(&record) {
+        return None;
+    }
+    let fields = env.record_fields(alias)?;
+    let scope = env.record_scope(alias).unwrap_or(env);
+    on_path.push(record);
+    let mut found = None;
+    for (_, field) in &fields {
+        found = own_map_key_refusal(field, scope).or_else(|| {
+            field
+                .record_aliases()
+                .into_iter()
+                .find_map(|inner| held_map_key_refusal(inner, scope, on_path))
+        });
+        if found.is_some() {
+            break;
+        }
+    }
+    on_path.pop();
+    found
+}
+
+/// A map or a set a record holds (docs/adr/0108, D13 item 2), as
+/// [`record_held_map`] finds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldMap {
+    /// The path of the field that holds it from the record, through every
+    /// record a field names (`hat.subs`).
+    pub field: String,
+    /// The map or the set, as the grammar spells it.
+    pub place: String,
+    /// Whether it stands where a record holds one: the type of a field, the
+    /// field reached through the records fields name. `false` for one held
+    /// inside another type of a field (a list's element, an optional value),
+    /// which no record holds.
+    pub held: bool,
+}
+
+impl HeldMap {
+    /// The field and the map or the set it holds, as a refusal of a wire
+    /// position names them (`subs: map<uint8, uint16>[2]`).
+    pub fn wire_place(&self) -> String {
+        format!("{}: {}", self.field, self.place)
+    }
+}
+
+/// The first map or set the record `alias` holds at any depth, in the
+/// schema's order, through every record its fields name and every record a
+/// case of a union they name holds, each read in its own document's scope
+/// (docs/adr/0108, D13 item 2); `None` for a record that holds none, and for
+/// one `env` does not resolve. Such a record has no wire form: each position
+/// a wire form holds refuses it by the map it names. A record met again
+/// inside itself ends the walk ([`contains_itself`] refuses it).
+pub fn record_held_map(alias: &str, env: &dyn TypeEnv) -> Option<HeldMap> {
+    record_held_map_on(alias, env, &mut Vec::new())
+}
+
+/// The first map or set a record a case of the union `alias` holds, holds at
+/// any depth ([`record_held_map`]), in the order of the cases; `None` for a
+/// union none of whose cases holds one, and for one `env` does not resolve.
+/// No union holds such a record (docs/adr/0108, D13 item 2), so what is found
+/// never stands where it is held ([`HeldMap::held`]).
+pub fn union_held_map(alias: &str, env: &dyn TypeEnv) -> Option<HeldMap> {
+    union_held_map_on(alias, env, &mut Vec::new())
+}
+
+/// The first map or set a value of `ty` holds through a record or a union
+/// it names, at any depth of the type and of what those hold
+/// ([`record_held_map`], [`union_held_map`]), the records first; `None` for a
+/// type that names none. What a position a wire form holds asks of its type
+/// (docs/adr/0108, D13 item 2): a map or a set the type itself spells is the
+/// reader's to refuse, where the type is read.
+pub fn wire_held_map<B: BoundSlot>(ty: &TypeOf<B>, env: &dyn TypeEnv) -> Option<HeldMap> {
+    ty.record_aliases()
+        .into_iter()
+        .find_map(|alias| record_held_map(alias, env))
+        .or_else(|| {
+            ty.union_aliases()
+                .into_iter()
+                .find_map(|alias| union_held_map(alias, env))
+        })
+}
+
+fn union_held_map_on(alias: &str, env: &dyn TypeEnv, on_path: &mut Vec<String>) -> Option<HeldMap> {
+    let union = env.union_type(alias)?;
+    union
+        .cases
+        .iter()
+        .filter_map(|case| case.record.as_deref())
+        .find_map(|record| record_held_map_on(record, &union.scope, on_path))
+        .map(|held| HeldMap {
+            held: false,
+            ..held
+        })
+}
+
+fn record_held_map_on(
+    alias: &str,
+    env: &dyn TypeEnv,
+    on_path: &mut Vec<String>,
+) -> Option<HeldMap> {
+    let record = env.record_key(alias);
+    if on_path.contains(&record) {
+        return None;
+    }
+    let fields = env.record_fields(alias)?;
+    let scope = env.record_scope(alias).unwrap_or(env);
+    on_path.push(record);
+    let mut found = None;
+    for (id, ty) in &fields {
+        let below = |held: HeldMap| HeldMap {
+            field: format!("{id}.{}", held.field),
+            ..held
+        };
+        found = match ty {
+            TypeOf::Map { .. } | TypeOf::Set { .. } => Some(HeldMap {
+                field: id.clone(),
+                place: ty.to_string(),
+                held: true,
+            }),
+            TypeOf::Record { alias: inner } => record_held_map_on(inner, scope, on_path).map(below),
+            other => other
+                .keyed()
+                .map(|keyed| HeldMap {
+                    field: id.clone(),
+                    place: keyed.to_string(),
+                    held: false,
+                })
+                .or_else(|| {
+                    other
+                        .record_aliases()
+                        .into_iter()
+                        .find_map(|inner| record_held_map_on(inner, scope, on_path))
+                        .or_else(|| {
+                            other
+                                .union_aliases()
+                                .into_iter()
+                                .find_map(|union| union_held_map_on(union, scope, on_path))
+                        })
+                        .map(|held| HeldMap {
+                            held: false,
+                            ..below(held)
+                        })
+                }),
+        };
+        if found.is_some() {
+            break;
+        }
+    }
+    on_path.pop();
     found
 }
 
@@ -11024,6 +11242,141 @@ mod tests {
         );
     }
 
+    /// A record holds a map or a set as a field (docs/adr/0108, D13 item 2):
+    /// found by the field that holds it, through every record a field names,
+    /// and told from one held inside another type of a field or under a
+    /// union's case, where no record holds one. Its key is judged by the rule
+    /// of every map (item 3), wherever the record that holds it is named.
+    #[test]
+    fn a_record_that_holds_a_map_is_found_by_the_field_that_holds_it() {
+        let mut env = Table::default();
+        let record = |fields: &[(&str, &str)]| -> Vec<(String, ValueType)> {
+            fields
+                .iter()
+                .map(|(id, text)| (id.to_string(), ty(text)))
+                .collect()
+        };
+        env.records.insert(
+            "Hat".into(),
+            record(&[("id", "uint32"), ("subs", "map<uint8, uint16>[2]")]),
+        );
+        env.records.insert(
+            "Worn".into(),
+            record(&[("at", "uint8"), ("hat", "record:Hat")]),
+        );
+        env.records
+            .insert("Rack".into(), record(&[("hats", "list<record:Hat>[2]")]));
+        env.records.insert(
+            "Plain".into(),
+            record(&[("id", "uint8"), ("tags", "list<uint8>[2]")]),
+        );
+        env.records.insert(
+            "Ratio".into(),
+            record(&[("id", "uint8"), ("ratio", "float64")]),
+        );
+        env.records.insert(
+            "Odd".into(),
+            record(&[("by", "map<record:Ratio, uint8>[2]")]),
+        );
+        env.records
+            .insert("Loop".into(), record(&[("next", "record:Loop")]));
+        // A union whose case holds a record its own document names `Hat`, a
+        // record of a set where this table's `Hat` holds a map.
+        let mut within = TypeScope::default();
+        within.records.insert(
+            "Hat".into(),
+            ScopedRecord {
+                fields: record(&[("id", "uint32"), ("subs", "set<uint8>[2]")]),
+                ..ScopedRecord::default()
+            },
+        );
+        let case = |name: &str, value: i128, record: Option<&str>| ScopedCase {
+            variant: ScopedVariant {
+                name: name.to_string(),
+                value,
+            },
+            record: record.map(str::to_string),
+        };
+        env.unions.insert(
+            "Wear".into(),
+            ScopedUnion {
+                cases: vec![case("none", 0, None), case("hat", 1, Some("Hat"))],
+                scope: within,
+                ..ScopedUnion::default()
+            },
+        );
+        env.records
+            .insert("Head".into(), record(&[("wear", "union:Wear")]));
+
+        let held = |field: &str, place: &str, held: bool| {
+            Some(HeldMap {
+                field: field.into(),
+                place: place.into(),
+                held,
+            })
+        };
+        let map = "map<uint8, uint16>[2]";
+        assert_eq!(record_held_map("Hat", &env), held("subs", map, true));
+        assert_eq!(record_held_map("Worn", &env), held("hat.subs", map, true));
+        // Inside a list, no record holds it.
+        assert_eq!(record_held_map("Rack", &env), held("hats.subs", map, false));
+        assert_eq!(record_held_map("Plain", &env), None);
+        assert_eq!(record_held_map("Loop", &env), None);
+        assert_eq!(record_held_map("Nope", &env), None);
+        assert_eq!(
+            record_held_map("Hat", &env).map(|found| found.wire_place()),
+            Some("subs: map<uint8, uint16>[2]".to_string())
+        );
+        // Under a union's case, read in the union's own scope, no record holds
+        // it either.
+        let set = "set<uint8>[2]";
+        assert_eq!(union_held_map("Wear", &env), held("subs", set, false));
+        assert_eq!(record_held_map("Head", &env), held("wear.subs", set, false));
+        assert_eq!(union_held_map("Nope", &env), None);
+
+        // What a wire position asks of its type: a record or a union it names
+        // at any depth, the records first.
+        let wire = |text: &str| wire_held_map(&ty(text), &env);
+        assert_eq!(wire("list<record:Hat>[2]"), held("subs", map, true));
+        assert_eq!(wire("list<union:Wear>[2]"), held("subs", set, false));
+        assert_eq!(wire("list<record:Plain>[2]"), None);
+        assert_eq!(wire("uint8"), None);
+
+        // Where a record that holds a map stands: whole, and as the value of
+        // a map at any depth of a map held at a key.
+        for (text, stands) in [
+            ("record:Hat", true),
+            ("map<uint32, record:Hat>[2]", true),
+            ("map<uint8, map<uint32, record:Hat>[2]>[2]", true),
+            ("list<record:Hat>[2]", false),
+            ("optional<record:Hat>", false),
+            ("map<uint8, list<record:Hat>[2]>[2]", false),
+            ("set<record:Hat>[2]", false),
+            ("map<record:Hat, uint8>[2]", false),
+            ("record:Worn", false),
+        ] {
+            assert_eq!(ty(text).holds_whole_or_at_a_key("Hat"), stands, "{text}");
+        }
+
+        // The key of a map a record holds is judged where the record is named
+        // (item 3), by the rule of a variable's own map.
+        let judged = |text: &str| map_key_refusal(&ty(text), &env);
+        assert_eq!(judged("record:Hat"), None);
+        assert_eq!(judged("map<uint32, record:Worn>[2]"), None);
+        assert_eq!(judged("record:Loop"), None);
+        let odd = judged("record:Odd");
+        assert!(
+            matches!(
+                &odd,
+                Some(TypeRefusal::NotAKey { place, key, .. })
+                    if place == "map<record:Ratio, uint8>[2]" && key == "record:Ratio"
+            ),
+            "{odd:?}"
+        );
+        assert_eq!(judged("map<uint8, record:Odd>[2]"), odd);
+        assert_eq!(judged("map<record:Ratio, uint8>[2]"), odd);
+    }
+
     /// A map has no wire form yet (docs/adr/0108, D7): its sizes, its depth,
     /// its longest pointer and its grammars are refused naming it, inside a
     /// list, an optional or a record too, never answered with a number made up
@@ -11145,6 +11498,20 @@ mod tests {
         assert_eq!(list.landing(), None);
         assert!(list.sentence("e", "p").ends_with("its list there yet"));
         assert!(map_unlowered("set<uint8>[2]").contains("(docs/adr/0108, D10)"));
+        assert!(record_map_unlowered("set<uint8>[2]").starts_with("`set<uint8>[2]`: "));
+        let unread = map_value_unread("optional<uint8>", "map<uint8, optional<uint8>>[2]");
+        assert!(
+            unread.starts_with(
+                "`optional<uint8>` as the value of `map<uint8, optional<uint8>>[2]`: a map's \
+                 entry is read here when its value is a number"
+            ),
+            "{unread}"
+        );
+        assert!(
+            unread.contains("(docs/adr/0108, D12)") && unread.ends_with("(docs/adr/0108, D10)"),
+            "{unread}"
+        );
+        assert!(record_map_unlowered("set<uint8>[2]").ends_with("(docs/adr/0108, D13)"));
         assert_eq!(ty("list<uint8>[2]").keyed(), None);
     }
 

@@ -1185,6 +1185,7 @@ mod tests {
                 map_orders: false,
                 text_lists: false,
                 record_lists: false,
+                record_maps: false,
             }
         );
     }

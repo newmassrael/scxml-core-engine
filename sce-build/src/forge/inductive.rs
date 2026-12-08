@@ -457,14 +457,14 @@ fn map_reached(model: &InductiveModel, start: usize) -> Option<String> {
 
 /// A position of the one type grammar: what a refusal names it by, the type
 /// written there and the row it is written on, where the refusal is placed.
-type TypedPosition<'a> = (String, &'a ValueType, Option<u32>);
+pub(crate) type TypedPosition<'a> = (String, &'a ValueType, Option<u32>);
 
 /// Every position `document` holds a value of the one type grammar in, with
 /// what a refusal names it by and the row the type is written on: an event
 /// schema's fields, a record member's fields, a CBOR codec's entries and a
 /// test template's type and parameters. Each but a member's field is a
 /// position a wire form holds.
-fn typed_positions(document: &ForgeDocument) -> Vec<TypedPosition<'_>> {
+pub(crate) fn typed_positions(document: &ForgeDocument) -> Vec<TypedPosition<'_>> {
     match document {
         ForgeDocument::EventSchema(m) => m
             .fields

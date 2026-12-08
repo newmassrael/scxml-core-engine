@@ -1039,6 +1039,10 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheInterpreterDoesWha
     EXPECT_NE(std::find(replayed.begin(), replayed.end(), "static_record_list_rows"), replayed.end())
         << "static_record_list_rows was not replayed: a list of records that hold a list has no lowering for the "
         << "Interpreter";
+    // ... and a map whose value is a record that holds a map (docs/adr/0108, D13 item 2), the inner
+    // map put, removed, read, walked and cleared through the place held at a key.
+    EXPECT_NE(std::find(replayed.begin(), replayed.end(), "static_map_record_map"), replayed.end())
+        << "static_map_record_map was not replayed: a record that holds a map has no lowering for the Interpreter";
     // ... and a list of texts (docs/adr/0086, section 7.3), an array of strings each held to its
     // element's bound, alone and beside the table a router keeps by key expression and by peer
     // (docs/adr/0108, D12), whose purge keeps the key expressions it empties in one.

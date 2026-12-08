@@ -167,8 +167,9 @@ impl Reach {
 /// Hold `parsed`, the suite or a document it reaches, to the rules of its
 /// kind that no backend decides, in the order `check` asks them: its names,
 /// its import graph, the units of its quantities, its cycles, a schema's
-/// revisions, a union's cases, a template's matchers and references, and how
-/// a port type, a configuration, a test case and a suite fit the documents
+/// revisions, a union's cases, a record that holds a map
+/// (docs/adr/0108, D13), a template's matchers and references, and how a
+/// port type, a configuration, a test case and a suite fit the documents
 /// they import. The rules of the kinds the export reads no document of (a
 /// transform's, a codec's) are not asked. `dir` is the directory its imports
 /// resolve against.
@@ -185,6 +186,7 @@ pub(super) fn check_document(
     crate::forge::schema_revision::check(parsed, dir, label)?;
     crate::forge::union_check::check(parsed, dir, label)?;
     crate::forge::inductive::check(parsed, dir, label)?;
+    crate::forge::record_map::check(parsed, dir, label)?;
     crate::forge::test_template_check::check(parsed, dir, label)?;
     crate::forge::test_profile_assembly::check(parsed, dir, label)?;
     Ok(())

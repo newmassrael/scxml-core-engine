@@ -215,6 +215,9 @@ fn every_fixture_is_lowered_or_refused_by_name() {
         // ... and a list whose element is a record that holds a list, each
         // record appended a copy the list holds (D13 item 1).
         "static_record_list_rows",
+        // ... and a map whose value is a record that holds a map, the inner
+        // map written through its place (D13 item 2).
+        "static_map_record_map",
         // ... and a list of texts, an array of strings each held to its
         // element's bound (docs/adr/0086, section 7.3), alone and beside the
         // table a router keeps by key expression and by peer.

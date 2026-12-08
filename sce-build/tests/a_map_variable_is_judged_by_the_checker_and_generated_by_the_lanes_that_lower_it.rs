@@ -2013,6 +2013,73 @@ fn a_map_of_a_nested_value_is_lowered_by_the_interpreter_c11_and_rust() {
     }
 }
 
+/// docs/adr/0108, D13 item 2: a map whose value is a record that holds a map
+/// (`static_map_record_map`) is judged by `check` and lowered by the
+/// Interpreter's lowering, the inner map written through the place
+/// `hats[1].subs`: the record the outer map holds at the key written again
+/// with its field changed (`set`), a put that names an outcome answering it
+/// beside the variable and one that names none failing a full map, a clear
+/// writing the empty array, and each read a call of the library on the field
+/// read through the key. Every generated lane refuses the machine by name,
+/// naming the section that lands it there.
+#[test]
+fn a_record_that_holds_a_map_is_lowered_by_the_interpreter_and_refused_by_each_generated_lane() {
+    let machine = "static_map_record_map";
+    let path = static_fixture(machine);
+    let (ok, out) = run(&["check"], &path);
+    assert!(ok, "{machine}: check judges it:\n{out}");
+
+    let lowered =
+        sce_build::forge::static_js::lower_file(path.to_str().expect("a utf-8 path"), Vec::new())
+            .unwrap_or_else(|refusal| panic!("{machine}: the Interpreter lowers it: {refusal:?}"));
+    for part in [
+        "SceStatic.mapUpdate(hats, ",
+        "var sceOutcome;",
+        "})(SceStatic.mapPut(sceAt0.subs, ",
+        "SceStatic.set(sceAt0, &apos;subs&apos;, SceStatic.mapPutOrFail(sceAt0.subs, ",
+        "})(SceStatic.mapRemove(sceAt0.subs, ",
+        "SceStatic.set(sceAt0, &apos;subs&apos;, [])",
+        "SceStatic.mapHas(SceStatic.mapGet(hats, ",
+        "array=\"SceStatic.mapGet(hats, ",
+    ] {
+        assert!(
+            lowered.contains(part),
+            "{machine}: no `{part}` in:\n{lowered}"
+        );
+    }
+    let document = roxmltree::Document::parse(&lowered).expect("the lowered document is XML");
+    for element in document.descendants().filter(|node| node.is_element()) {
+        let name = element.tag_name();
+        assert!(
+            !(name.namespace() == Some("http://sce.dev/ext")
+                && ["put", "remove", "clear"].contains(&name.name())),
+            "{machine}: <sce:{}> is left in the document the Interpreter runs:\n{lowered}",
+            name.name()
+        );
+    }
+
+    for &language in sce_build::generator::Language::ALL {
+        let lane = language.canonical_name();
+        let out_dir = tempfile::tempdir().expect("an output directory");
+        let out_dir = out_dir.path().to_str().expect("a utf-8 path").to_string();
+        let mut args = vec!["generate", "-l", lane, "-o", out_dir.as_str()];
+        if language == sce_build::generator::Language::Go {
+            args.extend(["--go-module-prefix", "example.test/generated"]);
+        }
+        let (ok, out) = run(&args, &path);
+        assert!(!ok, "{lane} holds no map in a record yet:\n{out}");
+        assert!(
+            out.contains("\"code\":\"generate/unsupported-feature\"")
+                && out.contains("names record:Hat, whose field `subs` holds ")
+                && out.contains(&format!(
+                    "has no {lane} lowering of a record that holds a map or a set yet \
+                     (docs/adr/0108, D13)"
+                )),
+            "{lane}: {out}"
+        );
+    }
+}
+
 /// The C11 lowering of the static fixture `name`, beside the documents it
 /// imports there ([`generate_c11_at`]).
 fn generate_c11_fixture(name: &str) -> (bool, String, String) {

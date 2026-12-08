@@ -17759,7 +17759,7 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:c98bc570eb1af5a0","code":"validation/map-key-type","stage":"validation","spec":"ADR 0108 D1","message":"<data id=\"faces\">: sce:type 'map&lt;float64, bool&gt;[4]' has a map or a set whose key is no key: `float64` is no key of `map<float64, bool>[4]`: a float is no key: NaN is not equal to itself and -0.0 equals 0.0; a key is a fixed-width integer, bool, enum:<alias>, string[N], bytes[N] or a record whose every field is a key, whose equality is exact and whose every value is bounded (docs/adr/0108, D1)","actual":"map&lt;float64, bool&gt;[4]"}"#,
             ),
             (
-                // A map in an event schema's field (docs/adr/0108, D7): the
+                // A map in a wire position (docs/adr/0108, D7 and D13): the
                 // type as written is `actual`.
                 "forge/map-in-wire-position",
                 ValidationError::MapInWirePosition {
@@ -17769,7 +17769,7 @@ mod tests {
                     place: "map<uint32, bool>[4]".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:30e65a588afd39ce","code":"validation/map-in-wire-position","stage":"validation","spec":"ADR 0108 D7","message":"field 'faces': sce:type 'map&lt;uint32, bool&gt;[4]' holds `map<uint32, bool>[4]`, and a map or a set has no wire form yet, so no event schema's field, codec's entry or payload holds one (docs/adr/0108, D7): a table crosses the wire as a list of its entries","actual":"map&lt;uint32, bool&gt;[4]"}"#,
+                r#"{"v":1,"id":"fnv1a:30e65a588afd39ce","code":"validation/map-in-wire-position","stage":"validation","spec":"ADR 0108 D7","message":"field 'faces': sce:type 'map&lt;uint32, bool&gt;[4]' holds `map<uint32, bool>[4]`, and a map or a set has no wire form yet, so no payload, codec's entry, union's case, template's hole or test message holds one, nor does an event schema's field inside another type (docs/adr/0108, D7 and D13): a table crosses the wire as a list of its entries","actual":"map&lt;uint32, bool&gt;[4]"}"#,
             ),
             (
                 // A set whose order names a comparison that may fail
