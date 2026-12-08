@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine that hands its host the byte strings a stream link with no
+  receive pool carries (docs/adr/0111, D2, amendment of 2026-12-09, "A copy
+  holds the bytes it has"): it imports link_events_copied.scxml as `copied`,
+  whose user data is bounded at 262140 bytes. Under the drive a duty is lent
+  the bytes where the pump decoded them; an event posted to the machine
+  carries a copy of them on the heap, at the length the frame had. Neither
+  holds an array of the bound, so the machine's every event is a few words
+  and the machine runs on a stack far smaller than the bound. The two rows
+  that carry the header alone are counted, and the length the header stated
+  is kept of the last one asked.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_copier" initial="copying">
+  <sce:import kind="link" src="link_events_copied.scxml" as="copied"/>
+  <datamodel>
+    <data id="alive" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="asked" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="stated" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="copying">
+    <transition event="copied.alive">
+      <assign location="alive" expr="alive + 1"/>
+    </transition>
+    <transition event="copied.asked">
+      <assign location="asked" expr="asked + 1"/>
+      <assign location="stated" expr="_event.data.payload_length"/>
+    </transition>
+    <transition event="copied.can">
+      <sce:action name="put_can" effect="duty">
+        <sce:arg name="can_id" expr="_event.data.can_id"/>
+        <sce:arg name="frame" expr="_event.data.frame"/>
+      </sce:action>
+    </transition>
+    <transition event="copied.data">
+      <sce:action name="forward" effect="duty">
+        <sce:arg name="source" expr="_event.data.source"/>
+        <sce:arg name="target" expr="_event.data.target"/>
+        <sce:arg name="user_data" expr="_event.data.user_data"/>
+      </sce:action>
+    </transition>
+    <transition event="stop" target="stopped"/>
+  </state>
+  <final id="stopped"/>
+</scxml>
