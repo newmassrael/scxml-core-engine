@@ -1564,32 +1564,6 @@ impl Held {
         )
     }
 
-    /// The map or the set a value of this kind is or holds, at any depth, a
-    /// list's elements included, in the words a refusal names it by; none for
-    /// a kind that holds none. The model holds a map and a set in the order
-    /// their keys were first put (docs/adr/0108, D2), which is no part of
-    /// whether two of them hold the same entries, so a value that holds one
-    /// is compared by nothing but a test against `null`.
-    pub fn keyed_collection(&self) -> Option<&'static str> {
-        match self {
-            Held::Map { .. } => Some("a map"),
-            Held::Set { .. } => Some("a set"),
-            Held::Integer(_)
-            | Held::Boolean
-            | Held::Enum { .. }
-            | Held::Text { .. }
-            | Held::Bytes { .. } => None,
-            Held::List { elem, .. } | Held::Optional(elem) => elem.keyed_collection(),
-            Held::Record { fields, .. } => {
-                fields.iter().find_map(|(_, held)| held.keyed_collection())
-            }
-            Held::Union { cases, .. } => cases
-                .iter()
-                .flat_map(|case| case.fields.iter().flatten())
-                .find_map(|(_, held)| held.keyed_collection()),
-        }
-    }
-
     /// The list, the map or the set a value of this kind is or holds, at any
     /// depth, in the words a refusal names it by; none for a kind that holds
     /// none.
