@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# A C++ machine over a C11 seam body, in Bazel (docs/adr/0111, the amendments of
+# 2026-12-08): built by scripts/smoke_bazel_consumer.sh through the checkout's
+# channel, the one that provides the C runtimes and the rules of
+# @sce//:sce_codegen.bzl. The smoke places beside this file what the two
+# libraries are generated from and compiled with, each from its one place in
+# the tree: the documents stock, label, shop and desk
+# (backends/rust/seam-conformance/documents) and the bodies of the two seams
+# (tests/integration/seam_call/seam_bodies.h and .c), and it declares the two
+# plans in the consumer's MODULE.bazel. No generated file is named here.
+#
+# Not built where the toolchain's C compiler reads no 128-bit integer (MSVC):
+# the checked call under a seam's entry reads a contract's integers in one
+# (`sce/seam_call.h`), and the smoke leaves the package out there and says so.
+
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load("@sce//:sce_codegen.bzl", "sce_c11_library", "sce_generated_library")
+load("@seam_bodies_plan//:plan.bzl", SEAM_BODIES = "PLAN")
+load("@seam_machines_plan//:plan.bzl", SEAM_MACHINES = "PLAN")
+
+# The seams' C11 headers, their bodies and the definitions of their entries:
+# ISO C11 with no extension of the compiler's, and every warning an error. The
+# one 128-bit integer on this path is the type `sce/seam_call.h` names under
+# `__extension__`, so a bare `__int128` in a runtime header or in generated
+# C11 fails here under -Wpedantic.
+sce_generated_library(
+    name = "seam_bodies",
+    srcs = ["seam_bodies.c"],
+    hdrs = ["seam_bodies.h"],
+    copts = [
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "-Wpedantic",
+        "-Werror",
+    ],
+    plan = SEAM_BODIES,
+)
+
+# The machines shop and desk as C++, whose headers the probe includes.
+sce_generated_library(
+    name = "seam_machines",
+    plan = SEAM_MACHINES,
+    deps = ["@sce//:sce_base"],
+)
+
+# The C++ program links the C library and reads the C++ forge runtime alone:
+# the C runtimes are implementation dependencies of seam_bodies.
+cc_binary(
+    name = "seam_probe",
+    srcs = ["seam_probe.cpp"],
+    copts = [
+        "-std=c++17",
+        "-Wall",
+        "-Werror",
+    ],
+    deps = [
+        ":seam_bodies",
+        ":seam_machines",
+        "@sce//:sce_base",
+    ],
+)
+
+# What Bazel has to refuse, each held to its refusal by the smoke, and
+# `manual` so that no wildcard build asks for one.
+#
+# A cc target that names a C runtime among its deps: the runtime carries no
+# CcInfo, so its include root reaches no target through one.
+cc_library(
+    name = "a_cc_target_that_names_a_c_runtime",
+    hdrs = ["seam_bodies.h"],
+    tags = ["manual"],
+    deps = ["@sce//:sce_forge_runtime_c"],
+)
+
+# A library that is handed the C forge runtime and depends on the C++ one:
+# one library reads one of the two.
+sce_c11_library(
+    name = "a_c_library_that_brings_the_cpp_runtime",
+    hdrs = ["seam_bodies.h"],
+    tags = ["manual"],
+    deps = ["@sce//:sce_core"],
+)

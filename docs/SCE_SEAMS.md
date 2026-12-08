@@ -765,8 +765,12 @@ entries of ADR 0111 D6 ("Amendment, 2026-12-06: the build entry"), which take a 
   bound, each entry passed to every generation of the call as `--limit`, or `LIMITS_FILE file` for the build's limits
   file, passed as `--limits`. `LANGUAGE cpp` is refused for a seam, as
   every backend but Rust and C11 refuses one.
+- **Bazel**: the repository rule `sce_codegen_plan` of `scripts/sce_repo.bzl` and the macro `sce_generated_library` of
+  `@sce//:sce_codegen.bzl`, through the checkout's channel (ADR 0111, the amendments of 2026-12-08). The plan is
+  declared once, in the consumer's MODULE.bazel or WORKSPACE, with the generator as a file, the documents, the language
+  and the limits (`limits = ["label_max=16"]`); a BUILD file loads its `PLAN` and names no generated file.
 
-`tests/seam_consumer` is the worked example of both entries. Its statechart `documents/kiosk.scxml` imports the seam
+`tests/seam_consumer` is the worked example of the first two. Its statechart `documents/kiosk.scxml` imports the seam
 `documents/dispenser.scxml`, whose label is a `string[label_max=8]`, and the consumer gives `label_max` 16. Its crate's
 `build.rs` generates the statechart and the seam it imports:
 
@@ -839,6 +843,57 @@ target_link_libraries(static_datamodel_generated_cpp_test PRIVATE static_datamod
 
 The seam's document is given to `LANGUAGE c11` alone; the machine's generation reads it as the import it is and
 writes no file for it.
+
+The same program in Bazel is the package `tests/bazel_consumer/seam`, which `scripts/smoke_bazel_consumer.sh` builds and
+runs (`scripts/gate embed-vendor`). Two plans are declared, the seams as C11 and the machines that import them as C++,
+each machine's plan naming the seam it reads among its `imports`:
+
+```python
+sce_codegen_plan(
+    name = "seam_bodies_plan",
+    codegen = "@sce_codegen//:sce-codegen",
+    documents = ["//seam:stock.scxml", "//seam:label.scxml"],
+    language = "c11",
+)
+
+sce_codegen_plan(
+    name = "seam_machines_plan",
+    codegen = "@sce_codegen//:sce-codegen",
+    documents = ["//seam:shop.scxml", "//seam:desk.scxml"],
+    imports = ["//seam:stock.scxml", "//seam:label.scxml"],
+    language = "cpp",
+)
+```
+
+and the package compiles each plan's files into a library:
+
+```python
+load("@sce//:sce_codegen.bzl", "sce_generated_library")
+load("@seam_bodies_plan//:plan.bzl", SEAM_BODIES = "PLAN")
+load("@seam_machines_plan//:plan.bzl", SEAM_MACHINES = "PLAN")
+
+sce_generated_library(
+    name = "seam_bodies",
+    srcs = ["seam_bodies.c"],
+    hdrs = ["seam_bodies.h"],
+    copts = ["-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror"],
+    plan = SEAM_BODIES,
+)
+
+sce_generated_library(
+    name = "seam_machines",
+    plan = SEAM_MACHINES,
+    deps = ["@sce//:sce_base"],
+)
+```
+
+The C library is handed the C forge runtime and the C seam runtime as implementation dependencies, so the C++ program
+that links it reads the C++ forge runtime alone. The C runtimes are no cc target in Bazel: the `deps` of a `cc_library`
+or a `cc_binary` refuse `@sce//:sce_forge_runtime_c`, and C written by hand against a runtime's headers, with no plan,
+is a `sce_c11_library` of the same file. Bazel 7 reads `implementation_deps` under
+`--experimental_cc_implementation_deps`, which the consumer states in its `.bazelrc`. A statechart that starts a child
+machine, a C11 machine that needs a compiled tier of the C runtime, and the packaged `embed/` tree are not served by
+these rules yet (the amendment's order).
 
 The generated unit's `source-hash` folds the document, every document it imports and the limits, and the judge of seams
 holds the unit a body compiles against to it (section 6.1).

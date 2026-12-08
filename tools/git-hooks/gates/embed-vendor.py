@@ -20,7 +20,18 @@
               "backends/cpp/forge-runtime/include/**",
               "scripts/smoke_bazel_consumer.sh", "scripts/sce_repo.bzl",
               "scripts/sce_codegen.bzl",
-              "scripts/lib/bazel_pins.sh", "tests/bazel_consumer/**"],
+              "scripts/lib/bazel_pins.sh", "tests/bazel_consumer/**",
+              # What the Bazel smoke's package //seam is generated from and
+              # compiled with (scripts/smoke_bazel_consumer.sh): the C runtimes
+              # the checkout's channel provides, the documents of two seams and
+              # the machines that import them, the seams' bodies, and the
+              # locator of the generator its plans are asked of.
+              "backends/c/runtime/include/**",
+              "backends/c/runtime/seams/generated/**",
+              "backends/c/forge-runtime/include/**",
+              "backends/rust/seam-conformance/documents/**",
+              "tests/integration/seam_call/**",
+              "scripts/lib/sce_codegen.sh"],
     # The most expensive gate in the set: three scratch-directory builds,
     # one of which packages embed/ from scratch and builds a consumer
     # against it.

@@ -2099,6 +2099,17 @@ reads, with no word from the build. Each decision is recorded here.
   declared for. It takes writing the name of a target no document mentions. Bazel 7 reads `implementation_deps` under
   `--experimental_cc_implementation_deps` and refuses the attribute without it, so a consumer on Bazel 7 states the flag
   once in its `.bazelrc`.
+- **The consumer smoke holds the entry and the structure.** `tests/bazel_consumer/seam` is the program of
+  `AStatechartCallsASeamTest` in Bazel: the machines shop and desk as C++ over the seams stock and label as a C11
+  library with their bodies, each library a `sce_generated_library` of a plan the consumer's MODULE.bazel declares, and
+  no generated file named. `scripts/smoke_bazel_consumer.sh` builds and runs it through the checkout's channel at the
+  pinned Bazel, with the consumer's `.bazelrc` stating the flag Bazel 7 needs. The C library is compiled as ISO C11 with
+  `-Wall -Wextra -Wpedantic -Werror`, and the runtimes' headers are read as its own: the one 128-bit integer on that
+  path is the type `sce/seam_call.h` names under `__extension__`, and a bare `__int128`, which only a proof harness
+  spells, would fail it. The smoke also asks Bazel for a `cc_library` that names `@sce//:sce_forge_runtime_c` among its
+  `deps` and for a `sce_c11_library` that depends on `@sce//:sce_core`, and fails unless each is refused with the words
+  of its refusal. Where the toolchain's C compiler reads no 128-bit integer (MSVC) the package is not built, and the
+  smoke's verdict says so.
 
 Both builds hold the two runtimes apart by structure because ten of the C forge runtime's 26 headers have the names of
 ten of the C++ forge runtime's 24: `algorithm.h`, `broadcast_log.h`, `broadcast_log_narrow.h`, `cbor.h`, `codec.h`,
