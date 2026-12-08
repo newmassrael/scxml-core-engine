@@ -955,10 +955,14 @@ fn derived(
         // arm's is an [`UnknownTag`], which holds no other (docs/adr/0065 §6 R3).
         // A flag of a disjunction is the value its arm gives it, one bit
         // (docs/adr/0065 §6 R4c).
+        // A fixed value is the declaration's (docs/adr/0100 §3): the encode
+        // writes a constant the parser held to the element's width, and no
+        // value says anything it could disagree with.
         Derivation::ArmOf { .. }
         | Derivation::VariantTag { .. }
         | Derivation::ParentTag { .. }
-        | Derivation::ChainContinuation { .. } => return,
+        | Derivation::ChainContinuation { .. }
+        | Derivation::Fixed { .. } => return,
     };
 
     // Several sources of one number agree, or no frame says all of them.

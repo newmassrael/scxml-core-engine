@@ -6,9 +6,15 @@
 //! value to the element's width and the element to the kinds that take one,
 //! refuses `fixed` beside `value=` and a gate that reads a fixed flag; a field of
 //! an enum is fixed to one of the enum's variants; a peek-byte parent's arm is
-//! held to the flag its body fixes. Every backend refuses a codec that fixes a
+//! held to the flag its body fixes. The roles derive a fixed element from its
+//! declaration alone, the encode plan writes it and holds no element of it,
+//! and no refusal of the encode names it; an element another declaration
+//! derives takes no fixed value. Every backend refuses a codec that fixes a
 //! value by name until it prints one.
 
+use sce_build::forge::codec_roles::{self, Derivation, ElementId};
+use sce_build::forge::codec_totality;
+use sce_build::forge::encode_plan::{Derive, EncodePlan};
 use sce_build::forge::error::{ForgeError, ValidationError};
 use sce_build::forge::model::{CodecField, CodecModel, ForgeDocument};
 use sce_build::generator::Language;
@@ -597,4 +603,460 @@ fn a_fixed_value_is_on_the_page_as_the_author_spelled_it() {
     let refused = sce_build::forge::unpseudo::parse(&page.replace("fixed 300", "fixed many"))
         .expect_err("a fixed value is a number");
     assert!(refused.why.contains("is not a fixed value"), "{refused:?}");
+}
+
+/// Turns red where `classify_with` stops deriving what `fixed_values` reads,
+/// where `codec_totality::derived` refuses at a fixed element, or where
+/// `encode_plan::derivations` plans it as anything but `Derive::Fixed`.
+#[test]
+fn a_fixed_element_is_derived_from_its_declaration_and_refuses_nothing() {
+    let model = parse(&codec(FRAME)).expect("the frame parses");
+    let roles = codec_roles::classify(&model, &[]);
+    let flag = |name: &str| ElementId::Flag {
+        field: "header".to_string(),
+        flag: name.to_string(),
+    };
+    let derived: Vec<(ElementId, Vec<Derivation>)> = roles
+        .derived()
+        .map(|(id, by)| (id.clone(), by.to_vec()))
+        .collect();
+    assert_eq!(
+        derived,
+        vec![
+            (flag("mid"), vec![Derivation::Fixed { value: 0x1D }]),
+            (
+                ElementId::Field("version".to_string()),
+                vec![Derivation::Fixed { value: 300 }]
+            ),
+            (
+                ElementId::Field("start".to_string()),
+                vec![Derivation::Fixed { value: 0x7E }]
+            ),
+        ],
+        "{}",
+        roles.table()
+    );
+    let table = roles.table();
+    for row in [
+        "header.mid  derived  fixed(0x1d)",
+        "version     derived  fixed(0x12c)",
+        "header.ack  presented",
+        "payload     presented",
+    ] {
+        assert!(table.contains(row), "{row:?} is a row of:\n{table}");
+    }
+    assert!(roles.ambiguous().is_empty(), "{table}");
+    assert!(roles.fixed_and_derived().is_empty(), "{table}");
+    // The carrier is the value's, less the flag the document fixes; a field
+    // fixed whole is no element of the value.
+    assert!(codec_totality::presented(&roles, field(&model, "header")));
+    for fixed in ["version", "start"] {
+        assert!(
+            !codec_totality::presented(&roles, field(&model, fixed)),
+            "{fixed}"
+        );
+        assert!(
+            !codec_totality::stated(&model, &roles, field(&model, fixed)),
+            "{fixed}: a constant is stated by no source"
+        );
+    }
+
+    // No value says a fixed element, so the encode refuses none at one.
+    let totality = codec_totality::analyse(&model, &mut codec_totality::Resolved(&[]));
+    for element in ["header.mid", "version", "start"] {
+        assert!(
+            totality.refusals().iter().all(|r| r.element != element),
+            "{element}: {:?}",
+            totality.refusals()
+        );
+    }
+
+    // The plan writes each from the declaration and presents the other two.
+    let plan = EncodePlan::of(&model, &[]);
+    let presented: Vec<&str> = plan.elements.iter().map(|e| e.field.id.as_str()).collect();
+    assert_eq!(presented, ["header", "payload"]);
+    let planned: Vec<(String, u64)> = plan
+        .derivations
+        .iter()
+        .filter_map(|d| match &d.by {
+            Derive::Fixed { value } => Some((d.element.to_string(), *value)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        planned,
+        [
+            ("header.mid".to_string(), 0x1D),
+            ("version".to_string(), 300),
+            ("start".to_string(), 0x7E)
+        ]
+    );
+    assert_eq!(plan.derivations.len(), 3, "the frame derives nothing else");
+    // A parent may set the one-bit flag the value presents, and no other.
+    let overridable: Vec<&str> = plan
+        .overridable
+        .iter()
+        .map(|(_, flag)| flag.name.as_str())
+        .collect();
+    assert_eq!(overridable, ["ack"]);
+}
+
+/// A directory of documents a test writes, removed with the value.
+struct Documents(std::path::PathBuf);
+
+impl Documents {
+    fn new(tag: &str, documents: &[(&str, String)]) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "sce_fixed_{tag}_{}_{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        for (name, text) in documents {
+            std::fs::write(dir.join(format!("{name}.scxml")), text).expect("write document");
+        }
+        Self(dir)
+    }
+}
+
+impl Drop for Documents {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A codec of one byte, `v`.
+fn leaf(name: &str) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="{name}">
+  <datamodel><sce:field id="v" sce:type="uint8" sce:byte="0" sce:bit-size="8"/></datamodel>
+</scxml>"#
+    )
+}
+
+/// What generating `xml`, named `name`, with its imports read from `base`
+/// is refused with where a declaration states an element another derives, as
+/// `(codec, element, declaration, derived_by)`.
+fn derived_twice(
+    xml: &str,
+    name: &str,
+    base: &std::path::Path,
+) -> (String, String, String, String) {
+    match refused(xml, name, Language::Python, base) {
+        ForgeError::Validation(boxed) => match *boxed {
+            ValidationError::CodecConstraintOnDerivedElement {
+                codec,
+                element,
+                declaration,
+                derived_by,
+            } => (codec, element, declaration, derived_by),
+            other => panic!("expected codec/constraint-on-derived-element, got {other:?}"),
+        },
+        other => panic!("expected codec/constraint-on-derived-element, got {other:?}"),
+    }
+}
+
+/// Whether `error` is `codec/constraint-on-derived-element`.
+fn is_derived_twice(error: &ForgeError) -> bool {
+    matches!(
+        error,
+        ForgeError::Validation(boxed)
+            if matches!(**boxed, ValidationError::CodecConstraintOnDerivedElement { .. })
+    )
+}
+
+/// Turns red where `validate_codec_fixed_values_underived` is not asked before
+/// a backend is, or `CodecRoles::fixed_and_derived` passes a field a length,
+/// a count or an encoded length names.
+#[test]
+fn a_length_a_count_and_an_encoded_length_take_no_fixed_value() {
+    let with_import = |body: &str| {
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="fixed_frame">
+  <sce:import src="codec_repeat_elem.scxml" kind="codec" as="codec_repeat_elem"/>
+  <datamodel>
+    {body}
+  </datamodel>
+</scxml>"#
+        )
+    };
+    let length = codec(
+        r#"<sce:field id="len" sce:type="uint8" sce:byte="0" sce:bit-size="8" sce:fixed="4"/>
+    <sce:field id="body" sce:type="bytes" sce:byte="1" sce:bit-size="length-ref"
+               sce:length-field="len" sce:max-size="32"/>"#,
+    );
+    assert_eq!(
+        derived_twice(&length, "fixed_frame", &resources()),
+        (
+            "fixed_frame".to_string(),
+            "the field 'len'".to_string(),
+            "sce:fixed=\"4\" on field 'len'".to_string(),
+            "the length of 'body' (sce:length-field)".to_string()
+        )
+    );
+    let count = with_import(
+        r#"<sce:field id="count" sce:type="uint8" sce:byte="0" sce:bit-size="8" sce:fixed="0x2"/>
+    <sce:repeat id="items" type="codec_repeat_elem" sce:byte="1" count="count" max-count="4"/>"#,
+    );
+    assert_eq!(
+        derived_twice(&count, "fixed_frame", &resources()),
+        (
+            "fixed_frame".to_string(),
+            "the field 'count'".to_string(),
+            "sce:fixed=\"0x2\" on field 'count'".to_string(),
+            "the count of 'items' (count=)".to_string()
+        )
+    );
+    let encoded = with_import(
+        r#"<sce:field id="inner_len" sce:type="uint8" sce:byte="0" sce:bit-size="8" sce:fixed="2"/>
+    <sce:embed id="inner" type="codec_repeat_elem" sce:byte="1" sce:length-from="inner_len"/>"#,
+    );
+    assert_eq!(
+        derived_twice(&encoded, "fixed_frame", &resources()),
+        (
+            "fixed_frame".to_string(),
+            "the field 'inner_len'".to_string(),
+            "sce:fixed=\"2\" on field 'inner_len'".to_string(),
+            "the encoded length of 'inner' (sce:length-from)".to_string()
+        )
+    );
+    // The refusal is placed at the row that fixes the field, and says which
+    // two declarations to choose between.
+    let located = sce_build::compile_forge_with_imports(
+        &length,
+        sce_build::DocumentLabel::symmetric("fixed_frame"),
+        Language::Python,
+        &resources(),
+        &options(Language::Python),
+    )
+    .err()
+    .expect("a fixed length field is refused");
+    assert_eq!(located.location.line, Some(4), "on the field 'len'");
+    match located.error {
+        ForgeError::Validation(boxed) => assert_eq!(
+            boxed.to_string(),
+            "codec 'fixed_frame': sce:fixed=\"4\" on field 'len' states the field 'len', and \
+             the length of 'body' (sce:length-field) derives it; an element one declaration \
+             derives is stated by no other, so remove one of the two"
+        ),
+        other => panic!("expected codec/constraint-on-derived-element, got {other:?}"),
+    }
+}
+
+/// A variant on `{tag}` over a header of `{flags}` and a field `kind` of
+/// `{kind}`, its arms three leaves and a catch-all.
+fn tagged(tag: &str, flags: &str, kind: &str) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="tagged">
+  <sce:import src="one.scxml" kind="codec" as="one"/>
+  <sce:import src="two.scxml" kind="codec" as="two"/>
+  <sce:import src="other.scxml" kind="codec" as="other"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      {flags}
+    </sce:flags>
+    <sce:field id="kind" sce:type="uint8" sce:byte="1" sce:bit-size="8"{kind}/>
+    <sce:variant {tag}>
+      <sce:arm value="0x21" type="one" default="true"/>
+      <sce:arm value="0x42" type="two"/>
+      <sce:default type="other"/>
+    </sce:variant>
+  </datamodel>
+</scxml>"#
+    )
+}
+
+/// Turns red where `CodecRoles::fixed_and_derived` passes a tag field, a flag
+/// a tag covers or a flag of a carrier that is the tag whole, or refuses a
+/// flag the tag leaves out.
+#[test]
+fn a_variants_tag_and_the_flags_it_covers_take_no_fixed_value() {
+    let docs = Documents::new(
+        "tag",
+        &[
+            ("one", leaf("one")),
+            ("two", leaf("two")),
+            ("other", leaf("other")),
+        ],
+    );
+    let flags = |m: &str, z: &str| {
+        format!(
+            r#"<sce:flag name="id" bit="0" width="4"/>
+      <sce:flag name="M" bit="4"{m}/>
+      <sce:flag name="enc" bit="5" width="2"/>
+      <sce:flag name="Z" bit="7"{z}/>"#
+        )
+    };
+    let by_tag = "the tag of the codec's variant".to_string();
+    let codec_name = "tagged".to_string();
+
+    // The tag is a field of its own.
+    let own = tagged(r#"tag="kind""#, &flags("", ""), r#" sce:fixed="0x21""#);
+    assert_eq!(
+        derived_twice(&own, "tagged", &docs.0),
+        (
+            codec_name.clone(),
+            "the field 'kind'".to_string(),
+            "sce:fixed=\"0x21\" on field 'kind'".to_string(),
+            by_tag.clone()
+        )
+    );
+    // The tag is the header with Z left out: M is the arm's.
+    let masked = r#"tag="header" tag-except="header.Z""#;
+    let covered = tagged(masked, &flags(r#" fixed="0""#, ""), "");
+    let on_m = (
+        codec_name.clone(),
+        "the flag 'header.M'".to_string(),
+        "fixed=\"0\" on <sce:flag name='M'>".to_string(),
+        by_tag.clone(),
+    );
+    assert_eq!(derived_twice(&covered, "tagged", &docs.0), on_m);
+    // The tag is the header whole: every flag of it is the arm's.
+    let whole = tagged(r#"tag="header""#, &flags(r#" fixed="0""#, ""), "");
+    assert_eq!(derived_twice(&whole, "tagged", &docs.0), on_m);
+
+    // Z is left out of the tag and keeps its role: fixing it is one statement.
+    let excepted = tagged(masked, &flags("", r#" fixed="1""#), "");
+    let model = parse(&excepted).expect("a flag the tag leaves out parses fixed");
+    let roles = codec_roles::classify(&model, &[]);
+    assert!(roles.fixed_and_derived().is_empty(), "{}", roles.table());
+    assert_eq!(
+        roles
+            .derived()
+            .find(|(id, _)| id.to_string() == "header.Z")
+            .map(|(_, by)| by.to_vec()),
+        Some(vec![Derivation::Fixed { value: 1 }])
+    );
+    let error = refused(&excepted, "tagged", Language::Swift, &docs.0);
+    assert!(!is_derived_twice(&error), "{error:?}");
+}
+
+/// Turns red where `validate_codec_fixed_values_underived` classifies without
+/// the imports, which is where a dispatch is declared.
+#[test]
+fn a_dispatched_flag_takes_no_fixed_value() {
+    let by_enc = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="by_enc">
+  <sce:import src="one.scxml" kind="codec" as="one"/>
+  <sce:import src="two.scxml" kind="codec" as="two"/>
+  <sce:import src="three.scxml" kind="codec" as="three"/>
+  <datamodel>
+    <sce:variant>
+      <sce:arm value="0x0" type="one" default="true"/>
+      <sce:arm value="0x1" type="two"/>
+      <sce:arm value="0x2" type="three"/>
+    </sce:variant>
+  </datamodel>
+</scxml>"#;
+    let docs = Documents::new(
+        "dispatch",
+        &[
+            ("one", leaf("one")),
+            ("two", leaf("two")),
+            ("three", leaf("three")),
+            ("by_enc", by_enc.to_string()),
+        ],
+    );
+    let parent = |enc: &str| {
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="dispatching">
+  <sce:import src="one.scxml" kind="codec" as="one"/>
+  <sce:import src="by_enc.scxml" kind="codec" as="body">
+    <sce:variant-dispatch flag="hdr.enc"/>
+  </sce:import>
+  <sce:import src="by_enc.scxml" kind="codec" as="fallback">
+    <sce:variant-dispatch flag="hdr.alt"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="hdr" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="enc" bit="0" width="2"{enc}/>
+      <sce:flag name="alt" bit="2" width="2"/>
+    </sce:flags>
+    <sce:field id="kind" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+    <sce:variant tag="kind">
+      <sce:arm value="0x1" type="one" default="true"/>
+      <sce:arm value="0x2" type="body"/>
+      <sce:default type="fallback"/>
+    </sce:variant>
+  </datamodel>
+</scxml>"#
+        )
+    };
+    assert_eq!(
+        derived_twice(&parent(r#" fixed="1""#), "dispatching", &docs.0),
+        (
+            "dispatching".to_string(),
+            "the flag 'hdr.enc'".to_string(),
+            "fixed=\"1\" on <sce:flag name='enc'>".to_string(),
+            "the dispatch of '<arm 0x2>' (<sce:variant-dispatch>)".to_string()
+        )
+    );
+    // The same document with the flag left to the dispatch states it once.
+    if let Err(located) = sce_build::compile_forge_with_imports(
+        &parent(""),
+        sce_build::DocumentLabel::symmetric("dispatching"),
+        Language::Rust,
+        &docs.0,
+        &options(Language::Rust),
+    ) {
+        assert!(!is_derived_twice(&located.error), "{:?}", located.error);
+    }
+}
+
+/// Turns red where `validate_cross_codec_chain_end_unfixed` is not asked, or
+/// reads the flag's `value` and not what the entry fixes.
+#[test]
+fn a_chain_does_not_end_on_a_flag_its_entry_fixes() {
+    let entry = |more: &str| {
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="entry">
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="id" bit="0" width="4"/>
+      <sce:flag name="more" bit="7"{more}/>
+    </sce:flags>
+    <sce:field id="v" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+  </datamodel>
+</scxml>"#
+        )
+    };
+    let message = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="message">
+  <sce:import src="entry.scxml" kind="codec" as="entry"/>
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="exts" type="entry" sce:byte="1"
+                   terminate-on="entry-flag" entry-flag-name="more"/>
+  </datamodel>
+</scxml>"#;
+    let docs = Documents::new("chain_end", &[("entry", entry(r#" fixed="1""#))]);
+    assert_eq!(
+        derived_twice(message, "message", &docs.0),
+        (
+            "message".to_string(),
+            "the flag 'header.more' of 'entry'".to_string(),
+            "<sce:tlv-chain id='exts' entry-flag-name=\"more\">".to_string(),
+            "fixed=\"1\" on <sce:flag name='more'> of 'entry'".to_string()
+        )
+    );
+    // A flag of the entry the chain does not end on is the entry's to fix.
+    let docs = Documents::new(
+        "chain_other",
+        &[(
+            "entry",
+            entry("").replace(
+                r#"<sce:flag name="id" bit="0" width="4"/>"#,
+                r#"<sce:flag name="id" bit="0" width="4" fixed="0x3"/>"#,
+            ),
+        )],
+    );
+    let error = refused(message, "message", Language::Swift, &docs.0);
+    assert!(!is_derived_twice(&error), "{error:?}");
 }

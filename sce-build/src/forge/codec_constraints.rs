@@ -20,7 +20,10 @@
 //! - every use of an imported codec as a body, an embed, an arm or the default
 //!   arm, with the flag a `<sce:variant-dispatch>` on its import names there
 //!   ([`body_uses`]), and how an arm's use comes by those bits
-//!   ([`DispatchBits`]).
+//!   ([`DispatchBits`]);
+//! - each element the document fixes, a whole field or a flag of a carrier,
+//!   with the one value every frame holds in it ([`fixed_values`]), and the
+//!   bits of a carrier its fixed flags hold together ([`fixed_flag_bits`]).
 
 use crate::forge::model::{CodecField, CodecModel, FlagDef, VariantArm};
 
@@ -525,6 +528,95 @@ impl TagPartition {
     }
 }
 
+/// An element the document fixes (docs/adr/0100 §3): a whole field
+/// (`sce:fixed`) or a flag of a carrier (`fixed`), and the one value every
+/// frame holds in it. The encode writes the value, the decode refuses a frame
+/// that holds another, and no form of the value holds a member of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixedValue {
+    /// The fixed field, or the carrier of the fixed flag.
+    pub field: String,
+    /// The fixed flag of the carrier; `None` where the field is fixed whole.
+    pub flag: Option<String>,
+    /// The one value every frame holds in the element.
+    pub value: u64,
+}
+
+impl FixedValue {
+    /// The element as a refusal names it: `the field 'start'`, or
+    /// `the flag 'header.mid'`.
+    pub fn label(&self) -> String {
+        match &self.flag {
+            Some(flag) => format!("the flag '{}.{flag}'", self.field),
+            None => format!("the field '{}'", self.field),
+        }
+    }
+
+    /// The attribute that fixes the element, as its author wrote it:
+    /// `sce:fixed` on a field, `fixed` on a flag.
+    pub fn attribute(&self) -> &'static str {
+        match self.flag {
+            Some(_) => "fixed",
+            None => "sce:fixed",
+        }
+    }
+}
+
+/// Every element of `model` the document fixes, in wire order: a field fixed
+/// whole, and each fixed flag of a carrier in the order the carrier declares
+/// them. The one reading of `sce:fixed` and `fixed` (docs/adr/0100 §3, §7):
+/// the roles derive each of these, a backend that prints none refuses the
+/// first by name, and a decode holds a frame to each.
+pub fn fixed_values(model: &CodecModel) -> Vec<FixedValue> {
+    let mut fixed = Vec::new();
+    for field in &model.fields {
+        if let Some(value) = field.fixed {
+            fixed.push(FixedValue {
+                field: field.id.clone(),
+                flag: None,
+                value,
+            });
+        }
+        for flag in &field.flags {
+            if let Some(value) = flag.fixed {
+                fixed.push(FixedValue {
+                    field: field.id.clone(),
+                    flag: Some(flag.name.clone()),
+                    value,
+                });
+            }
+        }
+    }
+    fixed
+}
+
+/// The bits of a carrier its fixed flags hold, and what every frame holds in
+/// them (docs/adr/0100 §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FixedFlagBits {
+    /// The bits the fixed flags occupy, their union: never zero.
+    pub mask: u64,
+    /// The value of those bits in the carrier's integer value, each flag's
+    /// fixed value at its place; no bit outside `mask` is set.
+    pub value: u64,
+}
+
+/// The bits of `carrier` its fixed flags hold together, or `None` where it
+/// fixes no flag: a decode holds a frame to `carrier & mask == value` in one
+/// comparison, and an encode writes `value` into `mask` whatever the value
+/// presents there.
+pub fn fixed_flag_bits(carrier: &CodecField) -> Option<FixedFlagBits> {
+    let mut bits = FixedFlagBits { mask: 0, value: 0 };
+    for flag in &carrier.flags {
+        if let Some(fixed) = flag.fixed {
+            let range = flag_bits(flag.bit, flag.width);
+            bits.mask |= range;
+            bits.value |= fixed.checked_shl(flag.bit).unwrap_or(0) & range;
+        }
+    }
+    (bits.mask != 0).then_some(bits)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -792,5 +884,76 @@ mod tests {
             index: 1,
         };
         assert_eq!(partition.dispatch_bits(&embed, "header", enc), None);
+    }
+
+    /// A header that fixes its message id and a reserved bit, a start byte
+    /// fixed whole, and one field the value states.
+    fn fixed_frame() -> CodecModel {
+        codec(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                     sce:kind="codec" sce:default-endian="big" name="fixed_frame">
+              <datamodel>
+                <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+                  <sce:flag name="mid" bit="0" width="5" fixed="0x1D"/>
+                  <sce:flag name="ack" bit="5"/>
+                  <sce:flag name="reserved" bit="7" fixed="0"/>
+                </sce:flags>
+                <sce:field id="start" sce:type="uint8" sce:byte="1" sce:bit-size="8" sce:fixed="0x7E"/>
+                <sce:field id="payload" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
+              </datamodel>
+            </scxml>"#,
+        )
+    }
+
+    #[test]
+    fn the_fixed_values_are_each_flag_and_each_field_the_document_fixes() {
+        let fixed = fixed_values(&fixed_frame());
+        let element = |field: &str, flag: Option<&str>, value: u64| FixedValue {
+            field: field.to_string(),
+            flag: flag.map(str::to_string),
+            value,
+        };
+        assert_eq!(
+            fixed,
+            vec![
+                element("header", Some("mid"), 0x1D),
+                element("header", Some("reserved"), 0),
+                element("start", None, 0x7E),
+            ]
+        );
+        assert_eq!(fixed[0].label(), "the flag 'header.mid'");
+        assert_eq!(fixed[0].attribute(), "fixed");
+        assert_eq!(fixed[2].label(), "the field 'start'");
+        assert_eq!(fixed[2].attribute(), "sce:fixed");
+        // A document that fixes nothing has none.
+        let plain = CodecModel {
+            fields: vec![header()],
+            ..fixed_frame()
+        };
+        assert!(fixed_values(&plain).is_empty());
+    }
+
+    #[test]
+    fn a_carrier_holds_its_fixed_flags_in_one_mask_and_one_value() {
+        let model = fixed_frame();
+        let field = |id: &str| {
+            model
+                .fields
+                .iter()
+                .find(|f| f.id == id)
+                .expect("the frame has the field")
+        };
+        // `mid` is bits 0..5 and `reserved` bit 7; `ack` is the value's.
+        assert_eq!(
+            fixed_flag_bits(field("header")),
+            Some(FixedFlagBits {
+                mask: 0x9f,
+                value: 0x1d
+            })
+        );
+        // A field fixed whole fixes no flag, and neither does a carrier whose
+        // flags the value states.
+        assert_eq!(fixed_flag_bits(field("start")), None);
+        assert_eq!(fixed_flag_bits(&header()), None);
     }
 }

@@ -7451,6 +7451,10 @@ impl<'a> Plan<'a> {
                 // The end flag of a chain is the entries' to set, as each is
                 // written (`streamed`), and no value of this codec's own.
                 Derive::ChainContinuation => {}
+                Derive::Fixed { .. } => unreachable!(
+                    "`{id}`: a codec that fixes a value is refused by name before it is \
+                     printed (`prints_fixed_value`)"
+                ),
             }
         }
         derived.close(self, lines);

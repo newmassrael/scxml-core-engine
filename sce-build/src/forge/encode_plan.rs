@@ -18,7 +18,8 @@
 //! - the arms of the codec's variant;
 //! - the derivations: each derived element and how the encode computes it
 //!   ([`Derive`]), a number by what it measures and how it goes into the
-//!   element that holds it;
+//!   element that holds it, and a fixed value by the declaration alone
+//!   (docs/adr/0100 §3);
 //! - of a CBOR map, the tree over the type of each entry ([`CborShape`]) and
 //!   every order its maps are written in (docs/adr/0101, section 5.1).
 
@@ -437,6 +438,13 @@ pub enum Derive<'m> {
     /// The flag a chain's entry is closed by, which the chain sets on each
     /// entry as it writes it, and which is no value of this codec's own.
     ChainContinuation,
+    /// The one value the document fixes the element to (docs/adr/0100 §3):
+    /// the encode writes it, whatever the value holds, and the decode holds a
+    /// frame to it. No form of the value has a member of the element.
+    Fixed {
+        /// The value, which fits the element's width.
+        value: u64,
+    },
 }
 
 /// One arm of the codec's variant.
@@ -921,7 +929,10 @@ impl<'m> EncodePlan<'m> {
                 .measures
                 .iter()
                 .any(|measure| matches!(measure.of, Measured::ArmSays { .. })),
-            Derive::ParentTag(_) | Derive::Presence(_) | Derive::ChainContinuation => false,
+            Derive::ParentTag(_)
+            | Derive::Presence(_)
+            | Derive::ChainContinuation
+            | Derive::Fixed { .. } => false,
         });
         let checks_an_arm = self
             .input_checks
@@ -1158,6 +1169,7 @@ fn derivations<'m>(
                 }),
                 Derivation::ArmOf { gates } => arm_flag(roles, element, gates),
                 Derivation::ChainContinuation { .. } => Derive::ChainContinuation,
+                Derivation::Fixed { value } => Derive::Fixed { value: *value },
             };
             out.push(Derived {
                 element: element.clone(),

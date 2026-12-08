@@ -6630,6 +6630,12 @@ pub fn compile_forge_from_parsed(
         // covers, which would give the flag a second source.
         forge::generator::validate_cross_codec_chain_end_outside_entry_tag(m, &import_ctx)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+        // docs/adr/0100 §3: an element the document fixes is derived by no
+        // other declaration, of this document or of a chain that holds it.
+        forge::generator::validate_codec_fixed_values_underived(m, &import_ctx)
+            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+        forge::generator::validate_cross_codec_chain_end_unfixed(m, &import_ctx)
+            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         forge::codec_totality::check(m, &import_ctx)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         // A text a grammar reads (docs/adr/0163), held to its checks above, is
