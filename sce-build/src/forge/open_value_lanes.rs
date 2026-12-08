@@ -40,17 +40,33 @@ pub fn refusal(doc: &ForgeDocument, lang: Language) -> Option<GenerateError> {
     let ForgeDocument::Statechart(model) = doc else {
         return None;
     };
+    refusal_in_statechart(model, lang)
+}
+
+/// [`refusal`] of a statechart read as its model, placed on the declaration
+/// of the open value: what the gate a backend asks before it reads anything
+/// of the model returns first
+/// (`crate::generator::reject_static_datamodel_in_unsupported_lang`), so a
+/// backend names the value it cannot be handed before a type the value
+/// bounds.
+pub fn refusal_in_statechart(
+    model: &crate::model::SCXMLModel,
+    lang: Language,
+) -> Option<GenerateError> {
     if OPEN_VALUE_BACKENDS.contains(&lang) {
         return None;
     }
     let value = first_in_statechart(model)?;
-    Some(GenerateError::unsupported(format!(
-        "{} '{}': <data id=\"{}\" sce:from=\"open\">: {}",
-        doc.kind(),
-        doc.name(),
-        value.id,
-        unserved(&format!("the {} backend", language_wire_name(lang)))
-    )))
+    Some(GenerateError::unsupported_at(
+        format!(
+            "{} '{}': <data id=\"{}\" sce:from=\"open\">: {}",
+            crate::forge::model::ForgeKind::Statechart,
+            model.name,
+            value.id,
+            unserved(&format!("the {} backend", language_wire_name(lang)))
+        ),
+        value.source_location.clone(),
+    ))
 }
 
 /// The sentence of the refusal of an open value by `lane` (`the kotlin
