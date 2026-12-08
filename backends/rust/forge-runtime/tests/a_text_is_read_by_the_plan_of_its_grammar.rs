@@ -14,8 +14,8 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 use sce_forge_runtime::grammar::text::{
-    decimal, disagrees, hex, read, text, workspace_bytes, Alternative, Bind, Code, Fault, List,
-    Node, Plan, Point, Refusal, Table, Tabulated, Terminal, END,
+    decimal, disagrees, hex, longest_text, read, read_in, text, workspace_bytes, Alternative, Bind,
+    Code, Fault, List, Node, Plan, Point, Refusal, Table, Tabulated, Terminal, Workspace, END,
 };
 use sce_forge_runtime::grammar::Step;
 use sce_portable_bytes::{BoundedList, Inline, SceString};
@@ -571,6 +571,78 @@ fn steps_shorter_than_the_plan_are_a_defect_of_the_call() {
     let _ = read(&plan, "1.0.0", &mut [], &mut steps, &mut version);
 }
 
+/// docs/adr/0208: the longest text a workspace's tables serve is the greatest
+/// length whose tables fit them, every length where no point is tabulated, and
+/// none where the tables hold less than the empty text's. Turns red if
+/// `longest_text` names a length one byte off either way.
+#[test]
+fn the_longest_text_a_workspace_serves_is_the_last_whose_tables_fit() {
+    for states in 1..=20 {
+        for tabulated in 0..=3 {
+            for tables in tabulated..tabulated + 40 {
+                let longest = longest_text(tables, states, tabulated)
+                    .expect("the tables hold the empty text's");
+                assert!(
+                    workspace_bytes(longest, states, tabulated) <= tables,
+                    "{states} states, {tabulated} points, {tables} bytes: {longest} fits"
+                );
+                assert!(
+                    workspace_bytes(longest + 1, states, tabulated) > tables,
+                    "{states} states, {tabulated} points, {tables} bytes: {longest} is the last"
+                );
+            }
+        }
+    }
+    assert_eq!(longest_text(0, 3, 1), None);
+    assert_eq!(longest_text(0, 0, 0), Some(usize::MAX));
+}
+
+/// docs/adr/0208: a read in a workspace the caller holds reads every text its
+/// tables serve as `read` reads it, and refuses a longer one as too long at the
+/// longest it serves, naming the whole value and reading nothing. Turns red if
+/// `read_in` reads past its tables, refuses a text that fits, or names another
+/// bound, offset or place.
+#[test]
+fn a_workspace_reads_the_texts_its_tables_serve_and_refuses_a_longer_one() {
+    let plan = version_plan();
+    let mut workspace = Workspace::<64, 3>::new();
+    let longest = longest_text(64, plan.tabulated_states, plan.tabulated)
+        .expect("the tables hold the empty text's");
+    assert!(longest > 16, "the tables serve a text of {longest} bytes");
+
+    let text = "1.4.0-beta.2+build.7";
+    let mut version = Version::default();
+    assert_eq!(
+        read_in(&plan, text, &mut workspace, &mut version).map_err(said),
+        Ok(())
+    );
+    assert_eq!(Ok(version), read_version(&plan, text));
+
+    // The longest text the tables serve is read: its identifier passes the
+    // bound of 8 the binder holds it to, refused at its own offset.
+    let fits = format!("1.0.0-{}", "a".repeat(longest - 6));
+    assert_eq!(
+        read_in(&plan, &fits, &mut workspace, &mut Version::default()).map_err(said),
+        Err((Code::TooLong, 6, "/pre/0/text".to_string(), Some(8)))
+    );
+    // One byte more is past the tables, refused before anything is read.
+    let past = format!("1.0.0-{}", "a".repeat(longest - 5));
+    let mut untouched = Version::default();
+    assert_eq!(
+        read_in(&plan, &past, &mut workspace, &mut untouched).map_err(said),
+        Err((Code::TooLong, longest, String::new(), Some(longest)))
+    );
+    assert_eq!(untouched, Version::default(), "nothing was read");
+}
+
+#[test]
+#[should_panic(expected = "disagrees")]
+fn a_workspace_shallower_than_the_plan_is_a_defect_of_the_call() {
+    let plan = version_plan();
+    let mut workspace = Workspace::<64, 2>::new();
+    let _ = read_in(&plan, "1.0.0", &mut workspace, &mut Version::default());
+}
+
 #[test]
 fn a_read_takes_nothing_from_the_heap() {
     let plan = version_plan();
@@ -585,9 +657,13 @@ fn a_read_takes_nothing_from_the_heap() {
     let refusal = read(&plan, refused, &mut workspace, &mut steps, &mut other)
         .err()
         .map(|refusal| (refusal.code(), refusal.offset()));
+    let mut held = Workspace::<64, 3>::new();
+    let mut again = Version::default();
+    let read_in_held = read_in(&plan, text, &mut held, &mut again).is_ok();
     let after = allocations();
     assert_eq!(after - before, 0, "the read allocated");
     assert!(read_whole);
+    assert!(read_in_held);
     assert_eq!(refusal, Some((Code::TooMany, 14)));
 }
 

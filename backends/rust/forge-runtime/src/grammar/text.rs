@@ -260,6 +260,57 @@ fn table_offset(len: usize, tabulated: Tabulated) -> usize {
     len.saturating_mul(tabulated.states_before) / 8 + tabulated.index
 }
 
+/// What a read takes of its caller beside the text (docs/adr/0208): `TABLES`
+/// bytes for the Reps's tables of the plan's tabulated points and `DEPTH`
+/// steps for the place a refusal names, held in one value the caller owns, so
+/// a read takes no heap. A codec's unit names it at its plan's depth
+/// (`Workspace<TABLES>`), and sizes `TABLES` for a text of up to `N` bytes
+/// by its `workspace_bytes(N)`; a longer text is refused as [`Code::TooLong`]
+/// at the longest the tables serve ([`read_in`]).
+#[derive(Clone, Debug)]
+pub struct Workspace<const TABLES: usize, const DEPTH: usize> {
+    tables: [u8; TABLES],
+    steps: [Step; DEPTH],
+}
+
+impl<const TABLES: usize, const DEPTH: usize> Workspace<TABLES, DEPTH> {
+    /// A workspace of `TABLES` bytes of tables and `DEPTH` steps. Nothing in
+    /// it is read before a read writes it.
+    pub const fn new() -> Self {
+        Workspace {
+            tables: [0; TABLES],
+            steps: [Step::Index(0); DEPTH],
+        }
+    }
+}
+
+impl<const TABLES: usize, const DEPTH: usize> Default for Workspace<TABLES, DEPTH> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The longest text, in bytes, whose read by a plan of `tabulated_states`
+/// states over `tabulated` tabulated points fits `tables` bytes of
+/// workspace: the greatest `len` with [`workspace_bytes`] of it at most
+/// `tables`, every length where no point is tabulated, and `None` where the
+/// tables hold less than the empty text needs.
+pub const fn longest_text(
+    tables: usize,
+    tabulated_states: usize,
+    tabulated: usize,
+) -> Option<usize> {
+    if tables < tabulated {
+        return None;
+    }
+    if tabulated_states == 0 {
+        return Some(usize::MAX);
+    }
+    // `len * states / 8 <= room` exactly where `len * states <= 8 * room + 7`.
+    let room = tables - tabulated;
+    Some(room.saturating_mul(8).saturating_add(7) / tabulated_states)
+}
+
 /// Read `text` by `plan` into the value `bind` writes, or refuse it: the first
 /// stretch of the text the grammar does not read is [`Code::Unexpected`] at its
 /// offset, and a token the binder does not take is refused at the token's
@@ -308,6 +359,51 @@ pub fn read<'s, S: StateId + 'static, B: Bind + ?Sized>(
         place: &place[..stop.depth.min(place.len())],
         bound: stop.bound,
     })
+}
+
+/// Read `text` by `plan` into the value `bind` writes, in a workspace the
+/// caller holds (docs/adr/0208): what a codec's unit's `read` calls, for a host
+/// and a statechart's `<sce:lift codec>` alike. A text longer than the
+/// workspace's tables serve ([`longest_text`]) is refused as
+/// [`Code::TooLong`], the bound and the offset that length, the place the whole
+/// value, and nothing is read; every other text is read as [`read`] reads it.
+///
+/// # Panics
+///
+/// Where `DEPTH` is less than `plan.depth`, or `TABLES` holds less than the
+/// empty text needs: a codec's unit names its workspace at its plan's depth
+/// and holds its tables to the empty text's at compile time, so either is a
+/// defect of a call the unit did not print.
+pub fn read_in<
+    'w,
+    S: StateId + 'static,
+    B: Bind + ?Sized,
+    const TABLES: usize,
+    const DEPTH: usize,
+>(
+    plan: &Plan<S>,
+    text: &str,
+    workspace: &'w mut Workspace<TABLES, DEPTH>,
+    bind: &mut B,
+) -> Result<(), Refusal<'w>> {
+    let Some(longest) = longest_text(TABLES, plan.tabulated_states, plan.tabulated) else {
+        disagrees();
+    };
+    if text.len() > longest {
+        return Err(Refusal {
+            code: Code::TooLong,
+            offset: longest,
+            place: &[],
+            bound: Some(longest),
+        });
+    }
+    read(
+        plan,
+        text,
+        &mut workspace.tables,
+        &mut workspace.steps,
+        bind,
+    )
 }
 
 /// A token's text as a `string[N]`, its ASCII letters made small where `lower`
