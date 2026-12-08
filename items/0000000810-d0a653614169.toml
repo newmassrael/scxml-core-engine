@@ -1,9 +1,14 @@
 seq = 810
 id = "d0a653614169"
-order = 819
 
 [submit]
 commit = "f6ccb88a03b5d1b1d6f8058dc95a25adab70da83"
 base = "21843283940e1821c23f95d418a2cf75e22d717d"
 machine = "mf977c53d872e"
 at = 1796677100
+
+[return]
+reason = "conflict"
+detail = "docs/adr/0053-the-rust-runtimes-features-only-add-and-a-bare-metal-crate-asks-for-none.md"
+report = "mb2af4e1c456c:0000000810-d0a653614169/attempt-2.log"
+at = 1796708993
