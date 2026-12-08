@@ -4795,6 +4795,16 @@ pub trait StaticTarget {
     fn lends_wire_bytes(&self) -> bool {
         false
     }
+    /// Whether the machine hands a call of a seam it makes as an invocation
+    /// each argument in its own type, where the call is made
+    /// ([`crate::forge::seam_call::c11_call_sites`]), and so writes no request
+    /// of it: the `<param>`s of such an invocation are then left as written,
+    /// for that site to lower. `false` for a target whose start site reads the
+    /// request the build derives of the operation, which its `<param>`s are
+    /// lowered into as a typed request's are.
+    fn hands_a_seam_call_its_arguments(&self) -> bool {
+        false
+    }
 }
 
 /// The `name` of `sce:std/engine/error_reason.scxml`, the vocabulary every
@@ -13051,6 +13061,12 @@ pub fn lower(
             match invoke {
                 crate::model::Invoke::Unsupported(info) => {
                     info.fold_namelist_into_params();
+                    // docs/adr/0170, the amendment for a C11 machine that calls a
+                    // seam: no request is written of a call whose site hands the
+                    // operation each argument in its own type.
+                    if info.seam_call.is_some() && target.hands_a_seam_call_its_arguments() {
+                        continue;
+                    }
                     lower_host_request_strings(info, &plain_ctx, &plain_renames, &rewrites)?;
                     let element = format!("<invoke id=\"{}\">", info.base.invoke_id);
                     let host_served = info.host_served;
@@ -23909,6 +23925,12 @@ impl StaticTarget for CTarget {
     fn name(&self) -> &'static str {
         "C11"
     }
+    // docs/adr/0170, the amendment for a C11 machine that calls a seam: a text
+    // of a request ends at its first zero byte, which a byte string may hold,
+    // so the site hands the operation the typed value and writes no request.
+    fn hands_a_seam_call_its_arguments(&self) -> bool {
+        true
+    }
     // The machine holds the turn's sample, which `begin_turn` takes as the turn opens
     // (docs/adr/0172, D2 and D3): the instant as the whole milliseconds of
     // `turn_now_us`, the clock reading in microseconds the scheduler times its sends
@@ -29255,7 +29277,10 @@ pub(crate) fn lower_static_argument(
 /// 8): the argument is lowered into `into`, as validation judged it. A byte
 /// string or a text is lowered borrowed, as a place that copies it through its
 /// own constructor takes it ([`crate::forge::expr::transpile_into_copied`]),
-/// with the bound validation proved of it ([`StaticArgument::bound`]).
+/// with the bound validation proved of it ([`StaticArgument::bound`]); on C11
+/// it is lowered as a host's argument is, a text as its characters and a byte
+/// string as the view of it, which the seam's own type is filled from
+/// (docs/adr/0170, the amendment for a C11 machine that calls a seam).
 pub(crate) fn lower_static_argument_as(
     scope: &StaticScope,
     event: Option<(&str, Option<&EntrySchema>)>,
@@ -29310,8 +29335,10 @@ fn lower_static_argument_into(
     // read as it is, and is lifted into nothing; a byte string or a text lent to
     // a seam is borrowed whole, for the parameter's type to copy; and every other
     // argument is handed to the host by the one rule of a host's argument, which
-    // lends a text and a byte string as the type the method takes them in.
-    let lowered = if bound.is_some() {
+    // lends a text and a byte string as the type the method takes them in. C11
+    // has no constructor that borrows: the buffer a seam holds a byte string or
+    // a text in is filled from the view or the characters a host is handed.
+    let lowered = if bound.is_some() && lang != Language::C11 {
         crate::forge::expr::transpile_into_copied(
             &arg.expr,
             target.expr_target(),
@@ -29379,7 +29406,27 @@ pub(crate) fn receive_static_statement(
     construct: &str,
 ) -> Option<String> {
     let target = target_for(lang)?;
-    let failed = if raises_error {
+    let failed = argument_failure(lang, machine, raises_error, construct)?;
+    let (texts, types): (Vec<String>, Vec<EntryType>) = args.iter().cloned().unzip();
+    Some(target.receiving_host_call(statement, callee, &texts, &types, &failed))
+}
+
+/// What `lang`'s machine `machine` runs where an argument of `construct`, a
+/// call it makes, failed (E12 D5): `error.execution` naming the construct when
+/// the document declares that event (`raises_error`), and nothing otherwise,
+/// since nothing could match one. The one sentence a failed argument is told
+/// in, whichever call it is an argument of: an act of the host
+/// ([`receive_static_statement`]) and a call of a seam
+/// ([`crate::forge::seam_call`]). `None` for a backend that does not lower the
+/// model.
+pub(crate) fn argument_failure(
+    lang: Language,
+    machine: &str,
+    raises_error: bool,
+    construct: &str,
+) -> Option<String> {
+    let target = target_for(lang)?;
+    Some(if raises_error {
         target.raise_execution_error(
             machine,
             "expressionFailed",
@@ -29387,9 +29434,7 @@ pub(crate) fn receive_static_statement(
         )
     } else {
         String::new()
-    };
-    let (texts, types): (Vec<String>, Vec<EntryType>) = args.iter().cloned().unzip();
-    Some(target.receiving_host_call(statement, callee, &texts, &types, &failed))
+    })
 }
 
 /// The nullable field the Kotlin payload channel binds `event`'s typed

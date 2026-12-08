@@ -2001,13 +2001,9 @@ fn render_with_options(
         &format!("{symbol_prefix}{machine_name}"),
     );
     // docs/adr/0170, the amendment of order step 6, item 8: an act of a machine
-    // that imports a seam is a call of an operation of one, which only Rust
-    // makes (item 11).
-    let seam_acts = if lang == Language::Rust {
-        crate::forge::seam_call::rust_act_sites(model, machine_name)
-    } else {
-        BTreeMap::new()
-    };
+    // that imports a seam is a call of an operation of one, which Rust and C11
+    // make (item 11); a lane that makes none has no site.
+    let seam_acts = crate::forge::seam_call::act_sites(model, machine_name, lang);
     let mut calls = CallRendering {
         lang,
         machine_name,
@@ -2020,10 +2016,12 @@ fn render_with_options(
         held_enums: model.held_enums(),
     };
     let mut any = !child_hosts.is_empty() || !inputs.is_empty();
-    // docs/adr/0170, the amendment of order step 6, item 9: a Rust machine that
-    // imports a seam calls it through its host, whose interface extends the trait
-    // of the checked callers of the seams it imports; only Rust calls a seam
-    // (item 11), and every other lane refused the machine before rendering.
+    // docs/adr/0170, the amendment of order step 6, item 9: a machine that
+    // imports a seam calls it through its host. A Rust host's interface extends
+    // the trait of the checked callers of the seams it imports; a C11 host's
+    // table holds a member that answers each (the amendment for a C11 machine
+    // that calls a seam). Every other lane refused the machine before rendering
+    // (item 11).
     let seams_name =
         crate::forge::seam_call::rust_seams_trait_name(&format!("{symbol_prefix}{machine_name}"));
     let seams = if lang == Language::Rust {
@@ -2031,7 +2029,12 @@ fn render_with_options(
     } else {
         String::new()
     };
-    any |= !seams.is_empty();
+    let seam_members = if lang == Language::C11 {
+        crate::forge::seam_call::c11_host_members(model)
+    } else {
+        Vec::new()
+    };
+    any |= !seams.is_empty() || !seam_members.is_empty();
 
     for block in model.content_blocks_mut() {
         let transition = match block.content {
@@ -2080,17 +2083,28 @@ fn render_with_options(
         .keys()
         .map(|n| method_name(lang, n))
         .chain(child_hosts.iter().map(|h| method_name(lang, &h.operation)))
+        .chain(seam_members.iter().map(|(member, _)| member.clone()))
         .chain(inputs.iter().map(|input| input.method.clone()))
         .collect();
     let has_duty = document_has_duties(model);
-    let supertrait = (!seams.is_empty()).then_some(seams_name.as_str());
+    let seam_member_decls: String = seam_members
+        .iter()
+        .map(|(_, declared)| declared.as_str())
+        .collect();
+    let seam_hosts = if !seams.is_empty() {
+        Some(SeamHosts::Supertrait(seams_name.as_str()))
+    } else if !seam_member_decls.is_empty() {
+        Some(SeamHosts::Members(seam_member_decls.as_str()))
+    } else {
+        None
+    };
     let (interface_def, interface_name) = if any {
         (
             seams.clone()
                 + &build_interface(
                     lang,
                     &name,
-                    supertrait,
+                    seam_hosts,
                     &sigs,
                     &child_hosts,
                     has_duty,
@@ -3019,9 +3033,10 @@ struct CallRendering<'r> {
     /// any other data model.
     static_scope: Option<&'r crate::forge::type_ctx::StaticScope>,
     /// The operations of the seams the document imports an action calls, by
-    /// the name it calls one by ([`crate::forge::seam_call::rust_act_sites`]);
-    /// empty for a document that imports none, and for every backend but Rust.
-    seam_acts: BTreeMap<String, crate::forge::seam_call::RustSeamAct>,
+    /// the name it calls one by ([`crate::forge::seam_call::act_sites`]);
+    /// empty for a document that imports none, and for a backend whose machine
+    /// calls no seam.
+    seam_acts: BTreeMap<String, crate::forge::seam_call::SeamAct>,
     /// Signatures keyed by action name; the first occurrence defines the
     /// signature and `validate` has already proven every later occurrence
     /// agrees, so a single interface method serves every call site. A
@@ -3059,7 +3074,14 @@ impl CallRendering<'_> {
         let name = action.native_action_name.clone();
 
         if let Some(act) = self.seam_acts.get(&name).cloned() {
-            self.lower_seam_act(action, &act, binding, proven);
+            match &act {
+                crate::forge::seam_call::SeamAct::Rust(act) => {
+                    self.lower_seam_act(action, act, binding, proven)
+                }
+                crate::forge::seam_call::SeamAct::C11(act) => {
+                    self.lower_c11_seam_act(action, act, binding, proven)
+                }
+            }
             return;
         }
 
@@ -3205,6 +3227,113 @@ impl CallRendering<'_> {
 }
 
 impl CallRendering<'_> {
+    /// The arguments of `action`, a call of an operation of a seam the document
+    /// imports whose parameters are `params`, each lowered into its parameter's
+    /// type for this pass's backend, in the operation's order, and whether one
+    /// reads the payload of the event the action's transition takes: the one
+    /// rule a seam's argument is lowered by, whichever lane writes the call.
+    fn seam_arguments(
+        &self,
+        action: &Action,
+        params: &[(String, crate::forge::value_type::ValueType)],
+        binding: Option<&PayloadBinding>,
+        proven: &crate::forge::narrowing::Facts,
+    ) -> (Vec<crate::forge::static_lowering::StaticArgument>, bool) {
+        let static_scope = self
+            .static_scope
+            .expect("validated: a seam is imported under sce-static alone");
+        let event = binding.map(|b| (b.event, b.schema));
+        let mut reads_payload = false;
+        let lowered = params
+            .iter()
+            .map(|(param, ty)| {
+                let arg = action
+                    .params
+                    .iter()
+                    .find(|arg| arg.name == *param)
+                    .expect("validated: an argument gives every parameter");
+                let lowered = crate::forge::static_lowering::lower_static_argument_as(
+                    static_scope,
+                    event,
+                    arg,
+                    self.lang,
+                    proven,
+                    &self.held_enums,
+                    ty,
+                )
+                .expect("validated: the argument is held to its parameter's type");
+                reads_payload |= lowered.reads_payload;
+                lowered
+            })
+            .collect();
+        (lowered, reads_payload)
+    }
+
+    /// What `rendered`, the call of a seam `action` makes, is rendered as where
+    /// the action stands: within the check that the payload its arguments read
+    /// is the one delivered when one reads it ([`guard_payload`]), as it is
+    /// otherwise.
+    fn seam_act_rendered(
+        &mut self,
+        action: &Action,
+        rendered: String,
+        reads_payload: bool,
+        binding: Option<&PayloadBinding>,
+    ) -> String {
+        match (reads_payload, binding) {
+            (true, Some(binding)) => {
+                self.payload_events.insert(binding.event.to_string());
+                guard_payload(
+                    self.lang,
+                    self.machine_name,
+                    self.symbol_prefix,
+                    binding.event,
+                    &action.native_action_name,
+                    Guarded::Refusable(&rendered),
+                    self.raises_error,
+                )
+            }
+            _ => rendered,
+        }
+    }
+
+    /// Lower `action`, a call of the operation `act` of a seam the document
+    /// imports, for a C11 machine (docs/adr/0170, the amendment for a C11
+    /// machine that calls a seam), to a statement: each argument is held in the
+    /// type the seam's header takes it in, in the operation's order, and a call
+    /// that broke the operation's contract raises the breach on the internal
+    /// queue and leaves the function the block is
+    /// ([`refusal_is_expression`]). The call is no operation of the host's own,
+    /// so it adds no signature.
+    fn lower_c11_seam_act(
+        &mut self,
+        action: &mut Action,
+        act: &crate::forge::seam_call::C11SeamAct,
+        binding: Option<&PayloadBinding>,
+        proven: &crate::forge::narrowing::Facts,
+    ) {
+        let (arguments, reads_payload) = self.seam_arguments(action, &act.params, binding, proven);
+        // docs/adr/0167, D4: an argument that can fail stops the call before it
+        // is made, `error.execution` names it, and the block the call stands in
+        // ends, as it does for an act of the host.
+        let failed = arguments.iter().any(|argument| argument.can_fail).then(|| {
+            crate::forge::static_lowering::argument_failure(
+                self.lang,
+                &format!("{}{}", self.symbol_prefix, self.machine_name),
+                self.raises_error,
+                &format!("<sce:action name='{}'>", action.native_action_name),
+            )
+            .expect("the backend lowers sce-static: it lowered the arguments")
+        });
+        let texts: Vec<String> = arguments
+            .into_iter()
+            .map(|argument| argument.text)
+            .collect();
+        let rendered = act.statement(&texts, failed.as_deref());
+        action.native_action_rendered =
+            self.seam_act_rendered(action, rendered, reads_payload, binding);
+    }
+
     /// Lower `action`, a call of the operation `act` of a seam the document
     /// imports (docs/adr/0170, the amendment of order step 6, item 8), to an
     /// expression that is `true` when the call broke the operation's contract:
@@ -3220,30 +3349,10 @@ impl CallRendering<'_> {
         binding: Option<&PayloadBinding>,
         proven: &crate::forge::narrowing::Facts,
     ) {
-        let static_scope = self
-            .static_scope
-            .expect("validated: a seam is imported under sce-static alone");
-        let event = binding.map(|b| (b.event, b.schema));
+        let (arguments, reads_payload) = self.seam_arguments(action, &act.params, binding, proven);
         let mut held = String::new();
         let mut args = Vec::with_capacity(act.params.len());
-        let mut reads_payload = false;
-        for (position, (param, ty)) in act.params.iter().enumerate() {
-            let arg = action
-                .params
-                .iter()
-                .find(|arg| arg.name == *param)
-                .expect("validated: an argument gives every parameter");
-            let lowered = crate::forge::static_lowering::lower_static_argument_as(
-                static_scope,
-                event,
-                arg,
-                self.lang,
-                proven,
-                &self.held_enums,
-                ty,
-            )
-            .expect("validated: the argument is held to its parameter's type");
-            reads_payload |= lowered.reads_payload;
+        for (position, lowered) in arguments.into_iter().enumerate() {
             let local = format!("sce_arg_{position}");
             // A byte string or a text is made in the seam's own type of it from
             // the argument, under the bound validation proved of it, and lent
@@ -3296,21 +3405,8 @@ impl CallRendering<'_> {
             format!("{{ {held}{call} }}")
         };
         action.native_action_fails = true;
-        action.native_action_rendered = match (reads_payload, binding) {
-            (true, Some(binding)) => {
-                self.payload_events.insert(binding.event.to_string());
-                guard_payload(
-                    self.lang,
-                    self.machine_name,
-                    self.symbol_prefix,
-                    binding.event,
-                    &action.native_action_name,
-                    Guarded::Refusable(&rendered),
-                    self.raises_error,
-                )
-            }
-            _ => rendered,
-        };
+        action.native_action_rendered =
+            self.seam_act_rendered(action, rendered, reads_payload, binding);
     }
 }
 
@@ -3338,6 +3434,19 @@ fn payload_accessor(lang: Language, event: &str) -> String {
         ),
         Language::Swift => no_swift_emitter("payload_accessor"),
     }
+}
+
+/// What the host of a machine that imports a seam answers of the seams, beside
+/// its own operations (docs/adr/0170, the amendment of order step 6, item 9),
+/// in the form its lane declares it.
+#[derive(Clone, Copy)]
+enum SeamHosts<'a> {
+    /// A Rust host's interface extends the trait named, which declares the
+    /// checked caller of each seam ([`crate::forge::seam_call::rust_seams_trait`]).
+    Supertrait(&'a str),
+    /// A C11 host's table holds the members given, one that answers the
+    /// checked caller of each seam ([`crate::forge::seam_call::c11_host_members`]).
+    Members(&'a str),
 }
 
 /// What [`guard_payload`] holds: the call as a statement that cannot refuse
@@ -3580,11 +3689,12 @@ fn guard_payload(
 /// After the acts come the operations that answer a child's host
 /// ([`ChildHost`]), each returning the interface of the child it answers for.
 /// They are declared beside the acts because the host a parent already has is
-/// where it obtains the host of a child (docs/adr/0005, decision 6).
+/// where it obtains the host of a child (docs/adr/0005, decision 6). `seams`
+/// is what the host answers of the seams the machine imports ([`SeamHosts`]).
 fn build_interface(
     lang: Language,
     interface_name: &str,
-    supertrait: Option<&str>,
+    seams: Option<SeamHosts<'_>>,
     sigs: &BTreeMap<String, Signature>,
     children: &[ChildHost],
     has_duty: bool,
@@ -3665,7 +3775,10 @@ fn build_interface(
             );
             // docs/adr/0170, the amendment of order step 6, item 9: the host of a
             // machine that imports a seam answers the seam's checked caller too.
-            let bound = supertrait.map_or_else(String::new, |seams| format!(": {seams}"));
+            let bound = match seams {
+                Some(SeamHosts::Supertrait(seams)) => format!(": {seams}"),
+                Some(SeamHosts::Members(_)) | None => String::new(),
+            };
             format!(
                 "{}pub trait {interface_name}{bound} {{\n{associated}{methods}}}\n",
                 doc("/// ")
@@ -3826,6 +3939,12 @@ fn build_interface(
                     child.child_interface,
                     method_name(lang, &child.operation)
                 ));
+            }
+            // docs/adr/0170, the amendment for a C11 machine that calls a seam:
+            // the member that answers the checked caller of each seam the
+            // machine imports.
+            if let Some(SeamHosts::Members(members)) = seams {
+                methods.push_str(members);
             }
             // docs/adr/0172, D4: each input the host provides, asked once as each turn
             // opens; reading it changes nothing of the host's. A ranged input's type of

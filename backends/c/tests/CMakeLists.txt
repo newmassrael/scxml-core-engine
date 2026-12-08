@@ -5158,6 +5158,57 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0170, the amendment for a C11 machine that calls a seam: the
+    # statecharts shop and desk of backends/rust/seam-conformance/documents, which
+    # the Rust lane runs over proved bodies, generated here beside the C11 headers
+    # of the seams they import, stock and label, and run over bodies and worlds
+    # the driver gives (integration/test_a_statechart_calls_a_seam.c). Each
+    # generation reads its document where it is, so a statechart's
+    # `<sce:import kind="seam">` resolves beside it, and the machine's header
+    # includes the seam's by the name its generation writes into the same
+    # directory. Compiled as the strictest consumer compiles a machine and the
+    # header of a seam. The machines have no script engine and the checked caller
+    # is header-only, so the link holds that a call of a seam needs neither.
+    set(_SEAM_CALL_DOCUMENTS "${CMAKE_SOURCE_DIR}/backends/rust/seam-conformance/documents")
+    set(_SEAM_CALL_HEADERS "")
+    set(_SEAM_CALL_SOURCES "")
+    foreach(_SEAM_CALL_SEAM stock label)
+        sce_c_integration_generation(_SEAM_CALL_${_SEAM_CALL_SEAM}
+            "${_SEAM_CALL_DOCUMENTS}/${_SEAM_CALL_SEAM}.scxml")
+        list(APPEND _SEAM_CALL_HEADERS ${_SEAM_CALL_${_SEAM_CALL_SEAM}_HEADERS})
+    endforeach()
+    foreach(_SEAM_CALL_MACHINE shop desk)
+        sce_c_integration_generation(_SEAM_CALL_${_SEAM_CALL_MACHINE}
+            "${_SEAM_CALL_DOCUMENTS}/${_SEAM_CALL_MACHINE}.scxml")
+        list(APPEND _SEAM_CALL_HEADERS ${_SEAM_CALL_${_SEAM_CALL_MACHINE}_HEADERS})
+        list(APPEND _SEAM_CALL_SOURCES ${_SEAM_CALL_${_SEAM_CALL_MACHINE}_SOURCES})
+    endforeach()
+    add_executable(sce_c_integration_a_statechart_calls_a_seam
+        integration/test_a_statechart_calls_a_seam.c
+        ${_SEAM_CALL_SOURCES}
+        ${_SEAM_CALL_HEADERS}
+    )
+    sce_c_link_runtime(sce_c_integration_a_statechart_calls_a_seam EXCLUDES lua dom)
+    target_include_directories(sce_c_integration_a_statechart_calls_a_seam PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    target_compile_options(sce_c_integration_a_statechart_calls_a_seam PRIVATE
+        -Wall -Wextra -Wpedantic -Werror
+    )
+    set_target_properties(sce_c_integration_a_statechart_calls_a_seam PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_statechart_calls_a_seam
+        COMMAND sce_c_integration_a_statechart_calls_a_seam
+    )
+    set_tests_properties(c11_integration_a_statechart_calls_a_seam PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # SCE Accepted Subset §2.15, "Format 2: a tree of sessions" (docs/adr/0045, section 8): the
     # tree saved with every session where it stood, restored from the shared text and saved again
     # as it was, refused by the path to the session

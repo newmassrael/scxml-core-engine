@@ -684,6 +684,100 @@ pub(crate) fn seam_sequence_type(name: &str, unit: &str, ty: &ValueType) -> Opti
     }
 }
 
+/// The C11 type of the checked caller of the seam `m`, `<seam>_caller_t`, as
+/// a machine that imports the seam names it (docs/adr/0170, the amendment for
+/// a C11 machine that calls a seam): what the accessor of the machine's host
+/// answers a pointer to.
+pub(crate) fn seam_c_caller_type(m: &SeamModel) -> String {
+    CNames::of(m).caller_type()
+}
+
+/// The C11 function a machine that imports the seam `m` calls its operation
+/// `operation` through, `<seam>_call_<operation>`, which checks the call
+/// (docs/adr/0170, the amendment for a C11 machine that calls a seam).
+pub(crate) fn seam_c_call(m: &SeamModel, operation: &str) -> String {
+    CNames::of(m).call(operation)
+}
+
+/// The C11 type the header of the seam `m` holds a byte string or a text of
+/// `ty` in, and the function that fills one from the runtime's view of bytes
+/// or from a text that fits it: the seam's own name of the two where the
+/// document names the bound by a limit, and the buffer of the bound every
+/// unit shares otherwise ([`CNames::value`]). `None` for a value of any other
+/// type, which a call passes as it is.
+pub(crate) fn seam_c_sequence(m: &SeamModel, ty: &ValueType) -> Option<(String, String)> {
+    let names = CNames::of(m);
+    match ty {
+        TypeOf::Bytes { max } => {
+            let bound = ByteBound::of(max);
+            Some(if bound.limit.is_some() {
+                (names.bytes(&bound), names.bytes_of(&bound))
+            } else {
+                (
+                    crate::forge::static_lowering::c_bytes_storage_type(bound.max),
+                    crate::forge::static_lowering::c_bytes_storage_of(bound.max),
+                )
+            })
+        }
+        TypeOf::Text { max } => {
+            let bound = ByteBound::of(max);
+            Some(if bound.limit.is_some() {
+                (names.text(&bound), names.text_of(&bound))
+            } else {
+                (
+                    crate::forge::static_lowering::c_string_storage_type(bound.max),
+                    crate::forge::static_lowering::c_string_storage_of(bound.max),
+                )
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The most bytes of the data a breach of the contract of the seam `m` is
+/// delivered with, the JSON a machine's `error.seam.contract` and
+/// `error.seam.timeout` carry (`{"seam":..,"operation":..,"clause":..}` and
+/// `{"seam":..,"operation":..,"within_us":..,"took_us":..}`): over every
+/// clause the document writes of an operation, whichever of them a call
+/// checks ([`checked_calls`]), and every operation that returns within a
+/// time, the time a call took counted at the longest a 64-bit count is
+/// written. What a machine with no heap sizes the place it writes a breach
+/// into by (docs/adr/0086, section 8.6 (c)). A name or a clause holds no
+/// control character XML does not carry, so each is counted as the wire
+/// writer of the C11 runtime writes it.
+pub(crate) fn seam_breach_max_len(m: &SeamModel) -> u64 {
+    use crate::forge::value_type::json_escaped_len;
+    // The digits of the largest 64-bit count.
+    const COUNT: u64 = 20;
+    let quoted = |text: &str| 2 + json_escaped_len(text);
+    let head = "{\"seam\":".len() as u64 + quoted(&m.name) + ",\"operation\":".len() as u64;
+    m.operations
+        .iter()
+        .flat_map(|operation| {
+            let named = head + quoted(&operation.name);
+            let clauses = [
+                (REQUIRES, &operation.requires),
+                (ENSURES, &operation.ensures),
+            ]
+            .into_iter()
+            .flat_map(|(word, clauses)| clauses.iter().map(move |clause| (word, clause)))
+            .map(move |(word, clause)| {
+                named + ",\"clause\":".len() as u64 + quoted(&breach_clause(word, clause)) + 1
+            });
+            let late = operation.returns_within_us.map(|within_us| {
+                named
+                    + ",\"within_us\":".len() as u64
+                    + within_us.to_string().len() as u64
+                    + ",\"took_us\":".len() as u64
+                    + COUNT
+                    + 1
+            });
+            clauses.chain(late)
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 /// The names of the Rust unit of a seam that a reader of a body of it reads
 /// the body by (docs/adr/0170, the amendment of order step 3, item 8): each
 /// spelled here as the unit spells it, so the unit and its reader spell it once.
@@ -1388,6 +1482,16 @@ impl CNames {
         format!("{}_bytes_{}_of", self.prefix, snake(limit))
     }
 
+    /// The type of the checked caller, `<seam>_caller_t`.
+    fn caller_type(&self) -> String {
+        format!("{}_caller_t", self.prefix)
+    }
+
+    /// The function that calls `operation` checked, `<seam>_call_<operation>`.
+    fn call(&self, operation: &str) -> String {
+        format!("{}_call_{}", self.prefix, snake(operation))
+    }
+
     /// The type a handle named `handle` is held in: a pointer to the
     /// `struct` only the world completes, `NULL` where an optional handle is
     /// none.
@@ -1690,7 +1794,7 @@ pub(super) fn render_seam_c11(
         ));
     }
 
-    let caller_type = format!("{p}_caller_t");
+    let caller_type = names.caller_type();
     global.take(&caller_type, "the checked caller's type".to_string())?;
     let call_items = c_caller_items(m, &l, &names, &mut global)?;
 
@@ -1800,7 +1904,7 @@ fn c_caller_items(
     for call in checked_calls(m, &translator)? {
         let op = call.operation;
         let what = format!("the operation `{}`", op.name);
-        let function = format!("{p}_call_{}", snake(&op.name));
+        let function = names.call(&op.name);
         global.take(&function, format!("the checked call of {what}"))?;
         let mut scope = Scope::new(m, Language::C11);
         for (local, role) in C_CALL_LOCALS {

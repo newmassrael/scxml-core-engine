@@ -43,8 +43,9 @@ use crate::model::{Invoke, SCXMLModel};
 /// Why the renderers of the lanes other than Rust and C++ never meet an enum
 /// field of a host-run record: a result's is refused where the document is
 /// parsed ([`crate::forge::typed_invoke::validate`]) but the completion of a
-/// call of a seam, which only Rust makes
-/// ([`crate::forge::seam_call::refuse_unserved`]), and a request's where a
+/// call of a seam, which Rust and C11 make
+/// ([`crate::forge::seam_call::refuse_unserved`]) and C11 writes apart from
+/// the records a host reads ([`c11_seam_result`]), and a request's where a
 /// machine is written for such a lane
 /// ([`crate::forge::standard_host::refuse_enum_request_fields`]).
 const ENUM_FIELD_NOT_HERE: &str = "an enum field of a host-run record reaches only the Rust and \
@@ -171,11 +172,13 @@ fn record_field_type(lang: Language, f: &EntryField, present: &str) -> String {
 /// completion of a call of a seam, is held in ([`StaticEnumType`]), or `None`
 /// for a field of any other type.
 ///
-/// Only the Rust and C++ records hold one (docs/adr/0109, step 4 of its order
-/// of work), and only Rust's a completion's (docs/adr/0170, the amendment for
-/// the first seam written above another, item 1): a build for any other lane
-/// refuses the request ([`crate::forge::standard_host::refuse_enum_request_fields`])
-/// and the call ([`crate::forge::seam_call::refuse_unserved`]). The type is the
+/// Only the Rust and C++ records hold one in a request (docs/adr/0109, step 4
+/// of its order of work), and only Rust's and C11's in the completion of a
+/// call of a seam (docs/adr/0170, the amendment for the first seam written
+/// above another, item 1, and the amendment for a C11 machine that calls a
+/// seam): a build for any other lane refuses the request
+/// ([`crate::forge::standard_host::refuse_enum_request_fields`]) and the call
+/// ([`crate::forge::seam_call::refuse_unserved`]). The type is the
 /// one the static lowering declared for the enum, which declares the enum of
 /// every such field ([`crate::forge::static_lowering::lower`]).
 fn record_enum<'e>(
@@ -1563,8 +1566,12 @@ bool operator!=(const {ty} &rhs) const {{\n        return !(*this == rhs);\n    
 }
 
 /// [`request_checks`] spelled as the C11 runtime's `sce_request_field_type_t`.
+/// A call of a seam is left out: a C11 machine hands the call each argument in
+/// its own type and writes no request for a host to read (docs/adr/0170, the
+/// amendment for a C11 machine that calls a seam), so there is no text of a
+/// request to hold to its fields.
 pub fn c11_request_checks(model: &SCXMLModel) -> BTreeMap<String, BTreeMap<String, String>> {
-    request_checks(model, |spelling| match spelling {
+    let mut checks = request_checks(model, |spelling| match spelling {
         RequestFieldSpelling::Scalar(variant) => format!(
             "(sce_request_field_type_t){{SCE_REQUEST_FIELD_{}, 0u}}",
             variant.to_ascii_uppercase()
@@ -1572,7 +1579,13 @@ pub fn c11_request_checks(model: &SCXMLModel) -> BTreeMap<String, BTreeMap<Strin
         RequestFieldSpelling::Bytes(cap) => {
             format!("(sce_request_field_type_t){{SCE_REQUEST_FIELD_BYTES, {cap}u}}")
         }
-    })
+    });
+    for info in crate::forge::standard_host::host_invokes(model) {
+        if info.seam_call.is_some() {
+            checks.remove(&info.base.invoke_id);
+        }
+    }
+    checks
 }
 
 /// The C11 host interface: the header's declarations (`decls` — the records,
@@ -1592,6 +1605,60 @@ pub struct C11HostInvokerInterface {
     pub header_includes: Vec<String>,
     /// The lines the source includes before `defs`.
     pub source_includes: Vec<String>,
+    /// The completion record of each call of a seam the machine makes, and the
+    /// function that writes it as JSON ([`c11_seam_result`]): the source's
+    /// alone, since the machine makes the call itself and no host reads the
+    /// record (docs/adr/0170, the amendment for a C11 machine that calls a
+    /// seam). Empty for a machine that makes none.
+    pub seam_results: String,
+}
+
+/// The names of the completion record of the call of a seam the invocation
+/// `field_suffix` of the C11 machine `sm` makes, and of the function that
+/// writes it as the JSON `done.invoke.<id>` carries: named as a typed
+/// result's and its writer are, which a call of a seam declares none of.
+pub(crate) fn c11_seam_result_names(sm: &str, field_suffix: &str) -> (String, String) {
+    let snake = filters::to_snake_case(field_suffix.to_string());
+    (
+        format!("{sm}_{snake}_result_t"),
+        format!("{sm}_{snake}_result_wire"),
+    )
+}
+
+/// The completion record of the call of a seam `invoke` makes, of the fields
+/// `schema` declares, and the function that writes it as JSON, for the source
+/// of the C11 machine `sm`. A field of an enumeration is held in the machine's
+/// own type of it and written as the name its variant declares
+/// (`static_enums`), as a payload's is; a text is borrowed from the operation's
+/// answer for the length of the delivery.
+fn c11_seam_result(
+    sm: &str,
+    invoke: &TypedHostInvoke<'_>,
+    schema: &EntrySchema,
+    static_enums: &[StaticEnumType],
+) -> String {
+    let (name, wire) = c11_seam_result_names(sm, invoke.field_suffix);
+    let fields: String = schema
+        .fields
+        .iter()
+        .map(|f| match record_enum(f, static_enums) {
+            Some(declared) => format!("    {} {};\n", declared.ty, f.id),
+            None => crate::forge::generator::c11_record_field_decl(f),
+        })
+        .collect();
+    let crate::forge::generator::C11RecordWire { body } =
+        crate::forge::generator::c11_record_wire_of(&schema.fields, "result", static_enums);
+    format!(
+        "/* The completion of the call of a seam `<invoke id=\"{id}\">` makes (docs/adr/0170):\n   \
+what the operation answered. A text is borrowed from the answer for the delivery. */\n\
+typedef struct {tag}_s {{\n{fields}}} {name};\n\n\
+/* The JSON `done.invoke.{id}` carries `result` as, into `out` of `cap` bytes;\n   \
+false when it does not fit. */\n\
+static bool {wire}(const {name} *result, char *out, size_t cap) {{\n\
+{body}    return true;\n}}\n\n",
+        id = invoke.invoke_id,
+        tag = name.trim_end_matches("_t"),
+    )
 }
 
 /// The C11 host interface for `model`'s typed host-run invokes. `sm` is the
@@ -1612,11 +1679,13 @@ pub fn render_c11(
     model: &SCXMLModel,
     sm: &str,
     data_len: &str,
+    static_enums: &[StaticEnumType],
 ) -> Result<C11HostInvokerInterface, GenerateError> {
     let mut decls = String::new();
     let mut defs = String::new();
     let mut header_includes: Vec<String> = Vec::new();
     let mut source_includes: Vec<String> = Vec::new();
+    let mut seam_results = String::new();
     let entry_records = model.entry_records();
     let typed = typed_host_invokes(model, &entry_records);
     if typed.is_empty() {
@@ -1625,6 +1694,7 @@ pub fn render_c11(
             defs,
             header_includes,
             source_includes,
+            seam_results,
         });
     }
     // The declarations of the optional text and byte string a result holds, each
@@ -1632,6 +1702,16 @@ pub fn render_c11(
     // the same to a program that includes another unit holding it).
     let mut declared = BTreeSet::new();
     for invoke in &typed {
+        // A call of a seam is made by the machine itself, through the seam's
+        // checked caller its host holds (docs/adr/0170, the amendment for a C11
+        // machine that calls a seam), each argument handed in its own type: no
+        // host reads its request, and its completion is the source's alone.
+        if invoke.invoke_type == crate::forge::seam_call::SEAM_INVOKE_TYPE {
+            if let Some(schema) = invoke.result {
+                seam_results.push_str(&c11_seam_result(sm, invoke, schema, static_enums));
+            }
+            continue;
+        }
         let snake = filters::to_snake_case(invoke.field_suffix.to_string());
         for (record, what, role) in records_of(invoke) {
             let Some(schema) = record else { continue };
@@ -1697,7 +1777,12 @@ static bool {sm}_{snake}_result_wire(const {name} *result, char *out, size_t cap
             }
         }
     }
-    for (invoke_type, invokes) in &by_type(&typed) {
+    // No invoker serves the type of a call of a seam, as none does on Rust
+    // ([`render_rust`]).
+    for (invoke_type, invokes) in by_type(&typed)
+        .iter()
+        .filter(|(invoke_type, _)| **invoke_type != crate::forge::seam_call::SEAM_INVOKE_TYPE)
+    {
         let type_snake = filters::to_snake_case(invoke_type.to_string());
         let table = format!("{sm}_{type_snake}_invoker_t");
         let fallback = has_untyped_invoke_of(model, invoke_type);
@@ -1839,6 +1924,7 @@ return sce_host_invoker_register(registry, \"{invoke_type}\", {sm}_{type_snake}_
         defs,
         header_includes,
         source_includes,
+        seam_results,
     })
 }
 

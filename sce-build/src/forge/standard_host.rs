@@ -542,7 +542,11 @@ pub fn refuse_enum_request_fields(model: &SCXMLModel, lane: HostLane) -> Result<
         return Ok(());
     }
     let records = model.entry_records();
-    for info in host_invokes(model) {
+    // The request of a call of a seam is the build's own record of the
+    // operation's parameters, which no host reads: the machine makes the call
+    // itself, on a lane that calls a seam, and a lane that calls none refuses
+    // the machine at the seam's import ([`crate::forge::seam_call::refuse_unserved`]).
+    for info in host_invokes(model).filter(|info| info.seam_call.is_none()) {
         let Some(request) = records.get(info.request_record()) else {
             continue;
         };

@@ -95,6 +95,11 @@
               # `c11_integration_a_compiled_machine_runs_as_its_engine_does`
               # (docs/adr/0168, step 8).
               "tests/integration/static_class/**",
+              # The statecharts that call a seam and the seams they import,
+              # which the build generates for
+              # `c11_integration_a_statechart_calls_a_seam` (docs/adr/0170, the
+              # amendment for a C11 machine that calls a seam).
+              "backends/rust/seam-conformance/documents/**",
               # The rule of a keyed pool in lent storage, which
               # `c11_unit_keyed_pool` reads at run time (docs/adr/0113, D7
               # as amended on 2026-12-05).

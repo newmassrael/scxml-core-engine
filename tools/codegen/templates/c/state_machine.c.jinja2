@@ -513,6 +513,12 @@
 {{ line }}
 {% endfor %}
 {% endif %}
+{% if seam_results %}
+/* docs/adr/0170: the completion of a call of a seam the machine makes is
+   written as JSON by the writers of a payload's text and byte string, which
+   are freestanding (docs/adr/0110, D2). */
+#include <sce/event_payload.h>
+{% endif %}
 
 {{ section_attribute.define(model) }}
 
@@ -1069,6 +1075,46 @@ SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_resolve_event_by_name(const cha
     char arrival[SCE_MAX_ID_LEN];
     return name != NULL && {{ csym_prefix }}{{ model.name }}_arrive(name, sce_text_length(name), out, arrival);
 }
+{% if calls_seams %}
+
+/* docs/adr/0170: the data a call of a seam that broke its operation's contract
+   is delivered with, written into `out` of `cap` bytes as the JSON every lane
+   writes it as: the seam, the operation and the clause that did not hold, or,
+   for a call that outran the operation's time, the time it was given and the
+   time it took, in microseconds. False when it does not fit, which the slot's
+   size rules out (`{{ data_slot.name }}_DECLARED`). */
+SCE_SM_FN static SCE_C_UNUSED bool seam_breach_wire(const sce_seam_fault_t *fault, char *out, size_t cap) {
+    sce_forge_wire_t wire;
+    sce_forge_wire_begin(&wire, out, cap);
+    sce_forge_wire_pair(&wire, "\"seam\"", sce_forge_wire_string(fault->seam));
+    sce_forge_wire_pair(&wire, "\"operation\"", sce_forge_wire_string(fault->operation));
+    if (fault->kind == SCE_SEAM_FAULT_TIMEOUT) {
+        sce_forge_wire_pair(&wire, "\"within_us\"", sce_forge_wire_uint(fault->within_us));
+        sce_forge_wire_pair(&wire, "\"took_us\"", sce_forge_wire_uint(fault->took_us));
+    } else {
+        sce_forge_wire_pair(&wire, "\"clause\"", sce_forge_wire_string(fault->clause));
+    }
+    return sce_forge_wire_end(&wire);
+}
+
+/* docs/adr/0170: an `<sce:action>` called an operation of a seam and the call
+   broke the operation's contract. The breach is raised on the internal queue,
+   as error.seam.contract or error.seam.timeout, an event of the platform with
+   the breach as its data; the action's site then leaves its block. */
+SCE_SM_FN static SCE_C_UNUSED void raise_seam_breach({{ csym_prefix }}{{ model.name }}_t *sm, const sce_seam_fault_t *fault) {
+    /* sce-scratch-activity: reason */
+    if (SCE_SCRATCH_RESERVE(message, {{ data_slot.seam_breaches + 1 }}u) &&
+        seam_breach_wire(fault, SCE_SCRATCH_BUF(message), SCE_SCRATCH_CAP(message))) {
+        {{ csym_prefix }}{{ model.name }}_raise_platform_event(
+            sm,
+            fault->kind == SCE_SEAM_FAULT_TIMEOUT ? {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_{{ 'error.seam.timeout' | to_c11_upper_ident }}
+                                                  : {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_{{ 'error.seam.contract' | to_c11_upper_ident }},
+            SCE_ERROR_REASON_NONE, SCE_SCRATCH_BUF(message), "");
+    } else {
+        refuse_event_data(sm, NULL);
+    }
+}
+{% endif %}
 {% if model.host_invoker_types %}
 /* W3C SCXML 6.4.1: the one place a host-run invocation starts. Forward-declared
    for the same reason — every start site sits above its definition. */
@@ -4073,7 +4119,9 @@ SCE_SM_FN static void execute_exit_actions({{ csym_prefix }}{{ model.name }}_t *
            W3C SCXML 3.13. */
         {{ csym_prefix }}{{ model.name }}_on_exit_{{ state_id | to_c11_lower_ident }}_block_{{ loop.index }}(sm);
         {% endfor %}
-        {% for invoke_info in state.invokes | host_invoker %}
+        {# A call of a seam ended where it started (docs/adr/0170, the amendment
+           of order step 6, item 6), so its state's exit has nothing to cancel. #}
+        {% for invoke_info in state.invokes | host_invoker if invoke_info.invoke_id not in seam_call_sites %}
         /* W3C SCXML 6.4: the host's invocation ends with the state that
            started it. `_cancel_host_invoke` answers whether this one ever
            started, so the emitted chain needs no bookkeeping of its own — a
@@ -4508,6 +4556,92 @@ SCE_SM_FN static bool first_enabled_transition({{ csym_prefix }}{{ model.name }}
 {{ sce_map.source_marker(model.source_location, "c", symbol_artifact=sce_artifact.machine) }}
 {% include 'c/microstep.jinja2' %}
 
+{% if seam_call_sites %}
+/* ── docs/adr/0170: the calls of a seam this machine makes as it starts an
+   invocation ── */
+{{ seam_results }}
+/* Queue `name`, the outcome of the call of a seam the machine made as its
+   `<invoke id="invoke_id">` started, with `data` as its `_event.data`: on the
+   external queue, with `_event.invokeid` the invocation's id and a token of
+   its own, as a start's completion carries its start's, since the machine
+   raised it and no host could. Data the slot cannot hold is refused whole
+   (docs/adr/0086, section 8.5 (b)). */
+SCE_SM_FN static void deliver_seam_call_outcome({{ csym_prefix }}{{ model.name }}_t *sm, const char *name, const char *invoke_id,
+                                                const char *data) {
+    {{ csym_prefix }}{{ model.name }}_event_with_meta_t outcome;
+    memset(&outcome, 0, sizeof(outcome));
+    if (sce_text_length(data) >= sizeof(sm->current_external.data)) {
+        refuse_event_data(sm, NULL);
+        return;
+    }
+    if (!{{ csym_prefix }}{{ model.name }}_arrive(name, sce_text_length(name), &outcome.event, outcome.name)) {
+        /* A name no transition of the document takes names no event to queue. */
+        return;
+    }
+    /* A view of the machine's scratch, which the queue copies. */
+    outcome.data = data;
+    sce_copy_bounded_id(outcome.invoke_id, invoke_id);
+    outcome.has_host_invoke_token = true;
+    outcome.host_invoke_token = sm->started_host_invokes.next_token++;
+    {{ csym_prefix }}{{ model.name }}_raise_external(sm, &outcome);
+}
+{% for invoke_id, site in seam_call_sites | dictsort %}
+
+/* docs/adr/0170: start `<invoke type="sce:seam" id="{{ invoke_id }}">`, the call of
+   `{{ site.written }}`. The machine makes the call itself, through the seam's
+   checked caller its host answers, each argument handed in the type the seam's
+   header takes it in, and the call returns before the start does: what the
+   operation answered is queued as `done.invoke.{{ invoke_id }}`, and a call that
+   broke the operation's contract as error.seam.contract or error.seam.timeout.
+   Nothing the body was lent is held past the call. */
+SCE_SM_FN static void {{ site.function }}({{ csym_prefix }}{{ model.name }}_t *sm) {
+{% if site.can_fail %}
+    sce_forge_algorithm_failure_t sce_failure_ = {0};
+{% endif %}
+{% for local in site.locals %}
+    {{ local | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }}
+{% endfor %}
+{% if site.can_fail %}
+    if (sce_failure_.failed) {
+        /* An argument that could not be computed is a call that is not made. */
+{% if site.failed %}
+        {{ site.failed }}
+{% endif %}
+        return;
+    }
+{% endif %}
+    sce_seam_fault_t sce_fault = {{ site.no_fault }};
+    {{ site.result_type }} sce_result;
+    memset(&sce_result, 0, sizeof(sce_result));
+    const bool sce_kept = {{ site.call }}({{ site.caller }}{{ site.args }}, &sce_result, &sce_fault);
+    {
+        /* sce-scratch-activity: host_answer */
+        /* docs/adr/0086, section 8.5 (d): the outcome is written into the
+           machine's scratch, which the queue copies as it takes the event. */
+        if (sce_kept) {
+            {{ site.record_type }} sce_record;
+            memset(&sce_record, 0, sizeof(sce_record));
+{% for fill in site.fills %}
+            {{ fill }}
+{% endfor %}
+            if ({{ site.wire }}(&sce_record, sm->scratch.answer, sizeof(sm->scratch.answer))) {
+                deliver_seam_call_outcome(sm, "done.invoke.{{ invoke_id | escape_c }}", "{{ invoke_id | escape_c }}",
+                                          sm->scratch.answer);
+            } else {
+                refuse_event_data(sm, NULL);
+            }
+        } else if (seam_breach_wire(&sce_fault, sm->scratch.answer, sizeof(sm->scratch.answer))) {
+            deliver_seam_call_outcome(
+                sm, sce_fault.kind == SCE_SEAM_FAULT_TIMEOUT ? SCE_SEAM_TIMEOUT_EVENT : SCE_SEAM_CONTRACT_EVENT,
+                "{{ invoke_id | escape_c }}", sm->scratch.answer);
+        } else {
+            refuse_event_data(sm, NULL);
+        }
+    }
+}
+{% endfor %}
+
+{% endif %}
 {% if (model.invokes | scxml_family) or (model.invokes | unsupported) %}
 /* ── W3C SCXML 6.4: Invoke lifecycle helpers (per-SM, inline) ──────── */
 {% include 'c/invoke_methods.jinja2' %}

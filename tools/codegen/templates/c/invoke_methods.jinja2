@@ -456,7 +456,13 @@ static void {{ csym_prefix }}{{ model.name }}_execute_pending_invokes({{ csym_pr
         {% for invoke_info in state.invokes | unsupported %}
         if (p->state == (int){{ csym_prefix | upper }}{{ model.name | upper }}_STATE_{{ state_id | to_c11_upper_ident }}
             && p->invoke_idx == {{ loop.index0 + (state.invokes | scxml | length) + (state.invokes | hybrid | length) }}) {
-{% if invoke_info.host_served %}
+{% if invoke_info.invoke_id in seam_call_sites %}
+            /* docs/adr/0170: a call of a seam is made by the machine itself,
+               through the seam's checked caller its host answers, and no
+               invoker serves it: the call's own function hands the arguments,
+               makes the call and queues its outcome. */
+            {{ seam_call_sites[invoke_info.invoke_id].function }}(sm);
+{% elif invoke_info.host_served %}
             /* sce-scratch-activity: invoke_start */
             /* W3C SCXML 6.4.1: the host declared this `type`, so START the
                invocation rather than refusing it. The id handed over is the

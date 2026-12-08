@@ -15,7 +15,7 @@
 //! </invoke>
 //! ```
 //!
-//! The build does five things with it:
+//! The build does six things with it:
 //!
 //! - **It refuses what a call cannot be** (item 3): its shape where the
 //!   `<invoke>` is written ([`read`]), and what it names where the imports
@@ -44,9 +44,16 @@
 //!   checked caller of each seam it imports (`rust_seams_trait`), and the start
 //!   site calls the operation through it and delivers its result or its breach
 //!   as the start's completion (`rust_call_sites`).
+//! - **It writes the C11 call** (the amendment for a C11 machine that calls a
+//!   seam): the machine's host table answers the checked caller of each seam it
+//!   imports ([`c11_host_members`]), and the start site holds each argument in
+//!   the type the seam's header takes it in, calls the operation through that
+//!   caller and delivers its result or its breach as the start's completion
+//!   ([`c11_call_sites`]). An action's call is written by the same rule
+//!   ([`C11SeamAct`]).
 //! - **It refuses a lane that calls no seam** ([`refuse_unserved`], item 11):
-//!   Rust calls one; every other backend, and the Interpreter, refuses the
-//!   machine by name at the import, as does a Rust machine whose seam the build
+//!   Rust and C11 call one; every other backend, and the Interpreter, refuses
+//!   the machine by name at the import, as does a machine whose seam the build
 //!   did not read, which a document parsed without its imports is.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -84,11 +91,15 @@ pub const TIMEOUT_EVENT: &str = "error.seam.timeout";
 pub const RESULT_FIELD: &str = "result";
 
 /// The lanes whose machine calls a seam (item 11): Rust's, whose bodies Kani
-/// proves. A C11 body is proved by CBMC from order step 4 on, and C11, and C++
-/// over a C11 body, join once a C11 machine has what the Rust lane's has: a
-/// checked caller, the site that starts a call, and the delivery of its
-/// completion (docs/adr/0170, the amendment of order step 4).
-pub const SEAM_CALL_LANES: &[HostLane] = &[HostLane::Generated(Language::Rust)];
+/// proves, and C11's, whose bodies CBMC proves (docs/adr/0170, the amendment of
+/// order step 4, and the amendment for a C11 machine that calls a seam). C++
+/// joins over a C11 body once its machine has what these two have: the site
+/// that starts a call through the seam's checked caller, and the delivery of
+/// its completion.
+pub const SEAM_CALL_LANES: &[HostLane] = &[
+    HostLane::Generated(Language::Rust),
+    HostLane::Generated(Language::C11),
+];
 
 /// A seam a statechart imports, by its alias, as the build read it.
 #[derive(Debug, Clone)]
@@ -985,9 +996,10 @@ fn rust_unit(seam: &SeamModel) -> String {
     )
 }
 
-/// The accessor of `<Machine>Seams` that answers the checked caller of the seam
-/// imported as `alias` (item 9): the alias, as a Rust method is spelled.
-fn rust_accessor(alias: &str) -> String {
+/// The accessor of a machine's host that answers the checked caller of the seam
+/// imported as `alias` (item 9): the alias, as a method of the Rust
+/// `<Machine>Seams` and a member of a C11 machine's host table are spelled.
+fn accessor(alias: &str) -> String {
     crate::filters::to_snake_case(alias.to_string())
 }
 
@@ -1018,7 +1030,7 @@ pub(crate) fn rust_seams_trait(model: &SCXMLModel, trait_name: &str) -> String {
                  fn {}(&mut self) -> &mut dyn {}::{calls};\n",
                 imported.seam.name,
                 imported.alias,
-                rust_accessor(&imported.alias),
+                accessor(&imported.alias),
                 rust_unit(&imported.seam)
             )
         })
@@ -1084,22 +1096,30 @@ pub(crate) fn carried_enums(model: &SCXMLModel) -> BTreeSet<String> {
             note(&mut carried, ty);
         }
     }
-    for imported in model.imported_seams.values() {
-        for operation in imported
+    for (_, found) in acts(model) {
+        for (_, ty) in &found.params {
+            note(&mut carried, ty);
+        }
+    }
+    carried
+}
+
+/// Every operation of no result of each seam `model` imports, by the name an
+/// `<sce:action>` calls it by, `<alias>.<operation>` (item 8), found. An
+/// operation a call cannot carry is left out: an action that names it was
+/// refused where it is judged ([`called`]).
+fn acts<'m>(model: &'m SCXMLModel) -> impl Iterator<Item = (String, Called<'m>)> + 'm {
+    model.imported_seams.values().flat_map(move |imported| {
+        imported
             .seam
             .operations
             .iter()
             .filter(|operation| operation.result.is_none())
-        {
-            let Ok(found) = called(&model.imported_seams, &imported.alias, &operation.name) else {
-                continue;
-            };
-            for (_, ty) in &found.params {
-                note(&mut carried, ty);
-            }
-        }
-    }
-    carried
+            .filter_map(move |operation| {
+                let found = called(&model.imported_seams, &imported.alias, &operation.name).ok()?;
+                Some((format!("{}.{}", imported.alias, operation.name), found))
+            })
+    })
 }
 
 /// The type the Rust machine holds a byte string or a text of `ty` in to
@@ -1237,7 +1257,7 @@ pub(crate) fn rust_call_sites(
                 info.base.invoke_id.clone(),
                 serde_json::json!({
                     "written": format!("{}.{}", call.alias, call.operation),
-                    "accessor": rust_accessor(&call.alias),
+                    "accessor": accessor(&call.alias),
                     "method": crate::filters::to_snake_case(call.operation.clone()),
                     "bindings": bindings,
                     "args": args,
@@ -1276,53 +1296,486 @@ pub(crate) struct RustSeamAct {
     pub breach: String,
 }
 
-/// The Rust call site of every operation of no result of each seam `model`
-/// imports, in the machine `machine_name`, by the name an `<sce:action>` calls
-/// it by, `<alias>.<operation>` (item 8). An operation a call cannot carry is
-/// left out: an action that names it was refused where it is judged
-/// ([`called`]).
-pub(crate) fn rust_act_sites(
+/// The Rust call site of every operation an `<sce:action>` of `model` may
+/// call ([`acts`]), in the machine `machine_name`, by the name the action
+/// calls it by (item 8).
+fn rust_act_sites(model: &SCXMLModel, machine_name: &str) -> BTreeMap<String, RustSeamAct> {
+    acts(model)
+        .map(|(name, found)| {
+            let imported = found.imported;
+            let act = RustSeamAct {
+                call: format!(
+                    "self.actions.{}().{}",
+                    accessor(&imported.alias),
+                    crate::filters::to_snake_case(found.operation.name.clone())
+                ),
+                into_seam: found
+                    .params
+                    .iter()
+                    .map(|(_, ty)| {
+                        rust_enum_crossing(machine_name, ty).map(|(into_seam, _)| into_seam)
+                    })
+                    .collect(),
+                held_in: found
+                    .params
+                    .iter()
+                    .map(|(_, ty)| rust_sequence_type(&imported.seam, ty))
+                    .collect(),
+                params: found.params,
+                breach: rust_breach(&imported.seam, "fault"),
+            };
+            (name, act)
+        })
+        .collect()
+}
+
+/// The call site of an `<sce:action>` that calls an operation of a seam, as
+/// the lane that writes it spells it (item 8).
+#[derive(Debug, Clone)]
+pub(crate) enum SeamAct {
+    /// A Rust machine's.
+    Rust(RustSeamAct),
+    /// A C11 machine's.
+    C11(C11SeamAct),
+}
+
+/// The call site of every operation an `<sce:action>` of `model` may call
+/// ([`acts`]), in the machine `machine_name` written for `lang`, by the name
+/// the action calls it by; empty for a lane that calls no seam
+/// ([`SEAM_CALL_LANES`]), whose machine was refused before it is written.
+pub(crate) fn act_sites(
     model: &SCXMLModel,
     machine_name: &str,
-) -> BTreeMap<String, RustSeamAct> {
-    let mut sites = BTreeMap::new();
-    for imported in model.imported_seams.values() {
-        for operation in imported
-            .seam
-            .operations
-            .iter()
-            .filter(|operation| operation.result.is_none())
-        {
-            let Ok(found) = called(&model.imported_seams, &imported.alias, &operation.name) else {
-                continue;
-            };
-            sites.insert(
-                format!("{}.{}", imported.alias, operation.name),
-                RustSeamAct {
-                    call: format!(
-                        "self.actions.{}().{}",
-                        rust_accessor(&imported.alias),
-                        crate::filters::to_snake_case(operation.name.clone())
-                    ),
-                    into_seam: found
-                        .params
-                        .iter()
-                        .map(|(_, ty)| {
-                            rust_enum_crossing(machine_name, ty).map(|(into_seam, _)| into_seam)
-                        })
-                        .collect(),
-                    held_in: found
-                        .params
-                        .iter()
-                        .map(|(_, ty)| rust_sequence_type(&imported.seam, ty))
-                        .collect(),
-                    params: found.params,
-                    breach: rust_breach(&imported.seam, "fault"),
-                },
-            );
+    lang: Language,
+) -> BTreeMap<String, SeamAct> {
+    match lang {
+        Language::Rust => rust_act_sites(model, machine_name)
+            .into_iter()
+            .map(|(name, act)| (name, SeamAct::Rust(act)))
+            .collect(),
+        Language::C11 => c11_act_sites(model)
+            .into_iter()
+            .map(|(name, act)| (name, SeamAct::C11(act)))
+            .collect(),
+        Language::Cpp | Language::Kotlin | Language::Go | Language::Python | Language::Swift => {
+            BTreeMap::new()
         }
     }
-    sites
+}
+
+/// The value a C11 call site starts the fault of a call at (`sce/seam_call.h`):
+/// no breach, every member spelled, so the text reads alike as C and as C++.
+const C11_NO_FAULT: &str = "{ SCE_SEAM_FAULT_NONE, NULL, NULL, NULL, 0u, 0u }";
+
+/// The function of a C11 machine that raises the breach of an action's call
+/// (`c/state_machine.c.jinja2`), handed the machine and the fault.
+const C11_RAISE_BREACH: &str = "raise_seam_breach";
+
+/// The checked caller of the seam `imported`, as a C11 machine asks its host
+/// for it at each call: the member of the host table that answers it
+/// ([`c11_host_members`]), handed the host's own state. The machine keeps no
+/// pointer to the caller past the call.
+fn c11_caller(imported: &ImportedSeam) -> String {
+    format!(
+        "sm->actions.{}(sm->actions.user_data)",
+        accessor(&imported.alias)
+    )
+}
+
+/// The members of a C11 machine's host table that answer the seams `model`
+/// imports (docs/adr/0170, the amendment for a C11 machine that calls a seam):
+/// one per import, by its alias ([`accessor`]), a function that answers the
+/// seam's checked caller, as the trait of a Rust machine's seams declares one
+/// method per import ([`rust_seams_trait`]). The caller is the host's own, which
+/// holds the body, its world and the clock a call is timed by, so an invocation
+/// and an action of one seam reach one body. Each member's name with its
+/// declaration, in the order of the aliases; empty when `model` imports no
+/// seam.
+pub(crate) fn c11_host_members(model: &SCXMLModel) -> Vec<(String, String)> {
+    model
+        .imported_seams
+        .values()
+        .map(|imported| {
+            let name = accessor(&imported.alias);
+            let member = format!(
+                "    /* The checked caller of the seam `{}`, imported as `{}` (docs/adr/0170):\n       \
+                 the host's own, never NULL, asked at each call the machine makes. */\n    \
+                 {} *(*{name})(void *user_data);\n",
+                imported.seam.name,
+                imported.alias,
+                crate::forge::generator::seam_c_caller_type(&imported.seam)
+            );
+            (name, member)
+        })
+        .collect()
+}
+
+/// The lines a C11 machine's header includes for the seams `model` imports:
+/// each seam's own header, which declares the checked caller the machine's
+/// host table names and the functions the machine calls it through, once each
+/// however many aliases import the document.
+pub(crate) fn c11_includes(model: &SCXMLModel) -> Vec<String> {
+    let lines: BTreeSet<String> = model
+        .imported_seams
+        .values()
+        .map(|imported| {
+            crate::forge::generator::forge_import_identity(
+                &imported.seam.name,
+                &Language::C11,
+                false,
+                &crate::ForgeCompileOptions::default(),
+            )
+            .include_stmt
+        })
+        .collect();
+    lines.into_iter().collect()
+}
+
+/// The most bytes of the data a breach of a call `model` makes is delivered
+/// with, over the seams it imports
+/// ([`crate::forge::generator::seam_breach_max_len`]): an input of a C11
+/// machine's slot of `_event.data`, which holds the data of
+/// `error.seam.contract` and `error.seam.timeout` (docs/adr/0086, section 8.6
+/// (c)). Zero for a machine that imports no seam.
+pub(crate) fn c11_breach_max_len(model: &SCXMLModel) -> u64 {
+    model
+        .imported_seams
+        .values()
+        .map(|imported| crate::forge::generator::seam_breach_max_len(&imported.seam))
+        .max()
+        .unwrap_or(0)
+}
+
+/// How a C11 machine holds a value a call of a seam carries, in the type the
+/// seam's header takes it in (docs/adr/0170, the amendment for a C11 machine
+/// that calls a seam).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum C11Held {
+    /// A `bool`, an integer or a value of an enumeration, passed as it is, in
+    /// the C type named: for an enumeration the type its document declares,
+    /// which the seam's header names and the machine's own type of the
+    /// enumeration is an alias of, so a value crosses as the value it is.
+    Value(String),
+    /// A byte string or a text, held in the seam's own type of it, `ty`,
+    /// filled by `of` from the view or the characters the machine reads, and
+    /// passed by its address.
+    Lent { ty: String, of: String },
+}
+
+impl C11Held {
+    /// How a value of `ty`, a type a call of the seam `imported` carries
+    /// ([`carried`]), is held; `None` for a type a call does not carry.
+    fn of(imported: &ImportedSeam, ty: &ValueType) -> Option<Self> {
+        if let Some((ty, of)) = crate::forge::generator::seam_c_sequence(&imported.seam, ty) {
+            return Some(Self::Lent { ty, of });
+        }
+        match ty {
+            ValueType::Scalar(SceType::Enum(reference)) => {
+                imported.held_enum(&reference.alias).map(|held| {
+                    Self::Value(crate::forge::generator::enum_qualified_type(
+                        &held.model.name,
+                        Language::C11,
+                    ))
+                })
+            }
+            ValueType::Scalar(scalar) => Some(Self::Value(
+                crate::forge::generator::c_type(scalar).to_string(),
+            )),
+            _ => None,
+        }
+    }
+
+    /// The C type the value is held in.
+    fn ty(&self) -> &str {
+        match self {
+            Self::Value(ty) | Self::Lent { ty, .. } => ty,
+        }
+    }
+
+    /// The statement that holds `text`, the argument at `position` as the
+    /// static lowering wrote it for a C11 machine (a text as its characters, a
+    /// byte string as the view of it), in a local of its own, and the argument
+    /// as the call passes it.
+    fn hold(&self, position: usize, text: &str) -> (String, String) {
+        let local = format!("sce_arg_{position}");
+        match self {
+            Self::Value(ty) => (format!("const {ty} {local} = {text};"), local),
+            Self::Lent { ty, of } => (
+                format!("const {ty} {local} = {of}({text});"),
+                format!("&{local}"),
+            ),
+        }
+    }
+}
+
+/// Hold `texts`, the arguments of a call in the order of its parameters, each
+/// as `held` says ([`C11Held::hold`]): the statements that hold them, and the
+/// arguments as the call passes them after the caller, each behind a comma.
+fn c11_hold(held: &[C11Held], texts: &[String]) -> (Vec<String>, String) {
+    let mut locals = Vec::with_capacity(held.len());
+    let mut passed = String::new();
+    for (position, (kind, text)) in held.iter().zip(texts).enumerate() {
+        let (local, argument) = kind.hold(position, text);
+        locals.push(local);
+        passed.push_str(", ");
+        passed.push_str(&argument);
+    }
+    (locals, passed)
+}
+
+/// What the C11 call site of an `<sce:action>` that calls an operation of a
+/// seam writes (item 8; the amendment for a C11 machine that calls a seam),
+/// for an operation of no result.
+#[derive(Debug, Clone)]
+pub(crate) struct C11SeamAct {
+    /// The function the call goes through, `<seam>_call_<operation>`.
+    call: String,
+    /// The checked caller the machine's host answers ([`c11_caller`]).
+    caller: String,
+    /// The operation's parameters, each in the type a call carries it in, in
+    /// the order the seam declares them, which is the order they are passed in.
+    pub params: Vec<(String, ValueType)>,
+    /// How each parameter is held, in the order of [`Self::params`].
+    held: Vec<C11Held>,
+}
+
+impl C11SeamAct {
+    /// The statement that makes the call with `arguments`, each parameter's as
+    /// the static lowering wrote it, in the order of [`Self::params`]: each is
+    /// held in a local, in that order, before the caller is asked for; a call
+    /// that broke the operation's contract raises the breach on the internal
+    /// queue, as `error.seam.contract` or `error.seam.timeout`, and ends the
+    /// block the action stands in, as an error does: the `return` leaves the
+    /// function a C11 machine's block is. `failed` is given when computing an
+    /// argument can fail: what the machine runs where one did
+    /// ([`crate::forge::static_lowering::argument_failure`]), before it leaves
+    /// the block with the call not made, as a host's act is left
+    /// (docs/adr/0167, D4).
+    pub(crate) fn statement(&self, arguments: &[String], failed: Option<&str>) -> String {
+        let (locals, passed) = c11_hold(&self.held, arguments);
+        let held: String = locals.iter().map(|local| format!("{local} ")).collect();
+        let (failure, received) = match failed {
+            Some(failed) => (
+                "sce_forge_algorithm_failure_t sce_failure_ = {0}; ",
+                format!("if (sce_failure_.failed) {{ {failed} return; }} "),
+            ),
+            None => ("", String::new()),
+        };
+        format!(
+            "{{ {failure}{held}{received}sce_seam_fault_t sce_fault = {C11_NO_FAULT}; \
+             if (!{}({}{passed}, &sce_fault)) {{ {C11_RAISE_BREACH}(sm, &sce_fault); return; }} }}",
+            self.call, self.caller
+        )
+    }
+}
+
+/// The C11 call site of every operation an `<sce:action>` of `model` may call
+/// ([`acts`]), by the name the action calls it by.
+fn c11_act_sites(model: &SCXMLModel) -> BTreeMap<String, C11SeamAct> {
+    acts(model)
+        .filter_map(|(name, found)| {
+            let imported = found.imported;
+            let held = found
+                .params
+                .iter()
+                .map(|(_, ty)| C11Held::of(imported, ty))
+                .collect::<Option<Vec<_>>>()?;
+            let act = C11SeamAct {
+                call: crate::forge::generator::seam_c_call(&imported.seam, &found.operation.name),
+                caller: c11_caller(imported),
+                params: found.params,
+                held,
+            };
+            Some((name, act))
+        })
+        .collect()
+}
+
+/// The statements that fill the field `field` of the completion record a C11
+/// start site builds, `sce_record`, from `answered`, the place the operation
+/// answered a value of `ty` in. A text is borrowed from the answer, which
+/// outlives the record's delivery, and ended at its bound first, since a body
+/// written in C may have filled the buffer to its last byte; a byte string is
+/// copied at most to the field's bound and keeps the length the body gave, so
+/// one a body made longer than its type holds is refused whole where the
+/// record is written, never cut.
+fn c11_fill(field: &str, ty: &ValueType, answered: &str) -> String {
+    match ty {
+        ValueType::Text { .. } => format!(
+            "{answered}.data[sizeof({answered}.data) - 1u] = '\\0'; \
+             sce_record.{field} = {answered}.data;"
+        ),
+        ValueType::Bytes { .. } => format!(
+            "sce_record.{field}_len = {answered}.len; \
+             memcpy(sce_record.{field}, {answered}.data, {answered}.len < sizeof(sce_record.{field}) \
+             ? {answered}.len : sizeof(sce_record.{field}));"
+        ),
+        _ => format!("sce_record.{field} = {answered};"),
+    }
+}
+
+/// What the C11 start site of each call of a seam `model` makes writes
+/// (docs/adr/0170, the amendment for a C11 machine that calls a seam), by the
+/// invocation's id, for the template that writes the site's function
+/// (`c/state_machine.c.jinja2`): `function`, the function's name, which the
+/// start of the invocation calls; `written`, the operation as `sce:operation`
+/// names it; `locals`, a statement for each parameter, in the operation's
+/// order, that holds its argument in the type the seam's header takes it in
+/// ([`C11Held`]), and `can_fail`, whether computing one can fail, with
+/// `failed`, what the machine runs where one did
+/// ([`crate::forge::static_lowering::argument_failure`]); `call`, the function
+/// the call goes through, `caller`, the checked caller the host answers, and
+/// `args`, the arguments after it; `no_fault`, what the call's fault starts
+/// at; `result_type`, the type the operation answers in; `record_type` and
+/// `wire`, the completion record and the function that writes it as the JSON
+/// `done.invoke.<id>` carries
+/// ([`crate::forge::host_invoker_interface::c11_seam_result_names`]); and
+/// `fills`, the statements that fill the record from the answer
+/// ([`c11_fill`]).
+///
+/// Each argument is the typed value the machine holds, lowered by the rule an
+/// action's argument is ([`crate::forge::static_lowering::lower_static_argument_as`]),
+/// never the text a host-run request carries it as: a byte string holds any
+/// byte, and a C text ends at its first zero. `machine` is the machine's
+/// symbol, its suite prefix included.
+///
+/// Refused, as `generate/unsupported-feature`, when an argument has no C11
+/// lowering as its parameter's type, which names the `<param>`.
+pub(crate) fn c11_call_sites(
+    model: &SCXMLModel,
+    machine: &str,
+    raises_error: bool,
+) -> Result<BTreeMap<String, serde_json::Value>, GenerateError> {
+    let mut sites = BTreeMap::new();
+    let Some(scope) = crate::forge::type_ctx::StaticScope::of(model) else {
+        return Ok(sites);
+    };
+    let held_enums = model.held_enums();
+    let proven = crate::forge::narrowing::Facts::none();
+    for info in crate::forge::standard_host::host_invokes(model) {
+        let Some(call) = info.seam_call.as_deref() else {
+            continue;
+        };
+        let id = &info.base.invoke_id;
+        let construct = format!("<invoke type=\"{SEAM_INVOKE_TYPE}\" id=\"{id}\">");
+        let refused = |what: String| {
+            GenerateError::unsupported_at(
+                format!("{construct}: {what}"),
+                info.base.source_location.clone(),
+            )
+        };
+        let found = called(&model.imported_seams, &call.alias, &call.operation)
+            .map_err(|why| refused(why.detail))?;
+        let imported = found.imported;
+        let mut held = Vec::with_capacity(call.params.len());
+        let mut texts = Vec::with_capacity(call.params.len());
+        let mut can_fail = false;
+        for (name, ty) in &call.params {
+            // A `location` names a variable, and reading one is reading it as
+            // an expression (`crate::forge::static_datamodel::WireParam`).
+            let lowered = info
+                .base
+                .params
+                .iter()
+                .find(|param| param.name == *name)
+                .and_then(|param| {
+                    let mut written = param.clone();
+                    if written.expr.trim().is_empty() {
+                        written.expr = written.location.clone();
+                    }
+                    crate::forge::static_lowering::lower_static_argument_as(
+                        &scope,
+                        None,
+                        &written,
+                        Language::C11,
+                        &proven,
+                        &held_enums,
+                        ty,
+                    )
+                });
+            let (Some(lowered), Some(kind)) = (lowered, C11Held::of(imported, ty)) else {
+                return Err(refused(format!(
+                    "<param name=\"{name}\"> has no C11 lowering as the `{ty}` the parameter \
+                     '{name}' of {}.{} takes",
+                    call.alias, call.operation
+                )));
+            };
+            can_fail |= lowered.can_fail;
+            held.push(kind);
+            texts.push(lowered.text);
+        }
+        let (locals, args) = c11_hold(&held, &texts);
+        // An answered value is `sce_result`; a field of an answered record is
+        // `sce_result.<field>`, as the record's unit names it.
+        let answered_record = found
+            .operation
+            .result
+            .as_ref()
+            .and_then(|result| result.record_alias())
+            .and_then(|alias| imported.records.get(alias));
+        let result_type = match (&call.result_type, answered_record) {
+            (Some(ty), _) => C11Held::of(imported, ty).map(|kind| kind.ty().to_string()),
+            (None, Some(record)) => Some(crate::forge::generator::event_schema_payload_type(
+                &record.document,
+                Language::C11,
+            )),
+            (None, None) => None,
+        };
+        let Some(result_type) = result_type else {
+            return Err(refused(format!(
+                "what {}.{} answers has no C11 type a machine holds it in",
+                call.alias, call.operation
+            )));
+        };
+        let fills: Vec<String> = call
+            .result_fields
+            .iter()
+            .map(|(name, ty)| {
+                let answered = if call.result_type.is_some() {
+                    "sce_result".to_string()
+                } else {
+                    format!(
+                        "sce_result.{}",
+                        crate::forge::generator::event_schema_field_ident(name, Language::C11)
+                    )
+                };
+                c11_fill(name, ty, &answered)
+            })
+            .collect();
+        let failed = crate::forge::static_lowering::argument_failure(
+            Language::C11,
+            machine,
+            raises_error && can_fail,
+            &construct,
+        )
+        .unwrap_or_default();
+        let (record_type, wire) = crate::forge::host_invoker_interface::c11_seam_result_names(
+            machine,
+            &info.base.field_suffix,
+        );
+        sites.insert(
+            id.clone(),
+            serde_json::json!({
+                "function": format!(
+                    "{machine}_start_seam_call_{}",
+                    crate::filters::to_snake_case(info.base.field_suffix.clone())
+                ),
+                "written": format!("{}.{}", call.alias, call.operation),
+                "locals": locals,
+                "can_fail": can_fail,
+                "failed": failed,
+                "call": crate::forge::generator::seam_c_call(&imported.seam, &call.operation),
+                "caller": c11_caller(imported),
+                "args": args,
+                "no_fault": C11_NO_FAULT,
+                "result_type": result_type,
+                "record_type": record_type,
+                "wire": wire,
+                "fills": fills,
+            }),
+        );
+    }
+    Ok(sites)
 }
 
 /// Whether `model` makes a call of a seam: what the build serves
@@ -1389,15 +1842,11 @@ pub fn refuse_unserved(model: &SCXMLModel, lane: HostLane) -> Result<(), Generat
 /// Why `lane` calls no seam, as its refusal says it.
 fn why_not(lane: HostLane) -> &'static str {
     match lane {
-        HostLane::Generated(Language::C11) => {
-            "as no checked caller, site that starts a call or delivery of its completion is \
-             generated for a C11 machine yet, though CBMC proves a C11 body (the amendment of \
-             order step 4)"
-        }
         HostLane::Generated(Language::Cpp) => {
-            "until a C11 machine calls a seam, whose body it would call"
+            "as no site that starts a call or delivery of its completion is generated for a C++ \
+             machine yet, which would call the seam's C11 header and its C11 body"
         }
-        HostLane::Generated(Language::Rust) => "",
+        HostLane::Generated(Language::Rust | Language::C11) => "",
         HostLane::Generated(_) => "as it generates no seam",
         HostLane::Interpreter => "as it has no compiled body to call",
     }
@@ -1554,5 +2003,208 @@ mod tests {
             max: Bound::of(2).at_least(2),
         });
         assert_eq!(carried(&array, &seam), Err(CARRIED.to_string()));
+    }
+
+    /// The statechart's type `enum:tx`, as a call carries the seam's
+    /// `tx_result`.
+    fn tx() -> ValueType {
+        ValueType::Scalar(SceType::Enum(EnumRef {
+            alias: "tx".to_string(),
+        }))
+    }
+
+    /// A C11 machine holds each value a call carries in the type the seam's
+    /// header takes it in: an integer in its C type, an enumeration in the
+    /// type its document declares, found by the statechart's alias, and a
+    /// byte string and a text in the buffer of their bound, with the function
+    /// that fills it. An enumeration the seam does not import and a fixed
+    /// array are held in none. Red if `C11Held::of` names the machine's alias
+    /// of an enumeration's type, or passes a sequence as a value.
+    #[test]
+    fn a_c11_machine_holds_a_carried_value_in_the_type_the_seams_header_takes() {
+        let seam = seam_importing(Some("tx"), None, true);
+        assert_eq!(
+            C11Held::of(&seam, &ValueType::Scalar(SceType::Uint16)),
+            Some(C11Held::Value("uint16_t".to_string()))
+        );
+        assert_eq!(
+            C11Held::of(&seam, &tx()),
+            Some(C11Held::Value("TxResult_t".to_string()))
+        );
+        assert_eq!(
+            C11Held::of(&seam, &ValueType::Bytes { max: Bound::of(8) }),
+            Some(C11Held::Lent {
+                ty: "sce_static_bytes_8_t".to_string(),
+                of: "sce_static_bytes_8_of".to_string(),
+            })
+        );
+        assert_eq!(
+            C11Held::of(&seam, &ValueType::Text { max: Bound::of(16) }),
+            Some(C11Held::Lent {
+                ty: "sce_static_string_16_t".to_string(),
+                of: "sce_static_string_16_of".to_string(),
+            })
+        );
+        let other = ValueType::Scalar(SceType::Enum(EnumRef {
+            alias: "other".to_string(),
+        }));
+        assert_eq!(C11Held::of(&seam, &other), None);
+        let array = ValueType::List {
+            elem: Box::new(ValueType::Scalar(SceType::Uint8)),
+            max: Bound::of(2).at_least(2),
+        };
+        assert_eq!(C11Held::of(&seam, &array), None);
+    }
+
+    /// A value is held in a local of its type and passed as it is; a byte
+    /// string or a text is held in the seam's type of it, filled from what the
+    /// machine reads, and passed by its address. Red if `C11Held::hold` passes
+    /// a sequence by value, which the seam's function does not take.
+    #[test]
+    fn a_c11_call_passes_a_value_as_it_is_and_lends_a_sequence_by_its_address() {
+        assert_eq!(
+            C11Held::Value("uint16_t".to_string()).hold(0, "sm->want"),
+            (
+                "const uint16_t sce_arg_0 = sm->want;".to_string(),
+                "sce_arg_0".to_string()
+            )
+        );
+        let lent = C11Held::Lent {
+            ty: "stamp_text_8_t".to_string(),
+            of: "stamp_text_8_of".to_string(),
+        };
+        assert_eq!(
+            lent.hold(1, "sm->who.data"),
+            (
+                "const stamp_text_8_t sce_arg_1 = stamp_text_8_of(sm->who.data);".to_string(),
+                "&sce_arg_1".to_string()
+            )
+        );
+    }
+
+    /// The call site of an action of a C11 machine: the argument held, the
+    /// call made through the host's caller, and a breach raised before the
+    /// block is left; where an argument can fail, the failure is received
+    /// after the arguments are held and before the caller is asked for, and
+    /// the call is not made. Red if `C11SeamAct::statement` makes the call
+    /// before it reads the failure, or leaves the block without raising.
+    #[test]
+    fn a_c11_action_holds_its_arguments_then_calls_and_raises_a_breach() {
+        let act = C11SeamAct {
+            call: "stock_call_release".to_string(),
+            caller: "sm->actions.stock(sm->actions.user_data)".to_string(),
+            params: vec![("count".to_string(), ValueType::Scalar(SceType::Uint16))],
+            held: vec![C11Held::Value("uint16_t".to_string())],
+        };
+        let made =
+            "sce_seam_fault_t sce_fault = { SCE_SEAM_FAULT_NONE, NULL, NULL, NULL, 0u, 0u }; \
+                    if (!stock_call_release(sm->actions.stock(sm->actions.user_data), sce_arg_0, \
+                    &sce_fault)) { raise_seam_breach(sm, &sce_fault); return; } }";
+        assert_eq!(
+            act.statement(&["sm->want".to_string()], None),
+            format!("{{ const uint16_t sce_arg_0 = sm->want; {made}")
+        );
+        assert_eq!(
+            act.statement(&["sm->want".to_string()], Some("raise();")),
+            format!(
+                "{{ sce_forge_algorithm_failure_t sce_failure_ = {{0}}; \
+                 const uint16_t sce_arg_0 = sm->want; \
+                 if (sce_failure_.failed) {{ raise(); return; }} {made}"
+            )
+        );
+    }
+
+    /// The completion record of a C11 start site is filled from the answer: a
+    /// value as it is, a text borrowed once it is ended at its bound, and a
+    /// byte string copied at most to the record's bound under the length the
+    /// body gave. Red if `c11_fill` borrows a text it did not end, or copies
+    /// as many bytes as the body said it wrote.
+    #[test]
+    fn a_c11_completion_is_filled_from_the_answer_within_the_records_bounds() {
+        assert_eq!(
+            c11_fill("result", &ValueType::Scalar(SceType::Uint16), "sce_result"),
+            "sce_record.result = sce_result;"
+        );
+        assert_eq!(
+            c11_fill(
+                "result",
+                &ValueType::Text { max: Bound::of(16) },
+                "sce_result"
+            ),
+            "sce_result.data[sizeof(sce_result.data) - 1u] = '\\0'; \
+             sce_record.result = sce_result.data;"
+        );
+        assert_eq!(
+            c11_fill(
+                "tag",
+                &ValueType::Bytes { max: Bound::of(32) },
+                "sce_result.tag"
+            ),
+            "sce_record.tag_len = sce_result.tag.len; memcpy(sce_record.tag, \
+             sce_result.tag.data, sce_result.tag.len < sizeof(sce_record.tag) ? \
+             sce_result.tag.len : sizeof(sce_record.tag));"
+        );
+    }
+
+    /// The host's table of a C11 machine answers the checked caller of each
+    /// seam the machine imports, by the import's alias, and the machine asks
+    /// it with the host's own state; a machine that imports none adds no
+    /// member, and holds no breach. Red if the member is named by the seam,
+    /// which two imports of one seam would share.
+    #[test]
+    fn a_c11_hosts_table_answers_the_caller_of_each_seam_by_its_alias() {
+        let model = SCXMLModel {
+            imported_seams: BTreeMap::from([(
+                "link".to_string(),
+                seam_importing(None, None, true),
+            )]),
+            ..SCXMLModel::default()
+        };
+        let members = c11_host_members(&model);
+        assert_eq!(members.len(), 1, "{members:?}");
+        assert_eq!(members[0].0, "link");
+        assert!(
+            members[0]
+                .1
+                .ends_with("    link_tx_caller_t *(*link)(void *user_data);\n"),
+            "{}",
+            members[0].1
+        );
+        assert_eq!(
+            c11_caller(&model.imported_seams["link"]),
+            "sm->actions.link(sm->actions.user_data)"
+        );
+        assert_eq!(c11_includes(&model), ["#include \"link_tx.h\""]);
+        // The seam of this model declares no operation, so no call breaks one.
+        assert_eq!(c11_breach_max_len(&model), 0);
+        let none = SCXMLModel::default();
+        assert!(c11_host_members(&none).is_empty());
+        assert!(c11_includes(&none).is_empty());
+        assert_eq!(c11_breach_max_len(&none), 0);
+    }
+
+    /// Rust and C11 call a seam, and every refusal says why its lane calls
+    /// none: C++ by what its machine lacks, the lanes that generate no seam by
+    /// that, and the Interpreter by its having no compiled body. Red if a lane
+    /// joins `SEAM_CALL_LANES` with no site, or a refusal gives no reason.
+    #[test]
+    fn the_lanes_that_call_a_seam_are_rust_and_c11_and_every_other_says_why() {
+        assert_eq!(
+            SEAM_CALL_LANES,
+            [
+                HostLane::Generated(Language::Rust),
+                HostLane::Generated(Language::C11)
+            ]
+        );
+        for language in Language::ALL.iter() {
+            let lane = HostLane::Generated(*language);
+            assert_eq!(
+                why_not(lane).is_empty(),
+                SEAM_CALL_LANES.contains(&lane),
+                "{language:?}"
+            );
+        }
+        assert!(why_not(HostLane::Generated(Language::Cpp)).contains("C++ machine"));
+        assert!(!why_not(HostLane::Interpreter).is_empty());
     }
 }

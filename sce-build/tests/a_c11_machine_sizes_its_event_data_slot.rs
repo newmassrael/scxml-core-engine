@@ -412,6 +412,126 @@ fn an_untyped_host_run_ending_is_held_to_the_bound_the_host_abi_declares() {
     );
 }
 
+/// A seam over a world of one call, of two operations: `reserve`, of a value
+/// parameter and a value result within 500 microseconds, which requires
+/// `require` (written as XML holds it) of its parameter; and `release`, an
+/// effect of no result.
+fn stock_seam(require: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="stock">
+  <sce:world>
+    <sce:call name="take" result="uint16">
+      <sce:param name="wanted" type="uint16"/>
+      <sce:ensure cond="result &lt;= wanted"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="reserve" result="uint16">
+    <sce:param name="wanted" type="uint16"/>
+    <sce:returns within="500us"/>
+    <sce:require cond="{require}"/>
+    <sce:ensure cond="result &lt;= wanted"/>
+  </sce:operation>
+  <sce:operation name="release">
+    <sce:param name="count" type="uint16"/>
+  </sce:operation>
+</scxml>
+"#
+    )
+}
+
+/// A `sce-static` machine that imports the seam `stock` ([`stock_seam`]),
+/// calls `stock.release` in an action as it enters its state and
+/// `stock.reserve` as the state's invocation, and takes the completion and
+/// both breaches (docs/adr/0170).
+fn seam_caller() -> String {
+    r##"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="s" datamodel="sce-static" name="probe">
+  <sce:import kind="seam" src="stock.scxml" as="stock"/>
+  <datamodel>
+    <data id="want" sce:type="uint16" expr="3"/>
+    <data id="got" sce:type="uint16" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="s">
+    <onentry>
+      <sce:action name="stock.release" effect="notice"><sce:arg name="count" expr="want"/></sce:action>
+    </onentry>
+    <invoke type="sce:seam" id="reserve" sce:operation="stock.reserve">
+      <param name="wanted" expr="want"/>
+    </invoke>
+    <transition event="done.invoke.reserve"><assign location="got" expr="_event.data.result"/></transition>
+    <transition event="error.seam.contract" target="t"/>
+    <transition event="error.seam.timeout" target="t"/>
+  </state>
+  <final id="t"/>
+</scxml>
+"##
+    .to_string()
+}
+
+/// docs/adr/0170, the amendment for a C11 machine that calls a seam: the data a
+/// call of a seam that broke its operation's contract is delivered with, the
+/// JSON `error.seam.contract` and `error.seam.timeout` carry, is an input of
+/// the slot, at the longest breach of the seams the machine imports. A seam
+/// whose longest breach is a late `reserve` measures 85 bytes
+/// (`{"seam":"stock","operation":"reserve","within_us":500,"took_us":`, the
+/// twenty digits of the largest count, and the brace); one that requires a
+/// condition written longer than every other input makes the slot one more
+/// than the breach of that clause, and the place an action writes its breach
+/// into is reserved at the same number. Red if `C11DataSlot::declare` leaves
+/// the breach out, so that the breach of a long clause is refused as data past
+/// the slot where it should be raised.
+#[test]
+fn the_breach_of_a_seams_contract_is_an_input_of_the_slot() {
+    let (header, _) = generated(
+        &seam_caller(),
+        &[("stock", stock_seam("wanted &gt; 0"))],
+        &[],
+    );
+    assert!(
+        header.contains("the statechart imports:\n   85 bytes."),
+        "the header names the longest breach as an input:\n{header}"
+    );
+
+    let cond = (101..=115).fold("wanted > 0".to_string(), |cond, n| {
+        format!("{cond} && wanted !== {n}")
+    });
+    let breach = format!(r#"{{"seam":"stock","operation":"reserve","clause":"requires {cond}"}}"#);
+    let written = cond.replace('&', "&amp;").replace('>', "&gt;");
+    let (header, source) = generated(&seam_caller(), &[("stock", stock_seam(&written))], &[]);
+    let others = longest_reason(&header).max(255);
+    assert!(
+        breach.len() as u64 > others,
+        "the breach of the clause, {} bytes, is past every other input, {others} bytes",
+        breach.len()
+    );
+    assert!(
+        header.contains(&format!(
+            "the statechart imports:\n   {} bytes.",
+            breach.len()
+        )),
+        "the header names the longest breach, {} bytes, as an input:\n{header}",
+        breach.len()
+    );
+    assert!(
+        header.contains(&format!(
+            "#define PROBE_DATA_LEN_DECLARED {}u",
+            breach.len() + 1
+        )),
+        "the slot holds the breach, {} bytes, and a NUL:\n{header}",
+        breach.len()
+    );
+    assert!(
+        source.contains(&format!(
+            "if (SCE_SCRATCH_RESERVE(message, {}u) &&",
+            breach.len() + 1
+        )),
+        "an action's breach is written into a place reserved at its length:\n{source}"
+    );
+}
+
 /// docs/adr/0086, section 8.6 (b): every reason a C11 machine raises comes
 /// from one table, each filled with the document's own text, and the longest
 /// is an input of the slot. A list named by 200 bytes makes the reason of an
@@ -1118,9 +1238,11 @@ fn no_function_of_a_c11_machine_holds_a_buffer_of_the_slot_on_its_stack() {
             schema("label", "job.done", &[("label", "string[8]")]),
         ),
     ];
+    let seam_documents = [("stock", stock_seam("wanted &gt; 0"))];
     for (kind, doc, schemas) in [
         ("a script engine's", SCRIPTED.to_string(), &[][..]),
         ("a typed", typed_machine(), &typed_schemas[..]),
+        ("a seam's caller's", seam_caller(), &seam_documents[..]),
     ] {
         let (header, source) = generated(&doc, schemas, &hosts);
         for (file, text) in [("header", &header), ("source", &source)] {
@@ -1808,10 +1930,12 @@ fn every_containment_the_generated_code_shows_is_in_the_table() {
     ];
     let mut seen_marks: std::collections::BTreeSet<Activity> = std::collections::BTreeSet::new();
     let mut unstated = Vec::new();
+    let seam_documents = [("stock", stock_seam("wanted &gt; 0"))];
     for (kind, doc, schemas) in [
         ("a script engine's", SCRIPTED.to_string(), &[][..]),
         ("a typed", typed_machine(), &typed_schemas[..]),
         ("a parent's", CHILDREN.to_string(), &[][..]),
+        ("a seam's caller's", seam_caller(), &seam_documents[..]),
     ] {
         let (header, source) = generated(&doc, schemas, &hosts);
         let raw: Vec<char> = format!("{header}\n{source}").chars().collect();

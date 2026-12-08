@@ -4766,11 +4766,16 @@ pub fn emitted_beside_templates(model: &SCXMLModel, language: Language) -> Strin
             // A record the render refuses (an optional text with no bound) is
             // refused again where the machine is generated, so nothing is
             // reserved for an interface that is never emitted.
+            // The enums of the machine are handed to the completion of a call of
+            // a seam alone, which is made under `sce-static`: a document with no
+            // reader to name (`analyzer::readable_variables`), which is not
+            // asked here.
             if let Some(Ok(host)) = emits_interface.then(|| {
                 crate::forge::host_invoker_interface::render_c11(
                     &model,
                     &model.name,
                     &crate::forge::generator::c11_data_len("", &model.name),
+                    &[],
                 )
             }) {
                 out.push_str(&host.decls);
@@ -6335,6 +6340,10 @@ fn render_c11(
         crate::forge::generator::c11_literal_sent_data(model, &document_scope(model))?
     };
     data_slot.hold_sent(sent, to_parent);
+    // docs/adr/0170, the amendment for a C11 machine that calls a seam: the data
+    // a call that broke its operation's contract is delivered with is an input
+    // of the slot too, at the longest clause of the seams the machine imports.
+    data_slot.hold_seam_breaches(crate::forge::seam_call::c11_breach_max_len(model));
     // The texts the reason a host-run invocation's unreadable deadline quotes,
     // each at the bound the build knows of it.
     data_slot.deadline_quotes =
@@ -6345,9 +6354,21 @@ fn render_c11(
         model,
         &format!("{csym_prefix}{}", model.name),
         &data_slot.name,
+        &static_lowering.enums,
     )?;
     let host_invoke_request_checks =
         crate::forge::host_invoker_interface::c11_request_checks(model);
+    // docs/adr/0170, the amendment for a C11 machine that calls a seam: the site
+    // that starts each call the machine makes as an invocation, written from
+    // the document as it was parsed, whose `<param>`s are still the expressions
+    // the author wrote, and before the source is rendered, since a site whose
+    // argument can fail raises a reason of the machine's book.
+    let seam_call_sites = crate::forge::seam_call::c11_call_sites(
+        model,
+        &format!("{csym_prefix}{}", model.name),
+        model.events.contains("error.execution"),
+    )?;
+    let seam_includes = crate::forge::seam_call::c11_includes(model);
 
     let header_tmpl = env
         .get_template("c/state_machine.h.jinja2")
@@ -6433,6 +6454,12 @@ fn render_c11(
         // with, included whatever the data model.
         host_invoker_source_includes => &host_invoker.source_includes,
         host_invoke_request_checks => &host_invoke_request_checks,
+        // docs/adr/0170: the calls of a seam the machine makes, the record each
+        // completes with, and whether it imports a seam at all, whose breach
+        // it then writes.
+        seam_call_sites => &seam_call_sites,
+        seam_results => &host_invoker.seam_results,
+        calls_seams => !model.imported_seams.is_empty(),
         answer_schemas => answer_schemas_context(model, Language::C11),
         static_done_data => static_done_data,
         ends_with_done_data => ends_with_done_data,
@@ -6508,6 +6535,9 @@ fn render_c11(
         // docs/adr/0055: what a result's optional field is held in, included
         // ahead of the declarations that hold it, whatever the data model.
         host_invoker_includes => &host_invoker.header_includes,
+        // docs/adr/0170: the header of each seam the machine imports, which
+        // declares the checked caller its host's table answers.
+        seam_includes => &seam_includes,
         static_fields => minijinja::Value::from_serialize(&static_lowering.fields),
         static_published => minijinja::Value::from_serialize(&static_published),
         static_type_defs => static_lowering.type_defs.join("\n\n"),

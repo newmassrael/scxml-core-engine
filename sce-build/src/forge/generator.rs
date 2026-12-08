@@ -66,7 +66,10 @@ mod seam_sim_world;
 mod seam_verus;
 #[cfg(not(target_arch = "wasm32"))]
 mod seam_world;
-pub(crate) use seam_interface::{seam_caller_names, seam_sequence_type};
+pub(crate) use seam_interface::{
+    seam_breach_max_len, seam_c_call, seam_c_caller_type, seam_c_sequence, seam_caller_names,
+    seam_sequence_type,
+};
 mod source_notation;
 mod swift_codec;
 mod swift_test_tables;
@@ -7847,7 +7850,7 @@ _w.len += sce_text_length(out + _w.len);\n"
 /// (`static_enums`): it rides as the variant's declared name, quoted, as a saved
 /// state holds it. A value no variant names is one the writer refuses, as it
 /// refuses a real that is not finite.
-fn c11_record_wire_of(
+pub(crate) fn c11_record_wire_of(
     fields: &[EntryField],
     receiver: &str,
     static_enums: &[crate::forge::static_lowering::StaticEnumType],
@@ -9331,13 +9334,21 @@ pub struct C11DataSlot {
     /// with no script engine, which holds every event's data in its slot;
     /// zero for one with an engine, which grows each in its heap.
     pub untyped: u64,
+    /// The most bytes of the data a breach of a call of a seam is delivered
+    /// with, the JSON `error.seam.contract` and `error.seam.timeout` carry,
+    /// over the seams the machine imports
+    /// ([`crate::forge::seam_call::c11_breach_max_len`]; docs/adr/0170, the
+    /// amendment for a C11 machine that calls a seam). Folded in by
+    /// [`Self::hold_seam_breaches`]; zero for a machine that imports none.
+    pub seam_breaches: u64,
     /// The bounds the reason a host-run invocation's unreadable deadline quotes
     /// its three texts at: the invocation's type, its id and the deadline's
     /// text (docs/adr/0086, section 8.6 (c)); empty for a machine whose
     /// invocations carry no deadline.
     pub deadline_quotes: Vec<u64>,
     /// One more than the largest of [`Self::inputs`]' `data_max_len`,
-    /// [`Self::reasons`], [`Self::sent`] and [`Self::untyped`], for the NUL a
+    /// [`Self::reasons`], [`Self::sent`], [`Self::untyped`] and
+    /// [`Self::seam_breaches`], for the NUL a
     /// slot holds a text with; 1 for a machine with none, whose slot holds the
     /// empty text.
     pub declared: u64,
@@ -9376,6 +9387,15 @@ impl C11DataSlot {
         self.declare();
     }
 
+    /// Take the most bytes of the data a breach of a call of a seam the
+    /// machine makes is delivered with, `seam_breaches`, as an input of the
+    /// slot: the machine writes the data into its scratch and holds it in its
+    /// queues as it holds any event's.
+    pub fn hold_seam_breaches(&mut self, seam_breaches: u64) {
+        self.seam_breaches = seam_breaches;
+        self.declare();
+    }
+
     /// [`Self::declared`], from every input held so far.
     fn declare(&mut self) {
         let largest = self
@@ -9384,6 +9404,7 @@ impl C11DataSlot {
             .map(|input| input.data_max_len)
             .chain([self.reasons, self.sent])
             .chain([self.untyped])
+            .chain([self.seam_breaches])
             .max()
             .unwrap_or(0);
         self.declared = largest.saturating_add(1);
@@ -9519,6 +9540,7 @@ pub fn c11_data_slot(
         sent: 0,
         to_parent: 0,
         untyped,
+        seam_breaches: 0,
         deadline_quotes: Vec::new(),
         declared: 1,
         pairs: c11_scratch_pairs(model),

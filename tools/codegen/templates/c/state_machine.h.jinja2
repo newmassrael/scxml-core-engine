@@ -133,6 +133,17 @@
    in a machine of any data model. #}
 {{ line }}
 {% endfor %}
+{% if seam_includes %}
+/* docs/adr/0170: each seam this statechart imports declares, in its own
+   header, the checked caller the host's table below answers and the function
+   the machine calls each operation through. */
+{% for line in seam_includes %}
+{{ line }}
+{% endfor %}
+#ifndef SCE_SEAM_CHECKED_CALLS
+#error "this machine calls a seam, and sce/seam_call.h checks a call only where the compiler has a 128-bit integer"
+#endif
+{% endif %}
 {# `SCE_STATIC_ASSERT`, used by the compile-time invariants at the
    bottom of this header. This header opens `extern "C"`, so a C++
    application linking the generated machine compiles it as C++ —
@@ -626,6 +637,12 @@ typedef struct {{ csym_prefix }}{{ model.name }}_turn_inputs {
    host-run invocation that declares no result, is bounded by what the host ABI
    declares for it, SCE_UNTYPED_EVENT_DATA_MAX_LEN, which the source checks; it
    is an input too: {{ data_slot.untyped }} bytes.
+{% endif %}
+{% if data_slot.seam_breaches %}
+   docs/adr/0170: the data a call of a seam that broke its operation's contract
+   is delivered with, as error.seam.contract or error.seam.timeout, is an input
+   too, at the longest clause of the seams the statechart imports:
+   {{ data_slot.seam_breaches }} bytes.
 {% endif %}
    SCE_MAX_DATA_LEN, which the slot is never smaller than, still holds what no
    declaration sizes yet: the text of a delivery longer than its schema's

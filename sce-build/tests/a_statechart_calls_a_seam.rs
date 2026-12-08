@@ -4,8 +4,8 @@
 //! A statechart calls an operation of a seam it imports (docs/adr/0170, the
 //! amendment of order step 6): `<invoke type="sce:seam" sce:operation>` is
 //! judged against the operation's signature where it is written, its request
-//! and completion are records the build derives of the operation, and only the
-//! Rust lane calls a seam.
+//! and completion are records the build derives of the operation, and the Rust
+//! and C11 lanes call a seam.
 //!
 //! # What is held
 //!
@@ -16,8 +16,13 @@
 //!   `validation/seam-call` on the call (item 3).
 //! - An import of a seam under another data model than `sce-static` is refused
 //!   (item 1).
-//! - Every lane but Rust, the Interpreter among them, refuses a statechart that
-//!   imports a seam by name (item 11).
+//! - Every lane but Rust and C11, the Interpreter among them, refuses a
+//!   statechart that imports a seam by name (item 11).
+//! - The C11 machine calls the operation through the checked caller its host's
+//!   table answers for the seam, each argument handed in the type the seam's
+//!   header takes it in, and queues the result or the breach itself; an action
+//!   raises the breach on the internal queue and leaves its block (the
+//!   amendment for a C11 machine that calls a seam).
 //! - The Rust machine calls the operation through the checked caller its host
 //!   answers for the seam, as the invocation starts, and delivers the result or
 //!   the breach as the start's completion; no invoker is registered for the
@@ -255,6 +260,31 @@ fn generated_rust_beside(
         }
     }
     Ok(code)
+}
+
+/// `sce-codegen generate -l c11` of `doc` written beside `siblings`
+/// ([`written_beside`]): the header and the source of the machine `caller`,
+/// joined, as the templates write them (the C11 lane runs no formatter), or
+/// what it said when it refused.
+fn generated_c11_beside(siblings: &[(&str, &str)], doc: &str) -> Result<String, String> {
+    let (dir, path) = written_beside(siblings, doc);
+    let out_dir = dir.path().join("out");
+    let output = Command::new(sce_codegen_bin())
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .args(["generate", "-l", "c11"])
+        .arg("-o")
+        .arg(&out_dir)
+        .arg(&path)
+        .output()
+        .expect("invoke sce-codegen");
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout));
+    }
+    let read =
+        |name: &str| std::fs::read_to_string(out_dir.join(name)).expect("a file of the machine");
+    Ok(read("caller_sm.h") + &read("caller_sm.c"))
 }
 
 /// Items 2 and 4: the call is read, its argument held to the parameter, and the
@@ -619,19 +649,152 @@ fn a_seam_is_imported_only_under_the_static_data_model() {
     );
 }
 
-/// Item 11: every backend but Rust refuses a statechart that imports a seam by
-/// name, at the import. Red if a lane generates a machine that calls a seam it
-/// has no caller for.
+/// Item 11: every backend but Rust and C11 refuses a statechart that imports a
+/// seam by name, at the import, and names the two lanes that call one; C++
+/// says what its machine lacks, the site that starts a call and the delivery
+/// of its completion, and the other lanes that they generate no seam. Red if a
+/// lane generates a machine that calls a seam it has no caller for, or if
+/// `seam_call::why_not` gives the C++ lane another lane's reason.
 #[test]
-fn every_lane_but_rust_refuses_a_seam_by_name() {
+fn every_lane_but_rust_and_c11_refuses_a_seam_by_name() {
     let doc = caller(RESERVE, WANTED);
-    for language in Language::ALL.iter().filter(|l| **l != Language::Rust) {
+    let served = format!(
+        "is generated for {}, {} ",
+        HostLane::Generated(Language::Rust).wire_name(),
+        HostLane::Generated(Language::C11).wire_name()
+    );
+    for language in Language::ALL
+        .iter()
+        .filter(|l| !matches!(l, Language::Rust | Language::C11))
+    {
         let lane = HostLane::Generated(*language).wire_name();
         let (ok, out) = run(&["check", "-l", lane], &doc);
         assert!(
             !ok && out.contains("generate/unsupported-feature")
-                && out.contains(&format!("the {lane} lane does not call a seam")),
+                && out.contains(&format!("the {lane} lane does not call a seam"))
+                && out.contains(&served),
             "{lane} refuses the seam by name:\n{out}"
+        );
+        let why = if *language == Language::Cpp {
+            "as no site that starts a call or delivery of its completion is generated for a C++ \
+             machine yet"
+        } else {
+            "as it generates no seam"
+        };
+        assert!(out.contains(why), "{lane} says why, `{why}`:\n{out}");
+    }
+}
+
+/// The amendment for a C11 machine that calls a seam: the C11 lane reads a
+/// call of a seam and an action that calls one, as the Rust lane does. Red if
+/// `SEAM_CALL_LANES` loses C11.
+#[test]
+fn the_c11_lane_reads_a_call_of_a_seam() {
+    for doc in [caller(RESERVE, WANTED), actor(RELEASE)] {
+        let (ok, out) = run(&["check", "-l", "c11"], &doc);
+        assert!(ok, "the C11 lane reads the document:\n{out}\n{doc}");
+    }
+}
+
+/// The amendment for a C11 machine that calls a seam: the machine's header
+/// includes the seam's and refuses a compiler that cannot check a call; its
+/// host's table answers the seam's checked caller by the import's alias; the
+/// start of the invocation calls a function of the call's own, which holds the
+/// argument in the type the seam's header takes it in, makes the call through
+/// the caller, and queues what the operation answered as the completion
+/// record's JSON, or the breach, on the external queue under a token of its
+/// own. Red if the start site hands the call to a host's invoker, if the
+/// outcome is queued with no token (a completion with none is refused at
+/// dequeue), or if a record a host reads or a request check is written for a
+/// call no host serves.
+#[test]
+fn the_c11_machine_calls_the_operation_through_its_hosts_caller() {
+    let code = generated_c11_beside(BESIDE_STOCK, &caller(RESERVE, WANTED))
+        .expect("the C11 machine is written");
+    for needle in [
+        "#include \"stock.h\"\n#ifndef SCE_SEAM_CHECKED_CALLS\n#error ",
+        "    stock_caller_t *(*stock)(void *user_data);\n",
+        "SCE_SM_FN static void caller_start_seam_call_reserve(caller_t *sm) {\n    \
+         const uint16_t sce_arg_0 = ",
+        "    sce_seam_fault_t sce_fault = { SCE_SEAM_FAULT_NONE, NULL, NULL, NULL, 0u, 0u };\n    \
+         uint16_t sce_result;\n",
+        "const bool sce_kept = stock_call_reserve(sm->actions.stock(sm->actions.user_data), \
+         sce_arg_0, &sce_result, &sce_fault);",
+        "caller_reserve_result_t sce_record;",
+        "sce_record.result = sce_result;",
+        "if (caller_reserve_result_wire(&sce_record, sm->scratch.answer, \
+         sizeof(sm->scratch.answer))) {",
+        "deliver_seam_call_outcome(sm, \"done.invoke.reserve\", \"reserve\",",
+        "sce_fault.kind == SCE_SEAM_FAULT_TIMEOUT ? SCE_SEAM_TIMEOUT_EVENT : \
+         SCE_SEAM_CONTRACT_EVENT,",
+        "outcome.has_host_invoke_token = true;\n    \
+         outcome.host_invoke_token = sm->started_host_invokes.next_token++;",
+        "            caller_start_seam_call_reserve(sm);\n",
+        "if (actions == NULL || actions->stock == NULL) {",
+        "static bool caller_reserve_result_wire(const caller_reserve_result_t *result, char *out, \
+         size_t cap) {",
+    ] {
+        assert!(
+            code.contains(needle),
+            "the machine writes `{needle}`:\n{code}"
+        );
+    }
+    for absent in [
+        "sce/request_field.h",
+        "caller_reserve_request_t",
+        "caller_complete_reserve",
+        "cancel_host_invoke(sm, \"sce:seam\"",
+    ] {
+        assert!(
+            !code.contains(absent),
+            "a call of a seam writes no `{absent}`:\n{code}"
+        );
+    }
+    assert!(
+        code.lines()
+            .all(|line| !(line.contains("_invoker_t") && line.contains("seam"))),
+        "no invoker's table is declared for the type of a call of a seam:\n{code}"
+    );
+}
+
+/// The amendment for a C11 machine that calls a seam: an action calls an
+/// operation of no result through the checked caller the host's table
+/// answers, its argument held in the parameter's type; a call that broke the
+/// operation's contract raises the breach on the internal queue, as
+/// error.seam.contract or error.seam.timeout by the fault's kind, and leaves
+/// the function the block is; the place the breach is written into is reserved
+/// at the longest breach of the seam, 85 bytes for a late `stock.reserve`
+/// (`{"seam":"stock","operation":"reserve","within_us":500,"took_us":` and
+/// the twenty digits of the largest count), and its NUL. The host's table
+/// declares no member for the action itself. Red if the action is lowered as a
+/// member of the host's table, if a fault is dropped, or if the breach is
+/// measured at another length than the slot holds it at.
+#[test]
+fn a_c11_action_calls_an_operation_of_no_result_through_the_hosts_caller() {
+    let code =
+        generated_c11_beside(BESIDE_STOCK, &actor(RELEASE)).expect("the C11 machine is written");
+    for needle in [
+        "    stock_caller_t *(*stock)(void *user_data);\n",
+        "{ const uint16_t sce_arg_0 = ",
+        "sce_seam_fault_t sce_fault = { SCE_SEAM_FAULT_NONE, NULL, NULL, NULL, 0u, 0u }; \
+         if (!stock_call_release(sm->actions.stock(sm->actions.user_data), sce_arg_0, \
+         &sce_fault)) { raise_seam_breach(sm, &sce_fault); return; } }",
+        "SCE_SM_FN static SCE_C_UNUSED void raise_seam_breach(caller_t *sm, \
+         const sce_seam_fault_t *fault) {",
+        "if (SCE_SCRATCH_RESERVE(message, 86u) &&",
+        "fault->kind == SCE_SEAM_FAULT_TIMEOUT ? CALLER_EVENT_ERROR_SEAM_TIMEOUT",
+        ": CALLER_EVENT_ERROR_SEAM_CONTRACT,",
+        "the statechart imports:\n   85 bytes.",
+    ] {
+        assert!(
+            code.contains(needle),
+            "the machine writes `{needle}`:\n{code}"
+        );
+    }
+    for absent in ["(*release)", "(*stock_release)", "caller_start_seam_call_"] {
+        assert!(
+            !code.contains(absent),
+            "an action that calls a seam writes no `{absent}`:\n{code}"
         );
     }
 }
@@ -812,6 +975,35 @@ fn the_rust_machine_crosses_an_enumeration_into_the_seam_and_back() {
         "fn CallerTxEnumFromDocument(v: tx_result::TxResult) -> CallerTxEnum {",
         "use super::priority;",
         "use super::tx_result;",
+    ] {
+        assert!(
+            code.contains(needle),
+            "the machine writes `{needle}`:\n{code}"
+        );
+    }
+}
+
+/// The amendment for a C11 machine that calls a seam: a value of an
+/// enumeration crosses as the value it is, since the machine's type of the
+/// enumeration is an alias of the type its document declares, which the seam's
+/// header names. The argument and the answer are held in the document's type,
+/// and the completion record's `result` in the machine's. Red if the site
+/// converts a value, or holds one in a type the seam's function does not take.
+#[test]
+fn the_c11_machine_passes_an_enumeration_as_the_value_it_is() {
+    let code = generated_c11_beside(BESIDE_RELAY, &relay_caller(STD_TX_RESULT, "level"))
+        .expect("the C11 machine is written");
+    for needle in [
+        "    relay_caller_t *(*relay)(void *user_data);\n",
+        "    const Priority_t sce_arg_0 = ",
+        "    TxResult_t sce_result;\n",
+        "const bool sce_kept = relay_call_send(sm->actions.relay(sm->actions.user_data), \
+         sce_arg_0, &sce_result, &sce_fault);",
+        "    tx_result_enum_t result;\n",
+        "sce_record.result = sce_result;",
+        "{ const Priority_t sce_arg_0 = ",
+        "if (!relay_call_mark(sm->actions.relay(sm->actions.user_data), sce_arg_0, \
+         &sce_fault)) { raise_seam_breach(sm, &sce_fault); return; } }",
     ] {
         assert!(
             code.contains(needle),
@@ -1012,6 +1204,61 @@ fn the_rust_machine_lends_a_byte_string_and_a_text_to_the_seam() {
     }
 }
 
+/// The amendment for a C11 machine that calls a seam: a text and a byte string
+/// are each held in the type the seam's header takes them in, filled from the
+/// characters and the view the machine reads, and lent by their address, an
+/// invocation's as an action's; a text answered is ended at its bound before
+/// the completion borrows it, and a byte string answered is copied at most to
+/// the record's bound under the length the body gave, so one past the bound is
+/// refused where the record is written. A quoted literal is given as a
+/// variable is. Red if a sequence is passed by value, if the text a body
+/// answered is read with no end, or if the copy trusts the length it was given.
+#[test]
+fn the_c11_machine_lends_a_byte_string_and_a_text_to_the_seam() {
+    let tag = generated_c11_beside(
+        BESIDE_STAMP,
+        &stamp_caller("tag", NAME_AND_FRAME, "title", &note("who", "raw")),
+    )
+    .expect("the C11 machine is written");
+    for needle in [
+        "    const sce_static_string_8_t sce_arg_0 = sce_static_string_8_of(",
+        "    const sce_static_bytes_4_t sce_arg_1 = sce_static_bytes_4_of(",
+        "    sce_static_string_16_t sce_result;\n",
+        "const bool sce_kept = stamp_call_tag(sm->actions.stamp(sm->actions.user_data), \
+         &sce_arg_0, &sce_arg_1, &sce_result, &sce_fault);",
+        "sce_result.data[sizeof(sce_result.data) - 1u] = '\\0'; \
+         sce_record.result = sce_result.data;",
+        "{ const sce_static_string_8_t sce_arg_0 = sce_static_string_8_of(",
+        "if (!stamp_call_note(sm->actions.stamp(sm->actions.user_data), &sce_arg_0, &sce_arg_1, \
+         &sce_fault)) { raise_seam_breach(sm, &sce_fault); return; } }",
+    ] {
+        assert!(
+            tag.contains(needle),
+            "the machine writes `{needle}`:\n{tag}"
+        );
+    }
+    let pack = generated_c11_beside(
+        BESIDE_STAMP,
+        &stamp_caller("pack", NAME_ONLY, "packed", &note("'abc'", "'ab'")),
+    )
+    .expect("the C11 machine is written");
+    for needle in [
+        "    sce_static_bytes_4_t sce_result;\n",
+        "const bool sce_kept = stamp_call_pack(sm->actions.stamp(sm->actions.user_data), \
+         &sce_arg_0, &sce_result, &sce_fault);",
+        "sce_record.result_len = sce_result.len; memcpy(sce_record.result, sce_result.data, \
+         sce_result.len < sizeof(sce_record.result) ? sce_result.len : \
+         sizeof(sce_record.result));",
+        "if (!stamp_call_note(sm->actions.stamp(sm->actions.user_data), &sce_arg_0, &sce_arg_1, \
+         &sce_fault)) { raise_seam_breach(sm, &sce_fault); return; } }",
+    ] {
+        assert!(
+            pack.contains(needle),
+            "the machine writes `{needle}`:\n{pack}"
+        );
+    }
+}
+
 /// The amendment for a call that carries a byte string and a text: a call
 /// converts nothing between the two. A text the machine computes is refused
 /// for a byte string, given to a call or to an action; a byte string answered
@@ -1152,4 +1399,34 @@ fn the_rust_machine_builds_a_records_completion_field_by_field() {
             "the machine writes `{needle}`:\n{code}"
         );
     }
+}
+
+/// The amendment for a C11 machine that calls a seam: the C11 start site holds
+/// the record the operation answers in the type its unit declares and fills
+/// the completion from it field by field, the enumeration as the value it is
+/// and the byte string copied to the record's bound. Red if
+/// `seam_call::c11_call_sites` fills a `result` field for a record, or reads
+/// the answer whole where the completion holds its fields.
+#[test]
+fn the_c11_machine_builds_a_records_completion_field_by_field() {
+    let code = generated_c11_beside(&[], MAC_CALLER).expect("the C11 machine is written");
+    for needle in [
+        "    MacTaggedPayload_t sce_result;\n",
+        "const bool sce_kept = mac_call_tag(sm->actions.mac(sm->actions.user_data), \
+         &sce_arg_0, &sce_arg_1, &sce_result, &sce_fault);",
+        "sce_record.outcome = sce_result.outcome;",
+        "sce_record.tag_len = sce_result.tag.len; memcpy(sce_record.tag, sce_result.tag.data, \
+         sce_result.tag.len < sizeof(sce_record.tag) ? sce_result.tag.len : \
+         sizeof(sce_record.tag));",
+        "deliver_seam_call_outcome(sm, \"done.invoke.sign\", \"sign\",",
+    ] {
+        assert!(
+            code.contains(needle),
+            "the machine writes `{needle}`:\n{code}"
+        );
+    }
+    assert!(
+        !code.contains("sce_record.result"),
+        "the completion of a record holds no `result` field:\n{code}"
+    );
 }
