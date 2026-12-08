@@ -11141,6 +11141,16 @@ pub struct ParsedForge {
         skip_serializing_if = "crate::forge::type_param::Parameters::is_empty"
     )]
     pub parameters: crate::forge::type_param::Parameters,
+    /// What makes the document an instance of a generic (docs/adr/0166, D5),
+    /// where it is the parse of one ([`crate::forge::instance::read`]): its
+    /// identity and the imports it adds, which a walk of its imports takes by
+    /// the identity of the document each names
+    /// ([`crate::forge::cross_kind_check`]). `None` for a written document.
+    /// The reader's own record of how the document came to be, written
+    /// nowhere, so it does not cross the forge-AST.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub instance: Option<crate::forge::instance::InstanceOf>,
 }
 
 /// One `<sce:extern>` declaration after parse-time validation has

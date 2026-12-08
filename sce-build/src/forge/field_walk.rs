@@ -27,6 +27,7 @@
 //! the generic on its row, so a refusal of a form names the generic's line.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use crate::attribute_spelling::AttributeSpelling;
@@ -91,11 +92,6 @@ pub(crate) fn in_form() -> bool {
 /// The elements a static statement is written with, an arm among them.
 pub(crate) const STATEMENTS: &[&str] = &["fields", "shape", "when", "build", "give"];
 
-/// The step that writes an instance of a generic that holds a static
-/// statement as the statements its record makes (D6), which the refusal of
-/// one cites until it lands.
-pub(crate) const INSTANCE_LANDING: &str = "docs/adr/0209, Order of work, step 4";
-
 /// The children of a walk, a build or an arm that are no statement of a body:
 /// an arm's declarations, its imports and what an import holds.
 const NOT_STATEMENTS: &[&str] = &[
@@ -111,7 +107,7 @@ const NOT_STATEMENTS: &[&str] = &[
 ];
 
 /// Whether `node` is the SCE element `local`.
-fn is_sce(node: &roxmltree::Node, local: &str) -> bool {
+pub(crate) fn is_sce(node: &roxmltree::Node, local: &str) -> bool {
     node.is_element()
         && node.tag_name().namespace() == Some(SCE_NAMESPACE)
         && node.tag_name().name() == local
@@ -129,16 +125,37 @@ pub(crate) fn holds(root: &roxmltree::Node) -> bool {
     root.descendants().any(|node| is_static(&node))
 }
 
-/// The row of the first static statement of the document whose root is
-/// `root`, where the refusal of an instance of it is placed.
-pub(crate) fn first_line(root: &roxmltree::Node) -> Option<u32> {
-    root.descendants()
-        .find(is_static)
-        .and_then(|node| line_of(&node))
+/// Whether `node` is a walk or a build: a static statement that stands in a
+/// body and holds the others (D2 and D4).
+pub(crate) fn is_holder(node: &roxmltree::Node) -> bool {
+    is_sce(node, "fields") || is_sce(node, "build")
+}
+
+/// The type parameter whose record `holder`, a walk or a build, reads the
+/// fields of: the one a walk's `of` is declared as in the signature (`$R`),
+/// and the one a build's `type` writes. `None` where it names none, which
+/// the statement's reader refuses.
+pub(crate) fn record_of(holder: &roxmltree::Node) -> Option<String> {
+    let written = if is_sce(holder, "build") {
+        holder.attribute("type")?
+    } else {
+        let of = holder.attribute("of")?.trim();
+        holder
+            .document()
+            .root_element()
+            .children()
+            .find(|child| is_sce(child, "signature"))?
+            .children()
+            .find(|param| {
+                is_sce(param, "param") && param.attribute("name").map(str::trim) == Some(of)
+            })?
+            .attribute("type")?
+    };
+    written.trim().strip_prefix('$').map(str::to_string)
 }
 
 /// The nearest static statement `node` stands in.
-fn enclosing<'a, 'input>(
+pub(crate) fn enclosing<'a, 'input>(
     node: &roxmltree::Node<'a, 'input>,
 ) -> Option<roxmltree::Node<'a, 'input>> {
     node.ancestors().skip(1).find(is_static)
@@ -371,18 +388,7 @@ fn read_walk(node: &roxmltree::Node, doc_name: &str) -> Result<StaticStmt, Locat
         .trim()
         .to_string();
     let root = node.document().root_element();
-    let walked = root
-        .children()
-        .find(|child| is_sce(child, "signature"))
-        .and_then(|signature| {
-            signature.children().find(|param| {
-                is_sce(param, "param")
-                    && param.attribute("name").map(str::trim) == Some(of.as_str())
-            })
-        })
-        .and_then(|param| param.attribute("type"))
-        .and_then(|written| written.trim().strip_prefix('$'));
-    if !walked.is_some_and(|parameter| holds_product(&root, parameter)) {
+    if !record_of(node).is_some_and(|parameter| holds_product(&root, &parameter)) {
         return Err(refused(
             node,
             doc_name,
@@ -1102,6 +1108,119 @@ fn overlap(
     }
 }
 
+// ── Totality ────────────────────────────────────────────────────────────────
+
+/// What the variables of an arm stand for in a type that has the arm's
+/// pattern (D3): each type variable's type, in the names of the document that
+/// writes the type, and each bound variable's number in this build.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Bindings {
+    pub(crate) types: BTreeMap<String, WrittenType>,
+    pub(crate) bounds: BTreeMap<String, u32>,
+}
+
+/// What the variables of `arm` stand for where `ty` has its pattern (D3), or
+/// `None` where it has not. `ty` is a field's type as its record's schema
+/// writes it, and `holds` says whether a type written there holds a class
+/// (docs/adr/0166, D2). A type has a pattern where the two are equal
+/// constructor by constructor, a variable standing for the type or the number
+/// at its place, the same at each of its places; each type a variable stands
+/// for holds every class the variable declares, and each number is at least
+/// its `min`.
+///
+/// Judged where an instance is made, of each field of its record: a field
+/// that has the pattern of no arm of a shape is
+/// `type-param/field-shape-unmatched`. Coherence ([`overlap`]) has already
+/// held that no type has the patterns of two arms.
+pub(crate) fn has_pattern(
+    arm: &ShapeArm,
+    ty: &WrittenType,
+    holds: &dyn Fn(&WrittenType, TypeClass) -> bool,
+) -> Option<Bindings> {
+    let mut bindings = Bindings::default();
+    if !matched(&arm.pattern, ty, &mut bindings) {
+        return None;
+    }
+    let classes_held = arm.types.iter().all(|variable| {
+        bindings
+            .types
+            .get(&variable.name)
+            .is_some_and(|stands_for| {
+                variable
+                    .classes
+                    .iter()
+                    .all(|class| holds(stands_for, *class))
+            })
+    });
+    let counts_held = arm.bounds.iter().all(|variable| {
+        bindings
+            .bounds
+            .get(&variable.name)
+            .is_some_and(|number| *number >= variable.min)
+    });
+    (classes_held && counts_held).then_some(bindings)
+}
+
+/// Whether `ty` is `pattern` constructor by constructor, each variable the
+/// pattern writes put in `bindings` with what it stands for, and held to what
+/// it already stands for where it is written twice.
+fn matched(pattern: &WrittenType, ty: &WrittenType, bindings: &mut Bindings) -> bool {
+    match (pattern, ty) {
+        (TypeOf::Param { name }, _) => match bindings.types.get(name) {
+            Some(stands_for) => stands_for == ty,
+            None => {
+                bindings.types.insert(name.clone(), ty.clone());
+                true
+            }
+        },
+        (TypeOf::Scalar(one), TypeOf::Scalar(other)) => one == other,
+        (TypeOf::Decimal(one), TypeOf::Decimal(other)) => one == other,
+        (TypeOf::Text { max: bracket }, TypeOf::Text { max })
+        | (TypeOf::Bytes { max: bracket }, TypeOf::Bytes { max }) => {
+            bound_matched(bracket, max, bindings)
+        }
+        (TypeOf::Optional { elem: inner }, TypeOf::Optional { elem }) => {
+            matched(inner, elem, bindings)
+        }
+        (
+            TypeOf::List {
+                elem: inner,
+                max: bracket,
+            },
+            TypeOf::List { elem, max },
+        ) => matched(inner, elem, bindings) && bound_matched(bracket, max, bindings),
+        _ => false,
+    }
+}
+
+/// Whether `max`, the bound a type states, is what `bracket`, a pattern's,
+/// takes (D3). A pattern that writes no bracket takes any bound. One that
+/// writes a number takes that number, and one that writes a bound variable
+/// takes any number, the variable standing for it; neither states a lower
+/// count, so neither takes a bound that states one.
+fn bound_matched(bracket: &Option<Bound>, max: &Option<Bound>, bindings: &mut Bindings) -> bool {
+    let Some(bracket) = bracket else {
+        return true;
+    };
+    let Some(max) = max
+        .as_ref()
+        .filter(|max| max.min == 0 && max.expr.is_none() && max.open.is_none())
+    else {
+        return false;
+    };
+    let number = crate::forge::instance::canonical_bound(max).max;
+    match bracket.lone_parameter() {
+        Some(name) => match bindings.bounds.get(name) {
+            Some(stands_for) => *stands_for == number,
+            None => {
+                bindings.bounds.insert(name.to_string(), number);
+                true
+            }
+        },
+        None => bracket.max == number,
+    }
+}
+
 // ── The forms ───────────────────────────────────────────────────────────────
 
 /// One edit of a generic's text: the bytes of a range written as a text.
@@ -1191,8 +1310,9 @@ fn first_child(content: &str, node: &roxmltree::Node, text: &str) -> Edit {
     }
 }
 
-/// A name `content` does not hold: the local a form writes a give as.
-fn fresh_name(content: &str) -> String {
+/// A name `content` does not hold: the local a form writes a give as, and
+/// the one an instance writes it as in each copy.
+pub(crate) fn fresh_name(content: &str) -> String {
     let mut number = 0usize;
     loop {
         let name = format!("given{number}");
@@ -1290,68 +1410,118 @@ pub(crate) fn forms(root: &roxmltree::Node, content: &str) -> Vec<String> {
     }
     texts.push(apply(content, skeleton));
     let given = fresh_name(content);
-    for shape in &shapes {
-        let Some(holder) = enclosing(shape) else {
+    for (holder, shape, arm) in arms(root) {
+        let mut edits = common.clone();
+        edits.extend(
+            shapes
+                .iter()
+                .filter(|other| **other != shape)
+                .map(|other| blank(content, other.range())),
+        );
+        edits.extend(blank_tags(content, &shape));
+        edits.extend(
+            shape
+                .children()
+                .filter(|other| is_arm(other) && *other != arm)
+                .map(|other| blank(content, other.range())),
+        );
+        edits.extend(blank_tags(content, &arm));
+        let mut hoisted = String::new();
+        for child in arm
+            .children()
+            .filter(|child| is_declaration(child) || is_sce(child, "import"))
+        {
+            hoisted.push(' ');
+            hoisted.push_str(&content[child.range()].replace('\n', " "));
+            edits.push(blank(content, child.range()));
+        }
+        if !hoisted.is_empty() {
+            edits.push((hoist_at..hoist_at, hoisted));
+        }
+        let pattern = raw(content, &arm, "type");
+        let mut params = built.clone();
+        if is_sce(&holder, "fields") {
+            params.push_str(&format!(
+                "<{slot}param name=\"{}\" type=\"{}\"/>",
+                raw(content, &holder, "item"),
+                viewed(&arm, &pattern)
+            ));
+        } else {
+            for give in arm.children().filter(|child| is_sce(child, "give")) {
+                let range = give.range();
+                let rows = content[range.clone()].matches('\n').count();
+                edits.push((
+                    range,
+                    format!(
+                        "<{}var name=\"{given}\" type=\"{pattern}\" init=\"{}\"/>{}",
+                        prefix(content, &give),
+                        raw(content, &give, "expr"),
+                        "\n".repeat(rows)
+                    ),
+                ));
+            }
+        }
+        if !params.is_empty() {
+            edits.push(first_child(content, &signature, &params));
+        }
+        texts.push(apply(content, edits));
+    }
+    texts
+}
+
+/// Each arm of the document whose root is `root` that a form is read of, with
+/// the walk or the build it stands in and its shape, in the order of the
+/// forms ([`forms`]): the shapes as they are written, and of each its arms.
+fn arms<'a, 'input>(root: &roxmltree::Node<'a, 'input>) -> Vec<Arm<'a, 'input>> {
+    let mut found = Vec::new();
+    for shape in root.descendants().filter(|node| is_sce(node, "shape")) {
+        let Some(holder) = enclosing(&shape) else {
             continue;
         };
         for arm in shape.children().filter(is_arm) {
-            let mut edits = common.clone();
-            edits.extend(
-                shapes
-                    .iter()
-                    .filter(|other| *other != shape)
-                    .map(|other| blank(content, other.range())),
-            );
-            edits.extend(blank_tags(content, shape));
-            edits.extend(
-                shape
-                    .children()
-                    .filter(|other| is_arm(other) && *other != arm)
-                    .map(|other| blank(content, other.range())),
-            );
-            edits.extend(blank_tags(content, &arm));
-            let mut hoisted = String::new();
-            for child in arm
-                .children()
-                .filter(|child| is_declaration(child) || is_sce(child, "import"))
-            {
-                hoisted.push(' ');
-                hoisted.push_str(&content[child.range()].replace('\n', " "));
-                edits.push(blank(content, child.range()));
-            }
-            if !hoisted.is_empty() {
-                edits.push((hoist_at..hoist_at, hoisted));
-            }
-            let pattern = raw(content, &arm, "type");
-            let mut params = built.clone();
-            if is_sce(&holder, "fields") {
-                params.push_str(&format!(
-                    "<{slot}param name=\"{}\" type=\"{}\"/>",
-                    raw(content, &holder, "item"),
-                    viewed(&arm, &pattern)
-                ));
-            } else {
-                for give in arm.children().filter(|child| is_sce(child, "give")) {
-                    let range = give.range();
-                    let rows = content[range.clone()].matches('\n').count();
-                    edits.push((
-                        range,
-                        format!(
-                            "<{}var name=\"{given}\" type=\"{pattern}\" init=\"{}\"/>{}",
-                            prefix(content, &give),
-                            raw(content, &give, "expr"),
-                            "\n".repeat(rows)
-                        ),
-                    ));
-                }
-            }
-            if !params.is_empty() {
-                edits.push(first_child(content, &signature, &params));
-            }
-            texts.push(apply(content, edits));
+            found.push((holder, shape, arm));
         }
     }
-    texts
+    found
+}
+
+/// An arm a form is read of ([`arms`]): the walk or the build it stands in,
+/// its shape, and the arm.
+type Arm<'a, 'input> = (
+    roxmltree::Node<'a, 'input>,
+    roxmltree::Node<'a, 'input>,
+    roxmltree::Node<'a, 'input>,
+);
+
+/// Where the form of `arm`, an arm of the document whose root is `root`,
+/// stands among the document's forms ([`forms`]), the skeleton being the
+/// first; `None` for a node no form is read of.
+pub(crate) fn form_of<'a, 'input>(
+    root: &roxmltree::Node<'a, 'input>,
+    arm: &roxmltree::Node<'a, 'input>,
+) -> Option<usize> {
+    arms(root)
+        .iter()
+        .position(|(_, _, other)| other == arm)
+        .map(|at| at + 1)
+}
+
+/// An arm of a shape as it was read, with the element that writes it.
+pub(crate) type ReadArm<'a, 'input> = (roxmltree::Node<'a, 'input>, ShapeArm);
+
+/// The arms of `shape`, each with the element that writes it, read as the
+/// reader of the generic read them ([`read`]), under the label `doc_name`.
+pub(crate) fn read_arms<'a, 'input>(
+    shape: &roxmltree::Node<'a, 'input>,
+    doc_name: &str,
+) -> Result<Vec<ReadArm<'a, 'input>>, Located<ForgeError>> {
+    let in_build = enclosing(shape).is_some_and(|holder| is_sce(&holder, "build"));
+    let mut read = Vec::new();
+    for arm in shape.children().filter(is_arm) {
+        let model = read_arm(&arm, in_build, doc_name)?;
+        read.push((arm, model));
+    }
+    Ok(read)
 }
 
 /// The check once of the generic whose root is `root` and whose text is

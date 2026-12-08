@@ -1064,6 +1064,7 @@ references against a real document and drift silently.
 | `type-param/argument-outside-class` | `import` | no | ADR 0166 D3 |
 | `type-param/argument-unknown` | `import` | no | ADR 0166 D3 |
 | `type-param/class-not-held` | `validation` | no | ADR 0166 D4 |
+| `type-param/field-shape-unmatched` | `validation` | no | ADR 0209 D3 |
 | `type-param/instance-as-event` | `validation` | no | ADR 0166 D3 |
 | `type-param/instance-breaks-its-generic` | `validation` | no | ADR 0166 D5 |
 | `type-param/instance-name-collision` | `generate` | no | ADR 0166 D6 |

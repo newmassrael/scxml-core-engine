@@ -2259,6 +2259,16 @@ impl<'p> BodyTyping<'p> {
     }
 }
 
+/// Whether `ty`, a type that names no parameter, written in the names of
+/// `scope`, holds `class` (docs/adr/0166, D2): the predicate an argument is
+/// held to, asked of a type no import passes. What decides whether the type
+/// of a record's field is one a variable of an arm stands for
+/// (docs/adr/0209, D3).
+pub(crate) fn holds_class(ty: &WrittenType, class: TypeClass, scope: &TypeScope) -> bool {
+    let none = Parameters::default();
+    Generic::new(&none, "").misfit(ty, class, scope).is_none()
+}
+
 // ── The arguments an import passes ──────────────────────────────────────────
 
 /// Every import of `importer` (read from `base_dir`) that passes arguments, held

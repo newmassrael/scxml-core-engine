@@ -25,6 +25,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::forge::error::{Located, ValidationError};
+use crate::forge::instance::InstanceOf;
 use crate::forge::model::{ForgeImport, ForgeKind, ParsedForge};
 
 /// Walk the `<sce:import>` graph rooted at `entry_label` (the document
@@ -48,24 +49,42 @@ use crate::forge::model::{ForgeImport, ForgeKind, ParsedForge};
 /// document is now one place on the stack, keyed by its canonical path,
 /// and the entry is on it from the start whenever it is a file.
 ///
+/// A document is its file, and an instance of a generic is the document its
+/// arguments make (docs/adr/0166, D5; docs/adr/0209, D8). An import a
+/// document wrote that reaches a file on the way is a cycle, whatever it
+/// passes. An import an instance adds (`entry_instance` for the entry, and
+/// what the read of each imported instance says of it) names a document by
+/// its identity: one its importer's arguments name, or its own generic at
+/// other arguments, which an arm of the generic imports. It is a cycle where
+/// the document of that identity is on the way, and another document where
+/// it is not, though its file is. A document is walked once per identity.
+///
 /// A cycle every import of which is of a seam is refused as
 /// `validation/seam-below-cycle`: each seam a seam imports is below it, so
 /// such a cycle is a seam below itself (docs/adr/0170, the amendment for the
 /// first seam written above another, item 2).
 pub(crate) fn check_imports_acyclic(
     entry_imports: &[ForgeImport],
+    entry_instance: Option<&InstanceOf>,
     entry_label: &str,
     base_dir: &Path,
 ) -> Result<Vec<PathBuf>, Located<crate::forge::error::ForgeError>> {
-    // `visited` holds documents fully processed (no cycle through them);
-    // `stack` is the current DFS frontier, each document's canonical path,
-    // the name the cycle path gives it and the kind of the import that
-    // reached it (none for the entry), so a back-edge into it is the cycle
-    // signal and the cycle is the stack from that document on.
-    let mut visited: HashSet<PathBuf> = HashSet::new();
+    // `visited` holds the identity of each document fully processed (no
+    // cycle through it); `stack` is the current DFS frontier, so a back-edge
+    // into it is the cycle signal and the cycle is the stack from that
+    // document on.
+    let mut visited: HashSet<String> = HashSet::new();
     let mut stack: Vec<Frame> = entry_identity(entry_label, base_dir)
         .into_iter()
-        .map(|(canonical, name)| (canonical, name, None))
+        .map(|(path, name)| Frame {
+            identity: match entry_instance {
+                Some(instance) => instance.identity.clone(),
+                None => crate::forge::stdlib::identity(&path),
+            },
+            path,
+            name,
+            kind: None,
+        })
         .collect();
     // Every document this walk read, in traversal order. The walk
     // already visits the transitive closure of `<sce:import>` to decide
@@ -76,13 +95,40 @@ pub(crate) fn check_imports_acyclic(
     // grandchild edit — `codegen_depfile_content` measures exactly that.
     let mut sources: Vec<PathBuf> = Vec::new();
 
+    /// The refusal of `imp`, written in the document labelled `doc_label`,
+    /// which reaches again the document `start`th on `stack`: the stack
+    /// from that document on, closed with the import that reaches it. Its
+    /// imports are those that reached each document after the first, and
+    /// this one.
+    fn cycle(
+        doc_label: &str,
+        imp: &ForgeImport,
+        stack: &[Frame],
+        start: usize,
+    ) -> Located<crate::forge::error::ForgeError> {
+        let mut cycle: Vec<String> = stack[start..]
+            .iter()
+            .map(|frame| frame.name.clone())
+            .collect();
+        cycle.push(imp.src.clone());
+        let of_seams = imp.kind == ForgeKind::Seam
+            && stack[start + 1..]
+                .iter()
+                .all(|frame| frame.kind == Some(ForgeKind::Seam));
+        let error = if of_seams {
+            ValidationError::SeamBelowCycle { cycle }
+        } else {
+            ValidationError::CrossKindCircularDependency { cycle }
+        };
+        Located::new(error.into(), doc_label, imp.line, None)
+    }
+
     fn dfs(
         doc_label: &str,
         imports: &[ForgeImport],
+        added: &[String],
         base_dir: &Path,
-        visited: &mut HashSet<PathBuf>,
-        stack: &mut Vec<Frame>,
-        sources: &mut Vec<PathBuf>,
+        walk: &mut Walk<'_>,
     ) -> Result<(), Located<crate::forge::error::ForgeError>> {
         for imp in imports {
             let child_path = crate::forge::stdlib::resolve(base_dir, &imp.src);
@@ -90,32 +136,15 @@ pub(crate) fn check_imports_acyclic(
             // memory compares as the file on disk does.
             let canonical =
                 crate::confine::canonicalize(&child_path).unwrap_or_else(|_| child_path.clone());
+            let by_identity = added.contains(&imp.alias);
 
-            if let Some(start) = stack.iter().position(|(on, _, _)| on == &canonical) {
-                // Cycle detected: the stack from the document this import
-                // reaches again, closed with the import that reaches it. Its
-                // imports are those that reached each document after the
-                // first, and this one.
-                let mut cycle: Vec<String> = stack[start..]
-                    .iter()
-                    .map(|(_, name, _)| name.clone())
-                    .collect();
-                cycle.push(imp.src.clone());
-                let of_seams = imp.kind == ForgeKind::Seam
-                    && stack[start + 1..]
-                        .iter()
-                        .all(|(_, _, kind)| *kind == Some(ForgeKind::Seam));
-                let error = if of_seams {
-                    ValidationError::SeamBelowCycle { cycle }
-                } else {
-                    ValidationError::CrossKindCircularDependency { cycle }
-                };
-                return Err(Located::new(error.into(), doc_label, imp.line, None));
+            // An import the document wrote: the file it reaches is on the
+            // way, and that is the cycle, before the document is read.
+            if !by_identity {
+                if let Some(start) = walk.stack.iter().position(|frame| frame.path == canonical) {
+                    return Err(cycle(doc_label, imp, walk.stack, start));
+                }
             }
-            if visited.contains(&canonical) {
-                continue;
-            }
-            stack.push((canonical.clone(), imp.src.clone(), Some(imp.kind)));
 
             // Re-parse the imported document to read its own imports.
             // Read errors / parse errors flow up from the import
@@ -123,6 +152,31 @@ pub(crate) fn check_imports_acyclic(
             // child imports" so the cycle detector does not double-
             // emit on a separately-diagnosed failure.
             let imported = crate::forge::import_source::imported(base_dir, imp);
+            let identity = match &imported {
+                Ok(read) => read.source.identity(),
+                Err(_) => crate::forge::stdlib::identity(&child_path),
+            };
+            // An import an instance added: the document of its identity
+            // is on the way, and that is the cycle.
+            if by_identity {
+                if let Some(start) = walk
+                    .stack
+                    .iter()
+                    .position(|frame| frame.identity == identity)
+                {
+                    return Err(cycle(doc_label, imp, walk.stack, start));
+                }
+            }
+            if walk.visited.contains(&identity) {
+                continue;
+            }
+            walk.stack.push(Frame {
+                path: canonical.clone(),
+                identity: identity.clone(),
+                name: imp.src.clone(),
+                kind: Some(imp.kind),
+            });
+
             if !matches!(
                 imported,
                 Err(crate::forge::import_source::ImportFailure::Unread(_))
@@ -133,13 +187,15 @@ pub(crate) fn check_imports_acyclic(
                 // pass; listing it here would put a path nothing writes
                 // into the depfile and leave the target permanently
                 // dirty.
-                sources.push(canonical.clone());
+                walk.sources.push(canonical);
             }
-            let child_imports: Vec<ForgeImport> = imported
-                .ok()
-                .and_then(|imported| imported.parsed)
-                .map(|p| p.imports)
-                .unwrap_or_default();
+            let (child_imports, child_added): (Vec<ForgeImport>, Vec<String>) = match imported {
+                Ok(read) => (
+                    read.parsed.map(|parsed| parsed.imports).unwrap_or_default(),
+                    read.source.added().to_vec(),
+                ),
+                Err(_) => (Vec::new(), Vec::new()),
+            };
             let child_base_dir = child_path
                 .parent()
                 .map(|p| p.to_path_buf())
@@ -152,13 +208,12 @@ pub(crate) fn check_imports_acyclic(
             dfs(
                 &child_doc_label,
                 &child_imports,
+                &child_added,
                 &child_base_dir,
-                visited,
-                stack,
-                sources,
+                walk,
             )?;
-            stack.pop();
-            visited.insert(canonical);
+            walk.stack.pop();
+            walk.visited.insert(identity);
         }
         Ok(())
     }
@@ -166,17 +221,35 @@ pub(crate) fn check_imports_acyclic(
     dfs(
         entry_label,
         entry_imports,
+        entry_instance.map_or(&[][..], |instance| instance.added.as_slice()),
         base_dir,
-        &mut visited,
-        &mut stack,
-        &mut sources,
+        &mut Walk {
+            visited: &mut visited,
+            stack: &mut stack,
+            sources: &mut sources,
+        },
     )?;
     Ok(sources)
 }
 
-/// A document on the walk's stack: its canonical path, the name a cycle path
-/// gives it, and the kind of the import that reached it, `None` for the entry.
-type Frame = (PathBuf, String, Option<ForgeKind>);
+/// A document on the walk's stack: its canonical path, its identity (an
+/// instance's, or that of the document at its path), the name a cycle path
+/// gives it, and the kind of the import that reached it, `None` for the
+/// entry.
+struct Frame {
+    path: PathBuf,
+    identity: String,
+    name: String,
+    kind: Option<ForgeKind>,
+}
+
+/// What the walk carries down: the identity of each document fully
+/// processed, the documents on the way, and every document read.
+struct Walk<'w> {
+    visited: &'w mut HashSet<String>,
+    stack: &'w mut Vec<Frame>,
+    sources: &'w mut Vec<PathBuf>,
+}
 
 /// The entry document's place on the import graph: its canonical path and
 /// its file name, when its label names a document in the directory its
@@ -207,7 +280,8 @@ pub fn check(
     base_dir: &Path,
     label: &str,
 ) -> Result<Vec<PathBuf>, Located<crate::forge::error::ForgeError>> {
-    let mut sources = check_imports_acyclic(&parsed.imports, label, base_dir)?;
+    let mut sources =
+        check_imports_acyclic(&parsed.imports, parsed.instance.as_ref(), label, base_dir)?;
     // Deterministic and duplicate-free: a depfile that reorders between
     // runs defeats a "regenerate and expect no diff" gate as surely as a
     // changing timestamp, and a diamond import graph reaches the same

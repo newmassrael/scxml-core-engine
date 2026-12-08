@@ -206,6 +206,7 @@ pub fn statechart_parsed_forge(mut model: crate::model::SCXMLModel) -> ParsedFor
         // stay in its model, where its own walk reads them.
         requirements: Vec::new(),
         parameters: Default::default(),
+        instance: None,
     }
 }
 

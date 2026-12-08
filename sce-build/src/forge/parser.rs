@@ -742,6 +742,7 @@ pub fn parse_forge_with_imports_and_plugin(
         kind_basis,
         requirements,
         parameters,
+        instance: None,
     }))
 }
 
@@ -797,6 +798,7 @@ pub fn parse_inline_forge(
         // statechart's, read by the statechart's walk, not the kind's own.
         requirements: Vec::new(),
         parameters: Default::default(),
+        instance: None,
     })
 }
 

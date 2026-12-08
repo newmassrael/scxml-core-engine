@@ -137,9 +137,10 @@ impl ImportSource {
         }
     }
 
-    /// The aliases of the imports an instance adds for the documents its
-    /// arguments name (docs/adr/0166, D5); none for a written document.
-    fn added(&self) -> &[String] {
+    /// The aliases of the imports an instance adds
+    /// ([`crate::forge::instance::InstanceOf::added`], docs/adr/0166, D5);
+    /// none for a written document.
+    pub(crate) fn added(&self) -> &[String] {
         self.instance
             .as_ref()
             .map_or(&[][..], |instance| instance.added.as_slice())
@@ -319,11 +320,7 @@ pub fn imported_src(
             },
         )
         .map_err(ImportFailure::Refused)?;
-        source.instance = Some(crate::forge::instance::InstanceOf {
-            identity: instance.identity.text(),
-            record: instance.record(),
-            added: instance.added,
-        });
+        source.instance = Some(instance.of());
         source.content = instance.text;
         Ok(Imported {
             source,

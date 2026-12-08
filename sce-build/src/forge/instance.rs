@@ -31,21 +31,36 @@
 //! line, with a `reached-from` site at the import that made the instance and
 //! at each argument it passes (SCE_ERROR_CONTRACT §2.4).
 //!
+//! A static statement of a generic over a `product` record (docs/adr/0209,
+//! D6) is written as the statements the record makes: each walk and each build
+//! is replaced, on its row, by its body once for each field of the record its
+//! parameter is given ([`expansion`]). The record's schema is read where the
+//! instance is made, and each document a field's type names is imported by the
+//! instance as an argument's document is, from its identity. A field whose type
+//! has the pattern of no arm refuses the instance by a code of its own
+//! (`type-param/field-shape-unmatched`): the generic is right about every type
+//! its arms name, and the record is the importer's.
+//!
 //! An instance is its generic and its canonical arguments
 //! ([`InstanceIdentity`], D3), and it is made once per identity: the fact
 //! [`INSTANCES`] is keyed by the identity and the generic's text. The instances
 //! made are finitely many, and the making ends. An instance is made only where
 //! an import is read ([`crate::forge::import_source::imported`]), and the imports it
-//! holds are its generic's, which lie below the generic in the acyclic graph of
-//! the documents' imports, and the ones it adds for its arguments, which lie
-//! below the import that made it in the acyclic graph of its importer's
-//! arguments (`type-param/argument-cycle`). So each import read from an instance
-//! is lower in one of the two orders, and no generic reaches itself at
-//! another argument.
+//! holds are of three sorts. Its generic's lie below the generic in the acyclic
+//! graph of the documents' imports. The ones it adds for its arguments, and for
+//! the fields of a record it walks, lie below the import that made it in the
+//! acyclic graph of its importer's arguments (`type-param/argument-cycle`) and
+//! of the schemas' imports. The ones an arm of its generic holds
+//! (docs/adr/0209, D8) name another generic that does not reach this one
+//! again, or this generic at arguments that are parts of this instance's or
+//! what the generic writes: finitely many, and an instance that imports itself
+//! is refused where it is made. So no walk of an instance's imports goes on
+//! for ever, and one that takes an instance by its identity
+//! ([`InstanceOf::added`]) meets each once.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -55,15 +70,20 @@ use crate::forge::error::{
     ForgeError, GenerateError, ImportError, Located, SourceLocation, ValidationError, XmlError,
 };
 use crate::forge::expr::{parse_to_ast, ExprKind, TypedExpr};
-use crate::forge::import_source::{imported_src, label_of};
+use crate::forge::field_walk;
+use crate::forge::import_source::{imported_src, label_of, type_scope};
 use crate::forge::model::{EnumRef, ForgeDocument, ForgeKind, ParsedForge, SceType, SCE_NAMESPACE};
 use crate::forge::symbol_mangling::{
     encode_arguments, instance_unit_name, strict_identifiers, unit_name_within_limit,
 };
-use crate::forge::type_param::{is_declaration, type_aliases, ArgumentDocument, Arguments, Sort};
-use crate::forge::value_type::{Bound, MapOrder, TypeOf, WrittenType};
+use crate::forge::type_param::{
+    is_declaration, line_of, type_aliases, ArgumentDocument, Arguments, Sort,
+};
+use crate::forge::value_type::{Bound, MapOrder, TypeOf, TypeScope, WrittenType};
 use crate::parser::escape_xml_attribute;
 use crate::DocumentLabel;
+
+mod expansion;
 
 /// The kind of the fact [`read`] is (docs/adr/0189, D3), as `crate::query`
 /// keeps it and `--timings` counts it: one instance per identity and generic
@@ -74,10 +94,12 @@ pub const INSTANCES: &str = "instances";
 /// sizes make of an instance (its largest encodings, a bound, a literal, a
 /// slot, a cost). The instance is refused by its own code, as a written
 /// document of the same numbers would be; the generic is not at fault. With
-/// `generate/unsupported-feature`, a lane's refusal (the second kind), these
-/// are the refusals an instance keeps as they are; any other code is a rule
-/// the check once holds, and the instance that breaks it is
-/// `type-param/instance-breaks-its-generic` (the third).
+/// `generate/unsupported-feature`, a lane's refusal (the second kind), and
+/// `type-param/field-shape-unmatched`, a record no arm of a walk takes
+/// (docs/adr/0209, D3), these are the refusals an instance keeps as they are
+/// ([`keeps`]); any other code is a rule the check once holds, and the
+/// instance that breaks it is `type-param/instance-breaks-its-generic` (the
+/// third).
 pub const NUMBER_CODES: &[DiagnosticCode] = &[
     DiagnosticCode::ValidationEncodedSizeOverflow,
     DiagnosticCode::ValidationBytesMaxSizeViolation,
@@ -96,6 +118,18 @@ pub const NUMBER_CODES: &[DiagnosticCode] = &[
     DiagnosticCode::GrammarScannerTooLarge,
     DiagnosticCode::BoundExprValueOutOfRange,
 ];
+
+/// Whether a refusal of an instance by `code` is the instance's own (D5): a
+/// number its arguments' sizes make ([`NUMBER_CODES`]), a lane's
+/// (`generate/unsupported-feature`), or a field of the record it walks that
+/// no arm takes (`type-param/field-shape-unmatched`, docs/adr/0209, D3). The
+/// generic is at fault in none of them, so each keeps its code; any other is
+/// `type-param/instance-breaks-its-generic`.
+pub fn keeps(code: DiagnosticCode) -> bool {
+    code == DiagnosticCode::GenerateUnsupportedFeature
+        || code == DiagnosticCode::TypeParamFieldShapeUnmatched
+        || NUMBER_CODES.contains(&code)
+}
 
 /// One argument as an instance's identity holds it (D3): a type with each
 /// record, union, enum and member of an inductive document named by its
@@ -226,7 +260,7 @@ pub struct InstanceImport<'a> {
 
 /// An instance made and read: its identity, the document its arguments make,
 /// that document read as a written one, and the aliases of the imports it
-/// adds for the documents its arguments name.
+/// adds ([`InstanceOf::added`]).
 #[derive(Debug, Clone)]
 pub struct Instance {
     pub identity: InstanceIdentity,
@@ -241,13 +275,31 @@ impl Instance {
     pub fn record(&self) -> InstanceRecord {
         self.identity.record(self.parsed.document.name())
     }
+
+    /// What makes the document the instance reads as an instance
+    /// ([`InstanceOf`]).
+    pub fn of(&self) -> InstanceOf {
+        InstanceOf {
+            identity: self.identity.text(),
+            added: self.added.clone(),
+            record: self.record(),
+        }
+    }
 }
 
-/// What makes an imported document an instance
-/// ([`crate::forge::import_source::ImportSource::instance`]): its identity as
-/// one text, the aliases of the imports it adds for the documents its
-/// arguments name, which a walk of its imports follows below the import that
-/// made it, and the instance as a manifest names it.
+/// What makes a document an instance, held by the read of an imported
+/// document ([`crate::forge::import_source::ImportSource::instance`]) and by
+/// the instance's own parse ([`ParsedForge::instance`]): its identity as one
+/// text, the aliases of the imports it adds, and the instance as a manifest
+/// names it.
+///
+/// An import the instance adds names a document by its identity: one an
+/// argument names, one the type of a field of a record it walks names, or its
+/// own generic at other arguments, which an arm of the generic imports
+/// (docs/adr/0209, D8). A walk of the instance's imports takes each of them
+/// by the identity of the document it reads, so another instance of a generic
+/// on the way is another document; any other import that reaches a file on
+/// the way is a cycle of the documents' imports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstanceOf {
     pub identity: String,
@@ -282,8 +334,8 @@ pub fn elaborate(
 ) -> Result<(InstanceIdentity, String), Located<ForgeError>> {
     let identity = identify(generic, import)?;
     let unit = identity.unit_name(generic.parsed.document.name());
-    let (text, _) = write(generic, import, &unit)?;
-    Ok((identity, text))
+    let written = write(generic, import, &unit)?;
+    Ok((identity, written.text))
 }
 
 /// The instance `import` names of `generic` (D5), read by every rule a
@@ -297,6 +349,11 @@ pub fn elaborate(
 /// The instance is named for its unit (D6): its root's `name` is the unit's
 /// name and it parses under that name, so every kind reads it as the
 /// document it is and an importer's generated code names the unit by it.
+///
+/// An instance that imports itself, its own generic at its own arguments
+/// through an arm (docs/adr/0209, D8), is the cycle a document that imports
+/// itself is, and is refused here, before any walk of its imports reads it
+/// again (`validation/cross-kind-circular-dependency`).
 pub fn read(
     generic: GenericDocument<'_>,
     import: InstanceImport<'_>,
@@ -305,7 +362,8 @@ pub fn read(
     let key = (identity.text(), generic.text.to_string());
     crate::query::get(INSTANCES, key, || {
         let unit = identity.unit_name(generic.parsed.document.name());
-        let (text, added) = write(generic, import, &unit)?;
+        let written = write(generic, import, &unit)?;
+        let text = written.text;
         let label = DocumentLabel {
             identifier: &unit,
             diagnostic_label: label_of(generic.path).diagnostic_label,
@@ -323,12 +381,42 @@ pub fn read(
                     None,
                 )
             })?;
-        Ok(Instance {
+        let dir = generic.path.parent().unwrap_or_else(|| Path::new("."));
+        for (alias, line) in &written.recursions {
+            let Some(held) = parsed.imports.iter().find(|held| held.alias == *alias) else {
+                continue;
+            };
+            let again = identify(
+                generic,
+                InstanceImport {
+                    src: &held.src,
+                    arguments: &held.arguments,
+                    base_dir: dir,
+                },
+            );
+            if again.is_ok_and(|again| again == identity) {
+                return Err(reached(
+                    Located::<ForgeError>::new(
+                        ValidationError::CrossKindCircularDependency {
+                            cycle: vec![unit.clone(), unit.clone()],
+                        }
+                        .into(),
+                        label.diagnostic_label,
+                        *line,
+                        None,
+                    ),
+                    import,
+                ));
+            }
+        }
+        let mut instance = Instance {
             identity,
             text,
             parsed,
-            added,
-        })
+            added: written.added,
+        };
+        instance.parsed.instance = Some(instance.of());
+        Ok(instance)
     })
 }
 
@@ -419,7 +507,7 @@ fn order_at(order: &MapOrder, at: &Substitution<'_>) -> MapOrder {
 
 /// `bound` as an identity holds it: its number in this build, a named
 /// limit's as the build resolves it (docs/adr/0050), and no name (D3 and D8).
-fn canonical_bound(bound: &Bound) -> Bound {
+pub(crate) fn canonical_bound(bound: &Bound) -> Bound {
     let max = match &bound.limit {
         Some(name) => crate::limits::resolve(name, bound.max),
         None => bound.max,
@@ -436,9 +524,101 @@ fn canonical_bound(bound: &Bound) -> Bound {
 /// The arguments of one import read against its importer: every document they
 /// name, at any depth of the arguments those documents are passed in turn, by
 /// the importer's alias.
+///
+/// The fields of a record a walk reads are read the same way against the
+/// record's schema (docs/adr/0209, D6): the documents their types name, by
+/// the schema's alias, read from the schema's directory ([`Schema`]).
 struct Resolved<'a> {
     import: InstanceImport<'a>,
     documents: BTreeMap<&'a str, &'a ArgumentDocument>,
+}
+
+/// The record a parameter a walk or a build reads is given (docs/adr/0209,
+/// D6), as its schema writes it.
+struct Schema {
+    /// The type parameter the record is the argument of.
+    parameter: String,
+    /// The schema's name, which a refusal names the record by.
+    name: String,
+    /// The schema's directory, which its imports are read from.
+    dir: PathBuf,
+    /// Each field in the schema's order: its name and its type, in the
+    /// schema's names.
+    fields: Vec<(String, WrittenType)>,
+    /// The documents the fields' types name, by the schema's aliases, held as
+    /// an import's arguments hold theirs.
+    arguments: Arguments,
+    /// The scope the schema's types are read in.
+    scope: TypeScope,
+}
+
+/// A record a walk or a build of the instance's generic reads (docs/adr/0209,
+/// D6): what the expansion writes its fields from.
+struct Walked {
+    /// The schema's name, which a refusal names the record by.
+    name: String,
+    /// Each field in the schema's order: its name and its type, in the
+    /// schema's names.
+    fields: Vec<(String, WrittenType)>,
+    /// The scope the schema's types are read in, where the classes a field's
+    /// type holds are decided.
+    scope: TypeScope,
+    /// The alias the instance imports each document the fields' types name
+    /// under, by the schema's alias.
+    aliases: BTreeMap<String, String>,
+    /// The fields of each record the fields' types name, by the instance's
+    /// alias: a comparison of its values is written field by field (D2).
+    records: BTreeMap<String, Vec<String>>,
+}
+
+impl Walked {
+    /// `ty`, a type written in the schema's names, in the instance's: each
+    /// document under the alias the instance imports it by, each bound as
+    /// its number in this build.
+    fn named(&self, ty: &WrittenType) -> WrittenType {
+        substituted(
+            ty,
+            &Substitution {
+                param: &|_: &str| None,
+                bound: &canonical_bound,
+                alias: &|alias: &str| {
+                    self.aliases
+                        .get(alias)
+                        .cloned()
+                        .unwrap_or_else(|| alias.to_string())
+                },
+            },
+        )
+    }
+}
+
+/// A document the instance imports, as the scope that names it reads it: the
+/// importer's arguments or a record's schema, the alias the instance gives
+/// each alias of that scope, and the scope's alias of the document.
+struct Named<'r, 'a> {
+    scope: &'r Resolved<'a>,
+    names: &'r BTreeMap<String, String>,
+    alias: &'r str,
+}
+
+/// The alias the instance imports each document of `identities` under, by
+/// the alias the scope names it by: `prefix` and the place of the document's
+/// identity among `distinct`, every identity the instance imports, in order.
+fn aliased(
+    identities: &BTreeMap<&str, String>,
+    distinct: &[&String],
+    prefix: &str,
+) -> BTreeMap<String, String> {
+    identities
+        .iter()
+        .map(|(alias, identity)| {
+            let number = distinct
+                .iter()
+                .position(|on| *on == identity)
+                .unwrap_or_default();
+            ((*alias).to_string(), format!("{prefix}{number}"))
+        })
+        .collect()
 }
 
 /// Every document of `documents` and of the arguments each is passed, at any
@@ -702,14 +882,167 @@ impl<'a> Resolved<'a> {
         }
     }
 
+    /// The identity of each document `named` names by an alias of the scope
+    /// (D3).
+    fn identities<'n>(
+        &self,
+        named: BTreeSet<&'n str>,
+    ) -> Result<BTreeMap<&'n str, String>, ForgeError> {
+        let mut identities = BTreeMap::new();
+        for alias in named {
+            let document = self.document(alias, "an argument")?;
+            identities.insert(alias, self.identity(document)?);
+        }
+        Ok(identities)
+    }
+
+    /// The alias the instance imports `document` under, `renamed` giving it
+    /// for each alias of the scope.
+    fn name(
+        &self,
+        renamed: &BTreeMap<String, String>,
+        document: &ArgumentDocument,
+    ) -> Result<String, ForgeError> {
+        renamed.get(&document.alias).cloned().ok_or_else(|| {
+            self.outside(
+                "an argument",
+                format!(
+                    "names `{}`, which no import of the importer names",
+                    document.alias
+                ),
+            )
+        })
+    }
+
+    /// The record each parameter a walk or a build of the generic whose root
+    /// is `root` reads is given (docs/adr/0209, D6), in the order of the
+    /// parameters' names: its schema read as the importer's import of it
+    /// reads it, with each document its fields' types name. Refused where the
+    /// argument is no record, where its document is no event schema, and as
+    /// the schema's own read refuses it.
+    fn schemas(&self, root: &roxmltree::Node) -> Result<Vec<Schema>, Located<ForgeError>> {
+        let parameters: BTreeSet<String> = root
+            .descendants()
+            .filter(field_walk::is_holder)
+            .filter_map(|holder| field_walk::record_of(&holder))
+            .collect();
+        let mut schemas = Vec::new();
+        for parameter in parameters {
+            let Some(argument) = self
+                .import
+                .arguments
+                .types
+                .iter()
+                .find(|argument| argument.name == parameter)
+            else {
+                continue;
+            };
+            // An argument that holds the importer's own parameter is refused
+            // where the arguments are written in the instance's names.
+            if !argument.ty.type_params().is_empty() || !argument.ty.bound_params().is_empty() {
+                continue;
+            }
+            let label = format!("the type argument `{parameter}`");
+            let TypeOf::Record { alias } = &argument.ty else {
+                return Err(self.at(self.outside(
+                    &label,
+                    format!(
+                        "is `{}`, no record: the generic reaches the fields of the record \
+                         `{parameter}` is given (docs/adr/0209, D1)",
+                        argument.ty
+                    ),
+                )));
+            };
+            let document = self
+                .document(alias, &label)
+                .map_err(|refused| self.at(refused))?;
+            let imported = imported_src(self.import.base_dir, &document.src, &document.arguments)
+                .map_err(|failure| failure.located(|unread| self.at(unread.into())))?;
+            let dir = imported
+                .source
+                .path
+                .parent()
+                .unwrap_or(self.import.base_dir)
+                .to_path_buf();
+            let (schema, imports) = match imported.parsed {
+                Some(ParsedForge {
+                    document: ForgeDocument::EventSchema(schema),
+                    imports,
+                    ..
+                }) => (schema, imports),
+                _ => {
+                    return Err(self.at(self.outside(
+                        &label,
+                        format!(
+                            "names `{alias}`, which is no event schema: the generic reaches \
+                             the fields of the record `{parameter}` is given \
+                             (docs/adr/0209, D1)"
+                        ),
+                    )));
+                }
+            };
+            let fields: Vec<(String, WrittenType)> = schema
+                .fields
+                .iter()
+                .map(|field| (field.id.clone(), field.sce_type.written()))
+                .collect();
+            let mut documents: Vec<ArgumentDocument> = Vec::new();
+            for (field, ty) in &fields {
+                for named in type_aliases(ty) {
+                    if documents.iter().any(|document| document.alias == named) {
+                        continue;
+                    }
+                    let Some(held) = imports.iter().find(|import| import.alias == named) else {
+                        return Err(self.at(self.outside(
+                            &label,
+                            format!(
+                                "names the record `{}`, whose field `{field}` is `{ty}`, \
+                                 and `{named}` is no import of the record's schema",
+                                schema.name
+                            ),
+                        )));
+                    };
+                    documents.push(ArgumentDocument {
+                        alias: held.alias.clone(),
+                        kind: held.kind,
+                        src: held.src.clone(),
+                        member: held.member.clone(),
+                        arguments: held.arguments.clone(),
+                    });
+                }
+            }
+            schemas.push(Schema {
+                parameter,
+                name: schema.name.clone(),
+                scope: type_scope(&imports, &dir),
+                dir,
+                fields,
+                arguments: Arguments {
+                    documents,
+                    ..Arguments::default()
+                },
+            });
+        }
+        Ok(schemas)
+    }
+
     /// What the instance of `generic` writes each parameter as, and the
-    /// imports it adds, each element in the namespace prefix `ns`.
-    fn made(&self, generic: GenericDocument<'_>, ns: &str) -> Result<At, ForgeError> {
+    /// imports it adds, each element in the namespace prefix `ns`. `schemas`
+    /// is the record each parameter a walk or a build reads is given
+    /// ([`Self::schemas`]).
+    fn made(
+        &self,
+        generic: GenericDocument<'_>,
+        ns: &str,
+        schemas: &[Schema],
+    ) -> Result<At, ForgeError> {
         // The documents the instance imports under an alias of its own: each
-        // one a type argument names, and each one the arguments of a document
-        // an argument names name in turn. One import per identity, its alias
-        // numbered in the order of the identities, so the text is the
-        // identity's whichever aliases the importer wrote.
+        // one a type argument names, each one the arguments of a document
+        // an argument names name in turn, and each one the type of a field of
+        // a walked record names, in the names of the record's schema. One
+        // import per identity, its alias numbered in the order of the
+        // identities, so the text is the identity's whichever aliases the
+        // importer and the schemas wrote.
         let mut named: BTreeSet<&str> = BTreeSet::new();
         for argument in &self.import.arguments.types {
             named.extend(type_aliases(&argument.ty));
@@ -717,41 +1050,41 @@ impl<'a> Resolved<'a> {
         for document in self.documents.values() {
             named.extend(document.arguments.aliases());
         }
-        let mut identities: BTreeMap<&str, String> = BTreeMap::new();
-        for alias in named {
-            let document = self.document(alias, "an argument")?;
-            identities.insert(alias, self.identity(document)?);
+        let own = self.identities(named)?;
+        let records: Vec<Resolved<'_>> = schemas
+            .iter()
+            .map(|schema| {
+                Resolved::of(InstanceImport {
+                    src: self.import.src,
+                    arguments: &schema.arguments,
+                    base_dir: &schema.dir,
+                })
+            })
+            .collect();
+        let mut of_records: Vec<BTreeMap<&str, String>> = Vec::with_capacity(schemas.len());
+        for (schema, resolved) in schemas.iter().zip(&records) {
+            let mut named: BTreeSet<&str> = BTreeSet::new();
+            for (_, ty) in &schema.fields {
+                named.extend(type_aliases(ty));
+            }
+            for document in resolved.documents.values() {
+                named.extend(document.arguments.aliases());
+            }
+            of_records.push(resolved.identities(named)?);
         }
         let prefix = fresh_prefix(generic.text);
-        let distinct: Vec<&String> = identities
+        let distinct: Vec<&String> = own
             .values()
+            .chain(of_records.iter().flat_map(|identities| identities.values()))
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let renamed: BTreeMap<&str, String> = identities
+        let own_names = aliased(&own, &distinct, &prefix);
+        let record_names: Vec<BTreeMap<String, String>> = of_records
             .iter()
-            .map(|(alias, identity)| {
-                let number = distinct
-                    .iter()
-                    .position(|on| *on == identity)
-                    .unwrap_or_default();
-                (*alias, format!("{prefix}{number}"))
-            })
+            .map(|identities| aliased(identities, &distinct, &prefix))
             .collect();
-        let name = |document: &ArgumentDocument| -> Result<String, ForgeError> {
-            renamed
-                .get(document.alias.as_str())
-                .cloned()
-                .ok_or_else(|| {
-                    self.outside(
-                        "an argument",
-                        format!(
-                            "names `{}`, which no import of the importer names",
-                            document.alias
-                        ),
-                    )
-                })
-        };
+        let name = |document: &ArgumentDocument| self.name(&own_names, document);
         let mut types = BTreeMap::new();
         let mut fields = BTreeMap::new();
         for argument in &self.import.arguments.types {
@@ -775,20 +1108,58 @@ impl<'a> Resolved<'a> {
                 self.number(&argument.bound, &argument.name)?,
             );
         }
+        let mut walked = BTreeMap::new();
+        for ((schema, resolved), names) in schemas.iter().zip(&records).zip(&record_names) {
+            let mut held = BTreeMap::new();
+            for (_, ty) in &schema.fields {
+                for alias in ty.record_aliases() {
+                    let document = resolved.document(alias, "a field of the record")?;
+                    if let (Some(name), Some(record)) =
+                        (names.get(alias), resolved.fields_of(document))
+                    {
+                        held.insert(name.clone(), record);
+                    }
+                }
+            }
+            walked.insert(
+                schema.parameter.clone(),
+                Walked {
+                    name: schema.name.clone(),
+                    fields: schema.fields.clone(),
+                    scope: schema.scope.clone(),
+                    aliases: names.clone(),
+                    records: held,
+                },
+            );
+        }
         // One import per identity, written in the order the identities are
-        // numbered in, each from the first alias that names it: the text is the
-        // identity's whichever aliases the importer wrote, and in whichever
-        // order.
-        let mut by_identity: BTreeMap<&String, &str> = BTreeMap::new();
-        for (alias, identity) in &identities {
-            by_identity.entry(identity).or_insert(*alias);
+        // numbered in, each from the first alias that names it, the
+        // importer's before a schema's: the text is the identity's whichever
+        // aliases were written, and in whichever order.
+        let mut by_identity: BTreeMap<&String, Named<'_, '_>> = BTreeMap::new();
+        for (alias, identity) in &own {
+            by_identity.entry(identity).or_insert(Named {
+                scope: self,
+                names: &own_names,
+                alias: *alias,
+            });
+        }
+        for ((identities, resolved), names) in of_records.iter().zip(&records).zip(&record_names) {
+            for (alias, identity) in identities {
+                by_identity.entry(identity).or_insert(Named {
+                    scope: resolved,
+                    names,
+                    alias: *alias,
+                });
+            }
         }
         let mut imports = String::new();
         let mut added = Vec::new();
-        for alias in by_identity.into_values() {
-            let document = self.document(alias, "an argument")?;
+        for named in by_identity.into_values() {
+            let document = named.scope.document(named.alias, "an argument")?;
+            let name = |document: &ArgumentDocument| named.scope.name(named.names, document);
             let alias = name(document)?;
-            imports.push_str(&self.import_element(ns, document, &alias, &name)?);
+            imports.push_str(&named.scope.import_element(ns, document, &alias, &name)?);
             added.push(alias);
         }
         // An algorithm argument is imported under its parameter's name, so a
@@ -808,6 +1179,8 @@ impl<'a> Resolved<'a> {
             fields,
             imports,
             added,
+            walked,
+            aliases: BTreeMap::new(),
         })
     }
 
@@ -887,6 +1260,43 @@ struct PastRange {
     value: String,
 }
 
+impl PastRange {
+    /// The bound as `attr` of `node` writes it, on the node's line.
+    fn placed(self, node: &roxmltree::Node, attr: &roxmltree::Attribute) -> Self {
+        Self {
+            place: format!(
+                "<{}> {}=\"{}\"",
+                node.tag_name().name(),
+                attr.name(),
+                attr.value()
+            ),
+            line: line_of(node),
+            ..self
+        }
+    }
+}
+
+/// Why an instance's text is not written: a bound of the generic that is no
+/// bound at the arguments, or a refusal of what a static statement makes of
+/// the record it reads (docs/adr/0209, D3 and D8), placed in the generic.
+enum NotWritten {
+    PastRange(PastRange),
+    Refused(Box<Located<ForgeError>>),
+}
+
+/// The alias of each import an instance holds of its own generic
+/// (docs/adr/0209, D8), with the line of the arm's import that writes it.
+type Recursions = Vec<(String, Option<u32>)>;
+
+/// An instance as [`write`] writes it: its text, the aliases of the imports
+/// it adds ([`InstanceOf::added`]), and of those the ones that import its own
+/// generic.
+struct Written {
+    text: String,
+    added: Vec<String>,
+    recursions: Recursions,
+}
+
 /// What an instance writes each parameter as (D5).
 struct At {
     /// Each type parameter's argument, in the instance's names.
@@ -901,35 +1311,70 @@ struct At {
     imports: String,
     /// Their aliases.
     added: Vec<String>,
+    /// Each type parameter a walk or a build reads the record of, with that
+    /// record (docs/adr/0209, D6).
+    walked: BTreeMap<String, Walked>,
+    /// The alias each alias the generic writes in a type is written as: in a
+    /// copy of an arm, the instance's alias of each import the arm holds
+    /// (docs/adr/0209, D6); none outside one.
+    aliases: BTreeMap<String, String>,
 }
 
 impl At {
     /// The instance's text: `generic`, whose root is `root`, with each
     /// declaration blanked, the imports added in the place of the first, each
     /// attribute that writes a parameter written at its argument, each on the
-    /// row it was written on, and the root named `unit` (D6). Refused where a
-    /// bound expression's value at the arguments is no bound (docs/adr/0192,
-    /// D4).
+    /// row it was written on, each walk and each build written as the
+    /// statements its record makes, on its first row with the rows it spanned
+    /// kept after it (docs/adr/0209, D6), and the root named `unit` (D6).
+    /// With it, each import of the generic itself that the copies of its arms
+    /// hold. Each element the instance adds is written with `ns`, the prefix
+    /// the root gives the SCE namespace.
+    ///
+    /// Refused where a bound expression's value at the arguments is no bound
+    /// (docs/adr/0192, D4), where a field's type has the pattern of no arm
+    /// (docs/adr/0209, D3), and where an arm's import breaks a rule that
+    /// makes the instances end (D8).
     fn text(
         &self,
         generic: GenericDocument<'_>,
         root: &roxmltree::Node,
         unit: &str,
-    ) -> Result<String, PastRange> {
+        ns: &str,
+    ) -> Result<(String, Recursions), NotWritten> {
         let content = generic.text;
         let mut edits: Vec<(Range<usize>, String)> = vec![naming(content, root, unit)];
-        for (number, node) in root.children().filter(is_declaration).enumerate() {
-            let range = node.range();
-            let blank = check_once::blanked(&content[range.clone()]);
-            let written = if number == 0 {
-                format!("{}{blank}", self.imports)
-            } else {
-                blank
-            };
-            edits.push((range, written));
-        }
         let base_dir = generic.path.parent().unwrap_or_else(|| Path::new("."));
-        let typing = (!self.fields.is_empty()).then(|| {
+        let holders: Vec<roxmltree::Node> =
+            root.descendants().filter(field_walk::is_holder).collect();
+        // A comparison of a key's values is written field by field where a
+        // parameter's argument, or what a variable of an arm stands for, is
+        // a record. The typing that says which comparisons are a key's is
+        // the one the check once judged the statement under: the document's,
+        // or, of a generic that holds a static statement, each form's.
+        let typed = !self.fields.is_empty()
+            || self
+                .walked
+                .values()
+                .any(|walked| !walked.records.is_empty());
+        let typings: Vec<Option<BodyTyping<'_>>> = if typed && !holders.is_empty() {
+            field_walk::forms(root, content)
+                .iter()
+                .zip(&generic.parsed.parameters.forms)
+                .map(|(text, form)| {
+                    let document = roxmltree::Document::parse(text).ok()?;
+                    Some(BodyTyping::of(
+                        &document.root_element(),
+                        &form.parameters,
+                        &form.imports,
+                        base_dir,
+                    ))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let whole = (typed && holders.is_empty()).then(|| {
             BodyTyping::of(
                 root,
                 &generic.parsed.parameters,
@@ -937,9 +1382,39 @@ impl At {
                 base_dir,
             )
         });
+        let typing = whole
+            .as_ref()
+            .or_else(|| typings.first().and_then(Option::as_ref));
+        let mut imports = self.imports.clone();
+        let mut recursions = Vec::new();
+        if !holders.is_empty() {
+            let mut expansion = expansion::Expansion::new(self, generic, root, ns, &typings)?;
+            for (number, holder) in holders.iter().enumerate() {
+                let written = expansion.holder(number, holder)?;
+                let range = holder.range();
+                let rows = content[range.clone()].matches('\n').count();
+                edits.push((range, format!("{written}{}", "\n".repeat(rows))));
+            }
+            let (held, own) = expansion.imports();
+            imports.push_str(&held);
+            recursions = own;
+        }
+        for (number, node) in root.children().filter(is_declaration).enumerate() {
+            let range = node.range();
+            let blank = check_once::blanked(&content[range.clone()]);
+            let written = if number == 0 {
+                format!("{imports}{blank}")
+            } else {
+                blank
+            };
+            edits.push((range, written));
+        }
         let kind = generic.parsed.document.kind();
         for node in root.descendants().filter(roxmltree::Node::is_element) {
-            if node.ancestors().any(|ancestor| is_declaration(&ancestor)) {
+            if node
+                .ancestors()
+                .any(|ancestor| is_declaration(&ancestor) || field_walk::is_holder(&ancestor))
+            {
                 continue;
             }
             for attr in node.attributes() {
@@ -947,17 +1422,8 @@ impl At {
                     continue;
                 }
                 let written = self
-                    .attribute(kind, &node, &attr, typing.as_ref())
-                    .map_err(|past| PastRange {
-                        place: format!(
-                            "<{}> {}=\"{}\"",
-                            node.tag_name().name(),
-                            attr.name(),
-                            attr.value()
-                        ),
-                        line: crate::forge::type_param::line_of(&node),
-                        ..past
-                    })?;
+                    .attribute(kind, &node, &attr, typing)
+                    .map_err(|past| NotWritten::PastRange(past.placed(&node, &attr)))?;
                 let Some(written) = written.filter(|written| written != attr.value()) else {
                     continue;
                 };
@@ -981,7 +1447,7 @@ impl At {
         for (range, written) in edits {
             text.replace_range(range, &written);
         }
-        Ok(text)
+        Ok((text, recursions))
     }
 
     /// `attr` of `node`, in a generic of `kind`, as the instance writes it:
@@ -996,7 +1462,7 @@ impl At {
         let sce_element = node.tag_name().namespace() == Some(SCE_NAMESPACE);
         let value = attr.value();
         if check_once::holds_a_type(attr, sce_element) {
-            if !value.contains('$') {
+            if !value.contains('$') && self.aliases.is_empty() {
                 return Ok(None);
             }
             let Ok(ty) = WrittenType::read(value) else {
@@ -1058,7 +1524,8 @@ impl At {
 
     /// `ty`, a type the generic writes, with each parameter written as its
     /// argument, each bound of bound parameters as its value
-    /// ([`Self::bound_at`]); refused where one is no bound.
+    /// ([`Self::bound_at`]), and each alias of an arm's import as the
+    /// instance's ([`Self::aliases`]); refused where a bound is no bound.
     fn substituted(&self, ty: &WrittenType) -> Result<WrittenType, PastRange> {
         for bound in ty.stated_bounds() {
             self.bound_at(bound)?;
@@ -1068,7 +1535,12 @@ impl At {
             &Substitution {
                 param: &|name: &str| self.types.get(name).cloned(),
                 bound: &|bound: &Bound| self.bound_at(bound).unwrap_or_else(|_| bound.clone()),
-                alias: &|alias: &str| alias.to_string(),
+                alias: &|alias: &str| {
+                    self.aliases
+                        .get(alias)
+                        .cloned()
+                        .unwrap_or_else(|| alias.to_string())
+                },
             },
         ))
     }
@@ -1217,13 +1689,13 @@ fn naming(content: &str, root: &roxmltree::Node, name: &str) -> (Range<usize>, S
     }
 }
 
-/// The text and the added imports of the instance `import` names of
-/// `generic`, named `unit` ([`At::text`]).
+/// The instance `import` names of `generic`, written and named `unit`
+/// ([`At::text`]).
 fn write(
     generic: GenericDocument<'_>,
     import: InstanceImport<'_>,
     unit: &str,
-) -> Result<(String, Vec<String>), Located<ForgeError>> {
+) -> Result<Written, Located<ForgeError>> {
     let resolved = Resolved::of(import);
     let label = label_of(generic.path);
     let document = roxmltree::Document::parse(generic.text).map_err(|error| {
@@ -1235,67 +1707,55 @@ fn write(
         )
     })?;
     let root = document.root_element();
-    // docs/adr/0209, D6: an instance of a generic that holds a static
-    // statement is the statements its record makes. No instance writes
-    // them yet, so one is refused by name, at the generic's first static
-    // statement.
-    if crate::forge::field_walk::holds(&root) {
-        return Err(reached(
-            Located::<ForgeError>::new(
-                GenerateError::unsupported(format!(
-                    "`{}` holds a static statement (<sce:fields>, <sce:shape>, <sce:build>), \
-                     which an instance writes as the statements its record makes, and no \
-                     instance writes them yet ({})",
-                    generic.parsed.document.name(),
-                    crate::forge::field_walk::INSTANCE_LANDING
-                ))
-                .into(),
-                label.diagnostic_label,
-                crate::forge::field_walk::first_line(&root),
-                None,
-            ),
-            import,
-        ));
-    }
     let ns = root
         .lookup_prefix(SCE_NAMESPACE)
         .map_or_else(String::new, |prefix| format!("{prefix}:"));
+    let schemas = resolved.schemas(&root)?;
     let at = resolved
-        .made(generic, &ns)
+        .made(generic, &ns, &schemas)
         .map_err(|refused| resolved.at(refused))?;
-    let text = at.text(generic, &root, unit).map_err(|past| {
-        reached(
-            Located::<ForgeError>::new(
-                ValidationError::BoundExprValueOutOfRange {
-                    place: past.place,
-                    expression: past.expression,
-                    arguments: spelled(import.arguments),
-                    value: past.value,
-                }
-                .into(),
-                label.diagnostic_label,
-                past.line,
-                None,
-            ),
-            import,
-        )
-    })?;
-    Ok((text, at.added))
+    let (text, recursions) =
+        at.text(generic, &root, unit, &ns)
+            .map_err(|not_written| match not_written {
+                NotWritten::PastRange(past) => reached(
+                    Located::<ForgeError>::new(
+                        ValidationError::BoundExprValueOutOfRange {
+                            place: past.place,
+                            expression: past.expression,
+                            arguments: spelled(import.arguments),
+                            value: past.value,
+                        }
+                        .into(),
+                        label.diagnostic_label,
+                        past.line,
+                        None,
+                    ),
+                    import,
+                ),
+                NotWritten::Refused(refused) => reached(*refused, import),
+            })?;
+    let mut added = at.added;
+    added.extend(recursions.iter().map(|(alias, _)| alias.clone()));
+    Ok(Written {
+        text,
+        added,
+        recursions,
+    })
 }
 
 /// `refused`, a refusal of the read of an instance of `generic` at
-/// `arguments`, as D5 sorts it: a number ([`NUMBER_CODES`]) and a lane
-/// (`generate/unsupported-feature`) as they are, and anything else, a rule
-/// the check once holds, as `type-param/instance-breaks-its-generic`, naming
-/// the generic, the arguments and the rule, with the refusal's own words, on
-/// its line and with its related sites.
+/// `arguments`, as D5 sorts it: a refusal that is the instance's own
+/// ([`keeps`]) as it is, and anything else, a rule the check once holds, as
+/// `type-param/instance-breaks-its-generic`, naming the generic, the
+/// arguments and the rule, with the refusal's own words, on its line and with
+/// its related sites.
 fn judged(
     refused: Located<ForgeError>,
     generic: &ParsedForge,
     arguments: &Arguments,
 ) -> Located<ForgeError> {
     let code = refused.error.diagnostic_payload().code;
-    if code == DiagnosticCode::GenerateUnsupportedFeature || NUMBER_CODES.contains(&code) {
+    if keeps(code) {
         return refused;
     }
     let breaks = Located::<ForgeError>::new(

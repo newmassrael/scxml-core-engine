@@ -512,6 +512,7 @@
         "type-param/uninstantiated",
         "type-param/instance-name-collision",
         "type-param/shape-arms-overlap",
+        "type-param/field-shape-unmatched",
         "bound-expr/no-parameter",
         "bound-expr/constant",
         "bound-expr/not-comparable",

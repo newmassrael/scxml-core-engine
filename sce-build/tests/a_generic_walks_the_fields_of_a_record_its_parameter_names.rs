@@ -3,7 +3,7 @@
 
 //! A generic over a `product` record walks the record's fields in the order
 //! its schema declares them and builds a record by them (docs/adr/0209): the
-//! declaration, step 3 of that record's order of work.
+//! declaration and the instance, steps 3 and 4 of that record's order of work.
 //!
 //! * The static statements (`<sce:fields>`, `<sce:shape>` with its
 //!   `<sce:when>` arms, `<sce:build>`, `<sce:give>`) are read where a
@@ -19,8 +19,17 @@
 //!   as the same document.
 //! * A parameter a walk reads or a build gives meets neither condition of data
 //!   independence (docs/adr/0166, D7).
-//! * An instance of such a generic is refused by name until an instance writes
-//!   the statements its record makes (D6, step 4).
+//! * An instance is the statements its record makes (D6): each walk and each
+//!   build written field by field in the schema's order, each field by the arm
+//!   its type has, and a field no arm takes refuses the instance by a code of
+//!   its own (`type-param/field-shape-unmatched`, D3).
+//! * The instances end (D8): an arm's import of its own generic passes names
+//!   alone, no other import of an arm reaches the generic again, and an
+//!   instance that imports itself is refused where it is made; an instance
+//!   that imports another instance of its generic is no cycle of imports.
+//! * The Rust units of a writer, a counter and a reader of a record's bytes,
+//!   each at its record, write, count and read the bytes a model in this file
+//!   does.
 //!
 //! The documents are those of `sce-build/tests/fixtures/field_walk/`, a writer
 //! and a reader of a record's bytes with the two units the writer calls, and
@@ -29,17 +38,23 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use common::generic_documents::{algorithm, parse, LABEL};
 use sce_build::forge::check_once::check_imports;
+use sce_build::forge::cross_kind_check;
 use sce_build::forge::data_independence::{conditions, Condition};
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, Located, ValidationError};
+use sce_build::forge::import_source::{imported, ImportFailure, Imported};
 use sce_build::forge::model::ParsedForge;
 use sce_build::forge::parser::parse_forge_with_imports;
+use sce_build::forge::type_param;
 use sce_build::forge::unpseudo;
 use sce_build::generator::Language;
+use sce_build::import_closure::{self, Role, WalkOptions};
 use sce_build::{DocumentLabel, ForgeCompileOptions};
 use tempfile::tempdir;
 
@@ -1002,67 +1017,1113 @@ fn a_parameter_walked_or_built_meets_neither_condition() {
 
 // ── An instance ─────────────────────────────────────────────────────────────
 
-/// An algorithm `item_size` that imports `record_size` at the record of
-/// `walk_item.scxml` and calls it.
-const ITEM_SIZE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="item_size" version="1.0">
-  <sce:import kind="event-schema" src="walk_item.scxml" as="Item"/>
-  <sce:import kind="algorithm" src="record_size.scxml" as="sizeOfItem">
-    <sce:type-arg name="R" type="record:Item"/>
+/// An algorithm `probe` that imports the generic `generic` as `made` at the
+/// record of `record`, passing `more` beside it, and calls nothing.
+fn importer(record: &str, generic: &str, more: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe" version="1.0">
+  <sce:import kind="event-schema" src="{record}.scxml" as="Rec"/>
+  <sce:import kind="algorithm" src="{generic}.scxml" as="made">
+    <sce:type-arg name="R" type="record:Rec"/>
+    {more}
   </sce:import>
   <sce:signature>
-    <sce:param name="item" type="record:Item"/>
+    <sce:param name="x" type="uint8"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="x &gt; 0"/>
+  </sce:body>
+</scxml>
+"#
+    )
+}
+
+/// An algorithm `probe` that imports the generic `generic`, one that takes
+/// a record and returns a `uint64`, at the record of `record`, and calls it.
+fn caller(record: &str, generic: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe" version="1.0">
+  <sce:import kind="event-schema" src="{record}.scxml" as="Rec"/>
+  <sce:import kind="algorithm" src="{generic}.scxml" as="made">
+    <sce:type-arg name="R" type="record:Rec"/>
+  </sce:import>
+  <sce:signature>
+    <sce:param name="value" type="record:Rec"/>
     <sce:return type="uint64" may-fail="true"/>
   </sce:signature>
   <sce:body>
-    <sce:return expr="sizeOfItem(item)"/>
+    <sce:return expr="made(value)"/>
   </sce:body>
 </scxml>
-"#;
+"#
+    )
+}
 
-/// Turns red if an instance of a generic that holds a static statement is
-/// written with the statement left in it, or refused by another name: until an
-/// instance writes the statements its record makes, the import that names one
-/// is `generate/unsupported-feature` at the generic's first static statement,
-/// citing the step that lands it, reached from the import.
-#[test]
-fn an_instance_of_a_generic_that_holds_a_static_statement_is_refused_by_name() {
+/// An event schema `name` that holds `imports` and the fields `fields`,
+/// each an id and its type as an attribute writes it.
+fn record(name: &str, imports: &str, fields: &[(&str, &str)]) -> String {
+    let event = name.replace('_', ".");
+    let fields: String = fields
+        .iter()
+        .map(|(id, ty)| format!("    <data id=\"{id}\" sce:type=\"{ty}\" sce:direction=\"in\"/>\n"))
+        .collect();
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="event-schema" name="{name}" sce:event-name="{event}">
+{imports}
+  <datamodel>
+{fields}  </datamodel>
+</scxml>
+"#
+    )
+}
+
+/// The fixtures copied into a scratch directory, with `documents` written
+/// beside them, each a file name and its text.
+fn beside_the_fixtures(documents: &[(&str, String)]) -> tempfile::TempDir {
     let dir = tempdir().expect("tempdir");
-    for name in ["walk_item.scxml", "record_size.scxml"] {
-        std::fs::copy(fixtures().join(name), dir.path().join(name)).expect("copy the fixture");
+    for entry in std::fs::read_dir(fixtures()).expect("the fixture directory is read") {
+        let path = entry.expect("an entry of the fixture directory").path();
+        let name = path.file_name().expect("a fixture has a file name");
+        std::fs::copy(&path, dir.path().join(name)).expect("copy the fixture");
     }
-    let path = dir.path().join("item_size.scxml");
-    std::fs::write(&path, ITEM_SIZE).expect("write the importer");
+    for (name, text) in documents {
+        std::fs::write(dir.path().join(name), text).expect("write a document");
+    }
+    dir
+}
+
+/// The instance the import `made` of `importer` names, read from `dir` as
+/// every reader of an imported document reads it.
+fn instance_of(dir: &Path, importer: &str) -> Result<Imported, Located<ForgeError>> {
+    let parsed = parse(importer);
+    let import = parsed
+        .imports
+        .iter()
+        .find(|import| import.alias == "made")
+        .expect("the import of the generic");
+    match imported(dir, import) {
+        Ok(read) => Ok(read),
+        Err(ImportFailure::Refused(refusal)) => Err(refusal),
+        Err(ImportFailure::Unread(error)) => panic!("the generic is read: {error}"),
+    }
+}
+
+/// The instance the import `made` of `importer` names, accepted.
+fn accepted(dir: &Path, importer: &str) -> Imported {
+    instance_of(dir, importer)
+        .unwrap_or_else(|refused| panic!("the instance is read: {refused:?}\n{importer}"))
+}
+
+/// The refusal of the instance the import `made` of `importer` names.
+fn refused_instance(dir: &Path, importer: &str) -> Located<ForgeError> {
+    match instance_of(dir, importer) {
+        Ok(read) => panic!("the instance is refused:\n{}", read.source.content),
+        Err(refused) => refused,
+    }
+}
+
+/// Fails unless `text` holds each of `needles`, each after the one before.
+fn holds_in_order(text: &str, needles: &[&str]) {
+    let mut from = 0;
+    for needle in needles {
+        match text[from..].find(needle) {
+            Some(at) => from += at + needle.len(),
+            None => panic!("no `{needle}` past byte {from} of:\n{text}"),
+        }
+    }
+}
+
+/// The body of an instance's text: what stands from its `<sce:body>` on.
+fn body_of(text: &str) -> &str {
+    &text[text.find("<sce:body>").expect("an algorithm has a body")..]
+}
+
+/// Turns red if an instance leaves a static statement in its text, writes a
+/// field by another arm than the one its type has or out of the schema's
+/// order, lets two copies share a local, or moves a node off its row:
+/// `record_size` at `walk_record` is the statements of the five fields, a
+/// number's width written as its literal, the item as the read of the field,
+/// each local under its copy's prefix, and the list's arm calling the import
+/// the instance holds of its own generic at the element's record.
+#[test]
+fn an_instance_writes_each_field_by_the_arm_its_type_has_in_the_schemas_order() {
+    let got = accepted(&fixtures(), &importer("walk_record", "record_size", ""));
+    let made = got
+        .source
+        .instance
+        .as_ref()
+        .expect("the import is read as an instance");
+    let parsed = got
+        .parsed
+        .as_ref()
+        .expect("an instance is a forge document");
+    assert!(
+        parsed.parameters.is_empty(),
+        "an instance declares no parameter"
+    );
+    assert_eq!(
+        parsed.instance.as_ref(),
+        Some(made),
+        "the parse of an instance says what makes it one"
+    );
+    let text = &got.source.content;
+    let body = body_of(text);
+    for left in [
+        "<sce:fields",
+        "<sce:shape",
+        "<sce:when",
+        "<sce:type-param",
+        "<sce:import",
+        "$",
+    ] {
+        assert!(
+            !body.contains(left),
+            "`{left}` is left in the body:\n{text}"
+        );
+    }
+    holds_in_order(
+        body,
+        &[
+            r#"<sce:var name="total" type="uint64" init="0"/>"#,
+            // id: uint32
+            r#"<sce:assign target="total" expr="total + 32 / 8"/>"#,
+            // flag: bool
+            r#"<sce:assign target="total" expr="total + 1"/>"#,
+            // level: uint8
+            r#"<sce:assign target="total" expr="total + 8 / 8"/>"#,
+            // name: string[16]
+            r#"<sce:var name="walk0_0_3_text_rest" type="uint64" init="len(value.name)"/>"#,
+            r#"<sce:while cond="walk0_0_3_text_rest >= 128">"#,
+            r#"<sce:assign target="walk0_0_3_text_rest" expr="walk0_0_3_text_rest >> 7"/>"#,
+            r#"<sce:assign target="total" expr="total + len(value.name)"/>"#,
+            // items: list<record:Item>[4]
+            r#"<sce:var name="walk0_0_4_count_rest" type="uint64" init="len(value.items)"/>"#,
+            r#"<sce:foreach item="walk0_0_4_e" in="value.items">"#,
+            r#"<sce:var name="walk0_0_4_size" type="uint64" init="walk0_i0(walk0_0_4_e)"/>"#,
+            r#"<sce:assign target="total" expr="total + walk0_0_4_size"/>"#,
+            r#"</sce:foreach>"#,
+            r#"<sce:return expr="total"/>"#,
+        ],
+    );
+    // Every node stands on the generic's row.
+    let generic = fixture("record_size");
+    assert_eq!(text.lines().count(), generic.lines().count(), "{text}");
+    assert_eq!(
+        line_holding(text, "<sce:return "),
+        line_holding(&generic, "<sce:return ")
+    );
+    // The import the list's arm holds is the instance's, of its own generic
+    // at the element's record, and one of the imports the instance adds.
+    let own = parsed
+        .imports
+        .iter()
+        .find(|import| import.alias == "walk0_i0")
+        .expect("the instance imports what its arm imports");
+    assert!(own.src.ends_with("record_size.scxml"), "{}", own.src);
+    assert!(
+        own.arguments.types[0]
+            .ty
+            .to_string()
+            .starts_with("record:arg0_"),
+        "{}",
+        own.arguments.types[0].ty
+    );
+    assert!(
+        made.added.contains(&"walk0_i0".to_string()),
+        "{:?}",
+        made.added
+    );
+}
+
+/// Turns red if each copy of an arm writes an import of its own: a record of
+/// two lists of one record imports the element's instance once, both copies
+/// call it, and the locals of the two copies are apart.
+#[test]
+fn two_copies_that_import_one_document_at_the_same_arguments_share_the_import() {
+    let pair = record(
+        "walk_pair",
+        r#"  <sce:import kind="event-schema" src="walk_item.scxml" as="Item"/>"#,
+        &[
+            ("first", "list&lt;record:Item&gt;[2]"),
+            ("second", "list&lt;record:Item&gt;[2]"),
+        ],
+    );
+    let dir = beside_the_fixtures(&[("walk_pair.scxml", pair)]);
+    let got = accepted(dir.path(), &importer("walk_pair", "record_size", ""));
+    let text = &got.source.content;
+    assert_eq!(text.matches(r#"as="walk0_i0""#).count(), 1, "{text}");
+    assert!(!text.contains("walk0_i1"), "{text}");
+    holds_in_order(
+        body_of(text),
+        &[
+            r#"<sce:foreach item="walk0_0_0_e" in="value.first">"#,
+            r#"init="walk0_i0(walk0_0_0_e)""#,
+            r#"<sce:foreach item="walk0_0_1_e" in="value.second">"#,
+            r#"init="walk0_i0(walk0_0_1_e)""#,
+        ],
+    );
+}
+
+/// Turns red if a build gives a field under another field's local, in another
+/// type than the field's, or builds the record out of the schema's order:
+/// `record_read` at `walk_flat` gives each field as a local of its type and
+/// builds `made` from them after the last.
+#[test]
+fn an_instance_builds_the_record_from_what_each_field_is_given() {
+    let got = accepted(&fixtures(), &importer("walk_flat", "record_read", ""));
+    let text = &got.source.content;
+    let body = body_of(text);
+    for left in ["<sce:build", "<sce:give", "<sce:shape", "<sce:when", "$"] {
+        assert!(
+            !body.contains(left),
+            "`{left}` is left in the body:\n{text}"
+        );
+    }
+    holds_in_order(
+        body,
+        &[
+            // id: uint32
+            r#"<sce:while cond="walk0_0_0_shift &lt; 32">"#,
+            r#"<sce:var name="walk0_0_0_given0" type="uint32" init="walk0_0_0_wide &amp; 4294967295"/>"#,
+            // level: uint8
+            r#"<sce:while cond="walk0_0_1_shift &lt; 8">"#,
+            r#"<sce:var name="walk0_0_1_given0" type="uint8" init="walk0_0_1_wide &amp; 255"/>"#,
+            // flag: bool
+            r#"<sce:var name="walk0_0_2_bit" type="uint8" init="data[at]"/>"#,
+            r#"<sce:var name="walk0_0_2_given0" type="bool" init="walk0_0_2_bit === 1"/>"#,
+            // stamp: uint64
+            r#"<sce:var name="walk0_0_3_given0" type="uint64" init="walk0_0_3_wide &amp; 18446744073709551615"/>"#,
+            // code: uint16
+            r#"<sce:var name="walk0_0_4_given0" type="uint16" init="walk0_0_4_wide &amp; 65535"/>"#,
+            concat!(
+                r#"<sce:var name="made" type="record:arg0_0">"#,
+                r#"<sce:set name="id" expr="walk0_0_0_given0"/>"#,
+                r#"<sce:set name="level" expr="walk0_0_1_given0"/>"#,
+                r#"<sce:set name="flag" expr="walk0_0_2_given0"/>"#,
+                r#"<sce:set name="stamp" expr="walk0_0_3_given0"/>"#,
+                r#"<sce:set name="code" expr="walk0_0_4_given0"/>"#,
+                r#"</sce:var>"#
+            ),
+            r#"<sce:require cond="at === len(data)"/>"#,
+            r#"<sce:return expr="made"/>"#,
+        ],
+    );
+    assert_eq!(
+        text.lines().count(),
+        fixture("record_read").lines().count(),
+        "{text}"
+    );
+}
+
+/// Turns red if a field no arm takes is written by some arm, left out, or
+/// refused as a fault of the generic: the instance is refused by
+/// `type-param/field-shape-unmatched`, naming the generic, the record, the
+/// field, its type and the patterns of the arms, at the shape, reached from
+/// the import, and a generation that reaches it keeps the code.
+#[test]
+fn a_field_whose_type_no_arm_takes_refuses_the_instance_by_its_own_code() {
+    let signed = record("walk_signed", "", &[("count", "uint8"), ("delta", "int32")]);
+    let dir = beside_the_fixtures(&[("walk_signed.scxml", signed)]);
+    for (generic, of, field, ty, arms) in [
+        (
+            "record_read",
+            "walk_record",
+            "name",
+            "string[16]",
+            "`$W`, `bool`",
+        ),
+        (
+            "record_byte",
+            "walk_record",
+            "name",
+            "string[16]",
+            "`$W`, `bool`",
+        ),
+        (
+            "record_size",
+            "walk_signed",
+            "delta",
+            "int32",
+            "`$W`, `bool`, `string`, `list<$E>`",
+        ),
+    ] {
+        let err = refused_instance(dir.path(), &importer(of, generic, ""));
+        assert!(
+            matches!(code_of(&err), DiagnosticCode::TypeParamFieldShapeUnmatched),
+            "{generic}: {}: {err}",
+            code_of(&err).as_str()
+        );
+        match &err.error {
+            ForgeError::Validation(refusal) => match refusal.as_ref() {
+                ValidationError::FieldShapeUnmatched {
+                    generic: named,
+                    record: walked,
+                    field: unmatched,
+                    ty: written,
+                    arms: taken,
+                } => assert_eq!(
+                    (
+                        named.as_str(),
+                        walked.as_str(),
+                        unmatched.as_str(),
+                        written.as_str(),
+                        taken.as_str()
+                    ),
+                    (generic, of, field, ty, arms)
+                ),
+                other => panic!("{generic}: a field no arm takes, got {other:?}"),
+            },
+            other => panic!("{generic}: a field no arm takes, got {other:?}"),
+        }
+        let file = format!("{generic}.scxml");
+        assert!(err.location.file.ends_with(&file), "{}", err.location.file);
+        assert_eq!(
+            err.location.line,
+            Some(line_holding(&fixture(generic), "<sce:shape ")),
+            "{generic}"
+        );
+        assert!(
+            err.related()
+                .iter()
+                .any(|site| site.actual.as_deref() == Some(file.as_str())),
+            "{generic}: {:?}",
+            err.related()
+        );
+    }
+    // A generation that reaches the instance refuses by the same code.
+    let path = dir.path().join("probe.scxml");
+    std::fs::write(&path, caller("walk_signed", "record_size")).expect("write the importer");
     let options = ForgeCompileOptions::default();
     let err = match sce_build::compile_forge_file(&path, Language::Rust, &[], &options) {
         Ok(_) => panic!("the importer generated"),
         Err(refused) => refused,
     };
     assert!(
-        matches!(code_of(&err), DiagnosticCode::GenerateUnsupportedFeature),
+        matches!(code_of(&err), DiagnosticCode::TypeParamFieldShapeUnmatched),
         "{}: {err}",
         code_of(&err).as_str()
     );
-    let said = err.error.to_string();
+}
+
+// ── The instances end ───────────────────────────────────────────────────────
+
+/// A generic `name` over the product record `R` and the bound `N` whose arm
+/// of a list of records imports the generic itself at the element's record,
+/// giving `N` the bound `bound`.
+fn deepening(name: &str, bound: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="{name}" version="1.0">
+  <sce:type-param name="R" of="product"/>
+  <sce:bound-param name="N"/>
+  <sce:signature>
+    <sce:param name="value" type="$R"/>
+    <sce:return type="uint64" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="total" type="uint64" init="_x.limits.$N"/>
+    <sce:fields of="value" item="f" field-type="F">
+      <sce:shape of="$F">
+        <sce:when type="$W">
+          <sce:type-param name="W" of="unsigned"/>
+          <sce:assign target="total" expr="total + 1"/>
+        </sce:when>
+        <sce:when type="bool">
+          <sce:assign target="total" expr="total + 1"/>
+        </sce:when>
+        <sce:when type="string">
+          <sce:assign target="total" expr="total + len(f)"/>
+        </sce:when>
+        <sce:when type="list&lt;$E&gt;">
+          <sce:type-param name="E" of="product"/>
+          <sce:import kind="algorithm" src="{name}.scxml" as="deeper">
+            <sce:type-arg name="R" type="$E"/>
+            <sce:bound-arg name="N" bound="{bound}"/>
+          </sce:import>
+          <sce:foreach item="e" in="f">
+            <sce:var name="size" type="uint64" init="deeper(e)"/>
+            <sce:assign target="total" expr="total + size"/>
+          </sce:foreach>
+        </sce:when>
+      </sce:shape>
+    </sce:fields>
+    <sce:return expr="total"/>
+  </sce:body>
+</scxml>
+"#
+    )
+}
+
+/// The bound argument an importer of [`deepening`] gives `N`.
+const AT_FOUR: &str = r#"<sce:bound-arg name="N" bound="4"/>"#;
+
+/// Turns red if an arm's import of its own generic may pass what grows: an
+/// import that gives a bound parameter an expression of the generic's
+/// (`$N + 1`) makes an instance at every number, and is refused where an
+/// instance is made, at the import, whichever arms the record takes; one
+/// that passes the parameter alone is accepted, and its instance imports the
+/// generic at the element's record and the same number.
+#[test]
+fn an_arms_import_of_its_own_generic_passes_names_alone() {
+    let grows = deepening("walk_grow", "$N + 1");
+    let dir = beside_the_fixtures(&[("walk_grow.scxml", grows.clone())]);
+    // `walk_item` holds no list, so no copy of the arm is written.
+    let err = refused_instance(dir.path(), &importer("walk_item", "walk_grow", AT_FOUR));
+    match &err.error {
+        ForgeError::Validation(refusal) => match refusal.as_ref() {
+            ValidationError::AttributeRuleViolated {
+                element,
+                attr,
+                value,
+                rule,
+            } => {
+                assert_eq!(
+                    (element.as_str(), attr.as_str(), value.as_str()),
+                    ("<sce:import>", "as", "deeper")
+                );
+                assert!(rule.contains("the bound parameter `N` is given"), "{rule}");
+                assert!(rule.contains("docs/adr/0209, D8"), "{rule}");
+            }
+            other => panic!("validation/attribute-rule-violated, got {other:?}"),
+        },
+        other => panic!("validation/attribute-rule-violated, got {other:?}"),
+    }
     assert!(
-        said.contains("docs/adr/0209, Order of work, step 4"),
-        "{said}"
-    );
-    assert!(said.contains("`record_size`"), "{said}");
-    assert!(
-        err.location.file.ends_with("record_size.scxml"),
+        err.location.file.ends_with("walk_grow.scxml"),
         "{}",
         err.location.file
     );
     assert_eq!(
         err.location.line,
-        Some(line_holding(&fixture("record_size"), "<sce:fields "))
+        Some(line_holding(&grows, r#"as="deeper""#))
     );
+
+    let keeps = deepening("walk_keep", "$N");
+    let dir = beside_the_fixtures(&[("walk_keep.scxml", keeps)]);
+    let got = accepted(dir.path(), &importer("walk_record", "walk_keep", AT_FOUR));
+    let text = &got.source.content;
+    holds_in_order(
+        text,
+        &[
+            r#"as="walk0_i0""#,
+            r#"<sce:bound-arg name="N" bound="4"/>"#,
+            r#"<sce:var name="total" type="uint64" init="4"/>"#,
+            r#"init="walk0_i0(walk0_0_4_e)""#,
+        ],
+    );
+}
+
+/// A generic `name` over the product record `R` whose arm of a list of
+/// records imports the generic `other` at the element's record.
+fn leaning(name: &str, other: &str) -> String {
+    walker(
+        "",
+        &walk(&format!(
+            "{}\n{}\n{}",
+            arm("$W", UNSIGNED_W, COUNT),
+            arm("bool", "", COUNT),
+            arm(
+                "list&lt;$E&gt;",
+                &format!(
+                    r#"<sce:type-param name="E" of="product"/>
+          <sce:import kind="algorithm" src="{other}.scxml" as="other">
+            <sce:type-arg name="R" type="$E"/>
+          </sce:import>"#
+                ),
+                r#"<sce:foreach item="e" in="f">
+            <sce:var name="size" type="uint64" init="other(e)"/>
+            <sce:assign target="total" expr="total + size"/>
+          </sce:foreach>"#,
+            ),
+        )),
+    )
+    .replacen(r#"name="probe""#, &format!(r#"name="{name}""#), 1)
+}
+
+/// The cycle a `validation/cross-kind-circular-dependency` refusal names.
+fn cycle_of(err: &Located<ForgeError>) -> Vec<String> {
+    match &err.error {
+        ForgeError::Validation(refusal) => match refusal.as_ref() {
+            ValidationError::CrossKindCircularDependency { cycle } => cycle.clone(),
+            other => panic!("validation/cross-kind-circular-dependency, got {other:?}"),
+        },
+        other => panic!("validation/cross-kind-circular-dependency, got {other:?}"),
+    }
+}
+
+/// Turns red if an arm may import a generic that reaches its own again: two
+/// generics whose arms import each other make instances of each other with
+/// no rule that ends them, and the instance of one is refused as the cycle
+/// of the two, at the arm's import.
+#[test]
+fn an_arms_import_of_another_generic_does_not_reach_its_own_again() {
+    let left = leaning("walk_left", "walk_right");
+    let dir = beside_the_fixtures(&[
+        ("walk_left.scxml", left.clone()),
+        ("walk_right.scxml", leaning("walk_right", "walk_left")),
+    ]);
+    let err = refused_instance(dir.path(), &importer("walk_item", "walk_left", ""));
+    assert_eq!(cycle_of(&err), ["walk_left", "walk_right", "walk_left"]);
     assert!(
-        err.related()
+        err.location.file.ends_with("walk_left.scxml"),
+        "{}",
+        err.location.file
+    );
+    assert_eq!(
+        err.location.line,
+        Some(line_holding(&left, r#"as="other""#))
+    );
+}
+
+/// Turns red if an instance may import itself: an arm that imports its own
+/// generic at the generic's own parameter makes, where a field takes the
+/// arm, an instance that imports the instance it is, refused where it is
+/// made as the cycle of itself, at the arm's import; a record no field of
+/// which takes the arm makes an instance that holds no such import.
+#[test]
+fn an_instance_that_imports_itself_is_refused_where_it_is_made() {
+    let same = walker(
+        "",
+        &walk(&format!(
+            "{}\n{}",
+            arm(
+                "$W",
+                r#"<sce:type-param name="W" of="unsigned"/>
+          <sce:import kind="algorithm" src="walk_same.scxml" as="again">
+            <sce:type-arg name="R" type="$R"/>
+          </sce:import>"#,
+                r#"<sce:var name="more" type="uint64" init="again(value)"/>
+          <sce:assign target="total" expr="total + more + _x.types.$W.bits"/>"#,
+            ),
+            arm("bool", "", COUNT),
+        )),
+    )
+    .replacen(r#"name="probe""#, r#"name="walk_same""#, 1);
+    let flags = record("walk_flags", "", &[("on", "bool"), ("off", "bool")]);
+    let dir = beside_the_fixtures(&[
+        ("walk_same.scxml", same.clone()),
+        ("walk_flags.scxml", flags),
+    ]);
+    let err = refused_instance(dir.path(), &importer("walk_item", "walk_same", ""));
+    let cycle = cycle_of(&err);
+    assert_eq!(cycle.len(), 2, "{cycle:?}");
+    assert_eq!(cycle[0], cycle[1]);
+    assert!(cycle[0].starts_with("walk_same_"), "{cycle:?}");
+    assert!(
+        err.location.file.ends_with("walk_same.scxml"),
+        "{}",
+        err.location.file
+    );
+    assert_eq!(
+        err.location.line,
+        Some(line_holding(&same, r#"as="again""#))
+    );
+
+    let got = accepted(dir.path(), &importer("walk_flags", "walk_same", ""));
+    assert!(
+        !got.source.content.contains("walk0_i"),
+        "{}",
+        got.source.content
+    );
+}
+
+/// Turns red if the walk of a document's imports takes an instance by its
+/// file: the instance of `record_size` at `walk_record` imports the instance
+/// at `walk_item`, another document of the same file, and the graph below
+/// an importer of it is acyclic, each file read named once.
+#[test]
+fn an_instance_that_imports_another_instance_of_its_generic_is_no_cycle() {
+    let parsed = parse(&importer("walk_record", "record_size", ""));
+    let read = cross_kind_check::check(&parsed, &fixtures(), "probe.scxml")
+        .unwrap_or_else(|refused| panic!("the graph is acyclic: {refused:?}"));
+    let names: Vec<String> = read
+        .iter()
+        .filter_map(|path| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        names,
+        ["record_size.scxml", "walk_item.scxml", "walk_record.scxml"]
+    );
+}
+
+// ── The bytes ───────────────────────────────────────────────────────────────
+
+/// An algorithm `walk_probe` that imports the writer at `walk_record` and at
+/// two bounds, the size at `walk_record` and the reader at `walk_flat`: the
+/// set a build names to have the instances generated.
+const PROBE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="walk_probe" version="1.0">
+  <sce:import kind="event-schema" src="walk_record.scxml" as="Rec"/>
+  <sce:import kind="event-schema" src="walk_flat.scxml" as="Flat"/>
+  <sce:import kind="algorithm" src="record_write.scxml" as="writeAll">
+    <sce:type-arg name="R" type="record:Rec"/>
+    <sce:bound-arg name="N" bound="36"/>
+  </sce:import>
+  <sce:import kind="algorithm" src="record_write.scxml" as="writeSome">
+    <sce:type-arg name="R" type="record:Rec"/>
+    <sce:bound-arg name="N" bound="12"/>
+  </sce:import>
+  <sce:import kind="algorithm" src="record_size.scxml" as="sizeOf">
+    <sce:type-arg name="R" type="record:Rec"/>
+  </sce:import>
+  <sce:import kind="algorithm" src="record_read.scxml" as="readFlat">
+    <sce:type-arg name="R" type="record:Flat"/>
+  </sce:import>
+  <sce:signature>
+    <sce:param name="x" type="uint8"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="x &gt; 0"/>
+  </sce:body>
+</scxml>
+"#;
+
+/// A unit the probe's set reaches, generated on Rust: the file name of its
+/// document, the canonical arguments of its instance (none for a written
+/// document), the module its unit is, and the unit.
+struct RustUnit {
+    document: String,
+    arguments: Vec<(String, String)>,
+    module: String,
+    text: String,
+}
+
+/// Every unit `walk_probe` reaches from `dir` but itself, generated on Rust
+/// as a set generates it: a written document as it is, an instance as its
+/// generic under the arguments that make it.
+fn rust_units(dir: &Path) -> Vec<RustUnit> {
+    let probe = dir.join("walk_probe.scxml");
+    std::fs::write(&probe, PROBE).expect("write the probe");
+    let reached = import_closure::walk(
+        &[probe.to_string_lossy().into_owned()],
+        WalkOptions::default(),
+    )
+    .unwrap_or_else(|refusal| panic!("the set is walked: {:?}", refusal.error));
+    let options = ForgeCompileOptions::default();
+    reached
+        .iter()
+        .filter(|unit| unit.role != Role::Named)
+        .map(|unit| {
+            let _arguments = unit
+                .instance
+                .as_ref()
+                .map(|instance| type_param::scope(&instance.arguments));
+            let output = sce_build::compile_forge_file(
+                Path::new(&unit.document),
+                Language::Rust,
+                &[],
+                &options,
+            )
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{} ({}) does not generate on Rust: {}",
+                    unit.name, unit.document, e.error
+                )
+            });
+            // The unit is the file named for it, as an importer names it; a
+            // document that writes one file alone writes its unit.
+            let mut units: Vec<(String, String)> = output
+                .files
+                .into_iter()
+                .filter(|(file, _)| file.ends_with(".rs"))
+                .collect();
+            let named = units
+                .iter()
+                .position(|(file, _)| file.strip_suffix(".rs") == Some(unit.name.as_str()));
+            assert!(
+                named.is_some() || units.len() == 1,
+                "{}: a Rust unit named for it, got {:?}",
+                unit.name,
+                units.iter().map(|(file, _)| file).collect::<Vec<_>>()
+            );
+            let (file, text) = units.swap_remove(named.unwrap_or(0));
+            RustUnit {
+                document: Path::new(&unit.document)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                arguments: unit
+                    .instance
+                    .as_ref()
+                    .map(|instance| {
+                        instance
+                            .record
+                            .arguments
+                            .iter()
+                            .map(|argument| (argument.name.clone(), argument.value.clone()))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                module: file.trim_end_matches(".rs").to_string(),
+                text,
+            }
+        })
+        .collect()
+}
+
+/// The module of the instance of `generic` whose argument `name` ends with
+/// `value`.
+fn module_of<'u>(units: &'u [RustUnit], generic: &str, name: &str, value: &str) -> &'u str {
+    let found: Vec<&RustUnit> = units
+        .iter()
+        .filter(|unit| {
+            unit.document == format!("{generic}.scxml")
+                && unit
+                    .arguments
+                    .iter()
+                    .any(|(given, held)| given == name && held.ends_with(value))
+        })
+        .collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "one instance of {generic} at {name} = ..{value}, among {:?}",
+        units
             .iter()
-            .any(|site| site.actual.as_deref() == Some("record_size.scxml")),
-        "{:?}",
-        err.related()
+            .map(|unit| (&unit.document, &unit.arguments))
+            .collect::<Vec<_>>()
+    );
+    &found[0].module
+}
+
+/// An item of the model: what `walk_item.scxml` declares.
+#[derive(Clone, Copy)]
+struct Item {
+    code: u16,
+    enabled: bool,
+}
+
+/// A record of the model: what `walk_record.scxml` declares.
+struct Walked {
+    id: u32,
+    flag: bool,
+    level: u8,
+    name: &'static str,
+    items: Vec<Item>,
+}
+
+/// A count as the fixtures write one: seven bits to a byte, least significant
+/// first, each byte but the last with its high bit set.
+fn count(of: usize, out: &mut Vec<u8>) {
+    let mut rest = of;
+    while rest >= 128 {
+        out.push((rest & 127) as u8 | 128);
+        rest >>= 7;
+    }
+    out.push(rest as u8);
+}
+
+/// The bytes of a record as the model writes them: its fields in the order
+/// `walk_record.scxml` declares them, each by its type's rule, written here
+/// from the rules and not from the documents.
+fn bytes_of(record: &Walked) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&record.id.to_le_bytes());
+    out.push(u8::from(record.flag));
+    out.push(record.level);
+    count(record.name.len(), &mut out);
+    out.extend_from_slice(record.name.as_bytes());
+    count(record.items.len(), &mut out);
+    for item in &record.items {
+        out.extend_from_slice(&item.code.to_le_bytes());
+        out.push(u8::from(item.enabled));
+    }
+    out
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The records the instances are run over: the least, one of each form, one
+/// whose text is two bytes a character, and the most `walk_record.scxml`
+/// holds.
+fn records() -> Vec<Walked> {
+    let item = |code: u16, enabled: bool| Item { code, enabled };
+    vec![
+        Walked {
+            id: 0,
+            flag: false,
+            level: 0,
+            name: "",
+            items: Vec::new(),
+        },
+        Walked {
+            id: 0x0102_0304,
+            flag: true,
+            level: 7,
+            name: "ab",
+            items: vec![item(0x1234, true), item(5, false)],
+        },
+        Walked {
+            id: u32::MAX,
+            flag: false,
+            level: u8::MAX,
+            name: "n\u{e9}e",
+            items: vec![item(u16::MAX, false)],
+        },
+        Walked {
+            id: 0x8000_0001,
+            flag: true,
+            level: 128,
+            name: "sixteen bytes it",
+            items: vec![
+                item(1, true),
+                item(0x0200, false),
+                item(0xfffe, true),
+                item(0, false),
+            ],
+        },
+    ]
+}
+
+/// The model writes the bytes this file states by hand for one record, so a
+/// fault the model and the documents shared would not pass for agreement.
+#[test]
+fn the_model_writes_the_bytes_of_a_record_stated_by_hand() {
+    let all = records();
+    assert_eq!(
+        hex(&bytes_of(&all[1])),
+        concat!(
+            "04030201", // id, least significant byte first
+            "01",       // flag
+            "07",       // level
+            "02", "6162", // the count of the name's bytes, then the bytes
+            "02",   // the count of the items
+            "3412", "01", // the first item: its code, whether it is enabled
+            "0500", "00" // the second
+        )
+    );
+    assert_eq!(bytes_of(&all[0]), [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The most the record holds: 4 + 1 + 1 + (1 + 16) + (1 + 4 * 3).
+    assert_eq!(bytes_of(&all[3]).len(), 36);
+    assert_eq!(all[2].name.len(), 4);
+}
+
+/// One call of the program: the Rust expression that answers its line, and
+/// the line the model expects.
+struct Call {
+    expression: String,
+    expected: String,
+}
+
+/// The Rust expression that builds `record` as `walk_record`'s unit holds
+/// it.
+fn rust_record(record: &Walked) -> String {
+    let items: Vec<String> = record
+        .items
+        .iter()
+        .map(|item| format!("item({}, {})", item.code, item.enabled))
+        .collect();
+    format!(
+        "record({}, {}, {}, {:?}, &[{}])",
+        record.id,
+        record.flag,
+        record.level,
+        record.name,
+        items.join(", ")
+    )
+}
+
+/// Turns red if an instance writes a field out of the schema's order, by
+/// another type's rule or with anything between two fields, counts another
+/// number of bytes than it writes, or reads back another record: the Rust
+/// units of `record_write`, `record_size` and `record_read`, each at its
+/// record, are compiled into one program with the units they reach, and what
+/// each call answers is the model's. The writer at a bound of 36 writes every
+/// record; at 12 it fails its capacity where the record's bytes are more.
+/// The reader gives back the fields of a byte string of exactly its record's
+/// bytes and fails its precondition on one that is short, long, or whose byte
+/// for a bool is neither 1 nor 0.
+#[test]
+fn the_rust_instances_write_count_and_read_the_bytes_the_model_does() {
+    let Some(rustc) = sce_build::toolchain::require_any_or_skip(
+        &["rustc"],
+        "compile and run the instances of a generic that walks a record's fields",
+    ) else {
+        return;
+    };
+    let dir = beside_the_fixtures(&[]);
+    let units = rust_units(dir.path());
+    let write_all = module_of(&units, "record_write", "N", "36");
+    let write_some = module_of(&units, "record_write", "N", "12");
+    let size = module_of(&units, "record_size", "R", "walk_record.scxml");
+    let read = module_of(&units, "record_read", "R", "walk_flat.scxml");
+
+    let mut calls: Vec<Call> = Vec::new();
+    for record in records() {
+        let bytes = bytes_of(&record);
+        let built = rust_record(&record);
+        for (module, bound) in [(write_all, 36), (write_some, 12)] {
+            calls.push(Call {
+                expression: format!(
+                    "{{ let mut out = Bytes::<{bound}>::new(); \
+                     match {module}::{module}(&{built}, &mut out) {{ \
+                     Ok(()) => hex(out.as_slice()), \
+                     Err(failure) => failure.contract_name().to_string() }} }}"
+                ),
+                expected: if bytes.len() <= bound {
+                    hex(&bytes)
+                } else {
+                    "capacity-exceeded".to_string()
+                },
+            });
+        }
+        calls.push(Call {
+            expression: format!(
+                "match {size}::{size}(&{built}) {{ \
+                 Ok(counted) => counted.to_string(), \
+                 Err(failure) => failure.contract_name().to_string() }}"
+            ),
+            expected: bytes.len().to_string(),
+        });
+    }
+    // `walk_flat.scxml`: id, level, flag, stamp, code.
+    let flat = |id: u32, level: u8, flag: u8, stamp: u64, code: u16| -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&id.to_le_bytes());
+        out.push(level);
+        out.push(flag);
+        out.extend_from_slice(&stamp.to_le_bytes());
+        out.extend_from_slice(&code.to_le_bytes());
+        out
+    };
+    let whole = flat(0x0102_0304, 9, 1, 0x1122_3344_5566_7788, 0xbeef);
+    let mut long = whole.clone();
+    long.push(0);
+    let reads: Vec<(Vec<u8>, String)> = vec![
+        (
+            whole.clone(),
+            format!(
+                "{} 9 true {} {}",
+                0x0102_0304u32, 0x1122_3344_5566_7788u64, 0xbeefu16
+            ),
+        ),
+        (
+            flat(u32::MAX, u8::MAX, 0, u64::MAX, u16::MAX),
+            format!("{} 255 false {} {}", u32::MAX, u64::MAX, u16::MAX),
+        ),
+        (flat(0, 0, 0, 0, 0), "0 0 false 0 0".to_string()),
+        (whole[..15].to_vec(), "precondition".to_string()),
+        (Vec::new(), "precondition".to_string()),
+        (long, "precondition".to_string()),
+        (flat(1, 1, 2, 1, 1), "precondition".to_string()),
+    ];
+    for (data, expected) in reads {
+        calls.push(Call {
+            expression: format!(
+                "match {read}::{read}(&{data:?}) {{ \
+                 Ok(made) => format!(\"{{}} {{}} {{}} {{}} {{}}\", \
+                 made.id, made.level, made.flag, made.stamp, made.code), \
+                 Err(failure) => failure.contract_name().to_string() }}"
+            ),
+            expected,
+        });
+    }
+
+    let crate_dir = tempdir().expect("a scratch directory");
+    let mut modules = String::new();
+    for unit in &units {
+        std::fs::write(
+            crate_dir.path().join(format!("{}.rs", unit.module)),
+            &unit.text,
+        )
+        .expect("write the unit");
+        writeln!(modules, "mod {};", unit.module).expect("write a module");
+    }
+    let mut lines = String::new();
+    for (number, call) in calls.iter().enumerate() {
+        writeln!(
+            lines,
+            "    println!(\"{number}:{{}}\", {});",
+            call.expression
+        )
+        .expect("write a call");
+    }
+    let main = crate_dir.path().join("main.rs");
+    std::fs::write(
+        &main,
+        format!(
+            "{modules}\n\
+             type Bytes<const M: usize> = ::sce_portable_bytes::SceBytes<M, ::sce_portable_bytes::Inline>;\n\
+             fn hex(bytes: &[u8]) -> String {{\n\
+             \x20   bytes.iter().map(|byte| format!(\"{{byte:02x}}\")).collect()\n\
+             }}\n\
+             fn item(code: u16, enabled: bool) -> walk_item::WalkItemPayload {{\n\
+             \x20   walk_item::WalkItemPayload {{ code, enabled }}\n\
+             }}\n\
+             fn record(\n\
+             \x20   id: u32,\n\
+             \x20   flag: bool,\n\
+             \x20   level: u8,\n\
+             \x20   name: &str,\n\
+             \x20   items: &[walk_item::WalkItemPayload],\n\
+             ) -> walk_record::WalkRecordPayload<::sce_portable_bytes::Inline> {{\n\
+             \x20   walk_record::WalkRecordPayload {{\n\
+             \x20       id,\n\
+             \x20       flag,\n\
+             \x20       level,\n\
+             \x20       name: name.parse().expect(\"a name of at most sixteen bytes\"),\n\
+             \x20       items: ::sce_portable_bytes::BoundedList::from_slice(items)\n\
+             \x20           .expect(\"at most four items\"),\n\
+             \x20   }}\n\
+             }}\n\
+             fn main() {{\n{lines}}}\n"
+        ),
+    )
+    .expect("write the program");
+    let runtime = tempdir().expect("a scratch directory for the runtime");
+    let flags = common::rust_runtime::rustc_flags(runtime.path());
+    let program = crate_dir.path().join("probe");
+    let built = Command::new(&rustc)
+        .args(["--edition=2021", "--crate-type=bin", "-o"])
+        .arg(&program)
+        .arg(&main)
+        .args(&flags)
+        .output()
+        .expect("rustc runs");
+    assert!(
+        built.status.success(),
+        "the program of the generated units does not build:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(&program).output().expect("the program runs");
+    assert!(
+        ran.status.success(),
+        "the program fails:\n{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let printed = String::from_utf8_lossy(&ran.stdout);
+    let printed: Vec<&str> = printed.lines().collect();
+    assert_eq!(
+        printed.len(),
+        calls.len(),
+        "one line per call:\n{}",
+        printed.join("\n")
+    );
+    let wrong: Vec<String> = calls
+        .iter()
+        .enumerate()
+        .zip(&printed)
+        .filter(|((number, call), printed)| format!("{number}:{}", call.expected) != **printed)
+        .map(|((number, call), printed)| {
+            format!(
+                "{}\n  printed  {printed}\n  expected {number}:{}",
+                call.expression, call.expected
+            )
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} of {} calls differ from the model:\n{}",
+        wrong.len(),
+        calls.len(),
+        wrong.join("\n")
     );
 }

@@ -6036,3 +6036,30 @@ another that returns a text or a byte string. No diagnostic code is added.
 - A byte string a call returns appended to a text buffer is `algorithm/append-type-mismatch`, a call with
   other than its callee's count of arguments `algorithm/call-arg-count-mismatch`, and a call of a callee that
   declares `may-fail` from a body that does not is refused at the call, each as it is for any other call.
+
+## A generic walks the fields of the record it is given: `<sce:fields>` and `<sce:build>` (ADR 0209, step 4)
+
+Landing: the commit that adds this section. No document written before it is read otherwise and no unit generated
+from one changes: the statements are new, and only a generic that holds one is read by them.
+
+- **A generic over a `product` record is instantiated as any generic is**: an `<sce:import>` passes it the record
+  (`<sce:type-arg name="R" type="record:Payload"/>`), and `generate --with-imports` generates the instance as a unit
+  of its own, named for the generic and its arguments. What the unit computes is fixed by the record's schema: its
+  fields in the order the schema declares them, each by the arm its type has.
+- **A field added to, removed from or moved in the schema changes what the instance computes**, with no edit of the
+  generic or of the import. A consumer whose bytes are a contract with another build regenerates both sides from the
+  one schema.
+- **A record one of whose fields no arm takes is refused where the instance is made**
+  (`type-param/field-shape-unmatched`, naming the field, its type and the patterns the arms take). Add the arm to
+  the generic, or give it a record whose fields its arms take; the generic is not at fault, and the code is not
+  `type-param/instance-breaks-its-generic`.
+- **The lanes are the base language's.** An instance is ordinary statements, and each backend lowers it or refuses it
+  as it does the same statements written by hand. A record that holds a list is an algorithm's parameter on Rust
+  alone (SCE_FORGE.md §4.12), so a generic instantiated at such a record generates on Rust and is refused by name on
+  every other backend.
+- **An arm's import of its own generic passes names alone** (`type="$E"`, `bound="$N"`). One that passes a type or
+  a bound built from them is refused where an instance is made (`validation/attribute-rule-violated`), as is an arm
+  whose import reaches its generic again through another document, and an instance that would import itself
+  (`validation/cross-kind-circular-dependency`).
+- **`type-param/field-shape-unmatched` is a new diagnostic code**, the catalogue's 689th. A consumer that matches
+  over every code adds it.

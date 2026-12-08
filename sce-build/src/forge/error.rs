@@ -2526,6 +2526,30 @@ pub enum ValidationError {
         both: String,
     },
 
+    /// docs/adr/0209, D3: an instance whose record holds a field whose type
+    /// has the pattern of no arm of a `<sce:shape>`. Totality is judged where
+    /// an instance is made: the types a record may hold are open, and the
+    /// generic is right about every type its arms name, so the refusal is the
+    /// instance's and is kept as it is (docs/adr/0166, D5). `generic` is the
+    /// generic's name, `record` the record's, `field` and `ty` the field and
+    /// its type as the record's schema writes them (the type the record's
+    /// `actual`), and `arms` the patterns the shape's arms take.
+    ///
+    /// Wire code: `type-param/field-shape-unmatched`.
+    #[error(
+        "the instance of `{generic}` at the record `{record}` has no statements for the field \
+         `{field}`: its type `{ty}` has the pattern of no arm of the <sce:shape> (its arms take \
+         {arms}); add an arm that takes it, or give the generic a record whose fields its arms \
+         take (docs/adr/0209, D3)"
+    )]
+    FieldShapeUnmatched {
+        generic: String,
+        record: String,
+        field: String,
+        ty: String,
+        arms: String,
+    },
+
     /// docs/adr/0192, D1: a bound written as an expression in a document that
     /// declares no bound parameter. An expression is of a generic's bound
     /// parameters, and a written document's bound is a number or `name=N`.

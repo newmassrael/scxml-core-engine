@@ -2,10 +2,11 @@
 
 - Status: Accepted (2026-12-08), under the owner's standing order to decide: the most long-term correct, textbook
   structure, cost ignored, decided rather than asked.
-- Built: steps 1 to 3 of "Order of work" (the class, and the declaration: the grammar and the model of the static
-  statements, their rules of form, the forms and the check once over them, coherence, the page, and D7 of ADR 0166),
-  as "Decided while building" says. An instance of a generic that holds a static statement is refused by name
-  until step 4.
+- Built: steps 1 to 4 of "Order of work": the class; the declaration (the grammar and the model of the static
+  statements, their rules of form, the forms and the check once over them, coherence, the page, and D7 of ADR 0166);
+  and the instance (the expansion of a walk and of a build, totality, the rules of D8 and the import graph by
+  identity, with a writer, a counter and a reader of a record's bytes generated for Rust and run against a model),
+  as "Decided while building" says.
 - Requested by: a downstream consumer that moves a protocol stack's logic into SCE documents. Its serialisation
   format writes a record as its fields in declaration order with no framing, each field by the unit of its type
   (a number by its bytes, a text by its length and its bytes, a nested record by the same rule, a sequence by its
@@ -157,7 +158,8 @@ holds none.
   its imports name them as a document names its parameters.
 - An arm's imports follow its declarations: `<sce:import>` elements of ADR 0166 D3, whose arguments are written
   in the arm's variables and the document's parameters. An instance writes each as an import of its own, at the
-  arguments the field makes, under an alias no other copy shares. This is how a field's type becomes a type
+  arguments the field makes, once for each document and arguments: the copies that pass one document the same
+  arguments share the import ("Decided while building", 13). This is how a field's type becomes a type
   argument: a width is `<sce:type-arg name="W" type="$W"/>`, a bound `<sce:bound-arg name="N" bound="$B"/>`, a
   nested record the same generic at `$E`.
 - Inside an arm the walk's `item` is a value of the pattern's type, a view as a parameter is.
@@ -225,8 +227,9 @@ each field of the record in order, the body's statements with
 - the arm's variables written as the types and numbers they stand for, by the rewriting D5 of ADR 0166 already
   does for a parameter (a type, `_x.types.$W.bits`, `_x.limits.$B`, a bound expression);
 - the walk's `item` written as the read of the field;
-- each local, loop item and arm import a copy declares renamed apart from every other copy's, under a prefix the
-  generic's text does not hold;
+- each local and each loop's item and key a copy declares renamed apart from every other copy's, under a prefix
+  the generic's text does not hold, and each import of an arm written once under an alias of the instance's own,
+  which the copies that pass it the same arguments share;
 - each document the field's type names (a nested record, an enum) imported by the instance under an alias of its
   own, from the document's identity, read from the schema's directory as the schema reads it.
 
@@ -248,8 +251,9 @@ is walked. The arm's imports are not the document's (the generic's own import gr
 was), and an instance holds each as an import of its own. For the making of instances to end:
 
 1. **A recursion is direct and structural.** An arm's import of the document that holds it passes each type
-   parameter either one parameter or one arm variable, bare (`type="$E"`), or a type that names none. An argument
-   that wraps a name (`list<$E>`, an alias imported at `$E`) is refused where the instance is made
+   parameter either one parameter or one arm variable, bare (`type="$E"`), or a type that names none, and each
+   bound parameter one bound parameter or one bound variable alone, or a number. An argument that wraps a name
+   (`list<$E>`, an alias imported at `$E`, `$N + 1`) is refused where the instance is made
    (`validation/attribute-rule-violated`). An arm variable stands for a strict part of the record walked, so the
    arguments of every instance reached are parts of the first one's or types the generic writes, and they are
    finitely many.
@@ -258,9 +262,9 @@ was), and an instance holds each as an import of its own. For the making of inst
    is made. Mutual recursion between two walks is not held (Not in scope).
 3. **An instance is one document.** `cross_kind_check` keys a document by its file, which is right while no
    generic reaches itself. An import that passes arguments is the instance they make, and the walk of the import
-   graph takes the import an instance holds of its own generic by the instance's identity: at another identity it
-   is another document and no cycle, at the same identity it is the cycle it always was. Every other way a file
-   comes back is refused as before.
+   graph takes each import an instance adds, the one it holds of its own generic among them, by the identity of
+   the document it names: at another identity it is another document and no cycle, at the same identity it is the
+   cycle it always was. Every other way a file comes back is refused as before.
 
 A record's schema cannot hold itself (its imports are acyclic), so a strict part is strictly shallower. A type
 that holds itself is ADR 0164's, an inductive type: it is no record, holds no `product`, and a walk over one is
@@ -341,8 +345,8 @@ and lists.
 2. The class `product`: `TypeClass`, what it implies, its misfit, the forge-AST's enum, `SCE_FORGE.md` §3.7's row.
 3. The declaration: the grammar and the model of the four statements, their rules of form, the forms and the
    check once over them, coherence (`type-param/shape-arms-overlap`), the page a document is rendered to and read
-   back from, D7 of ADR 0166. An instance of a generic that holds a static statement is refused by name
-   (`generate/unsupported-feature`, citing step 4).
+   back from, D7 of ADR 0166. Until step 4 an instance of a generic that holds a static statement was refused by
+   name (`generate/unsupported-feature`, citing step 4).
 4. The instance: the expansion of a walk and of a build, totality (`type-param/field-shape-unmatched`), the
    recursion rules of D8 and the import graph by identity; a writer and a reader over a fixture record generated
    for Rust and run against a model of their bytes.
@@ -400,6 +404,64 @@ Step 3, the declaration:
     appended, compared and lent whole, and a record that holds a list is a parameter and no local, so a reader
     that builds a record is instantiated at records of numbers and `bool`s, and the fixture writer walks a text
     and a list of records it cannot yet read back. Both gain what the base language gains, with no change here.
+
+Step 4, the instance:
+
+12. **The record's schema is read where the instance is made.** The argument of a parameter a walk reads or a
+    build gives is a record (`record:Alias`), and its document an event schema, read as the importer's import of
+    it reads it, an instance of a parametric schema included; any other argument is
+    `type-param/argument-outside-class` at the import. Each document a field's type names is one the schema
+    imports, and the instance imports it as it imports an argument's document: from its identity, under an alias
+    of its own, the aliases numbered in the order of the identities over the arguments' documents and the
+    fields' together, one import for each identity whichever of them names it. So the text of an instance is the
+    identities', whatever aliases the importer and the schema wrote.
+13. **An arm's import is the instance's, written once.** D3 first gave every copy an import of its own. A unit
+    names each unit it imports once, and a record of two fields of one type would import one instance twice
+    under two aliases. The instance writes one import for each distinct kind, source identity, member and
+    arguments (the arguments in the instance's names, each sort in the order of its parameters' names, a bound as
+    its number in this build), under the alias `walkN_i<k>`, and every copy that passes those arguments names it
+    by that alias. An import whose arguments name another import of its arm is written after it.
+14. **The names of a copy.** A copy's prefix is `walkN_<h>_<k>_`: `walkN_` the first such prefix the generic's
+    text does not hold, `h` the place of the walk or the build among the document's, `k` the field's place in
+    the schema. Under it stand the locals and the loops' items and keys the body declares outside every arm and
+    those the chosen arm declares. A name is rewritten where a statement holds names of the body (`expr`, `init`,
+    `cond`, `key`, `target`, `in`, `args`, `outcome`), token by token as the expression language reads them,
+    an identifier no `.` comes before; the walk's item is written as the read `<of>.<field>`, and an arm's alias
+    as the instance's. A give is the local `<prefix>given<N>` of the field's type in the instance's names, and
+    after the last field of a build its record is a local built by one `<sce:set>` for each field, the form a
+    written document builds a record by.
+15. **A bracket and a field's bound.** A pattern's absent bracket takes a field of any bound. A number takes a
+    field that states that number, and `[$B]` one that states any, `B` standing for its number in this build:
+    each only where the field states no lower count and no open bound, since a bound argument is a number and
+    carries neither. A field that states one of them takes an absent bracket or no arm.
+16. **What an arm's import of its own generic passes a bound parameter.** D8's first rule spoke of types. A bound
+    is held the same way: one bound parameter or one bound variable of the arm alone, or a number. An expression
+    of them (`$N + 1`) makes an instance at every number, and is refused with the type that wraps a name. A type
+    argument that names an alias the arm imports at a parameter or a variable is such a wrap.
+17. **Where the rules of D8 are held.** The first two are held where an instance is made, of every arm of the
+    generic whichever arms the record takes: a parse reads no import (ADR 0189), the instance's making is the
+    first place the generic's file is known beside its text, and a generic generates nothing but its instances,
+    so no use of it passes unjudged. The second reads each document on the way as it is written and follows the
+    imports of documents and of arms alike, naming the documents on the way. The third is judged after the
+    instance is read: each import it holds of its own generic is identified, and one of the instance's own
+    identity refuses it as the cycle of itself, at the arm's import, before any walk of its imports reads it
+    again.
+18. **The import graph by identity.** A document on the walk's way carries its file and its identity. An import a
+    document wrote that reaches a file on the way is a cycle, as it was, whatever it passes. An import an
+    instance adds (its arguments' documents, its record's fields' documents, and its arms' imports of its own
+    generic: `InstanceOf::added`) is taken by the identity of the document it reads: a cycle where that identity
+    is on the way, another document where only its file is. A document is walked once for each identity. An
+    arm's import of another generic is taken by its file, which the second rule of D8 makes right. The parse of
+    an instance carries what makes it one (`ParsedForge::instance`, written nowhere), so a root generic generated
+    at its arguments stands on the way under its identity.
+19. **The typing a copy is written under.** A comparison of a key's values is written field by field under the
+    typing the check once judged the statement under (ADR 0166, D2): the skeleton's for a statement outside
+    every arm, and the arm's form's inside one, so a variable of the arm that stands for a record is compared as
+    a parameter given one is.
+20. **One predicate says which refusals an instance keeps.** A field no arm takes is refused before the
+    instance's text is written, by its own code. `instance::keeps` names it with the numbers and the lanes'
+    refusals of ADR 0166 D5, and the property test of that record's C1 reads the same predicate, so the two
+    cannot say different things of one code.
 
 ## Open questions
 

@@ -472,7 +472,12 @@ pub(crate) fn belows(
     if !model.below.is_empty() {
         // A cycle of seams is refused before any of them is read, so the read
         // of each seam below, which reads the seams below it, ends.
-        crate::forge::cross_kind_check::check_imports_acyclic(&parsed.imports, document, base_dir)?;
+        crate::forge::cross_kind_check::check_imports_acyclic(
+            &parsed.imports,
+            parsed.instance.as_ref(),
+            document,
+            base_dir,
+        )?;
         let identities = enum_identities(&parsed.imports, base_dir);
         for seam_below in &model.below {
             let Some(import) = parsed

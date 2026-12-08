@@ -37,7 +37,7 @@ use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, Located};
 use sce_build::forge::import_source::{imported, label_of, type_scope, ImportFailure};
 use sce_build::forge::instance::{
-    identify, GenericDocument, InstanceIdentity, InstanceImport, NUMBER_CODES,
+    identify, keeps, GenericDocument, InstanceIdentity, InstanceImport,
 };
 use sce_build::forge::model::{ForgeImport, ParsedForge};
 use sce_build::forge::parser::parse_forge_with_imports;
@@ -1594,12 +1594,6 @@ fn code_of(refused: &Located<ForgeError>) -> DiagnosticCode {
     refused.error.to_diagnostics()[0].code
 }
 
-/// Whether a refusal is one D5 keeps as the instance's own: a number its
-/// arguments' sizes make, or a lane's.
-fn kept(code: DiagnosticCode) -> bool {
-    code == DiagnosticCode::GenerateUnsupportedFeature || NUMBER_CODES.contains(&code)
-}
-
 /// The first place two trees differ, as a path into them.
 fn first_difference(got: &serde_json::Value, want: &serde_json::Value, at: &str) -> Option<String> {
     use serde_json::Value;
@@ -1845,7 +1839,7 @@ impl Run {
     /// A refusal of an instance: kept where D5 keeps it, C1 broken otherwise.
     fn judge(&mut self, refused: Located<ForgeError>, case: &dyn Fn() -> String) {
         let code = code_of(&refused);
-        if kept(code) {
+        if keeps(code) {
             self.kept += 1;
         } else {
             self.broken.push(format!(
