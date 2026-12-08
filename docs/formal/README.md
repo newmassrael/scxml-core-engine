@@ -319,7 +319,11 @@ that step, the states and the data as they were, no event taken (`ObserveDue`); 
 those the observation at its end holds. Refused by name, each as a part of the `<send>`: an `eventexpr` that reads
 its name from any other place, a `targetexpr` that may name a peer of a deployment or an instance of an open machine, a
 target that names a session by its id (`#_scxml_<id>`, `sce://scxml/<id>`), written or among the `sce:targets`,
-and a `<content>` that is no record a place holds. A `<send>` of a type the
+and a `<content>` that is an XML document. A `<content>` that is no record a place holds is the one value the event
+carries, what its expression computes or the text a body spells, of one kind in every send of the event, refused
+where the event is also given in another form (a schema of fields, a raise or a send of no value, the environment,
+the platform), where an `eventexpr` computes its name, and where the value may be absent or is a byte string, an
+integer wider than 32 bits or no scalar, enumeration or text. A `<send>` of a type the
 build declares its host serves (`generate --host-processor T`) is an output too, by that processor (`via` the type)
 and to the target as written or to none; the model's reader is given the declaration where it is given the
 features, `sce-codegen model <document> --host-processor T` and the `host-processors` of an exploration's

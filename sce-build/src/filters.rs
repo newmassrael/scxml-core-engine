@@ -698,7 +698,7 @@ pub fn static_content_wire(content: &str) -> String {
 
 /// Whether inline text is read as an XML document: its first non-blank
 /// character is `<` (§scxml-B-2-8-1). The receiver builds the DOM from the text.
-fn opens_as_xml(content: &str) -> bool {
+pub(crate) fn opens_as_xml(content: &str) -> bool {
     content.trim_start().starts_with('<')
 }
 
