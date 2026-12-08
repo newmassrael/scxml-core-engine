@@ -709,6 +709,13 @@ impl Body<'_, '_> {
                 "the <sce:call target=\"{}\">",
                 target.trim()
             ))),
+            // docs/adr/0209, D2: a static statement stands only in a generic,
+            // whose instance holds the statements its record makes in its
+            // place, so no body read here holds one. One handed here is
+            // refused by the words every lane refuses it by.
+            AlgorithmStmt::Static(_) => {
+                Err(crate::forge::model::NO_LANE_MEETS_A_STATIC_STATEMENT.to_string())
+            }
         }
     }
 
@@ -1146,6 +1153,57 @@ mod tests {
             Some(Ok(callee)) => callee.operator.clone(),
             other => panic!("`{alias}` has no operator: {other:?}\n{}", written.text),
         }
+    }
+
+    /// docs/adr/0209, D2: a static statement stands only in a generic, whose
+    /// instance holds the statements its record makes in its place, so the
+    /// body of an algorithm a document imports holds none. One handed to the
+    /// writer is refused by the words every lane refuses it by, and no term
+    /// is written for it. Turns red if `Body::statement` answers a term for
+    /// one, or refuses it by other words than the lanes'.
+    #[test]
+    fn a_static_statement_is_refused_by_the_words_every_lane_refuses_it_by() {
+        use crate::forge::model::{StaticStmt, NO_LANE_MEETS_A_STATIC_STATEMENT};
+
+        let ctx = TypeCtx::new();
+        let variables = BTreeMap::new();
+        let unheld = BTreeSet::new();
+        let states = BTreeSet::new();
+        let enums = BTreeMap::new();
+        let algorithms = Callees::new();
+        let locals = BTreeSet::new();
+        let records = BTreeSet::new();
+        let returns = Held::Boolean;
+        let mut fresh = 0;
+        let mut body = Body {
+            ctx: &ctx,
+            reading: Reading {
+                variables: &variables,
+                unheld: &unheld,
+                inputs: &[],
+                payload: None,
+                states: &states,
+                enums: &enums,
+                algorithms: &algorithms,
+                locals: &static_terms::NO_LOCALS,
+            },
+            locals: &locals,
+            records: &records,
+            returns: &returns,
+            answer_type: "Ok(Bool) | Fail(Str) | Beyond(UNIT)",
+            prefix: "Doc",
+            fresh: &mut fresh,
+            past_tlc: Vec::new(),
+            texts: BTreeSet::new(),
+        };
+        let given = AlgorithmStmt::Static(StaticStmt::Give {
+            expr: "1".to_string(),
+            expr_spelling: None,
+        });
+        assert_eq!(
+            body.statement(&given, "DocStart", &Facts::none()),
+            Err(NO_LANE_MEETS_A_STATIC_STATEMENT.to_string())
+        );
     }
 
     /// docs/adr/0156, D17, over the fixture every lane runs: a record local
