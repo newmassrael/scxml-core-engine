@@ -74,7 +74,7 @@ class AScenarioOfTheTurnstileIsItsRunTest {
     /**
      * One event the environment put on the external queue during a scenario,
      * [after] the count of steps of the run that were over when it came, from 1,
-     * and [data] the JSON its event carries (docs/adr/0156, D17), its fields in
+     * and [data] the JSON its event carries (docs/adr/0156, D17), one value in
      * the saved form, or `null` for an event that carries none.
      */
     private data class Input(val kind: InputKind, val after: Int, val event: String, val data: String?)

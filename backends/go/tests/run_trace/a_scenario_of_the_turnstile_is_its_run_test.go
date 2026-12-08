@@ -66,7 +66,7 @@ const scenarioSuffix = ".scenario.json"
 // scenarioInput is one event the environment put on the external queue during
 // a scenario: `arrive`, from outside, or `due`, a delayed send come due, with
 // the count of steps of the run that were over when it came, from 1, and the
-// data its event carries (docs/adr/0156, D17), its fields in the saved form, or
+// data its event carries (docs/adr/0156, D17), one value in the saved form, or
 // null for none.
 type scenarioInput struct {
 	Kind  string          `json:"kind"`

@@ -38,9 +38,11 @@
 //! by `save()`, which is valid only between macrosteps; it is `null` at every
 //! step of a run whose lane writes no saved form of the machine's variables,
 //! a document of a data model other than `sce-static`, and an object at every
-//! step otherwise. `data` is the data of the event an event step took, the
-//! object of its schema's fields in the same form, or `null` for an event
-//! that carries none; and `called` is the calls of the host the step made
+//! step otherwise. `data` is the data of the event an event step took, one
+//! value in the same form: the object of its schema's fields, or the value
+//! itself where its data are one value of a kind the schema types, a number,
+//! a boolean, a text or a byte string (docs/adr/0156, the amendment of
+//! 2026-12-09); or `null` for an event that carries none; and `called` is the calls of the host the step made
 //! (`<sce:action>`), in the order it made them, each by its `name` with its
 //! `arguments`, the object of them, or `null` for a call of none: AppendixD's
 //! `told.called`, `currentEvent`'s data and `datamodel`. An event step
@@ -243,10 +245,10 @@ pub struct Said {
     /// value in the saved form; none where the lane writes no saved form of
     /// the machine's variables, which a run says at every step or at none.
     pub datamodel: Option<Map<String, Value>>,
-    /// The data of the event an event step took, the object of its schema's
-    /// fields; none for an event that carries none, and for a step that takes
-    /// no event.
-    pub data: Option<Map<String, Value>>,
+    /// The data of the event an event step took, one value: the object of
+    /// its schema's fields, or the one value its data are; none for an event
+    /// that carries none, and for a step that takes no event.
+    pub data: Option<Value>,
     /// The calls of the host the step made, in the order it made them.
     pub called: Vec<Called>,
 }
@@ -628,10 +630,11 @@ pub struct Input {
     pub after: usize,
     /// Its name, as `_event.name` holds it once it is taken.
     pub event: String,
-    /// Its data, the object of its schema's fields in the saved form, which
-    /// a lane replaying the scenario gives the event; none for an event that
-    /// carries none (docs/adr/0156, D17).
-    pub data: Option<Map<String, Value>>,
+    /// Its data, one value in the saved form, the object of its schema's
+    /// fields or the one value its data are, which a lane replaying the
+    /// scenario gives the event; none for an event that carries none
+    /// (docs/adr/0156, D17 and the amendment of 2026-12-09).
+    pub data: Option<Value>,
 }
 
 /// The values a scenario's environment gave the machine's data
@@ -1073,7 +1076,7 @@ impl RunTrace {
                     },
                     after: input.after,
                     event: input.event.clone(),
-                    data: Some(object_or_null(input.data.as_ref())),
+                    data: Some(datum_or_null(input.data.as_ref())),
                 })
                 .collect(),
             deployed: self.given.deployed.clone(),
@@ -1143,7 +1146,7 @@ fn inputs_read(inputs: Vec<InputWire>, steps: usize) -> Result<Vec<Input>, Trace
                         .to_string(),
                 ))
             }
-            Some(data) => object_read(data).map_err(|what| refuse(format!("`data` {what}")))?,
+            Some(data) => datum_read(data).map_err(|what| refuse(format!("`data` {what}")))?,
         };
         read.push(Input {
             kind: match input.kind {
@@ -1512,6 +1515,24 @@ fn object_read(value: Value) -> Result<Option<Map<String, Value>>, String> {
     }
 }
 
+/// An event's data, one value or `null`, read as the value it is or none:
+/// the object of its schema's fields, each by a name, or any other value
+/// (docs/adr/0156, the amendment of 2026-12-09); or what is wrong with it.
+fn datum_read(value: Value) -> Result<Option<Value>, String> {
+    match value {
+        Value::Null => Ok(None),
+        Value::Object(fields) => {
+            object_read(Value::Object(fields)).map(|read| read.map(Value::Object))
+        }
+        other => Ok(Some(other)),
+    }
+}
+
+/// An event's data as the form writes it: the value, or `null` for none.
+fn datum_or_null(data: Option<&Value>) -> Value {
+    data.cloned().unwrap_or(Value::Null)
+}
+
 /// An object of values said by name as the form writes it: the object, or
 /// `null` for none.
 fn object_or_null(fields: Option<&Map<String, Value>>) -> Value {
@@ -1548,7 +1569,7 @@ impl StepWire {
         let microstep = |kind: KindWire, event: Option<&String>, took: &Microstep| StepWire {
             kind,
             event: event.cloned(),
-            data: event.map(|_| object_or_null(said.data.as_ref())),
+            data: event.map(|_| datum_or_null(said.data.as_ref())),
             fired: Some(
                 took.fired
                     .iter()
@@ -1715,7 +1736,10 @@ impl StepWire {
             .collect::<Result<Vec<Called>, TraceError>>()?;
         let said = Said {
             datamodel: object("datamodel", self.datamodel)?,
-            data: object("data", self.data)?,
+            data: self
+                .data
+                .map_or(Ok(None), datum_read)
+                .map_err(|what| refuse(format!("`data` {what}")))?,
             called,
         };
         let step = match self.kind {
@@ -1760,6 +1784,7 @@ impl StepWire {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn trace(steps: &str) -> String {
         format!(r#"{{"version": 3, "lane": "rust", "steps": [{steps}]}}"#)
@@ -1854,15 +1879,41 @@ mod tests {
                 ],
             }
         );
-        assert_eq!(read.said[1].data, Some(object(r#"{"by": 2}"#)));
+        assert_eq!(read.said[1].data, Some(json!({"by": 2})));
         assert_eq!(
             RunTrace::from_json(&read.to_json()).expect("what is written reads"),
             read
         );
     }
 
+    /// docs/adr/0156, the amendment of 2026-12-09: an event's data is one
+    /// value, said at a step and at an input as it is. Turns red if a value
+    /// that is no object is refused, or changed on the way through the form.
+    #[test]
+    fn an_events_data_is_one_value() {
+        for data in [
+            json!(7),
+            json!(true),
+            json!("A1"),
+            json!([1, 2]),
+            json!("4294967296"),
+        ] {
+            let read = RunTrace::from_json(&format!(
+                r#"{{"version": 3, "lane": "model", "steps": [{START}, {{"kind": "external", "event": "go", "data": {data}, "fired": [], "exited": [], "entered": [], "configuration": ["s0"], {NO_DATA}}}], "inputs": [{{"kind": "arrive", "after": 1, "event": "go", "data": {data}}}]}}"#
+            ))
+            .unwrap_or_else(|e| panic!("data {data} reads: {e}"));
+            assert_eq!(read.said[1].data, Some(data.clone()));
+            assert_eq!(read.inputs[0].data, Some(data.clone()));
+            assert_eq!(
+                RunTrace::from_json(&read.to_json()).expect("what is written reads"),
+                read
+            );
+        }
+    }
+
     /// Turns red if a run that says the datamodel at some steps and not at
-    /// others, or a value of the data that is no object, is read.
+    /// others, a value of the datamodel that is no object, or event data
+    /// that name a value by an empty name, is read.
     #[test]
     fn the_data_are_said_at_every_step_or_at_none() {
         assert!(refused(&trace(&format!(
@@ -1874,9 +1925,9 @@ mod tests {
         ))
         .contains("`datamodel` is 3, which is neither an object nor null"));
         assert!(refused(&trace(&format!(
-            r#"{START}, {{"kind": "internal", "event": "e", "data": [1], "fired": [], "exited": [], "entered": [], "configuration": [], {NO_DATA}}}"#
+            r#"{START}, {{"kind": "internal", "event": "e", "data": {{"": 1}}, "fired": [], "exited": [], "entered": [], "configuration": [], {NO_DATA}}}"#
         )))
-        .contains("`data` is [1], which is neither an object nor null"));
+        .contains("`data` names a value by an empty name"));
         assert!(refused(&trace(
             r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "datamodel": null, "called": [{"name": "", "arguments": null}]}"#
         ))
@@ -1951,7 +2002,7 @@ mod tests {
                     kind: InputKind::Arrive,
                     after: 1,
                     event: "go".to_string(),
-                    data: Some(object(r#"{"by": 1}"#)),
+                    data: Some(json!({"by": 1})),
                 },
                 Input {
                     kind: InputKind::Due,
@@ -1993,9 +2044,9 @@ mod tests {
                 "inputs[0]: `data` is unsaid",
             ),
             (
-                r#"{"kind": "arrive", "after": 1, "event": "go", "data": "x"}"#,
+                r#"{"kind": "arrive", "after": 1, "event": "go", "data": {"": "x"}}"#,
                 "",
-                "inputs[0]: `data` is \"x\", which is neither an object nor null",
+                "inputs[0]: `data` names a value by an empty name",
             ),
             (
                 r#"{"kind": "arrive", "after": 1, "event": "go", "data": null}"#,

@@ -235,9 +235,10 @@ fn push_json(out: &mut String, json: Option<&str>) {
 
 /// The data a delivery carried, `text`, as a step says it: the JSON value it
 /// is, written again, or none for a delivery that carried nothing. A text that
-/// is no JSON is said as the string it is, which the reader of the format
-/// refuses where it reads an object: the step says what came, and does not
-/// guess at what was meant.
+/// is no JSON is said as the string it is, a text, which the judge holds to
+/// the type the model gives the event's data, one value (docs/adr/0156, the
+/// amendment of 2026-12-09): the step says what came, and does not guess at
+/// what was meant.
 fn said_data(text: &str) -> Option<String> {
     if text.is_empty() {
         return None;

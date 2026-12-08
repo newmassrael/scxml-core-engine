@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "RunTrace",
-  "description": "One run of a machine by one lane, as the steps of Appendix D it took (docs/adr/0115, D4 and D8). Every lane's trace port writes this form and `sce-codegen formal traces` judges it against the model its traces manifest names, so one judge serves all of them. A step is one of the actions `docs/formal/AppendixD.tla` gives the interpreter: `start` (Start, the entry into the initial configuration), `eventless` (Eventless, a microstep on eventless transitions), `internal` and `external` (Internal and External, an event taken off its queue and the microstep it selects, which takes nothing when it selects nothing), and `stop` (Stop, the exit of the interpreter). A macrostep is the steps from a `start` or an `external` step to the next one. Each step says every field its kind has and no other, because a trace that leaves something unsaid may be accepted though the run was wrong: `fired` is the transitions the microstep took in the order they were selected, each by its source state and its position among that state's own transitions in document order (the row of the emitted transition table, docs/adr/0089); `exited` and `entered` are the states in the order they were exited and entered; `configuration` is the states active once the step was over, a set; `event` is the name of the event taken, its tokens separated by `.`, the one `_event.name` holds while it is taken (§scxml-5.10.1): the whole name it was raised or sent under, never a descriptor that matched it (§scxml-3.12.1), the event of the document a runtime resolved it to, nor the wildcard; `outcome` is the top-level final state a stop ended the run in, or null. Beside them each step says the data the model holds (docs/adr/0156, D17): `datamodel`, the variables once the step is over, each `<data>` by its id with its value in the saved form every lane writes (`schemas/sce-saved-state.v4.schema.json`: a map as the array of its entries in put order, a 64-bit integer as the text of its digits), computed after the step, or null at every step of a run whose lane writes no saved form of the machine's variables (a document of a data model other than `sce-static`); `data`, of an event step, the data of the event it took, the object of its schema's fields in the same form, or null for an event that carries none; and `called`, the calls of the host the step made (`<sce:action>`), in the order made, each by its `name` with its `arguments` or null. A run says the datamodel at every step or at none. An event from outside and a delayed send that comes due are the environment's steps (Arrive and Due), which no runtime can tell apart on its external queue: the run does not say them, and the external step that takes such an event names it. A run the model made rather than a lane, a scenario (docs/adr/0115, D15), says what its environment did, which a lane replaying it must do: its `inputs`, each with its event's data, and the `cycle` it ends in, if any; a lane's trace port writes neither. Beside its steps a run may say the steps of a door's tables of host handles (docs/adr/0111, D3), the actions `docs/formal/HostHandle.tla` names, in its `handles`: each with the count of the run's steps that were over when it was taken, its `op`, and, for a step of one handle, the kind of its table and the handle's index; a run of a door alone says no step of the machine and at least one of the door. The reader is `sce-build/src/run_trace.rs` (`RunTrace::from_json`), which refuses what this schema refuses.",
+  "description": "One run of a machine by one lane, as the steps of Appendix D it took (docs/adr/0115, D4 and D8). Every lane's trace port writes this form and `sce-codegen formal traces` judges it against the model its traces manifest names, so one judge serves all of them. A step is one of the actions `docs/formal/AppendixD.tla` gives the interpreter: `start` (Start, the entry into the initial configuration), `eventless` (Eventless, a microstep on eventless transitions), `internal` and `external` (Internal and External, an event taken off its queue and the microstep it selects, which takes nothing when it selects nothing), and `stop` (Stop, the exit of the interpreter). A macrostep is the steps from a `start` or an `external` step to the next one. Each step says every field its kind has and no other, because a trace that leaves something unsaid may be accepted though the run was wrong: `fired` is the transitions the microstep took in the order they were selected, each by its source state and its position among that state's own transitions in document order (the row of the emitted transition table, docs/adr/0089); `exited` and `entered` are the states in the order they were exited and entered; `configuration` is the states active once the step was over, a set; `event` is the name of the event taken, its tokens separated by `.`, the one `_event.name` holds while it is taken (§scxml-5.10.1): the whole name it was raised or sent under, never a descriptor that matched it (§scxml-3.12.1), the event of the document a runtime resolved it to, nor the wildcard; `outcome` is the top-level final state a stop ended the run in, or null. Beside them each step says the data the model holds (docs/adr/0156, D17): `datamodel`, the variables once the step is over, each `<data>` by its id with its value in the saved form every lane writes (`schemas/sce-saved-state.v4.schema.json`: a map as the array of its entries in put order, a 64-bit integer as the text of its digits), computed after the step, or null at every step of a run whose lane writes no saved form of the machine's variables (a document of a data model other than `sce-static`); `data`, of an event step, the data of the event it took, one value in the same form: the object of its schema's fields, or the one value its data are, a number, a boolean, a text or a byte string (docs/adr/0156, the amendment of 2026-12-09), or null for an event that carries none; and `called`, the calls of the host the step made (`<sce:action>`), in the order made, each by its `name` with its `arguments` or null. A run says the datamodel at every step or at none. An event from outside and a delayed send that comes due are the environment's steps (Arrive and Due), which no runtime can tell apart on its external queue: the run does not say them, and the external step that takes such an event names it. A run the model made rather than a lane, a scenario (docs/adr/0115, D15), says what its environment did, which a lane replaying it must do: its `inputs`, each with its event's data, and the `cycle` it ends in, if any; a lane's trace port writes neither. Beside its steps a run may say the steps of a door's tables of host handles (docs/adr/0111, D3), the actions `docs/formal/HostHandle.tla` names, in its `handles`: each with the count of the run's steps that were over when it was taken, its `op`, and, for a step of one handle, the kind of its table and the handle's index; a run of a door alone says no step of the machine and at least one of the door. The reader is `sce-build/src/run_trace.rs` (`RunTrace::from_json`), which refuses what this schema refuses.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -503,7 +503,7 @@
           "$ref": "#/definitions/event"
         },
         "data": {
-          "$ref": "#/definitions/values"
+          "$ref": "#/definitions/data"
         }
       }
     },
@@ -658,8 +658,8 @@
               "$ref": "#/definitions/event"
             },
             "data": {
-              "description": "The data of the event the step took, the object of its schema's fields, or null for an event that carries none.",
-              "$ref": "#/definitions/values"
+              "description": "The data of the event the step took, one value, or null for an event that carries none.",
+              "$ref": "#/definitions/data"
             },
             "fired": {
               "$ref": "#/definitions/fired"
@@ -715,6 +715,28 @@
               "$ref": "#/definitions/called"
             }
           }
+        }
+      ]
+    },
+    "data": {
+      "description": "An event's data, one value in the saved form (`schemas/sce-saved-state.v4.schema.json`; docs/adr/0156, D17 and the amendment of 2026-12-09): the object of its schema's fields by name, or the one value its data are, an integer, a boolean, a text or a 64-bit integer as a string, or a byte string as an array; or null for an event that carries none.",
+      "oneOf": [
+        {
+          "type": "object",
+          "propertyNames": {
+            "minLength": 1
+          }
+        },
+        {
+          "type": [
+            "integer",
+            "boolean",
+            "string",
+            "array"
+          ]
+        },
+        {
+          "type": "null"
         }
       ]
     },
