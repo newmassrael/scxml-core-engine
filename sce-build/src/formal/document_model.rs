@@ -48,16 +48,16 @@ use crate::forge::error::{ForgeError, Located, SourceLocation};
 use crate::forge::model::{ExploredValues, RecordFieldInit, SceType};
 use crate::forge::narrowing::{self, Writes};
 use crate::forge::quantity::NumericBaseType;
-use crate::forge::type_ctx::{StaticEnum, StaticEnumSpelling, StaticScope};
-use crate::forge::types::{InferredType, OptionalElem};
+use crate::forge::type_ctx::{LoopVariables, StaticEnum, StaticEnumSpelling, StaticScope};
+use crate::forge::types::{InferredType, OptionalElem, TypeCtx};
 use crate::model::{Action, BlockRole, Invoke, SCXMLModel, Variable};
 use crate::parser::SCXMLParser;
 
 use super::algorithm_terms::{self, Callees};
 use super::document_flat;
 use super::static_terms::{
-    self, At, Computation, Operation, Payload, Printed, Printer, Reading, Unheld, Untranslated,
-    INSTANT_DATA,
+    self, At, Computation, Local, Locals, Operation, Payload, Printed, Printer, Reading, Unheld,
+    Untranslated, INSTANT_DATA,
 };
 use super::FormalError;
 
@@ -930,6 +930,27 @@ pub enum Held {
     Bytes {
         bound: u32,
     },
+    /// A list of `list<T>[bound]`, as the sequence of its elements, at most
+    /// `bound` of them (Values.tla's `IsList`).
+    List {
+        elem: Box<Held>,
+        bound: u32,
+    },
+    /// A map of `map<K, V>[bound]` (docs/adr/0108, D1 and D2), as the
+    /// sequence of its entries `<<k, v>>` in the order their keys were first
+    /// put, no two keys equal, at most `bound` of them (Map.tla's `IsMap`).
+    Map {
+        key: Box<Held>,
+        value: Box<Held>,
+        bound: u32,
+    },
+    /// A set of `set<K>[bound]`, as the sequence of its keys in the order
+    /// they were first put, no two equal, at most `bound` of them (Map.tla's
+    /// `IsSet`).
+    Set {
+        key: Box<Held>,
+        bound: u32,
+    },
 }
 
 /// A case of a [`Held::Union`]: the variant of the tag's enum it is for, by
@@ -982,25 +1003,63 @@ pub(super) fn record_type(fields: &[(String, Held)]) -> String {
 }
 
 impl Held {
-    /// The most code points a text this kind holds may hold, 0 where it holds
-    /// no text: how long a sequence a value of the kind's type must be given
-    /// to reach every value of the kind (`document_flat`'s `AnyState`).
-    pub(super) fn longest_text(&self) -> u32 {
+    /// The longest sequence a value of this kind holds, 0 where it holds
+    /// none: the code points of a text, the bytes of a byte string, the
+    /// elements of a list, the entries of a map and the keys of a set, at any
+    /// depth. How long a sequence a value of the kind's type must be given to
+    /// reach every value of the kind (`document_flat`'s `AnyState`).
+    pub(super) fn longest_sequence(&self) -> u32 {
         match self {
             Held::Integer(_) | Held::Boolean | Held::Enum { .. } => 0,
             Held::Record { fields, .. } => fields
                 .iter()
-                .map(|(_, held)| held.longest_text())
+                .map(|(_, held)| held.longest_sequence())
                 .max()
                 .unwrap_or(0),
             Held::Union { cases, .. } => cases
                 .iter()
                 .flat_map(|case| case.fields.iter().flatten())
-                .map(|(_, held)| held.longest_text())
+                .map(|(_, held)| held.longest_sequence())
                 .max()
                 .unwrap_or(0),
-            Held::Optional(inner) => inner.longest_text(),
+            Held::Optional(inner) => inner.longest_sequence(),
             Held::Text { bound } | Held::Bytes { bound } => *bound,
+            Held::List { elem, bound } | Held::Set { key: elem, bound } => {
+                (*bound).max(elem.longest_sequence())
+            }
+            Held::Map { key, value, bound } => (*bound)
+                .max(key.longest_sequence())
+                .max(value.longest_sequence()),
+        }
+    }
+
+    /// Whether a value of this kind is a list, a map or a set itself.
+    pub fn is_collection(&self) -> bool {
+        matches!(
+            self,
+            Held::List { .. } | Held::Map { .. } | Held::Set { .. }
+        )
+    }
+
+    /// The list, the map or the set a value of this kind is or holds, at any
+    /// depth, in the words a refusal names it by; none for a kind that holds
+    /// none.
+    pub fn collection(&self) -> Option<&'static str> {
+        match self {
+            Held::List { .. } => Some("a list"),
+            Held::Map { .. } => Some("a map"),
+            Held::Set { .. } => Some("a set"),
+            Held::Integer(_)
+            | Held::Boolean
+            | Held::Enum { .. }
+            | Held::Text { .. }
+            | Held::Bytes { .. } => None,
+            Held::Record { fields, .. } => fields.iter().find_map(|(_, held)| held.collection()),
+            Held::Union { cases, .. } => cases
+                .iter()
+                .flat_map(|case| case.fields.iter().flatten())
+                .find_map(|(_, held)| held.collection()),
+            Held::Optional(inner) => inner.collection(),
         }
     }
 
@@ -1027,6 +1086,11 @@ impl Held {
             Held::Optional(inner) => format!("Absent(UNIT) | Present({})", inner.snowcat()),
             Held::Text { .. } => static_terms::TEXT_TYPE.to_string(),
             Held::Bytes { .. } => static_terms::BYTES_TYPE.to_string(),
+            Held::List { elem, .. } => format!("Seq({})", elem.snowcat()),
+            Held::Map { key, value, .. } => {
+                format!("Seq(<<{}, {}>>)", key.snowcat(), value.snowcat())
+            }
+            Held::Set { key, .. } => format!("Seq({})", key.snowcat()),
         }
     }
 
@@ -1041,12 +1105,25 @@ impl Held {
             Held::Optional(inner) => format!("optional {}", inner.word()),
             Held::Text { bound } => format!("string[{bound}]"),
             Held::Bytes { bound } => format!("bytes[{bound}]"),
+            Held::List { elem, bound } => format!("list<{}>[{bound}]", elem.word()),
+            Held::Map { key, value, bound } => {
+                format!("map<{}, {}>[{bound}]", key.word(), value.word())
+            }
+            Held::Set { key, bound } => format!("set<{}>[{bound}]", key.word()),
         }
     }
 
     /// The predicate of a value of this kind, of the value `value` writes: the
     /// kind's part of the document's type invariant.
     pub fn predicate(&self, value: &str) -> String {
+        self.predicate_within(value, 0)
+    }
+
+    /// [`Self::predicate`] inside `depth` lists, maps and sets, each of which
+    /// binds the name the predicate of what it holds reads it by: the names
+    /// one predicate binds, one inside another, are numbered by depth, so no
+    /// two of them are the same.
+    fn predicate_within(&self, value: &str, depth: usize) -> String {
         match self {
             Held::Integer(width) => format!("InWidth({}, {value})", tla_string(width.name())),
             Held::Boolean => format!("{value} \\in BOOLEAN"),
@@ -1058,7 +1135,7 @@ impl Held {
             Held::Record { fields, .. } => {
                 let each: Vec<String> = fields
                     .iter()
-                    .map(|(name, held)| held.predicate(&format!("{value}.{name}")))
+                    .map(|(name, held)| held.predicate_within(&format!("{value}.{name}"), depth))
                     .collect();
                 format!("({})", each.join(" /\\ "))
             }
@@ -1077,7 +1154,7 @@ impl Held {
                         };
                         each.push(format!(
                             "(VariantTag({value}) = {tag} => {})",
-                            held.predicate(&carried)
+                            held.predicate_within(&carried, depth)
                         ));
                     }
                 }
@@ -1085,10 +1162,36 @@ impl Held {
             }
             Held::Optional(inner) => format!(
                 "(IsPresent({value}) => {})",
-                inner.predicate(&format!("VariantGetUnsafe(\"Present\", {value})"))
+                inner.predicate_within(&format!("VariantGetUnsafe(\"Present\", {value})"), depth)
             ),
             Held::Text { bound } => format!("IsText({value}, {bound})"),
             Held::Bytes { bound } => format!("IsBytes({value}, {bound})"),
+            Held::List { elem, bound } => {
+                let item = format!("held_item{depth}");
+                format!(
+                    "IsList({value}, {bound}, LAMBDA {item}: {})",
+                    elem.predicate_within(&item, depth + 1)
+                )
+            }
+            Held::Map {
+                key,
+                value: of,
+                bound,
+            } => {
+                let (k, v) = (format!("held_key{depth}"), format!("held_value{depth}"));
+                format!(
+                    "IsMap({value}, {bound}, LAMBDA {k}: {}, LAMBDA {v}: {})",
+                    key.predicate_within(&k, depth + 1),
+                    of.predicate_within(&v, depth + 1)
+                )
+            }
+            Held::Set { key, bound } => {
+                let k = format!("held_key{depth}");
+                format!(
+                    "IsSet({value}, {bound}, LAMBDA {k}: {})",
+                    key.predicate_within(&k, depth + 1)
+                )
+            }
         }
     }
 
@@ -1120,13 +1223,18 @@ impl Held {
                 },
             ),
             Held::Optional(_) => "Absent".to_string(),
-            Held::Text { .. } | Held::Bytes { .. } => "<<>>".to_string(),
+            Held::Text { .. }
+            | Held::Bytes { .. }
+            | Held::List { .. }
+            | Held::Map { .. }
+            | Held::Set { .. } => "<<>>".to_string(),
         }
     }
 
     /// The type a value stored in a place of this kind is judged against, or
     /// none for an enum, a record and a union, which the expression language
-    /// types through their imports, and for an optional value of one of them.
+    /// types through their imports, for an optional value of one of them, and
+    /// for a list, a map and a set, which no expression computes.
     pub fn inferred(&self) -> Option<InferredType> {
         match self {
             Held::Integer(width) => Some(width.inferred()),
@@ -1144,7 +1252,12 @@ impl Held {
                 Held::Text { .. } => Some(InferredType::Optional(OptionalElem::Str)),
                 _ => None,
             },
-            Held::Enum { .. } | Held::Record { .. } | Held::Union { .. } => None,
+            Held::Enum { .. }
+            | Held::Record { .. }
+            | Held::Union { .. }
+            | Held::List { .. }
+            | Held::Map { .. }
+            | Held::Set { .. } => None,
         }
     }
 
@@ -1970,6 +2083,38 @@ fn hex_bytes(hex: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// The elements `value` writes for a list, a map or a set of the kind `held`,
+/// which holds at most `bound`: the items of a JSON array, or why it is no
+/// value of the kind.
+fn explored_items<'v>(
+    held: &Held,
+    value: &'v serde_json::Value,
+    bound: u32,
+) -> Result<&'v [serde_json::Value], String> {
+    let items = value
+        .as_array()
+        .ok_or_else(|| format!("{value} is no {}, written as an array", held.word()))?;
+    if items.len() > usize::try_from(bound).unwrap_or(usize::MAX) {
+        return Err(format!(
+            "{value} holds {}, past the {bound} of {}",
+            items.len(),
+            held.word()
+        ));
+    }
+    Ok(items.as_slice())
+}
+
+/// That no two of `keys` are the same, the keys `value` writes for a map or
+/// a set of the kind `held`, each as TLA+; or that it writes one twice.
+fn distinct_keys(held: &Held, value: &serde_json::Value, keys: &[String]) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    if keys.iter().all(|key| seen.insert(key.as_str())) {
+        Ok(())
+    } else {
+        Err(format!("{value} writes a key of a {} twice", held.word()))
+    }
+}
+
 /// Where the exploration names `given`, as a problem of it says so: its
 /// line, where it is known.
 fn given_at(given: &ExploredValues) -> String {
@@ -1991,6 +2136,26 @@ struct Computed {
     kind: Option<Held>,
     inferred: InferredType,
 }
+
+/// `read` of the context `ctx` with the variables of each loop of `loops`
+/// bound, the outermost first: the scope of the body of the innermost, as
+/// the data model's judge binds it ([`LoopVariables::bind`]).
+fn within_loops<R>(
+    ctx: &TypeCtx<'_>,
+    loops: &[LoopVariables],
+    read: impl FnOnce(&TypeCtx<'_>) -> R,
+) -> R {
+    match loops.split_first() {
+        Some((outermost, rest)) => within_loops(&outermost.bind(ctx), rest, read),
+        None => read(ctx),
+    }
+}
+
+/// The variants a put answers and those a remove answers (docs/adr/0108,
+/// D4), the names Map.tla's operators answer by: those of the standard enums
+/// `sce:std/collection/put_outcome.scxml` and `remove_outcome.scxml`.
+const PUT_OUTCOMES: [&str; 3] = ["inserted", "replaced", "full"];
+const REMOVE_OUTCOMES: [&str; 2] = ["removed", "absent"];
 
 /// What `got` computes as a value of the place of kind `held` it lands in,
 /// or none where it is no value of that kind: an integer held to the place's
@@ -2083,6 +2248,11 @@ pub(super) fn fitted_value(
             } else {
                 Computation::Checked(Operation::Store, *width, vec![value.clone()])
             })
+        }
+        // A list, a map and a set are taken whole, from a place of exactly
+        // the kind or as the empty one (docs/adr/0108, D12 rule 4).
+        Held::List { .. } | Held::Map { .. } | Held::Set { .. } => {
+            (kind == Some(held)).then(|| value.clone())
         }
         _ => (ty == held.snowcat()).then(|| value.clone()),
     }
@@ -2248,26 +2418,64 @@ fn id_prefix(texts: &BTreeSet<String>) -> String {
     prefix
 }
 
+/// What a value holds of texts at one place ([`texts_held`]), as TLA+: one
+/// text, or the sequence of the texts a list, a map or a set holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Texts {
+    One(String),
+    Many(String),
+}
+
 /// Each text a value of the kind `held` at `path` holds, as TLA+, with the
 /// condition under which it holds it, none where it always does (`when` the
 /// condition the value itself is held under): a text itself, each field of
-/// a record, an optional value's where it is present, and each field of a
-/// union's case where the union is in that case.
+/// a record, an optional value's where it is present, each field of a
+/// union's case where the union is in that case, and those of every element
+/// of a list, entry of a map and key of a set, as one sequence. `depth`
+/// counts the lists, maps and sets around the value, each of which binds the
+/// names its fold reads an element by.
 fn texts_held(
     held: &Held,
     path: &str,
     when: Option<&str>,
-    found: &mut Vec<(Option<String>, String)>,
+    depth: usize,
+    found: &mut Vec<(Option<String>, Texts)>,
 ) {
     let within = |condition: String| match when {
         Some(outer) => format!("{outer} /\\ {condition}"),
         None => condition,
     };
+    // The texts each element of the sequence at `path` holds, appended in
+    // the sequence's order: `inner` those of the element `item` names.
+    let folded = |item: &str, inner: &[(Option<String>, Texts)]| {
+        let texts = format!("held_texts{depth}");
+        Texts::Many(format!(
+            "ApaFoldSeqLeft(LAMBDA {texts}, {item}: {texts} \\o {}, <<>>, {path})",
+            texts_sequence(inner)
+        ))
+    };
     match held {
-        Held::Text { .. } => found.push((when.map(str::to_string), path.to_string())),
+        Held::Text { .. } => found.push((when.map(str::to_string), Texts::One(path.to_string()))),
         Held::Record { fields, .. } => {
             for (field, inner) in fields {
-                texts_held(inner, &format!("{path}.{field}"), when, found);
+                texts_held(inner, &format!("{path}.{field}"), when, depth, found);
+            }
+        }
+        Held::List { elem, .. } | Held::Set { key: elem, .. } => {
+            let item = format!("held_item{depth}");
+            let mut inner = Vec::new();
+            texts_held(elem, &item, None, depth + 1, &mut inner);
+            if !inner.is_empty() {
+                found.push((when.map(str::to_string), folded(&item, &inner)));
+            }
+        }
+        Held::Map { key, value, .. } => {
+            let item = format!("held_item{depth}");
+            let mut inner = Vec::new();
+            texts_held(key, &format!("{item}[1]"), None, depth + 1, &mut inner);
+            texts_held(value, &format!("{item}[2]"), None, depth + 1, &mut inner);
+            if !inner.is_empty() {
+                found.push((when.map(str::to_string), folded(&item, &inner)));
             }
         }
         Held::Optional(inner) => {
@@ -2276,6 +2484,7 @@ fn texts_held(
                 inner,
                 &format!("VariantGetUnsafe(\"Present\", {path})"),
                 Some(&condition),
+                depth,
                 found,
             );
         }
@@ -2288,6 +2497,7 @@ fn texts_held(
                         inner,
                         &format!("VariantGetUnsafe({tag}, {path}).{field}"),
                         Some(&condition),
+                        depth,
                         found,
                     );
                 }
@@ -2298,19 +2508,27 @@ fn texts_held(
 }
 
 /// The texts `found` gives ([`texts_held`]) as one sequence of TLA+: those
-/// always held written together, each held under a condition alone.
-fn texts_sequence(found: &[(Option<String>, String)]) -> String {
+/// always held written together, each held under a condition alone, and the
+/// texts a list, a map or a set holds the sequence its fold gives.
+fn texts_sequence(found: &[(Option<String>, Texts)]) -> String {
     let mut parts: Vec<String> = Vec::new();
     let mut always: Vec<&str> = Vec::new();
-    for (when, text) in found {
-        match when {
-            None => always.push(text.as_str()),
-            Some(condition) => {
+    for (when, texts) in found {
+        match (when, texts) {
+            (None, Texts::One(text)) => always.push(text.as_str()),
+            (when, texts) => {
                 if !always.is_empty() {
                     parts.push(format!("<<{}>>", always.join(", ")));
                     always.clear();
                 }
-                parts.push(format!("(IF {condition} THEN <<{text}>> ELSE <<>>)"));
+                let held = match texts {
+                    Texts::One(text) => format!("<<{text}>>"),
+                    Texts::Many(sequence) => sequence.clone(),
+                };
+                parts.push(match when {
+                    Some(condition) => format!("(IF {condition} THEN {held} ELSE <<>>)"),
+                    None => held,
+                });
             }
         }
     }
@@ -2417,6 +2635,13 @@ struct Writer<'m> {
     /// after the ones it calls ([`Writer::read_algorithms`]): the first
     /// definitions of the tables, which every condition and block may call.
     algorithm_text: String,
+    /// The variables the loops around the statement being written bind, by
+    /// the name the document gives each: its item, its index and the key of
+    /// a map's entry, each as the term the model's fold names it by.
+    locals: Locals,
+    /// The same variables as every lane's judge types an expression of the
+    /// body over them, one entry a loop, the outermost first.
+    loops: Vec<LoopVariables>,
 }
 
 impl<'m> Writer<'m> {
@@ -2451,6 +2676,8 @@ impl<'m> Writer<'m> {
             choices: Vec::new(),
             problems: Vec::new(),
             algorithm_text: String::new(),
+            locals: Locals::new(),
+            loops: Vec::new(),
         }
     }
 
@@ -3914,7 +4141,16 @@ impl<'m> Writer<'m> {
                     )),
                     Some(Ok(held)) => {
                         held_data.push((variable, held.clone()));
-                        bindings.push((variable, held));
+                        // docs/adr/0108, D1: a list, a map and a set start
+                        // empty, and one written no value is bound none.
+                        let starts_empty = held.is_collection()
+                            && variable.expr.trim().is_empty()
+                            && variable.record_fields.is_empty()
+                            && variable.src.is_empty()
+                            && variable.content.trim().is_empty();
+                        if !starts_empty {
+                            bindings.push((variable, held));
+                        }
                         None
                     }
                     Some(Err(Unheld::Real)) => Some(Construct::Real),
@@ -3954,7 +4190,10 @@ impl<'m> Writer<'m> {
                 | Held::Union { .. }
                 | Held::Optional(_)
                 | Held::Text { .. }
-                | Held::Bytes { .. } => {}
+                | Held::Bytes { .. }
+                | Held::List { .. }
+                | Held::Map { .. }
+                | Held::Set { .. } => {}
             }
         }
         self.values.typed = Some(
@@ -4265,6 +4504,49 @@ impl<'m> Writer<'m> {
                 }
                 Ok(static_terms::byte_sequence(&bytes))
             }
+            // The saved form (docs/adr/0108, D8): a list the array of its
+            // elements, a set the array of its keys and a map the array of
+            // its entries, each a key and its value, in the order held.
+            Held::List { elem, bound } => {
+                let items = explored_items(held, value, *bound)?;
+                let terms = items
+                    .iter()
+                    .map(|item| self.explored_term(elem, item))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(format!("<<{}>>", terms.join(", ")))
+            }
+            Held::Set { key, bound } => {
+                let items = explored_items(held, value, *bound)?;
+                let terms = items
+                    .iter()
+                    .map(|item| self.explored_term(key, item))
+                    .collect::<Result<Vec<_>, _>>()?;
+                distinct_keys(held, value, &terms)?;
+                Ok(format!("<<{}>>", terms.join(", ")))
+            }
+            Held::Map {
+                key,
+                value: of,
+                bound,
+            } => {
+                let items = explored_items(held, value, *bound)?;
+                let mut keys = Vec::with_capacity(items.len());
+                let mut entries = Vec::with_capacity(items.len());
+                for item in items {
+                    let Some([k, v]) = item.as_array().map(Vec::as_slice) else {
+                        return Err(format!(
+                            "{item} is no entry of a {}, written [key, value]",
+                            held.word()
+                        ));
+                    };
+                    let k = self.explored_term(key, k)?;
+                    let v = self.explored_term(of, v)?;
+                    entries.push(format!("<<{k}, {v}>>"));
+                    keys.push(k);
+                }
+                distinct_keys(held, value, &keys)?;
+                Ok(format!("<<{}>>", entries.join(", ")))
+            }
         }
     }
 
@@ -4550,6 +4832,11 @@ impl<'m> Writer<'m> {
             let Some(set) = sets.iter().find(|set| set.name == *field) else {
                 if matches!(held, Held::Optional(_)) {
                     built.push((field.clone(), Computation::Absent));
+                } else if held.is_collection() {
+                    // A list, a map and a set no `<sce:set>` builds start
+                    // empty (docs/adr/0087, "Decided while landing item 8",
+                    // decision 10).
+                    built.push((field.clone(), Computation::Empty(held.clone())));
                 } else {
                     self.refuse(
                         place,
@@ -4660,6 +4947,32 @@ impl<'m> Writer<'m> {
         }
     }
 
+    /// `read` of the scope and the context every lane's judge types an
+    /// expression in where the statement being written stands: the scope of
+    /// the document ([`StaticScope`]), with `_event.data` the record of the
+    /// schema of the event `trigger` on a transition of that event, what the
+    /// tests around the statement prove, and the variables of each loop
+    /// around it, the outermost first. None for a document of another data
+    /// model.
+    fn typed_here<R>(
+        &self,
+        trigger: Option<&str>,
+        read: impl FnOnce(&StaticScope, &TypeCtx<'_>) -> R,
+    ) -> Option<R> {
+        let statics = self.statics.as_ref()?;
+        let schema = trigger.and_then(|event| self.model.imported_event_schemas.get(event));
+        let paths = statics
+            .scope
+            .paths(schema.map(|schema| schema.name.as_str()));
+        let mut ctx = statics.scope.ctx(&paths, &statics.enums);
+        // What the tests around the expression prove, as every lane's judge
+        // reads it there.
+        ctx.proven = self.proven.clone();
+        Some(within_loops(&ctx, &self.loops, |ctx| {
+            read(&statics.scope, ctx)
+        }))
+    }
+
     /// `text`, written at `place`, as what it computes, with the type of its
     /// value as Snowcat writes it: typed in the scope every lane types it in
     /// ([`StaticScope`]), with `_event.data` the record of the schema of the
@@ -4675,24 +4988,17 @@ impl<'m> Writer<'m> {
         expected: Option<InferredType>,
     ) -> Option<Computed> {
         let model = self.model;
+        let typed = self.typed_here(trigger, |_, ctx| match expected {
+            Some(ty) => {
+                crate::forge::expr::judged(text, ctx, crate::forge::expr::Expected::Slot(ty))
+            }
+            None => crate::forge::expr::resolve(text, ctx),
+        })?;
         // What the computation reads is borrowed from the document's scope
         // until the computation is made, and no longer.
         let outcome = {
             let statics = self.statics.as_ref()?;
             let schema = trigger.and_then(|event| model.imported_event_schemas.get(event));
-            let paths = statics
-                .scope
-                .paths(schema.map(|schema| schema.name.as_str()));
-            let mut ctx = statics.scope.ctx(&paths, &statics.enums);
-            // What the tests around the expression prove, as every lane's
-            // judge reads it there.
-            ctx.proven = self.proven.clone();
-            let typed = match expected {
-                Some(ty) => {
-                    crate::forge::expr::judged(text, &ctx, crate::forge::expr::Expected::Slot(ty))
-                }
-                None => crate::forge::expr::resolve(text, &ctx),
-            };
             let event_data: Option<EventData<'_>> =
                 trigger.and_then(|event| match statics.payloads.get(event) {
                     Some(Some(fields)) => Some(EventData {
@@ -4717,6 +5023,7 @@ impl<'m> Writer<'m> {
                         states: &statics.states,
                         enums: &model.imported_enums,
                         algorithms: &statics.algorithms,
+                        locals: &self.locals,
                     };
                     static_terms::computation(&tree, &reading).map(|value| Computed {
                         ty: value.snowcat(&reading),
@@ -5092,11 +5399,459 @@ impl<'m> Writer<'m> {
                 self.refuse(place, Construct::TextCodec);
                 None
             }
+            "sce_append" => self.static_append(place, action, trigger, d),
+            "sce_clear" => self.static_clear(place, action, d),
+            "sce_put" => self.static_put(place, action, trigger, d),
+            "sce_remove" => self.static_remove(place, action, trigger, d),
+            "foreach" => self.static_foreach(place, action, trigger, d),
             other => {
                 self.refuse(place, Construct::Action(other.to_string()));
                 None
             }
         }
+    }
+
+    /// The `<data>` a statement that writes a list, a map or a set names as
+    /// its `target`, with its kind: one the model holds, by its name. One
+    /// held inside another value (docs/adr/0108, D12) is named, and a
+    /// `<data>` refused where it is declared is refused there alone.
+    fn written_collection(&mut self, place: &str, action: &Action) -> Option<(String, Held)> {
+        let target = action.location.trim();
+        let statics = self.statics.as_ref()?;
+        let root = target.split(['.', '[']).next().unwrap_or(target);
+        if statics.unheld.contains(root) {
+            return None;
+        }
+        match statics.held.get(target).filter(|held| held.is_collection()) {
+            Some(held) => Some((target.to_string(), held.clone())),
+            None => {
+                let why = if root != target {
+                    "writes a list, a map or a set held inside another value, whose form \
+                     (docs/adr/0156, D17) no translation writes yet"
+                } else {
+                    "names no list, map or set the document declares as a <data>"
+                };
+                self.refuse(place, expression_refusal(target, why.to_string()));
+                None
+            }
+        }
+    }
+
+    /// The key `text` names, of a statement's entry, as a key of the kind
+    /// `kind` the map or the set holds its keys as
+    /// ([`static_terms::key_fitted`]). None, its refusal recorded, where it
+    /// is none.
+    fn static_key(
+        &mut self,
+        place: &str,
+        text: &str,
+        trigger: Option<&str>,
+        kind: &Held,
+    ) -> Option<Computation> {
+        if text.trim().is_empty() {
+            self.refuse(
+                place,
+                Construct::Action("sce:put or sce:remove with no key".to_string()),
+            );
+            return None;
+        }
+        let got = self.computed(place, text, trigger, kind.inferred())?;
+        match static_terms::key_fitted(kind, &got.value, got.kind.as_ref(), &got.ty) {
+            Ok(key) => Some(key),
+            Err(why) => {
+                self.refuse(place, expression_refusal(text, why));
+                None
+            }
+        }
+    }
+
+    /// The `<data>` the `outcome` of a put or a remove names (docs/adr/0108,
+    /// D4), where it names one: a value of an enum whose variants are
+    /// `variants`, the names Map.tla's operators answer by. The outer none
+    /// is a refusal, recorded.
+    fn outcome_place(
+        &mut self,
+        place: &str,
+        action: &Action,
+        variants: &[&str],
+    ) -> Option<Option<String>> {
+        let written = action.outcome.trim();
+        if written.is_empty() {
+            return Some(None);
+        }
+        let standard = match self.statics.as_ref()?.held.get(written) {
+            Some(Held::Enum { variants: held, .. }) => {
+                held.len() == variants.len()
+                    && variants
+                        .iter()
+                        .all(|name| held.iter().any(|(variant, _)| variant == name))
+            }
+            _ => false,
+        };
+        if standard {
+            Some(Some(written.to_string()))
+        } else {
+            self.refuse(
+                place,
+                expression_refusal(
+                    written,
+                    format!(
+                        "is no <data> of the standard outcome enum ({}) the statement writes \
+                         what it did to (docs/adr/0108, D4)",
+                        variants.join(", ")
+                    ),
+                ),
+            );
+            None
+        }
+    }
+
+    /// An `<sce:append>` to a list `<data>`: the value held to the element's
+    /// kind, then appended (Checked.tla's `ListAppended`), which fails
+    /// capacity-exceeded where the list is full, raising error.execution and
+    /// ending the block. What an append does instead where it declares so
+    /// (docs/adr/0157, D4) is named.
+    fn static_append(
+        &mut self,
+        place: &str,
+        action: &Action,
+        trigger: Option<&str>,
+        d: &str,
+    ) -> Option<String> {
+        let (id, held) = self.written_collection(place, action)?;
+        let (elem, bound) = match held {
+            Held::List { elem, bound } => (elem, bound),
+            other => {
+                self.refuse(
+                    place,
+                    expression_refusal(
+                        &id,
+                        format!("appends to a {}, which is no list", other.word()),
+                    ),
+                );
+                return None;
+            }
+        };
+        if !action.on_full.trim().is_empty()
+            || !action.limit.trim().is_empty()
+            || !action.outcome.trim().is_empty()
+        {
+            self.refuse(
+                place,
+                Construct::Action("sce:append with on-full, limit or outcome".to_string()),
+            );
+            return None;
+        }
+        let got = self.computed(place, &action.expr, trigger, elem.inferred())?;
+        let Some(value) = fitted(&elem, &got) else {
+            self.refuse(
+                place,
+                expression_refusal(
+                    &action.expr,
+                    format!("appends a value that is no {} to `{id}`", elem.word()),
+                ),
+            );
+            return None;
+        };
+        let printed = self.print(&value, d);
+        let errors = self.errors();
+        let appended = self.fresh_name("Got");
+        Some(self.with_value(printed, d, |element| {
+            format!(
+                "Computed({d}, ListAppended({bound}, {d}.{id}, {element}), LAMBDA {appended}: \
+                 Unchanged([{d} EXCEPT !.{id} = {appended}]), {errors})"
+            )
+        }))
+    }
+
+    /// An `<sce:clear>` of a list, a map or a set `<data>`: it holds nothing
+    /// after.
+    fn static_clear(&mut self, place: &str, action: &Action, d: &str) -> Option<String> {
+        let (id, held) = self.written_collection(place, action)?;
+        let cleared = match held {
+            Held::Map { .. } => format!("MapClear({d}.{id})"),
+            _ => format!("SubSeq({d}.{id}, 1, 0)"),
+        };
+        Some(format!("Unchanged([{d} EXCEPT !.{id} = {cleared}])"))
+    }
+
+    /// An `<sce:put>` into a map or a set `<data>` (docs/adr/0108, D3 and
+    /// D4; Map.tla's `MapPut` and `SetPut`): the key computed, then the
+    /// value, held to the map's value kind, a map of lists, maps or sets
+    /// put the empty one where no `expr` is written (D12 rule 4). With an
+    /// `outcome` the statement writes what it did there and raises nothing;
+    /// with none a put that finds the map full raises error.execution and
+    /// ends the block.
+    fn static_put(
+        &mut self,
+        place: &str,
+        action: &Action,
+        trigger: Option<&str>,
+        d: &str,
+    ) -> Option<String> {
+        let (id, held) = self.written_collection(place, action)?;
+        let (key_kind, value_kind, bound) = match &held {
+            Held::Map { key, value, bound } => (key, Some(value), *bound),
+            Held::Set { key, bound } => (key, None, *bound),
+            _ => {
+                self.refuse(
+                    place,
+                    expression_refusal(
+                        &id,
+                        format!("puts into a {}, which is no map or set", held.word()),
+                    ),
+                );
+                return None;
+            }
+        };
+        let key = self.static_key(place, &action.key, trigger, key_kind)?;
+        let written = action.expr.trim();
+        let value = match value_kind {
+            None if written.is_empty() => None,
+            None => {
+                self.refuse(
+                    place,
+                    Construct::Action("sce:put of a value into a set".to_string()),
+                );
+                return None;
+            }
+            Some(kind) if written.is_empty() && kind.is_collection() => {
+                Some(Computation::Empty((**kind).clone()))
+            }
+            Some(_) if written.is_empty() => {
+                self.refuse(place, Construct::Action("sce:put with no expr".to_string()));
+                return None;
+            }
+            Some(kind) => {
+                let got = self.computed(place, written, trigger, kind.inferred())?;
+                let Some(value) = fitted(kind, &got) else {
+                    self.refuse(
+                        place,
+                        expression_refusal(
+                            written,
+                            format!("puts a value that is no {} into `{id}`", kind.word()),
+                        ),
+                    );
+                    return None;
+                };
+                Some(value)
+            }
+        };
+        let outcome = self.outcome_place(place, action, &PUT_OUTCOMES)?;
+        let key = self.print(&key, d);
+        let key_name = self.bound_name(&key);
+        let value = value.map(|value| self.print(&value, d));
+        let value_name = value.as_ref().map(|value| self.bound_name(value));
+        let put = self.fresh_name("Put");
+        let (made, after) = match &value_name {
+            Some(value) => (
+                format!("MapPut({d}.{id}, {key_name}, {value}, {bound})"),
+                format!("{put}.map"),
+            ),
+            None => (
+                format!("SetPut({d}.{id}, {key_name}, {bound})"),
+                format!("{put}.set"),
+            ),
+        };
+        let effect = match outcome {
+            Some(outcome) => format!(
+                "(LET {put} == {made} IN Unchanged([{d} EXCEPT !.{id} = {after}, !.{outcome} = \
+                 {put}.outcome]))"
+            ),
+            None => {
+                let errors = self.errors();
+                format!(
+                    "(LET {put} == {made} IN IF {put}.outcome = \"full\" THEN Failed({d}, \
+                     {errors}) ELSE Unchanged([{d} EXCEPT !.{id} = {after}]))"
+                )
+            }
+        };
+        // The key is computed first and the value after it: each failure
+        // ends the statement where it occurs.
+        let effect = match (&value, &value_name) {
+            (Some(value), Some(name)) => self.binding(value, d, name, effect),
+            _ => effect,
+        };
+        Some(self.binding(&key, d, &key_name, effect))
+    }
+
+    /// An `<sce:remove>` from a map or a set `<data>` (docs/adr/0108, D3
+    /// and D4; Map.tla's `MapRemove` and `SetRemove`): the key taken out,
+    /// the `outcome` written where one is named; a remove of an absent key
+    /// does nothing.
+    fn static_remove(
+        &mut self,
+        place: &str,
+        action: &Action,
+        trigger: Option<&str>,
+        d: &str,
+    ) -> Option<String> {
+        let (id, held) = self.written_collection(place, action)?;
+        let (key_kind, operator, after) = match &held {
+            Held::Map { key, .. } => (key, "MapRemove", "map"),
+            Held::Set { key, .. } => (key, "SetRemove", "set"),
+            _ => {
+                self.refuse(
+                    place,
+                    expression_refusal(
+                        &id,
+                        format!("removes from a {}, which is no map or set", held.word()),
+                    ),
+                );
+                return None;
+            }
+        };
+        let key = self.static_key(place, &action.key, trigger, key_kind)?;
+        let outcome = self.outcome_place(place, action, &REMOVE_OUTCOMES)?;
+        let key = self.print(&key, d);
+        let removed = self.fresh_name("Removed");
+        Some(self.with_value(key, d, |key| {
+            let made = format!("{operator}({d}.{id}, {key})");
+            match outcome {
+                Some(outcome) => format!(
+                    "(LET {removed} == {made} IN Unchanged([{d} EXCEPT !.{id} = \
+                     {removed}.{after}, !.{outcome} = {removed}.outcome]))"
+                ),
+                None => format!("Unchanged([{d} EXCEPT !.{id} = {made}.{after}])"),
+            }
+        }))
+    }
+
+    /// Whether `name` is a `<data>` the model holds or a variable of a loop
+    /// around the statement being written.
+    fn names_a_value(&self, name: &str) -> bool {
+        self.locals.contains_key(name)
+            || self
+                .statics
+                .as_ref()
+                .is_some_and(|statics| statics.held.contains_key(name))
+    }
+
+    /// A `<foreach>` (docs/adr/0108, D5; Effects.tla's `ForEach`): its body
+    /// once for each element of the list, entry of the map or key of the set
+    /// it walks, as the copy the loop began with holds them, in the order
+    /// held (a map and a set in the order their keys were first put, which
+    /// is the order Map.tla holds them in). Each pass reads the item, its
+    /// index from 0 and, over a map, the key of the entry, by the names the
+    /// fold binds them to ([`Local`]), typed as the data model's judge binds
+    /// them ([`crate::forge::static_datamodel::foreach_variables`]), under
+    /// what the tests around the loop prove that no statement of the body
+    /// ends (docs/adr/0055, section 3).
+    fn static_foreach(
+        &mut self,
+        place: &str,
+        action: &Action,
+        trigger: Option<&str>,
+        d: &str,
+    ) -> Option<String> {
+        let array = action.array.trim();
+        let (item, index, key) = (action.item.trim(), action.index.trim(), action.key.trim());
+        // A list, a map or a set `<data>` is walked by its name, which no
+        // expression reads as a value; any other place is an expression.
+        let named = self
+            .statics
+            .as_ref()?
+            .held
+            .get(array)
+            .filter(|held| held.is_collection())
+            .cloned();
+        let (walked, kind) = match named {
+            Some(held) => (Computation::Data(array.to_string()), Some(held)),
+            None => {
+                let got = self.computed(place, array, trigger, None)?;
+                (got.value, got.kind)
+            }
+        };
+        let entry = self.fresh_name("Item");
+        let at = self.fresh_name("Index");
+        let pass = self.fresh_name("Then");
+        let mut bound: Vec<(String, Local)> = Vec::new();
+        let local = |term: String, held: Held| Local { term, held };
+        match kind {
+            Some(Held::List { elem, .. } | Held::Set { key: elem, .. }) => {
+                bound.push((item.to_string(), local(entry.clone(), *elem)));
+            }
+            Some(Held::Map {
+                key: key_kind,
+                value,
+                ..
+            }) => {
+                bound.push((item.to_string(), local(format!("{entry}[2]"), *value)));
+                if !key.is_empty() {
+                    bound.push((key.to_string(), local(format!("{entry}[1]"), *key_kind)));
+                }
+            }
+            _ => {
+                self.refuse(
+                    place,
+                    expression_refusal(
+                        array,
+                        "a <foreach> over a value that is no list, map or set the model holds"
+                            .to_string(),
+                    ),
+                );
+                return None;
+            }
+        }
+        if !index.is_empty() {
+            let position = Held::Integer(Width {
+                signed: false,
+                bits: 32,
+            });
+            bound.push((index.to_string(), local(at.clone(), position)));
+        }
+        // The data model's judge refuses a loop that names no item, and a
+        // name anything in scope already means, which the loop would hide.
+        if item.is_empty() || bound.iter().any(|(name, _)| self.names_a_value(name)) {
+            self.refuse(
+                place,
+                Construct::Action(
+                    "foreach whose item, index or key names nothing or what is in scope"
+                        .to_string(),
+                ),
+            );
+            return None;
+        }
+        let variables = self.typed_here(trigger, |scope, ctx| {
+            let walk = crate::forge::static_datamodel::loop_walk(scope, ctx, array);
+            walk.element.as_ref().map(|element| {
+                crate::forge::static_datamodel::foreach_variables(
+                    scope,
+                    &self.model.entry_records(),
+                    action,
+                    element,
+                    walk.key.as_ref(),
+                )
+            })
+        });
+        let Some(variables) = variables.flatten() else {
+            self.refuse(
+                place,
+                expression_refusal(
+                    array,
+                    "a <foreach> over what the data model's judge walks no list, map or set of"
+                        .to_string(),
+                ),
+            );
+            return None;
+        };
+        for (name, local) in &bound {
+            self.locals.insert(name.clone(), local.clone());
+        }
+        self.loops.push(variables);
+        let entry_facts = self.proven.clone();
+        self.proven = narrowing::loop_entry(&entry_facts, &action.actions);
+        let actions: Vec<&Action> = action.actions.iter().collect();
+        let body = self.static_block(place, &actions, trigger, &pass);
+        self.proven = entry_facts;
+        self.loops.pop();
+        for (name, _) in &bound {
+            self.locals.remove(name);
+        }
+        let items = self.print(&walked, d);
+        Some(self.with_value(items, d, |items| {
+            format!("ForEach({d}, {items}, LAMBDA {pass}, {entry}, {at}: {body})")
+        }))
     }
 
     /// An `<assign>` to a `<data>` or a place below it ([`Self::place_below`]),
@@ -5245,6 +6000,15 @@ impl<'m> Writer<'m> {
                 return None;
             }
         };
+        // The ids the passes of a loop before this one took are timers of
+        // the fold, which no name the statement reads holds.
+        if !self.loops.is_empty() {
+            self.refuse(
+                place,
+                Construct::Action("send with idlocation inside a foreach".to_string()),
+            );
+            return None;
+        }
         self.generates_ids = true;
         let id = self.fresh_name("Id");
         let stored = self.fresh_name("Stored");
@@ -5507,7 +6271,7 @@ impl<'m> Writer<'m> {
         if let Some(statics) = self.statics.as_ref() {
             for id in &statics.order {
                 if let Some(held) = statics.held.get(id) {
-                    texts_held(held, &format!("{d}.{id}"), None, &mut found);
+                    texts_held(held, &format!("{d}.{id}"), None, 0, &mut found);
                 }
             }
         }
@@ -5612,6 +6376,22 @@ impl<'m> Writer<'m> {
                     whole = false;
                 }
                 Some(got) => {
+                    // A list, a map and a set are no value an operation of
+                    // the host takes (docs/adr/0108, D2).
+                    if let Some(collection) = got.kind.as_ref().and_then(Held::collection) {
+                        self.refuse(
+                            place,
+                            expression_refusal(
+                                &param.expr,
+                                format!(
+                                    "an argument that holds {collection}, which no operation of \
+                                     the host takes"
+                                ),
+                            ),
+                        );
+                        whole = false;
+                        continue;
+                    }
                     // The kind of the value of a place or a field is its own;
                     // that of a literal or of an operation's value is the
                     // type the host's parameter is declared at, which every
@@ -8049,14 +8829,13 @@ mod tests {
     }
 
     /// docs/adr/0156, D17: an argument of a host call is translated as an
-    /// `<assign>`'s value is, so one that reads a `<data>` of a kind the model
-    /// holds no form of yet is refused by that read, beside the `<data>`
-    /// refused where it is declared, and one that reads what the model holds
-    /// is no refusal; an argument that may be `null` has no type the call
-    /// gives it, and is refused by name. Turns red if an argument the model
-    /// holds is refused, one it does not hold is dropped in silence, a `null`
-    /// argument is written, or the call is refused as an element with no
-    /// translation.
+    /// `<assign>`'s value is, so one that reads what the model holds is no
+    /// refusal; a list, which no operation of the host takes, is refused by
+    /// name where it is the argument, the `<data>` itself held; an argument
+    /// that may be `null` has no type the call gives it, and is refused by
+    /// name. Turns red if an argument the model holds is refused, a list is
+    /// handed to the host or refused where it is declared, a `null` argument
+    /// is written, or the call is refused as an element with no translation.
     #[test]
     fn an_argument_is_refused_by_what_it_reads() {
         let found = refusals(
@@ -8084,9 +8863,8 @@ mod tests {
             Options::default(),
         );
         for expected in [
-            format!("the <data> `label`: {}", no_form("a list")),
-            "transition 0 of state `idle`: `label`: `label` holds a value the model refuses \
-             where it is declared"
+            "transition 0 of state `idle`: `label`: an argument that holds a list, which no \
+             operation of the host takes"
                 .to_string(),
             "transition 1 of state `idle`: `null`: an argument that may be `null`, whose type \
              no place of the call gives"
@@ -8097,7 +8875,7 @@ mod tests {
                 "missing {expected:?} in {found:#?}"
             );
         }
-        for misread in ["attempts", "<native_action>"] {
+        for misread in ["attempts", "<native_action>", "the <data> `label`"] {
             assert!(
                 !found.iter().any(|refusal| refusal.contains(misread)),
                 "{misread:?} in {found:#?}"
@@ -10113,12 +10891,480 @@ mod tests {
         }
     }
 
-    /// docs/adr/0156, D17: a value of a kind the model holds no form of yet,
-    /// and a binary floating number, are refused where they are declared, by
-    /// name; a text is held, and what is computed of texts that has no form
-    /// yet, a concatenation assigned to one, is refused by what it is. Turns
-    /// red if one is let through, refused as another kind, or a text is
-    /// refused as a kind.
+    /// docs/adr/0156, D17 and docs/adr/0108, over the fixture every lane
+    /// runs: a list is the sequence of its elements, empty until a statement
+    /// appends, typed a `Seq` of its element's type and held under
+    /// Values.tla's `IsList`; an append to a full list fails
+    /// capacity-exceeded (Checked.tla's `ListAppended`), `len` is its length
+    /// and a clear leaves it empty. Turns red if a list is refused as a kind
+    /// with no form, an append is written unchecked, or a clear or a `len`
+    /// is refused.
+    #[test]
+    fn a_list_is_its_elements_appended_within_its_bound() {
+        let text = both(&static_file("static_list.scxml"));
+        for expected in [
+            "picked |-> <<>>",
+            "ListAppended(3, data.picked, ",
+            ": Unchanged([data EXCEPT !.picked = DocGot",
+            "cond = \"len(picked) === 3\" -> Holds((Len(data.picked) = 3))",
+            "Unchanged([data EXCEPT !.picked = SubSeq(data.picked, 1, 0)])",
+            "picked: Seq(Int)",
+            "IsList(d.picked, 3, LAMBDA held_item0: InWidth(\"uint8\", held_item0))",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0156, D17 and docs/adr/0108, D1 to D4, over the fixture every
+    /// lane runs: a map is the sequence of its entries in the order their
+    /// keys were first put, held under Map.tla's `IsMap`; a put with no
+    /// `outcome` that finds it full fails, `has` and `m[k]` read it by key,
+    /// the read of an absent key failing, a remove writes what it did where
+    /// an `outcome` names a variable, and a clear leaves it empty. Turns red
+    /// if a map is refused as a kind with no form, a put that finds the map
+    /// full is written as one that replaces, a read of an absent key is
+    /// written as a value, or a remove's outcome is dropped.
+    #[test]
+    fn a_map_is_its_entries_put_read_and_removed_by_key() {
+        let text = both(&static_file("static_map.scxml"));
+        for expected in [
+            "amounts |-> <<>>",
+            "amounts: Seq(<<Int, Int>>)",
+            "IsMap(d.amounts, 3, LAMBDA held_key0: InWidth(\"uint32\", held_key0), LAMBDA \
+             held_value0: InWidth(\"int32\", held_value0))",
+            " == MapPut(data.amounts, ",
+            ", 3) IN IF DocPut",
+            ".outcome = \"full\" THEN Failed(data, ",
+            " ELSE Unchanged([data EXCEPT !.amounts = DocPut",
+            "Store(\"uint32\", Len(DocThen",
+            "Unchanged([data EXCEPT !.found = MapHas(data.amounts, 7)])",
+            "Computed(data, MapGet(data.amounts, 7), LAMBDA DocGot",
+            " == MapRemove(data.amounts, 7) IN Unchanged([data EXCEPT !.amounts = DocRemoved",
+            ".map, !.removed = DocRemoved",
+            "Unchanged([data EXCEPT !.amounts = MapRemove(data.amounts, 9).map])",
+            "Unchanged([data EXCEPT !.amounts = MapClear(data.amounts)])",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0108, D4, over the fixture every lane runs: a put that names
+    /// a variable for its `outcome` writes what it did there and raises
+    /// nothing, a full map left as it was, while a put that names none fails
+    /// where the map is full. Turns red if the put with an outcome is
+    /// written as one that can fail, or the one without as one that cannot.
+    #[test]
+    fn a_put_says_what_it_did_where_an_outcome_names_a_variable() {
+        let text = both(&static_file("static_map_full.scxml"));
+        for expected in [
+            ", 2) IN Unchanged([data EXCEPT !.slots = DocPut",
+            ".map, !.putResult = DocPut",
+            " == MapPut(data.slots, 99, 0, 2) IN IF DocPut",
+            "Unchanged([data EXCEPT !.slots = MapRemove(data.slots, 1).map])",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0156, D17 and docs/adr/0108, D5, over the fixture every lane
+    /// runs: a set is the sequence of its keys in the order they were first
+    /// put, held under Map.tla's `IsSet`; a put and a remove write what they
+    /// did, `has` asks for a key, and a `<foreach>` over it is Effects.tla's
+    /// `ForEach` of its body, the item and the index the names the fold
+    /// binds. Turns red if a set is refused as a kind with no form, its put
+    /// is written as a map's, or the body of the loop reads its item or its
+    /// index as a `<data>`.
+    #[test]
+    fn a_set_is_its_keys_and_a_foreach_walks_them() {
+        let text = both(&static_file("static_set.scxml"));
+        for expected in [
+            "tags |-> <<>>",
+            "tags: Seq(Seq(Int))",
+            "IsSet(d.tags, 3, LAMBDA held_key0: IsText(held_key0, 8))",
+            " == SetPut(data.tags, ",
+            ", 3) IN Unchanged([data EXCEPT !.tags = DocPut",
+            ".set, !.putResult = DocPut",
+            "Unchanged([data EXCEPT !.tagged = SetHas(data.tags, <<114, 101, 100>>)])",
+            "ForEach(data, data.tags, LAMBDA DocThen",
+            " EXCEPT !.lastTag = DocItem",
+            "Add(\"uint32\", DocIndex",
+            " == SetRemove(data.tags, <<114, 101, 100>>) IN Unchanged([data EXCEPT !.tags = \
+             DocRemoved",
+            ".set, !.removeResult = DocRemoved",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0108, D5, over the fixture every lane runs: a `<foreach>`
+    /// walks the list as the statement before it left it, a loop inside a
+    /// loop is a fold inside a fold, and a body that appends to the list it
+    /// walks appends to the datamodel of its own pass, the walk being of the
+    /// list the loop began with. Turns red if a loop after a statement walks
+    /// the list the block began with, the inner loop is dropped, or the
+    /// append in a body writes the datamodel the loop began with.
+    #[test]
+    fn a_foreach_folds_its_body_over_the_list_it_began_with() {
+        let text = both(&static_file("static_foreach.scxml"));
+        for expected in [
+            "ForEach(data, data.picked, LAMBDA DocThen",
+            "ForEach(DocThen",
+            ".picked, LAMBDA DocThen",
+            ": ForEach(DocThen",
+            "Add(\"uint32\", DocIndex",
+            "ListAppended(4, DocThen",
+            ".picked, DocItem",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        assert!(
+            !text.contains("ListAppended(4, data.picked, DocItem"),
+            "{text}"
+        );
+    }
+
+    /// docs/adr/0156, D17 and docs/adr/0108, D3, D5 and D12: an element of a
+    /// list is read at its index (Checked.tla's `ElementAt`), a loop over a
+    /// map binds the value of each entry as its item and the key beside it,
+    /// a put with no `expr` into a map of lists puts the empty list, and a
+    /// map of lists is typed and held as one. Turns red if the element is
+    /// read unchecked, the item of a loop over a map is its entry or its
+    /// key, or the empty list is refused.
+    #[test]
+    fn a_list_and_a_map_are_read_by_index_and_by_a_walk_of_entries() {
+        let text = written(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <datamodel>
+                    <data id="picked" sce:type="list&lt;uint8&gt;[3]"/>
+                    <data id="amounts" sce:type="map&lt;uint32, int32&gt;[2]"/>
+                    <data id="groups" sce:type="map&lt;uint32, list&lt;uint8&gt;[2]&gt;[2]"/>
+                    <data id="first" sce:type="uint8" expr="0"/>
+                    <data id="total" sce:type="int32" expr="0"/>
+                    <data id="last" sce:type="uint32" expr="0"/>
+                </datamodel>
+                <state id="a">
+                    <transition event="read" type="internal">
+                        <assign location="first" expr="picked[0]"/>
+                    </transition>
+                    <transition event="walk" type="internal">
+                        <foreach array="amounts" item="amount" sce:key="id">
+                            <assign location="total" expr="total + amount"/>
+                            <assign location="last" expr="id"/>
+                        </foreach>
+                    </transition>
+                    <transition event="open" type="internal">
+                        <sce:put target="groups" key="7"/>
+                    </transition>
+                </state>
+            </scxml>"#,
+            Options::default(),
+        );
+        for expected in [
+            "Computed(data, ElementAt(data.picked, 0), LAMBDA DocGot",
+            "ForEach(data, data.amounts, LAMBDA DocThen",
+            "[2])",
+            " EXCEPT !.last = DocItem",
+            "[1]])",
+            " == MapPut(data.groups, 7, <<>>, 2) IN IF DocPut",
+            "groups: Seq(<<Int, Seq(Int)>>)",
+            "IsMap(d.groups, 2, LAMBDA held_key0: InWidth(\"uint32\", held_key0), LAMBDA \
+             held_value0: IsList(held_value0, 2, LAMBDA held_item1: InWidth(\"uint8\", \
+             held_item1)))",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0156, D17: what a statement over a list, a map or a set does
+    /// that the model writes no form of is refused by name, where it is
+    /// written: an append that declares what a full list does, a write of
+    /// one held inside another value, a key that would have to be held to
+    /// the key's kind, a statement of another kind's, a put of a value into
+    /// a set or of none into a map of values, an `outcome` that names no
+    /// variable of the standard enum, a loop over a value that is none of
+    /// the three or whose item hides a `<data>`, a send that takes a
+    /// generated id inside a loop, and a key left out. Turns red if one is
+    /// written as the statement it is not, or dropped in silence.
+    #[test]
+    fn a_statement_over_a_collection_with_no_form_is_refused_by_name() {
+        let found = refusals(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <datamodel>
+                    <data id="picked" sce:type="list&lt;uint8&gt;[3]"/>
+                    <data id="amounts" sce:type="map&lt;uint32, int32&gt;[2]"/>
+                    <data id="groups" sce:type="map&lt;uint32, list&lt;uint8&gt;[2]&gt;[2]"/>
+                    <data id="tags" sce:type="set&lt;string[8]&gt;[3]"/>
+                    <data id="long" sce:type="string[16]" expr="''"/>
+                    <data id="first" sce:type="uint8" expr="0"/>
+                    <data id="sid" sce:type="string[16]" expr="''"/>
+                </datamodel>
+                <state id="a">
+                    <transition event="t0" type="internal">
+                        <sce:append target="picked" expr="1" on-full="drop-oldest"/>
+                    </transition>
+                    <transition event="t1" type="internal">
+                        <sce:append target="groups[7]" expr="1"/>
+                    </transition>
+                    <transition event="t2" type="internal">
+                        <sce:put target="tags" key="long"/>
+                    </transition>
+                    <transition event="t3" type="internal">
+                        <sce:put target="picked" key="1"/>
+                    </transition>
+                    <transition event="t4" type="internal">
+                        <sce:append target="amounts" expr="1"/>
+                    </transition>
+                    <transition event="t5" type="internal">
+                        <sce:put target="tags" key="'a'" expr="1"/>
+                    </transition>
+                    <transition event="t6" type="internal">
+                        <sce:put target="amounts" key="1"/>
+                    </transition>
+                    <transition event="t7" type="internal">
+                        <sce:put target="tags" key="'a'" outcome="first"/>
+                    </transition>
+                    <transition event="t8" type="internal">
+                        <foreach array="first" item="x">
+                            <assign location="first" expr="0"/>
+                        </foreach>
+                    </transition>
+                    <transition event="t9" type="internal">
+                        <foreach array="picked" item="first">
+                            <assign location="first" expr="0"/>
+                        </foreach>
+                    </transition>
+                    <transition event="t10" type="internal">
+                        <foreach array="picked" item="v">
+                            <send event="later" delay="1s" idlocation="sid"/>
+                        </foreach>
+                    </transition>
+                    <transition event="t11" type="internal">
+                        <sce:clear target="first"/>
+                    </transition>
+                    <transition event="t12" type="internal">
+                        <sce:remove target="picked" key="1"/>
+                    </transition>
+                    <transition event="t13" type="internal">
+                        <sce:remove target="tags" key=""/>
+                    </transition>
+                </state>
+            </scxml>"#,
+            Options::default(),
+        );
+        let no_translation = |element: &str| Construct::Action(element.to_string()).to_string();
+        for (transition, expected) in [
+            no_translation("sce:append with on-full, limit or outcome"),
+            "`groups[7]`: writes a list, a map or a set held inside another value, whose form \
+             (docs/adr/0156, D17) no translation writes yet"
+                .to_string(),
+            "`long`: a key held to a string[8] where it is read, whose form (docs/adr/0156, \
+             D17) no translation writes yet"
+                .to_string(),
+            "`picked`: puts into a list<uint8>[3], which is no map or set".to_string(),
+            "`amounts`: appends to a map<uint32, int32>[2], which is no list".to_string(),
+            no_translation("sce:put of a value into a set"),
+            no_translation("sce:put with no expr"),
+            "`first`: is no <data> of the standard outcome enum (inserted, replaced, full) the \
+             statement writes what it did to (docs/adr/0108, D4)"
+                .to_string(),
+            "`first`: a <foreach> over a value that is no list, map or set the model holds"
+                .to_string(),
+            no_translation("foreach whose item, index or key names nothing or what is in scope"),
+            no_translation("send with idlocation inside a foreach"),
+            "`first`: names no list, map or set the document declares as a <data>".to_string(),
+            "`picked`: removes from a list<uint8>[3], which is no map or set".to_string(),
+            no_translation("sce:put or sce:remove with no key"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let expected = format!("transition {transition} of state `a`: {expected}");
+            assert!(
+                found.contains(&expected),
+                "missing {expected:?} in {found:#?}"
+            );
+        }
+    }
+
+    /// docs/adr/0156, D17 and docs/adr/0086, section 15: a list of a lower
+    /// count holds elements no statement appended, which the model's empty
+    /// start is not, so a `<data>` whose record holds one is refused by that
+    /// kind. Turns red if such a list is held as one of no lower count.
+    #[test]
+    fn a_list_of_a_lower_count_is_refused_by_its_kind() {
+        let found = refused(
+            &static_fixture(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                        version="1.0" datamodel="sce-static" initial="a">
+                    <sce:import kind="event-schema" src="event_counted.scxml" as="Counted"/>
+                    <datamodel>
+                        <data id="kept" sce:type="optional&lt;record:Counted&gt;" expr="null"/>
+                    </datamodel>
+                    <state id="a"/>
+                </scxml>"#,
+            ),
+            Options::default(),
+        );
+        let expected = format!("the <data> `kept`: {}", no_form("a list of a lower count"));
+        assert!(
+            found.contains(&expected),
+            "missing {expected:?} in {found:#?}"
+        );
+    }
+
+    /// docs/adr/0115, D15 and docs/adr/0108, D5: an event from outside whose
+    /// data holds a list is given as each record the exploration names, the
+    /// list the sequence of its elements, and a loop over that list walks the
+    /// field of the event's data. Turns red if an event whose data holds a
+    /// list is refused as one the model holds no value of, the list is
+    /// written otherwise than its elements in order, or the loop walks a
+    /// `<data>`.
+    #[test]
+    fn an_event_from_outside_carries_a_list_a_loop_walks() {
+        let document = static_fixture(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <sce:import kind="event-schema" src="event_batch_item.scxml" as="Item"/>
+                <datamodel>
+                    <data id="seen" sce:type="set&lt;string[8]&gt;[4]"/>
+                </datamodel>
+                <state id="a">
+                    <transition event="batch.item" type="internal">
+                        <sce:clear target="seen"/>
+                        <foreach array="_event.data.tags" item="tag">
+                            <sce:put target="seen" key="tag"/>
+                        </foreach>
+                    </transition>
+                </state>
+            </scxml>"#,
+        );
+        let outside = ["batch.item".to_string()];
+        let payloads = [ExploredValues {
+            name: "batch.item".to_string(),
+            values: vec![concat!(
+                r#"{"id": 1, "amount": "5", "label": "a", "level": "low", "due": null, "#,
+                r#""blob": {"hex": ""}, "tags": ["x", "yz"]}"#
+            )
+            .to_string()],
+            line: None,
+        }];
+        let model = write(
+            &document,
+            "doc.scxml",
+            Options {
+                events: &outside,
+                given: Given {
+                    manifest: "exploration.scxml",
+                    payloads: &payloads,
+                    deployed: &[],
+                    sampled: &[],
+                },
+                ..Options::default()
+            },
+        )
+        .expect("a model");
+        assert_eq!(
+            model.tables.outside.get("batch.item"),
+            Some(&vec![concat!(
+                "Variant(\"Ev_batch_2eitem\", [id |-> 1, amount |-> 5, label |-> <<97>>, ",
+                "level |-> \"low\", due |-> Absent, blob |-> <<>>, ",
+                "tags |-> <<<<120>>, <<121, 122>>>>])"
+            )
+            .to_string()])
+        );
+        let text = format!("{}{}", model.text, model.flat);
+        for expected in [
+            ").tags, LAMBDA DocThen",
+            " == SetPut(DocThen",
+            ".seen, DocItem",
+            ", 4) IN IF DocPut",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0115, D15 and docs/adr/0108, D8: a value the exploration
+    /// names for a list, a set or a map is written in the saved form, an
+    /// array of its elements, of its keys, or of its entries, each a key and
+    /// its value, and is the sequence of them in that order; one past the
+    /// bound, one that writes a key twice and an entry that is no pair are
+    /// each named. Turns red if a value is reordered, one past its bound or
+    /// with a key twice is taken, or a map's entry is read as a key alone.
+    #[test]
+    fn a_collection_the_exploration_names_is_its_saved_form_in_order() {
+        let model = model_of(STATIC_LEVEL);
+        let Ok(tables) = DocumentTables::of(&model) else {
+            panic!("the tables of the document");
+        };
+        let mut writer = Writer::new(&model, &tables, Role::Machine, DOCUMENT_PREFIX);
+        let number = Held::Integer(Width {
+            signed: false,
+            bits: 8,
+        });
+        let list = Held::List {
+            elem: Box::new(number.clone()),
+            bound: 2,
+        };
+        let set = Held::Set {
+            key: Box::new(Held::Text { bound: 4 }),
+            bound: 3,
+        };
+        let map = Held::Map {
+            key: Box::new(number),
+            value: Box::new(Held::Boolean),
+            bound: 2,
+        };
+        for (held, written, expected) in [
+            (&list, "[4, 9]", Ok("<<4, 9>>")),
+            (&list, "[]", Ok("<<>>")),
+            (
+                &list,
+                "[1, 2, 3]",
+                Err("[1,2,3] holds 3, past the 2 of list<uint8>[2]"),
+            ),
+            (
+                &list,
+                "7",
+                Err("7 is no list<uint8>[2], written as an array"),
+            ),
+            (&set, r#"["b", "a"]"#, Ok("<<<<98>>, <<97>>>>")),
+            (
+                &set,
+                r#"["a", "a"]"#,
+                Err(r#"["a","a"] writes a key of a set<string[4]>[3] twice"#),
+            ),
+            (
+                &map,
+                "[[2, true], [1, false]]",
+                Ok("<<<<2, TRUE>>, <<1, FALSE>>>>"),
+            ),
+            (
+                &map,
+                "[[2, true], [2, false]]",
+                Err("[[2,true],[2,false]] writes a key of a map<uint8, bool>[2] twice"),
+            ),
+            (
+                &map,
+                "[[2]]",
+                Err("[2] is no entry of a map<uint8, bool>[2], written [key, value]"),
+            ),
+        ] {
+            assert_eq!(
+                writer.explored_value(held, written),
+                expected.map(str::to_string).map_err(str::to_string),
+                "{written}"
+            );
+        }
+    }
+
+    /// docs/adr/0156, D17: a binary floating number is refused where it is
+    /// declared, by name; a text, a list and a map are held, and what is
+    /// computed of texts that has no form yet, a concatenation assigned to
+    /// one, is refused by what it is. Turns red if one is let through,
+    /// refused as another kind, or a text, a list or a map is refused as a
+    /// kind.
     #[test]
     fn a_kind_without_a_form_is_refused_by_its_name() {
         let mut found = refusals(
@@ -10145,8 +11391,6 @@ mod tests {
             "transition 0 of state `a`: `t + 'x'`: a concatenation of texts, whose form \
              (docs/adr/0156, D17) no translation writes yet"
                 .to_string(),
-            format!("the <data> `l`: {}", no_form("a list")),
-            format!("the <data> `m`: {}", no_form("a map")),
         ];
         expected.sort();
         assert_eq!(found, expected);
@@ -10416,14 +11660,67 @@ mod tests {
     fn the_texts_a_generated_id_differs_from_are_read_where_they_are_held() {
         assert_eq!(texts_sequence(&[]), "<<>>");
         let found = [
-            (None, "d.a".to_string()),
-            (None, "d.b".to_string()),
-            (Some("IsPresent(d.c)".to_string()), "c".to_string()),
-            (None, "d.e".to_string()),
+            (None, Texts::One("d.a".to_string())),
+            (None, Texts::One("d.b".to_string())),
+            (
+                Some("IsPresent(d.c)".to_string()),
+                Texts::One("c".to_string()),
+            ),
+            (None, Texts::One("d.e".to_string())),
         ];
         assert_eq!(
             texts_sequence(&found),
             "<<d.a, d.b>> \\o (IF IsPresent(d.c) THEN <<c>> ELSE <<>>) \\o <<d.e>>"
+        );
+    }
+
+    /// docs/adr/0156, D17: the texts a list, a map or a set holds are read
+    /// by a fold over it, each element's in the order the sequence holds
+    /// them, a map's key before its value; one that holds no text is not
+    /// read. Turns red if the texts of a collection are left out of what a
+    /// generated id differs from, a map's value is read as its key, or two
+    /// folds one inside another bind one name.
+    #[test]
+    fn the_texts_a_collection_holds_are_read_by_a_fold_over_it() {
+        let text = || Held::Text { bound: 8 };
+        let number = || {
+            Held::Integer(Width {
+                signed: false,
+                bits: 8,
+            })
+        };
+        let read = |held: &Held| {
+            let mut found = Vec::new();
+            texts_held(held, "d.c", None, 0, &mut found);
+            texts_sequence(&found)
+        };
+        assert_eq!(
+            read(&Held::Set {
+                key: Box::new(text()),
+                bound: 3
+            }),
+            "ApaFoldSeqLeft(LAMBDA held_texts0, held_item0: held_texts0 \\o <<held_item0>>, \
+             <<>>, d.c)"
+        );
+        assert_eq!(
+            read(&Held::Map {
+                key: Box::new(text()),
+                value: Box::new(Held::List {
+                    elem: Box::new(text()),
+                    bound: 2
+                }),
+                bound: 3
+            }),
+            "ApaFoldSeqLeft(LAMBDA held_texts0, held_item0: held_texts0 \\o <<held_item0[1]>> \
+             \\o ApaFoldSeqLeft(LAMBDA held_texts1, held_item1: held_texts1 \\o \
+             <<held_item1>>, <<>>, held_item0[2]), <<>>, d.c)"
+        );
+        assert_eq!(
+            read(&Held::List {
+                elem: Box::new(number()),
+                bound: 3
+            }),
+            "<<>>"
         );
     }
 
@@ -10561,30 +11858,30 @@ mod tests {
         assert!(!text.contains("IdPrefix"), "{text}");
     }
 
-    /// docs/adr/0156, D17, over the fixture every lane runs: a map the
-    /// statechart hands an algorithm and the call of the algorithm are
-    /// refused by name, the map where it is declared, while the union the
-    /// call answers, built at its tag, and the uint64 data beside it are held,
-    /// and the union's tag and the field of its case each branch reads are no
-    /// refusal. Turns red if the map is let through or refused as another
-    /// kind, the call is dropped in silence, or the union, a read of it or a
-    /// uint64 is refused.
+    /// docs/adr/0156, D17, over the fixture every lane runs: the call of an
+    /// algorithm that takes a map of the statechart is refused by name, while
+    /// the map, the union the call answers, built at its tag, and the uint64
+    /// data beside it are held, and the union's tag and the field of its case
+    /// each branch reads are no refusal. Turns red if the call is dropped in
+    /// silence, or the map, the union, a read of it or a uint64 is refused.
     #[test]
-    fn a_map_an_algorithm_takes_and_its_call_are_refused_by_name() {
+    fn the_call_of_an_algorithm_that_takes_a_map_is_refused_by_name() {
         let found = refused(&static_file("static_map_take.scxml"), Options::default());
-        for expected in [
-            format!("the <data> `resets`: {}", no_form("a map")),
-            format!(
-                "transition 2 of state `watching`: {}",
-                Construct::Action("sce_call".to_string())
-            ),
+        let expected = format!(
+            "transition 2 of state `watching`: {}",
+            Construct::Action("sce_call".to_string())
+        );
+        assert!(
+            found.contains(&expected),
+            "missing {expected:?} in {found:#?}"
+        );
+        for held in [
+            "`resets`",
+            "`generation`",
+            "`last_duplicate`",
+            "`taken`",
+            "`took`",
         ] {
-            assert!(
-                found.contains(&expected),
-                "missing {expected:?} in {found:#?}"
-            );
-        }
-        for held in ["`generation`", "`last_duplicate`", "`taken`", "`took`"] {
             assert!(
                 !found
                     .iter()

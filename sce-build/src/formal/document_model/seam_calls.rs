@@ -33,7 +33,7 @@ use super::super::seam_model::{CallClause, CallContract, CallPlaces, CallReader}
 use super::super::static_terms::{self, Computation, Printed, Printer};
 use super::{
     case_text, event_tag, event_value, expression_refusal, fitted, is_tla_identifier, record_type,
-    tla_string, Construct, Role, Writer,
+    tla_string, Construct, Held, Role, Writer,
 };
 
 /// The part that the seams a document calls keep their contracts: each
@@ -405,7 +405,7 @@ impl<'m> Writer<'m> {
                 whole = false;
                 continue;
             };
-            let Ok(held) = static_terms::held(ty, scope) else {
+            let Some(held) = modelled(static_terms::held(ty, scope)) else {
                 self.refuse(
                     place.as_str(),
                     Construct::SeamCall(format!(
@@ -448,15 +448,12 @@ impl<'m> Writer<'m> {
         // the record the operation answers, which the completion carries one
         // by one (docs/adr/0170, the amendment of 2026-12-07).
         let result_type = match &call.result_type {
-            Some(ty) => static_terms::held(ty, scope)
-                .ok()
-                .map(|held| held.snowcat()),
+            Some(ty) => modelled(static_terms::held(ty, scope)).map(|held| held.snowcat()),
             None if !call.result_fields.is_empty() => call
                 .result_fields
                 .iter()
                 .map(|(name, ty)| {
-                    static_terms::held(ty, scope)
-                        .ok()
+                    modelled(static_terms::held(ty, scope))
                         .filter(|_| is_tla_identifier(name))
                         .map(|held| (name.clone(), held))
                 })
@@ -601,6 +598,13 @@ impl<'m> Writer<'m> {
             None
         }
     }
+}
+
+/// The kind a parameter or a result of a seam's call is of, where a call's
+/// model holds a value of it: none for a type the model holds no form of, and
+/// for a list, a map or a set, which no call of a seam explores a value of.
+fn modelled(held: Result<Held, static_terms::Unheld>) -> Option<Held> {
+    held.ok().filter(|held| held.collection().is_none())
 }
 
 /// The sets of the states of the seam `reader` reads and of the states it

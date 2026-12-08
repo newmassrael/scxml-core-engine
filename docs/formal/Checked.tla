@@ -3,8 +3,9 @@
 (* The integer operations of SCE_FORGE.md sections 3.4.1 and 3.4.2 as      *)
 (* every lane computes them (docs/adr/0156, D17), the store of a text and  *)
 (* of a byte string, a byte read at an index and an append to a buffer,    *)
-(* each answering Ok with its value, Fail with the failure every lane      *)
-(* names (overflow, divide-by-zero, out-of-range, capacity-exceeded,       *)
+(* an element of a list read at an index and an append to a list, each     *)
+(* answering Ok with its value, Fail with the failure every lane names     *)
+(* (overflow, divide-by-zero, out-of-range, capacity-exceeded,             *)
 (* precondition), or Beyond.                                               *)
 (*                                                                         *)
 (* Beyond is no failure: under CutToTLC an operation whose exact result,   *)
@@ -158,6 +159,17 @@ ByteAt(b, i) == IF 0 <= i /\ i < Len(b) THEN Ok(b[i + 1]) ELSE Fail(OutOfRange)
 \* (SCE_FORGE.md section 4.12): capacity-exceeded where they would pass it.
 \* @type: (Int, Seq(Int), Seq(Int)) => Ok(Seq(Int)) | Fail(Str) | Beyond(UNIT);
 Appended(n, b, t) == IF Len(b) + Len(t) <= n THEN Ok(b \o t) ELSE Fail(CapacityExceeded)
+
+\* The element of the list xs at the index i, counted from 0, as every lane
+\* reads xs[i]: out-of-range at an index outside it.
+\* @type: (Seq(a), Int) => Ok(a) | Fail(Str) | Beyond(UNIT);
+ElementAt(xs, i) == IF 0 <= i /\ i < Len(xs) THEN Ok(xs[i + 1]) ELSE Fail(OutOfRange)
+
+\* The value v appended to the list xs, which holds at most n elements
+\* (docs/SCE_ACCEPTED_SUBSET.md section 2.15): capacity-exceeded where the
+\* list is full.
+\* @type: (Int, Seq(a), a) => Ok(Seq(a)) | Fail(Str) | Beyond(UNIT);
+ListAppended(n, xs, v) == IF Len(xs) < n THEN Ok(Append(xs, v)) ELSE Fail(CapacityExceeded)
 
 \* a + b. Without AdditionChecked the addition wraps, as a lane that did not
 \* check it would.
