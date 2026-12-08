@@ -2105,6 +2105,29 @@ impl<'m> CallReader<'m> {
         Ok((!parts.is_empty()).then(|| format!("{{{}}}", parts.join(", "))))
     }
 
+    /// The type of the result of the operation `operation`, as Apalache's
+    /// type system writes it: a value the model holds, or the record of the
+    /// fields of the record it answers, in the seam's own scope.
+    pub(crate) fn result_type(&self, operation: &str) -> Result<String, ForgeError> {
+        let Some(op) = self
+            .writer
+            .seam
+            .operations
+            .iter()
+            .find(|op| op.name == operation)
+        else {
+            return Err(self
+                .writer
+                .refused(format!("declares no operation `{operation}`")));
+        };
+        let Some(result) = &op.result else {
+            return Err(self.writer.refused(format!(
+                "has no result of the operation `{operation}`, which a call answers"
+            )));
+        };
+        self.value_type(result)
+    }
+
     /// The parts of the abstract state and the world state, each with its
     /// type, where the seam has one.
     fn move_parts(&self) -> Result<Vec<String>, ForgeError> {

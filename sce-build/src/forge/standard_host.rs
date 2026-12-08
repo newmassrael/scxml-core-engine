@@ -359,6 +359,89 @@ pub fn lookup(invoke_type: &str) -> Option<&'static StandardHostType> {
     TYPES.iter().find(|t| t.invoke_type == invoke_type)
 }
 
+/// A standard host operation a standard seam states (docs/adr/0170, the
+/// amendment of 2026-12-07): the seam's document and the operation that takes
+/// the operation's request as its parameters, at the same names, types and
+/// bounds, and answers the record of its result in which the text
+/// [`ERROR_FIELD`] gives way to the enumeration [`OUTCOME_FIELD`]. The
+/// variant `success` is a completion whose `error` is empty; the variant
+/// [`REFUSAL_CODE`] is the refusal, `error.execution` with nothing started
+/// (docs/SCE_HOST_FEATURES.md, section 1); and every other variant is the
+/// failure whose `error` is the variant's name. A formal model reads an
+/// invocation of the operation as the call of the seam's operation
+/// (docs/adr/0170, the amendment of 2026-12-09).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StandardSeam {
+    /// The `type` of the `<invoke>`, an operation of [`TYPES`].
+    pub invoke_type: &'static str,
+    /// The seam's document, `sce:std/...`.
+    pub seam: &'static str,
+    /// The seam's operation.
+    pub operation: &'static str,
+    /// The variant of the outcome a completion with an empty `error` is.
+    pub success: &'static str,
+}
+
+/// The field of every standard result record that holds the code of a
+/// failure, empty on a completion (docs/SCE_HOST_FEATURES.md, section 1).
+pub const ERROR_FIELD: &str = "error";
+
+/// The field of the record a standard seam's operation answers that holds
+/// its outcome, in place of [`ERROR_FIELD`].
+pub const OUTCOME_FIELD: &str = "outcome";
+
+/// The reason of a refusal (docs/SCE_HOST_FEATURES.md, section 1), and the
+/// variant of a standard seam's outcome that stands for it.
+pub const REFUSAL_CODE: &str = "invalid_argument";
+
+/// The standard host operations a standard seam states, in the order of
+/// [`TYPES`] (docs/adr/0170, the amendment of 2026-12-07, item 1). A test
+/// holds each to the seam's document and the library's records.
+pub const SEAMS: &[StandardSeam] = &[
+    StandardSeam {
+        invoke_type: "sce-host-cose-verify1",
+        seam: "sce:std/crypto/cose_verify.scxml",
+        operation: "verify1",
+        success: "verified",
+    },
+    StandardSeam {
+        invoke_type: "sce-host-random-bytes",
+        seam: "sce:std/crypto/random_source.scxml",
+        operation: "draw",
+        success: "drawn",
+    },
+    StandardSeam {
+        invoke_type: "sce-host-mac",
+        seam: "sce:std/crypto/mac.scxml",
+        operation: "tag",
+        success: "tagged",
+    },
+    StandardSeam {
+        invoke_type: "sce-host-credential-issue",
+        seam: "sce:std/auth/credential.scxml",
+        operation: "issue",
+        success: "done",
+    },
+    StandardSeam {
+        invoke_type: "sce-host-credential-revoke",
+        seam: "sce:std/auth/credential.scxml",
+        operation: "revoke",
+        success: "done",
+    },
+    StandardSeam {
+        invoke_type: "sce-host-password-verify",
+        seam: "sce:std/auth/password.scxml",
+        operation: "verify",
+        success: "checked",
+    },
+];
+
+/// The standard seam that states the operation `invoke_type` names, if one
+/// does.
+pub fn standard_seam(invoke_type: &str) -> Option<&'static StandardSeam> {
+    SEAMS.iter().find(|seam| seam.invoke_type == invoke_type)
+}
+
 /// A relation between two named bounds of the library's records
 /// (docs/adr/0109, D17): the bound of the object a host makes of a value is at
 /// least the value's bound and the most bytes the object adds to it. A build
@@ -1029,5 +1112,134 @@ mod tests {
                 standard.served_by
             );
         }
+    }
+
+    /// The fields of the library's record `name` (`sce:std/host/<name>.scxml`),
+    /// each with its type as the document writes it.
+    fn library_fields(name: &str) -> Vec<(String, String)> {
+        let import = crate::forge::model::ForgeImport::written(
+            ForgeKind::EventSchema,
+            &document(name),
+            name,
+        );
+        let parsed = crate::forge::import_source::parse_quietly(Path::new(""), &import)
+            .unwrap_or_else(|| panic!("{name} is no record of the library"));
+        let crate::forge::model::ForgeDocument::EventSchema(schema) = parsed.document else {
+            panic!("{name} is no event schema");
+        };
+        schema
+            .fields
+            .iter()
+            .map(|field| (field.id.clone(), field.sce_type.to_string()))
+            .collect()
+    }
+
+    /// docs/adr/0170, the amendments of 2026-12-07 (item 1) and 2026-12-09:
+    /// each standard seam states an operation of the table, its parameters
+    /// the request's fields and its record the result's, `outcome` in place
+    /// of `error`, with the variants a model reads a completion, the refusal
+    /// and each failure by, every failure's name a code `error` holds.
+    /// Turns red if an entry names an operation its seam does not declare or a
+    /// variant its outcome lacks, or the seam and the library's records drift
+    /// apart.
+    #[test]
+    fn each_standard_seam_states_its_operation_as_the_library_records_it() {
+        for standard in SEAMS {
+            let named = standard.invoke_type;
+            let typed = lookup(named).unwrap_or_else(|| panic!("{named} is no type of the table"));
+            let seam = crate::forge::seam_call::read_standard(standard.seam, "probe", "probe")
+                .unwrap_or_else(|error| panic!("{}: {error:?}", standard.seam));
+            let operation = seam
+                .seam
+                .operations
+                .iter()
+                .find(|operation| operation.name == standard.operation)
+                .unwrap_or_else(|| panic!("{} declares no {}", standard.seam, standard.operation));
+            let params: Vec<(String, String)> = operation
+                .params
+                .iter()
+                .map(|param| (param.name.clone(), param.sce_type.to_string()))
+                .collect();
+            let request = typed.request.map(library_fields).unwrap_or_default();
+            assert_eq!(
+                params, request,
+                "{named}: the parameters are not the request"
+            );
+            let alias = operation
+                .result
+                .as_ref()
+                .and_then(crate::forge::model::SeamType::record_alias)
+                .unwrap_or_else(|| panic!("{named}: the operation answers no record"));
+            let record = seam
+                .records
+                .get(alias)
+                .unwrap_or_else(|| panic!("{named}: the record {alias} was not read"));
+            let answered: Vec<(String, String)> = record
+                .fields
+                .iter()
+                .filter(|(field, _)| field != OUTCOME_FIELD)
+                .map(|(field, ty)| (field.clone(), ty.to_string()))
+                .collect();
+            let result = library_fields(typed.result);
+            let carried: Vec<(String, String)> = result
+                .iter()
+                .filter(|(field, _)| field != ERROR_FIELD)
+                .cloned()
+                .collect();
+            assert_eq!(answered, carried, "{named}: the record is not the result");
+            let outcome = record
+                .fields
+                .iter()
+                .find_map(|(field, ty)| match ty {
+                    crate::forge::value_type::ValueType::Scalar(SceType::Enum(reference))
+                        if field == OUTCOME_FIELD =>
+                    {
+                        Some(reference.alias.as_str())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{named}: the record holds no outcome"));
+            let variants: Vec<&str> = seam
+                .enums
+                .get(outcome)
+                .unwrap_or_else(|| panic!("{named}: the outcome {outcome} was not read"))
+                .model
+                .variants
+                .iter()
+                .map(|variant| variant.name.as_str())
+                .collect();
+            for variant in [standard.success, REFUSAL_CODE] {
+                assert!(
+                    variants.contains(&variant),
+                    "{named}: the outcome has no {variant}: {variants:?}"
+                );
+            }
+            assert!(
+                result
+                    .iter()
+                    .any(|(field, ty)| field == ERROR_FIELD && ty == "string[24]"),
+                "{named}: the result holds no error of 24 bytes: {result:?}"
+            );
+            for variant in variants {
+                assert!(
+                    variant.len() <= 24,
+                    "{named}: the code {variant} is longer than error holds"
+                );
+            }
+        }
+        let types: Vec<&str> = SEAMS.iter().map(|standard| standard.invoke_type).collect();
+        assert_eq!(
+            types,
+            [
+                "sce-host-cose-verify1",
+                "sce-host-random-bytes",
+                "sce-host-mac",
+                "sce-host-credential-issue",
+                "sce-host-credential-revoke",
+                "sce-host-password-verify",
+            ]
+        );
+        assert_eq!(standard_seam("sce-host-mac"), Some(&SEAMS[2]));
+        assert_eq!(standard_seam("sce-host-mac-verify"), None);
     }
 }
