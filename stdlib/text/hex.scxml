@@ -38,12 +38,13 @@
     <sce:var name="out" type="string[2 * $N]"/>
     <sce:var name="n" type="uint32" init="len(data)"/>
     <sce:var name="i" type="uint32" init="0"/>
-    <sce:while cond="i &lt; n">
+    <!-- A pass for each byte: at most N (docs/adr/0169, D2). -->
+    <sce:while cond="i &lt; n" max-iter="$N">
       <sce:var name="b" type="uint32" init="data[i]"/>
       <!-- The high four bits, then the low four, each as its digit: 0-9 for
            0-9, a-f for 10-15. -->
       <sce:var name="k" type="uint32" init="0"/>
-      <sce:while cond="k &lt; 2">
+      <sce:while cond="k &lt; 2" max-iter="2">
         <sce:var name="v" type="uint32" init="(b &gt;&gt; (4 - 4 * k)) &amp; 15"/>
         <sce:var name="c" type="uint32" init="v &lt; 10 ? 48 + v : 87 + v"/>
         <sce:append target="out" expr="c"/>

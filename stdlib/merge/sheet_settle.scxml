@@ -80,14 +80,17 @@
     <sce:var name="trail" type="list&lt;int64&gt;[768]"/>
     <sce:var name="moving" type="bool" init="true"/>
     <sce:var name="passes" type="int64" init="0"/>
-    <sce:while cond="moving &amp;&amp; passes &lt;= len(cells)">
+    <!-- A pass that moves appends a cell's three values to the trail, which
+         holds at most 256 cells, and the pass that moves none is the last
+         (docs/adr/0169, D2). -->
+    <sce:while cond="moving &amp;&amp; passes &lt;= len(cells)" max-iter="257">
       <sce:assign target="moving" expr="false"/>
       <sce:assign target="passes" expr="passes + 1"/>
       <sce:var name="at" type="int64" init="0"/>
       <sce:foreach item="c" in="cells">
         <sce:var name="settled" type="bool" init="false"/>
         <sce:var name="d" type="int64" init="0"/>
-        <sce:while cond="d &lt; len(trail)">
+        <sce:while cond="d &lt; len(trail)" max-iter="256">
           <sce:if cond="trail[d] === at">
             <sce:assign target="settled" expr="true"/>
           </sce:if>
@@ -106,7 +109,7 @@
           <sce:var name="fb" type="int64" init="0"/>
           <sce:var name="sides" type="int64" init="(c.op &gt;= 1 &amp;&amp; c.op &lt;= 5) ? (c.op === 1 ? 1 : 2) : 0"/>
           <sce:var name="side" type="int64" init="0"/>
-          <sce:while cond="side &lt; sides">
+          <sce:while cond="side &lt; sides" max-iter="2">
             <sce:var name="isRef" type="bool" init="side === 0 ? c.aRef : c.bRef"/>
             <sce:var name="wantRow" type="uint64" init="side === 0 ? c.aRow : c.bRow"/>
             <sce:var name="wantCol" type="uint64" init="side === 0 ? c.aCol : c.bCol"/>
@@ -127,7 +130,7 @@
               <sce:if cond="found">
                 <sce:var name="hit" type="bool" init="false"/>
                 <sce:var name="m" type="int64" init="0"/>
-                <sce:while cond="m &lt; len(trail)">
+                <sce:while cond="m &lt; len(trail)" max-iter="256">
                   <sce:if cond="trail[m] === holder">
                     <sce:assign target="hit" expr="true"/>
                     <sce:assign target="xv" expr="trail[m + 1]"/>
@@ -245,7 +248,7 @@
                   <sce:if cond="!qgone &amp;&amp; qr &gt;= rowLow &amp;&amp; qr &lt;= rowHigh &amp;&amp; qc &gt;= colLow &amp;&amp; qc &lt;= colHigh">
                     <sce:var name="seen" type="bool" init="false"/>
                     <sce:var name="w" type="int64" init="0"/>
-                    <sce:while cond="w &lt; len(trail)">
+                    <sce:while cond="w &lt; len(trail)" max-iter="256">
                       <sce:if cond="trail[w] === walked">
                         <sce:assign target="seen" expr="true"/>
                         <sce:var name="mv" type="int64" init="trail[w + 1]"/>

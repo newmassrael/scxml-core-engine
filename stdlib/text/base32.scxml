@@ -42,7 +42,9 @@
     <sce:var name="out" type="string[(8 * $N + 4) / 5]"/>
     <sce:var name="n" type="uint32" init="len(data)"/>
     <sce:var name="i" type="uint32" init="0"/>
-    <sce:while cond="i &lt; n">
+    <!-- A pass for each group of up to five bytes: at most (N + 4) / 5
+         (docs/adr/0169, D2). -->
+    <sce:while cond="i &lt; n" max-iter="($N + 4) / 5">
       <!-- Up to five bytes in the 40 bits of `group`, the first one highest,
            and the characters they make: 2, 4, 5, 7 or 8. A byte is widened
            into a uint64 before it is shifted, since a shift wraps at its
@@ -78,7 +80,7 @@
       <!-- Each five bits, most significant first, as its character: A-Z for
            0-25 and 2-7 for 26-31. -->
       <sce:var name="k" type="uint32" init="0"/>
-      <sce:while cond="k &lt; chars">
+      <sce:while cond="k &lt; chars" max-iter="8">
         <sce:var name="v" type="uint32" init="(group &gt;&gt; (35 - 5 * k)) &amp; 31"/>
         <sce:var name="c" type="uint32" init="v &lt; 26 ? 65 + v : 24 + v"/>
         <sce:append target="out" expr="c"/>

@@ -49,12 +49,14 @@
     <sce:var name="n" type="uint32" init="len(text)"/>
     <sce:require cond="n % 4 !== 1"/>
     <sce:var name="i" type="uint32" init="0"/>
-    <sce:while cond="i &lt; n">
+    <!-- A pass for each group of up to four characters: at most (M + 3) / 4
+         (docs/adr/0169, D2). -->
+    <sce:while cond="i &lt; n" max-iter="($M + 3) / 4">
       <!-- Up to four characters in the 24 bits of `group`, the first one
            highest, six bits each. -->
       <sce:var name="group" type="uint32" init="0"/>
       <sce:var name="chars" type="uint32" init="0"/>
-      <sce:while cond="chars &lt; 4 &amp;&amp; i &lt; n">
+      <sce:while cond="chars &lt; 4 &amp;&amp; i &lt; n" max-iter="4">
         <sce:var name="c" type="uint32" init="text[i]"/>
         <!-- A-Z are 0-25, a-z 26-51, 0-9 52-61, '-' 62 and '_' 63; every
              other byte is 64, no value of six bits. -->
@@ -69,7 +71,7 @@
       <sce:require cond="(group &amp; (chars === 4 ? 0 : (chars === 3 ? 255 : 65535))) === 0"/>
       <!-- Each byte, most significant first: chars - 1 of them. -->
       <sce:var name="k" type="uint32" init="1"/>
-      <sce:while cond="k &lt; chars">
+      <sce:while cond="k &lt; chars" max-iter="3">
         <sce:var name="b" type="uint8" init="(group &gt;&gt; (24 - 8 * k)) &amp; 255"/>
         <sce:append target="out" expr="b"/>
         <sce:assign target="k" expr="k + 1"/>

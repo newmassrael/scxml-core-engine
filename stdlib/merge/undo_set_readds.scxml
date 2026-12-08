@@ -41,7 +41,7 @@
       </sce:foreach>
       <sce:var name="listed" type="bool" init="false"/>
       <sce:var name="i" type="uint32" init="0"/>
-      <sce:while cond="i &lt; len(out)">
+      <sce:while cond="i &lt; len(out)" max-iter="256">
         <sce:if cond="out[i] === t.element">
           <sce:assign target="listed" expr="true"/>
         </sce:if>

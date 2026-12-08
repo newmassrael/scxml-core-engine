@@ -52,8 +52,8 @@ PY
 
 mutation_case "a 29 February is looked for only in the next year" <<'PY'
 edit("stdlib/time/resolve_date.scxml",
-     r'''<sce:while cond="expression.day &gt; landingLast">''',
-     r'''<sce:while cond="expression.day &gt; landingLast &amp;&amp; false">''')
+     r'''<sce:while cond="expression.day &gt; landingLast" max-iter="7">''',
+     r'''<sce:while cond="expression.day &gt; landingLast &amp;&amp; false" max-iter="7">''')
 PY
 
 mutation_case "relativeDays counts back" <<'PY'
