@@ -195,10 +195,11 @@ fn the_rust_stream_link_is_pumped_over_its_receive_pool() {
             "self.gather.stream(",
             "&mut self.deframe,",
             "&FRAME_LENGTH,",
-            "|_| true,",
+            "|_| Ok::<(), core::convert::Infallible>(()),",
             "Gathered::Frame { index, frame } => {",
             "inject(index, received, decoded)",
             "Gathered::Oversize { header, .. } => refuse_oversize(header, &mut refused),",
+            "Gathered::Refused { refused: never, .. } => match never {},",
             "Gathered::Lost { .. } => {}",
         ],
     );
@@ -434,6 +435,140 @@ fn the_c11_datagram_link_is_pumped_over_its_receive_pool() {
     );
     assert_lacks(over, "sce_link_gather_stream(");
     assert_lacks(over, "_frame_length()");
+}
+
+/// The judged link, a framer whose closed enum can refuse a header, given the
+/// committed receive pool, its length counting the whole frame where
+/// `counts_frame` says so, and generated for `language`.
+fn judged_over_a_pool(language: Language, counts_frame: bool) -> Vec<(String, String)> {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    for document in [
+        "link_events_kind.scxml",
+        "link_events_kinded_frame.scxml",
+        "link_events_rx_pool.scxml",
+    ] {
+        let text = std::fs::read_to_string(fixtures().join(document)).expect("read a document");
+        std::fs::write(dir.path().join(document), text).expect("write a document");
+    }
+    let mut link = std::fs::read_to_string(fixtures().join("link_events_judged.scxml"))
+        .expect("read the judged link");
+    let mut edits = vec![
+        (
+            r#"<sce:import as="link_events_kinded_frame" src="link_events_kinded_frame.scxml" kind="codec"/>"#,
+            r#"<sce:import as="link_events_kinded_frame" src="link_events_kinded_frame.scxml" kind="codec"/>
+  <sce:import as="link_events_rx_pool" src="link_events_rx_pool.scxml" kind="buffer-pool"/>"#,
+        ),
+        (
+            r#"<sce:instances capacity="1"/>"#,
+            r#"<sce:instances capacity="1"/>
+  <sce:rx-pool ref="link_events_rx_pool"/>"#,
+        ),
+    ];
+    if counts_frame {
+        edits.push((
+            r#"length-field="payload_len"/>"#,
+            r#"length-field="payload_len" length-counts="frame"/>"#,
+        ));
+    }
+    for (from, to) in edits {
+        assert!(link.contains(from), "the judged link writes {from}");
+        link = link.replace(from, to);
+    }
+    std::fs::write(dir.path().join("link_events_judged.scxml"), link).expect("write the link");
+    sce_build::compile_forge_file(
+        &dir.path().join("link_events_judged.scxml"),
+        language,
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|refused| {
+        panic!("the judged link over a pool generates for {language:?}: {refused}")
+    })
+    .files
+}
+
+/// A Rust link whose framer judges each header, pumped over its receive pool,
+/// hands the gathering reader the judgment by name and refuses a header the
+/// judgment refused by the refusal the reader hands on: the header is decoded
+/// once, to judge it, and the refusal decodes nothing. A length that counts
+/// the frame adds the refusal of a short length, which the judgment was not
+/// asked of. Red if the refused header is judged or decoded again for its
+/// refusal, or the judgment is handed as a test of whether a header decodes.
+#[test]
+fn a_rust_link_over_a_pool_refuses_a_judged_header_by_the_judgment_s_refusal() {
+    for counts_frame in [false, true] {
+        let files = judged_over_a_pool(Language::Rust, counts_frame);
+        let code = rust_link(&files);
+        let pump = function(code, "    pub fn pump_over<St, I, R>(");
+        in_order(
+            pump,
+            &[
+                "self.gather.stream(",
+                "&FRAME_LENGTH,",
+                "judge_header,",
+                "Gathered::Oversize { header, .. } => refuse_oversize(header, &mut refused),",
+                "Gathered::Refused { header, refused: error } => refuse_lost(header, error, &mut refused),",
+            ],
+        );
+        if counts_frame {
+            assert_has(
+                pump,
+                "Gathered::Lost { header } => refuse_short(header, &mut refused),",
+            );
+        } else {
+            assert_has(pump, "Gathered::Lost { .. } => {}");
+            assert_lacks(code, "fn refuse_short");
+        }
+        assert_eq!(
+            code.matches("judge_header(").count(),
+            1,
+            "the judgment is written with its arguments in its definition alone:\n{code}"
+        );
+        assert_lacks(function(code, "fn refuse_lost<R>("), "decode(");
+    }
+}
+
+/// The C11 link of a framer that judges each header, pumped over its receive
+/// pool, hands the gathering reader the judgment, and refuses a header the
+/// judgment refused by the status the reader hands on with it, with no decode
+/// of its own. Red if the refusal of a refused header decodes it again.
+#[test]
+fn a_c11_link_over_a_pool_refuses_a_judged_header_by_the_judgment_s_refusal() {
+    for counts_frame in [false, true] {
+        let files = judged_over_a_pool(Language::C11, counts_frame);
+        let (header, over) = c11_link(&files);
+        in_order(
+            function(over, "static inline size_t link_events_judged_link_pump_over("),
+            &[
+                "sce_link_gather_stream(&self->gather, &self->deframe, &length,",
+                "self->driver.self, link_events_judged_judge_header, link_events_judged_over_gathered, &reading);",
+            ],
+        );
+        assert_has(
+            over,
+            "link_events_judged_refuse_header(reading->refused, reading->ctx, gathered->bytes, gathered->len,\n        \
+             gathered->kind == SCE_LINK_GATHERED_LOST, gathered->refused);",
+        );
+        let refuse = function(
+            header,
+            "static inline void link_events_judged_refuse_header(",
+        );
+        let start = refuse
+            .find("    if (lost) {")
+            .unwrap_or_else(|| panic!("the refusal has a lost branch:\n{refuse}"));
+        let lost = &refuse[start..];
+        let lost = &lost[..lost
+            .find("        return;\n    }\n")
+            .unwrap_or_else(|| panic!("the lost branch returns:\n{refuse}"))];
+        assert_has(lost, "(sce_forge_codec_status_t)judged, len, NULL, true);");
+        // The one decode of a lost header is that of a short length, which
+        // the judgment was not asked of.
+        assert_eq!(
+            lost.matches("_decode(").count(),
+            usize::from(counts_frame),
+            "{lost}"
+        );
+    }
 }
 
 /// What takes the pump over the pool away from a committed link: why, the

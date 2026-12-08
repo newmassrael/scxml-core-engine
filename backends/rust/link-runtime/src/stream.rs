@@ -19,10 +19,11 @@
 //! * its header states a length past the slot: [`Read::Oversize`]. The
 //!   boundary is known, so the frame's bytes are read past without being
 //!   stored and the next frame is read as any other;
-//! * its header is refused, by the framer or because it states a frame
-//!   shorter than itself: [`Read::Lost`]. No boundary is known to read on
-//!   from, so the stream is lost and every later piece is read past, until the
-//!   instance is closed.
+//! * its header is refused, by the framer's judgment ([`Framed::Refused`], the
+//!   judgment's refusal with it) or because it states a frame shorter than
+//!   itself ([`Framed::Lost`]). No boundary is known to read on from, so the
+//!   stream is lost and every later piece is read past, until the instance is
+//!   closed.
 //!
 //! The reader is one, whichever way its bytes come (docs/adr/0111, amendment of
 //! 2026-12-08). It says what it asks its stream for next ([`Deframe::ask`]): the
@@ -36,15 +37,20 @@
 //! What can lose the boundary is a fact of the document, so the reader comes
 //! in one form for each set of losses a link's framing has, and a form hands
 //! on only the ends its framing can reach: [`Deframe::feed`] for a header its
-//! framer judges and whose length may count the whole frame, every loss a
-//! [`Read::Lost`]; [`Deframe::feed_judged`] for a length that counts what
-//! follows and a framer that judges each header, its refusal handed on with
-//! the header ([`Judged::Refused`]); [`Deframe::feed_unjudged`] for a length
-//! that counts the whole frame and a header no framer judges; and
+//! framer judges and whose length may count the whole frame, the judgment's
+//! refusal handed on apart from a length short of the header ([`Framed`]);
+//! [`Deframe::feed_judged`] for a length that counts what follows and a framer
+//! that judges each header, its refusal handed on with the header
+//! ([`Judged::Refused`]); [`Deframe::feed_unjudged`] for a length that counts
+//! the whole frame and a header no framer judges ([`Read`]); and
 //! [`Deframe::feed_whole`] for a length that counts what follows and a header
 //! no framer judges, which loses nothing ([`Whole`]). A slot that cannot hold
 //! a header is the caller's to refuse before it takes a piece of the stream:
 //! a piece taken and not read is lost with it.
+//!
+//! A framer's judgment is asked once of each header, and what it refused is
+//! handed on with the header: a caller learns why the stream was lost from
+//! what it is handed, and never judges the header a second time.
 
 use core::convert::Infallible;
 
@@ -93,7 +99,10 @@ impl HeaderLength {
     }
 }
 
-/// How the reading of one piece of a stream ended a frame.
+/// How the reading of one piece of a stream ended a frame, where the length
+/// counts the whole frame and nothing judges a header
+/// ([`Deframe::feed_unjudged`]): a length shorter than the header is the one
+/// thing that loses the boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Read<'f> {
     /// A whole frame, in the slot, valid for the call.
@@ -106,9 +115,43 @@ pub enum Read<'f> {
         /// The length the header states.
         length: usize,
     },
-    /// A header refused: the stream has no boundary to read on from.
+    /// A header that states a frame shorter than itself: the stream has no
+    /// boundary to read on from.
     Lost {
         /// The refused header; empty where the slot cannot hold a header.
+        header: &'f [u8],
+    },
+}
+
+/// How the reading of one piece of a stream ended a frame, where the framer
+/// judges each header and the length may count the whole frame
+/// ([`Deframe::feed`], [`Deframe::stored`]): the judgment's refusal and a
+/// length shorter than the header each lose the boundary, and the refusal is
+/// handed on with the header it refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Framed<'f, J> {
+    /// A whole frame, in the slot, valid for the call.
+    Frame(&'f [u8]),
+    /// A frame whose header states `length` bytes, past the slot: its header,
+    /// and the length. Its bytes are read past and not stored.
+    Oversize {
+        /// The frame's header, which the judgment took.
+        header: &'f [u8],
+        /// The length the header states.
+        length: usize,
+    },
+    /// A header the judgment refused: the stream has no boundary to read on
+    /// from.
+    Refused {
+        /// The refused header.
+        header: &'f [u8],
+        /// The judgment's refusal of it.
+        refused: J,
+    },
+    /// A header that states a frame shorter than itself, of which the
+    /// judgment was not asked: the stream has no boundary to read on from.
+    Lost {
+        /// The header; empty where the slot cannot hold a header.
         header: &'f [u8],
     },
 }
@@ -154,26 +197,6 @@ pub enum Whole<'f> {
         header: &'f [u8],
         /// The length the header states.
         length: usize,
-    },
-}
-
-/// How a header ended a frame's reading, before a form of the reader hands it
-/// on in its own terms.
-enum Ended<'f, J> {
-    Frame(&'f [u8]),
-    Oversize {
-        header: &'f [u8],
-        length: usize,
-    },
-    /// The judgment refused the header.
-    Refused {
-        header: &'f [u8],
-        refused: J,
-    },
-    /// The header states a frame shorter than itself, or the slot cannot hold
-    /// a header (`header` empty).
-    Lost {
-        header: &'f [u8],
     },
 }
 
@@ -228,33 +251,22 @@ impl Deframe {
     /// Read `piece`, the next bytes of the stream, into `slot`, the room the
     /// instance receives into, whose length is the most a frame holds. Each
     /// whole frame, each oversize frame and a lost header are handed to
-    /// `each`, in the stream's order. `header_ok` judges each header once it
-    /// is whole: `false` is the framer's refusal of it. Nothing of a lost
-    /// stream is read.
-    pub fn feed<H, E>(
+    /// `each`, in the stream's order. `judge` judges each header once it is
+    /// whole and states a frame, and once only: an `Err` is the framer's
+    /// refusal of it, handed on with the header ([`Framed::Refused`]).
+    /// Nothing of a lost stream is read.
+    pub fn feed<H, J, E>(
         &mut self,
         length: &HeaderLength,
         slot: &mut [u8],
         piece: &[u8],
-        mut header_ok: H,
-        mut each: E,
+        judge: H,
+        each: E,
     ) where
-        H: FnMut(&[u8]) -> bool,
-        E: FnMut(Read<'_>),
+        H: FnMut(&[u8]) -> Result<(), J>,
+        E: FnMut(Framed<'_, J>),
     {
-        self.read(
-            length,
-            slot,
-            piece,
-            |header| if header_ok(header) { Ok(()) } else { Err(()) },
-            |ended| match ended {
-                Ended::Frame(frame) => each(Read::Frame(frame)),
-                Ended::Oversize { header, length } => each(Read::Oversize { header, length }),
-                Ended::Refused { header, .. } | Ended::Lost { header } => {
-                    each(Read::Lost { header })
-                }
-            },
-        );
+        self.read(length, slot, piece, judge, each);
     }
 
     /// [`Self::feed`] for a header no framer judges: a header is lost only
@@ -265,11 +277,22 @@ impl Deframe {
         length: &HeaderLength,
         slot: &mut [u8],
         piece: &[u8],
-        each: E,
+        mut each: E,
     ) where
         E: FnMut(Read<'_>),
     {
-        self.feed(length, slot, piece, |_| true, each);
+        self.read(
+            length,
+            slot,
+            piece,
+            |_| Ok::<(), Infallible>(()),
+            |ended| match ended {
+                Framed::Frame(frame) => each(Read::Frame(frame)),
+                Framed::Oversize { header, length } => each(Read::Oversize { header, length }),
+                Framed::Refused { refused, .. } => match refused {},
+                Framed::Lost { header } => each(Read::Lost { header }),
+            },
+        );
     }
 
     /// Read `piece` as [`Self::feed`] does, for a length that counts the
@@ -291,10 +314,10 @@ impl Deframe {
         E: FnMut(Judged<'_, J>),
     {
         self.read(length, slot, piece, judge, |ended| match ended {
-            Ended::Frame(frame) => each(Judged::Frame(frame)),
-            Ended::Oversize { header, length } => each(Judged::Oversize { header, length }),
-            Ended::Refused { header, refused } => each(Judged::Refused { header, refused }),
-            Ended::Lost { .. } => {}
+            Framed::Frame(frame) => each(Judged::Frame(frame)),
+            Framed::Oversize { header, length } => each(Judged::Oversize { header, length }),
+            Framed::Refused { header, refused } => each(Judged::Refused { header, refused }),
+            Framed::Lost { .. } => {}
         });
     }
 
@@ -320,10 +343,10 @@ impl Deframe {
             piece,
             |_| Ok::<(), Infallible>(()),
             |ended| match ended {
-                Ended::Frame(frame) => each(Whole::Frame(frame)),
-                Ended::Oversize { header, length } => each(Whole::Oversize { header, length }),
-                Ended::Refused { refused, .. } => match refused {},
-                Ended::Lost { .. } => {}
+                Framed::Frame(frame) => each(Whole::Frame(frame)),
+                Framed::Oversize { header, length } => each(Whole::Oversize { header, length }),
+                Framed::Refused { refused, .. } => match refused {},
+                Framed::Lost { .. } => {}
             },
         );
     }
@@ -339,13 +362,13 @@ impl Deframe {
         mut each: E,
     ) where
         H: FnMut(&[u8]) -> Result<(), J>,
-        E: FnMut(Ended<'_, J>),
+        E: FnMut(Framed<'_, J>),
     {
         let header = length.header;
         if !self.lost && (header == 0 || slot.len() < header) {
             // No header fits the slot, so no boundary is ever read.
             self.lose();
-            each(Ended::Lost { header: &[] });
+            each(Framed::Lost { header: &[] });
         }
         let mut rest = piece;
         while !rest.is_empty() && !self.lost {
@@ -359,7 +382,7 @@ impl Deframe {
                     let n = len.min(rest.len());
                     slot[at..at + n].copy_from_slice(&rest[..n]);
                     rest = &rest[n..];
-                    if let Some(ended) = self.stored_judged(length, slot, n, &mut judge) {
+                    if let Some(ended) = self.stored(length, slot, n, &mut judge) {
                         each(ended);
                     }
                 }
@@ -395,38 +418,16 @@ impl Deframe {
     /// in `slot` where it asked for them ([`Ask::Store`]): what they ended, or
     /// `None` while the header or the frame is not whole. `slot` is the room
     /// the instance receives into, at least a header long, whose length is
-    /// the most a frame holds, and `header_ok` judges a header once it is
-    /// whole: `false` is the framer's refusal of it, a [`Read::Lost`] as in
-    /// [`Self::feed`].
-    pub fn stored<'s, H>(
-        &mut self,
-        length: &HeaderLength,
-        slot: &'s [u8],
-        n: usize,
-        mut header_ok: H,
-    ) -> Option<Read<'s>>
-    where
-        H: FnMut(&[u8]) -> bool,
-    {
-        let judge = |header: &[u8]| if header_ok(header) { Ok(()) } else { Err(()) };
-        self.stored_judged(length, slot, n, judge)
-            .map(|ended| match ended {
-                Ended::Frame(frame) => Read::Frame(frame),
-                Ended::Oversize { header, length } => Read::Oversize { header, length },
-                Ended::Refused { header, .. } | Ended::Lost { header } => Read::Lost { header },
-            })
-    }
-
-    /// [`Self::stored`] as every form of the reader takes it: `judge` judges
-    /// a header once it is whole and states a frame, and how the bytes ended a
-    /// frame is handed back before a form names it in its own terms.
-    fn stored_judged<'s, H, J>(
+    /// the most a frame holds, and `judge` judges a header once it is whole
+    /// and states a frame, as in [`Self::feed`]: its refusal is handed back
+    /// with the header ([`Framed::Refused`]).
+    pub fn stored<'s, H, J>(
         &mut self,
         length: &HeaderLength,
         slot: &'s [u8],
         n: usize,
         mut judge: H,
-    ) -> Option<Ended<'s, J>>
+    ) -> Option<Framed<'s, J>>
     where
         H: FnMut(&[u8]) -> Result<(), J>,
     {
@@ -439,11 +440,11 @@ impl Deframe {
             let head = &slot[..header];
             let Some(total) = length.frame_length(head) else {
                 self.lose();
-                return Some(Ended::Lost { header: head });
+                return Some(Framed::Lost { header: head });
             };
             if let Err(refused) = judge(head) {
                 self.lose();
-                return Some(Ended::Refused {
+                return Some(Framed::Refused {
                     header: head,
                     refused,
                 });
@@ -451,7 +452,7 @@ impl Deframe {
             if total > slot.len() {
                 self.held = 0;
                 self.skip = total - header;
-                return Some(Ended::Oversize {
+                return Some(Framed::Oversize {
                     header: head,
                     length: total,
                 });
@@ -466,7 +467,7 @@ impl Deframe {
         let whole = self.want;
         self.held = 0;
         self.want = 0;
-        Some(Ended::Frame(&slot[..whole]))
+        Some(Framed::Frame(&slot[..whole]))
     }
 
     /// The stream has no boundary to read on from: nothing more of it is read.
@@ -507,7 +508,13 @@ mod tests {
     enum Seen {
         Frame(Vec<u8>),
         Oversize(usize),
+        Refused,
         Lost,
+    }
+
+    /// The judgment of a framer that refuses no header.
+    fn accept(_: &[u8]) -> Result<(), Infallible> {
+        Ok(())
     }
 
     /// Feed `pieces` through a stream of slot `room`, every header accepted
@@ -526,12 +533,13 @@ mod tests {
                 length,
                 &mut slot,
                 piece,
-                |head| !refuse(head),
+                |head| if refuse(head) { Err(()) } else { Ok(()) },
                 |read| {
                     seen.push(match read {
-                        Read::Frame(bytes) => Seen::Frame(bytes.to_vec()),
-                        Read::Oversize { length, .. } => Seen::Oversize(length),
-                        Read::Lost { .. } => Seen::Lost,
+                        Framed::Frame(bytes) => Seen::Frame(bytes.to_vec()),
+                        Framed::Oversize { length, .. } => Seen::Oversize(length),
+                        Framed::Refused { .. } => Seen::Refused,
+                        Framed::Lost { .. } => Seen::Lost,
                     })
                 },
             );
@@ -597,12 +605,12 @@ mod tests {
         let mut stream = bad.clone();
         stream.extend_from_slice(&good);
         let (seen, reader) = read(&HEADER, 64, &[&stream], |head| head[3] == 9);
-        assert_eq!(seen, alloc::vec![Seen::Lost]);
+        assert_eq!(seen, alloc::vec![Seen::Refused]);
         assert!(reader.is_lost());
         let mut again = reader;
         let mut slot = [0u8; 64];
         let mut more = 0;
-        again.feed(&HEADER, &mut slot, &good, |_| true, |_| more += 1);
+        again.feed(&HEADER, &mut slot, &good, accept, |_| more += 1);
         assert_eq!(more, 0, "a lost stream reads nothing more");
     }
 
@@ -616,22 +624,22 @@ mod tests {
         let mut slot = [0u8; 64];
         assert_eq!(stream.ask(&HEADER), Ask::Store { at: 0, len: 8 });
         slot[..3].copy_from_slice(&one[..3]);
-        assert_eq!(stream.stored(&HEADER, &slot, 3, |_| true), None);
+        assert_eq!(stream.stored(&HEADER, &slot, 3, accept), None);
         assert_eq!(stream.ask(&HEADER), Ask::Store { at: 3, len: 5 });
         slot[3..8].copy_from_slice(&one[3..8]);
         assert_eq!(
-            stream.stored(&HEADER, &slot, 5, |_| true),
+            stream.stored(&HEADER, &slot, 5, accept),
             None,
             "a whole header of a frame with a payload ends nothing"
         );
         assert_eq!(stream.ask(&HEADER), Ask::Store { at: 8, len: 6 });
         slot[8..12].copy_from_slice(&one[8..12]);
-        assert_eq!(stream.stored(&HEADER, &slot, 4, |_| true), None);
+        assert_eq!(stream.stored(&HEADER, &slot, 4, accept), None);
         assert_eq!(stream.ask(&HEADER), Ask::Store { at: 12, len: 2 });
         slot[12..14].copy_from_slice(&one[12..]);
         assert_eq!(
-            stream.stored(&HEADER, &slot, 2, |_| true),
-            Some(Read::Frame(&one[..]))
+            stream.stored(&HEADER, &slot, 2, accept),
+            Some(Framed::Frame(&one[..]))
         );
         assert_eq!(
             stream.ask(&HEADER),
@@ -641,8 +649,8 @@ mod tests {
         let empty = frame(1, &[]);
         slot[..8].copy_from_slice(&empty);
         assert_eq!(
-            stream.stored(&HEADER, &slot, 8, |_| true),
-            Some(Read::Frame(&empty[..])),
+            stream.stored(&HEADER, &slot, 8, accept),
+            Some(Framed::Frame(&empty[..])),
             "a frame of no payload is whole with its header"
         );
     }
@@ -656,8 +664,8 @@ mod tests {
         let mut slot = [0u8; 16];
         slot[..8].copy_from_slice(&big[..8]);
         assert_eq!(
-            stream.stored(&HEADER, &slot, 8, |_| true),
-            Some(Read::Oversize {
+            stream.stored(&HEADER, &slot, 8, accept),
+            Some(Framed::Oversize {
                 header: &big[..8],
                 length: 48
             })
@@ -670,7 +678,8 @@ mod tests {
         assert!(!stream.is_lost());
     }
 
-    /// A header the framer refuses ends the reading of the stream.
+    /// A header the framer refuses ends the reading of the stream, and is
+    /// handed back with the judgment's refusal.
     #[test]
     fn a_reader_given_a_refused_header_is_lost() {
         let bad = frame(9, &[1]);
@@ -678,11 +687,60 @@ mod tests {
         let mut slot = [0u8; 16];
         slot[..8].copy_from_slice(&bad[..8]);
         assert_eq!(
-            stream.stored(&HEADER, &slot, 8, |head| head[3] != 9),
-            Some(Read::Lost { header: &bad[..8] })
+            stream.stored(&HEADER, &slot, 8, |head| if head[3] == 9 {
+                Err(head[3])
+            } else {
+                Ok(())
+            }),
+            Some(Framed::Refused {
+                header: &bad[..8],
+                refused: 9
+            })
         );
         assert!(stream.is_lost());
         assert_eq!(stream.held(), 0);
+    }
+
+    /// The judgment is asked once of each header, whether the header comes in
+    /// one piece or in several, and its refusal is handed on with the header:
+    /// what the stream was lost by is known with no second judgment. Red if
+    /// a header is judged more than once, or the refusal handed on is not the
+    /// judgment's.
+    #[test]
+    fn each_header_is_judged_once_and_its_refusal_handed_on() {
+        let good = frame(2, &[7]);
+        let bad = frame(9, &[1]);
+        let mut bytes = good.clone();
+        bytes.extend_from_slice(&bad);
+        let mut stream = Deframe::new();
+        let mut slot = [0u8; 32];
+        let mut judged = Vec::new();
+        let mut seen = Vec::new();
+        for piece in bytes.chunks(3) {
+            stream.feed(
+                &HEADER,
+                &mut slot,
+                piece,
+                |head| {
+                    judged.push(head[3]);
+                    if head[3] == 9 {
+                        Err(head[3])
+                    } else {
+                        Ok(())
+                    }
+                },
+                |read| {
+                    seen.push(match read {
+                        Framed::Frame(frame) => (frame.len(), None),
+                        Framed::Refused { header, refused } => (header.len(), Some(refused)),
+                        other => panic!("only a frame and a refusal are read: {other:?}"),
+                    })
+                },
+            );
+        }
+        assert_eq!(judged, alloc::vec![2, 9], "each header is judged once");
+        assert_eq!(seen, alloc::vec![(good.len(), None), (8, Some(9))]);
+        assert!(stream.is_lost());
     }
 
     /// A length that counts the frame is the frame's length, and one shorter

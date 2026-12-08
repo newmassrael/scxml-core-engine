@@ -435,19 +435,41 @@ fn assert_lacks(code: &str, needle: &str) {
 
 /// What a Rust link writes only where a header can be refused: the field that
 /// says a refusal closes the instance, the question whether the stream is
-/// lost, the reader's form that ends a frame lost, and the refusal of a lost
-/// header.
-const LOST_PATH_RUST: [&str; 6] = [
+/// lost, the reader's forms that end a frame lost, the refusals of a header
+/// the framer refused and of one that states a frame shorter than itself, and
+/// the framer's judgment.
+const LOST_PATH_RUST: [&str; 7] = [
     "closes",
     "fn is_lost",
     "Read::Lost",
+    "Framed::",
     "fn refuse_lost",
-    "fn header_ok",
+    "fn refuse_short",
     "fn judge_header",
 ];
 
 /// What a C11 link writes only where a header can be refused.
-const LOST_PATH_C11: [&str; 4] = ["closes", "_is_lost", "SCE_LINK_READ_LOST", "_header_ok"];
+const LOST_PATH_C11: [&str; 4] = ["closes", "_is_lost", "SCE_LINK_READ_LOST", "_judge_header"];
+
+/// How many times `code` writes the framer's judgment followed by its
+/// arguments. Its definition is the one such place where the reader is handed
+/// the judgment by name and hands its refusal on: no refusal judges again.
+fn judgments_called(code: &str) -> usize {
+    code.matches("judge_header(").count()
+}
+
+/// The definition in `code` of the function whose head starts with `head`, to
+/// the line that closes its body.
+fn function<'c>(code: &'c str, head: &str) -> &'c str {
+    let start = code
+        .find(head)
+        .unwrap_or_else(|| panic!("the lane writes {head}:\n{code}"));
+    let end = start
+        + code[start..]
+            .find("\n}\n")
+            .unwrap_or_else(|| panic!("{head} ends"));
+    &code[start..end]
+}
 
 /// The Rust link reads the stream by the length its framer's header states:
 /// eight bytes, the length a big-endian four-byte field at byte 4, counting
@@ -637,10 +659,11 @@ fn a_c11_link_whose_header_nothing_refuses_has_no_lost_path() {
 
 /// A framer whose closed enum can refuse a header, its length counting what
 /// follows: the reader judges each header by the framer's decode, and the
-/// decode's own refusal is the lost header's reason. No length loses the
-/// stream, so the refusal of a length is not written. Red if the judged form
-/// is not chosen for a refusing header, or a `LengthOutOfRange` arm is
-/// written under `following`.
+/// decode's own refusal, which the reader hands on, is the lost header's
+/// reason, so the header is decoded once. No length loses the stream, so the
+/// refusal of a length is not written. Red if the judged form is not chosen
+/// for a refusing header, a `LengthOutOfRange` arm is written under
+/// `following`, or the refusal decodes the header again.
 #[test]
 fn a_rust_link_whose_framer_refuses_a_header_judges_each_by_it() {
     let code = fixture_link("link_events_judged.scxml", Language::Rust);
@@ -666,30 +689,53 @@ fn a_rust_link_whose_framer_refuses_a_header_judges_each_by_it() {
         &code,
         "let decoded = LinkEventsKindedFrame::read(&mut cursor);",
     );
-    assert_lacks(&code, "fn header_ok");
+    assert_eq!(judgments_called(&code), 1, "{code}");
+    assert_lacks(function(&code, "fn refuse_lost<R>("), "decode(");
+    assert_lacks(&code, "fn refuse_short");
     assert_lacks(&code, "Read::Lost");
     assert_lacks(&code, "CodecError::LengthOutOfRange");
 }
 
 /// The C11 link of a refusing framer judges each header by its decode and
-/// hands on the decode's status, with no `LENGTH_OUT_OF_RANGE` branch.
+/// hands on the status the reader handed on with the header, with no
+/// `LENGTH_OUT_OF_RANGE` branch and no second decode of the header. Red if
+/// the refusal of a lost header decodes it again.
 #[test]
 fn a_c11_link_whose_framer_refuses_a_header_judges_each_by_it() {
     let code = fixture_link("link_events_judged.scxml", Language::C11);
-    assert_has(&code, "static inline bool link_events_judged_header_ok(");
     assert_has(
         &code,
-        "piece.data, piece.len,\n            link_events_judged_header_ok, link_events_judged_read, &reading);",
+        "static inline int link_events_judged_judge_header(void *ctx, const uint8_t *header, size_t len) {",
+    );
+    assert_has(
+        &code,
+        "piece.data, piece.len,\n            link_events_judged_judge_header, link_events_judged_read, &reading);",
     );
     assert_has(&code, "    bool closes;");
     assert_has(&code, "link_events_judged_link_is_lost(");
     assert_has(
         &code,
         "link_events_judged_refuse_header(reading->refused, reading->ctx, read->bytes, read->len,\n        \
-         read->kind == SCE_LINK_READ_LOST);",
+         read->kind == SCE_LINK_READ_LOST, read->refused);",
     );
-    assert_has(&code, "    if (lost) {");
+    let lost = lost_branch(&code);
+    assert_has(lost, "(sce_forge_codec_status_t)judged, len, NULL, true);");
+    assert_lacks(lost, "_decode(");
     assert_lacks(&code, "SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE");
+}
+
+/// What the C11 link of `code`'s `<link>_refuse_header` does with a lost
+/// header: its branch `if (lost)`, to the return that ends it.
+fn lost_branch(code: &str) -> &str {
+    let refuse = function(code, "static inline void link_events_judged_refuse_header(");
+    let start = refuse
+        .find("    if (lost) {")
+        .unwrap_or_else(|| panic!("the refusal has a lost branch:\n{refuse}"));
+    let end = start
+        + refuse[start..]
+            .find("        return;\n    }\n")
+            .unwrap_or_else(|| panic!("the lost branch returns:\n{refuse}"));
+    &refuse[start..end]
 }
 
 /// A framer whose decode refuses no header, its length counting the whole
@@ -706,9 +752,13 @@ fn a_link_whose_length_counts_the_frame_refuses_a_short_length() {
         &rust,
         "reason: LinkEventsCountedRefusalReason::Codec(CodecError::LengthOutOfRange),",
     );
+    assert_has(
+        &rust,
+        "Read::Lost { header } => refuse_short(header, &mut refused),",
+    );
     assert_has(&rust, "pub closes: bool,");
     assert_has(&rust, "pub fn is_lost(&self) -> bool {");
-    assert_lacks(&rust, "fn header_ok");
+    assert_lacks(&rust, "fn refuse_lost");
     assert_lacks(&rust, "fn judge_header");
     let c11 = fixture_link("link_events_counted.scxml", Language::C11);
     assert_has(
@@ -717,39 +767,73 @@ fn a_link_whose_length_counts_the_frame_refuses_a_short_length() {
     );
     assert_has(&c11, "SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE");
     assert_has(&c11, "    bool closes;");
-    assert_lacks(&c11, "_header_ok");
+    assert_lacks(&c11, "_judge_header");
 }
 
 /// A framer that refuses a header and a length that counts the whole frame:
 /// both lose the boundary, so the reader judges each header and a header the
-/// framer reads is refused for its length. Red if the `LengthOutOfRange` arm
-/// is dropped where the length counts the frame.
+/// framer reads is refused for its length. The judgment's refusal comes with
+/// the header, so a header the framer refuses is decoded once, to judge it,
+/// and a header whose length is short, which is not judged, once, to refuse
+/// it. Red if the `LengthOutOfRange` arm is dropped where the length counts
+/// the frame, or a refused header is decoded again for its refusal.
 #[test]
 fn a_refusing_framer_whose_length_counts_the_frame_keeps_both_refusals() {
     let rust = judged_by_frame(Language::Rust);
     assert_has(
         &rust,
-        "self.deframe.feed(&FRAME_LENGTH, slot, piece.data, header_ok, |read|",
+        "use sce_link_runtime::stream::{Counts, Deframe, Framed, HeaderLength};",
     );
-    assert_has(&rust, "fn header_ok(header: &[u8]) -> bool {");
+    assert_has(
+        &rust,
+        "self.deframe.feed(&FRAME_LENGTH, slot, piece.data, judge_header, |read|",
+    );
+    assert_has(
+        &rust,
+        "fn judge_header(header: &[u8]) -> Result<(), CodecError> {",
+    );
+    assert_has(
+        &rust,
+        "Framed::Refused { header, refused: error } => refuse_lost(header, error, &mut refused),",
+    );
+    assert_has(
+        &rust,
+        "Framed::Lost { header } => refuse_short(header, &mut refused),",
+    );
     assert_has(
         &rust,
         "Ok(_) => LinkEventsJudgedRefusalReason::Codec(CodecError::LengthOutOfRange),",
     );
-    assert_has(
-        &rust,
-        "Read::Lost { header } => refuse_lost(header, &mut refused),",
-    );
-    assert_lacks(&rust, "fn judge_header");
+    assert_eq!(judgments_called(&rust), 1, "{rust}");
+    assert_lacks(function(&rust, "fn refuse_lost<R>("), "decode(");
     let c11 = judged_by_frame(Language::C11);
     assert_has(
         &c11,
-        "piece.data, piece.len,\n            link_events_judged_header_ok, link_events_judged_read, &reading);",
+        "piece.data, piece.len,\n            link_events_judged_judge_header, link_events_judged_read, &reading);",
     );
-    assert_has(
-        &c11,
-        "SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE, read->len, &decoded, true);",
+    let lost = lost_branch(&c11);
+    in_order(
+        lost,
+        &[
+            "if (judged != 0) {",
+            "(sce_forge_codec_status_t)judged, len, NULL, true);",
+            "return;",
+            "_decode(&cursor, &decoded);",
+            "SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE, len, &decoded, true);",
+        ],
     );
+    assert_eq!(lost.matches("_decode(").count(), 1, "{lost}");
+}
+
+/// Each of `parts` is in `text`, one after the other.
+fn in_order(text: &str, parts: &[&str]) {
+    let mut from = 0;
+    for part in parts {
+        let at = text[from..]
+            .find(part)
+            .unwrap_or_else(|| panic!("`{part}` follows what is written before it:\n{text}"));
+        from += at + part.len();
+    }
 }
 
 /// docs/adr/0111, amendment of 2026-12-08, "a C11 decode lends the byte string

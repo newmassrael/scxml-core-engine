@@ -56,6 +56,8 @@ use sce_link_runtime::contract::{ContractObserver, Unobserved};
 use sce_link_runtime::stream::{Counts, Deframe, HeaderLength, Whole};
 {% elif events.stream.framer_judges and not events.stream.counts_frame %}
 use sce_link_runtime::stream::{Counts, Deframe, HeaderLength, Judged};
+{% elif events.stream.framer_judges %}
+use sce_link_runtime::stream::{Counts, Deframe, Framed, HeaderLength};
 {% else %}
 use sce_link_runtime::stream::{Counts, Deframe, HeaderLength, Read};
 {% endif %}
@@ -153,16 +155,17 @@ use sce_link_runtime::gather::{Datagram, Gather, Gathered, LinkFill, RxLend};
                 Judged::Refused { header, refused: error } => refuse_lost(header, error, &mut refused),
             });
 {% elif stream.framer_judges %}
-            self.deframe.feed(&FRAME_LENGTH, slot, piece.data, header_ok, |read| match read {
-                Read::Frame(frame) => injected += deliver(frame, &mut inject, &mut refused),
-                Read::Oversize { header, .. } => refuse_oversize(header, &mut refused),
-                Read::Lost { header } => refuse_lost(header, &mut refused),
+            self.deframe.feed(&FRAME_LENGTH, slot, piece.data, judge_header, |read| match read {
+                Framed::Frame(frame) => injected += deliver(frame, &mut inject, &mut refused),
+                Framed::Oversize { header, .. } => refuse_oversize(header, &mut refused),
+                Framed::Refused { header, refused: error } => refuse_lost(header, error, &mut refused),
+                Framed::Lost { header } => refuse_short(header, &mut refused),
             });
 {% else %}
             self.deframe.feed_unjudged(&FRAME_LENGTH, slot, piece.data, |read| match read {
                 Read::Frame(frame) => injected += deliver(frame, &mut inject, &mut refused),
                 Read::Oversize { header, .. } => refuse_oversize(header, &mut refused),
-                Read::Lost { header } => refuse_lost(header, &mut refused),
+                Read::Lost { header } => refuse_short(header, &mut refused),
             });
 {% endif %}
         }
@@ -268,12 +271,10 @@ use sce_link_runtime::gather::{Datagram, Gather, Gathered, LinkFill, RxLend};
             &FRAME_LENGTH,
             &lend,
             &mut self.driver,
-{% if events.stream.framer_judges and not events.stream.counts_frame %}
-            |header| judge_header(header).is_ok(),
-{% elif events.stream.framer_judges %}
-            header_ok,
+{% if events.stream.framer_judges %}
+            judge_header,
 {% else %}
-            |_| true,
+            |_| Ok::<(), core::convert::Infallible>(()),
 {% endif %}
             |gathered| match gathered {
                 Gathered::Frame { index, frame } => {
@@ -286,20 +287,20 @@ use sce_link_runtime::gather::{Datagram, Gather, Gathered, LinkFill, RxLend};
                     )
                 }
                 Gathered::Oversize { header, .. } => refuse_oversize(header, &mut refused),
-{% if not events.stream.loses %}
-                // Every header states a frame and a slot holds a header, so
-                // the stream is never lost.
-                Gathered::Lost { .. } => {}
-{% elif events.stream.framer_judges and not events.stream.counts_frame %}
-                // The judgment's refusal is the one way a header is lost:
-                // judged again, for the refusal it hands on.
-                Gathered::Lost { header } => {
-                    if let Err(error) = judge_header(header) {
-                        refuse_lost(header, error, &mut refused)
-                    }
-                }
+{% if events.stream.framer_judges %}
+                // The judgment's refusal, handed on with the header it
+                // refused: the header is decoded once, to judge it.
+                Gathered::Refused { header, refused: error } => refuse_lost(header, error, &mut refused),
 {% else %}
-                Gathered::Lost { header } => refuse_lost(header, &mut refused),
+                // No framer judges a header.
+                Gathered::Refused { refused: never, .. } => match never {},
+{% endif %}
+{% if events.stream.counts_frame %}
+                Gathered::Lost { header } => refuse_short(header, &mut refused),
+{% else %}
+                // A slot holds a header and every header states a frame, so
+                // no length loses the stream.
+                Gathered::Lost { .. } => {}
 {% endif %}
             },
         );
@@ -512,20 +513,14 @@ pub const FRAME_LENGTH: HeaderLength = HeaderLength {
 };
 
 {% set stream = events.stream %}
-{% if stream.framer_judges and not stream.counts_frame %}
+{% if stream.framer_judges %}
 /// The framer's judgment of a whole header: the framer is its header alone,
 /// so its decode of the header's bytes, which its field
 /// `{{ stream.judged_field }}` can refuse. The refusal is the stream's: it
-/// loses where the stream's frames start.
+/// loses where the stream's frames start, and the reader hands it on with the
+/// header, so a header is decoded once to judge it.
 fn judge_header(header: &[u8]) -> Result<(), CodecError> {
     {{ events.framer_type }}::decode(&mut SceCursor::new(header)).map(|_| ())
-}
-{% elif stream.framer_judges %}
-/// The framer's judgment of a whole header: the framer is its header alone,
-/// so its decode of the header's bytes, which its field
-/// `{{ stream.judged_field }}` can refuse.
-fn header_ok(header: &[u8]) -> bool {
-    {{ events.framer_type }}::decode(&mut SceCursor::new(header)).is_ok()
 }
 {% endif %}
 
@@ -552,8 +547,8 @@ where
     });
 }
 {% if stream.loses %}
+{% if stream.framer_judges %}
 
-{% if stream.framer_judges and not stream.counts_frame %}
 /// Hand `refused` the refusal of `header`, which the framer's decode refused
 /// with `error`: the stream lost where its frames start, and the instance
 /// closes.
@@ -569,11 +564,16 @@ where
         closes: true,
     });
 }
-{% else %}
-/// Hand `refused` the refusal of `header`, which lost where the stream's
-/// frames start: {% if stream.framer_judges %}the framer's decode refused it, or {% endif %}it states a frame shorter
-/// than itself. The instance closes.
-fn refuse_lost<R>(header: &[u8], refused: &mut R)
+{% endif %}
+{% if stream.counts_frame %}
+
+/// Hand `refused` the refusal of `header`, which states a frame shorter than
+/// itself: the stream lost where its frames start, and the instance closes.
+{% if stream.framer_judges %}
+/// The framer's judgment is not asked of such a header, so this decode is its
+/// one decode: a header the framer refuses is refused for that.
+{% endif %}
+fn refuse_short<R>(header: &[u8], refused: &mut R)
 where
     R: FnMut(&{{ pascal_name }}Refusal<'_>),
 {

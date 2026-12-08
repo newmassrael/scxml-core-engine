@@ -7250,3 +7250,26 @@ written as it was, and so is every C11 machine.
   where `frame` names no slot the pool holds lent or a text or a byte string of the value does not lie in that
   slot. Either way nothing is held. A row whose record holds no text or byte string is posted as the record it owns,
   whatever `frame` names.
+
+## A stream's reader hands on the refusal its framer's judgment made (ADR 0111, amendment of 2026-12-07)
+
+Landing: the commit that adds this section. A generated link refuses the same headers for the same reasons as
+before; what changes is that it decodes a header its framer refuses once, to judge it, where it used to decode it a
+second time to learn the reason. A consumer that calls the stream reader or the gathering reader itself rewrites
+its judgment.
+
+- **Rust: a judgment answers `Result<(), J>`.** `Deframe::feed` and `Deframe::stored` take
+  `FnMut(&[u8]) -> Result<(), J>` where they took `FnMut(&[u8]) -> bool`, and hand on the new
+  `sce_link_runtime::stream::Framed<'_, J>`: `Frame`, `Oversize`, `Refused { header, refused }` with the
+  judgment's `Err`, and `Lost { header }` for a length shorter than the header, of which the judgment is not asked.
+  `Read` is now `feed_unjudged`'s alone. `Gather::stream` takes the same judgment and hands on
+  `Gathered<'_, J>`, which gains `Refused { header, refused }`; `Gathered::Lost` is a short length or a slot that
+  holds no header. A consumer that judged by `bool` answers `Ok(())` for `true`; one with no judgment passes
+  `|_| Ok::<(), core::convert::Infallible>(())` and matches `Refused { refused, .. } => match refused {}`.
+- **C11: a judgment answers a status.** `sce_link_header_ok_fn` is now `sce_link_judge_fn`, returning `int`: 0
+  takes the header, any other value is the refusal. `sce_link_read_t` and `sce_link_gathered_t` gain `int refused`,
+  that value for a lost header the judgment refused and 0 otherwise. A judgment that returned `true` returns 0, and
+  a NULL judgment still judges no header.
+- **A generated link's judgment is `judge_header`** in both lanes (`<link>_judge_header` in C11), where a link whose
+  length counts the whole frame wrote `header_ok`; neither is public. A Rust link of such a framing refuses a short
+  length in `refuse_short` and a refused header in `refuse_lost`.

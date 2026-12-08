@@ -19,14 +19,17 @@
  * the slot's bytes, valid for the call); its header states a length past the
  * slot (SCE_LINK_READ_OVERSIZE): the boundary is known, so its bytes are read
  * past without being stored and the next frame is read as any other; or its
- * header is refused, by the framer or because it states a frame shorter than
- * itself (SCE_LINK_READ_LOST): no boundary is known to read on from, so the
- * stream is lost and nothing more of it is read, until the instance is closed.
+ * header is refused, by the framer's judgment or because it states a frame
+ * shorter than itself (SCE_LINK_READ_LOST): no boundary is known to read on
+ * from, so the stream is lost and nothing more of it is read, until the
+ * instance is closed. The judgment is asked once of each header, and what it
+ * refused is handed on with the header (`refused`): a caller learns why the
+ * stream was lost from what it is handed, and never judges the header again.
  *
  * What can lose the boundary is a fact of the document. A header no framer
- * judges is read with no judgment (`header_ok` NULL), and where its length
- * also counts what follows, every header states a frame: the reader then ends
- * no frame SCE_LINK_READ_LOST but where its caller breaks its contract. A slot
+ * judges is read with no judgment (`judge` NULL), and where its length also
+ * counts what follows, every header states a frame: the reader then ends no
+ * frame SCE_LINK_READ_LOST but where its caller breaks its contract. A slot
  * that cannot hold a header is the caller's to refuse before it takes a piece
  * of the stream: a piece taken and not read is lost with it.
  *
@@ -86,7 +89,10 @@ typedef enum {
      * its header. Its bytes are read past and not stored. */
     SCE_LINK_READ_OVERSIZE = 1,
     /* A header refused (`bytes`/`len`, empty where the slot holds no header):
-     * the stream has no boundary to read on from. */
+     * the stream has no boundary to read on from. `refused` is the
+     * judgment's refusal of it, or 0 where no judgment refused it: a header
+     * that states a frame shorter than itself, of which the judgment is not
+     * asked, or a slot that holds none. */
     SCE_LINK_READ_LOST = 2,
 } sce_link_read_kind_t;
 
@@ -95,12 +101,16 @@ typedef struct {
     const uint8_t *bytes;
     size_t len;
     size_t length;
+    /* Of a lost header the judgment refused, what the judgment answered,
+     * never 0; 0 of every other end. */
+    int refused;
 } sce_link_read_t;
 
-/* Judges a whole header: false is the framer's refusal of it. A reader handed
- * none (NULL) judges no header, as for a framer that reads past its header or
- * whose decode of one refuses none. */
-typedef bool (*sce_link_header_ok_fn)(void *ctx, const uint8_t *header, size_t len);
+/* Judges a whole header that states a frame: 0 takes it, and any other value
+ * is the framer's refusal of it, which the reader hands on with the header.
+ * A reader handed none (NULL) judges no header, as for a framer that reads
+ * past its header or whose decode of one refuses none. */
+typedef int (*sce_link_judge_fn)(void *ctx, const uint8_t *header, size_t len);
 
 /* Where a frame, an oversize frame or a lost header is handed. */
 typedef void (*sce_link_read_fn)(void *ctx, const sce_link_read_t *read);
@@ -197,19 +207,27 @@ static inline void sce_link_deframe_skipped(sce_link_deframe_t *stream, size_t n
  * `slot` where it asked for them: true, and what they ended in `*read`, or
  * false while the header or the frame is not whole. `slot` is the room the
  * instance receives into, at least a header long, whose length `slot_len` is
- * the most a frame holds, and `header_ok` judges a header once it is whole,
- * or none where it is NULL. */
+ * the most a frame holds, and `judge` judges a header once it is whole and
+ * states a frame, or none where it is NULL: what it refused is handed back in
+ * `read->refused`. */
 static inline bool sce_link_deframe_stored(sce_link_deframe_t *stream, const sce_link_header_length_t *length,
-                                           const uint8_t *slot, size_t slot_len, size_t n,
-                                           sce_link_header_ok_fn header_ok, void *ctx, sce_link_read_t *read) {
+                                           const uint8_t *slot, size_t slot_len, size_t n, sce_link_judge_fn judge,
+                                           void *ctx, sce_link_read_t *read) {
     size_t header = length->header;
     stream->held += n;
+    read->refused = 0;
     if (stream->want == 0u) {
         size_t total = 0u;
+        bool states;
         if (stream->held < header) {
             return false;
         }
-        if (!sce_link_frame_length(length, slot, &total) || (header_ok != NULL && !header_ok(ctx, slot, header))) {
+        states = sce_link_frame_length(length, slot, &total);
+        if (states && judge != NULL) {
+            /* The judgment is asked once of a header that states a frame. */
+            read->refused = judge(ctx, slot, header);
+        }
+        if (!states || read->refused != 0) {
             sce_link_deframe_lose(stream);
             read->kind = SCE_LINK_READ_LOST;
             read->bytes = slot;
@@ -245,14 +263,14 @@ static inline bool sce_link_deframe_stored(sce_link_deframe_t *stream, const sce
 /* Read `piece`, the next bytes of the stream, into `slot`, the room the
  * instance receives into, whose length is the most a frame holds, up to the
  * first thing handed to `each`: a whole frame, an oversize frame or a lost
- * header. `header_ok` judges each header once it is whole, or none where it
- * is NULL. Returns how many bytes of the piece were read: all of them where
- * nothing was handed on, and at least one of a piece that holds any, unless
- * the stream is lost, of which nothing is read. A frame handed on stays in the
- * slot until the next call. */
+ * header. `judge` judges each header once it is whole and states a frame, or
+ * none where it is NULL. Returns how many bytes of the piece were read: all of
+ * them where nothing was handed on, and at least one of a piece that holds
+ * any, unless the stream is lost, of which nothing is read. A frame handed on
+ * stays in the slot until the next call. */
 static inline size_t sce_link_deframe_step(sce_link_deframe_t *stream, const sce_link_header_length_t *length,
                                            uint8_t *slot, size_t slot_len, const uint8_t *piece, size_t piece_len,
-                                           sce_link_header_ok_fn header_ok, sce_link_read_fn each, void *ctx) {
+                                           sce_link_judge_fn judge, sce_link_read_fn each, void *ctx) {
     size_t header = length->header;
     size_t at = 0u;
     sce_link_read_t read;
@@ -263,6 +281,7 @@ static inline size_t sce_link_deframe_step(sce_link_deframe_t *stream, const sce
         read.bytes = slot;
         read.len = 0u;
         read.length = 0u;
+        read.refused = 0;
         each(ctx, &read);
         return at;
     }
@@ -276,7 +295,7 @@ static inline size_t sce_link_deframe_step(sce_link_deframe_t *stream, const sce
         }
         memcpy(slot + ask.at, piece + at, n);
         at += n;
-        if (sce_link_deframe_stored(stream, length, slot, slot_len, n, header_ok, ctx, &read)) {
+        if (sce_link_deframe_stored(stream, length, slot, slot_len, n, judge, ctx, &read)) {
             each(ctx, &read);
             return at;
         }
@@ -287,14 +306,14 @@ static inline size_t sce_link_deframe_step(sce_link_deframe_t *stream, const sce
 /* Read `piece`, the next bytes of the stream, into `slot`, the room the
  * instance receives into, whose length is the most a frame holds. Each whole
  * frame, each oversize frame and a lost header are handed to `each`, in the
- * stream's order. `header_ok` judges each header once it is whole, or none
- * where it is NULL. Nothing of a lost stream is read. */
+ * stream's order. `judge` judges each header once it is whole and states a
+ * frame, or none where it is NULL. Nothing of a lost stream is read. */
 static inline void sce_link_deframe_feed(sce_link_deframe_t *stream, const sce_link_header_length_t *length,
                                          uint8_t *slot, size_t slot_len, const uint8_t *piece, size_t piece_len,
-                                         sce_link_header_ok_fn header_ok, sce_link_read_fn each, void *ctx) {
-    size_t at = sce_link_deframe_step(stream, length, slot, slot_len, piece, piece_len, header_ok, each, ctx);
+                                         sce_link_judge_fn judge, sce_link_read_fn each, void *ctx) {
+    size_t at = sce_link_deframe_step(stream, length, slot, slot_len, piece, piece_len, judge, each, ctx);
     while (at < piece_len && !stream->lost) {
-        at += sce_link_deframe_step(stream, length, slot, slot_len, piece + at, piece_len - at, header_ok, each, ctx);
+        at += sce_link_deframe_step(stream, length, slot, slot_len, piece + at, piece_len - at, judge, each, ctx);
     }
 }
 

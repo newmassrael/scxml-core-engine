@@ -170,7 +170,7 @@ static inline size_t {{ prefix }}_pump_over(
     self->driver.ops->poll(self->driver.self, deadline_us);
 {% if events.stream %}
     sce_link_gather_stream(&self->gather, &self->deframe, &length, {{ snake_name }}_rx_pool_ops(), pool, fill,
-        self->driver.self, {{ (snake_name ~ "_header_ok") if events.stream.framer_judges else "NULL" }}, {{ snake_name }}_over_gathered, &reading);
+        self->driver.self, {{ (snake_name ~ "_judge_header") if events.stream.framer_judges else "NULL" }}, {{ snake_name }}_over_gathered, &reading);
 {% else %}
     sce_link_gather_datagrams(&self->gather, {{ snake_name }}_rx_pool_ops(), pool, fill, self->driver.self,
         {{ snake_name }}_over_gathered, &reading);
@@ -341,7 +341,7 @@ static inline bool {{ snake_name }}_over_gathered(void *ctx, const sce_link_gath
     }
 {% if events.stream %}
     {{ snake_name }}_refuse_header(reading->refused, reading->ctx, gathered->bytes, gathered->len{% if events.stream.loses %},
-        gathered->kind == SCE_LINK_GATHERED_LOST{% endif %});
+        gathered->kind == SCE_LINK_GATHERED_LOST{% endif %}{% if events.stream.framer_judges %}, gathered->refused{% endif %});
 {% else %}
     {{ snake_name }}_refuse(reading->refused, reading->ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
         {{ upper_name }}_REFUSAL_REASON_OVERSIZE, SCE_FORGE_CODEC_OK, 0u, NULL{% if events.loses_boundary %}, false{% endif %});

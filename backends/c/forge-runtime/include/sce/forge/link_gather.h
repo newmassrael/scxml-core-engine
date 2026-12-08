@@ -88,7 +88,9 @@ typedef enum {
      * kept; of datagrams nothing of it is handed on, and `len` is 0. */
     SCE_LINK_GATHERED_OVERSIZE = 1,
     /* A header refused (`bytes`/`len`, empty where a slot cannot hold a
-     * header): the stream has no boundary to read on from. */
+     * header): the stream has no boundary to read on from. `refused` is the
+     * judgment's refusal of it, or 0 where no judgment refused it, as of
+     * SCE_LINK_READ_LOST. */
     SCE_LINK_GATHERED_LOST = 2,
 } sce_link_gathered_kind_t;
 
@@ -103,6 +105,9 @@ typedef struct {
      * and kept from one delivery of it to the next: the delivery's to count
      * on, so that a frame handed on again goes on from where it stopped. */
     size_t *done;
+    /* Of a lost header the judgment refused, what the judgment answered,
+     * never 0; 0 of every other end. */
+    int refused;
 } sce_link_gathered_t;
 
 /* Where a frame, an oversize frame or a lost header is handed. Of a whole
@@ -174,6 +179,7 @@ static inline bool sce_link_gather_resume(sce_link_gather_t *gather, const sce_l
     gathered.len = gather->frame_len;
     gathered.length = gather->frame_len;
     gathered.done = &gather->done;
+    gathered.refused = 0;
     if (!each(ctx, &gathered)) {
         return false;
     }
@@ -207,6 +213,7 @@ static inline bool sce_link_gather_deliver(sce_link_gather_t *gather, const sce_
     gathered.len = whole;
     gathered.length = whole;
     gathered.done = &gather->done;
+    gathered.refused = 0;
     if (!each(ctx, &gathered)) {
         gather->blocked = true;
         gather->index = index;
@@ -218,9 +225,10 @@ static inline bool sce_link_gather_deliver(sce_link_gather_t *gather, const sce_
     return true;
 }
 
-/* Hand on what is no frame: an oversize frame or a lost header. */
+/* Hand on what is no frame: an oversize frame, or a lost header with the
+ * judgment's refusal of it (`refused`, 0 where no judgment refused it). */
 static inline void sce_link_gather_tell(sce_link_gathered_kind_t kind, const uint8_t *bytes, size_t len, size_t length,
-                                        sce_link_gathered_fn each, void *ctx) {
+                                        int refused, sce_link_gathered_fn each, void *ctx) {
     sce_link_gathered_t gathered;
     gathered.kind = kind;
     gathered.index = sce_slot_index_none();
@@ -228,6 +236,7 @@ static inline void sce_link_gather_tell(sce_link_gathered_kind_t kind, const uin
     gathered.len = len;
     gathered.length = length;
     gathered.done = NULL;
+    gathered.refused = refused;
     (void)each(ctx, &gathered);
 }
 
@@ -280,13 +289,13 @@ typedef enum {
 static inline sce_link_gather_ended_t sce_link_gather_read(sce_link_deframe_t *stream,
                                                            const sce_link_header_length_t *length, uint8_t *room,
                                                            size_t room_len, sce_forge_link_fill_fn fill, void *world,
-                                                           sce_link_header_ok_fn header_ok, sce_link_gathered_fn each,
+                                                           sce_link_judge_fn judge, sce_link_gathered_fn each,
                                                            void *ctx, size_t *whole) {
     sce_link_read_t read;
     if (length->header == 0u || room_len < length->header) {
         /* No header fits the slot, so no boundary is ever read. */
         sce_link_deframe_lose(stream);
-        sce_link_gather_tell(SCE_LINK_GATHERED_LOST, room, 0u, 0u, each, ctx);
+        sce_link_gather_tell(SCE_LINK_GATHERED_LOST, room, 0u, 0u, 0, each, ctx);
         return SCE_LINK_GATHER_ENDED_LOST;
     }
     for (;;) {
@@ -306,7 +315,7 @@ static inline sce_link_gather_ended_t sce_link_gather_read(sce_link_deframe_t *s
         if (got > ask.len) {
             got = ask.len;
         }
-        if (!sce_link_deframe_stored(stream, length, room, room_len, got, header_ok, ctx, &read)) {
+        if (!sce_link_deframe_stored(stream, length, room, room_len, got, judge, ctx, &read)) {
             continue;
         }
         if (read.kind == SCE_LINK_READ_FRAME) {
@@ -314,10 +323,10 @@ static inline sce_link_gather_ended_t sce_link_gather_read(sce_link_deframe_t *s
             return SCE_LINK_GATHER_ENDED_FRAME;
         }
         if (read.kind == SCE_LINK_READ_OVERSIZE) {
-            sce_link_gather_tell(SCE_LINK_GATHERED_OVERSIZE, read.bytes, read.len, read.length, each, ctx);
+            sce_link_gather_tell(SCE_LINK_GATHERED_OVERSIZE, read.bytes, read.len, read.length, 0, each, ctx);
             continue;
         }
-        sce_link_gather_tell(SCE_LINK_GATHERED_LOST, read.bytes, read.len, 0u, each, ctx);
+        sce_link_gather_tell(SCE_LINK_GATHERED_LOST, read.bytes, read.len, 0u, read.refused, each, ctx);
         return SCE_LINK_GATHER_ENDED_LOST;
     }
 }
@@ -327,9 +336,11 @@ static inline sce_link_gather_ended_t sce_link_gather_read(sce_link_deframe_t *s
  * for what `stream` asks for and writes it in the slot, and each whole frame
  * is handed to `each` in the slot it was read into, with the slot's index. A
  * frame whose header states a length past the slot is read past and handed on
- * as oversize, and a header `header_ok` refuses (none where it is NULL), or
- * one a slot cannot hold, loses the stream. `ctx` is handed to `header_ok`
- * and to `each`.
+ * as oversize. `judge` judges each header once it is whole and states a
+ * frame, and once only (none where it is NULL): a header it refuses loses the
+ * stream and is handed on with its refusal (`refused`), as a header that
+ * states a frame shorter than itself, or one a slot cannot hold, loses it with
+ * `refused` 0. `ctx` is handed to `judge` and to `each`.
  *
  * A frame an earlier pump's delivery stopped at is handed on again first, and
  * nothing is read while it still stops. The reading stops when the world has
@@ -339,8 +350,8 @@ static inline sce_link_gather_ended_t sce_link_gather_read(sce_link_deframe_t *s
  * (sce_link_gather_is_starved). */
 static inline void sce_link_gather_stream(sce_link_gather_t *gather, sce_link_deframe_t *stream,
                                           const sce_link_header_length_t *length, const sce_link_rx_pool_ops_t *ops,
-                                          void *pool, sce_forge_link_fill_fn fill, void *world,
-                                          sce_link_header_ok_fn header_ok, sce_link_gathered_fn each, void *ctx) {
+                                          void *pool, sce_forge_link_fill_fn fill, void *world, sce_link_judge_fn judge,
+                                          sce_link_gathered_fn each, void *ctx) {
     gather->starved = false;
     if (!sce_link_gather_resume(gather, ops, pool, each, ctx)) {
         return;
@@ -352,7 +363,7 @@ static inline void sce_link_gather_stream(sce_link_gather_t *gather, sce_link_de
         if (room == NULL) {
             return;
         }
-        switch (sce_link_gather_read(stream, length, room, room_len, fill, world, header_ok, each, ctx, &whole)) {
+        switch (sce_link_gather_read(stream, length, room, room_len, fill, world, judge, each, ctx, &whole)) {
         case SCE_LINK_GATHER_ENDED_FRAME:
             if (!sce_link_gather_deliver(gather, ops, pool, whole, each, ctx)) {
                 return;
@@ -399,7 +410,7 @@ static inline void sce_link_gather_datagrams(sce_link_gather_t *gather, const sc
             return;
         }
         if (length > room_len) {
-            sce_link_gather_tell(SCE_LINK_GATHERED_OVERSIZE, room, 0u, length, each, ctx);
+            sce_link_gather_tell(SCE_LINK_GATHERED_OVERSIZE, room, 0u, length, 0, each, ctx);
             continue;
         }
         if (!sce_link_gather_deliver(gather, ops, pool, length, each, ctx)) {
