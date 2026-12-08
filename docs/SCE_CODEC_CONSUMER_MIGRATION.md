@@ -6487,3 +6487,25 @@ carries a byte string as a field of its own; every other machine is generated as
 - **A text, and a byte string inside a record, a list or an optional value a row carries, are copied as before.**
 - **`<MACHINE>_DATA_LEN` is as it was**: sized for the JSON of every row's record, a byte string at up to six bytes
   of text for each of its own.
+
+## The encoded length of a body is held to the body's largest frame (ADR 0065 §6 R9)
+
+Landing: the commit that adds this section. No byte any codec writes or reads changes, and no diagnostic code is
+added.
+
+- **A field an `<sce:embed sce:length-from>` names no longer makes its codec one that may fail where it holds the
+  body's largest frame.** The largest frame is the body's codec's fields at their full width, a gated one as if it
+  were there, the widest arm of a variant, each byte string, text and list at its bound, and each codec it holds in
+  turn. A one-byte length before a body of at most 255 bytes refuses nothing, and its generated encode writes the
+  length with no check.
+- **A document that declared `sce:encode-may-fail="true"` for such a length alone is refused**
+  (`codec/encode-may-fail-without-refusal`). Drop the declaration, and remove the `?` or `.expect(..)` at the
+  codec's `encode_to_vec` call sites, as the first section says; a codec that holds it and declared for it alone is
+  named the same way.
+- **A length its body may be past is refused as before where the document declares nothing**
+  (`codec/undeclared-encode-refusal`), and the message now says why: the number of bytes the body may encode to
+  ("the body it counts encodes to as many as 256 bytes"), or the field of the body that states no bound ("field
+  'rest' (sce:bit-size="tail") has no sce:max-size"). State the bound on that field, widen the length, or keep the
+  declaration.
+- Of SCE's own documents none changes its declaration. The conformance fixture `codec_encoded_length_checked` holds
+  its length in one byte where it held it in two, so that a body past the field is one a case reaches.

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A record of two bytes and the rest of its frame, of which there are at most
+  252 bytes: every frame of it is 2 to 254 bytes long.
+
+  The record `embed_length_bound` writes a one-byte size before. Its largest
+  frame is what bounds that size (docs/adr/0065 §6 R9).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="bounded_body">
+  <datamodel>
+    <sce:field id="a" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="b" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+    <sce:field id="rest" sce:type="bytes" sce:byte="2" sce:bit-size="tail" sce:max-size="252"/>
+  </datamodel>
+</scxml>

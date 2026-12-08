@@ -343,15 +343,36 @@ fn payload_bytes(field: &CodecField, fields: &[CodecField]) -> Result<u64, Unbou
 
 /// The bound of the codec the import `alias` names, held at `site`.
 fn body_bytes(codec: &SizedCodec, site: &str, alias: &str) -> Result<u64, Unbounded> {
-    match codec.imports.get(alias) {
-        Some(SizedImport::Codec(body)) => {
-            largest_encoded_bytes(body).map_err(|inner| Unbounded::Within {
-                site: site.to_string(),
-                alias: alias.to_string(),
-                inner: Box::new(inner),
-            })
-        }
-        _ => Err(Unbounded::Unresolved {
+    let held = match codec.imports.get(alias) {
+        Some(SizedImport::Codec(body)) => Some(largest_encoded_bytes(body)),
+        _ => None,
+    };
+    held_bytes(site, alias, held)
+}
+
+/// What the codec that holds the import `alias` at `site` reads of the
+/// import's bound: `held` is [`largest_encoded_bytes`] of the codec the alias
+/// names, or `None` where the alias names no codec the build could read, one
+/// that closes a cycle of imports among them. A codec it holds having no bound,
+/// it has none either, and says through which site.
+///
+/// The one reading of a held codec's bound: the size of a codec that holds
+/// another (`body_bytes`) and the bound of a length that counts a body
+/// (`codec_totality`, docs/adr/0065 §6 R9) both answer through it, so the two
+/// name an unbounded body with one sentence.
+pub fn held_bytes(
+    site: &str,
+    alias: &str,
+    held: Option<Result<u64, Unbounded>>,
+) -> Result<u64, Unbounded> {
+    match held {
+        Some(Ok(bytes)) => Ok(bytes),
+        Some(Err(inner)) => Err(Unbounded::Within {
+            site: site.to_string(),
+            alias: alias.to_string(),
+            inner: Box::new(inner),
+        }),
+        None => Err(Unbounded::Unresolved {
             site: site.to_string(),
             alias: alias.to_string(),
         }),

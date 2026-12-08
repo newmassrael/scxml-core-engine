@@ -24,13 +24,17 @@
 //! list's bound ([`list_bound`], docs/adr/0065 §6 R2). Nor is a bounded `bytes`
 //! or `string` field: its source presents a `Bytes` or `Text` within the field's
 //! bound, so a length derived from it fits what that bound fits
-//! ([`byte_bound`], docs/adr/0077 §3).
+//! ([`byte_bound`], docs/adr/0077 §3). Nor is the encoded length of a body
+//! (`sce:length-from`) whose codec has a largest frame its field holds: the
+//! frame a body encodes to is no longer than its codec's largest
+//! ([`Imports::codec_largest_encoded_bytes`], docs/adr/0065 §6 R9).
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::forge::codec_roles::{self, CodecRoles, Derivation, ElementId, InputImports, Role};
+use crate::forge::codec_size::{self, Unbounded};
 use crate::forge::encode_plan::{CborItem, CborRecord, CborShape};
 use crate::forge::error::{ForgeError, ValidationError};
 use crate::forge::generator::ImportContext;
@@ -196,6 +200,13 @@ impl Totality {
 pub trait Imports: InputImports {
     /// Whether the encode of the codec imported as `alias` can refuse.
     fn codec_may_fail(&mut self, alias: &str) -> bool;
+    /// The most bytes any value of the codec imported as `alias` encodes to,
+    /// or why it has no such number: [`codec_size::largest_encoded_bytes`], the
+    /// one statement of a codec's largest frame that refuses where it cannot
+    /// be sure. `None` where the alias names no codec the build could read,
+    /// one that closes a cycle of imports among them. What the encoded length
+    /// of a body is bounded by (docs/adr/0065 §6 R9).
+    fn codec_largest_encoded_bytes(&mut self, alias: &str) -> Option<Result<u64, Unbounded>>;
     /// The enums, records and unions the codec's aliases name, each record and
     /// union in the scope of its own document, as the one type grammar reads
     /// them: what a CBOR entry's shape is read in
@@ -232,6 +243,13 @@ impl Imports for Resolved<'_> {
         self.0
             .iter()
             .any(|i| i.alias == alias && i.kind == "codec" && i.codec_source_can_refuse)
+    }
+
+    fn codec_largest_encoded_bytes(&mut self, alias: &str) -> Option<Result<u64, Unbounded>> {
+        self.0
+            .iter()
+            .find(|i| i.alias == alias && i.kind == "codec")
+            .and_then(|i| i.codec_largest_encoded_bytes.clone())
     }
 
     fn type_scope(&mut self) -> TypeScope {
@@ -348,41 +366,81 @@ pub fn analyse(m: &CodecModel, imports: &mut dyn Imports) -> Totality {
 
 // ── Positional ────────────────────────────────────────────────────────
 
-/// The largest value a derived number can take, or `None` when what it
-/// measures is unbounded in the abstract syntax.
-fn number_bound(m: &CodecModel, by: &Derivation) -> Option<u64> {
+/// Why a derived number has no largest value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum NoBound {
+    /// What it measures states no bound in its type: a byte string or a text
+    /// with no `sce:max-size`, a list with no `max-count`.
+    Unstated,
+    /// A body it is the encoded length of has no largest frame, for the reason
+    /// its codec's size gives ([`codec_size::held_bytes`]).
+    Body(Unbounded),
+}
+
+/// The largest value a derived number can take, or why what it measures is
+/// unbounded in the abstract syntax.
+fn number_bound(
+    m: &CodecModel,
+    by: &Derivation,
+    imports: &mut dyn Imports,
+) -> Result<u64, NoBound> {
+    let stated = |bound: Option<u64>| bound.ok_or(NoBound::Unstated);
     match by {
         // A list is counted against its bound before its count is derived, so
         // the count never exceeds the largest of the bounds it is shared by. A
         // list with no bound leaves the count unbounded.
-        Derivation::CountOf { lists } => lists
-            .iter()
-            .map(|id| {
-                m.fields
-                    .iter()
-                    .find(|f| &f.id == id)
-                    .and_then(|f| list_bound(f, &m.fields))
-            })
-            .collect::<Option<Vec<u64>>>()?
-            .into_iter()
-            .max(),
+        Derivation::CountOf { lists } => stated(
+            lists
+                .iter()
+                .map(|id| {
+                    m.fields
+                        .iter()
+                        .find(|f| &f.id == id)
+                        .and_then(|f| list_bound(f, &m.fields))
+                })
+                .collect::<Option<Vec<u64>>>()
+                .and_then(|counted| counted.into_iter().max()),
+        ),
         // An input is one bit (docs/adr/0065 §6 R4a).
-        Derivation::BoundInput { .. } => Some(1),
+        Derivation::BoundInput { .. } => Ok(1),
         // A length is the content's, which its type holds within its bound
         // (docs/adr/0077 §3), less the offset the wire subtracts. A content
         // without such a bound leaves the number unbounded.
-        Derivation::LengthOf { contents } => contents
-            .iter()
-            .map(|c| {
-                m.fields
+        Derivation::LengthOf { contents } => stated(
+            contents
+                .iter()
+                .map(|c| {
+                    m.fields
+                        .iter()
+                        .find(|f| f.id == c.field)
+                        .and_then(|f| byte_bound(f, &m.fields))
+                        .and_then(|b| b.max?.checked_add_signed(-i64::from(c.arith)))
+                })
+                .collect::<Option<Vec<u64>>>()
+                .and_then(|carried| carried.into_iter().max()),
+        ),
+        // An encoded length is the frame the body's codec writes, which is no
+        // longer than the largest frame of that codec (docs/adr/0065 §6 R9):
+        // the largest of them where several bodies share the number. A body
+        // whose codec has no largest frame leaves the number unbounded, and
+        // says which of its fields does.
+        Derivation::EncodedLengthOf { bodies } => {
+            let mut largest = 0u64;
+            for body in bodies {
+                let alias = m
+                    .fields
                     .iter()
-                    .find(|f| f.id == c.field)
-                    .and_then(|f| byte_bound(f, &m.fields))
-                    .and_then(|b| b.max?.checked_add_signed(-i64::from(c.arith)))
-            })
-            .collect::<Option<Vec<u64>>>()
-            .and_then(|carried| carried.into_iter().max()),
-        _ => None,
+                    .find(|f| &f.id == body)
+                    .and_then(|f| f.embed_body_alias.as_deref())
+                    .ok_or(NoBound::Unstated)?;
+                let held = imports.codec_largest_encoded_bytes(alias);
+                let bytes = codec_size::held_bytes(&format!("field '{body}'"), alias, held)
+                    .map_err(NoBound::Body)?;
+                largest = largest.max(bytes);
+            }
+            Ok(largest)
+        }
+        _ => Err(NoBound::Unstated),
     }
 }
 
@@ -710,7 +768,7 @@ fn positional(m: &CodecModel, imports: &mut dyn Imports, out: &mut Vec<Refusal>)
     // (docs/adr/0065 §6 R2, `list_bound`).
     for (id, by) in roles.derived() {
         for derivation in by {
-            derived(m, &roles, id, derivation, out);
+            derived(m, &roles, id, derivation, &mut *imports, out);
         }
     }
 
@@ -799,6 +857,7 @@ fn derived(
     roles: &CodecRoles,
     id: &ElementId,
     by: &Derivation,
+    imports: &mut dyn Imports,
     out: &mut Vec<Refusal>,
 ) {
     let element = id.to_string();
@@ -921,7 +980,18 @@ fn derived(
         );
     }
 
-    let bound = number_bound(m, by);
+    let measured = number_bound(m, by, imports);
+    let bound = measured.as_ref().ok().copied();
+    // What an encoded length is past its carrier by: the largest frame of the
+    // body it counts, or why the body has none (docs/adr/0065 §6 R9). Any
+    // other number is past it by a bound its content does not state.
+    let past = |carrier: String| match (&measured, by) {
+        (Err(NoBound::Body(why)), _) => format!("{carrier}: {why}"),
+        (Ok(most), Derivation::EncodedLengthOf { .. }) => {
+            format!("{carrier}: the body it counts encodes to as many as {most} bytes")
+        }
+        _ => carrier,
+    };
     let free = always == 0 && gated_count >= 1;
     match id {
         ElementId::Field(name) => {
@@ -937,12 +1007,12 @@ fn derived(
                     out,
                     RefusalKind::LengthOutOfRange,
                     &element,
-                    match largest {
+                    past(match largest {
                         Some(n) => {
                             format!("the number may be past {n}, the largest its field holds")
                         }
                         None => "the number may be one its field's type does not hold".to_string(),
-                    },
+                    }),
                 );
             }
             // A stated length a group holds is on the side where its content
@@ -963,10 +1033,10 @@ fn derived(
                     out,
                     RefusalKind::LengthOutOfRange,
                     &element,
-                    format!(
+                    past(format!(
                         "the number may be past {}, the largest its {width} bits hold",
                         mask_of(width)
-                    ),
+                    )),
                 );
             }
         }
@@ -1164,6 +1234,9 @@ mod tests {
         fn codec_may_fail(&mut self, _alias: &str) -> bool {
             false
         }
+        fn codec_largest_encoded_bytes(&mut self, _alias: &str) -> Option<Result<u64, Unbounded>> {
+            None
+        }
         fn type_scope(&mut self) -> TypeScope {
             TypeScope::default()
         }
@@ -1265,6 +1338,9 @@ mod tests {
     impl Imports for Scoped {
         fn codec_may_fail(&mut self, _alias: &str) -> bool {
             false
+        }
+        fn codec_largest_encoded_bytes(&mut self, _alias: &str) -> Option<Result<u64, Unbounded>> {
+            None
         }
         fn type_scope(&mut self) -> TypeScope {
             self.0.clone()
@@ -1750,6 +1826,12 @@ mod tests {
             fn codec_may_fail(&mut self, alias: &str) -> bool {
                 alias == "inner"
             }
+            fn codec_largest_encoded_bytes(
+                &mut self,
+                _alias: &str,
+            ) -> Option<Result<u64, Unbounded>> {
+                None
+            }
             fn type_scope(&mut self) -> TypeScope {
                 TypeScope::default()
             }
@@ -1770,6 +1852,252 @@ mod tests {
                 .map(|r| (r.kind, r.element.as_str()))
                 .collect::<Vec<_>>(),
             vec![(RefusalKind::Child, "body")]
+        );
+    }
+
+    /// The imports of a codec whose aliases name the codecs of `0`, each
+    /// resolved for its size by hand, and none of whose encode refuses.
+    struct Held(std::collections::BTreeMap<String, codec_size::SizedCodec>);
+
+    impl InputImports for Held {
+        fn flag_binds(&mut self, _alias: &str) -> Vec<FlagBind> {
+            Vec::new()
+        }
+        fn says_input(&mut self, _alias: &str, _input: &str) -> bool {
+            false
+        }
+        fn says_input_partly(&mut self, _alias: &str, _input: &str) -> bool {
+            false
+        }
+        fn entry_shape(&mut self, _alias: &str) -> Option<codec_roles::EntryShape> {
+            None
+        }
+    }
+
+    impl Imports for Held {
+        fn codec_may_fail(&mut self, _alias: &str) -> bool {
+            false
+        }
+        fn codec_largest_encoded_bytes(&mut self, alias: &str) -> Option<Result<u64, Unbounded>> {
+            self.0.get(alias).map(codec_size::largest_encoded_bytes)
+        }
+        fn type_scope(&mut self) -> TypeScope {
+            TypeScope::default()
+        }
+    }
+
+    /// The codec of `xml` resolved for its size, each alias of `imports` naming
+    /// the codec beside it.
+    fn sized(xml: &str, imports: Vec<(&str, codec_size::SizedCodec)>) -> codec_size::SizedCodec {
+        codec_size::SizedCodec {
+            model: model(xml),
+            imports: imports
+                .into_iter()
+                .map(|(alias, held)| {
+                    (
+                        alias.to_string(),
+                        codec_size::SizedImport::Codec(Box::new(held)),
+                    )
+                })
+                .collect(),
+            scope: TypeScope::default(),
+        }
+    }
+
+    /// The imports of a codec that holds `held` as `body_codec`.
+    fn holding(held: codec_size::SizedCodec) -> Held {
+        Held([("body_codec".to_string(), held)].into_iter().collect())
+    }
+
+    /// Two bytes and the rest of the frame, the rest as `rest` bounds it: the
+    /// record a one-byte size is written before.
+    fn record(rest: &str) -> codec_size::SizedCodec {
+        sized(
+            &format!(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                           sce:kind="codec" name="t"><datamodel>
+                     <sce:field id="a" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+                     <sce:field id="b" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+                     <sce:field id="rest" sce:type="bytes" sce:byte="2" sce:bit-size="tail" {rest}/>
+                   </datamodel></scxml>"#
+            ),
+            Vec::new(),
+        )
+    }
+
+    /// A codec whose field `len`, declared as `len` says, is the encoded length
+    /// of the body it holds as `body_codec` (`sce:length-from`).
+    fn counting(len: &str) -> CodecModel {
+        model(&format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                       sce:kind="codec" name="t">
+                 <sce:import kind="codec" src="body.scxml" as="body_codec"/>
+                 <datamodel>
+                 <sce:field id="len" {len} sce:byte="0"/>
+                 <sce:embed id="body" type="body_codec" sce:byte="1" sce:length-from="len"/>
+               </datamodel></scxml>"#
+        ))
+    }
+
+    const ONE_BYTE: &str = r#"sce:type="uint8" sce:bit-size="8""#;
+
+    /// The reasons the encode of `m` is refused at `len` for, as out of range.
+    fn out_of_range(m: &CodecModel, imports: &mut dyn Imports) -> Vec<String> {
+        analyse(m, imports)
+            .refusals()
+            .iter()
+            .filter(|r| r.kind == RefusalKind::LengthOutOfRange && r.element == "len")
+            .map(|r| r.reason.clone())
+            .collect()
+    }
+
+    /// docs/adr/0065 §6 R9: the encoded length of a body is no more than the
+    /// largest frame of the body's codec, so a field that holds that many
+    /// refuses none, and one that holds a byte fewer refuses, saying how many
+    /// the body encodes to.
+    ///
+    /// Turns red where `number_bound` answers an encoded length with no bound
+    /// (the rows that fit), where it answers less than the codec's largest
+    /// frame (the row one past), or where `number_fits` admits a bound past
+    /// the field.
+    #[test]
+    fn an_encoded_length_is_held_to_the_largest_frame_of_its_body() {
+        let parent = counting(ONE_BYTE);
+        // Two bytes and a rest of 252 are 254, and of 253 are 255, the largest
+        // one byte says; a rest of 254 makes 256.
+        for rest in [1u64, 252, 253] {
+            let mut imports = holding(record(&format!(r#"sce:max-size="{rest}""#)));
+            assert!(
+                analyse(&parent, &mut imports).is_total(),
+                "a rest of {rest}: {:?}",
+                out_of_range(&parent, &mut imports)
+            );
+        }
+        let mut imports = holding(record(r#"sce:max-size="254""#));
+        assert_eq!(
+            analyse(&parent, &mut imports)
+                .refusals()
+                .iter()
+                .map(|r| (r.kind, r.element.as_str(), r.reason.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(
+                RefusalKind::LengthOutOfRange,
+                "len",
+                "the number may be past 255, the largest its field holds: the body it counts \
+                 encodes to as many as 256 bytes"
+            )]
+        );
+    }
+
+    /// A body whose codec has no largest frame leaves its encoded length with
+    /// no bound, as it was before the body's size was asked, and the refusal
+    /// says through which field of which codec the size is lost.
+    ///
+    /// Turns red where `number_bound` takes a body with no bound as one of no
+    /// bytes, or where `derived` drops the reason the size gives.
+    #[test]
+    fn an_encoded_length_of_a_body_with_no_largest_frame_is_refused_by_name() {
+        let parent = counting(ONE_BYTE);
+        assert_eq!(
+            out_of_range(&parent, &mut holding(record(""))),
+            vec![
+                "the number may be past 255, the largest its field holds: field 'body' holds \
+                 'body_codec', whose own size is unbounded: field 'rest' (sce:bit-size=\"tail\") \
+                 has no sce:max-size"
+                    .to_string()
+            ]
+        );
+        // An alias that names no codec the build could read, a codec that
+        // holds itself among them, has no largest frame either.
+        let unread = out_of_range(&parent, &mut NoImports);
+        assert_eq!(unread.len(), 1, "{unread:?}");
+        assert!(
+            unread[0].starts_with(
+                "the number may be past 255, the largest its field holds: field 'body' names \
+                 the import 'body_codec'"
+            ) && unread[0].contains("closes a cycle of imports"),
+            "{unread:?}"
+        );
+    }
+
+    /// A 64-bit length holds every encoded length (docs/adr/0065 §5), whatever
+    /// its body's bound, and a narrower one is held to what its encoding
+    /// carries.
+    #[test]
+    fn an_encoded_length_in_a_64_bit_field_asks_nothing_of_its_body() {
+        let wide = counting(r#"sce:type="uint64" sce:bit-size="vle""#);
+        assert!(analyse(&wide, &mut holding(record(""))).is_total());
+        assert!(analyse(&wide, &mut NoImports).is_total());
+        let two_bytes = counting(r#"sce:type="uint16" sce:bit-size="16""#);
+        assert!(analyse(&two_bytes, &mut holding(record(r#"sce:max-size="65533""#))).is_total());
+        assert_eq!(
+            out_of_range(&two_bytes, &mut holding(record(r#"sce:max-size="65534""#))),
+            vec![
+                "the number may be past 65535, the largest its field holds: the body it counts \
+                 encodes to as many as 65536 bytes"
+                    .to_string()
+            ]
+        );
+    }
+
+    /// The largest frame of a body is counted through what it holds: a field a
+    /// gate may leave out at its full width, and a codec it holds at that
+    /// codec's own largest frame.
+    ///
+    /// Turns red where the bound of a body leaves out a gated field or a held
+    /// codec (the count below is then short), or where the analysis reads a
+    /// figure other than `codec_size::largest_encoded_bytes`.
+    #[test]
+    fn an_encoded_length_counts_a_gated_field_and_a_held_codec_at_their_largest() {
+        // One byte of kind and a rest of at most `rest`.
+        let leaf = |rest: u64| {
+            sized(
+                &format!(
+                    r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                               sce:kind="codec" name="t"><datamodel>
+                         <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+                         <sce:field id="rest" sce:type="bytes" sce:byte="1" sce:bit-size="tail"
+                                    sce:max-size="{rest}"/>
+                       </datamodel></scxml>"#
+                ),
+                Vec::new(),
+            )
+        };
+        // One byte of flags, two of a sequence number a flag gates, and the
+        // leaf: 1 + 2 + (1 + rest).
+        let nested = |rest: u64| {
+            sized(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                           sce:kind="codec" name="t">
+                     <sce:import kind="codec" src="leaf.scxml" as="leaf"/>
+                     <datamodel>
+                     <sce:flags id="flags" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+                       <sce:flag name="has_seq" bit="0"/>
+                     </sce:flags>
+                     <sce:field id="seq" sce:type="uint16" sce:byte="1" sce:bit-size="16"
+                                sce:present-if="flags.has_seq"/>
+                     <sce:embed id="inner" type="leaf" sce:byte="3"/>
+                   </datamodel></scxml>"#,
+                vec![("leaf", leaf(rest))],
+            )
+        };
+        let parent = counting(ONE_BYTE);
+        let by = Derivation::EncodedLengthOf {
+            bodies: vec!["body".to_string()],
+        };
+        assert_eq!(
+            number_bound(&parent, &by, &mut holding(nested(10))),
+            Ok(1 + 2 + 1 + 10)
+        );
+        // 1 + 2 + 1 + 251 is 255, which one byte says, and one more is not.
+        assert!(analyse(&parent, &mut holding(nested(251))).is_total());
+        assert_eq!(
+            out_of_range(&parent, &mut holding(nested(252))),
+            vec![
+                "the number may be past 255, the largest its field holds: the body it counts \
+                 encodes to as many as 256 bytes"
+                    .to_string()
+            ]
         );
     }
 

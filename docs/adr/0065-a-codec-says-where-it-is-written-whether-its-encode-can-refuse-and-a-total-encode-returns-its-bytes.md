@@ -633,6 +633,53 @@ tree, and the declarations it makes untrue are removed in the same commit, as §
   inside the step, so `Judging::lawful` still holds the list to the number of entries it judged; a scan that judges
   is the scan that counts and one call for each entry it counts. What a frame reads and refuses does not move.
 
+- **R9, the encoded length of a body.** *Added 2026-12-08, from a consumer's document.* A field an embedded body is
+  read from the length of (`sce:length-from`) holds how many bytes the body encodes to, and the analysis took that
+  number as one with no bound: `number_bound` had no arm for `Derivation::EncodedLengthOf`, so a field narrower than
+  64 bits refused `LengthOutOfRange` whatever the body was. The consumer's one-byte size before a record of two bytes
+  and a byte string of at most 252 was refused as one that "may be past 255", and its document had to declare
+  `may-fail` for a refusal no value reaches.
+
+  The number has a bound, and it is not a new one. A frame a codec encodes is no longer than the codec's largest
+  frame, which `codec_size::largest_encoded_bytes` answers for the size of a log's slot (ADR 0062, step 6a), and
+  answers only where it is sure:
+  - a field at its full width, a VLE and a QUIC variable-length integer at the longest their width takes;
+  - a field or a body a gate may leave out as if it were there, and the widest arm of a variant, an arm a build
+    feature gates among them;
+  - a byte string, a text and a list at the bound its type holds (R1, R2), a chain at its depth, each entry at its
+    codec's largest frame;
+  - the padding a `sce:dma-burst-align` codec fills up to its payload;
+  - a codec it holds at that codec's own largest frame, read the same way;
+  - no number where a field states no bound, where an import is not a document the build reads, or where the imports
+    close a cycle, and then the name of the field or the import that leaves it so.
+  The bound is never below a frame the body's source can present, on the premise of R1 and R2: the source holds each
+  bounded thing in a type that cannot exceed its bound. It may be above the longest frame (two fields no value holds
+  together count both), which costs a check and never a wrong byte.
+
+  `Imports::codec_largest_encoded_bytes` asks it of the body's codec, and `number_bound` takes it for an encoded
+  length, the largest of them where several bodies share the number. Both routes to the analysis answer from the one
+  function. The generation route reads `ImportContext::codec_largest_encoded_bytes`, which
+  `validate_and_enrich_imports` fills beside `codec_source_can_refuse`; the route that reads a document with its
+  imports unresolved (`UnresolvedImports`) reads the import where it is asked. A length whose field holds the bound
+  is no refusal, and the plan writes it with nothing checked (`Narrow::Cast`). One whose field does not, or whose
+  body has no largest frame, is refused as before, and the refusal now says which: "the body it counts encodes to as
+  many as 256 bytes", or the field of the body that states no bound, in the words a size is refused in
+  (`codec_size::Unbounded`). `codec_size::held_bytes` is the one sentence for a held codec with no size, for the
+  report of a size and for this refusal. No diagnostic code is added.
+
+  - No document of the tree declared `may-fail` for this refusal alone, so none loses its declaration.
+    `codec_quic_varint_positions` keeps its own for the varint its value presents, and its encode loses the check of
+    `inner_len`, which a body of two bytes never reached.
+  - `codec_encoded_length_checked` held the refusal in a 16-bit field before a body of at most 511 bytes. This step
+    would have left it a codec that refuses for its body alone, and the kind without a case that reaches it (Law 3).
+    Its length is now one byte: the catalog holds a body of 255 bytes, the most the byte says, and refuses one of 257
+    before a byte is written.
+  - The figure a profile sizes a frame's storage by (`ImportContext::codec_max_bytes`, a generated
+    `MAX_ENCODED_BYTES`) is another number and stays one. It takes a default where a field states no bound and it
+    saturates, so it is no bound of a frame, and the analysis does not read it. A reader that needs a bound and reads
+    that figure (the size an algorithm's call of an encode is judged by, ADR 0205) is to read the one above; that is
+    left to that reader's own landing.
+
 A source made of refined types cannot be refused, but the refinement leaves the trait shape alone. A consumer that
 implements `XSource` on its own type returns refined values from the same accessors.
 

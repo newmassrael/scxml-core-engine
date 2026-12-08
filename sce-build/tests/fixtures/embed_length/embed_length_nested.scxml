@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A one-byte size before a body that holds a field a flag may leave out and a
+  codec of its own (docs/adr/0065 §6 R9).
+
+  The largest frame of `nested_body` is 255 bytes, the most one byte says, so
+  the encode refuses no value. One byte more in `nested_leaf` and it would.
+
+  Wire shape: `len` (8 bits), then `len` bytes of the body.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="embed_length_nested">
+  <sce:import src="nested_body.scxml" kind="codec" as="nested_body"/>
+  <datamodel>
+    <sce:field id="len" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:embed id="body" type="nested_body" sce:byte="1" sce:length-from="len"/>
+  </datamodel>
+</scxml>

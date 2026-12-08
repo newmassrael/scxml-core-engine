@@ -9396,6 +9396,20 @@ impl forge::codec_totality::Imports for UnresolvedImports<'_> {
         .unwrap_or(false)
     }
 
+    fn codec_largest_encoded_bytes(
+        &mut self,
+        alias: &str,
+    ) -> Option<Result<u64, forge::codec_size::Unbounded>> {
+        with_resolved_import_codec(alias, self.imports, self.base_dir, self.visited, |inner| {
+            Some(forge::codec_size::largest_encoded_bytes(&sized_codec(
+                inner.model,
+                inner.imports,
+                inner.base_dir,
+                inner.visited,
+            )))
+        })
+    }
+
     fn type_scope(&mut self) -> forge::value_type::TypeScope {
         forge::import_source::type_scope(self.imports, self.base_dir)
     }
@@ -10001,6 +10015,15 @@ fn validate_and_enrich_imports(
                     &inner_base,
                     &mut refuse_visited,
                 );
+                // docs/adr/0065 §6 R9: the largest frame of the import, which a
+                // parent that counts a body of it (`sce:length-from`) holds the
+                // count to. A fresh walk, so the cycle guard starts as the
+                // other walks' did.
+                let mut sized_visited: HashSet<PathBuf> = HashSet::new();
+                sized_visited.insert(source.path.clone());
+                ctx.codec_largest_encoded_bytes = Some(forge::codec_size::largest_encoded_bytes(
+                    &sized_codec(cm, &parsed.imports, &inner_base, &mut sized_visited),
+                ));
                 // ADR 0065 §6 R4a: the inputs the import's value says, which
                 // its encode takes no argument for.
                 let mut inputs_visited: HashSet<PathBuf> = HashSet::new();

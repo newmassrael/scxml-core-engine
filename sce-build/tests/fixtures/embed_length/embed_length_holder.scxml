@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A codec that holds `embed_length_bound` (docs/adr/0065 §6 R9).
+
+  Whether a held codec's encode can refuse is computed from the held codec's
+  own document, with its imports read where the question is asked. The held
+  codec's one-byte size holds every frame of its body, so it refuses nothing,
+  and neither does this codec, which states no `sce:encode-may-fail`.
+
+  Wire shape: `kind` (8 bits), then the held codec's frame.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="embed_length_holder">
+  <sce:import src="embed_length_bound.scxml" kind="codec" as="embed_length_bound"/>
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:embed id="held" type="embed_length_bound" sce:byte="1"/>
+  </datamodel>
+</scxml>

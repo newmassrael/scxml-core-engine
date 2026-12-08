@@ -1,0 +1,111 @@
+# Mutation cases for "an encoded length is held to its body's largest frame".
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/an_encoded_length_is_held_to_its_bodys_largest_frame.cases`.
+#
+# The field an embedded body is read from the length of (`sce:length-from`)
+# holds how many bytes the body encodes to, and that number is no larger than
+# the largest frame of the body's codec (docs/adr/0065 §6 R9). The totality
+# analysis asks `codec_size::largest_encoded_bytes` of the body's codec through
+# `Imports::codec_largest_encoded_bytes`, on both routes that resolve a codec's
+# imports, and refuses a length only where its field does not hold the bound or
+# the body has none. Each case takes one piece of that away. The analysis's own
+# tests (`forge::codec_totality`) and the documents of
+# `sce-build/tests/fixtures/embed_length/` refuse each.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --lib --test an_encoded_length_is_held_to_its_bodys_largest_frame
+mutation_targets sce-build/src/forge/codec_totality.rs sce-build/src/lib.rs
+mutation_oracles sce-build/src/forge/codec_totality.rs sce-build/tests/an_encoded_length_is_held_to_its_bodys_largest_frame.rs
+
+# The defect this landing repays: an encoded length is past every field
+# narrower than 64 bits, whatever its body. Killed by
+# `an_encoded_length_is_held_to_the_largest_frame_of_its_body` and
+# `a_size_that_holds_every_frame_of_its_body_refuses_nothing`.
+mutation_case "an encoded length is as large as a number is" <<'PY'
+edit("sce-build/src/forge/codec_totality.rs",
+     r'''                largest = largest.max(bytes);''',
+     r'''                largest = largest.max(bytes).max(u64::MAX);''')
+PY
+
+# The other way: the bound is of no bytes, so no field is too narrow. Killed
+# by the rows one byte past the field
+# (`a_size_one_byte_short_of_its_bodys_largest_frame_is_refused`).
+mutation_case "an encoded length is of no bytes" <<'PY'
+edit("sce-build/src/forge/codec_totality.rs",
+     r'''                largest = largest.max(bytes);''',
+     r'''                largest = largest.min(bytes);''')
+PY
+
+# A body whose codec has no largest frame is read as one of no bytes: the
+# unsound reading, which admits a length a value can exceed. Killed by
+# `an_encoded_length_of_a_body_with_no_largest_frame_is_refused_by_name` and
+# `a_size_of_a_body_with_no_largest_frame_is_refused_naming_its_field`.
+mutation_case "a body with no largest frame is one of no bytes" <<'PY'
+edit("sce-build/src/forge/codec_totality.rs",
+     r'''                let held = imports.codec_largest_encoded_bytes(alias);''',
+     r'''                let held = imports
+                    .codec_largest_encoded_bytes(alias)
+                    .map(|size| size.or(Ok(0)));''')
+PY
+
+# An import the build did not read, or one that closes a cycle, is read as a
+# body of no bytes. Killed by the row of
+# `an_encoded_length_of_a_body_with_no_largest_frame_is_refused_by_name` whose
+# imports resolve nothing.
+mutation_case "a body the build did not read is one of no bytes" <<'PY'
+edit("sce-build/src/forge/codec_totality.rs",
+     r'''                let held = imports.codec_largest_encoded_bytes(alias);''',
+     r'''                let held = imports
+                    .codec_largest_encoded_bytes(alias)
+                    .or(Some(Ok(0)));''')
+PY
+
+# The refusal no longer says what the length is past its field by. Killed by
+# the exact reasons the tests of both files compare.
+mutation_case "a refused length does not say why" <<'PY'
+edit("sce-build/src/forge/codec_totality.rs",
+     r'''        (Err(NoBound::Body(why)), _) => format!("{carrier}: {why}"),''',
+     r'''        (Err(NoBound::Body(why)), _) if why.to_string().is_empty() => format!("{carrier}: {why}"),''')
+PY
+
+# The generation route gives an import no largest frame, so every length that
+# counts a body is refused where a document is compiled. Killed by
+# `a_size_that_holds_every_frame_of_its_body_refuses_nothing`, which compiles
+# the document on every backend.
+mutation_case "an enriched import has no largest frame" <<'PY'
+edit("sce-build/src/lib.rs",
+     r'''                ctx.codec_largest_encoded_bytes = Some(forge::codec_size::largest_encoded_bytes(
+                    &sized_codec(cm, &parsed.imports, &inner_base, &mut sized_visited),
+                ));''',
+     r'''                ctx.codec_largest_encoded_bytes = Some(forge::codec_size::largest_encoded_bytes(
+                    &sized_codec(cm, &parsed.imports, &inner_base, &mut sized_visited),
+                ))
+                .filter(|_| false);''')
+PY
+
+# The route that reads a held codec's own imports answers no frame, so a codec
+# whose size holds its body is one that may fail to whatever holds it. Killed
+# by `a_codec_that_holds_such_a_size_refuses_nothing_either`.
+mutation_case "a held codec's body has no largest frame" <<'PY'
+edit("sce-build/src/lib.rs",
+     r'''            Some(forge::codec_size::largest_encoded_bytes(&sized_codec(
+                inner.model,
+                inner.imports,
+                inner.base_dir,
+                inner.visited,
+            )))
+        })
+    }''',
+     r'''            Some(forge::codec_size::largest_encoded_bytes(&sized_codec(
+                inner.model,
+                inner.imports,
+                inner.base_dir,
+                inner.visited,
+            )))
+        })
+        .filter(|_| false)
+    }''')
+PY

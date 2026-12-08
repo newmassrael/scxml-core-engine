@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A one-byte size, then a record of that many bytes (docs/adr/0065 §6 R9).
+
+  `len` is how many bytes `body` encodes to (`sce:length-from`), which the
+  encode derives from the body's frame. No frame of `bounded_body` is longer
+  than 254 bytes, so one byte holds every size the encode derives, the encode
+  refuses no value, and the codec states no `sce:encode-may-fail`.
+
+  Wire shape: `len` (8 bits), then `len` bytes of the record.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="embed_length_bound">
+  <sce:import src="bounded_body.scxml" kind="codec" as="bounded_body"/>
+  <datamodel>
+    <sce:field id="len" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:embed id="body" type="bounded_body" sce:byte="1" sce:length-from="len"/>
+  </datamodel>
+</scxml>

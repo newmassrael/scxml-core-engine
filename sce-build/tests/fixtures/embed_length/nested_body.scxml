@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A body whose largest frame is counted through what it holds
+  (docs/adr/0065 §6 R9): one byte of flags, a sequence number of two bytes
+  that a flag may leave out, and a codec of its own.
+
+  Counted by hand: 1 (`flags`) + 2 (`seq`, at its full width though a frame
+  may leave it out) + 252 (`nested_leaf`, one byte and at most 251) = 255.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="nested_body">
+  <sce:import src="nested_leaf.scxml" kind="codec" as="nested_leaf"/>
+  <datamodel>
+    <sce:flags id="flags" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="has_seq" bit="0"/>
+    </sce:flags>
+    <sce:field id="seq" sce:type="uint16" sce:byte="1" sce:bit-size="16"
+               sce:present-if="flags.has_seq"/>
+    <sce:embed id="leaf" type="nested_leaf" sce:byte="3"/>
+  </datamodel>
+</scxml>

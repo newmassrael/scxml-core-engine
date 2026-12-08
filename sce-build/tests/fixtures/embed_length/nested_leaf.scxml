@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  One byte of kind and the rest of the frame, of which there are at most 251
+  bytes: the codec `nested_body` holds, whose largest frame is 252 bytes.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="nested_leaf">
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="rest" sce:type="bytes" sce:byte="1" sce:bit-size="tail" sce:max-size="251"/>
+  </datamodel>
+</scxml>

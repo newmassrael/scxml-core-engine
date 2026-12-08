@@ -850,6 +850,16 @@ pub struct ImportContext {
     #[serde(skip)]
     pub codec_source_can_refuse: bool,
 
+    /// docs/adr/0065 §6 R9: the most bytes any value of the imported codec
+    /// encodes to, or why it has no such number
+    /// ([`crate::forge::codec_size::largest_encoded_bytes`], which refuses
+    /// where [`Self::codec_max_bytes`], a figure a buffer is sized by, takes a
+    /// default). What the encoded length of a body of this codec is bounded by
+    /// in a parent that counts it (`sce:length-from`). A fact about the imported
+    /// model and its own imports. `None` for non-codec imports.
+    #[serde(skip)]
+    pub codec_largest_encoded_bytes: Option<Result<u64, crate::forge::codec_size::Unbounded>>,
+
     /// ADR 0065 §6 R4a: the flag-inputs of the imported codec its value says
     /// ([`crate::forge::codec_roles::CodecRoles::inputs`]). Its encode takes no
     /// argument for them, and a parent derives a flag bound to one from the
@@ -2221,6 +2231,7 @@ fn resolve_single_import(
         codec_view_reaches_no_chain: false,
         codec_has_source: false,
         codec_source_can_refuse: false,
+        codec_largest_encoded_bytes: None,
         codec_says_inputs: Vec::new(),
         codec_partly_says_inputs: Vec::new(),
         codec_parts_lifetime: false,
@@ -59767,6 +59778,7 @@ mod tests {
             codec_view_reaches_no_chain: false,
             codec_has_source: false,
             codec_source_can_refuse: false,
+            codec_largest_encoded_bytes: None,
             codec_says_inputs: Vec::new(),
             codec_partly_says_inputs: Vec::new(),
             codec_parts_lifetime: false,
@@ -60732,6 +60744,7 @@ mod tests {
                 codec_view_reaches_no_chain: false,
                 codec_has_source: false,
                 codec_source_can_refuse: false,
+                codec_largest_encoded_bytes: None,
                 codec_says_inputs: Vec::new(),
                 codec_partly_says_inputs: Vec::new(),
                 codec_parts_lifetime: false,
@@ -60826,6 +60839,7 @@ mod tests {
                 codec_view_reaches_no_chain: false,
                 codec_has_source: false,
                 codec_source_can_refuse: false,
+                codec_largest_encoded_bytes: None,
                 codec_says_inputs: Vec::new(),
                 codec_partly_says_inputs: Vec::new(),
                 codec_parts_lifetime: false,
