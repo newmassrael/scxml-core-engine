@@ -1299,9 +1299,13 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    one, or the call that lent its record returned before the machine's turn reached it (ADR 0124, D5, which
    already calls it a delivery that carries no data of the lend). The take refuses it at the door every delivery
    meets (section 4.2): `error.execution` in its place where the document declares it, its reason saying that the
-   event is its link's to raise. Item 7 kept such text where it fit the slot and lifted a record
-   out of it. Nothing lifts a coupled event's record out of text now, so its reader and the buffer the machine held
-   for each lent byte string in every build (`lifted_<event>_<field>`, of the field's bound) are not generated.
+   event is its link's to raise. Both lanes say one sentence, behind the event's name as they say a reader's
+   sentence: "the event is its link's to raise, and this delivery carries no record of its link". The generator
+   spells it once (`link_coupling::NO_RECORD_OF_ITS_LINK`); the C11 table of reasons carries it as a row of its own
+   (`lift_no_record`, section 8.6 (b)), and the Rust refusal carries the code of a value that is absent, at the
+   whole delivery. Item 7 kept such text where it fit the slot and lifted a record out of it. Nothing lifts a
+   coupled event's record out of text now, so its reader and the buffer the machine held for each lent byte string
+   in every build (`lifted_<event>_<field>`, of the field's bound) are not generated.
    This completes the narrowing item 7 began: text under a coupled event's name is refused whatever its size. The
    machine of the table's fourth row is the exception that row already is: the coupling's own delivery is text
    there, so text under the name is read.
@@ -1318,11 +1322,15 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    **Other lanes.** Rust, the other lane that couples a link, holds this already: its entry is the event with its
    payload, the record a post made (`InboxInput::external_typed`), its byte strings in the bounded type of the
    storage its build chooses, and its text is written beside the record only for a machine whose own readers read
-   it; its run trace says a coupled event's data from the record. It owes the two steps that are not about storage:
-   the save that leaves a coupled record out, and the door that reads no text under a coupled event's name. Go,
-   Kotlin, Python, Swift, the C++ static engine and the Interpreter couple no link. Their entries hold an event's
-   text because every producer they have hands them text, which is items 1 to 5 and is right. A lane that comes to
-   couple a link holds the record in its queue from the commit that couples it; none owes a step before then.
+   it; its run trace says a coupled event's data from the record. It owed the two steps that are not about storage,
+   the save that leaves a coupled record out and the door that reads no text under a coupled event's name, and
+   takes each with the C11 lane's, (b) and (d) below. Its machine whose own readers read the text keeps the lift of
+   a coupled event, as the C11 one does, though its coupling posts the record beside the text there: one document
+   answers text under the name alike in both lanes. Its build without `std` has no door that refuses (section 4.2),
+   and takes a delivery with no record as one that carries no data. Go, Kotlin, Python, Swift, the C++ static
+   engine and the Interpreter couple no link. Their entries hold an event's text because every producer they have
+   hands them text, which is items 1 to 5 and is right. A lane that comes to couple a link holds the record in its
+   queue from the commit that couples it; none owes a step before then.
 
    **Order.** An entry can hold bytes in its slot only once no reader reads the slot of a coupled event as text, so
    the readers move first, and the steps land in this order. (a) The C11 trace port writes a coupled event's text

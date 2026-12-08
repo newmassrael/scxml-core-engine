@@ -76,6 +76,31 @@ use crate::forge::value_type::ValueType;
 use crate::generator::Language;
 use crate::model::{LinkKind, SCXMLModel};
 
+/// The sentence the door of a machine refuses a delivery with that is named
+/// as an event the coupling of a link raises and carries no record of it
+/// (docs/adr/0086, section 8, item 8): text a host or a peer handed the
+/// machine under the event's name, an entry of a save an earlier build wrote,
+/// an event whose lend ended before the machine's turn reached it. The lanes
+/// that couple a link say it behind the event's name, as they say the sentence
+/// a payload's reader refuses with, so a document's handler reads one text
+/// from either.
+pub const NO_RECORD_OF_ITS_LINK: &str =
+    "the event is its link's to raise, and this delivery carries no record of its link";
+
+/// Whether the door of a machine reads the record of `event` out of the text
+/// a delivery carries when no record rode with it (docs/adr/0086, section
+/// 4.2). It reads none of an event the coupling of a link raises, for a row,
+/// for a refusal or for its backpressure (section 8, item 8): the coupling is
+/// the one producer whose delivery is read, and it hands the machine the
+/// record, so a delivery under the name that carries none is refused with
+/// [`NO_RECORD_OF_ITS_LINK`]. `reads_text` says the machine's own readers
+/// read the text of every event (a script engine, an autoforwarded child): the
+/// C11 coupling of such a machine posts a row whose record lends a byte string
+/// as that text alone, so text under the name is read there, in both lanes.
+pub fn door_lifts(model: &SCXMLModel, event: &str, reads_text: bool) -> bool {
+    reads_text || model.link_raised_by(event).is_none()
+}
+
 /// One field of the record a row's event carries, with the expression that
 /// makes it of what the pump handed on.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -990,10 +1015,12 @@ fn c11_lends(id: &str, ty: &ValueType) -> Option<u32> {
 /// is copied, and the record holds no buffer of the bound. A post keeps the
 /// bytes in the slot of the entry that holds the record, and the view is
 /// aimed at them where the machine takes the event (docs/adr/0086, section 8,
-/// item 8). A delivery that carries the record as JSON, the post of a machine
-/// whose own readers read that text among them, is lifted into the machine's
-/// own buffer of the field, and the view aimed at that
-/// ([`crate::forge::generator::build_c11_event_payload`]).
+/// item 8). A machine whose own readers read an event's data as JSON is
+/// posted the record as that text, which it lifts into its own buffer of the
+/// field, the view aimed at that
+/// ([`crate::forge::generator::build_c11_event_payload`]); no other machine
+/// holds such a buffer, since none lifts the record of a link's event
+/// ([`door_lifts`]).
 pub(crate) fn c11_lent_bytes(model: &SCXMLModel, event: &str) -> Vec<C11LentBytes> {
     if !model.is_link_row(event) {
         return Vec::new();
