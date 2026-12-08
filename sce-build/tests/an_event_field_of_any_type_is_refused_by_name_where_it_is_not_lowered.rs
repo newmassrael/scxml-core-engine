@@ -22,12 +22,13 @@
 //!   the position: a `<raise>` of the event on every target and a `<send>` of
 //!   it where no `<send>` of one is lowered (a backend whose row sends one
 //!   lowers it, section 5.3, `a_statechart_sends_a_composed_value_by_its_name`),
-//!   a variable that names a record holding a composition at any depth, and a
-//!   host-run record. So is an algorithm that names such a record. A read of
-//!   `_event.data` on a transition taken on the event is lowered by each
-//!   backend whose row of the one table of what is lowered reads it
-//!   (`ComposedLowering::of`), and refused by every other backend by its own
-//!   name.
+//!   and a host-run record that holds a composition at any depth. So is an
+//!   algorithm that names such a record. A read of `_event.data` on a
+//!   transition taken on the event is lowered by each backend whose row of the
+//!   one table of what is lowered reads it (`ComposedLowering::of`), and
+//!   refused by every other backend by its own name; so is a variable of an
+//!   optional such record, by its row's `records`, and a variable that lists
+//!   such records, by its row's `record_lists`.
 
 mod common;
 
@@ -421,24 +422,59 @@ fn a_send_or_raise_of_the_event_of_a_composed_schema_is_refused_by_name() {
     );
 }
 
+/// Pinned by `ComposedLowering::of`'s `record_lists` and the arm of the gate
+/// that reads a variable (`first_unlowered_composed_use`,
+/// `sce-build/src/forge/event_schema_check.rs`): the record holds a list
+/// (`tags`), and a list of such records holds each element as the machine's
+/// own record where the backend's row holds one (docs/adr/0108, D13 item 1,
+/// `a_list_holds_a_record_that_holds_a_list`). The judge takes the document,
+/// since some backend lowers it; each backend whose row holds a list of them
+/// takes the variable, and each other backend, asked of the table, refuses it
+/// by its own name, naming the variable, the field and the section that lands
+/// it. A variable of the record itself is built where it is declared
+/// (docs/adr/0087, "Decided while landing item 8", decision 10), which
+/// `a_record_variable_that_holds_a_composition_is_built_where_it_is_declared`
+/// holds.
 #[test]
-fn a_variable_that_names_a_composed_record_is_refused_by_name() {
-    // An element of a list: the record holds a list (`tags`), and no backend
-    // holds a list of such records. A variable of the record itself is built
-    // where it is declared (docs/adr/0087, "Decided while landing item 8",
-    // decision 10), which
-    // `a_record_variable_that_holds_a_composition_is_built_where_it_is_declared`
-    // holds.
-    let out = refusal_of(
-        &["check"],
-        &reader(
-            r#"<data id="kept" sce:type="list&lt;record:Item&gt;[2]"/>"#,
-            "",
-            r#"<transition event="go" target="idle"/>"#,
-        ),
+fn a_list_variable_of_a_composed_record_is_held_where_its_row_says() {
+    let document = reader(
+        r#"<data id="kept" sce:type="list&lt;record:Item&gt;[2]"/>"#,
+        "",
+        r#"<transition event="go" target="idle"/>"#,
     );
-    assert!(out.contains("the field `tags`"), "{out}");
-    assert!(out.contains("a statechart's variable"), "{out}");
+    let (ok, out) = run(
+        &["check"],
+        &[("batch_reader.scxml", &document)],
+        "batch_reader.scxml",
+    );
+    assert!(
+        ok,
+        "the judge takes a list of records that hold a list, which some backend holds:\n{out}"
+    );
+    let mut held = 0;
+    for (language, row) in checked_backends() {
+        let (ok, out) = run(
+            &check_of(language),
+            &[("batch_reader.scxml", &document)],
+            "batch_reader.scxml",
+        );
+        if row.record_lists {
+            held += 1;
+            assert!(ok, "{language} holds a list of the records:\n{out}");
+            continue;
+        }
+        assert!(!ok, "{language} holds no list of such records yet:\n{out}");
+        assert!(out.contains("generate/unsupported-feature"), "{out}");
+        assert!(out.contains("<data id=\\\"kept\\\">"), "{out}");
+        assert!(out.contains("whose field `tags` holds"), "{out}");
+        assert!(
+            out.contains(&format!(
+                "has no {language} lowering of a list of such records yet (docs/adr/0108, D13)"
+            )),
+            "{out}"
+        );
+    }
+    assert!(held > 0, "some backend holds a list of the records");
 }
 
 /// Pinned by `ComposedLowering::of`'s `records`: an optional record that holds
