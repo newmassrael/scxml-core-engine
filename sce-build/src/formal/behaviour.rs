@@ -755,24 +755,46 @@ fn lift_taken(choice: &Value) -> String {
 
 /// What the build knows of the texts the lifts into a variable read, as a
 /// verdict that is not judged says it (docs/adr/0163, D15, "A violation
-/// through a lift"): the texts it knows the reading of, each as JSON writes
-/// a text, which the lift of the run read none of, and what it writes no
-/// text of, each by its name and why.
+/// through a lift"): the texts it knows the reading of, which the lift of
+/// the run read none of, by what reads them, a schema or each text codec,
+/// each text the build writes as JSON writes a text and those the
+/// exploration names by their count, and what it writes no text of, each by
+/// its name and why.
 fn readings_known(readings: Option<&LiftReadings>) -> String {
     let nothing = LiftReadings::default();
     let readings = readings.unwrap_or(&nothing);
-    let known = if readings.known.is_empty() {
-        "the build knows the reading of no text for it".to_string()
-    } else {
-        let texts: Vec<String> = readings
-            .known
+    let written = |texts: &[String]| {
+        let quoted: Vec<String> = texts
             .iter()
             .map(|text| Json::String(text.clone()).to_string())
             .collect();
+        format!("the {} it writes ({})", texts.len(), quoted.join(", "))
+    };
+    let mut readers = Vec::new();
+    if !readings.known.is_empty() {
+        readers.push(format!("by schema, {}", written(&readings.known)));
+    }
+    for (codec, texts) in &readings.through {
+        let mut read = Vec::new();
+        if !texts.written.is_empty() {
+            read.push(written(&texts.written));
+        }
+        if texts.named > 0 {
+            read.push(format!("the {} the exploration names", texts.named));
+        }
+        if !read.is_empty() {
+            readers.push(format!(
+                "through the text codec `{codec}`, {}",
+                read.join(" and ")
+            ));
+        }
+    }
+    let known = if readers.is_empty() {
+        "the build knows the reading of no text for it".to_string()
+    } else {
         format!(
-            "the lift read a text other than the {} the build knows the reading of ({})",
-            texts.len(),
-            texts.join(", ")
+            "the lift read a text the build does not know the reading of: it knows, {}",
+            readers.join("; ")
         )
     };
     if readings.unprinted.is_empty() {
@@ -1134,7 +1156,7 @@ impl Cursor<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::document_model::{state_field, HeldCase, Width};
+    use super::super::document_model::{state_field, CodecTexts, HeldCase, Width};
     use super::*;
 
     /// The turnstile's states, the domain of `active`.
@@ -1872,11 +1894,18 @@ mod tests {
             field.clone(),
             LiftReadings {
                 known: vec!["{\"id\":7}".to_string(), String::new()],
+                through: BTreeMap::from([(
+                    "VersionText".to_string(),
+                    CodecTexts {
+                        written: vec!["1.0.0".to_string()],
+                        named: 2,
+                    },
+                )]),
                 unprinted: vec![
                     "the refusals of `tooDeep` that name no place and no bound: the build \
                      writes no text that is refused so"
                         .to_string(),
-                    "whatever a lift through the text codec `VersionText` reads: no printer"
+                    "the refusal `tooFew` through the text codec `VersionText`: no text"
                         .to_string(),
                 ],
             },
@@ -1891,10 +1920,12 @@ mod tests {
             why,
             "state 3: the run takes what a lift reads into `answer` as the model chose it, the \
              refusal `tooDeep`, and no text is shown to read so (docs/adr/0163, D15): the lift \
-             read a text other than the 2 the build knows the reading of (\"{\\\"id\\\":7}\", \
-             \"\"); it writes no text of the refusals of `tooDeep` that name no place and no \
-             bound: the build writes no text that is refused so; nor of whatever a lift through \
-             the text codec `VersionText` reads: no printer"
+             read a text the build does not know the reading of: it knows, by schema, the 2 it \
+             writes (\"{\\\"id\\\":7}\", \"\"); through the text codec `VersionText`, the 1 it \
+             writes (\"1.0.0\") and the 2 the exploration names; it writes no text of the \
+             refusals of `tooDeep` that name no place and no bound: the build writes no text \
+             that is refused so; nor of the refusal `tooFew` through the text codec \
+             `VersionText`: no text"
         );
         let unheld = scenario(
             &read(&typed_report(logged)).expect("a behaviour"),

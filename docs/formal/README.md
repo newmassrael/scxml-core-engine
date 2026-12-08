@@ -254,7 +254,19 @@ violation through a lift judged names, as the text the event carries, the text p
 lift. A run in which a lift read any other text took the model's choice and is *not judged*: its verdict names the
 variable, what was taken (a value, or the refusal of which code), the texts the build knows the reading of, and what
 it writes no text of and why (a value that holds a text with U+0000, a refusal of a code no text is written for, a
-refusal that names a place, and whatever a lift through a text codec reads, since no printer of a grammar is built).
+refusal that names a place).
+
+A lift through a text codec (`codec="Alias"`) takes no choice on a text the build reads by the codec's plan, which it
+walks itself (`sce-build/src/forge/grammar_walk.rs`): the text the grammar prints of each value named for `V`, kept
+where it reads back as that value; a text written to be refused, the first of each code (the empty text, and a named
+value's text with a number one past its range, a text one byte past its bound, or a list one element past its bound
+or one short of its least count), read as the record a lane writes of it, its place, bound and offset with its code;
+and every text the exploration itself names, in the data of an event (`<sce:outside>`) or in a value the deployment
+supplies (`<sce:deployed data>`), read as it stands. So an exploration that wants a violation through such a lift
+judged names the text as its source writes it (`1.4.0-beta.2`) in the event's data, and one value for `V` so that
+the lift has a choice for every other text. The verdict that is not judged names, through the codec, a value whose
+text does not read back as it (one the codec's encode refuses), each code no text is refused with, and a codec whose
+plan the build read none of.
 
 An algorithm a condition or a block calls is written into the machine's flat module as the operator its body is
 (docs/adr/0156, "Amended: D17's byte strings, values given and algorithms as built"). The fixture's `cantp.scxml`, a

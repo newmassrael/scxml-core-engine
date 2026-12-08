@@ -1872,9 +1872,26 @@ pub struct LiftReadings {
     /// text printed of a value the exploration names, or one written to be
     /// refused as a refusal the lifts choose among.
     pub known: Vec<String>,
+    /// The texts a lift through each text codec is read exactly on, by the
+    /// alias the document imports the codec under.
+    pub through: BTreeMap<String, CodecTexts>,
     /// What the build writes no text of, each by its name and why: a lift
     /// that reads one of them takes the model's choice, whatever its text.
     pub unprinted: Vec<String>,
+}
+
+/// The texts a lift through one text codec is read exactly on
+/// (docs/adr/0163, D15, "A violation through a lift"), each read by the
+/// codec's plan walked in the build ([`crate::forge::grammar_walk`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CodecTexts {
+    /// Each text the build writes: the text the grammar prints of a value
+    /// the exploration names for the variable, which reads back as the
+    /// value, and each text written to be refused, the first of each code.
+    pub written: Vec<String>,
+    /// How many texts more the exploration itself names, in the data of an
+    /// event or a value the deployment supplies, each read as it stands.
+    pub named: usize,
 }
 
 /// When the environment gives a `<data>` its value (docs/adr/0115, D15).
@@ -2690,6 +2707,10 @@ struct Lifted {
     /// refused ([`Writer::lifted`]). None where no lift into the variable
     /// reads by a schema.
     known: Vec<KnownText>,
+    /// Each text a lift through a text codec into the variable is read
+    /// exactly on, by the codec's alias, in the order a lift tests them
+    /// ([`Writer::codec_readings`]).
+    through: BTreeMap<String, Vec<KnownText>>,
 }
 
 /// A text whose reading by a lift the build knows with no reader of its own
@@ -2755,14 +2776,13 @@ fn bare_refusal(written: &serde_json::Value) -> Option<String> {
 /// is written as, and each text written to be refused, as the refusal of
 /// `refusals` that names its code alone. What no text is written of is said
 /// by its name and why: a value with no text, a refusal of a code no text is
-/// written for, a refusal that names more than its code, and whatever a
-/// lift through one of `codecs` reads.
+/// written for, and a refusal that names more than its code. What a lift
+/// through a text codec reads is added by [`Writer::codec_readings`].
 fn known_readings(
     value: &Held,
     named: &[(String, serde_json::Value)],
     refusals: &LiftRefusals,
     by_schema: bool,
-    codecs: &BTreeSet<&str>,
 ) -> (Vec<KnownText>, LiftReadings) {
     let mut known: Vec<KnownText> = Vec::new();
     let mut unprinted = Vec::new();
@@ -2804,16 +2824,9 @@ fn known_readings(
             ));
         }
     }
-    if !codecs.is_empty() {
-        let through: Vec<String> = codecs.iter().map(|codec| format!("`{codec}`")).collect();
-        unprinted.push(format!(
-            "whatever a lift through the text codec {} reads: no printer of a text codec is \
-             built, so the build writes no text of a value of it (docs/adr/0163, D6)",
-            through.join(", ")
-        ));
-    }
     let readings = LiftReadings {
         known: known.iter().map(|of| of.text.clone()).collect(),
+        through: BTreeMap::new(),
         unprinted,
     };
     (known, readings)
@@ -4737,6 +4750,13 @@ impl<'m> Writer<'m> {
                 .map(|(_, held)| held.clone())
         };
         let sampled = self.given.sampled;
+        // The texts the exploration names, which a lift through a text
+        // codec is read on as they stand.
+        let explored = if sites.iter().any(|site| !site.codecs.is_empty()) {
+            self.explored_texts(held_data)
+        } else {
+            Vec::new()
+        };
         // The refusals each variable holds, read once however many
         // variables' lifts write theirs to it.
         let mut refusal_sets: BTreeMap<&'m str, Option<LiftRefusals>> = BTreeMap::new();
@@ -4803,8 +4823,15 @@ impl<'m> Writer<'m> {
                  into it through one turn reads alike"
             ));
             let field = format!("{LIFT_DATA_PREFIX}{location}");
-            let (known, readings) =
-                known_readings(&value, &named, &refusal_set, by_schema, &codecs);
+            let (known, mut readings) = known_readings(&value, &named, &refusal_set, by_schema);
+            let mut through = BTreeMap::new();
+            for codec in codecs {
+                let (texts, said, unprinted) =
+                    self.codec_readings(codec, &value, &named, &refused, &explored);
+                readings.through.insert(codec.to_string(), said);
+                readings.unprinted.extend(unprinted);
+                through.insert(codec.to_string(), texts);
+            }
             self.values.lifts.insert(field.clone(), readings);
             let (read_as, refused_as) = (self.fresh_name("Lifted"), self.fresh_name("Refused"));
             let choice = |read: &str, value: &str, refusal: &str| {
@@ -4829,6 +4856,7 @@ impl<'m> Writer<'m> {
                     refusal: refusal.to_string(),
                     optional,
                     known,
+                    through,
                 }),
             );
             let kind = Held::Record {
@@ -4918,6 +4946,175 @@ impl<'m> Writer<'m> {
             bare,
             placed: 0,
         })
+    }
+
+    /// What the build knows of the texts a lift through the text codec
+    /// `alias` reads into a variable of the kind `value` (docs/adr/0163, D15,
+    /// "A violation through a lift"), as a lift tests them, as a verdict
+    /// counts them, and what it knows no text of, each by its name and why.
+    /// The codec's plan is walked in the build
+    /// ([`crate::forge::grammar_walk::Walker`]), which reads a text as a lane
+    /// does and prints one as no lane does:
+    ///
+    /// - the text the grammar prints of each value of `named`, the values the
+    ///   exploration names for the variable, kept where it reads back as the
+    ///   value ([`lift_text::printed_through`]); a value whose text does not
+    ///   is one the codec's encode refuses (D4), named with why;
+    /// - each text written to be refused, the first of each code, read as
+    ///   the refusal the read gives it, a record of the kind `refused` as a
+    ///   lane writes it, its place, its bound and its offset with its code
+    ///   (D12); a code no such text is refused with is named;
+    /// - each text of `explored`, the texts the exploration names in an
+    ///   event's data or in a value the deployment supplies
+    ///   ([`Self::explored_texts`]), read as it stands, a value or a refusal.
+    ///
+    /// A codec the document's parse read no plan of has no text, by name.
+    fn codec_readings(
+        &mut self,
+        alias: &str,
+        value: &Held,
+        named: &[(String, serde_json::Value)],
+        refused: &Held,
+        explored: &[String],
+    ) -> (Vec<KnownText>, CodecTexts, Vec<String>) {
+        use crate::forge::grammar_walk::{Code, Unread, Walker};
+        let model = self.model;
+        let mut known: Vec<KnownText> = Vec::new();
+        let mut unprinted = Vec::new();
+        let walker = model
+            .imported_text_codecs
+            .get(alias)
+            .ok_or_else(|| "this build read no text codec the document imports so".to_string())
+            .and_then(|codec| Walker::new(&codec.plan, &codec.value_type, &codec.scope));
+        let walker = match walker {
+            Ok(walker) => walker,
+            Err(why) => {
+                unprinted.push(format!(
+                    "whatever a lift through the text codec `{alias}` reads: {why}"
+                ));
+                return (known, CodecTexts::default(), unprinted);
+            }
+        };
+        let mut seeds = Vec::new();
+        for (term, written) in named {
+            match lift_text::printed_through(&walker, value, written) {
+                Ok((text, shape)) => {
+                    seeds.push(shape);
+                    if !known.iter().any(|of| of.text == text) {
+                        known.push(KnownText {
+                            text,
+                            reads: KnownReading::Value(term.clone()),
+                        });
+                    }
+                }
+                Err(why) => unprinted.push(format!(
+                    "the value {written} through the text codec `{alias}`: {why}"
+                )),
+            }
+        }
+        let witnesses = walker.witnesses(&seeds);
+        for code in Code::ALL {
+            let Some(witness) = witnesses.iter().find(|of| of.refused.code == code) else {
+                unprinted.push(format!(
+                    "the refusal `{}` through the text codec `{alias}`: {}",
+                    code.name(),
+                    lift_text::unwitnessed(code)
+                ));
+                continue;
+            };
+            if known.iter().any(|of| of.text == witness.text) {
+                continue;
+            }
+            let term = lift_text::refusal_saved(refused, &witness.refused)
+                .and_then(|record| self.explored_term(refused, &record));
+            match term {
+                Ok(term) => known.push(KnownText {
+                    text: witness.text.clone(),
+                    reads: KnownReading::Refusal(term),
+                }),
+                Err(why) => unprinted.push(format!(
+                    "the refusal `{}` through the text codec `{alias}`: {why}",
+                    code.name()
+                )),
+            }
+        }
+        let written: Vec<String> = known.iter().map(|of| of.text.clone()).collect();
+        let mut read_as_named = 0;
+        for text in explored {
+            if known.iter().any(|of| &of.text == text) {
+                continue;
+            }
+            let reads = match walker.read(text) {
+                Ok(shape) => lift_text::saved(value, &shape)
+                    .and_then(|saved| self.explored_term(value, &saved))
+                    .map(KnownReading::Value),
+                Err(Unread::Refused(refusal)) => lift_text::refusal_saved(refused, &refusal)
+                    .and_then(|record| self.explored_term(refused, &record))
+                    .map(KnownReading::Refusal),
+                Err(Unread::Disagrees(why)) => Err(why),
+            };
+            match reads {
+                Ok(reads) => {
+                    read_as_named += 1;
+                    known.push(KnownText {
+                        text: text.clone(),
+                        reads,
+                    });
+                }
+                Err(why) => unprinted.push(format!(
+                    "the text {} through the text codec `{alias}`: {why}",
+                    serde_json::Value::String(text.clone())
+                )),
+            }
+        }
+        (
+            known,
+            CodecTexts {
+                written,
+                named: read_as_named,
+            },
+            unprinted,
+        )
+    }
+
+    /// Each text the exploration names that a document may hand a lift
+    /// (docs/adr/0163, D15, "A violation through a lift"): the texts the
+    /// data of each event from outside holds, and those a value the
+    /// deployment supplies holds, at any depth of each, in the order named,
+    /// each once. An input of the host's holds no text (docs/adr/0172, D1),
+    /// and the values named for a variable a lift writes are what a text
+    /// reads as. `held_data` is each `<data>` the model holds with its kind.
+    fn explored_texts(&self, held_data: &[(&Variable, Held)]) -> Vec<String> {
+        let mut texts = Vec::new();
+        let read = |written: &String| serde_json::from_str::<serde_json::Value>(written).ok();
+        for given in self.given.payloads {
+            let fields = self
+                .statics
+                .as_ref()
+                .and_then(|statics| statics.payloads.get(&given.name));
+            let Some(Some(fields)) = fields else {
+                continue;
+            };
+            for data in given.values.iter().filter_map(read) {
+                for (field, held) in fields {
+                    if let Some(member) = data.get(field) {
+                        lift_text::texts_named(held, member, &mut texts);
+                    }
+                }
+            }
+        }
+        for given in self.given.deployed {
+            let Some((_, held)) = held_data
+                .iter()
+                .find(|(variable, _)| variable.id == given.name)
+            else {
+                continue;
+            };
+            for data in given.values.iter().filter_map(read) {
+                lift_text::texts_named(held, &data, &mut texts);
+            }
+        }
+        texts
     }
 
     /// The values `given` names, each as the TLA+ value of the kind `held`
@@ -6046,14 +6243,20 @@ impl<'m> Writer<'m> {
                 // docs/adr/0163, D15, "A violation through a lift": a text
                 // the build knows the reading of is read so, each tested in
                 // its order, and the choice is what every other text reads
-                // as. A lift through a text codec has no such text.
-                if lifted.known.is_empty() || crate::forge::text_lift::is_text_lift(action) {
+                // as. A lift reads the texts of what reads it: its schema,
+                // or the text codec it names.
+                let known = if crate::forge::text_lift::is_text_lift(action) {
+                    lifted.through.get(action.lift_codec.trim())
+                } else {
+                    Some(&lifted.known)
+                };
+                let Some(known) = known.filter(|known| !known.is_empty()) else {
                     return Some(chosen);
-                }
+                };
                 let Some(text) = self.lift_text_read(action, trigger, d) else {
                     return Some(chosen);
                 };
-                Some(lifted.known.iter().rev().fold(chosen, |otherwise, known| {
+                Some(known.iter().rev().fold(chosen, |otherwise, known| {
                     let read = match &known.reads {
                         KnownReading::Value(value) => format!(
                             "Unchanged([{d} EXCEPT !.{location} = {}, !.{refusal} = Absent])",
@@ -12114,8 +12317,17 @@ mod tests {
         tables: &'m DocumentTables,
         sampled: &'m [ExploredValues],
     ) -> (Writer<'m>, String) {
+        lifting_given(model, tables, exploring(sampled).given)
+    }
+
+    /// [`lifting`] under everything an exploration names: `given`.
+    fn lifting_given<'m>(
+        model: &'m SCXMLModel,
+        tables: &'m DocumentTables,
+        given: Given<'m>,
+    ) -> (Writer<'m>, String) {
         let mut writer = Writer::new(model, tables, Role::Machine, DOCUMENT_PREFIX);
-        writer.given = exploring(sampled).given;
+        writer.given = given;
         writer.read_algorithms("doc.scxml");
         writer.whole_document();
         writer.state_ids();
@@ -12467,6 +12679,7 @@ mod tests {
                 refusal: "why".to_string(),
                 optional: false,
                 known: Vec::new(),
+                through: BTreeMap::new(),
             }),
         );
         let whole = writer
@@ -12712,12 +12925,13 @@ mod tests {
     /// through a text codec: it is a choice as a lift by schema is, of a
     /// value the exploration names for its variable or of a refusal of any
     /// code, the code of a text no grammar reads among them, and with no
-    /// exploration it is refused by its variable. The build knows the
-    /// reading of no text through a codec, whose printer no lane holds, so
-    /// the lift is the choice alone and the model says by the codec's name
-    /// what it writes no text of. Turns red if a lift through a codec is
-    /// refused where a lift by schema is modelled, reads no refusal of its
-    /// own code, or is read on a text as a lift by schema is.
+    /// exploration it is refused by its variable. The text the grammar
+    /// prints of the value named is the one text the build writes that reads
+    /// as a value, tested before the choice, and no text of a schema's is
+    /// tested by a lift through a codec. Turns red if a lift through a codec
+    /// is refused where a lift by schema is modelled, reads no refusal of
+    /// its own code, takes the choice on the text printed of its value, or
+    /// is read on a text as a lift by schema is.
     #[test]
     fn a_lift_through_a_text_codec_is_a_choice_of_any_value_or_code() {
         let document = static_file("static_lift_version.scxml");
@@ -12762,11 +12976,19 @@ mod tests {
         let written = writer
             .static_lift("the block", lift, Some("version.given"), "d")
             .expect("a lift through a codec");
+        let carried = writer
+            .lift_text_read(lift, Some("version.given"), "d")
+            .expect("the text of the event's data is computed");
         assert!(
-            written.starts_with(&format!("(IF d.{field}.read\n THEN "))
-                && written.contains(&format!(
-                    "!.version = Present(d.{field}.value), !.why = Absent"
-                )),
+            written.starts_with(&format!(
+                "(IF {carried} = {}\n THEN Unchanged([d EXCEPT !.version = Present([major |-> 1, \
+                 minor |-> 2, patch |-> 3, pre |-> <<>>, build |-> <<>>]), !.why = Absent])\n \
+                 ELSE (IF {carried} = <<>>\n THEN ",
+                static_terms::code_points("1.2.3")
+            )) && written.contains(&format!(
+                "\n ELSE (IF d.{field}.read\n THEN Unchanged([d EXCEPT !.version = \
+                 Present(d.{field}.value), !.why = Absent, "
+            )),
             "{written}"
         );
         assert!(
@@ -12774,17 +12996,224 @@ mod tests {
             "{:?}",
             writer.lifts
         );
+        let readings = writer.values.lifts.get(&field).cloned().expect("readings");
+        assert!(readings.known.is_empty(), "{:#?}", readings.known);
         assert_eq!(
-            writer.values.lifts.get(&field),
-            Some(&LiftReadings {
-                known: Vec::new(),
-                unprinted: vec![
-                    "whatever a lift through the text codec `VersionText` reads: no printer of \
-                     a text codec is built, so the build writes no text of a value of it \
-                     (docs/adr/0163, D6)"
-                        .to_string()
-                ],
-            })
+            readings.through.keys().collect::<Vec<_>>(),
+            ["VersionText"],
+            "{:#?}",
+            readings.through
+        );
+    }
+
+    /// The refusal a lift through a text codec writes to the variable
+    /// `refusal` of `writer` (docs/adr/0163, D12), as the TLA+ record the
+    /// model holds: its code, the pointer to its place, the bound broken
+    /// and the offset of the byte refused.
+    fn codec_refusal(
+        writer: &mut Writer<'_>,
+        refusal: &str,
+        code: &str,
+        path: &str,
+        bound: Option<u32>,
+        offset: u32,
+    ) -> String {
+        let kind = refusal_record(writer, refusal);
+        let written =
+            serde_json::json!({"code": code, "path": path, "bound": bound, "offset": offset});
+        writer
+            .explored_value(&kind, &written.to_string())
+            .expect("a refusal of the record")
+    }
+
+    /// docs/adr/0163, D15, "A violation through a lift", over the fixture
+    /// every lane runs of a lift through a text codec: the build walks the
+    /// codec's plan, so the lift is read exactly, with no choice taken, on
+    /// the text its grammar prints of each value the exploration names,
+    /// which reads back as the value; on each text written to be refused,
+    /// the first of each code, as the record a lane writes of it, its place,
+    /// bound and offset with its code; and on each text the exploration
+    /// names in an event's data, as it stands. A value whose text reads back
+    /// as another, and a code no text is refused with, are said by name.
+    /// The refusals are the ones `scenarios/static_lift_version.json` holds
+    /// every lane to for texts of the same shape. Turns red if a text is
+    /// known for a value the grammar's encode refuses, if a text written to
+    /// be refused is paired with a refusal other than the read's, if a text
+    /// the exploration names takes the choice, or if a code with no text is
+    /// left unsaid.
+    #[test]
+    fn a_lift_through_a_text_codec_is_read_on_the_texts_the_build_reads() {
+        const WHOLE: &str = r#"{"major": "1", "minor": "4", "patch": "0", "pre": [{"kind": "alphanumeric", "text": "beta"}, {"kind": "numeric", "number": "2"}], "build": ["build", "7"]}"#;
+        const BARE: &str = r#"{"major": 1, "minor": "2", "patch": 3, "pre": [], "build": []}"#;
+        // An alphanumeric identifier with no letter: the grammar prints it as
+        // a number, so the codec's encode refuses the value (D4).
+        const UNREAD: &str = r#"{"major": "1", "minor": "0", "patch": "0", "pre": [{"kind": "alphanumeric", "text": "7"}], "build": []}"#;
+        const NEXT: &str = r#"{"major": "2", "minor": "0", "patch": "0", "pre": [], "build": []}"#;
+        let document = static_file("static_lift_version.scxml");
+        let tables = DocumentTables::of(&document).expect("the tables");
+        let sampled = [named("version", &[WHOLE, BARE, UNREAD], None)];
+        let payloads = [named(
+            "version.given",
+            &[
+                r#"{"text": "2.0.0"}"#,
+                r#"{"text": "1.0"}"#,
+                r#"{"text": "1.4.0-beta.2+build.7"}"#,
+            ],
+            None,
+        )];
+        let given = Given {
+            manifest: "exploration.scxml",
+            payloads: &payloads,
+            deployed: &[],
+            sampled: &sampled,
+        };
+        let (mut writer, _) = lifting_given(&document, &tables, given);
+        assert!(writer.problems.is_empty(), "{:#?}", writer.problems);
+        let field = format!("{LIFT_DATA_PREFIX}version");
+        let typed = writer.values.typed.clone().expect("the data's kinds");
+        let Some((_, Held::Optional(version))) = typed.iter().find(|(id, _)| id == "version")
+        else {
+            panic!("`version` is held optional: {typed:#?}");
+        };
+        let Some(Ok(Lifted { known, through, .. })) = writer.lifts.get("version").cloned() else {
+            panic!("`version` is lifted: {:?}", writer.lifts);
+        };
+        assert!(known.is_empty(), "{known:#?}");
+        let through = through.get("VersionText").cloned().expect("VersionText");
+        let mut value = |written: &str| {
+            KnownReading::Value(writer.explored_value(version, written).expect("a version"))
+        };
+        let (whole, bare, next) = (value(WHOLE), value(BARE), value(NEXT));
+        let mut refusal = |code: &str, path: &str, bound: Option<u32>, offset: u32| {
+            KnownReading::Refusal(codec_refusal(&mut writer, "why", code, path, bound, offset))
+        };
+        // The text of the whole version with one place made what its type
+        // does not hold: a major one past uint64, a build identifier of 65
+        // bytes, and a seventeenth pre-release identifier.
+        let too_long = format!("1.4.0-beta.2+build.{}", "7".repeat(65));
+        let too_many = format!("1.4.0-beta{}+build.7", ".2".repeat(16));
+        let expected = [
+            ("1.4.0-beta.2+build.7", whole),
+            ("1.2.3", bare),
+            ("", refusal("unexpected", "/major", None, 0)),
+            (
+                "18446744073709551616.4.0-beta.2+build.7",
+                refusal("outOfRange", "/major", None, 0),
+            ),
+            (
+                too_long.as_str(),
+                refusal("tooLong", "/build/1", Some(64), 19),
+            ),
+            (too_many.as_str(), refusal("tooMany", "/pre", Some(16), 41)),
+            ("2.0.0", next),
+            ("1.0", refusal("unexpected", "", None, 3)),
+        ]
+        .map(|(text, reads)| KnownText {
+            text: text.to_string(),
+            reads,
+        });
+        assert_eq!(through, expected);
+        // What the verdict of a run that took the choice is told.
+        let readings = writer.values.lifts.get(&field).cloned().expect("readings");
+        assert!(readings.known.is_empty(), "{:#?}", readings.known);
+        assert_eq!(
+            readings.through,
+            BTreeMap::from([(
+                "VersionText".to_string(),
+                CodecTexts {
+                    written: expected[..6].iter().map(|of| of.text.clone()).collect(),
+                    named: 2,
+                }
+            )])
+        );
+        assert_eq!(readings.unprinted.len(), 3, "{:#?}", readings.unprinted);
+        assert!(
+            readings.unprinted[0].starts_with("the value {")
+                && readings.unprinted[0].ends_with(
+                    " through the text codec `VersionText`: the text its grammar prints of it, \
+                     \"1.0.0-7\", reads back as another value (docs/adr/0163, D4)"
+                ),
+            "{}",
+            readings.unprinted[0]
+        );
+        assert_eq!(
+            readings.unprinted[1..],
+            [
+                "the refusal `tooFew` through the text codec `VersionText`: no text the build \
+                 writes of the values the exploration names is refused so",
+                "the refusal `nulInText` through the text codec `VersionText`: a text that \
+                 holds U+0000 is one no statement is given (docs/adr/0087, section 2.3)",
+            ]
+        );
+        // The lift: each known text tested in its order, read with no choice
+        // taken, and the choice for every other.
+        let lift = lifts_of(&document)[0];
+        let carried = writer
+            .lift_text_read(lift, Some("version.given"), "d")
+            .expect("the text of the event's data is computed");
+        let written = writer
+            .static_lift("the block", lift, Some("version.given"), "d")
+            .expect("a lift through a codec");
+        let reading = |of: &KnownText| match &of.reads {
+            KnownReading::Value(term) => format!(
+                "(IF {carried} = {}\n THEN Unchanged([d EXCEPT !.version = Present({term}), \
+                 !.why = Absent])\n ELSE ",
+                static_terms::code_points(&of.text)
+            ),
+            KnownReading::Refusal(term) => format!(
+                "(IF {carried} = {}\n THEN Unchanged([d EXCEPT !.why = Present({term})])\n ELSE ",
+                static_terms::code_points(&of.text)
+            ),
+        };
+        let tests: String = expected.iter().map(reading).collect();
+        let taken = format!("!.{field} = [d.{field} EXCEPT !.taken = TRUE]");
+        assert_eq!(
+            written,
+            format!(
+                "{tests}(IF d.{field}.read\n THEN Unchanged([d EXCEPT !.version = \
+                 Present(d.{field}.value), !.why = Absent, {taken}])\n ELSE Unchanged([d EXCEPT \
+                 !.why = Present(d.{field}.refusal), {taken}])){}",
+                ")".repeat(expected.len())
+            )
+        );
+        // A text the deployment supplies is one a document may hand a lift:
+        // it is read as it stands, as the data of an event is.
+        let pinned = static_fixture(&static_text("static_lift_version.scxml").replacen(
+            r#"<data id="why""#,
+            r#"<data id="pinned" sce:type="string[96]" sce:from="deployment"/>
+    <data id="why""#,
+            1,
+        ));
+        let tables = DocumentTables::of(&pinned).expect("the tables");
+        let sampled = [named("version", &[BARE], None)];
+        let deployed = [named("pinned", &[r#""3.0.0""#, r#""01.0.0""#], None)];
+        let given = Given {
+            manifest: "exploration.scxml",
+            payloads: &[],
+            deployed: &deployed,
+            sampled: &sampled,
+        };
+        let (mut writer, _) = lifting_given(&pinned, &tables, given);
+        assert!(writer.problems.is_empty(), "{:#?}", writer.problems);
+        let Some(Ok(Lifted { through, .. })) = writer.lifts.get("version").cloned() else {
+            panic!("`version` is lifted: {:?}", writer.lifts);
+        };
+        let through = through.get("VersionText").cloned().expect("VersionText");
+        let texts: Vec<&str> = through.iter().map(|of| of.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["1.2.3", "", "18446744073709551616.2.3", "3.0.0", "01.0.0"]
+        );
+        let third = writer
+            .explored_value(
+                version,
+                r#"{"major": 3, "minor": 0, "patch": 0, "pre": [], "build": []}"#,
+            )
+            .expect("a version");
+        assert_eq!(through[3].reads, KnownReading::Value(third));
+        assert_eq!(
+            through[4].reads,
+            KnownReading::Refusal(codec_refusal(&mut writer, "why", "unexpected", "", None, 1))
         );
     }
 

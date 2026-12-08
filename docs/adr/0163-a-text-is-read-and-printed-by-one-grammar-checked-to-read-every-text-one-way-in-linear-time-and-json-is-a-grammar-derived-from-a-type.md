@@ -1001,8 +1001,8 @@ the first refusal it finds instead of the least.
     false, and a recorded run is validated with it withheld.
   - **A violation.** A run TLC finds that takes a lift's choice is not read as a scenario every lane replays
     (`behaviour::scenario`), since no text is shown to read as the model chose: its verdict is *not judged*, never
-    *violated*. A lift by schema of a text the build knows the reading of takes no choice, so a run through it is
-    judged ("A violation through a lift" below, and what is built of it there).
+    *violated*. A lift of a text the build knows the reading of, by its schema or through its text codec, takes no
+    choice, so a run through it is judged ("A violation through a lift" below, and what is built of it there).
   - **Refused by name**: an observer's lift, since no environment gives an observer a text (ADR 0115 D15); the lifts
     into one variable that write their refusals to more than one; and a `<data>` whose id begins `_x_lift_`.
   - **Tests**, in `sce-build/src/formal/document_model.rs`:
@@ -1030,9 +1030,23 @@ the first refusal it finds instead of the least.
     build writes that the Rust runtime's reader (`sce_rust_runtime::event_payload::PayloadFields::lift`), run by the
     build as the model is written, refuses with exactly that record. The build writes two such texts, the empty text
     (`notJson`) and `[1]` (`notObject`), each refused at no place and with no bound, and each a text
-    `scenarios/static_lift.json` holds every lane to refuse so. For a lift through a text codec:
-    none. No lane holds the printer of a grammar (step 9 of the order), so the build has no text of a value to give,
-    and a refusal through a codec names an offset no text is written for.
+    `scenarios/static_lift.json` holds every lane to refuse so. For a lift through a text codec the build walks the
+    codec's plan itself (`sce-build/src/forge/grammar_walk.rs`): a reader, which is the runtime's walker step for step
+    over a value of any type, and a printer, which no lane holds (step 9 of the order) and which no lane needs, since a
+    lane replays the texts a run holds. Three kinds of text are known through a codec:
+    - of each value the exploration names for the variable, the text the grammar prints of it, kept only where the
+      same plan reads it back as that value. Checks 5 and 6 of D2 make that so for every value the codec's encode
+      takes; a value the encode refuses (D4: a text outside its token's language, a number past its range, a case no
+      alternative reads) is found by the read and named, with how its text reads;
+    - a text written to be refused, the first of each code among the empty text and the text of a named value with
+      one place made what its type does not hold: a number one past its range at each numeral, a text one byte past
+      its bound at each text, a list one element past its bound or one short of the least count it states at each
+      list. Each is kept with the record the read gives it, its place, its bound and its offset with its code (D12),
+      which is the record every lane writes of it. A code no such text is refused with is named: `nulInText` always,
+      since a text that holds U+0000 is one no statement is given (ADR 0087, section 2.3), and any other where the
+      named values give no place to break (`tooFew` where no list states a least count);
+    - each text the exploration itself names, in the data of an event from outside or in a value the deployment
+      supplies, read as it stands into the value or the refusal the read gives.
   - **What a verdict says.** A run in which no lift took the turn's choice is a scenario as any other: every text in
     it is one the model's own run held, in an event's data or in a variable, so nothing of the run is rewritten, and
     the lanes replay it by their own readers (`behaviour::scenario`, `replay::parting`). Its violation is *violated*.
@@ -1040,11 +1054,13 @@ the first refusal it finds instead of the least.
     whether the choice taken was a value or a refusal and of which code, the texts the build knows the reading of for
     that variable, and what it prints no text of, each by its name and why: a value that holds a text with U+0000,
     which no reader reads; a refusal that names no place and no bound, of a code every text refused with it names one
-    of (`missing`, `tooLong`); a refusal the exploration names with a place, a bound or an offset; and whatever a lift
-    through a text codec reads.
+    of (`missing`, `tooLong`); a refusal the exploration names with a place, a bound or an offset; and, through a text
+    codec, a value whose text does not read back as it, a code no text is refused with, and a codec whose plan this
+    build read none of. The texts known are said by what reads them, the schema or each codec, those the build writes
+    each as JSON writes a text and those the exploration names by their count.
   - **What an exploration does** to have a violation through a lift judged: it names, as the text the event carries
     or the variable holds, the text printed of a value it names for the lift. The verdict that is not judged lists
-    those texts.
+    those texts. Through a text codec it names any text, a version as its source writes it: the build reads it.
   - **Not chosen: rewriting the run.** Printing the chosen value into the input of the run TLC found (the field of the
     event the lift reads) and replaying that. It serves a lift whose text is the field of the event its own turn took
     and that nothing else reads, and no other: a text the machine kept in a variable, moved through a list or read in
@@ -1054,18 +1070,21 @@ the first refusal it finds instead of the least.
   - **Not chosen: the readings an exploration states**, a text beside each value it names, on its author's word. The
     model would be cut by a claim no judge checked until a lane replayed a run through it; a printed text is the
     build's, and the lanes' tests hold their readers to it.
-  - **Not built, and what lifts it.** A reader of the build's own (the plan's walker with a binder over a value of any
-    type, and the payload reader over a kind) gives the reading of every text a run holds, with no text named to
-    match: the run TLC found is then checked lift by lift, a reading the model chose otherwise is added to what it
-    knows, and the search is made again (the loop of Clarke et al. 2000). It serves a text codec before its printer
-    lands, and is the next step of this decision.
+  - **Not built, and what lifts it.** Two things. For a lift by `schema`, the reading of a text as it stands: the
+    payload reader the build links answers a field of a type its caller names and gives no value of a kind, so a text
+    the exploration names is known only where it is the text printed of a value it names. And, for either lift, a text
+    the model computes that none of the texts known equals (a text joined from two, one a `<sce:print>` wrote): the
+    run TLC found is then checked lift by lift by the build's reader, a reading the model chose otherwise is added to
+    what it knows, and the search is made again (the loop of Clarke et al. 2000). The reader of a text codec that loop
+    needs is built (below); the loop is the next step of this decision.
   - **As built, 2026-12-08.** `sce-build/src/formal/lift_text.rs` writes the texts: `printed`, the text of a value
     by the writers the Rust runtime's inject seam writes a typed payload by, kept where the runtime's reader takes it,
     and `refused_texts`, each text written to be refused with the code the runtime's reader answers of it.
     `Writer::lifted` keeps them for each variable a lift by schema writes, in the order a lift tests them, and
     `Writer::static_lift` writes a lift whose text the model computes with no failure as one test of the text
-    against each, the choice of the turn its last branch; a text the model computes no value of, and every lift
-    through a codec, is the choice alone. `ModelTables::lifts` carries what is known and what has no text to
+    against each, the choice of the turn its last branch; a text the model computes no value of is the choice alone.
+    A lift tests the texts of what reads it, its schema's or its codec's. `ModelTables::lifts` carries what is known
+    and what has no text to
     `behaviour::scenario`, whose refusal of a run that took a choice is the verdict's reason. A value that
     holds a list is printed with the array of its elements; a map or a set is read by no lift by schema (ADR 0108
     D7) and has no text. The two halves are tested apart, the model's statement and
@@ -1076,6 +1095,30 @@ the first refusal it finds instead of the least.
     `a_text_written_to_be_refused_is_paired_with_the_code_the_reader_gives`; in `document_model.rs`,
     `a_violation_through_a_lift_is_made_concrete_or_reported_spurious`; in `behaviour.rs`,
     `a_run_that_takes_a_lifts_choice_is_no_scenario`.
+  - **As built through a text codec, 2026-12-08.** `sce-build/src/forge/grammar_walk.rs` walks a plan in the build:
+    `Walker::read`, the runtime's read over a `Value` of any type (the longest match of a point's scanner, one
+    terminal held ahead, the first refusal with its code, offset, place and bound), `Walker::print`, the text of a
+    value (each literal as the document writes it, which `TextPlan::literals` now keeps; a numeral with no leading
+    zero and small digits; a list's prefix before its first element and its separator between two), and
+    `Walker::witnesses`, the texts written to be refused. The read is held to the texts and refusals of
+    `scenarios/static_lift_version.json`, which every lane is held to. `lift_text.rs` carries a value between the
+    saved form and the walker's (`shaped`, `saved`), keeps a printed text only where it reads back
+    (`printed_through`), writes a refusal as a lane's record (`refusal_saved`) and gathers the texts an exploration
+    names (`texts_named`). `Writer::codec_readings` builds the texts of each codec a variable is lifted through, by
+    the plan the document's parse read (`SCXMLModel::imported_text_codecs`), and `Writer::static_lift` tests a lift
+    against the texts of its own reader. Tests: in `grammar_walk.rs`,
+    `a_text_is_read_in_the_build_as_every_lane_reads_it`,
+    `the_text_printed_of_a_value_reads_back_as_the_value_or_not_at_all`,
+    `a_value_no_part_of_the_grammar_prints_has_no_text_and_says_where`,
+    `an_option_a_variant_and_a_text_made_small_are_read_and_printed`,
+    `a_text_written_to_be_refused_is_kept_with_the_refusal_its_read_gives`,
+    `a_hexadecimal_numeral_and_a_list_with_a_least_count_are_held_to_their_type` and
+    `the_place_of_a_refusal_is_written_as_a_pointer`; in `lift_text.rs`,
+    `a_value_crosses_between_its_saved_form_and_the_shape_a_grammar_binds`,
+    `the_text_a_grammar_prints_is_kept_only_where_it_reads_back_as_the_value`,
+    `a_refusal_of_a_text_codec_is_saved_as_the_record_a_lane_writes` and
+    `the_texts_a_named_value_holds_are_gathered_at_any_depth`; in `document_model.rs`,
+    `a_lift_through_a_text_codec_is_read_on_the_texts_the_build_reads`.
 - A plan has no TLA+ module of its own: a grammar is a function, not a protocol, and a function is judged by a theorem
   over every input (D14), where a model explores the states of a machine.
 

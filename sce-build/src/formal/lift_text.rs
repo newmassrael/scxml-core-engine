@@ -14,8 +14,15 @@
 //! runtime's reader of a lift refuses at no place and with no bound
 //! ([`refused_texts`]).
 //!
-//! A lift through a text codec has no text here: no lane holds the printer of
-//! a grammar (docs/adr/0163, D6).
+//! For a lift through a text codec the build holds a reader and a printer of
+//! its own, the codec's plan walked ([`crate::forge::grammar_walk`]): no lane
+//! prints a text by a grammar (docs/adr/0163, D6), so the text of a value is
+//! printed here from the plan and kept only where the same plan reads it back
+//! as the value ([`printed_through`]); a text written to be refused is kept
+//! with the refusal the read gives it; and a text the exploration names is
+//! read as it stands ([`texts_named`]). A value and a refusal cross between
+//! the saved form an exploration writes and the shape a plan's sites write by
+//! [`shaped`], [`saved`] and [`refusal_saved`].
 
 use serde_json::Value as Json;
 
@@ -24,6 +31,7 @@ use sce_rust_runtime::event_payload::{
 };
 
 use super::document_model::{explored_integer_value, hex_bytes, Held};
+use crate::forge::grammar_walk::{Code, Refused, Unread, Value as Shape, Walker};
 
 /// The texts the build writes to be refused: the two a lift of every lane is
 /// held to refuse so by `scenarios/static_lift.json`, the empty text and an
@@ -184,6 +192,296 @@ pub(super) fn refused_texts() -> Vec<(&'static str, &'static str)> {
             },
         )
         .collect()
+}
+
+/// `value`, a value of the kind `held` written as JSON in the saved form, in
+/// the shape the sites of a text codec's plan write a value of its type
+/// ([`Shape`]). Or why it has none: it is no value of the kind, or it holds
+/// what no part of a grammar binds.
+pub(super) fn shaped(held: &Held, value: &Json) -> Result<Shape, String> {
+    match held {
+        Held::Integer(_) => explored_integer_value(value)
+            .map(Shape::Number)
+            .ok_or_else(|| format!("{value} is no integer")),
+        Held::Enum { alias, variants } => match value {
+            Json::String(name) if variants.iter().any(|(variant, _)| variant == name) => {
+                Ok(Shape::Variant(name.clone()))
+            }
+            _ => Err(format!("{value} names no variant of the enum `{alias}`")),
+        },
+        Held::Text { .. } => match value {
+            Json::String(text) => Ok(Shape::Text(text.clone())),
+            _ => Err(format!("{value} is no text")),
+        },
+        Held::Optional(inner) => match value {
+            Json::Null => Ok(Shape::Optional(None)),
+            _ => Ok(Shape::Optional(Some(Box::new(shaped(inner, value)?)))),
+        },
+        Held::List { elem, .. } => {
+            let items = value
+                .as_array()
+                .ok_or_else(|| format!("{value} is no list"))?;
+            let each = items
+                .iter()
+                .map(|item| shaped(elem, item))
+                .collect::<Result<Vec<Shape>, String>>()?;
+            Ok(Shape::List(each))
+        }
+        Held::Record { alias, fields } => {
+            let object = value
+                .as_object()
+                .ok_or_else(|| format!("{value} is no record `{alias}`"))?;
+            Ok(Shape::Record(shaped_fields(fields, object)?))
+        }
+        Held::Union {
+            alias, tag, cases, ..
+        } => {
+            let object = value
+                .as_object()
+                .ok_or_else(|| format!("{value} is no value of the union `{alias}`"))?;
+            let variant = object.get(tag).and_then(Json::as_str).ok_or_else(|| {
+                format!("{value} names no case of the union `{alias}` by its `{tag}`")
+            })?;
+            let case = cases
+                .iter()
+                .find(|case| case.variant == variant)
+                .ok_or_else(|| format!("`{variant}` is no case of the union `{alias}`"))?;
+            let record = match &case.fields {
+                Some(fields) => Some(Box::new(Shape::Record(shaped_fields(fields, object)?))),
+                None => None,
+            };
+            Ok(Shape::Case(variant.to_string(), record))
+        }
+        Held::Boolean | Held::Bytes { .. } | Held::Map { .. } | Held::Set { .. } => Err(
+            "it holds a truth value, a byte string, a map or a set, which no part of a grammar \
+             binds (docs/adr/0163, D3)"
+                .to_string(),
+        ),
+    }
+}
+
+/// Each field of `fields` with the shape of the value `object` gives it.
+fn shaped_fields(
+    fields: &[(String, Held)],
+    object: &serde_json::Map<String, Json>,
+) -> Result<std::collections::BTreeMap<String, Shape>, String> {
+    fields
+        .iter()
+        .map(|(field, held)| {
+            let value = object
+                .get(field)
+                .ok_or_else(|| format!("the field `{field}` is given no value"))?;
+            shaped(held, value).map(|shape| (field.clone(), shape))
+        })
+        .collect()
+}
+
+/// What [`saved`] answers of a shape that is no value of its kind.
+fn unheld() -> String {
+    "the value read is no value of the kind the variable holds".to_string()
+}
+
+/// `shape`, a value a text codec read, as JSON in the saved form of the kind
+/// `held`: the inverse of [`shaped`], an integer of more than 32 bits as the
+/// text of its digits and a union's case under its tag. `Err` where the shape
+/// is no value of the kind, which a codec whose type is the variable's
+/// (docs/adr/0163, D12) never reads.
+pub(super) fn saved(held: &Held, shape: &Shape) -> Result<Json, String> {
+    match (held, shape) {
+        (Held::Integer(width), Shape::Number(number)) => Ok(match i64::try_from(*number) {
+            Ok(small) if width.bits <= 32 => Json::from(small),
+            _ => Json::String(number.to_string()),
+        }),
+        (Held::Enum { .. }, Shape::Variant(name)) => Ok(Json::String(name.clone())),
+        (Held::Text { .. }, Shape::Text(text)) => Ok(Json::String(text.clone())),
+        (Held::Optional(_), Shape::Optional(None)) => Ok(Json::Null),
+        (Held::Optional(inner), Shape::Optional(Some(present))) => saved(inner, present),
+        (Held::List { elem, .. }, Shape::List(items)) => items
+            .iter()
+            .map(|item| saved(elem, item))
+            .collect::<Result<Vec<Json>, String>>()
+            .map(Json::Array),
+        (Held::Record { fields, .. }, Shape::Record(members)) => {
+            saved_fields(fields, members, serde_json::Map::new()).map(Json::Object)
+        }
+        (Held::Union { tag, cases, .. }, Shape::Case(variant, record)) => {
+            let case = cases
+                .iter()
+                .find(|case| &case.variant == variant)
+                .ok_or_else(unheld)?;
+            let mut object = serde_json::Map::new();
+            object.insert(tag.clone(), Json::String(variant.clone()));
+            match (&case.fields, record.as_deref()) {
+                (Some(fields), Some(Shape::Record(members))) => {
+                    saved_fields(fields, members, object).map(Json::Object)
+                }
+                (None, None) => Ok(Json::Object(object)),
+                _ => Err(unheld()),
+            }
+        }
+        _ => Err(unheld()),
+    }
+}
+
+/// `object` with each field of `fields` as `members` holds it, saved.
+fn saved_fields(
+    fields: &[(String, Held)],
+    members: &std::collections::BTreeMap<String, Shape>,
+    mut object: serde_json::Map<String, Json>,
+) -> Result<serde_json::Map<String, Json>, String> {
+    for (field, held) in fields {
+        let member = members.get(field).ok_or_else(unheld)?;
+        object.insert(field.clone(), saved(held, member)?);
+    }
+    Ok(object)
+}
+
+/// The text the grammar of a text codec prints of `value`, a value of the
+/// kind `held` written as JSON in the saved form, with the value in the shape
+/// the codec reads it as: the text `walker` prints of it, kept only where
+/// `walker` reads it back as the same value, as a lane's reader of the same
+/// plan does (docs/adr/0163, D2, checks 5 and 6). Or why no text is known of
+/// it: it has no shape a grammar binds, a case or a variant of it is read by
+/// no alternative, or its text is refused or reads back as another value,
+/// which is a value the codec's encode refuses (D4): a number past its
+/// range, a text past its bound or outside its token's language, a list past
+/// its count.
+pub(super) fn printed_through(
+    walker: &Walker<'_>,
+    held: &Held,
+    value: &Json,
+) -> Result<(String, Shape), String> {
+    let shape = shaped(held, value)?;
+    let text = walker.print(&shape)?;
+    let written = Json::String(text.clone());
+    match walker.read(&text) {
+        Ok(read) if read == shape => Ok((text, shape)),
+        Ok(_) => Err(format!(
+            "the text its grammar prints of it, {written}, reads back as another value \
+             (docs/adr/0163, D4)"
+        )),
+        Err(Unread::Refused(refused)) => Err(format!(
+            "the text its grammar prints of it, {written}, is refused as `{}` at {} \
+             (docs/adr/0163, D4)",
+            refused.code.name(),
+            shown_pointer(&refused)
+        )),
+        Err(Unread::Disagrees(why)) => Err(why),
+    }
+}
+
+/// The place a refusal names, as a sentence names it: its pointer, or the
+/// whole value.
+fn shown_pointer(refused: &Refused) -> String {
+    let pointer = refused.pointer();
+    if pointer.is_empty() {
+        "the value itself".to_string()
+    } else {
+        format!("`{pointer}`")
+    }
+}
+
+/// A count a refusal record holds in a `uint32`, absent where it holds more,
+/// as a lane writes it.
+fn counted(count: usize) -> Json {
+    u32::try_from(count).map_or(Json::Null, Json::from)
+}
+
+/// `refused`, the refusal of a text by a text codec, as the record of the
+/// refusal document a lane writes of it (docs/adr/0163, D12), JSON in the
+/// saved form of the kind `kind`: the code by its name, the pointer to the
+/// place, the bound broken where there is one, and the offset of the byte
+/// refused. `Err` names a field the record declares that no refusal of a
+/// text codec writes.
+pub(super) fn refusal_saved(kind: &Held, refused: &Refused) -> Result<Json, String> {
+    let Held::Record { fields, .. } = kind else {
+        return Err("the variable its refusal is written to holds no record".to_string());
+    };
+    let mut record = serde_json::Map::new();
+    for (field, _) in fields {
+        let value = match field.as_str() {
+            crate::forge::lift::REFUSAL_CODE_FIELD => Json::String(refused.code.name().to_string()),
+            crate::forge::lift::REFUSAL_PATH_FIELD => Json::String(refused.pointer()),
+            "bound" => refused.bound.map_or(Json::Null, counted),
+            crate::forge::lift::REFUSAL_OFFSET_FIELD => counted(refused.offset),
+            other => {
+                return Err(format!(
+                    "the refusal record declares `{other}`, which no refusal of a text codec \
+                     writes"
+                ))
+            }
+        };
+        record.insert(field.clone(), value);
+    }
+    Ok(Json::Object(record))
+}
+
+/// Why the build writes no text that a read by a grammar refuses with
+/// `code`, where [`Walker::witnesses`] kept none.
+pub(super) fn unwitnessed(code: Code) -> &'static str {
+    match code {
+        Code::NulInText => {
+            "a text that holds U+0000 is one no statement is given (docs/adr/0087, section 2.3)"
+        }
+        Code::Unexpected | Code::OutOfRange | Code::TooLong | Code::TooMany | Code::TooFew => {
+            "no text the build writes of the values the exploration names is refused so"
+        }
+    }
+}
+
+/// Each text `value` holds, a value of the kind `held` written as JSON in the
+/// saved form, at any depth, added to `texts` in the order held, each once:
+/// the texts a document may hand a lift from a value the exploration names. A
+/// part that is no value of its kind adds none; the exploration is told of it
+/// where the value is read.
+pub(super) fn texts_named(held: &Held, value: &Json, texts: &mut Vec<String>) {
+    match held {
+        Held::Text { .. } => {
+            if let Json::String(text) = value {
+                if !texts.contains(text) {
+                    texts.push(text.clone());
+                }
+            }
+        }
+        Held::Optional(inner) => {
+            if !value.is_null() {
+                texts_named(inner, value, texts);
+            }
+        }
+        Held::List { elem, .. } | Held::Set { key: elem, .. } => {
+            for item in value.as_array().into_iter().flatten() {
+                texts_named(elem, item, texts);
+            }
+        }
+        Held::Map { key, value: of, .. } => {
+            for entry in value.as_array().into_iter().flatten() {
+                if let Some([k, v]) = entry.as_array().map(Vec::as_slice) {
+                    texts_named(key, k, texts);
+                    texts_named(of, v, texts);
+                }
+            }
+        }
+        Held::Record { fields, .. } => fields_texts(fields, value, texts),
+        Held::Union { tag, cases, .. } => {
+            let case = value
+                .get(tag)
+                .and_then(Json::as_str)
+                .and_then(|variant| cases.iter().find(|case| case.variant == variant));
+            if let Some(fields) = case.and_then(|case| case.fields.as_ref()) {
+                fields_texts(fields, value, texts);
+            }
+        }
+        Held::Integer(_) | Held::Boolean | Held::Enum { .. } | Held::Bytes { .. } => {}
+    }
+}
+
+/// [`texts_named`] of each field of `fields` the object `value` gives.
+fn fields_texts(fields: &[(String, Held)], value: &Json, texts: &mut Vec<String>) {
+    for (field, held) in fields {
+        if let Some(member) = value.get(field) {
+            texts_named(held, member, texts);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -403,5 +701,421 @@ mod tests {
                 "{line}"
             );
         }
+    }
+
+    /// The identifier of `union_semver_identifier.scxml` as the model holds
+    /// its kind.
+    fn identifier() -> Held {
+        Held::Union {
+            alias: "Identifier".to_string(),
+            tag: "kind".to_string(),
+            tag_enum: "IdentifierKind".to_string(),
+            cases: vec![
+                HeldCase {
+                    variant: "numeric".to_string(),
+                    value: 0,
+                    fields: Some(vec![("number".to_string(), integer(false, 64))]),
+                },
+                HeldCase {
+                    variant: "alphanumeric".to_string(),
+                    value: 1,
+                    fields: Some(vec![("text".to_string(), Held::Text { bound: 64 })]),
+                },
+            ],
+        }
+    }
+
+    /// The version of `semver_version.scxml`, which `codec_semver_text.scxml`
+    /// reads a text into, as the model holds its kind.
+    fn version() -> Held {
+        Held::Record {
+            alias: "Version".to_string(),
+            fields: vec![
+                ("major".to_string(), integer(false, 64)),
+                ("minor".to_string(), integer(false, 64)),
+                ("patch".to_string(), integer(false, 64)),
+                (
+                    "pre".to_string(),
+                    Held::List {
+                        elem: Box::new(identifier()),
+                        bound: 16,
+                    },
+                ),
+                (
+                    "build".to_string(),
+                    Held::List {
+                        elem: Box::new(Held::Text { bound: 64 }),
+                        bound: 16,
+                    },
+                ),
+            ],
+        }
+    }
+
+    /// A record of a shape, each field by its name.
+    fn record(fields: &[(&str, Shape)]) -> Shape {
+        Shape::Record(
+            fields
+                .iter()
+                .map(|(name, shape)| ((*name).to_string(), shape.clone()))
+                .collect(),
+        )
+    }
+
+    /// docs/adr/0163, D15: a value the exploration names crosses into the
+    /// shape the sites of a plan write and back into the saved form, an
+    /// integer of more than 32 bits saved as the text of its digits, a
+    /// union's case under its tag, an absent optional as `null`. A value
+    /// that holds what no part of a grammar binds, or that is no value of
+    /// its kind, has no shape and says why. Turns red if a 64-bit number is
+    /// saved as a number, a case's record is saved apart from its tag, or a
+    /// byte string is given a shape.
+    #[test]
+    fn a_value_crosses_between_its_saved_form_and_the_shape_a_grammar_binds() {
+        let written = json(
+            r#"{"major": 1, "minor": "4", "patch": "0",
+                "pre": [{"kind": "alphanumeric", "text": "beta"}, {"kind": "numeric", "number": 2}],
+                "build": ["build", "7"]}"#,
+        );
+        let shape = shaped(&version(), &written).expect("a shape");
+        let case = |variant: &str, field: &str, held: Shape| {
+            Shape::Case(
+                variant.to_string(),
+                Some(Box::new(record(&[(field, held)]))),
+            )
+        };
+        assert_eq!(
+            shape,
+            record(&[
+                ("major", Shape::Number(1)),
+                ("minor", Shape::Number(4)),
+                ("patch", Shape::Number(0)),
+                (
+                    "pre",
+                    Shape::List(vec![
+                        case("alphanumeric", "text", Shape::Text("beta".to_string())),
+                        case("numeric", "number", Shape::Number(2)),
+                    ])
+                ),
+                (
+                    "build",
+                    Shape::List(vec![
+                        Shape::Text("build".to_string()),
+                        Shape::Text("7".to_string())
+                    ])
+                ),
+            ])
+        );
+        assert_eq!(
+            saved(&version(), &shape),
+            Ok(json(
+                r#"{"major": "1", "minor": "4", "patch": "0",
+                    "pre": [{"kind": "alphanumeric", "text": "beta"}, {"kind": "numeric", "number": "2"}],
+                    "build": ["build", "7"]}"#
+            ))
+        );
+        let small = Held::Record {
+            alias: "Small".to_string(),
+            fields: vec![
+                ("id".to_string(), integer(false, 32)),
+                ("low".to_string(), integer(true, 8)),
+                (
+                    "kind".to_string(),
+                    Held::Enum {
+                        alias: "LiftKind".to_string(),
+                        variants: vec![("meeting".to_string(), 0), ("task".to_string(), 1)],
+                    },
+                ),
+                (
+                    "note".to_string(),
+                    Held::Optional(Box::new(Held::Text { bound: 8 })),
+                ),
+                (
+                    "shape".to_string(),
+                    Held::Union {
+                        alias: "Shape".to_string(),
+                        tag: "kind".to_string(),
+                        tag_enum: "ShapeKind".to_string(),
+                        cases: vec![HeldCase {
+                            variant: "dot".to_string(),
+                            value: 0,
+                            fields: None,
+                        }],
+                    },
+                ),
+            ],
+        };
+        for (written, note) in [
+            (
+                r#"{"id": 7, "low": -3, "kind": "task", "note": null, "shape": {"kind": "dot"}}"#,
+                Shape::Optional(None),
+            ),
+            (
+                r#"{"id": 7, "low": -3, "kind": "task", "note": "hi", "shape": {"kind": "dot"}}"#,
+                Shape::Optional(Some(Box::new(Shape::Text("hi".to_string())))),
+            ),
+        ] {
+            let shape = shaped(&small, &json(written)).expect("a shape");
+            assert_eq!(
+                shape,
+                record(&[
+                    ("id", Shape::Number(7)),
+                    ("low", Shape::Number(-3)),
+                    ("kind", Shape::Variant("task".to_string())),
+                    ("note", note),
+                    ("shape", Shape::Case("dot".to_string(), None)),
+                ])
+            );
+            assert_eq!(saved(&small, &shape), Ok(json(written)));
+        }
+        // What has no shape, and what is no value of its kind.
+        let bytes = json(
+            r#"{"id": 7, "amount": "-42", "title": "Plan", "kind": "task", "note": null,
+                "tag": {"hex": "6162"}, "priority": 1}"#,
+        );
+        for (held, written, why) in [
+            (
+                answer(),
+                bytes,
+                "it holds a truth value, a byte string, a map or a set, which no part of a \
+                 grammar binds (docs/adr/0163, D3)",
+            ),
+            (
+                version(),
+                json(r#"{"major": 1}"#),
+                "the field `minor` is given no value",
+            ),
+            (
+                identifier(),
+                json(r#"{"kind": "other"}"#),
+                "`other` is no case of the union `Identifier`",
+            ),
+            (
+                identifier(),
+                json(r#"{"number": 1}"#),
+                "{\"number\":1} names no case of the union `Identifier` by its `kind`",
+            ),
+            (integer(false, 8), json("true"), "true is no integer"),
+            (Held::Text { bound: 8 }, json("7"), "7 is no text"),
+        ] {
+            assert_eq!(shaped(&held, &written), Err(why.to_string()), "{written}");
+        }
+        let unheld = Err("the value read is no value of the kind the variable holds".to_string());
+        assert_eq!(
+            saved(&integer(false, 8), &Shape::Text("a".to_string())),
+            unheld
+        );
+        assert_eq!(
+            saved(&identifier(), &Shape::Case("other".to_string(), None)),
+            unheld
+        );
+        assert_eq!(
+            saved(&identifier(), &Shape::Case("numeric".to_string(), None)),
+            unheld
+        );
+        assert_eq!(saved(&version(), &record(&[])), unheld);
+    }
+
+    /// docs/adr/0163, D15, "A violation through a lift", over the codec every
+    /// lane reads a version by: the text the grammar prints of a value is
+    /// kept, with the value as the codec reads it, only where the plan reads
+    /// it back as the value. A value the codec's encode refuses (D4) has no
+    /// text and says how its text reads: an alphanumeric identifier with no
+    /// letter as a number, a number past its type and an empty build
+    /// identifier as refusals, each by its code and place. Turns red if a
+    /// text is kept that reads back as another value or is refused, or if a
+    /// value with no text does not say why.
+    #[test]
+    fn the_text_a_grammar_prints_is_kept_only_where_it_reads_back_as_the_value() {
+        let codec = crate::forge::grammar_walk::fixture::Codec::fixture("codec_semver_text.scxml");
+        let walker = codec.walker();
+        let whole = json(
+            r#"{"major": "1", "minor": "4", "patch": "0",
+                "pre": [{"kind": "alphanumeric", "text": "beta"}, {"kind": "numeric", "number": "2"}],
+                "build": ["build", "7"]}"#,
+        );
+        let (text, shape) = printed_through(&walker, &version(), &whole).expect("a text");
+        assert_eq!(text, "1.4.0-beta.2+build.7");
+        assert_eq!(saved(&version(), &shape), Ok(whole));
+        assert_eq!(walker.read(&text), Ok(shape));
+        let versioned = |pre: &str, build: &str, major: &str| {
+            json(&format!(
+                r#"{{"major": "{major}", "minor": "0", "patch": "0", "pre": [{pre}], "build": [{build}]}}"#
+            ))
+        };
+        for (value, why) in [
+            (
+                versioned(r#"{"kind": "alphanumeric", "text": "7"}"#, "", "1"),
+                "the text its grammar prints of it, \"1.0.0-7\", reads back as another value \
+                 (docs/adr/0163, D4)",
+            ),
+            (
+                versioned("", r#""a.b""#, "1"),
+                "the text its grammar prints of it, \"1.0.0+a.b\", reads back as another value \
+                 (docs/adr/0163, D4)",
+            ),
+            (
+                versioned("", "", "18446744073709551616"),
+                "the text its grammar prints of it, \"18446744073709551616.0.0\", is refused as \
+                 `outOfRange` at `/major` (docs/adr/0163, D4)",
+            ),
+            (
+                versioned("", r#""""#, "1"),
+                "the text its grammar prints of it, \"1.0.0+\", is refused as `unexpected` at \
+                 `/build/0` (docs/adr/0163, D4)",
+            ),
+            (
+                versioned(r#"{"kind": "other"}"#, "", "1"),
+                "`other` is no case of the union `Identifier`",
+            ),
+        ] {
+            assert_eq!(
+                printed_through(&walker, &version(), &value),
+                Err(why.to_string()),
+                "{value}"
+            );
+        }
+        let whole_value = Refused {
+            code: Code::Unexpected,
+            offset: 3,
+            place: Vec::new(),
+            bound: None,
+        };
+        assert_eq!(shown_pointer(&whole_value), "the value itself");
+    }
+
+    /// docs/adr/0163, D12: the refusal of a text by a text codec is saved as
+    /// the record a lane writes of it, the code by its name, the pointer to
+    /// the place, the bound broken or `null`, and the offset, a count past
+    /// `uint32` absent. A record that declares another field, and a variable
+    /// that holds no record, have no such refusal and say so. Turns red if
+    /// the place is saved as anything but its pointer, the offset is left
+    /// out, or a field no codec writes is given a value.
+    #[test]
+    fn a_refusal_of_a_text_codec_is_saved_as_the_record_a_lane_writes() {
+        use crate::forge::grammar_walk::Step;
+        let fields = |more: &[&str]| {
+            let mut fields = vec![
+                (
+                    "code".to_string(),
+                    Held::Enum {
+                        alias: "RefusalCode".to_string(),
+                        variants: vec![("unexpected".to_string(), 0), ("tooLong".to_string(), 1)],
+                    },
+                ),
+                ("path".to_string(), Held::Text { bound: 64 }),
+                (
+                    "bound".to_string(),
+                    Held::Optional(Box::new(integer(false, 32))),
+                ),
+                (
+                    "offset".to_string(),
+                    Held::Optional(Box::new(integer(false, 32))),
+                ),
+            ];
+            fields.extend(more.iter().map(|name| ((*name).to_string(), Held::Boolean)));
+            Held::Record {
+                alias: "Refusal".to_string(),
+                fields,
+            }
+        };
+        let refused = Refused {
+            code: Code::TooLong,
+            offset: 19,
+            place: vec![Step::Member("build".to_string()), Step::Index(1)],
+            bound: Some(64),
+        };
+        assert_eq!(
+            refusal_saved(&fields(&[]), &refused),
+            Ok(json(
+                r#"{"code": "tooLong", "path": "/build/1", "bound": 64, "offset": 19}"#
+            ))
+        );
+        let far = Refused {
+            code: Code::Unexpected,
+            offset: usize::try_from(u64::from(u32::MAX) + 1).expect("a count of 64 bits"),
+            place: Vec::new(),
+            bound: None,
+        };
+        assert_eq!(
+            refusal_saved(&fields(&[]), &far),
+            Ok(json(
+                r#"{"code": "unexpected", "path": "", "bound": null, "offset": null}"#
+            ))
+        );
+        assert_eq!(
+            refusal_saved(&fields(&["line"]), &refused),
+            Err(
+                "the refusal record declares `line`, which no refusal of a text codec writes"
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            refusal_saved(&Held::Boolean, &refused),
+            Err("the variable its refusal is written to holds no record".to_string())
+        );
+    }
+
+    /// docs/adr/0163, D15: the texts a value the exploration names holds are
+    /// each one a document may hand a lift, at any depth: a text itself, a
+    /// present optional's, each element's of a list, key's and value's of a
+    /// map, key's of a set and field's of a union's case, in the order held
+    /// and each once. A part that is no value of its kind adds none. Turns
+    /// red if a text inside a list or a case is missed, a text is added
+    /// twice, or a number is taken for a text.
+    #[test]
+    fn the_texts_a_named_value_holds_are_gathered_at_any_depth() {
+        let text = || Box::new(Held::Text { bound: 8 });
+        let kind = Held::Record {
+            alias: "Given".to_string(),
+            fields: vec![
+                ("text".to_string(), Held::Text { bound: 96 }),
+                ("note".to_string(), Held::Optional(text())),
+                (
+                    "many".to_string(),
+                    Held::List {
+                        elem: text(),
+                        bound: 4,
+                    },
+                ),
+                (
+                    "by".to_string(),
+                    Held::Map {
+                        key: text(),
+                        value: text(),
+                        bound: 2,
+                    },
+                ),
+                (
+                    "of".to_string(),
+                    Held::Set {
+                        key: text(),
+                        bound: 2,
+                    },
+                ),
+                ("which".to_string(), identifier()),
+                ("count".to_string(), integer(false, 8)),
+            ],
+        };
+        let mut texts = vec!["seen".to_string()];
+        texts_named(
+            &kind,
+            &json(
+                r#"{"text": "1.0.0", "note": null, "many": ["a", "1.0.0", "seen", "b"],
+                    "by": [["k", "v"]], "of": ["s"],
+                    "which": {"kind": "alphanumeric", "text": "w"}, "count": 3}"#,
+            ),
+            &mut texts,
+        );
+        assert_eq!(texts, ["seen", "1.0.0", "a", "b", "k", "v", "s", "w"]);
+        texts_named(
+            &kind,
+            &json(
+                r#"{"text": 7, "note": "hi", "many": "a", "by": [["only"]],
+                    "which": {"kind": "numeric", "number": 1}}"#,
+            ),
+            &mut texts,
+        );
+        assert_eq!(texts, ["seen", "1.0.0", "a", "b", "k", "v", "s", "w", "hi"]);
     }
 }
