@@ -6,9 +6,10 @@
 //! keeps nothing between two calls and decides nothing: every branch it takes
 //! is on what a call of the world answered.
 //!
-//! `begin` asks the world whether a flow may be opened, and on `begun` opens
-//! one and asks where to send the person; on any other outcome it answers
-//! that outcome, no address and no flow id.
+//! `begin` asks the world whether a flow may be opened for the lifetime it
+//! was given, and on `begun` opens one for that lifetime and asks where to
+//! send the person; on any other outcome it answers that outcome, no address
+//! and no flow id.
 //!
 //! `finish` has the world claim the flow, which spends it, and only then
 //! verify the provider's answer; it reads the claims from the world only when
@@ -38,8 +39,9 @@ impl<W: IdentityWorld> Identity<W> for HostIdentity {
         world: &mut W,
         provider: &IdentityText64,
         redirect: &IdentityText2048,
+        lifetime_s: u32,
     ) -> IdentityBegunPayload<Inline> {
-        let outcome = world.may_begin(provider, redirect);
+        let outcome = world.may_begin(provider, redirect, lifetime_s);
         if outcome != IdentityBeginOutcome::Begun {
             return IdentityBegunPayload {
                 outcome,
@@ -47,7 +49,7 @@ impl<W: IdentityWorld> Identity<W> for HostIdentity {
                 flow_id: IdentityText64::new(),
             };
         }
-        let flow_id = world.open(provider, redirect);
+        let flow_id = world.open(provider, redirect, lifetime_s);
         let address = world.address(&flow_id);
         IdentityBegunPayload {
             outcome,
@@ -77,6 +79,7 @@ impl<W: IdentityWorld> Identity<W> for HostIdentity {
                 email_verified: false,
                 name: IdentityText256::new(),
                 issued_ms: 0,
+                multi_factor: false,
             };
         }
         IdentityFinishedPayload {
@@ -87,6 +90,7 @@ impl<W: IdentityWorld> Identity<W> for HostIdentity {
             email_verified: world.email_verified(flow_id),
             name: world.display_name(flow_id),
             issued_ms: world.issued_ms(flow_id),
+            multi_factor: world.multi_factor(flow_id),
         }
     }
 }

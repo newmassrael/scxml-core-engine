@@ -5,17 +5,22 @@
   login.scxml - a statechart that signs a person in through an identity
   provider by the standard seam sce:std/auth/identity.scxml (docs/adr/0212;
   docs/SCE_SEAMS.md, section 3). As it starts it begins a flow for the
-  provider and the redirect it names, and keeps the flow id the host answers:
-  the state, the nonce and the verifier of the flow stay with the host. It
-  then finishes the flow with the callback the provider sent back, and reads
-  the record the operation finish answers field by field.
+  provider and the redirect it names, to live as long as it says, and keeps
+  the flow id the host answers: the state, the nonce and the verifier of the
+  flow stay with the host. It then finishes the flow with the callback the
+  provider sent back, and reads the record the operation finish answers field
+  by field.
 
   Which answer admits a person is this document's rule, and no rule of the
   seam: it admits a person whose answer is verified and whose email the
-  provider says they control, ends in unproven for a verified answer whose
-  email is not, and in refused on any refusal. It ends in unbegun when the
-  host did not begin a flow, and in broken or late when a call broke its
-  contract or returned later than the operation allows.
+  provider says they control, and ends in unproven for a verified answer
+  whose email is not. A refusal of the provider's own, provider_refused, is
+  an alarm: the deployment is misconfigured or an answer was tampered with,
+  and it ends in alarmed. Every other refusal, a person who declined among
+  them, ends in refused, which a service answers by offering the sign-in
+  again. It ends in unbegun when the host did not begin a flow, and in broken
+  or late when a call broke its contract or returned later than the operation
+  allows.
 
   A session that serves a browser waits between the two calls, for as long as
   the person is at the provider, and is handed the callback when they return.
@@ -34,6 +39,7 @@
   <datamodel>
     <data id="idp" sce:type="string[64]" expr="'corp'"/>
     <data id="back" sce:type="string[256]" expr="'https://app.example/callback'"/>
+    <data id="patience" sce:type="uint32" expr="600"/>
     <data id="returned" sce:type="string[256]" expr="'code=code-1&amp;state=state-1'"/>
     <data id="flow" sce:type="string[64]" expr="''"/>
     <data id="who" sce:type="string[256]" expr="''"/>
@@ -42,6 +48,7 @@
     <invoke type="sce:seam" id="begin" sce:operation="identity.begin">
       <param name="provider" expr="idp"/>
       <param name="redirect" expr="back"/>
+      <param name="lifetime_s" expr="patience"/>
     </invoke>
     <transition event="done.invoke.begin" cond="_event.data.outcome === begin_outcome.begun" target="finishing">
       <assign location="flow" expr="_event.data.flow_id"/>
@@ -59,12 +66,14 @@
       <assign location="who" expr="_event.data.subject"/>
     </transition>
     <transition event="done.invoke.finish" cond="_event.data.outcome === finish_outcome.verified" target="unproven"/>
-    <transition event="done.invoke.finish" cond="_event.data.outcome !== finish_outcome.verified" target="refused"/>
+    <transition event="done.invoke.finish" cond="_event.data.outcome === finish_outcome.provider_refused" target="alarmed"/>
+    <transition event="done.invoke.finish" cond="_event.data.outcome !== finish_outcome.verified &amp;&amp; _event.data.outcome !== finish_outcome.provider_refused" target="refused"/>
     <transition event="error.seam.contract" target="broken"/>
     <transition event="error.seam.timeout" target="late"/>
   </state>
   <final id="admitted"/>
   <final id="unproven"/>
+  <final id="alarmed"/>
   <final id="refused"/>
   <final id="unbegun"/>
   <final id="broken"/>
