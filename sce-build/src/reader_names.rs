@@ -859,6 +859,143 @@ fn is_c_preprocessor_name(spelled: &str) -> bool {
         || C_LIBRARY_MACRO_FAMILIES.is_match(spelled)
 }
 
+/// The character a template tag is blanked to before a template is read for
+/// the type names it writes ([`c_type_names`]): no identifier holds it, and a
+/// name beside it is built from the document, through the tag.
+const TEMPLATE_TAG: char = '\u{1}';
+
+/// Every name of the shape a C type name has (a letter first, `_t` last:
+/// `size_t`, `irq_state_t`) that `code` writes where a scope's ordinary
+/// identifiers are looked up, which is where a variable, a parameter or a
+/// member of the same name would be found in its place. A name after `.`,
+/// `->` or `::` is a member or is qualified, and a name before `::` is looked
+/// up among namespaces and types alone, so none of them is one. A name beside
+/// [`TEMPLATE_TAG`] is built from the document, and a name beginning `sce_` is
+/// the runtime's, in the space docs/adr/0213 D13 refuses a document's name.
+fn unqualified_type_names(code: &str, into: &mut BTreeSet<String>) {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| regex(r"[A-Za-z_][A-Za-z0-9_]*"));
+    for found in WORD.find_iter(code) {
+        let name = found.as_str();
+        let shaped = name.len() > 2
+            && name.ends_with("_t")
+            && name.starts_with(|c: char| c.is_ascii_alphabetic());
+        if !shaped || name.to_ascii_lowercase().starts_with("sce_") {
+            continue;
+        }
+        let before = &code[..found.start()];
+        let after = &code[found.end()..];
+        let qualified_or_built = before.ends_with('.')
+            || before.ends_with("->")
+            || before.ends_with("::")
+            || before.ends_with(TEMPLATE_TAG)
+            || after.starts_with("::")
+            || after.starts_with(TEMPLATE_TAG);
+        if !qualified_or_built {
+            into.insert(name.to_string());
+        }
+    }
+}
+
+/// Whether the template `name` (its path under the template tree) writes
+/// `language`'s code: C11's machine and forge templates, its mesh router's and
+/// its shared macros, and C++'s, whose machine templates are the tree's root
+/// files and its action templates.
+fn writes_c_family(language: Language, name: &str) -> bool {
+    match language {
+        Language::C11 => {
+            name.starts_with("c/")
+                || name.starts_with("forge/c/")
+                || name.starts_with("mesh_router/c/")
+                || name.starts_with("_macros/c_")
+        }
+        Language::Cpp => {
+            !name.contains('/')
+                || name.starts_with("forge/cpp/")
+                || name.starts_with("mesh/cpp/")
+                || name.starts_with("_macros/cpp_")
+                || name.starts_with("actions/")
+        }
+        Language::Rust | Language::Kotlin | Language::Go | Language::Python | Language::Swift => {
+            false
+        }
+    }
+}
+
+/// The type names a generated C11 or C++ translation unit writes unqualified
+/// (docs/adr/0213, D14): the fixed-width integers and `size_t` of
+/// `<stdint.h>` and `<stddef.h>`, and every other type the generator names
+/// that is not the runtime's `sce_` one (`uintptr_t`, `irq_state_t`). A
+/// variable, a parameter or a member a document names so is found where the
+/// type is meant: in a C or C++ parameter list a later parameter's type reads
+/// the earlier parameter, and in a C++ class a member so named changes what the
+/// type's name means in the rest of the class. Empty for every other backend.
+///
+/// Read from what the generator writes, never listed: every C-family template
+/// of the backend, its comments, its literals and its template tags blanked
+/// ([`unqualified_type_names`]), and the type [`crate::forge::generator`]
+/// spells each scalar `sce:type` as. A type a template or the spelling comes
+/// to write is held here with no edit, and
+/// `every_type_name_a_c_output_writes_unqualified_is_held`
+/// (`sce-build/tests/reader_names.rs`) holds the rendered output to this set.
+pub fn c_type_names(language: Language) -> &'static BTreeSet<String> {
+    static NAMES: LazyLock<BTreeMap<&'static str, BTreeSet<String>>> = LazyLock::new(|| {
+        static TAG: LazyLock<Regex> =
+            LazyLock::new(|| regex(r"(?s)\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}"));
+        let blank = TEMPLATE_TAG.to_string();
+        [Language::C11, Language::Cpp]
+            .into_iter()
+            .map(|language| {
+                let mut names = BTreeSet::new();
+                let syntax = crate::template_lexing::Syntax::of_language(language);
+                for (name, template) in crate::template_registry::scope_of("") {
+                    if !writes_c_family(language, name) {
+                        continue;
+                    }
+                    let code = code_only(
+                        template,
+                        &crate::template_lexing::classify_template(template, syntax),
+                    );
+                    let code = TAG.replace_all(&code, blank.as_str());
+                    unqualified_type_names(&without_c_tags(&code), &mut names);
+                }
+                for ty in crate::forge::model::SceType::SCALAR_ATTR_NAMES
+                    .iter()
+                    .copied()
+                    .filter_map(crate::forge::model::SceType::from_attr)
+                {
+                    let spelled = match language {
+                        Language::C11 => crate::forge::generator::c_type(&ty),
+                        _ => crate::forge::generator::cpp_type(&ty),
+                    };
+                    unqualified_type_names(spelled, &mut names);
+                }
+                (language.canonical_name(), names)
+            })
+            .collect()
+    });
+    static NONE: BTreeSet<String> = BTreeSet::new();
+    NAMES.get(language.canonical_name()).unwrap_or(&NONE)
+}
+
+/// The type names `source`, a generated C11 or C++ file, writes unqualified,
+/// read as [`c_type_names`] reads a template: what a test holds to that set.
+pub fn c_type_names_written(language: Language, source: &str) -> BTreeSet<String> {
+    let syntax = crate::template_lexing::Syntax::of_language(language);
+    let code = code_only(source, &crate::template_lexing::classify(source, syntax));
+    let mut names = BTreeSet::new();
+    unqualified_type_names(&without_c_tags(&code), &mut names);
+    names
+}
+
+/// Whether the generated code of the backend named `language` (its canonical
+/// name) writes `spelled` as a type ([`c_type_names`]): the reason a
+/// refusal gives for it.
+pub(crate) fn is_c_type_name(language: &str, spelled: &str) -> bool {
+    [Language::C11, Language::Cpp]
+        .into_iter()
+        .any(|lang| lang.canonical_name() == language && c_type_names(lang).contains(spelled))
+}
+
 /// Whether `spelled` is a word `language` reserves — a keyword it gives no
 /// way to declare as a plain name. One list per language, shared by the
 /// reader spelling above and by the forge code-identifier rule.
@@ -891,11 +1028,16 @@ pub(crate) fn is_reserved_word(language: Language, spelled: &str) -> bool {
         Language::Kotlin => KOTLIN_HARD_KEYWORDS.contains(&spelled),
         Language::Python => PYTHON_KEYWORDS.contains(&spelled),
         Language::Go => filters::GO_KEYWORDS.contains(&spelled),
-        Language::Cpp => CPP_RESERVED.contains(&spelled) || is_c_preprocessor_name(spelled),
+        Language::Cpp => {
+            CPP_RESERVED.contains(&spelled)
+                || is_c_preprocessor_name(spelled)
+                || c_type_names(language).contains(spelled)
+        }
         Language::C11 => {
             CPP_RESERVED.contains(&spelled)
                 || C_ONLY_KEYWORDS.contains(&spelled)
                 || is_c_preprocessor_name(spelled)
+                || c_type_names(language).contains(spelled)
         }
         Language::Swift => SWIFT_RESERVED.contains(&spelled),
     }
@@ -1738,6 +1880,72 @@ mod tests {
             ECMASCRIPT_RESERVED.windows(2).all(|pair| pair[0] < pair[1]),
             "sorted, each word once"
         );
+    }
+
+    /// docs/adr/0213, D14: the type names a generated C11 or C++ translation
+    /// unit writes unqualified are read from its templates and from the type
+    /// each scalar `sce:type` is spelled as, and each is a name those two
+    /// backends reserve. The fixed-width integers, `size_t` and `uintptr_t`
+    /// are among them; no name of the runtime's `sce_` space is, and no
+    /// backend that writes no C has any. Turns red if the template scan or the
+    /// spelling of a scalar is dropped, or if `is_reserved_word` stops asking.
+    #[test]
+    fn the_c_type_names_are_read_from_what_the_generator_writes() {
+        for language in [Language::C11, Language::Cpp] {
+            let names = c_type_names(language);
+            for name in [
+                "size_t",
+                "uintptr_t",
+                "uint8_t",
+                "uint16_t",
+                "uint32_t",
+                "uint64_t",
+                "int8_t",
+                "int16_t",
+                "int32_t",
+                "int64_t",
+            ] {
+                assert!(
+                    names.contains(name),
+                    "{} writes `{name}`: {names:?}",
+                    language.canonical_name()
+                );
+                assert!(is_reserved_word(language, name), "{name}");
+            }
+            assert!(
+                names
+                    .iter()
+                    .all(|name| name.ends_with("_t") && !name.starts_with("sce_")),
+                "{names:?}"
+            );
+            assert!(!is_reserved_word(language, "document_named_t"));
+        }
+        for language in [
+            Language::Rust,
+            Language::Kotlin,
+            Language::Go,
+            Language::Python,
+            Language::Swift,
+        ] {
+            assert!(c_type_names(language).is_empty());
+            assert!(!is_reserved_word(language, "size_t"));
+        }
+        assert!(is_c_type_name("c11", "size_t") && is_c_type_name("cpp", "int32_t"));
+        assert!(!is_c_type_name("rust", "size_t"));
+    }
+
+    /// A type name is read where a scope looks its ordinary identifiers up: not
+    /// as a member (`.`, `->`), not qualified (`std::`), not before `::`, and
+    /// not in a comment, a literal or the runtime's `sce_` space. Turns red if
+    /// any of those is read as a type the output writes.
+    #[test]
+    fn a_type_name_is_read_where_a_scope_looks_it_up() {
+        let written = c_type_names_written(
+            Language::Cpp,
+            "std::uint8_t a; s.size_t; p->q_t; sce_x_t y; uint16_t b; foo_t::bar();\n\
+             /* int8_t */ const char *c = \"int16_t\";\n",
+        );
+        assert_eq!(written, BTreeSet::from(["uint16_t".to_string()]));
     }
 
     fn name(id: &str, language: Language) -> Option<String> {

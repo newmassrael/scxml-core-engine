@@ -945,3 +945,35 @@ The tests, each of which reads the generator's names from the generator:
   and C11 tests hand the host the payload under that name.
 - Migration: the generated Go, Kotlin and Swift trees that hold a traced host or a recorder are generated again;
   a C11 host's function takes its table's `user_data` under any name it chooses, so no host changes.
+
+## Amendment, 2026-12-09: a name a C backend writes as a type (D14)
+
+- Requested by: the review of D13. In a C11 or C++ parameter list a parameter's scope begins at its declarator,
+  so a parameter a document names `size_t` makes the next parameter's type `size_t` read the parameter: the
+  list `(void *sce_user_data, uint16_t size_t, size_t size_t_len)` does not compile. A C++ class member so named
+  changes what the type's name means in the rest of the class, which C++ refuses. The document was accepted.
+- **D14. A name a generated C11 or C++ translation unit writes unqualified as a type is a name those two
+  backends reserve**, refused where the document declares it, as `validation/reserved-code-identifier`, a
+  variable, an argument and a field alike, by the path every reserved word takes (`reader_names::is_reserved_word`
+  and `reserved_in`). The message says it is the name of a type the generated code writes, and no keyword.
+- The set is read from the generator, never listed (`reader_names::c_type_names`): every C-family template of
+  the backend (C11's `c/`, `forge/c/`, `mesh_router/c/` and `_macros/c_*`; C++'s root templates,
+  `actions/`, `forge/cpp/`, `mesh/cpp/` and `_macros/cpp_*`), with its comments, literals and template tags
+  blanked, and the type each scalar `sce:type` is spelled as (`forge::generator::c_type`, `cpp_type`). A
+  name counts when it has a type name's shape (a letter first, `_t` last) and is written where a scope's
+  ordinary identifiers are looked up: not after `.`, `->` or `::`, not before `::`, not beside a template
+  tag (a name built from the document) and not in the runtime's `sce_` space (D13). Read so on 2026-12-09, it is
+  the fixed-width integers, `size_t` and `uintptr_t` on both, and on C11 also `irq_state_t`, `ErrorReason_t`,
+  `handed_copy_t`, `handed_value_t` and `host_view_t`. `bool`, `true` and `false` were reserved already.
+- Why a refusal and not a separation: a type's name is the C library's or the runtime's, which the generator
+  cannot move, and a C or C++ name is looked up in one ordinary namespace per scope; D13 refuses a runtime name
+  a body reads unqualified for the same reason. A standard type the output never writes cannot be met by a
+  name of the document, and is not refused.
+- Counted in the tree on 2026-12-09: no attribute of the 2551 tracked `.scxml` documents, and no document
+  written inline in a test, names one of them, so no document changes.
+- Tests: `the_c_type_names_are_read_from_what_the_generator_writes` and
+  `a_type_name_is_read_where_a_scope_looks_it_up` (`reader_names.rs`),
+  `a_name_a_c_backend_writes_as_a_type_is_refused` (`scxml_identifier.rs`), and
+  `every_type_name_a_c_output_writes_unqualified_is_held` (`sce-build/tests/reader_names.rs`), which renders
+  C11 and C++ machines and holds every type their output writes to the set, so a type an emitter comes to
+  write by another path fails by name.
