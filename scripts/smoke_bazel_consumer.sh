@@ -14,6 +14,18 @@
 # and Bazel 7 and 8 accept the same files. Every step's output goes to a log
 # that is printed when the step fails.
 #
+# The src_tree consumer also generates (docs/adr/0111, the amendments of
+# 2026-12-08): tests/bazel_consumer/seam declares no generated file and builds
+# //seam:seam_probe, C++ machines over a C11 library of two seams and their
+# bodies, from plans the repository rule sce_codegen_plan asks this checkout's
+# sce-codegen for (scripts/lib/sce_codegen.sh finds it, and builds it where no
+# build has). The C library is compiled as ISO C11 with -Wall -Wextra
+# -Wpedantic -Werror, and two targets of the package that Bazel has to refuse
+# are held to their refusals. The packaged tree carries neither the C runtimes
+# nor the rules, so the embed consumer has no such package; and where the
+# toolchain's C compiler reads no 128-bit integer (MSVC, on Windows) the
+# package is not built, which this script says, in its verdict line too.
+#
 # SCE_BAZEL_SODIUM_PREFIX, when set, names the prefix of an installed libsodium:
 # its headers in `include/`, its library in `lib/` (and its DLL in `bin/`, as
 # vcpkg lays it out) or, on a multiarch system (Debian, Ubuntu), in
@@ -172,6 +184,15 @@ local_path_override(
 )
 EOF
 
+# new_local_repository, declared once for the repositories below that are made
+# with it: the libsodium, and the directory that holds the generator.
+LOCAL_REPOSITORY_RULE=""
+local_repository_rule() {
+    LOCAL_REPOSITORY_RULE='
+new_local_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:local.bzl", "new_local_repository")
+'
+}
+
 # The libsodium the src_tree consumer names, when one is given.
 SODIUM_REPOSITORY=""
 SODIUM_ATTRIBUTE=""
@@ -183,9 +204,8 @@ if [[ -n "${SCE_BAZEL_SODIUM_PREFIX:-}" ]]; then
             "in lib/ or lib/<triplet>/)" >&2
         exit 1
     fi
+    local_repository_rule
     SODIUM_REPOSITORY="
-new_local_repository = use_repo_rule(\"@bazel_tools//tools/build_defs/repo:local.bzl\", \"new_local_repository\")
-
 new_local_repository(
     name = \"libsodium\",
     path = \"$(native_path "${WORK}/libsodium")\",
@@ -199,10 +219,81 @@ fi
 
 make_consumer "${WORK}/consumer_src_tree"
 cp "${SCE_ROOT}/scripts/sce_repo.bzl" "${WORK}/consumer_src_tree/"
+
+# The package //seam of the src_tree consumer: C++ machines over a C11 library
+# of two seams and their bodies, each file from its one place in the tree. The
+# two plans are asked of this checkout's generator, which Bazel is handed as the
+# one file of a repository of its own, a copy, so nothing else of the directory
+# a build leaves it in is a repository's. Bazel 7 reads `implementation_deps`
+# under the flag the consumer's .bazelrc states, and later ones accept it.
+#
+# Not on Windows: MSVC's C compiler reads no 128-bit integer, which the checked
+# call under a seam's entry is compiled in (`sce/seam_call.h`), as the CMake
+# tree leaves AStatechartCallsASeamTest out there.
+SEAM_REPOSITORIES=""
+SEAM_NOT_BUILT=""
+if command -v cygpath >/dev/null 2>&1; then
+    SEAM_NOT_BUILT="MSVC's C compiler reads no 128-bit integer"
+else
+    source "${SCE_ROOT}/scripts/lib/sce_codegen.sh"
+    if ! SCE_CODEGEN_BIN="$(sce_codegen_require "${SCE_ROOT}")"; then
+        echo "smoke_bazel_consumer: no sce-codegen to ask a plan of" >&2
+        exit 1
+    fi
+    mkdir -p "${WORK}/sce_codegen" "${WORK}/consumer_src_tree/seam"
+    cp "${SCE_CODEGEN_BIN}" "${WORK}/sce_codegen/sce-codegen"
+    cp "${SCE_ROOT}/tests/bazel_consumer/seam/BUILD.bazel" "${SCE_ROOT}/tests/bazel_consumer/seam/seam_probe.cpp" \
+        "${SCE_ROOT}/tests/integration/seam_call/seam_bodies.h" \
+        "${SCE_ROOT}/tests/integration/seam_call/seam_bodies.c" \
+        "${WORK}/consumer_src_tree/seam/"
+    for document in stock label shop desk; do
+        cp "${SCE_ROOT}/backends/rust/seam-conformance/documents/${document}.scxml" \
+            "${WORK}/consumer_src_tree/seam/"
+    done
+    echo "build --experimental_cc_implementation_deps" > "${WORK}/consumer_src_tree/.bazelrc"
+    local_repository_rule
+    SEAM_REPOSITORIES="
+new_local_repository(
+    name = \"sce_codegen\",
+    path = \"$(native_path "${WORK}/sce_codegen")\",
+    build_file_content = 'exports_files([\"sce-codegen\"])',
+)
+
+sce_codegen_plan = use_repo_rule(\"//:sce_repo.bzl\", \"sce_codegen_plan\")
+
+# The seams, as the C11 their bodies are written against.
+sce_codegen_plan(
+    name = \"seam_bodies_plan\",
+    codegen = \"@sce_codegen//:sce-codegen\",
+    documents = [
+        \"//seam:stock.scxml\",
+        \"//seam:label.scxml\",
+    ],
+    language = \"c11\",
+)
+
+# The machines that import them, as C++: each reads the seam it imports.
+sce_codegen_plan(
+    name = \"seam_machines_plan\",
+    codegen = \"@sce_codegen//:sce-codegen\",
+    documents = [
+        \"//seam:shop.scxml\",
+        \"//seam:desk.scxml\",
+    ],
+    imports = [
+        \"//seam:stock.scxml\",
+        \"//seam:label.scxml\",
+    ],
+    language = \"cpp\",
+)
+"
+fi
+
 cat > "${WORK}/consumer_src_tree/MODULE.bazel" <<EOF
 module(name = "consumer_src_tree")
 
 bazel_dep(name = "rules_cc", version = "${SCE_BAZEL_RULES_CC_VERSION}")
+${LOCAL_REPOSITORY_RULE}
 ${SODIUM_REPOSITORY}
 sce_local_repository = use_repo_rule("//:sce_repo.bzl", "sce_local_repository")
 
@@ -211,6 +302,7 @@ sce_local_repository(
     path = "$(native_path "${SCE_ROOT}")",
 ${SODIUM_ATTRIBUTE}
 )
+${SEAM_REPOSITORIES}
 EOF
 
 failures=0
@@ -230,6 +322,23 @@ run_probe() {
         failures=$((failures + 1))
     fi
 }
+# expect_refused <consumer> <target> <phrase>: Bazel refuses to build <target>,
+# and says <phrase> as it does. A target that is built, or one refused for
+# another reason (a rule that no longer loads, a name that moved), is a failure.
+expect_refused() {
+    local consumer="$1" target="$2" phrase="$3"
+    local log="${WORK}/${consumer}.refused.log"
+    echo "Bazel ${SCE_BAZEL_VERSION}: ${consumer} — ${target} has to be refused"
+    if (cd "${WORK}/${consumer}" &&
+        env MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' bazel build "${target}") >"${log}" 2>&1; then
+        echo "smoke_bazel_consumer: ${consumer} ${target} was built, and Bazel has to refuse it" >&2
+        failures=$((failures + 1))
+    elif ! grep -qF -- "${phrase}" "${log}"; then
+        echo "smoke_bazel_consumer: ${consumer} ${target} failed without saying \"${phrase}\"; its output:" >&2
+        cat "${log}" >&2
+        failures=$((failures + 1))
+    fi
+}
 for consumer in consumer_embed consumer_src_tree; do
     run_probe "${consumer}" //app:probe
     if [[ "${consumer}" == consumer_src_tree ]]; then
@@ -238,6 +347,17 @@ for consumer in consumer_embed consumer_src_tree; do
         else
             echo "Bazel ${SCE_BAZEL_VERSION}: ${consumer} — //app:cose_probe not built: SCE_BAZEL_SODIUM_PREFIX names no libsodium"
             not_built="; //app:cose_probe not built (SCE_BAZEL_SODIUM_PREFIX names no libsodium)"
+        fi
+        if [[ -z "${SEAM_NOT_BUILT}" ]]; then
+            run_probe "${consumer}" //seam:seam_probe
+            # A C runtime carries no CcInfo, so the deps of a cc target refuse it.
+            expect_refused "${consumer}" //seam:a_cc_target_that_names_a_c_runtime "mandatory providers"
+            # A library that is handed the C forge runtime brings no C++ one.
+            expect_refused "${consumer}" //seam:a_c_library_that_brings_the_cpp_runtime \
+                "brings the C++ forge runtime"
+        else
+            echo "Bazel ${SCE_BAZEL_VERSION}: ${consumer} — //seam:seam_probe not built: ${SEAM_NOT_BUILT}"
+            not_built="${not_built}; //seam:seam_probe not built (${SEAM_NOT_BUILT})"
         fi
     fi
     (cd "${WORK}/${consumer}" && bazel shutdown >/dev/null 2>&1) || true

@@ -27,6 +27,16 @@ on:
       - 'scripts/sce_codegen.bzl'
       - 'scripts/lib/bazel_pins.sh'
       - 'tests/bazel_consumer/**'
+      # What the Bazel smoke's package //seam is generated from and compiled
+      # with: the C runtimes of the checkout's channel, the documents of two
+      # seams and the machines that import them, the seams' bodies, and the
+      # locator of the generator its plans are asked of.
+      - 'backends/c/runtime/include/**'
+      - 'backends/c/runtime/seams/generated/**'
+      - 'backends/c/forge-runtime/include/**'
+      - 'backends/rust/seam-conformance/documents/**'
+      - 'tests/integration/seam_call/**'
+      - 'scripts/lib/sce_codegen.sh'
       - 'scripts/verify_embed_manifest.sh'
       - 'scripts/verify_embed_payload.sh'
       - 'scripts/embed_CMakeLists.txt'
@@ -65,6 +75,16 @@ on:
       - 'scripts/sce_codegen.bzl'
       - 'scripts/lib/bazel_pins.sh'
       - 'tests/bazel_consumer/**'
+      # What the Bazel smoke's package //seam is generated from and compiled
+      # with: the C runtimes of the checkout's channel, the documents of two
+      # seams and the machines that import them, the seams' bodies, and the
+      # locator of the generator its plans are asked of.
+      - 'backends/c/runtime/include/**'
+      - 'backends/c/runtime/seams/generated/**'
+      - 'backends/c/forge-runtime/include/**'
+      - 'backends/rust/seam-conformance/documents/**'
+      - 'tests/integration/seam_call/**'
+      - 'scripts/lib/sce_codegen.sh'
       - 'scripts/verify_embed_manifest.sh'
       - 'scripts/verify_embed_payload.sh'
       - 'scripts/embed_CMakeLists.txt'
