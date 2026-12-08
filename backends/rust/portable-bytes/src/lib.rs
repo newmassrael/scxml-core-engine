@@ -1614,9 +1614,468 @@ macro_rules! sce_bytes {
     }};
 }
 
+// ── destinations ────────────────────────────────────────────────────────────
+
+/// The part of a list one value is written into (docs/adr/0210, D8): the
+/// elements of a [`BoundedList`] from a base on, up to a limit that is never
+/// past the list's bound. An algorithm that returns a byte string builds it
+/// here, so the value is written once, where its caller keeps it, and no
+/// frame holds a copy of it at its bound.
+///
+/// [`BoundedList::destination`] is the whole list, as it stands: what the
+/// list held is the value until the writer empties it ([`Self::clear`]).
+/// [`BoundedList::tail`] is the room past what the list holds, cut to the
+/// bound of the value written there, so what the list held stays and the
+/// value follows it; a destination hands on the room it has left the same way
+/// ([`Self::tail`]).
+///
+/// It appends, empties and reads as the list does, of the value alone: an
+/// append past the limit is refused whole with [`CapacityExceeded`], whether
+/// the limit is the value's bound or the list's, and the elements before the
+/// base are never read, written or dropped through it. It holds the list by a
+/// unique borrow, in every storage, and allocates only where the list itself
+/// would.
+pub struct Destination<'a, T, const N: usize, S: ListStorage> {
+    /// The list the value is written into.
+    list: &'a mut BoundedList<T, N, S>,
+    /// How many elements of the list come before the value; at most what the
+    /// list holds.
+    base: usize,
+    /// How many elements the list holds at most once the value is written; at
+    /// least `base` and at most `N`.
+    limit: usize,
+}
+
+impl<T, const N: usize, S: ListStorage> BoundedList<T, N, S> {
+    /// The whole list as the destination of one value (docs/adr/0210, D8):
+    /// what a function that takes its caller's list hands the one that writes
+    /// the value. Nothing is emptied here; the writer empties the list where
+    /// it starts the value.
+    pub fn destination(&mut self) -> Destination<'_, T, N, S> {
+        Destination {
+            list: self,
+            base: 0,
+            limit: N,
+        }
+    }
+
+    /// The room past what the list holds as the destination of one value of
+    /// at most `bound` elements (docs/adr/0210, D8): what an append of a value
+    /// another function builds hands that function. The value may take no
+    /// more than `bound` and no more than the list has left.
+    pub fn tail(&mut self, bound: usize) -> Destination<'_, T, N, S> {
+        let base = self.as_slice().len();
+        let limit = base.saturating_add(bound).min(N);
+        Destination {
+            list: self,
+            base,
+            limit,
+        }
+    }
+}
+
+impl<const N: usize, S: ListStorage> BoundedList<u8, N, S> {
+    /// [`Self::tail`] for a text whose UTF-8 bytes are appended to this byte
+    /// string (docs/adr/0187, D1): the room a function that builds a text of
+    /// at most `bound` bytes writes it into.
+    pub fn text_tail(&mut self, bound: usize) -> TextDestination<'_, N, S> {
+        TextDestination(self.tail(bound))
+    }
+}
+
+impl<T, const N: usize, S: ListStorage> Destination<'_, T, N, S> {
+    /// How many elements the value may hold: its bound, or what the list had
+    /// left where that is less.
+    pub fn capacity(&self) -> usize {
+        self.limit.saturating_sub(self.base)
+    }
+
+    /// Whether the value holds as many elements as it may, so an append is
+    /// refused.
+    pub fn is_full(&self) -> bool {
+        self.list.as_slice().len() >= self.limit
+    }
+
+    /// The elements of the value, in order.
+    pub fn as_slice(&self) -> &[T] {
+        self.list.as_slice().get(self.base..).unwrap_or(&[])
+    }
+
+    /// Empty the value: the elements written through this destination are
+    /// dropped, the ones the list held before it are kept, and the storage is
+    /// kept. What an algorithm does where it declares the buffer it builds.
+    pub fn clear(&mut self) {
+        self.list.0.truncate_to(self.base);
+    }
+
+    /// Make room for `additional` more elements in one allocation, never past
+    /// the limit; nothing in [`Inline`] storage, as [`BoundedList::reserve`].
+    pub fn reserve(&mut self, additional: usize) {
+        self.list.0.reserve_within(additional, self.limit);
+    }
+
+    /// Append one element, refused once the value holds as many as it may;
+    /// the value is then as it was.
+    pub fn push(&mut self, value: T) -> Result<(), CapacityExceeded> {
+        if self.is_full() {
+            return Err(CapacityExceeded);
+        }
+        self.list.0.push_within(value, self.limit)
+    }
+
+    /// The room this destination has left as the destination of one value of
+    /// at most `bound` elements, as [`BoundedList::tail`] hands the room of a
+    /// list: what the value holds stays, and the new value follows it.
+    pub fn tail(&mut self, bound: usize) -> Destination<'_, T, N, S> {
+        let base = self.list.as_slice().len();
+        let limit = base.saturating_add(bound).min(self.limit);
+        Destination {
+            list: &mut *self.list,
+            base,
+            limit,
+        }
+    }
+}
+
+impl<T: Clone, const N: usize, S: ListStorage> Destination<'_, T, N, S> {
+    /// Append `items`, refused whole where the value would pass what it may
+    /// hold: either every element is appended or none is.
+    pub fn extend_from_slice(&mut self, items: &[T]) -> Result<(), CapacityExceeded> {
+        let fits = self
+            .list
+            .as_slice()
+            .len()
+            .checked_add(items.len())
+            .is_some_and(|total| total <= self.limit);
+        if !fits {
+            return Err(CapacityExceeded);
+        }
+        self.list.0.grow_for(items.len(), self.limit);
+        for item in items {
+            self.list.0.push_within(item.clone(), self.limit)?;
+        }
+        Ok(())
+    }
+
+    /// Make the value hold the elements of `items` and nothing else, refused
+    /// whole past what it may hold, the value then as it was.
+    pub fn assign_from_slice(&mut self, items: &[T]) -> Result<(), CapacityExceeded> {
+        if items.len() > self.capacity() {
+            return Err(CapacityExceeded);
+        }
+        self.clear();
+        self.extend_from_slice(items)
+    }
+}
+
+impl<const N: usize, S: ListStorage> Destination<'_, u8, N, S> {
+    /// [`Self::tail`] for a text whose UTF-8 bytes follow the bytes of this
+    /// value, as [`BoundedList::text_tail`] hands the room of a byte string.
+    pub fn text_tail(&mut self, bound: usize) -> TextDestination<'_, N, S> {
+        TextDestination(self.tail(bound))
+    }
+}
+
+/// The elements of the value: what `len`, an index and a walk read.
+impl<T, const N: usize, S: ListStorage> core::ops::Deref for Destination<'_, T, N, S> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
+/// Formatted as the elements of the value are.
+impl<T: core::fmt::Debug, const N: usize, S: ListStorage> core::fmt::Debug
+    for Destination<'_, T, N, S>
+{
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Debug::fmt(self.as_slice(), f)
+    }
+}
+
+/// The part of a text, or of a byte string, one text is written into
+/// (docs/adr/0210, D8): a [`Destination`] of bytes that takes whole texts
+/// alone, so the bytes of the value are UTF-8. An algorithm that returns a
+/// text writes it here.
+///
+/// [`SceString::destination`] is the whole text as it stands,
+/// [`SceString::tail`] the room past what a text holds, and
+/// [`BoundedList::text_tail`] the room past what a byte string holds, where
+/// the text's UTF-8 bytes follow bytes of any kind (docs/adr/0187, D1).
+pub struct TextDestination<'a, const N: usize, S: ListStorage>(Destination<'a, u8, N, S>);
+
+impl<const N: usize, S: ListStorage> SceString<N, S> {
+    /// The whole text as the destination of one text (docs/adr/0210, D8), as
+    /// [`BoundedList::destination`] is a list's: nothing is emptied here.
+    pub fn destination(&mut self) -> TextDestination<'_, N, S> {
+        TextDestination(self.0.destination())
+    }
+
+    /// The room past what the text holds as the destination of one text of at
+    /// most `bound` bytes, as [`BoundedList::tail`] is a list's.
+    pub fn tail(&mut self, bound: usize) -> TextDestination<'_, N, S> {
+        TextDestination(self.0.tail(bound))
+    }
+}
+
+impl<const N: usize, S: ListStorage> TextDestination<'_, N, S> {
+    /// How many bytes the text may hold: its bound, or what its place had
+    /// left where that is less.
+    pub fn capacity(&self) -> usize {
+        self.0.capacity()
+    }
+
+    /// Empty the text, the bytes its place held before it kept.
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    /// Append `text`, refused where the whole would pass what the text may
+    /// hold; the text is then as it was.
+    pub fn try_push_str(&mut self, text: &str) -> Result<(), CapacityExceeded> {
+        self.0.extend_from_slice(text.as_bytes())
+    }
+
+    /// Append the UTF-8 encoding of `c`, one to four bytes, refused where the
+    /// whole would pass what the text may hold; the text is then as it was.
+    pub fn try_push_char(&mut self, c: char) -> Result<(), CapacityExceeded> {
+        self.try_push_str(c.encode_utf8(&mut [0u8; 4]))
+    }
+
+    /// Replace the text with `text`, refused when it is more than the text
+    /// may hold; the text is then as it was.
+    pub fn assign_str(&mut self, text: &str) -> Result<(), CapacityExceeded> {
+        self.0.assign_from_slice(text.as_bytes())
+    }
+
+    /// Borrow the text.
+    pub fn as_str(&self) -> &str {
+        // SAFETY: the bytes of the value are those of a text as it stood
+        // (`SceString::destination`), or none (a tail starts empty), and every
+        // append through this destination is of a whole `&str`, so they are
+        // UTF-8.
+        unsafe { core::str::from_utf8_unchecked(self.0.as_slice()) }
+    }
+
+    /// The room this destination has left as the destination of one text of
+    /// at most `bound` bytes, as [`Destination::tail`].
+    pub fn tail(&mut self, bound: usize) -> TextDestination<'_, N, S> {
+        TextDestination(self.0.tail(bound))
+    }
+}
+
+/// The text of the value: what `len` reads.
+impl<const N: usize, S: ListStorage> core::ops::Deref for TextDestination<'_, N, S> {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+/// Formatted as the text is.
+impl<const N: usize, S: ListStorage> core::fmt::Debug for TextDestination<'_, N, S> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// docs/adr/0210, D8: the tail of a list takes a value after what the list
+    /// holds, in each storage, of no more than the value's bound and no more
+    /// than the list has left; an append past either is refused whole, and what
+    /// the list held is never touched.
+    #[test]
+    fn a_tail_takes_a_value_after_what_the_list_holds_up_to_the_smaller_bound() {
+        fn tailed<S: ListStorage>() {
+            let mut list = BoundedList::<u8, 8, S>::from_slice(&[1, 2, 3]).expect("three of eight");
+            {
+                // The value's bound, 2, is less than the room, 5.
+                let mut value = list.tail(2);
+                assert_eq!(value.capacity(), 2);
+                assert!(value.is_empty());
+                assert_eq!(value.push(4), Ok(()));
+                assert_eq!(value.extend_from_slice(&[5, 6]), Err(CapacityExceeded));
+                assert_eq!(value.as_slice(), &[4]);
+                assert_eq!(value.push(5), Ok(()));
+                assert!(value.is_full());
+                assert_eq!(value.push(6), Err(CapacityExceeded));
+                assert_eq!(value.len(), 2);
+                assert_eq!(value[1], 5);
+            }
+            assert_eq!(list.as_slice(), &[1, 2, 3, 4, 5]);
+            {
+                // The room, 3, is less than the value's bound, 9.
+                let mut value = list.tail(9);
+                assert_eq!(value.capacity(), 3);
+                value.reserve(9);
+                assert_eq!(
+                    value.extend_from_slice(&[6, 7, 8, 9]),
+                    Err(CapacityExceeded)
+                );
+                assert_eq!(value.extend_from_slice(&[6, 7, 8]), Ok(()));
+                assert_eq!(value.push(9), Err(CapacityExceeded));
+            }
+            assert_eq!(list.as_slice(), &[1, 2, 3, 4, 5, 6, 7, 8]);
+            assert_eq!(list.tail(usize::MAX).capacity(), 0);
+        }
+        tailed::<Inline>();
+        #[cfg(feature = "alloc")]
+        tailed::<Heap>();
+    }
+
+    /// docs/adr/0210, D8: a destination emptied holds none of its own value
+    /// and all of what the list held before it; the whole list as a
+    /// destination is emptied to nothing, and is the list as it stood until
+    /// then.
+    #[test]
+    fn a_destination_is_emptied_to_its_base() {
+        fn emptied<S: ListStorage>() {
+            let mut list = BoundedList::<u8, 6, S>::from_slice(&[1, 2]).expect("two of six");
+            {
+                let mut value = list.tail(4);
+                assert_eq!(value.extend_from_slice(&[3, 4]), Ok(()));
+                value.clear();
+                assert!(value.is_empty());
+                assert_eq!(value.assign_from_slice(&[7, 8, 9]), Ok(()));
+                assert_eq!(
+                    value.assign_from_slice(&[1, 2, 3, 4, 5]),
+                    Err(CapacityExceeded)
+                );
+                assert_eq!(value.as_slice(), &[7, 8, 9]);
+            }
+            assert_eq!(list.as_slice(), &[1, 2, 7, 8, 9]);
+            {
+                let mut whole = list.destination();
+                assert_eq!(whole.as_slice(), &[1, 2, 7, 8, 9]);
+                assert_eq!(whole.capacity(), 6);
+                whole.clear();
+                assert_eq!(whole.push(5), Ok(()));
+            }
+            assert_eq!(list.as_slice(), &[5]);
+        }
+        emptied::<Inline>();
+        #[cfg(feature = "alloc")]
+        emptied::<Heap>();
+    }
+
+    /// docs/adr/0210, D8: a destination hands on the room it has left, cut to
+    /// its own limit, so a value built inside a value never passes the bound of
+    /// either.
+    #[test]
+    fn a_destination_hands_on_the_room_it_has_left() {
+        fn nested<S: ListStorage>() {
+            let mut list = BoundedList::<u8, 16, S>::from_slice(&[9]).expect("one of sixteen");
+            {
+                let mut outer = list.tail(4);
+                assert_eq!(outer.push(1), Ok(()));
+                {
+                    let mut inner = outer.tail(8);
+                    assert_eq!(inner.capacity(), 3);
+                    assert_eq!(inner.extend_from_slice(&[2, 3]), Ok(()));
+                    inner.clear();
+                    assert_eq!(inner.extend_from_slice(&[4, 5, 6]), Ok(()));
+                    assert_eq!(inner.push(7), Err(CapacityExceeded));
+                    assert_eq!(inner.as_slice(), &[4, 5, 6]);
+                }
+                assert_eq!(outer.as_slice(), &[1, 4, 5, 6]);
+            }
+            assert_eq!(list.as_slice(), &[9, 1, 4, 5, 6]);
+        }
+        nested::<Inline>();
+        #[cfg(feature = "alloc")]
+        nested::<Heap>();
+    }
+
+    /// docs/adr/0210, D8: an element a destination drops is dropped once, and
+    /// the elements before its base are not dropped through it.
+    #[test]
+    fn a_destination_drops_only_the_elements_of_its_own_value() {
+        use core::cell::Cell;
+
+        struct Counted<'c>(&'c Cell<usize>);
+
+        impl Drop for Counted<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+
+        fn dropped<S: ListStorage>() {
+            let drops = Cell::new(0);
+            let mut list = BoundedList::<Counted<'_>, 4, S>::new();
+            assert!(list.push(Counted(&drops)).is_ok());
+            {
+                let mut value = list.tail(3);
+                assert!(value.push(Counted(&drops)).is_ok());
+                assert!(value.push(Counted(&drops)).is_ok());
+                value.clear();
+                assert_eq!(drops.get(), 2);
+                assert!(value.push(Counted(&drops)).is_ok());
+            }
+            assert_eq!(list.as_slice().len(), 2);
+            assert_eq!(drops.get(), 2);
+            drop(list);
+            assert_eq!(drops.get(), 4);
+        }
+        dropped::<Inline>();
+        #[cfg(feature = "alloc")]
+        dropped::<Heap>();
+    }
+
+    /// docs/adr/0210, D8: a text is written into the room a text or a byte
+    /// string has left, whole or not at all, and replaces a whole text only
+    /// where it fits, the text then as it was.
+    #[test]
+    fn a_text_is_written_into_the_room_a_text_or_a_byte_string_has_left() {
+        fn written<S: ListStorage>() {
+            let mut text = SceString::<8, S>::from_text("ab").expect("two of eight");
+            {
+                let mut value = text.tail(4);
+                assert_eq!(value.capacity(), 4);
+                assert_eq!(value.try_push_str("cd"), Ok(()));
+                assert_eq!(value.try_push_char('\u{e9}'), Ok(()));
+                assert_eq!(value.try_push_char('f'), Err(CapacityExceeded));
+                assert_eq!(value.as_str(), "cd\u{e9}");
+                assert_eq!(value.len(), 4);
+                assert_eq!(value.assign_str("xy"), Ok(()));
+                assert_eq!(value.assign_str("vwxyz"), Err(CapacityExceeded));
+                assert_eq!(value.as_str(), "xy");
+            }
+            assert_eq!(text.as_str(), "abxy");
+            {
+                let mut whole = text.destination();
+                assert_eq!(whole.as_str(), "abxy");
+                assert_eq!(whole.assign_str("123456789"), Err(CapacityExceeded));
+                assert_eq!(whole.as_str(), "abxy");
+                assert_eq!(whole.assign_str("12345678"), Ok(()));
+                whole.clear();
+                assert_eq!(whole.try_push_str("z"), Ok(()));
+                assert_eq!(whole.tail(2).try_push_str("yx"), Ok(()));
+            }
+            assert_eq!(text.as_str(), "zyx");
+
+            let mut bytes = BoundedList::<u8, 6, S>::from_slice(&[0xFF, 0x00]).expect("two of six");
+            {
+                let mut value = bytes.text_tail(8);
+                assert_eq!(value.capacity(), 4);
+                assert_eq!(value.try_push_str("hi"), Ok(()));
+                assert_eq!(value.as_str(), "hi");
+            }
+            {
+                let mut rest = bytes.tail(2);
+                assert_eq!(rest.push(1), Ok(()));
+                assert_eq!(rest.text_tail(4).try_push_str("ab"), Err(CapacityExceeded));
+                assert_eq!(rest.text_tail(4).try_push_str("a"), Ok(()));
+            }
+            assert_eq!(bytes.as_slice(), &[0xFF, 0x00, b'h', b'i', 1, b'a']);
+        }
+        written::<Inline>();
+        #[cfg(feature = "alloc")]
+        written::<Heap>();
+    }
 
     // An element taken out of a list leaves the ones after it in order, in each
     // storage, and an element owned by the list is handed out once: the list
