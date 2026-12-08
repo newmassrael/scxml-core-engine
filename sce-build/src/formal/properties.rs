@@ -20,7 +20,7 @@
 //!
 //! An assumption is of what the environment does and never of the machine: a
 //! condition of it reads the event that comes (`_event.name`) and nothing
-//! else. An `<sce:always>` of it is a condition every event that comes meets,
+//! else. An event's name is read apart from the data the event carries. An `<sce:always>` of it is a condition every event that comes meets,
 //! so the model's environment sends no other, and since an event that comes
 //! changes no observation, a guarantee that fails can only fail after the
 //! assumption has (Abadi and Lamport 1995). An `<sce:recurs>` of it is an
@@ -2107,6 +2107,15 @@ fn state_argument(args: &[Expr]) -> Result<&str, String> {
     }
 }
 
+/// The name of the event `event` holds, as the value of the event of that
+/// name that carries nothing, which is what an event's name written in a
+/// condition is ([`event_name`]). An event that carries data is the variant
+/// of its name over that data, so it is read by its tag: read whole, it would
+/// equal no name, and a condition of its name would say nothing of it.
+fn named_alone(event: &str) -> Tla {
+    Tla::atom(format!("Variant(VariantTag({event}), UNIT)"))
+}
+
 /// The string literal `text` of a condition, an event's name, as the value
 /// of that event.
 fn event_name(text: &str) -> Result<Typed<Tla>, String> {
@@ -2495,14 +2504,17 @@ impl Scope for PropertyScope<'_> {
         };
         match (name.as_str(), property) {
             ("_event", Some("name")) => match self.reading {
-                Reading::Arrival => Ok(reads(Tla::atom("e".to_string()), Ty::Name)),
+                Reading::Arrival => Ok(reads(named_alone("e"), Ty::Name)),
                 Reading::Constant => {
                     self.about_machine.push("_event.name".to_string());
                     Err(OF_THE_MACHINE.to_string())
                 }
                 Reading::Observation { .. } | Reading::Mapping => {
                     let (observation, _) = self.records();
-                    Ok(reads(Tla::atom(format!("{observation}.event")), Ty::Name))
+                    Ok(reads(
+                        named_alone(&format!("{observation}.event")),
+                        Ty::Name,
+                    ))
                 }
             },
             ("_event", _) => Err(
@@ -3932,6 +3944,37 @@ mod tests {
         );
     }
 
+    /// docs/adr/0115, D15: a condition reads the name of an event apart from
+    /// the data the event carries. The desk's `ledger.reserved` carries a
+    /// seat and whether it was granted, so the event that comes is the
+    /// variant of its name over that record, and its name is its tag. Turns
+    /// red if an assumption or a guarantee reads such an event whole: it
+    /// would equal no name, the assumption would let every answer come and
+    /// the guarantee would hold of no macrostep that took one.
+    #[test]
+    fn an_events_name_is_read_apart_from_the_data_it_carries() {
+        let body = r#"<sce:assume>
+                <sce:always req="ENV-1" cond="_event.name != 'ledger.reserved'"/>
+            </sce:assume>
+            <sce:guarantee>
+                <sce:always req="S-1" cond="_event.name != 'desk.request' || seat &lt;= 1"/>
+            </sce:guarantee>"#;
+        let written = write(&desk_with(body)).expect("a module");
+        for expected in [
+            "Assumed(e) == (Variant(VariantTag(e), UNIT) # Variant(\"Ev_ledger_2ereserved\", UNIT))\n",
+            "(Variant(VariantTag(obs.event), UNIT) # Variant(\"Ev_desk_2erequest\", UNIT))",
+            // The answer that comes is no event of its name alone.
+            "Variant(\"Ev_ledger_2ereserved\", [",
+        ] {
+            assert!(
+                written.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.text
+            );
+        }
+        assert_eq!(written.assumptions, ["ENV-1"]);
+    }
+
     /// docs/adr/0214, D3: whoever a machine sends to is its environment and
     /// may answer with any event the machine takes, so each event the
     /// machine takes that the exploration gives none of is a bound a verdict
@@ -4493,7 +4536,7 @@ mod tests {
             "Guarantee3 ==\n    BoundReached \\/ ((obs.made /\\ (\"unlocked\" \\in obs.conf)) ~> (obs.made /\\ (\"locked\" \\in obs.conf)))\n",
             "Guarantee4 ==\n    (obs.made /\\ (\"unlocked\" \\in obs.conf))\n",
             "Guarantee5 ==\n    obs.made => ((~(\"unlocked\" \\in obs.conf)) \\/ (\"paid\" \\in observers[1].conf))\n",
-            "Assumed(e) == (e # Variant(\"Ev_kick\", UNIT))\n",
+            "Assumed(e) == (Variant(VariantTag(e), UNIT) # Variant(\"Ev_kick\", UNIT))\n",
             "PropOutside == {Variant(\"Ev_coin\", UNIT), Variant(\"Ev_push\", UNIT)}\n",
             "PropMaxOutside == 3\n",
             "Guarantee4Unseen == ~Guarantee4\n",
