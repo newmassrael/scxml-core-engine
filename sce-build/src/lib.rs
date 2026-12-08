@@ -10150,7 +10150,8 @@ fn validate_and_enrich_imports(
                 // Variant-default uniformity (Go): the
                 // imported codec emits a `NewT()` constructor iff its
                 // own constructor gate fires — either any field declares a
-                // `<sce:flag value=>` wire-MID, or it carries a
+                // `<sce:flag value=>` wire-MID or a `<sce:flag fixed=>`
+                // (docs/adr/0100 §3), or it carries a
                 // `<sce:variant>` whose marked-default arm steers a
                 // non-zero Variant body pointer. Mirrors the
                 // `has_flag_default or (has_variant and ns.default_arm)`
@@ -10159,7 +10160,7 @@ fn validate_and_enrich_imports(
                 let inner_has_flag_default = cm
                     .fields
                     .iter()
-                    .any(|f| f.flags.iter().any(|fl| fl.value.is_some()));
+                    .any(|f| f.flags.iter().any(|fl| fl.constant().is_some()));
                 let inner_has_default_arm = cm
                     .variant
                     .as_ref()

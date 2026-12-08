@@ -6948,14 +6948,15 @@ Landing: the commits before the one that adds this section. No document that fix
   that flag from its callers: a site that names the accessor stops compiling.
 - **A decode refuses a frame that holds another value**: `CodecError::FixedValueMismatch` on Rust (the enum is
   `#[non_exhaustive]`, so a match with a wildcard arm compiles as before), `SCE_FORGE_CODEC_FIXED_VALUE_MISMATCH`,
-  28, on C11, and `::SCE::Forge::CodecError::FixedValueMismatch`, 27, on C++. A field of an enum is compared by its
-  number, so a number no variant declares is this error and not the undeclared value's. `value=` keeps its meaning:
-  it seeds the default instance, and no decode holds a frame to it.
-- **Rust, C11 and C++ print a fixed value; Go, Kotlin, Python and Swift refuse a codec that fixes one by name**
-  (`generate/unsupported-feature`), and every document that imports such a codec. C11 prints one in a codec it prints
-  from its plan (ADR 0081); a codec whose plan holds a form the C11 printer does not lower is refused the same way,
-  the element and the form named. A C11 value whose every field is fixed holds one `char _reserved`, as a value of no
-  field does.
+  28, on C11, `::SCE::Forge::CodecError::FixedValueMismatch`, 27, on C++, and `codec.ErrFixedValueMismatch` on Go.
+  A field of an enum is compared by its number, so a number no variant declares is this error and not the undeclared
+  value's. `value=` keeps its meaning: it seeds the default instance, and no decode holds a frame to it.
+- **Rust, C11, C++ and Go print a fixed value; Kotlin, Python and Swift refuse a codec that fixes one by name**
+  (`generate/unsupported-feature`), and every document that imports such a codec. C11 and Go each print one in a
+  codec they print from its plan (ADR 0081); a codec whose plan holds a form the backend's printer does not lower is
+  refused the same way, the element and the form named. A C11 value whose every field is fixed holds one
+  `char _reserved`, as a value of no field does. A Go value's zero value encodes with the fixed bits, and
+  `New<Codec>()` holds them in the carrier it presents.
 - **What a document may not fix is refused with codes that exist.** `validation/attribute-rule-violated`: a value past
   the element's width, a number no variant of the enum declares, `fixed` beside `value=`, `fixed` on a flag of an
   `<sce:peek-byte>`, and `sce:fixed` on a field of another type or size, on an `<sce:flags>` carrier, beside

@@ -15428,6 +15428,35 @@ fn forge_go_codec_variant_dispatch() {
     assert_standalone_forge_go("codec_variant_dispatch", "codec_variant_dispatch.go");
 }
 
+// ADR 0100 §3 on Go: a fixed flag folded into its carrier and a fixed field
+// read into a local the decode holds to its value, neither an element of the
+// value; the peek-byte parent whose arms' bodies fix the flag it reads; a
+// value of fixed elements alone; and a fixed field ahead of a variant.
+#[test]
+fn forge_go_codec_fixed() {
+    assert_standalone_forge_go("codec_fixed", "codec_fixed.go");
+}
+
+#[test]
+fn forge_go_codec_fixed_other() {
+    assert_standalone_forge_go("codec_fixed_other", "codec_fixed_other.go");
+}
+
+#[test]
+fn forge_go_codec_fixed_parent() {
+    assert_standalone_forge_go("codec_fixed_parent", "codec_fixed_parent.go");
+}
+
+#[test]
+fn forge_go_codec_fixed_sync() {
+    assert_standalone_forge_go("codec_fixed_sync", "codec_fixed_sync.go");
+}
+
+#[test]
+fn forge_go_codec_fixed_tagged() {
+    assert_standalone_forge_go("codec_fixed_tagged", "codec_fixed_tagged.go");
+}
+
 // ADR 0100 §1.1 and §1.2 on Go: a variant whose tag leaves flags out, an
 // import's dispatch at an arm and at the default arm, and the bodies the
 // fixtures hold.
