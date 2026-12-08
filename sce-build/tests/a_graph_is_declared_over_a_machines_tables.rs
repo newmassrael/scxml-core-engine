@@ -799,6 +799,137 @@ fn roots_that_are_no_vertex_and_no_set_of_them_are_refused() {
     );
 }
 
+/// A record of two numbers, a place on a grid, the payload of `event`.
+fn site_schema(name: &str, event: &str) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="{name}" sce:event-name="{event}">
+  <datamodel>
+    <data id="x" sce:type="uint32" sce:direction="in"/>
+    <data id="y" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>"#
+    )
+}
+
+/// A payload of `topology.changed` that holds a place in its field `at`.
+const MOVED_SCHEMA: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="grid_moved" sce:event-name="topology.changed">
+  <sce:import kind="event-schema" src="grid_site.scxml" as="Site"/>
+  <datamodel>
+    <data id="at" sce:type="record:Site" sce:direction="in"/>
+  </datamodel>
+</scxml>"#;
+
+/// A statechart whose vertices are places, records of `grid_site`: `sites`
+/// the places, `ways` each place's way to another, and `here` one place. Its
+/// root carries `graph`, its one transition, on `topology.changed`, whose
+/// payload is the schema `payload`, runs `statements`. Written in `dir`
+/// beside the schemas it imports.
+fn grid(dir: &Path, payload: &str, graph: &str, statements: &str) -> PathBuf {
+    for (name, text) in [
+        ("grid_site", site_schema("grid_site", "site.seen")),
+        (
+            "grid_changed",
+            site_schema("grid_changed", "topology.changed"),
+        ),
+        ("grid_moved", MOVED_SCHEMA.to_string()),
+    ] {
+        std::fs::write(dir.join(format!("{name}.scxml")), text).expect("write a schema");
+    }
+    let path = dir.join("grid.scxml");
+    let text = format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" initial="open" name="grid">
+  <sce:import kind="event-schema" src="grid_site.scxml" as="Site"/>
+  <sce:import kind="event-schema" src="{payload}.scxml" as="Changed"/>
+  <datamodel>
+    <data id="sites" sce:type="set&lt;record:Site&gt;[4]"/>
+    <data id="ways" sce:type="map&lt;record:Site, record:Site&gt;[4]"/>
+    <data id="found" sce:type="set&lt;record:Site&gt;[4]"/>
+    <data id="here" sce:type="record:Site">
+      <sce:set name="x" expr="0"/>
+      <sce:set name="y" expr="0"/>
+    </data>
+  </datamodel>
+  {graph}
+  <state id="open">
+    <transition event="topology.changed" type="internal">
+      {statements}
+    </transition>
+  </state>
+</scxml>"#
+    );
+    std::fs::write(&path, text).expect("write the statechart");
+    path
+}
+
+/// The graph of [`grid`]: each way an arc from its key to its value.
+const GRID: &str = r#"<sce:graph id="grid" nodes="sites" edges="ways" tail="key" head="row"/>"#;
+
+/// The code and the words the judge refuses the statechart at `path` with.
+fn file_refused_as(path: &Path) -> (&'static str, String) {
+    let error = SCXMLParser::new()
+        .parse_file(path.to_str().expect("a utf-8 path"))
+        .expect_err("the document is refused")
+        .error;
+    (error.diagnostic_payload().code.as_str(), error.to_string())
+}
+
+/// docs/adr/0165, D1 and D2, with docs/adr/0108, D3: a vertex that is a
+/// record is taken as the key of a map takes one, by the name of a record of
+/// the schema, an entry's `key` or `row` among them, or as the payload taken
+/// whole; a record a field holds, which no name holds whole, is no vertex.
+/// Rust lends the numbering each entry's record where the walk binds it.
+#[test]
+fn a_vertex_that_is_a_record_is_taken_by_its_name() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let named = grid(
+        dir.path(),
+        "grid_changed",
+        GRID,
+        r#"<sce:reach graph="grid" roots="here" reached="found"/>
+      <sce:reach graph="grid" roots="_event.data" reached="found"/>"#,
+    );
+    let (ok, printed, code) = rust_of(&named);
+    assert!(ok, "Rust generates a graph over records:\n{printed}");
+    let reach = lowered(&code, "reach", "grid");
+    for held in [
+        "|&key, &row, sce_vertex| sce_vertex.of(&key)",
+        "|&key, &row, sce_vertex| sce_vertex.of(&row)",
+        "let sce_root = &",
+        "sce_graph.write_reached(&mut self.found);",
+    ] {
+        assert!(reach.contains(held), "no `{held}` in:\n{reach}");
+    }
+
+    let through_a_field = grid(
+        dir.path(),
+        "grid_moved",
+        GRID,
+        r#"<sce:reach graph="grid" roots="_event.data.at" reached="found"/>"#,
+    );
+    let (code, message) = file_refused_as(&through_a_field);
+    assert_eq!(code, "graph/roots-type-mismatch", "{message}");
+    assert!(
+        message.contains("roots=\"_event.data.at\"") && message.contains("by its name"),
+        "{message}"
+    );
+
+    let a_number = grid(
+        dir.path(),
+        "grid_changed",
+        r#"<sce:graph id="grid" nodes="sites" edges="ways" tail="key" head="here.x"/>"#,
+        r#"<sce:reach graph="grid" roots="here" reached="found"/>"#,
+    );
+    let (code, message) = file_refused_as(&a_number);
+    assert_eq!(code, "graph/endpoint-type-mismatch", "{message}");
+    assert!(
+        message.contains("head=\"here.x\"") && message.contains("it is a value of `uint32`"),
+        "{message}"
+    );
+}
+
 /// docs/adr/0165, D3 and D6: each result is a variable of the type its
 /// statement writes.
 #[test]

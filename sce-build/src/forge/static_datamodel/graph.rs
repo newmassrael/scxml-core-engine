@@ -90,7 +90,8 @@ fn holds_every_vertex(result: &Bound, nodes: &Bound) -> bool {
 
 /// Whether a value of `ty` is one an expression computes: a number, a bool or
 /// a text. Every other vertex is taken whole from a place that holds one, an
-/// enum's value apart, which names its variant.
+/// enum's value apart, which names its variant, and a record, which is taken
+/// by its name as the key of a map takes one ([`Judge::record_vertex`]).
 fn computed(ty: &ValueType) -> bool {
     match ty {
         ValueType::Text { .. } => true,
@@ -435,10 +436,11 @@ impl Judge<'_> {
     /// place of that type is judged and held total besides (docs/adr/0133,
     /// D1): a number, a bool or a text is the value of an expression of its
     /// type that cannot fail and that the type holds every value of; a value
-    /// of an enum names its variant or a place that holds one; and every
-    /// other vertex, a record among them, is taken whole from a place that
-    /// holds a value of the type, since nothing in an expression makes one.
-    /// The outer refusal is the expression's own, as any expression's is.
+    /// of an enum names its variant or a place that holds one; a record is
+    /// named whole, as the key of a map is ([`Self::record_vertex`]); and every
+    /// other vertex is taken whole from a place that holds a value of the
+    /// type, since nothing in an expression makes one. The outer refusal is
+    /// the expression's own, as any expression's is.
     fn vertex_value(
         &self,
         ctx: &TypeCtx<'_>,
@@ -447,6 +449,9 @@ impl Judge<'_> {
         vertex: &Place,
     ) -> Result<Result<(), Unfit>, Located<ForgeError>> {
         let written = written.trim();
+        if let ValueType::Record { alias } = &vertex.ty {
+            return Ok(self.record_vertex(ctx, written, spelling, alias, vertex));
+        }
         let ty = self.expr(
             ctx,
             written,
@@ -507,6 +512,52 @@ impl Judge<'_> {
         Ok(judged
             .may_fail
             .map_or(Ok(()), |why| Err(Unfit::MayFail(why))))
+    }
+
+    /// `written` as a vertex of a graph whose vertices are records of the
+    /// schema `alias`, the key type `vertex` of its `nodes`: taken as the key
+    /// of a map takes a record (docs/adr/0108, D3, [`Self::record_named`]), by
+    /// the name of a record of the schema, a record variable, the item or the
+    /// key a `<foreach>` binds, or an entry's `key` or `row`, or as the
+    /// payload of the event the transition is on, taken whole. A record named
+    /// whole is read where it is held, which cannot fail, and is what the
+    /// lowering of a map's key lowers. Anything else is no vertex: a record a
+    /// field holds among them, which no name holds whole.
+    fn record_vertex(
+        &self,
+        ctx: &TypeCtx<'_>,
+        written: &str,
+        spelling: Option<&AttributeSpelling>,
+        alias: &str,
+        vertex: &Place,
+    ) -> Result<(), Unfit> {
+        if self
+            .record_named("sce:graph", "vertex", written, spelling, alias, "")
+            .is_ok()
+        {
+            return Ok(());
+        }
+        // A record of the vertices' schema that a place holds is told apart
+        // from a value of another type by the rule a copy between two places
+        // is judged by, whatever alias each document names the schema by.
+        let base = &self.scope.type_scope;
+        let of_the_schema = |held: &Place| {
+            let names = ScopedNames {
+                from: crate::forge::value_path::scope_at(base, &held.scope),
+                to: crate::forge::value_path::scope_at(base, &vertex.scope),
+            };
+            crate::forge::value_type::fits(&held.ty, &vertex.ty, &names).is_ok()
+        };
+        Err(Unfit::Type(match self.whole_place(ctx, written) {
+            Some(held) if of_the_schema(&held) => format!(
+                "a record no name holds whole, where a record is taken by its name (a record \
+                 variable of `{}`, the item or the key a <foreach> binds, an entry's \
+                 `{ENTRY_KEY}` or `{ENTRY_ROW}`, or the payload of the event, `_event.data`)",
+                vertex.ty
+            ),
+            Some(held) => format!("a value of `{}`", held.ty),
+            None => "no record taken whole by its name".to_string(),
+        }))
     }
 
     /// The `weight` of `decl`, read in `entry`: an expression of an unsigned
