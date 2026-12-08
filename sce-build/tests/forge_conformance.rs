@@ -14100,18 +14100,24 @@ fn forge_rust_algorithm_cobs_encode_test_vector_sidecar_writes_into_a_destinatio
 
 /// The C11 sidecar hands a byte string over as a view of an array the row
 /// declares, and reads the value from the `_bytes_t` destination the unit
-/// writes it into.
+/// writes it into. The encoding follows its caller's input, so the unit
+/// declares `may-fail`: a row hands it the failure it reports through and
+/// judges the destination only where the call answered that it wrote it.
+/// Turns red if a row calls the unit without its failure, which no compiler
+/// takes, or compares a destination the call did not write.
 #[test]
 fn forge_c11_algorithm_cobs_encode_test_vector_sidecar_writes_into_a_destination() {
     let text = vector_sidecar_of("algorithm_cobs_encode", sce_build::generator::Language::C11);
     for wanted in [
         "algorithm_cobs_encode_bytes_t actual;",
         "static const uint8_t arg0[] = { 0x11, 0x22, 0x00, 0x33 };",
-        "algorithm_cobs_encode((sce_forge_bytes_view_t){ arg0, sizeof arg0 }, &actual);",
-        "algorithm_cobs_encode((sce_forge_bytes_view_t){ (const uint8_t *)0, 0u }, &actual);",
+        "sce_forge_algorithm_failure_t failure = { false, SCE_FORGE_ALGORITHM_OVERFLOW };",
+        "const bool ok = algorithm_cobs_encode((sce_forge_bytes_view_t){ arg0, sizeof arg0 }, &actual, &failure);",
+        "const bool ok = algorithm_cobs_encode((sce_forge_bytes_view_t){ (const uint8_t *)0, 0u }, &actual, &failure);",
         "static const uint8_t expected[] = { 0x03, 0x11, 0x22, 0x02, 0x33 };",
-        "(size_t)actual.len == expected_len",
+        "bool same = ok && (size_t)actual.len == expected_len;",
         "actual.bytes[k] == expected[k]",
+        "sce_text_put_text(&_report, sce_forge_algorithm_error_name(failure.error));",
     ] {
         assert!(text.contains(wanted), "missing `{wanted}`:\n{text}");
     }
