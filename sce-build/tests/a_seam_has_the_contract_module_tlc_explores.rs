@@ -37,6 +37,13 @@
 //! - The frame of `transport` and the frame below it are bounded by one name,
 //!   `frame_max`: a deployment that gives it 2048 reads both at 2048, above and
 //!   below, and one that gives it none reads both at the 64 written.
+//! - A value that may be absent is a sequence of no element or of the one
+//!   value it holds, and a list of a count a sequence of lengths up to its
+//!   bound and `MaxListLength` (the fixture `inquiry`, docs/adr/0170, the
+//!   amendment for a value that may be absent): `null` is `<<>>`, `x.value`
+//!   the first element, `x ?? d` that element or `d`, and a value that is
+//!   never absent is the sequence of it where it is compared with one that may
+//!   be.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -618,5 +625,117 @@ fn a_seam_of_no_state_of_its_own_above_another_has_a_module() {
             "/\\ LinkStart(world.link)",
             "/\\ world.link.open",
         ],
+    );
+}
+
+/// A value that may be absent and a list of a count in the contract module
+/// (docs/adr/0170, the amendment for a value that may be absent, item 5). The
+/// first is explored as a sequence of no element or of the one value it holds,
+/// over its element's domain; the second as a sequence of its elements of each
+/// length up to its bound and `MaxListLength`, the constant the configuration
+/// binds to the module's `ExploredMaxListLength`, a text as the byte string of
+/// its bytes. `null` is `<<>>`, `x.value` is `x[1]`, `x ?? d` is that element
+/// or `d`, a present value compared with one that may be absent is the
+/// sequence of it, and an element is read at its index plus one.
+///
+/// Red if `Writer::domain` in `formal::seam_model` gives either type no
+/// domain or a list the domain of a fixed array, if `Writer::literal` starts
+/// a value that may be absent as its bare value, if `Writer::term` reads
+/// `null`, `.value` or `??` otherwise, if a present value beside an optional
+/// one is compared bare (never equal: a number is no sequence), or if the
+/// module binds no bound of a list's length.
+#[test]
+fn a_value_that_may_be_absent_and_a_list_of_a_count_are_explored_as_sequences() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam/inquiry.scxml");
+    let (text, config) = module_of(&path);
+    assert!(text.starts_with("---- MODULE Inquiry ----\n"), "{text}");
+    holds_lines(
+        &text,
+        &[
+            "CONSTANTS ByteValues, MaxBytesLength, IntValues, MaxListLength",
+            "ExploredIntValues == {-1, 0, 1, 2, 3}",
+            "ExploredMaxListLength == 2",
+            "ListsUpTo(S, n) ==",
+            "UNION {[1..k -> S] : k \\in 0..(IF n < MaxListLength THEN n ELSE MaxListLength)}",
+            "Bytes8 == BytesUpTo(8)",
+            "Bytes8List2 == ListsUpTo(Bytes8, 2)",
+            "Uint16List4 == ListsUpTo(Uint16Values, 4)",
+            "Uint32Optional == {<<>>} \\cup {<<v>> : v \\in Uint32Values}",
+            "Uint16Optional == {<<>>} \\cup {<<v>> : v \\in Uint16Values}",
+            "TxResultOptional == {<<>>} \\cup {<<v>> : v \\in TxResultValues}",
+            "StateInitial == [last |-> <<>>, limit |-> <<3>>, marks |-> <<1, 2>>]",
+            "WorldInitial == [asked |-> <<>>, classes |-> <<>>]",
+            // `begin`: its precondition, the fields it lists, its
+            // postcondition.
+            "/\\ (age = <<>>) \\/ (age[1] > 0)",
+            "/\\ (IF age = <<>> THEN 60 ELSE age[1]) >= 1",
+            "/\\ (Len(codes) > 0) /\\ (codes[0 + 1] > 0)",
+            "/\\ state' \\in [last : TxResultOptional, limit : {state.limit}, marks : Uint16List4]",
+            "/\\ world' \\in [asked : Uint32Optional, classes : Bytes8List2]",
+            "/\\ (world'.asked = age) /\\ (world'.classes = wanted)",
+            "/\\ (state'.marks = codes) /\\ (state'.limit = <<3>>)",
+            "/\\ (state'.last = <<>>) \\/ (state'.last = <<\"sent\">>)",
+            "/\\ IF (result # <<>>) THEN (result[1] = codes[0 + 1]) ELSE TRUE",
+            "/\\ (Len(world'.classes) = 0) \\/ (Len(world'.classes[0 + 1]) =< 8)",
+        ],
+    );
+    for bound in [
+        "age \\in Uint32Optional",
+        "wanted \\in Bytes8List2",
+        "codes \\in Uint16List4",
+        "result \\in Uint16Optional",
+    ] {
+        assert!(text.contains(bound), "no `{bound}` in:\n{text}");
+    }
+    holds_lines(
+        &config,
+        &[
+            "ByteValues <- ExploredByteValues",
+            "MaxBytesLength <- ExploredMaxBytesLength",
+            "IntValues <- ExploredIntValues",
+            "MaxListLength <- ExploredMaxListLength",
+        ],
+    );
+}
+
+/// A seam of no list of a count binds no bound of one: the module of
+/// `every_form`, whose `marks` is a fixed array, defines no `ListsUpTo` and
+/// its configuration no `MaxListLength`, so every module written before the
+/// amendment for a value that may be absent is written as it was. Red if
+/// `Writer::domain` reads a fixed array as a list of a count.
+#[test]
+fn a_seam_of_no_list_of_a_count_binds_no_bound_of_one() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam/every_form.scxml");
+    let (text, config) = module_of(&path);
+    for absent in ["ListsUpTo", "MaxListLength", "Optional"] {
+        assert!(!text.contains(absent), "{absent} in:\n{text}");
+        assert!(!config.contains(absent), "{absent} in:\n{config}");
+    }
+}
+
+/// The two branches of a conditional are one kind of value in the module, a
+/// sequence where either may be absent: a conditional one of whose branches
+/// alone may be is refused by name, never written as a sequence beside a
+/// number. Red if `Writer::term` writes the conditional as it writes one of
+/// two present values.
+#[test]
+fn a_conditional_one_of_whose_branches_alone_may_be_absent_is_refused() {
+    let why = refusal(
+        r#"  <sce:state>
+    <sce:field name="last" type="optional&lt;uint8&gt;" initial="null"/>
+  </sce:state>
+  <sce:operation name="put">
+    <sce:param name="flag" type="bool"/>
+    <sce:param name="age" type="optional&lt;uint8&gt;"/>
+    <sce:modifies field="last"/>
+    <sce:ensure cond="last === (flag ? age : 3)"/>
+  </sce:operation>"#,
+    );
+    assert!(
+        why.contains("seam 'probe': its contract module (docs/adr/0170, D4)")
+            && why.contains(
+                "has no translation of a conditional one of whose branches alone may be absent"
+            ),
+        "{why}"
     );
 }

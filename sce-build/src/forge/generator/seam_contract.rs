@@ -32,13 +32,23 @@
 //! outside an array or a byte string) written through a function of
 //! `sce/seam_call.h` that clears a flag instead, so a clause holds where its
 //! condition is true and every operation it evaluated had a value.
+//!
+//! A value that may be absent and a list of a count (the amendment for a value
+//! that may be absent) are read by the words a statechart reads them by:
+//! `null` beside `===` and `!==`, `??`, `.value`, `len(xs)` and `xs[i]`. In
+//! Rust the first is an `Option` and the second the slice of the values it
+//! holds; in C11 the first is the struct of its presence and its value and the
+//! second the struct of its elements and its count, each compared by what it
+//! holds.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::seam_interface::{refused, snake, variant, Scope};
 use super::*;
 use crate::forge::contract::{fields_in, OLD, RESULT};
-use crate::forge::expr::{dotted_path, parse_to_ast, BinOp, ExprKind, TypedExpr, UnaryOp};
+use crate::forge::expr::{
+    dotted_path, parse_to_ast, BinOp, ExprKind, TypedExpr, UnaryOp, OPTIONAL_VALUE,
+};
 use crate::forge::seam::{ResultRecord, SLICE, WORLD};
 use crate::forge::value_type::{TypeOf, ValueType};
 
@@ -232,7 +242,14 @@ pub(super) enum Shape {
     Enum,
     Bytes,
     Text,
+    /// A fixed array, `list<T>[N..N]`: exactly `N` values.
     List(Box<Shape>),
+    /// A list of a count, `list<T>[N]` (docs/adr/0170, the amendment for a
+    /// value that may be absent): at most `N` values, read as the values it
+    /// holds.
+    Sequence(Box<Shape>),
+    /// A value that may be absent, `optional<T>` (the same amendment).
+    Optional(Box<Shape>),
     Handle,
     /// A record an operation answers (docs/adr/0170, the amendment in order
     /// step 5), which a contract reads field by field and never whole.
@@ -256,7 +273,11 @@ impl Shape {
             TypeOf::Scalar(_) => Shape::Int,
             TypeOf::Bytes { .. } => Shape::Bytes,
             TypeOf::Text { .. } => Shape::Text,
-            TypeOf::List { elem, .. } => Shape::List(Box::new(Shape::of_value(elem))),
+            TypeOf::List { elem, max } if crate::forge::seam::fixed(max) => {
+                Shape::List(Box::new(Shape::of_value(elem)))
+            }
+            TypeOf::List { elem, .. } => Shape::Sequence(Box::new(Shape::of_value(elem))),
+            TypeOf::Optional { elem } => Shape::Optional(Box::new(Shape::of_value(elem))),
             other => unreachable!(
                 "a seam takes no `{other}`: its reader admits the bounded types alone \
                  (forge::seam::admits)"
@@ -305,7 +326,10 @@ impl Shape {
     /// The place `place` read as a value of this shape in `dialect`: in Rust a
     /// text as its UTF-8 bytes, and in C11 as the bytes before its terminator,
     /// so that it is measured, sliced and compared as the contract module
-    /// explores it, a byte string of them. None where the dialect has no
+    /// explores it, a byte string of them. A list of a count is read in Rust
+    /// as the slice of the values it holds, whatever holds them, and a value
+    /// that may be absent as the `Option` it is, its present value read where
+    /// a word of the contract reaches it. None where the dialect has no
     /// translation of the shape.
     fn read(&self, place: String, dialect: Dialect) -> Option<String> {
         match (self, dialect) {
@@ -313,13 +337,35 @@ impl Shape {
             (_, Dialect::C11Call) => Some(self.read_c11(place, C::Call)),
             (Shape::Int, Dialect::Rust) => Some(format!("({place} as i128)")),
             (Shape::Int, Dialect::Verus) => Some(format!("({place} as int)")),
-            (Shape::Bytes, Dialect::Rust) => Some(format!("{place}.as_slice()")),
-            (Shape::Text, Dialect::Rust) => Some(format!("{place}.as_bytes()")),
-            (Shape::Bool | Shape::Enum, _) | (Shape::List(_) | Shape::Handle, Dialect::Rust) => {
-                Some(place)
+            (Shape::Bytes | Shape::Sequence(_), Dialect::Rust) => {
+                Some(format!("{place}.as_slice()"))
             }
-            (Shape::Bytes | Shape::Text | Shape::List(_) | Shape::Handle, Dialect::Verus)
+            (Shape::Text, Dialect::Rust) => Some(format!("{place}.as_bytes()")),
+            (Shape::Bool | Shape::Enum, _)
+            | (Shape::List(_) | Shape::Optional(_) | Shape::Handle, Dialect::Rust) => Some(place),
+            (
+                Shape::Bytes
+                | Shape::Text
+                | Shape::List(_)
+                | Shape::Sequence(_)
+                | Shape::Optional(_)
+                | Shape::Handle,
+                Dialect::Verus,
+            )
             | (Shape::Record(_), Dialect::Rust | Dialect::Verus) => None,
+        }
+    }
+
+    /// The present value `value` of a value that may be absent, whose element
+    /// is this shape, read as a value of it in `dialect`: `value` is the name
+    /// Rust binds the present value by, and in C11 the place of it.
+    fn read_present(&self, value: String, dialect: Dialect) -> String {
+        match dialect.c() {
+            Some(c) => self.read_c11(value, c),
+            None => match self {
+                Shape::Int => format!("({value} as i128)"),
+                _ => value,
+            },
         }
     }
 
@@ -337,10 +383,83 @@ impl Shape {
                 format!("sce_seam_bytes(({place}).data, ({place}).len, sizeof (({place}).data))")
             }
             (Shape::Text, _) => c_text_view(&place, c),
-            (Shape::Bool | Shape::Enum | Shape::List(_) | Shape::Handle | Shape::Record(_), _) => {
-                place
-            }
+            (
+                Shape::Bool
+                | Shape::Enum
+                | Shape::List(_)
+                | Shape::Sequence(_)
+                | Shape::Optional(_)
+                | Shape::Handle
+                | Shape::Record(_),
+                _,
+            ) => place,
         }
+    }
+}
+
+/// `code` without the parentheses around the whole of it, where it has them:
+/// what a place of Rust that delimits its own operand writes it as (an
+/// argument, a match arm, a closure's body), where Rust warns of parentheses
+/// (`unused_parens`) and the unit a checked caller is written in allows none.
+fn bare(code: &str) -> &str {
+    let Some(inner) = code
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return code;
+    };
+    // The first parenthesis closes at the last character only where no
+    // parenthesis within closes one it did not open; a text's own are none.
+    let mut depth = 0usize;
+    let mut in_text = false;
+    let mut escaped = false;
+    for c in inner.chars() {
+        if in_text {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_text = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => in_text = true,
+            '(' => depth += 1,
+            ')' => {
+                if depth == 0 {
+                    return code;
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    inner
+}
+
+/// The count of the values the C11 list of a count `list` holds, read at a
+/// call: no further than the places the list has, since no proof holds the
+/// count a body answered to its bound there.
+fn c_held(list: &str) -> String {
+    let places = format!("sizeof (({list}).items) / sizeof (({list}).items[0])");
+    format!("((({list}).len <= {places}) ? ({list}).len : {places})")
+}
+
+/// What a clause read at a call of C11 reads in the place of a value of
+/// `shape` that it has none of, the flag cleared: zero, false, the empty byte
+/// string, and for a value of an enumeration, whose type a clause does not
+/// name, whatever `place` holds.
+fn c_no_value(shape: &Shape, place: &str) -> String {
+    let cleared = format!("sce_seam_undefined(&{C_CALL_DEFINED})");
+    match shape {
+        Shape::Int => cleared,
+        Shape::Bool => format!("({cleared} != 0)"),
+        Shape::Bytes | Shape::Text => {
+            format!("((void){cleared}, sce_seam_view((const uint8_t *)\"\", 0u))")
+        }
+        _ => format!("((void){cleared}, {place})"),
     }
 }
 
@@ -351,10 +470,49 @@ impl Shape {
 /// `depth`, and at a call by its bytes, since the header of a seam is standard
 /// C11, which has no loop inside an expression, and a seam's fixed array holds
 /// truth values, integers or values of an enumeration, none of which has a byte
-/// of padding; every other value by `==`.
+/// of padding; a list of a count by its count and the elements within it, in a
+/// harness by such a loop and at a call by the bytes of the values it holds; a
+/// value that may be absent by its presence and, where it is present, its
+/// value; every other value by `==`.
 fn c_equal(shape: &Shape, a: &str, b: &str, depth: usize, c: C) -> String {
     match (shape, c) {
         (Shape::Bytes | Shape::Text, _) => format!("{}({a}, {b})", c.same_bytes()),
+        (Shape::Sequence(element), C::Proof) => {
+            let index = format!("sce_seam_proof_i{depth}");
+            let same = format!("sce_seam_proof_same{depth}");
+            let left = element.read_c11(format!("({a}).items[{index}]"), c);
+            let right = element.read_c11(format!("({b}).items[{index}]"), c);
+            format!(
+                "(({a}).len == ({b}).len && ({{ bool {same} = true; for (size_t {index} = 0; \
+                 {index} < ({a}).len; ++{index}) {{ {same} = {same} && {}; }} {same}; }}))",
+                c_equal(element, &left, &right, depth + 1, c)
+            )
+        }
+        (Shape::Sequence(element), C::Call) => {
+            assert!(
+                matches!(**element, Shape::Bool | Shape::Int | Shape::Enum),
+                "a list of byte strings or of texts is compared at no call of C11 \
+                 (`Translator::term`)"
+            );
+            let held = c_held(a);
+            let items = |of: &str| {
+                format!("sce_seam_items(({of}).items, {held} * sizeof (({of}).items[0]))")
+            };
+            format!(
+                "(({a}).len == ({b}).len && {}({}, {}))",
+                c.same_bytes(),
+                items(a),
+                items(b)
+            )
+        }
+        (Shape::Optional(element), _) => {
+            let left = element.read_c11(format!("({a}).value"), c);
+            let right = element.read_c11(format!("({b}).value"), c);
+            format!(
+                "(({a}).present == ({b}).present && (!({a}).present || {}))",
+                c_equal(element, &left, &right, depth, c)
+            )
+        }
         (Shape::List(element), C::Proof) => {
             let index = format!("sce_seam_proof_i{depth}");
             let same = format!("sce_seam_proof_same{depth}");
@@ -558,7 +716,8 @@ impl<'t> Translator<'t> {
             self.untranslated(
                 node,
                 cond,
-                "a byte string, a fixed array or a handle in Verus's specification",
+                "a byte string, a fixed array, a list, a value that may be absent or a handle in \
+                 Verus's specification",
             )
         })
     }
@@ -699,7 +858,28 @@ impl<'t> Translator<'t> {
                     None => Err(self.untranslated(node, cond, &format!("the name `{name}`"))),
                 }
             }
+            ExprKind::NullLit => Err(self.untranslated(
+                node,
+                cond,
+                "`null` where no `===` and no `!==` compares a value that may be absent with it",
+            )),
             ExprKind::Member { object, property } => {
+                // The present value of a value that may be absent, `x.value`,
+                // which the contract's typing admits where the clause has
+                // proven it present. A record's field and a variant named
+                // `value` are of no such value, and are read below.
+                if property == OPTIONAL_VALUE {
+                    if let Ok(Term {
+                        code,
+                        shape: Shape::Optional(element),
+                    }) = self.term(object, reading, now, cond)
+                    {
+                        return Ok(Term {
+                            code: self.present_value(&element, &code),
+                            shape: *element,
+                        });
+                    }
+                }
                 let world_path = dotted_path(node).and_then(|path| {
                     path.strip_prefix(WORLD)
                         .and_then(|rest| rest.strip_prefix('.'))
@@ -762,15 +942,37 @@ impl<'t> Translator<'t> {
             }
             ExprKind::Index { object, index } => {
                 let list = self.term(object, reading, now, cond)?;
-                let Shape::List(element) = list.shape else {
-                    return Err(self.untranslated(node, cond, "the reading of one byte"));
+                let (element, counted) = match list.shape {
+                    Shape::List(element) => (element, false),
+                    Shape::Sequence(element) => (element, true),
+                    _ => return Err(self.untranslated(node, cond, "the reading of one byte")),
                 };
                 let index = self.term(index, reading, now, cond)?;
                 let place = match dialect {
                     Dialect::Rust | Dialect::Verus => {
                         format!("{}[({}) as usize]", list.code, index.code)
                     }
+                    // An element of a list of a count is one of the values it
+                    // holds: C11 keeps a place for each up to the bound, so the
+                    // harness asserts what Rust's slice does, that the index is
+                    // within the count.
+                    Dialect::C11 if counted => format!(
+                        "(*({{ size_t sce_seam_proof_at = (size_t)({}); \
+                         __CPROVER_assert(sce_seam_proof_at < ({list}).len, \"an element of a \
+                         list is read within its count\"); &({list}).items[sce_seam_proof_at]; \
+                         }}))",
+                        index.code,
+                        list = list.code
+                    ),
                     Dialect::C11 => format!("({}).items[(size_t)({})]", list.code, index.code),
+                    // At a call no proof holds the index within the count of
+                    // a list, nor the count within the places the list has.
+                    Dialect::C11Call if counted => format!(
+                        "({list}).items[sce_seam_index({index}, {held}, &{C_CALL_DEFINED})]",
+                        list = list.code,
+                        index = index.code,
+                        held = c_held(&list.code)
+                    ),
                     // At a call no proof holds the index within the array.
                     Dialect::C11Call => format!(
                         "({list}).items[sce_seam_index({index}, sizeof (({list}).items) / sizeof \
@@ -861,6 +1063,38 @@ impl<'t> Translator<'t> {
                         shape: Shape::Int,
                     });
                 }
+                // `x === null` and `x !== null`: whether a value that may be
+                // absent holds one.
+                if matches!(op, BinOp::StrictEq | BinOp::StrictNeq) {
+                    let tested = match (&left.kind, &right.kind) {
+                        (ExprKind::NullLit, ExprKind::NullLit) => {
+                            return Ok(Term {
+                                code: (*op == BinOp::StrictEq).to_string(),
+                                shape: Shape::Bool,
+                            });
+                        }
+                        (ExprKind::NullLit, _) => Some(right),
+                        (_, ExprKind::NullLit) => Some(left),
+                        _ => None,
+                    };
+                    if let Some(tested) = tested {
+                        let value = self.term(tested, reading, now, cond)?;
+                        if !matches!(value.shape, Shape::Optional(_)) {
+                            return Err(self.untranslated(
+                                node,
+                                cond,
+                                "`null` beside a value that is never absent",
+                            ));
+                        }
+                        return Ok(Term {
+                            code: self.absence(&value.code, *op == BinOp::StrictEq),
+                            shape: Shape::Bool,
+                        });
+                    }
+                }
+                if *op == BinOp::Coalesce {
+                    return self.otherwise(left, right, reading, now, node, cond);
+                }
                 let (symbol, shape) = match op {
                     BinOp::Add => ("+", Shape::Int),
                     BinOp::Sub => ("-", Shape::Int),
@@ -883,9 +1117,83 @@ impl<'t> Translator<'t> {
                 };
                 let left = self.term(left, reading, now, cond)?;
                 let right = self.term(right, reading, now, cond)?;
-                // C11 compares no two byte strings, texts or fixed arrays by
-                // `==`, and orders none of them.
-                let whole = matches!(left.shape, Shape::Bytes | Shape::Text | Shape::List(_));
+                // A value that may be absent is compared with one, and with a
+                // value that is never absent, which it equals where it holds
+                // that value; no other operator reads one whole.
+                let optional = matches!(left.shape, Shape::Optional(_))
+                    || matches!(right.shape, Shape::Optional(_));
+                if optional {
+                    let equal = match (op, &left.shape, &right.shape) {
+                        (
+                            BinOp::StrictEq | BinOp::StrictNeq,
+                            Shape::Optional(l),
+                            Shape::Optional(r),
+                        ) => match dialect.c() {
+                            Some(c) => c_equal(&left.shape, &left.code, &right.code, 0, c),
+                            None => format!(
+                                "({} == {})",
+                                self.widened(l, &left.code),
+                                self.widened(r, &right.code)
+                            ),
+                        },
+                        (BinOp::StrictEq | BinOp::StrictNeq, Shape::Optional(element), _) => {
+                            self.holds(element, &left.code, &right.code)
+                        }
+                        (BinOp::StrictEq | BinOp::StrictNeq, _, Shape::Optional(element)) => {
+                            self.holds(element, &right.code, &left.code)
+                        }
+                        _ => {
+                            return Err(self.untranslated(
+                                node,
+                                cond,
+                                &format!("`{}` of a value that may be absent", op.token()),
+                            ));
+                        }
+                    };
+                    return Ok(Term {
+                        code: if *op == BinOp::StrictEq {
+                            equal
+                        } else {
+                            format!("(!{equal})")
+                        },
+                        shape: Shape::Bool,
+                    });
+                }
+                // C11 compares no two byte strings, texts, fixed arrays or
+                // lists by `==`, and orders none of them.
+                let whole = matches!(
+                    left.shape,
+                    Shape::Bytes | Shape::Text | Shape::List(_) | Shape::Sequence(_)
+                );
+                // A fixed array and a list of a count are two structs in C11,
+                // the one with no count to compare.
+                if dialect.c().is_some()
+                    && matches!(
+                        (&left.shape, &right.shape),
+                        (Shape::List(_), Shape::Sequence(_)) | (Shape::Sequence(_), Shape::List(_))
+                    )
+                {
+                    return Err(self.untranslated(
+                        node,
+                        cond,
+                        "the comparison of a fixed array with a list of a count",
+                    ));
+                }
+                // At a call, C11 has no loop inside an expression, so a list
+                // is compared by the bytes of the values it holds, which a
+                // byte string and a text, whose buffers hold bytes that are no
+                // part of them, are not compared by.
+                if dialect == Dialect::C11Call
+                    && matches!(op, BinOp::StrictEq | BinOp::StrictNeq)
+                    && matches!(&left.shape, Shape::Sequence(element)
+                        if matches!(**element, Shape::Bytes | Shape::Text))
+                {
+                    return Err(self.untranslated(
+                        node,
+                        cond,
+                        "the comparison of two lists of byte strings or of texts at a call of C11",
+                    ));
+                }
                 // At a call, C11 gives the arithmetic of two integers no value
                 // where it overflows or divides by zero: each is the function
                 // of `sce/seam_call.h` that says so through the flag.
@@ -912,7 +1220,7 @@ impl<'t> Translator<'t> {
                         return Err(self.untranslated(
                             node,
                             cond,
-                            "the order of two byte strings, two texts or two fixed arrays",
+                            "the order of two byte strings, two texts, two fixed arrays or two lists",
                         ));
                     }
                     _ => format!("({} {symbol} {})", left.code, right.code),
@@ -927,6 +1235,17 @@ impl<'t> Translator<'t> {
                 let condition = self.term(condition, reading, now, cond)?;
                 let consequent = self.term(consequent, reading, now, cond)?;
                 let alternate = self.term(alternate, reading, now, cond)?;
+                // The two branches are one type in Rust and in C11: a value
+                // that may be absent beside one that never is has none.
+                if matches!(consequent.shape, Shape::Optional(_))
+                    != matches!(alternate.shape, Shape::Optional(_))
+                {
+                    return Err(self.untranslated(
+                        node,
+                        cond,
+                        "a conditional one of whose branches alone may be absent",
+                    ));
+                }
                 Ok(Term {
                     code: match dialect {
                         Dialect::Rust | Dialect::Verus => format!(
@@ -943,6 +1262,127 @@ impl<'t> Translator<'t> {
             }
             _ => Err(self.untranslated(node, cond, "a construct")),
         }
+    }
+
+    /// Whether the value that may be absent `value` holds none, where
+    /// `absent` says so, or holds one.
+    fn absence(&self, value: &str, absent: bool) -> String {
+        match (self.dialect.c().is_some(), absent) {
+            (true, true) => format!("(!({value}).present)"),
+            (true, false) => format!("(({value}).present)"),
+            (false, true) => format!("{value}.is_none()"),
+            (false, false) => format!("{value}.is_some()"),
+        }
+    }
+
+    /// The Rust `Option` `value`, whose element is of `element`'s shape, with
+    /// its present value read as a contract reads that shape: an integer as
+    /// `i128`, so two of two widths compare.
+    fn widened(&self, element: &Shape, value: &str) -> String {
+        match element {
+            Shape::Int => format!("{value}.map(|sce_v| sce_v as i128)"),
+            _ => value.to_string(),
+        }
+    }
+
+    /// Whether the value that may be absent `optional`, whose element is of
+    /// `element`'s shape, holds the value `present`, a value read as that
+    /// shape is: it holds one, and the one it holds equals it.
+    fn holds(&self, element: &Shape, optional: &str, present: &str) -> String {
+        match self.dialect.c() {
+            Some(c) => format!(
+                "(({optional}).present && {})",
+                c_equal(
+                    element,
+                    &element.read_c11(format!("({optional}).value"), c),
+                    present,
+                    0,
+                    c
+                )
+            ),
+            None => {
+                format!(
+                    "({} == Some({}))",
+                    self.widened(element, optional),
+                    bare(present)
+                )
+            }
+        }
+    }
+
+    /// The present value of the value that may be absent `optional`, whose
+    /// element is of `element`'s shape, read as that shape is (`x.value`).
+    /// The contract's typing admits the read where the clause has proven the
+    /// value present, so the arm of none is never reached; the C11 harness
+    /// asserts it, and at a call of C11 a read of none leaves the clause no
+    /// value.
+    fn present_value(&self, element: &Shape, optional: &str) -> String {
+        match self.dialect.c() {
+            Some(C::Proof) => format!(
+                "({{ __CPROVER_assert(({optional}).present, \"the value of a value that may \
+                 be absent is read where it is present\"); {}; }})",
+                element.read_c11(format!("({optional}).value"), C::Proof)
+            ),
+            Some(C::Call) => {
+                let place = format!("({optional}).value");
+                format!(
+                    "(({optional}).present ? {} : {})",
+                    element.read_c11(place.clone(), C::Call),
+                    c_no_value(element, &place)
+                )
+            }
+            None => format!(
+                "(match {optional} {{ Some(sce_v) => {}, None => unreachable!(\"the value of \
+                 a value that may be absent is read where it is present\") }})",
+                bare(&element.read_present("sce_v".to_string(), self.dialect))
+            ),
+        }
+    }
+
+    /// `left ?? right`: the present value of `left`, a value that may be
+    /// absent, and `right` where it holds none. A default that may itself be
+    /// absent leaves a value that may be, which no word of this translation
+    /// reads from an expression, so it is refused by name.
+    fn otherwise(
+        &self,
+        left: &TypedExpr,
+        right: &TypedExpr,
+        reading: &Reading<'_>,
+        now: bool,
+        node: &TypedExpr,
+        cond: &str,
+    ) -> Result<Term, ForgeError> {
+        let value = self.term(left, reading, now, cond)?;
+        let Shape::Optional(element) = value.shape else {
+            return Err(self.untranslated(node, cond, "`??` on a value that is never absent"));
+        };
+        if matches!(right.kind, ExprKind::NullLit) {
+            return Err(self.untranslated(node, cond, "`??` whose default is `null`"));
+        }
+        let default = self.term(right, reading, now, cond)?;
+        if matches!(default.shape, Shape::Optional(_)) {
+            return Err(self.untranslated(node, cond, "`??` whose default may itself be absent"));
+        }
+        let code = match (self.dialect.c(), element.as_ref()) {
+            (Some(c), element) => format!(
+                "((({value}).present) ? ({}) : ({}))",
+                element.read_c11(format!("({}).value", value.code), c),
+                default.code,
+                value = value.code
+            ),
+            (None, Shape::Int) => format!(
+                "{}.map_or({}, |sce_v| sce_v as i128)",
+                value.code,
+                bare(&default.code)
+            ),
+            (None, _) => {
+                format!("{}.unwrap_or({})", value.code, bare(&default.code))
+            }
+        };
+        Ok(Term {
+            code,
+            shape: *element,
+        })
     }
 
     /// The function of the world `applied` applied to `args`: in the Rust of
@@ -1311,4 +1751,24 @@ pub(super) fn param_shapes(
         named.insert(p.name.clone(), Named::new(ident, Shape::of(&p.sce_type)));
     }
     Ok(named)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bare;
+
+    /// Red if `bare` leaves the parentheses around a whole term, which a
+    /// checked caller's unit then warns of (`unused_parens`); if it takes the
+    /// parentheses of two terms side by side for one pair around both, which
+    /// writes a term that does not parse; or if it counts a parenthesis a
+    /// text holds.
+    #[test]
+    fn a_term_is_written_without_the_parentheses_around_the_whole_of_it() {
+        assert_eq!(bare("(sce_v as i128)"), "sce_v as i128");
+        assert_eq!(bare("((a as i128) + 1i128)"), "(a as i128) + 1i128");
+        assert_eq!(bare("60i128"), "60i128");
+        assert_eq!(bare("(a) + (b)"), "(a) + (b)");
+        assert_eq!(bare("(f(\")\") + 1)"), "f(\")\") + 1");
+        assert_eq!(bare("(f(\"\\\")\") + 1)"), "f(\"\\\")\") + 1");
+    }
 }

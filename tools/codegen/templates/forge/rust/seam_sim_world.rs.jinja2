@@ -185,6 +185,72 @@ impl<T: SimAnswer> SimAnswer for Option<T> {
         }
     }
 }
+{% if optional_any %}
+
+/// No value, then each value of the domain of the value it may hold
+/// (docs/adr/0170, the amendment for a value that may be absent, item 5).
+impl<T: SimDomain> SimDomain for Option<T> {
+    fn domain() -> Vec<Self> {
+        core::iter::once(None)
+            .chain(T::domain().into_iter().map(Some))
+            .collect()
+    }
+}
+{% endif %}
+{% if list_any %}
+
+/// The longest list the simulated world tries: the contract module's
+/// `MaxListLength`.
+pub const SIM_MAX_LIST_LENGTH: usize = {{ max_list_length }};
+
+/// The lists over `values` of length up to `SIM_MAX_LIST_LENGTH` and `bound`,
+/// shortest first and each length in the order of the values: the lists the
+/// contract module explores (docs/adr/0170, the amendment for a value that may
+/// be absent, item 5).
+fn sim_lists<T: Clone>(values: &[T], bound: usize) -> Vec<Vec<T>> {
+    let mut all: Vec<Vec<T>> = vec![Vec::new()];
+    let mut last: Vec<Vec<T>> = vec![Vec::new()];
+    for _ in 0..bound.min(SIM_MAX_LIST_LENGTH) {
+        let mut next = Vec::new();
+        for prefix in &last {
+            for value in values {
+                let mut longer = prefix.clone();
+                longer.push(value.clone());
+                next.push(longer);
+            }
+        }
+        all.extend(next.iter().cloned());
+        last = next;
+    }
+    all
+}
+{% endif %}
+{% for e in list_any %}
+
+/// A list of a count as a list of the elements it holds.
+impl<const N: usize> SimAnswer for ::sce_rust_runtime::portable::BoundedList<{{ e }}, N, ::sce_rust_runtime::portable::Inline> {
+    fn write(&self, out: &mut String) {
+        out.push('[');
+        for (at, item) in self.as_slice().iter().enumerate() {
+            if at > 0 {
+                out.push_str(", ");
+            }
+            item.write(out);
+        }
+        out.push(']');
+    }
+}
+
+/// The lists of [`sim_lists`] over the element's domain.
+impl<const N: usize> SimDomain for ::sce_rust_runtime::portable::BoundedList<{{ e }}, N, ::sce_rust_runtime::portable::Inline> {
+    fn domain() -> Vec<Self> {
+        sim_lists(&<{{ e }} as SimDomain>::domain(), N)
+            .iter()
+            .map(|items| Self::from_slice(items).expect("no longer than the bound"))
+            .collect()
+    }
+}
+{% endfor %}
 {% for e in enum_any %}
 
 /// A variant as the name its document gives it.

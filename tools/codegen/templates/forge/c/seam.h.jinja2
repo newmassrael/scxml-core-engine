@@ -18,8 +18,13 @@
    string is held in the buffer of its bound a `sce-static` machine holds one
    in, whose fill function reads the runtime's view (`sce/forge/bytes.h`); each
    enumeration a type names through the header of its document, and only the
-   enumerations the types name. #}{% if holds_bytes %}
+   enumerations the types name. A value that may be absent is held in the
+   struct the runtime gives every one (`sce/forge/optional.h`, docs/adr/0055;
+   docs/adr/0170, the amendment for a value that may be absent, item 4). #}{% if holds_bytes %}
 #include "sce/forge/bytes.h"
+{% endif %}
+{% if holds_optional %}
+#include "sce/forge/optional.h"
 {% endif %}
 {# The fault a checked call answers, the clock it is timed by and the reading
    of a clause at a call (the C11 runtime's `sce/seam_call.h`), which the
@@ -64,6 +69,19 @@ static inline {{ t.ident }} {{ t.of }}(const char *text) {
 /* A `{{ a.written }}`: its {{ a.bound }} elements held in a struct, so it is passed and returned as one value. */
 typedef struct {
     {{ a.elem }} items[{{ a.bound }}];
+} {{ a.ident }};
+{% endfor %}
+{% for def in optional_defs %}
+
+{{ def }}
+{% endfor %}
+{% for a in lists %}
+
+/* A `{{ a.written }}`: at most {{ a.bound }} elements and the count of those it holds, `len`, in a
+ * struct, so it is passed and returned as one value. The elements past `len` are no part of it. */
+typedef struct {
+    {{ a.elem }} items[{{ a.bound }}];
+    size_t len;
 } {{ a.ident }};
 {% endfor %}
 

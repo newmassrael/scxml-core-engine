@@ -27,6 +27,13 @@
 //!   value of its type, and the one an operation leaves asserted to be.
 //! - A seam above another is refused, since its world holds the checked caller
 //!   of the seam below, which the world of a C11 seam does not answer.
+//! - A value that may be absent and a list of a count (the fixture `inquiry`,
+//!   docs/adr/0170, the amendment for a value that may be absent) are held to
+//!   their types (a list no longer than its bound, each element within its
+//!   count a value of its type; the value a present one holds a value of its
+//!   type) and compared by what they hold; the value of one that may be absent
+//!   and an element of a list are read under an assertion that the one is
+//!   present and the other within the count.
 
 use std::path::{Path, PathBuf};
 
@@ -309,4 +316,99 @@ fn the_harness_reads_the_frame_each_element_declares() {
             written.text
         );
     }
+}
+
+/// A value that may be absent and a list of a count in C11 (docs/adr/0170,
+/// the amendment for a value that may be absent, item 5). C11 holds a place
+/// for the value of an absent one and for each element up to a list's bound,
+/// so the harness says what Rust's types say: a list is no longer than its
+/// bound and each element within its count is a value of its type; two
+/// optional values are equal where both are absent or both hold one value; two
+/// lists where their counts are and each element within them is; `x.value` and
+/// `xs[i]` are read under an assertion that `x` is present and `i` within the
+/// count, since a clause that reads either elsewhere reads no value of the
+/// contract.
+///
+/// Turns red if `WellFormed::value` in `seam_harness_c11` holds a list of a
+/// count to no bound or reads an element past its count, or an optional
+/// enumeration to no variant; if `c_equal` in `seam_contract` compares a
+/// value that may be absent by its value alone or a list without its count;
+/// if `present_value`, `otherwise`, `holds` or the `Index` arm writes another
+/// term; or if the loops are unwound short of the text of 8 bytes and its
+/// terminator a list holds.
+#[test]
+fn the_harness_holds_a_value_that_may_be_absent_and_a_list_of_a_count_to_their_types() {
+    let written = harness(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam/inquiry.scxml"),
+        &target("inquiry.h", "inquiry.c"),
+    )
+    .unwrap_or_else(|why| panic!("{why}"));
+    holds(
+        &written.text,
+        &[
+            // The world call: its signature, what the body hands it, what it
+            // chooses and what it assumes.
+            "sce_optional_uint16_t inquiry_world_ask(inquiry_world_t *world, sce_optional_uint32_t age, const inquiry_string_8_list_2_t *wanted) {",
+            "__CPROVER_assert(((((*wanted)).len <= 2u) && ({ bool sce_seam_proof_all0 = true; for (size_t sce_seam_proof_k0 = 0; sce_seam_proof_k0 < ((*wanted)).len && sce_seam_proof_k0 < 2u; ++sce_seam_proof_k0) { sce_seam_proof_all0 = sce_seam_proof_all0 && sce_seam_proof_text_holds((((*wanted)).items[sce_seam_proof_k0]).data, sizeof ((((*wanted)).items[sce_seam_proof_k0]).data) - 1u); } sce_seam_proof_all0; })), \"the body hands the world call `ask` a value of its type as `wanted`\");",
+            "        sce_optional_uint32_t chosen;\n        world->asked = chosen;",
+            "        inquiry_string_8_list_2_t chosen;\n        __CPROVER_assume((((chosen).len <= 2u) && ({ bool sce_seam_proof_all0 = true;",
+            "        world->classes = chosen;",
+            "    sce_optional_uint16_t result;\n    __CPROVER_assume((",
+            "(((*world).asked).present == (age).present && (!((*world).asked).present || (((__int128)(((*world).asked).value)) == ((__int128)((age).value)))))",
+            "(((*world).classes).len == ((*wanted)).len && ({ bool sce_seam_proof_same0 = true; for (size_t sce_seam_proof_i0 = 0; sce_seam_proof_i0 < ((*world).classes).len; ++sce_seam_proof_i0) { sce_seam_proof_same0 = sce_seam_proof_same0 && sce_seam_proof_same_bytes(sce_seam_proof_text((((*world).classes).items[sce_seam_proof_i0]).data, sizeof ((((*world).classes).items[sce_seam_proof_i0]).data) - 1u), sce_seam_proof_text((((*wanted)).items[sce_seam_proof_i0]).data, sizeof ((((*wanted)).items[sce_seam_proof_i0]).data) - 1u)); } sce_seam_proof_same0; }))",
+            "__CPROVER_assume(((!(result).present) || (({ __CPROVER_assert((result).present, \"the value of a value that may be absent is read where it is present\"); ((__int128)((result).value)); }) > ((__int128)0ULL))));",
+            // The operation: its arguments and the state it starts from.
+            "    inquiry_uint16_list_4_t codes;\n    __CPROVER_assume(((codes).len <= 4u));",
+            "(!(before.last).present || ((before.last).value == TX_RESULT_SENT || (before.last).value == TX_RESULT_DROPPED))",
+            "__CPROVER_assume(((before.marks).len <= 4u));",
+            "__CPROVER_assume(((((age).present) ? (((__int128)((age).value))) : (((__int128)60ULL))) >= ((__int128)1ULL)));",
+            "__CPROVER_assume((((__int128)(codes).len) > ((__int128)0ULL)) && (((__int128)((*({ size_t sce_seam_proof_at = (size_t)(((__int128)0ULL)); __CPROVER_assert(sce_seam_proof_at < (codes).len, \"an element of a list is read within its count\"); &(codes).items[sce_seam_proof_at]; })))) > ((__int128)0ULL))));",
+            "sce_optional_uint16_t result = inquiry_begin(&body, &world, age, &wanted, &codes);",
+            // What it is held to.
+            "__CPROVER_assert((((after.marks).len == (codes).len && ({ bool sce_seam_proof_same0 = true; for (size_t sce_seam_proof_i0 = 0; sce_seam_proof_i0 < (after.marks).len; ++sce_seam_proof_i0) { sce_seam_proof_same0 = sce_seam_proof_same0 && (((__int128)((after.marks).items[sce_seam_proof_i0])) == ((__int128)((codes).items[sce_seam_proof_i0]))); } sce_seam_proof_same0; })) && ((after.limit).present && (((__int128)((after.limit).value)) == ((__int128)3ULL)))), \"the operation `begin` ensures `marks === codes && limit === 3`\");",
+            "__CPROVER_assert(((!(after.last).present) || ((after.last).present && ((after.last).value == TX_RESULT_SENT))), \"the operation `begin` ensures `last === null || last === tx_result.sent`\");",
+            "__CPROVER_assert(((after.limit).present == (before.limit).present && (!(after.limit).present || (((__int128)((after.limit).value)) == ((__int128)((before.limit).value))))), \"the operation `begin` leaves `limit` as it was\");",
+        ],
+    );
+    assert_eq!(
+        functions(&written),
+        [("sce_seam_proof_operation_begin", "step begin")]
+    );
+    assert_eq!(written.unwind, 10);
+}
+
+/// A fixed array holds exactly its count and a list of a count at most its
+/// bound, two structs in C11, the one with no count: a clause that compares
+/// one with the other is refused by name, never written as a comparison of
+/// one struct's elements with another's. Turns red if the translation in
+/// `seam_contract` writes `c_equal` of the two shapes.
+#[test]
+fn a_fixed_array_compared_with_a_list_of_a_count_is_refused_by_name() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().join("mixed.scxml");
+    std::fs::write(
+        &path,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="mixed">
+  <sce:state>
+    <sce:field name="marks" type="list&lt;uint8&gt;[3..3]" initial="0,0,0"/>
+  </sce:state>
+  <sce:operation name="put">
+    <sce:param name="codes" type="list&lt;uint8&gt;[3]"/>
+    <sce:modifies field="marks"/>
+    <sce:ensure cond="marks === codes"/>
+  </sce:operation>
+</scxml>
+"#,
+    )
+    .expect("write the seam");
+    let why = match harness(&path, &target("mixed.h", "mixed.c")) {
+        Ok(written) => panic!("a harness of the comparison:\n{}", written.text),
+        Err(why) => why,
+    };
+    assert!(
+        why.contains("the comparison of a fixed array with a list of a count"),
+        "{why}"
+    );
 }

@@ -10047,12 +10047,13 @@
       "type": "object"
     },
     "SeamLiteral": {
-      "description": "A literal of a bounded type, as an `initial` writes it (docs/adr/0170, amendment of order step 2, item 3): a truth value, an integer in its type's range, the name of a variant of its enumeration, the empty byte string, the empty text, or the literals of a fixed array's elements. A byte string and a text name no other constant: a contract only copies, slices and compares one, which is what lets a checker explore it over a small domain (Wolper, POPL 1986).",
+      "description": "A literal of a bounded type, as an `initial` writes it (docs/adr/0170, amendment of order step 2, item 3): a truth value, an integer in its type's range, the name of a variant of its enumeration, the empty byte string, the empty text, or the literals of a fixed array's elements. A byte string and a text name no other constant: a contract only copies, slices and compares one, which is what lets a checker explore it over a small domain (Wolper, POPL 1986).\n\nA value that may be absent starts at `null`, no value, or at a literal of the value it holds, and a list of a count at the literals of the values it starts with, none for the empty list (the amendment for a value that may be absent, item 3).",
       "oneOf": [
         {
           "enum": [
             "empty_bytes",
-            "empty_text"
+            "empty_text",
+            "null"
           ],
           "type": "string"
         },
@@ -10236,7 +10237,7 @@
           "type": "object"
         }
       ],
-      "description": "The type of a seam's field, parameter or result (docs/adr/0170, D1 and its amendment of order step 2, item 2): a bounded value type — `bool`, a fixed-width integer, `enum:<alias>`, `bytes[N]`, `string[N]`, or `list<T>[N..N]` of the first three — or, in a world call's parameters and result alone, a handle the world gives and takes back. Serialized as the value type is, and a handle as `{\"handle\": name}` or `{\"optional_handle\": name}`."
+      "description": "The type of a seam's field, parameter or result (docs/adr/0170, D1 and its amendment of order step 2, item 2): a bounded value type — `bool`, a fixed-width integer, `enum:<alias>`, `bytes[N]`, `string[N]`, `list<T>[N..N]` of the first three, `optional<T>` of the first three, or `list<T>[N]` of the first five (the amendment for a value that may be absent, item 1) — or, in a world call's parameters and result alone, a handle the world gives and takes back. Serialized as the value type is, and a handle as `{\"handle\": name}` or `{\"optional_handle\": name}`."
     },
     "SeamWorld": {
       "description": "The world below a seam (docs/adr/0170, D1): an environment whose contracts the body keeps and may assume (Abadi and Lamport, \"Conjoining specifications\", 1995).",

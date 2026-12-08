@@ -46,7 +46,7 @@ use crate::forge::generator::{BodyFields, SeamBelowNames, SeamRustNames};
 /// The version of this rule and of the reader of its text, a part of the key
 /// a discharge is kept under (the amendment of order step 3, item 10): what
 /// the rule admits changes with it.
-pub const RULE_VERSION: u32 = 2;
+pub const RULE_VERSION: u32 = 3;
 
 /// The methods clause 4 admits: each copies, measures, compares or moves a
 /// value, allocates nothing, and fails only by a panic.
@@ -77,6 +77,9 @@ pub(super) const MEM: &[&str] = &["replace", "swap", "take"];
 
 /// The fixed-width integers and the truth value, D2's scalar types.
 const SCALARS: &[&str] = &["bool", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"];
+
+/// The storage a seam's unit holds a list of a count in: in place.
+const INLINE: &str = "Inline";
 
 /// The body the rule reads.
 #[derive(Debug, Clone, Copy)]
@@ -564,7 +567,11 @@ fn read(
 /// Whether `ty` is one of D2's types as written (clause 1): a scalar, an
 /// enumeration of the seam, a byte string of it, a handle `W::<Handle>` or
 /// `<W as ..>::<Handle>`, an `Option` of a handle, a fixed array of these,
-/// or the `PhantomData` of the world a body generic over it holds it by.
+/// or the `PhantomData` of the world a body generic over it holds it by; and
+/// the two the amendment for a value that may be absent gives a seam, an
+/// `Option` of a scalar or of an enumeration of the seam, and a `BoundedList`
+/// held in place (`Inline`) of those or of a byte string or a text of the
+/// seam.
 fn field_type(ty: &Type, params: &BTreeSet<String>, names: &SeamRustNames) -> bool {
     match ty {
         Type::Paren(p) => field_type(&p.elem, params, names),
@@ -599,7 +606,13 @@ fn field_type(ty: &Type, params: &BTreeSet<String>, names: &SeamRustNames) -> bo
                         })
                         .collect();
                     match (name.as_str(), types.as_slice()) {
-                        ("Option", [inner]) => is_handle(inner, params, names),
+                        ("Option", [inner]) => {
+                            is_handle(inner, params, names) || is_scalar(inner, names)
+                        }
+                        ("BoundedList", [element, storage]) => {
+                            is_element(element, names)
+                                && type_ident(storage).as_deref() == Some(INLINE)
+                        }
                         ("PhantomData", [inner]) => {
                             type_ident(inner).is_some_and(|t| params.contains(&t))
                         }
@@ -611,6 +624,34 @@ fn field_type(ty: &Type, params: &BTreeSet<String>, names: &SeamRustNames) -> bo
         }
         _ => false,
     }
+}
+
+/// The name of a path type that takes no argument and is of no other type,
+/// with whether it is one name alone; `None` for every other type.
+fn plain_name(ty: &Type) -> Option<(String, bool)> {
+    let Type::Path(p) = ty else {
+        return None;
+    };
+    let last = p.path.segments.last()?;
+    (p.qself.is_none() && matches!(last.arguments, syn::PathArguments::None))
+        .then(|| (last.ident.to_string(), p.path.segments.len() == 1))
+}
+
+/// Whether `ty` is a scalar of D2 as written: `bool`, a fixed-width integer,
+/// or an enumeration of the seam.
+fn is_scalar(ty: &Type, names: &SeamRustNames) -> bool {
+    plain_name(ty).is_some_and(|(name, alone)| {
+        (alone && SCALARS.contains(&name.as_str())) || names.enumerations.contains(&name)
+    })
+}
+
+/// Whether `ty` is what a list of a count holds: a scalar of D2, or a byte
+/// string or a text of the seam, by the alias the seam's unit declares.
+fn is_element(ty: &Type, names: &SeamRustNames) -> bool {
+    is_scalar(ty, names)
+        || plain_name(ty).is_some_and(|(name, _)| {
+            names.byte_strings.contains(&name) || names.texts.contains(&name)
+        })
 }
 
 /// Whether `ty` is a handle: `W::<Handle>` of a parameter `W`, or
@@ -1637,6 +1678,38 @@ mod tests {
             "bodies.rs: Wide<W>: clause 1: the field `log` is of `Vec < u8 >`, which is none \
              of D2's types"
         );
+    }
+
+    /// A body holds a value that may be absent and a list of a count held in
+    /// place (docs/adr/0170, the amendment for a value that may be absent): an
+    /// `Option` of a scalar or of an enumeration of the seam, and a
+    /// `BoundedList` of those or of a byte string of the seam. An `Option` of
+    /// anything else, a list held on the heap and a list of anything else are
+    /// none of D2's types. Red if `field_type` admits no `Option` but a
+    /// handle's, admits a `BoundedList` whatever holds it, or reads no element
+    /// of one.
+    #[test]
+    fn a_value_that_may_be_absent_and_a_list_of_a_count_are_fields_of_d2() {
+        let items = "pub struct Asked { age: Option<u32>, last: Option<tx_result::TxResult>, \
+                codes: ::sce_forge_runtime::portable::BoundedList<u16, 4, \
+                ::sce_forge_runtime::portable::Inline>, \
+                frames: BoundedList<LinkTxBytesFrameMax, 2, Inline>, \
+                log: Option<Vec<u8>>, heap: BoundedList<u16, 4, Heap>, \
+                nested: BoundedList<Option<u8>, 2, Inline> }\n\
+            impl<W: LinkTxWorld> LinkTx<W> for Asked {\n\
+                fn tx(&mut self, world: &mut W, frame: &LinkTxBytesFrameMax) -> TxResult { world.transmit(frame) }\n\
+            }";
+        let why = refused(items, "Asked");
+        let lines: Vec<&str> = why.lines().collect();
+        assert_eq!(lines.len(), 3, "{why}");
+        for (line, field) in lines.iter().zip(["log", "heap", "nested"]) {
+            assert!(
+                line.starts_with(&format!(
+                    "bodies.rs: Asked: clause 1: the field `{field}` is of `"
+                )) && line.ends_with("which is none of D2's types"),
+                "{field}:\n{why}"
+            );
+        }
     }
 
     #[test]

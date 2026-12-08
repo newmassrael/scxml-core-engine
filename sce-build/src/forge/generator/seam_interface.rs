@@ -46,7 +46,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::forge::seam::ResultRecord;
+use crate::forge::seam::{fixed, ResultRecord};
 use crate::forge::value_type::{TypeOf, ValueType};
 use crate::generator::Language;
 
@@ -147,8 +147,9 @@ pub(super) fn c_string(text: &str) -> String {
 }
 
 /// Whether a value of `ty` is passed to a function of a seam's C11 header by
-/// a pointer to the caller's: a byte string, a text and a fixed array, each a
-/// `struct` of its buffer; every other value is passed as it is.
+/// a pointer to the caller's: a byte string, a text, a fixed array and a list
+/// of a count, each a `struct` of its buffer; every other value is passed as
+/// it is.
 pub(super) fn by_pointer(ty: &SeamType) -> bool {
     matches!(
         ty.value(),
@@ -242,6 +243,8 @@ fn c_doc(paragraphs: &[Vec<String>]) -> Vec<String> {
 fn field_line(field: &SeamField) -> String {
     let initially = match &field.initial {
         SeamLiteral::EmptyBytes | SeamLiteral::EmptyText => "initially empty".to_string(),
+        SeamLiteral::Array(items) if items.is_empty() => "initially empty".to_string(),
+        SeamLiteral::Null => "initially absent".to_string(),
         literal => format!("initially `{}`", written(literal)),
     };
     format!("`{}`, `{}`, {initially}.", field.name, field.sce_type)
@@ -254,6 +257,7 @@ fn written(literal: &SeamLiteral) -> String {
         SeamLiteral::Int(value) => value.to_string(),
         SeamLiteral::Variant(variant) => variant.clone(),
         SeamLiteral::EmptyBytes | SeamLiteral::EmptyText => String::new(),
+        SeamLiteral::Null => "null".to_string(),
         SeamLiteral::Array(items) => items.iter().map(written).collect::<Vec<_>>().join(", "),
     }
 }
@@ -409,8 +413,10 @@ pub(super) fn text_bounds(m: &SeamModel) -> Vec<ByteBound> {
     })
 }
 
-/// The bound `pick` reads of each type the seam writes, each once, in
-/// ascending order of its number.
+/// The bound `pick` reads of each type the seam writes, and of the element
+/// of each list it writes, which a list of a count holds a byte string or a
+/// text as (docs/adr/0170, the amendment for a value that may be absent, item
+/// 1), each once, in ascending order of its number.
 fn bounds_of(
     m: &SeamModel,
     pick: impl Fn(&ValueType) -> Option<&crate::forge::value_type::Bound>,
@@ -418,7 +424,15 @@ fn bounds_of(
     let mut bounds: Vec<ByteBound> = m
         .types()
         .iter()
-        .filter_map(|ty| ty.value().and_then(&pick).map(ByteBound::of))
+        .filter_map(|ty| ty.value())
+        .flat_map(|ty| {
+            let element = match ty {
+                TypeOf::List { elem, .. } => Some(elem.as_ref()),
+                _ => None,
+            };
+            std::iter::once(ty).chain(element)
+        })
+        .filter_map(|ty| pick(ty).map(ByteBound::of))
         .collect();
     bounds.sort_unstable();
     bounds.dedup();
@@ -434,6 +448,17 @@ pub(super) fn variant(l: &LangCtx, alias: &str, variant: &str) -> String {
         &imported.source_name,
         variant,
     )
+}
+
+/// Whether a Rust function of a seam takes a value of `ty` by reference: a
+/// byte string, a text and a list of a count, which are held in place and no
+/// `Copy`. What spells a parameter and what passes an argument both ask here.
+pub(super) fn by_reference(ty: &SeamType) -> bool {
+    match ty.value() {
+        Some(TypeOf::Bytes { .. } | TypeOf::Text { .. }) => true,
+        Some(TypeOf::List { max, .. }) => !fixed(max),
+        _ => false,
+    }
 }
 
 // ── Rust ───────────────────────────────────────────────────────
@@ -575,7 +600,18 @@ impl RustNames {
             TypeOf::Scalar(scalar) => l.type_name(scalar).into_owned(),
             TypeOf::Bytes { max } => self.bytes(&ByteBound::of(max)),
             TypeOf::Text { max } => self.text(&ByteBound::of(max)),
-            TypeOf::List { elem, max } => format!("[{}; {}]", self.value(l, elem), max.max),
+            TypeOf::List { elem, max } if fixed(max) => {
+                format!("[{}; {}]", self.value(l, elem), max.max)
+            }
+            // A list of a count is the runtime's bounded list held in place,
+            // as a byte string, a list of bytes, is (docs/adr/0170, the
+            // amendment for a value that may be absent, item 4).
+            TypeOf::List { elem, max } => format!(
+                "::sce_forge_runtime::portable::BoundedList<{}, {}, ::sce_forge_runtime::portable::Inline>",
+                self.value(l, elem),
+                max.max
+            ),
+            TypeOf::Optional { elem } => format!("Option<{}>", self.value(l, elem)),
             TypeOf::Record { alias } => record_type(&self.records, alias, Language::Rust),
             other => unreachable!(
                 "a seam takes no `{other}`: its reader admits the bounded types alone \
@@ -596,18 +632,38 @@ impl RustNames {
         }
     }
 
-    /// A parameter of `ty`: a byte string and a text by reference, every
-    /// other value as it is.
+    /// A parameter of `ty`: a byte string, a text and a list of a count by
+    /// reference, every other value as it is.
     pub(super) fn param(&self, l: &LangCtx, ty: &SeamType) -> String {
-        match ty.value() {
-            Some(TypeOf::Bytes { .. } | TypeOf::Text { .. }) => format!("&{}", self.slot(l, ty)),
-            _ => self.slot(l, ty),
+        if by_reference(ty) {
+            format!("&{}", self.slot(l, ty))
+        } else {
+            self.slot(l, ty)
         }
     }
 
     /// A literal of `ty`, as a field's `initial` writes it.
     pub(super) fn literal(&self, l: &LangCtx, literal: &SeamLiteral, ty: &ValueType) -> String {
         match (literal, ty) {
+            (SeamLiteral::Null, TypeOf::Optional { .. }) => "None".to_string(),
+            (present, TypeOf::Optional { elem }) => {
+                format!("Some({})", self.literal(l, present, elem))
+            }
+            (SeamLiteral::Array(items), TypeOf::List { elem, max }) if !fixed(max) => {
+                if items.is_empty() {
+                    format!("<{}>::new()", self.value(l, ty))
+                } else {
+                    format!(
+                        "<{}>::proven(&[{}])",
+                        self.value(l, ty),
+                        items
+                            .iter()
+                            .map(|item| self.literal(l, item, elem))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                }
+            }
             (SeamLiteral::Bool(value), _) => value.to_string(),
             (SeamLiteral::Int(value), _) => value.to_string(),
             (SeamLiteral::Variant(name), TypeOf::Scalar(SceType::Enum(reference))) => {
@@ -1619,6 +1675,37 @@ impl CNames {
         format!("{}_{elem}_array_{bound}_t", self.prefix)
     }
 
+    /// The struct a list of a count of `elem` and at most `bound` elements
+    /// is held in, its elements and the count of those it holds (docs/adr/0170,
+    /// the amendment for a value that may be absent, item 4), named by its
+    /// element and its bound.
+    fn list(&self, elem: &ValueType, bound: u32) -> String {
+        let elem = match elem {
+            TypeOf::Scalar(SceType::Enum(reference)) => snake(&reference.alias),
+            TypeOf::Scalar(scalar) => scalar.as_attr(),
+            TypeOf::Bytes { max } => format!("bytes_{}", max.max),
+            TypeOf::Text { max } => format!("string_{}", max.max),
+            other => {
+                unreachable!("a seam's list holds no `{other}` (forge::seam::admits)")
+            }
+        };
+        format!("{}_{elem}_list_{bound}_t", self.prefix)
+    }
+
+    /// The struct a value of `elem` that may be absent is held in, the one
+    /// `sce/forge/optional.h` gives every such value in C11
+    /// (`sce_optional_<elem>_t`, docs/adr/0055), and what a header declares
+    /// for it first: nothing for a number or a `bool`, the runtime's own, and
+    /// for an enumeration the struct over its type.
+    fn optional(&self, l: &LangCtx, elem: &ValueType) -> C11Optional {
+        match elem {
+            TypeOf::Scalar(scalar) => l.c11_codec_optional(scalar, None),
+            other => unreachable!(
+                "a seam's value that may be absent holds no `{other}` (forge::seam::admits)"
+            ),
+        }
+    }
+
     /// The C type of a value of `ty`.
     pub(super) fn value(&self, l: &LangCtx, ty: &ValueType) -> String {
         match ty {
@@ -1639,7 +1726,9 @@ impl CNames {
                     crate::forge::static_lowering::c_string_storage_type(bound.max)
                 }
             }
-            TypeOf::List { elem, max } => self.array(elem, max.max),
+            TypeOf::List { elem, max } if fixed(max) => self.array(elem, max.max),
+            TypeOf::List { elem, max } => self.list(elem, max.max),
+            TypeOf::Optional { elem } => self.optional(l, elem).type_name,
             TypeOf::Record { alias } => record_type(&self.records, alias, Language::C11),
             other => unreachable!(
                 "a seam takes no `{other}`: its reader admits the bounded types alone \
@@ -1731,8 +1820,9 @@ impl CNames {
         }
     }
 
-    /// A parameter of `ty` named `ident`: a byte string, a text and a fixed
-    /// array by a pointer to the caller's, every other value as it is.
+    /// A parameter of `ty` named `ident`: a byte string, a text, a fixed
+    /// array and a list of a count by a pointer to the caller's, every other
+    /// value as it is.
     fn param(&self, l: &LangCtx, ty: &SeamType, ident: &str) -> String {
         if by_pointer(ty) {
             format!("const {} *{ident}", self.slot(l, ty))
@@ -1744,6 +1834,29 @@ impl CNames {
     /// A literal of `ty`, as an initializer writes it.
     pub(super) fn literal(&self, l: &LangCtx, literal: &SeamLiteral, ty: &ValueType) -> String {
         match (literal, ty) {
+            (SeamLiteral::Null, TypeOf::Optional { .. }) => "{ .present = false }".to_string(),
+            (present, TypeOf::Optional { elem }) => format!(
+                "{{ .present = true, .value = {} }}",
+                self.literal(l, present, elem)
+            ),
+            // A list of a count is its elements and their count: the elements
+            // it does not hold are zero, as every member an initializer leaves
+            // out is.
+            (SeamLiteral::Array(items), TypeOf::List { elem, max }) if !fixed(max) => {
+                if items.is_empty() {
+                    "{ .len = 0 }".to_string()
+                } else {
+                    format!(
+                        "{{ .items = {{ {} }}, .len = {} }}",
+                        items
+                            .iter()
+                            .map(|item| self.literal(l, item, elem))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        items.len()
+                    )
+                }
+            }
             (SeamLiteral::Bool(value), _) => value.to_string(),
             (SeamLiteral::Int(value), TypeOf::Scalar(scalar)) => c_integer(*value, scalar),
             (SeamLiteral::Variant(name), TypeOf::Scalar(SceType::Enum(reference))) => {
@@ -1854,21 +1967,41 @@ pub(super) fn render_seam_c11(
         global.take(&format!("{p}_abstract"), "the abstraction".to_string())?;
     }
 
-    // The fixed arrays the seam's types write, each once.
+    // The fixed arrays the seam's types write, each once; the lists of a
+    // count likewise; and what the header declares for each value that may be
+    // absent, once (docs/adr/0170, the amendment for a value that may be
+    // absent, item 4).
     let mut arrays: Vec<serde_json::Value> = Vec::new();
+    let mut lists: Vec<serde_json::Value> = Vec::new();
+    let mut holds_optional = false;
+    let mut optional_defs: Vec<String> = Vec::new();
     for ty in m.types() {
-        if let Some(TypeOf::List { elem, max }) = ty.value() {
-            let ident = names.array(elem, max.max);
-            if arrays.iter().any(|a| a["ident"] == ident.as_str()) {
-                continue;
+        match ty.value() {
+            Some(TypeOf::List { elem, max }) => {
+                let (ident, held) = if fixed(max) {
+                    (names.array(elem, max.max), &mut arrays)
+                } else {
+                    (names.list(elem, max.max), &mut lists)
+                };
+                if held.iter().any(|a| a["ident"] == ident.as_str()) {
+                    continue;
+                }
+                global.take(&ident, format!("the type of a `{}`", ty))?;
+                held.push(serde_json::json!({
+                    "ident": ident,
+                    "elem": names.value(&l, elem),
+                    "bound": max.max,
+                    "written": ty.to_string(),
+                }));
             }
-            global.take(&ident, format!("the type of a `{}`", ty))?;
-            arrays.push(serde_json::json!({
-                "ident": ident,
-                "elem": names.value(&l, elem),
-                "bound": max.max,
-                "written": ty.to_string(),
-            }));
+            Some(TypeOf::Optional { elem }) => {
+                holds_optional = true;
+                let declaration = names.optional(&l, elem).declaration;
+                if !declaration.is_empty() && !optional_defs.contains(&declaration) {
+                    optional_defs.push(declaration);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -2052,6 +2185,9 @@ pub(super) fn render_seam_c11(
     );
     ctx.insert("named_texts".into(), serde_json::json!(named_texts));
     ctx.insert("arrays".into(), serde_json::json!(arrays));
+    ctx.insert("lists".into(), serde_json::json!(lists));
+    ctx.insert("holds_optional".into(), holds_optional.into());
+    ctx.insert("optional_defs".into(), serde_json::json!(optional_defs));
     ctx.insert("world_type".into(), world_type.into());
     ctx.insert(
         "world_state".into(),

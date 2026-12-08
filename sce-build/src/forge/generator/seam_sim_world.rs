@@ -44,7 +44,7 @@ use crate::forge::contract::{OLD, RESULT};
 use crate::forge::seam::{Below, Enumeration};
 use crate::forge::value_type::TypeOf;
 use crate::formal::seam_model::{
-    DEFAULT_BYTE_VALUES, DEFAULT_INT_VALUES, DEFAULT_MAX_BYTES_LENGTH,
+    DEFAULT_BYTE_VALUES, DEFAULT_INT_VALUES, DEFAULT_MAX_BYTES_LENGTH, DEFAULT_MAX_LIST_LENGTH,
 };
 use crate::generator::Language;
 
@@ -71,6 +71,10 @@ const MODULE_NAMES: &[(&str, &str)] = &[
     (
         "SIM_MAX_BYTES_LENGTH",
         "the longest byte string the simulated world tries",
+    ),
+    (
+        "SIM_MAX_LIST_LENGTH",
+        "the longest list the simulated world tries",
     ),
 ];
 
@@ -116,7 +120,8 @@ fn literal_ints(literal: &SeamLiteral, into: &mut BTreeSet<i128>) {
         SeamLiteral::Bool(_)
         | SeamLiteral::Variant(_)
         | SeamLiteral::EmptyBytes
-        | SeamLiteral::EmptyText => {}
+        | SeamLiteral::EmptyText
+        | SeamLiteral::Null => {}
     }
 }
 
@@ -362,6 +367,12 @@ pub(super) fn render_seam_sim_world_rust(
             .collect::<Vec<_>>()),
     );
     ctx.insert("max_bytes_length".into(), DEFAULT_MAX_BYTES_LENGTH.into());
+    ctx.insert(
+        "list_any".into(),
+        serde_json::json!(units.list_elements("::sce_rust_runtime::portable")),
+    );
+    ctx.insert("optional_any".into(), units.optional_any.into());
+    ctx.insert("max_list_length".into(), DEFAULT_MAX_LIST_LENGTH.into());
     ctx.insert("module".into(), literal_text(&pascal).into());
     ctx.insert("handles".into(), serde_json::json!(handles));
     ctx.insert("world_trait".into(), world_trait.into());

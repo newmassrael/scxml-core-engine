@@ -93,6 +93,19 @@ impl<const N: usize> Any for ::sce_forge_runtime::portable::SceString<N, ::sce_f
         }
     }
 }
+{% for e in list_any %}
+
+/// A list of any count up to its bound and any value of each element it holds
+/// (docs/adr/0170, the amendment for a value that may be absent, item 5).
+impl<const N: usize> Any for ::sce_forge_runtime::portable::BoundedList<{{ e }}, N, ::sce_forge_runtime::portable::Inline> {
+    fn any() -> Self {
+        let items: [{{ e }}; N] = Any::any();
+        let len: usize = kani::any();
+        kani::assume(len <= N);
+        Self::from_slice(&items[..len]).expect("at most N elements")
+    }
+}
+{% endfor %}
 {% for e in enum_any %}
 
 impl Any for {{ e.ty }} {

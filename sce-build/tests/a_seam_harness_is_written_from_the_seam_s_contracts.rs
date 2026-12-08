@@ -31,6 +31,11 @@
 //!   the checked caller of the seam below over a stub that answers each of its
 //!   operations within its contract, starts it as its init leaves it, and the
 //!   proof holds the state below to the contracts above and to the frame.
+//! - A value that may be absent and a list of a count (the fixture `inquiry`,
+//!   docs/adr/0170, the amendment for a value that may be absent) are chosen
+//!   at any value of theirs, passed as the seam's unit takes them, and read by
+//!   `null`, `.value`, `??`, `len`, an index and `===` as the contract writes
+//!   them.
 
 use std::path::{Path, PathBuf};
 
@@ -610,5 +615,145 @@ fn an_operation_that_answers_a_record_is_held_and_covered_field_by_field() {
             "    kani::cover!(result.outcome == tx_result::TxResult::Dropped, \
              \"tally answers `outcome` `dropped`\");",
         ],
+    );
+}
+
+/// A value that may be absent and a list of a count (docs/adr/0170, the
+/// amendment for a value that may be absent, item 5): the world chooses each
+/// field its frame lists and its result at any value of the type, a list of a
+/// count through the `Any` written for its element (one `impl` for the lists
+/// of every element would overlap the byte strings', the lists of `u8`); an
+/// operation starts from any arguments, passes a list by reference, and is
+/// held to each clause as the translation reads it: an optional value compared
+/// with another by the values they hold as `i128`, with a present one by
+/// `Some(..)`, tested by `is_none` and `is_some`, read by `.value` as a
+/// `match` and by `??` as `map_or`; a list as the slice of the values it
+/// holds, measured, indexed and compared whole. The unwinding bound counts the
+/// bytes of the list of four `uint16`, as it counts a fixed array's.
+///
+/// Turns red if `Shape::read`, `absence`, `widened`, `holds`,
+/// `present_value` or `otherwise` in `seam_contract` writes another term, if
+/// `arguments` in `seam_harness` passes a list of a count by value, or if
+/// `Units::composed` in `seam_world` names no element for the `Any` of a
+/// list.
+#[test]
+fn a_value_that_may_be_absent_and_a_list_of_a_count_are_chosen_and_read() {
+    const WANTED: &str = "::sce_forge_runtime::portable::BoundedList<InquiryText8, 2, \
+                          ::sce_forge_runtime::portable::Inline>";
+    const CODES: &str =
+        "::sce_forge_runtime::portable::BoundedList<u16, 4, ::sce_forge_runtime::portable::Inline>";
+    const VALUE: &str = "Some(sce_v) => sce_v as i128, None => unreachable!(\"the value of a \
+                         value that may be absent is read where it is present\")";
+    let written = harness(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam/inquiry.scxml"),
+        &target("inquiry", "Asking", BodyFields::Unit, 0),
+    )
+    .unwrap_or_else(|why| panic!("{why}"));
+    let expected = [
+        // What chooses a list of each element the seam writes.
+        "impl<const N: usize> Any for ::sce_forge_runtime::portable::BoundedList<u16, N, \
+         ::sce_forge_runtime::portable::Inline> {"
+            .to_string(),
+        "impl<const N: usize> Any for ::sce_forge_runtime::portable::BoundedList<\
+         ::sce_forge_runtime::portable::SceString<8, ::sce_forge_runtime::portable::Inline>, N, \
+         ::sce_forge_runtime::portable::Inline> {"
+            .to_string(),
+        // The world call.
+        format!("    fn ask(&mut self, age: Option<u32>, wanted: &{WANTED}) -> Option<u16> {{"),
+        "        self.state.asked = Any::any();".to_string(),
+        "        self.state.classes = Any::any();".to_string(),
+        "        let result: Option<u16> = Any::any();".to_string(),
+        "        kani::assume(((self.state.asked.map(|sce_v| sce_v as i128) == \
+         age.map(|sce_v| sce_v as i128)) && \
+         (self.state.classes.as_slice() == wanted.as_slice())));"
+            .to_string(),
+        format!(
+            "        kani::assume((result.is_none() || ((match result {{ {VALUE} }}) > 0i128)));"
+        ),
+        // The operation.
+        "    let age: Option<u32> = Any::any();".to_string(),
+        format!("    let wanted: {WANTED} = Any::any();"),
+        format!("    let codes: {CODES} = Any::any();"),
+        format!("    kani::assume((age.is_none() || ((match age {{ {VALUE} }}) > 0i128)));"),
+        "    kani::assume((age.map_or(60i128, |sce_v| sce_v as i128) >= 1i128));".to_string(),
+        "    kani::assume((((codes.as_slice().len() as i128) > 0i128) && \
+         ((codes.as_slice()[(0i128) as usize] as i128) > 0i128)));"
+            .to_string(),
+        "<Body as Inquiry<W>>::begin(&mut body, &mut world, age, &wanted, &codes);".to_string(),
+        "    assert!(((world.state.asked.map(|sce_v| sce_v as i128) == \
+         age.map(|sce_v| sce_v as i128)) && \
+         (world.state.classes.as_slice() == wanted.as_slice())), "
+            .to_string(),
+        "    assert!(((after.marks.as_slice() == codes.as_slice()) && \
+         (after.limit.map(|sce_v| sce_v as i128) == Some(3i128))), "
+            .to_string(),
+        "    assert!((after.last.is_none() || \
+         (after.last == Some(tx_result::TxResult::Sent))), "
+            .to_string(),
+        format!(
+            "    assert!((if result.is_some() {{ ((match result {{ {VALUE} }}) == \
+             (codes.as_slice()[(0i128) as usize] as i128)) }} else {{ true }}), "
+        ),
+        "    assert!((((world.state.classes.as_slice().len() as i128) == 0i128) || \
+         ((world.state.classes.as_slice()[(0i128) as usize].as_bytes().len() as i128) \
+         <= 8i128)), "
+            .to_string(),
+        "    assert!(after.limit == before.limit, \
+         \"the operation `begin` leaves `limit` as it was\");"
+            .to_string(),
+        "    Body {}".to_string(),
+        "#[kani::unwind(9)]".to_string(),
+    ];
+    for line in &expected {
+        assert!(
+            written.contains(line.as_str()),
+            "missing `{line}` in:\n{written}"
+        );
+    }
+    // A byte string is the list of `u8`, chosen by its own `impl`: the lists
+    // of a count write none of that element.
+    assert!(
+        !written.contains("BoundedList<u8, N,"),
+        "an `impl` that overlaps the byte strings':\n{written}"
+    );
+}
+
+/// A seam of no list of a count writes no `Any` of one, so every harness
+/// written before the amendment for a value that may be absent is written as
+/// it was. Turns red if `Units::composed` reads a fixed array as a list of a
+/// count.
+#[test]
+fn a_seam_of_no_list_of_a_count_chooses_none() {
+    let written = harness(
+        &every_form(),
+        &target("every_form", "Body0", BodyFields::Tuple(2), 0),
+    )
+    .expect("every_form has a harness");
+    assert!(!written.contains("BoundedList<"), "{written}");
+}
+
+/// The two branches of a conditional are one type in Rust: a conditional one
+/// of whose branches alone may be absent is refused by name, never written as
+/// an `if` of an `Option` and a number, which does not compile. Turns red if
+/// the `Conditional` arm of `Translator::term` in `seam_contract` writes it.
+#[test]
+fn a_conditional_one_of_whose_branches_alone_may_be_absent_has_no_harness() {
+    let (_dir, path) = probe(
+        "mixed",
+        r#"  <sce:state>
+    <sce:field name="last" type="optional&lt;uint8&gt;" initial="null"/>
+  </sce:state>
+  <sce:operation name="put">
+    <sce:param name="flag" type="bool"/>
+    <sce:param name="age" type="optional&lt;uint8&gt;"/>
+    <sce:modifies field="last"/>
+    <sce:ensure cond="last === (flag ? age : 3)"/>
+  </sce:operation>"#,
+    );
+    let why = harness(&path, &target("mixed", "Mixed", BodyFields::Unit, 0))
+        .expect_err("a conditional of an optional value and a number has no translation");
+    assert!(
+        why.contains("a conditional one of whose branches alone may be absent"),
+        "{why}"
     );
 }

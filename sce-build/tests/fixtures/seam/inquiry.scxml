@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A seam of a value that may be absent and of a list of a count (docs/adr/0170,
+  the amendment for a value that may be absent): each as a field of the world
+  state and of the abstract state, as a parameter and a result of a world call
+  and of an operation, an optional enumeration and a list of texts among them;
+  and a contract of every word that reads them: `null` beside `===` and `!==`,
+  an optional value compared with another and with a present one, `??`,
+  `.value` under each narrowing, `len`, an element by its index, an element
+  that is a text measured, and two lists compared whole. The readers of a seam
+  each hold what they make of it: the model, the Rust unit and the C11 header,
+  the two harnesses, the simulated world and the contract module.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="inquiry">
+  <sce:import kind="enum" src="sce:std/link/tx_result.scxml" as="tx_result"/>
+  <sce:world>
+    <sce:world-state>
+      <sce:field name="asked" type="optional&lt;uint32&gt;" initial="null"/>
+      <sce:field name="classes" type="list&lt;string[8]&gt;[2]" initial=""/>
+    </sce:world-state>
+    <sce:call name="ask" result="optional&lt;uint16&gt;">
+      <sce:param name="age" type="optional&lt;uint32&gt;"/>
+      <sce:param name="wanted" type="list&lt;string[8]&gt;[2]"/>
+      <sce:modifies field="asked"/>
+      <sce:modifies field="classes"/>
+      <sce:ensure cond="asked === age &amp;&amp; classes === wanted"/>
+      <sce:ensure cond="result === null || result.value &gt; 0"/>
+    </sce:call>
+  </sce:world>
+  <sce:state>
+    <sce:field name="last" type="optional&lt;enum:tx_result&gt;" initial="null"/>
+    <sce:field name="limit" type="optional&lt;uint8&gt;" initial="3"/>
+    <sce:field name="marks" type="list&lt;uint16&gt;[4]" initial="1,2"/>
+  </sce:state>
+  <sce:operation name="begin" result="optional&lt;uint16&gt;">
+    <sce:param name="age" type="optional&lt;uint32&gt;"/>
+    <sce:param name="wanted" type="list&lt;string[8]&gt;[2]"/>
+    <sce:param name="codes" type="list&lt;uint16&gt;[4]"/>
+    <sce:require cond="age === null || age.value &gt; 0"/>
+    <sce:require cond="(age ?? 60) &gt;= 1"/>
+    <sce:require cond="len(codes) &gt; 0 &amp;&amp; codes[0] &gt; 0"/>
+    <sce:modifies field="last"/>
+    <sce:modifies field="marks"/>
+    <sce:modifies field="world.asked"/>
+    <sce:modifies field="world.classes"/>
+    <sce:ensure cond="world.asked === age &amp;&amp; world.classes === wanted"/>
+    <sce:ensure cond="marks === codes &amp;&amp; limit === 3"/>
+    <sce:ensure cond="last === null || last === tx_result.sent"/>
+    <sce:ensure cond="result !== null ? result.value === codes[0] : true"/>
+    <sce:ensure cond="len(world.classes) === 0 || len(world.classes[0]) &lt;= 8"/>
+  </sce:operation>
+</scxml>
