@@ -3152,7 +3152,11 @@ mod tests {
                 other.map(|_| "those of one machine")
             ),
         }
-        match read(&properties, &fixture("holders_exploration.scxml")) {
+        match read(
+            &properties,
+            &fixture("holders_exploration.scxml"),
+            document_model::Reading::default(),
+        ) {
             Err(Unread::Formal(FormalError::Declaration { problems, .. })) => assert_eq!(
                 problems,
                 ["is of a deployment of machines (docs/adr/0214, D8), which `sce-codegen formal \
@@ -3362,8 +3366,15 @@ mod tests {
 
     /// The module of the fixture's `properties`, read with `exploration`.
     fn written_of(properties: &str, exploration: &str) -> PropertiesModule {
-        write(&read(&fixture(properties), &fixture(exploration)).expect("the documents"))
-            .expect("a module")
+        write(
+            &read(
+                &fixture(properties),
+                &fixture(exploration),
+                document_model::Reading::default(),
+            )
+            .expect("the documents"),
+        )
+        .expect("a module")
     }
 
     /// The desk of the fixture read with its exploration, judged by the
@@ -3372,6 +3383,7 @@ mod tests {
         let mut documents = read(
             &fixture("sends_properties.scxml"),
             &fixture("sends_exploration.scxml"),
+            document_model::Reading::default(),
         )
         .expect("the documents");
         let text = format!(

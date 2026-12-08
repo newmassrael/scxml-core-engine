@@ -1796,6 +1796,7 @@ mod tests {
                 exploration,
                 deployed.clone(),
                 &deployed,
+                crate::formal::document_model::Reading::default(),
             ) {
                 Err(Unread::Formal(FormalError::Declaration { problems, .. })) => problems,
                 other => panic!(
