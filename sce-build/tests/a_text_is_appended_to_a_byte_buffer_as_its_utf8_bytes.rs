@@ -100,8 +100,8 @@ fn each_backend_appends_a_texts_utf8_bytes() {
         (
             Language::Rust,
             &[
-                "sce_forge_runtime::algorithm::proven::appended(out.extend_from_slice(str::as_bytes(&(\"K-\"))));",
-                "sce_forge_runtime::algorithm::proven::appended(out.extend_from_slice(str::as_bytes(&(label))));",
+                "out.extend_from_slice(str::as_bytes(&(\"K-\")))?;",
+                "out.extend_from_slice(str::as_bytes(&(label)))?;",
             ][..],
         ),
         (

@@ -213,3 +213,35 @@ each instance. Nothing in D1 to D8 reads whether a callee or a caller came from 
    D8, the refusal by name on every other lane and in the Interpreter, and the documents amended above. The
    refusal of ADR 0184 D1 is withdrawn for an algorithm's body in this step.
 5. Each other lane, in a change of its own, with a test that runs it.
+
+## Decided where the proof of every append met this record
+
+The proof of SCE_FORGE.md section 4.12 (a byte string returned with no `may-fail` has every append of its body
+proven within its bound, or the algorithm is refused by `algorithm/append-past-capacity`) landed beside this
+record. D4 said what such a proof would read; these are the decisions the two made together.
+
+1. **A call adds at most `M` to the proof.** The analysis grows a buffer's length by what each append adds, and a
+   call appended whole adds at most the bound its callee's return states, whatever room the lowering hands the
+   callee and whatever the callee writes. The bound reaches the analysis as the callee's `FuncSig::ret_bound`,
+   set from `ImportContext::returned_buffer` in the scope every judge of a body types it in, and is read by
+   `text_bound::called_bound`; the encode of an imported codec (ADR 0205) is read the same way, by the codec's
+   most encoded bytes. A caller that declares no `may-fail` is proven where those bounds keep its buffer within
+   its own and refused where they can carry it past: three calls of a callee that returns `bytes[8]` stand in a
+   buffer of 24 bytes and not in one of 10, though each writes four. D4's rule at run time is then what a caller
+   that declares `may-fail` runs.
+2. **`<symbol>_into` keeps the capacity failure of its room, and `<symbol>` is where the proof is read.** The
+   proof is of a body over the whole bound of its buffer. `<symbol>_into` is handed a room that D4 makes the
+   smaller of `M` and what its caller's buffer has left, so an append of a body whose appends are all proven can
+   still pass the room it is written in, and that is its caller's `capacity-exceeded`. So the body's appends
+   stay `?` and `<symbol>_into` answers `Result<(), CapacityExceeded>` whether or not the algorithm declares
+   `may-fail`. `<symbol>` hands the body the whole destination, where the proof holds: for a byte string
+   returned with no `may-fail` it answers nothing and reads the body's answer through
+   `sce_forge_runtime::algorithm::proven::appended`, which stops the program only where the proof is broken.
+   This amends the second item of "Consequences": the signature of such a `<symbol>` is the one the proof gives
+   it, with no `Result`.
+3. **Not taken: a body that answers nothing, its caller testing the room first.** A caller that makes the call
+   only where `M` bytes are left refuses a value that fits the room it had, against D4, which hands the smaller
+   room and lets the value decide.
+4. **Not taken: each append of a proven body read as proven.** `proven::appended(out.push(b))` inside
+   `<symbol>_into` stops the program in a room smaller than the bound, where D4 answers a failure the caller
+   declared.

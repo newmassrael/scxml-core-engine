@@ -26,6 +26,14 @@
 //!   storage held in the value and on the heap, and compile in a crate with no
 //!   allocator. The append keeps its capacity rule (D4): a value that passes
 //!   the buffer's bound, or the callee's own, fails the caller.
+//! * A byte string returned with no `may-fail` has every append proven within
+//!   its bound (SCE_FORGE.md §4.12), and a call appended whole adds at most
+//!   the bound its callee's return states: a caller whose callees' bounds sum
+//!   within its buffer is proven and its `<symbol>` answers nothing, and one
+//!   whose sum passes it is refused (`algorithm/append-past-capacity`) unless
+//!   it declares `may-fail`, where the capacity rule above is what runs. The
+//!   body, `<symbol>_into`, keeps the capacity failure of the room it is
+//!   handed, which is its caller's and may be less than its own bound.
 //! * A generic is called as its instances (D9): the instance's unit and the
 //!   bound its return evaluates to at the instance's arguments. A generic over
 //!   the type of a number returns the buffer its body builds as any body does,
@@ -116,13 +124,14 @@ fn checked_bytes() -> String {
 }
 
 /// A mark appended `count` times to a byte string of at most 2: an algorithm
-/// that passes its own bound for every count above 2.
+/// that passes its own bound for every count above 2, which no proof bounds,
+/// so it declares `may-fail` (SCE_FORGE.md §4.12).
 fn overfull() -> String {
     algorithm(
         "overfull",
         "",
         r#"    <sce:param name="count" type="uint32"/>
-    <sce:return type="bytes[2]"/>"#,
+    <sce:return type="bytes[2]" may-fail="true"/>"#,
         r#"    <sce:var name="out" type="bytes[2]"/>
     <sce:var name="mark" type="uint8" init="7"/>
     <sce:var name="i" type="uint32" init="0"/>
@@ -170,13 +179,15 @@ fn takes(params: &[&str], returned: &str, may_fail: bool) -> String {
 }
 
 /// A frame: the bytes of a number, a label's UTF-8 bytes, and the number's
-/// bytes again, each the value another algorithm returns.
+/// bytes again, each the value another algorithm returns. Its 24 bytes hold
+/// the three bounds its callees' returns state, 8 each, so every append of it
+/// is proven and it declares no `may-fail`.
 fn frame() -> String {
     algorithm(
         "frame",
         &[U32, LABEL].concat(),
-        &takes(&[ID, FLAG], "bytes[16]", false),
-        r#"    <sce:var name="out" type="bytes[16]"/>
+        &takes(&[ID, FLAG], "bytes[24]", false),
+        r#"    <sce:var name="out" type="bytes[24]"/>
     <sce:append target="out" expr="U32(id)"/>
     <sce:append target="out" expr="Label(flag)"/>
     <sce:append target="out" expr="U32(id)"/>
@@ -198,12 +209,14 @@ fn tagged() -> String {
 }
 
 /// Three numbers of four bytes appended to a byte string of at most 10: the
-/// third is handed a room of two bytes.
-fn tight() -> String {
+/// third is handed a room of two bytes. Each call can add the 8 bytes its
+/// callee's return states, so the second append is not proven within the 10:
+/// the algorithm stands only where it declares `may-fail`, `may_fail`.
+fn tight(may_fail: bool) -> String {
     algorithm(
         "tight",
         U32,
-        &takes(&[ID], "bytes[10]", false),
+        &takes(&[ID], "bytes[10]", may_fail),
         r#"    <sce:var name="out" type="bytes[10]"/>
     <sce:append target="out" expr="U32(id)"/>
     <sce:append target="out" expr="U32(id)"/>
@@ -213,12 +226,13 @@ fn tight() -> String {
 }
 
 /// A buffer with room for sixteen bytes appended the value of [`overfull`],
-/// which passes its own bound of 2 for a count above 2.
+/// which passes its own bound of 2 for a count above 2: the callee declares
+/// `may-fail`, so its caller does (D5).
 fn holds_overfull() -> String {
     algorithm(
         "holds_overfull",
         OVERFULL,
-        &takes(&[ID], "bytes[16]", false),
+        &takes(&[ID], "bytes[16]", true),
         r#"    <sce:var name="out" type="bytes[16]"/>
     <sce:append target="out" expr="Overfull(id)"/>
     <sce:return expr="out"/>"#,
@@ -476,6 +490,19 @@ fn rust_hands_the_callees_body_the_room_the_buffer_has_left() {
         !code.contains("extend_from_slice"),
         "no value is held between the callee and the buffer:\n{text}"
     );
+    // The frame declares no `may-fail` and every append of it is proven within
+    // its 24 bytes, so `frame` answers nothing: it reads what its body answers
+    // over the whole destination as proven. The body keeps the capacity
+    // failure of the room it is handed, which each call hands on.
+    for held in [
+        "out:&mutSceBytes<24,SceStorage>){\
+         sce_forge_runtime::algorithm::proven::appended(\
+         frame_into(id,flag,&mutout.destination()))}",
+        "out:&mut::sce_forge_runtime::portable::Destination<'_,u8,SCE_ROOM,SceStorage>)\
+         ->Result<(),CapacityExceeded>{",
+    ] {
+        assert!(code.contains(held), "no `{held}` in the frame:\n{text}");
+    }
     let (_, text) = rust_unit(&dir.path().join("tagged.scxml"));
     let code = compact(&text);
     assert!(
@@ -492,7 +519,7 @@ fn rust_modules(crate_dir: &Path) -> Vec<(String, String)> {
     let callers = [
         ("frame.scxml", frame()),
         ("tagged.scxml", tagged()),
-        ("tight.scxml", tight()),
+        ("tight.scxml", tight(true)),
         ("holds_overfull.scxml", holds_overfull()),
         ("checked_frame.scxml", checked_frame(true)),
     ];
@@ -522,14 +549,19 @@ fn call_of(modules: &[(String, String)], module: &str) -> String {
 /// The units compile with every warning an error, and a program of them runs
 /// the callers: a frame is the bytes of its parts in order, in storage held in
 /// the value and on the heap, and built again it replaces what the destination
-/// held; a text is the literal and the callee's text; a third number that is
-/// handed a room of two bytes fails the caller (D4), and so does a callee that
-/// passes its own bound of 2 in a buffer with room for sixteen, which takes the
-/// two bytes of one that keeps it; a `may-fail` callee's failure is the
-/// caller's (D5). Turns red where the room handed is
-/// not the smaller of the callee's bound and what the buffer has left
-/// (`BoundedList::tail`, `sce-portable-bytes`), or where the callee is handed
-/// the whole buffer and empties it.
+/// held, its call answering nothing since every append of it is proven; a text
+/// is the literal and the callee's text; a third number that is handed a room
+/// of two bytes fails the caller that declares `may-fail` (D4), the body of a
+/// callee whose own appends are proven answering the capacity failure of that
+/// room, and so does a callee that passes its own bound of 2 in a buffer with
+/// room for sixteen, which takes the two bytes of one that keeps it; a
+/// `may-fail` callee's failure is the caller's (D5). Turns red where the room
+/// handed is not the smaller of the callee's bound and what the buffer has
+/// left (`BoundedList::tail`, `sce-portable-bytes`), where the callee is
+/// handed the whole buffer and empties it, or where a body whose appends are
+/// proven of its whole bound reads an append into a smaller room as proven
+/// (`rust_appended`, `sce-build/src/forge/generator.rs`): the program stops
+/// there instead of answering the failure.
 #[test]
 fn the_rust_of_a_frame_built_of_its_parts_compiles_and_runs() {
     let Some(rustc) = sce_build::toolchain::require_any_or_skip(
@@ -552,13 +584,13 @@ fn the_rust_of_a_frame_built_of_its_parts_compiles_and_runs() {
     let body = format!(
         "\x20   let some = [1u8, 2, 3, 4, b's', b'o', b'm', b'e', 1, 2, 3, 4];\n\
          \x20   let none = [1u8, 2, 3, 4, b'n', b'o', b'n', b'e', 1, 2, 3, 4];\n\
-         \x20   let mut inline = SceBytes::<16, Inline>::new();\n\
-         \x20   {frame}(0x0403_0201, 1, &mut inline).expect(\"the frame fits\");\n\
+         \x20   let mut inline = SceBytes::<24, Inline>::new();\n\
+         \x20   {frame}(0x0403_0201, 1, &mut inline);\n\
          \x20   assert_eq!(inline.as_slice(), &some[..]);\n\
-         \x20   {frame}(0x0403_0201, 0, &mut inline).expect(\"the frame fits\");\n\
+         \x20   {frame}(0x0403_0201, 0, &mut inline);\n\
          \x20   assert_eq!(inline.as_slice(), &none[..]);\n\
-         \x20   let mut heap = SceBytes::<16, Heap>::new();\n\
-         \x20   {frame}(0x0403_0201, 1, &mut heap).expect(\"the frame fits\");\n\
+         \x20   let mut heap = SceBytes::<24, Heap>::new();\n\
+         \x20   {frame}(0x0403_0201, 1, &mut heap);\n\
          \x20   assert_eq!(heap.as_slice(), &some[..]);\n\
          \x20   let mut text = SceString::<12, Inline>::new();\n\
          \x20   {tagged}(1, &mut text).expect(\"the text fits\");\n\
@@ -622,8 +654,8 @@ fn the_rust_of_the_call_compiles_with_no_allocator() {
              {declared}\n\
              use sce_forge_runtime::portable::{{CapacityExceeded, Inline, SceBytes, SceString}};\n\
              pub fn framed(id: u32, flag: u8) -> Result<usize, CapacityExceeded> {{\n\
-             \x20   let mut out = SceBytes::<16, Inline>::new();\n\
-             \x20   {frame}(id, flag, &mut out)?;\n\
+             \x20   let mut out = SceBytes::<24, Inline>::new();\n\
+             \x20   {frame}(id, flag, &mut out);\n\
              \x20   let mut text = SceString::<12, Inline>::new();\n\
              \x20   {tagged}(flag, &mut text)?;\n\
              \x20   Ok(out.as_slice().len() + text.as_str().len())\n\
@@ -985,6 +1017,58 @@ fn a_callee_that_can_fail_is_called_only_where_its_failure_is_received() {
     );
 }
 
+/// SCE_FORGE.md §4.12 with D4: a call appended whole can add the bound its
+/// callee's return states, so a body that declares no `may-fail` is proven
+/// only where those bounds keep its buffer within its own. Three numbers of
+/// at most 8 bytes in a buffer of 10 are refused at the second append, the
+/// first that can pass it, by `algorithm/append-past-capacity`; the same body
+/// declaring `may-fail` is generated, each call handed the room left. Turns
+/// red where the proof reads no bound of a call (`text_bound::called_bound`,
+/// read by `int_ranges::appended_length`): the first append is then the one
+/// refused, of a length nothing bounds, and no caller that declares no
+/// failure is ever proven.
+#[test]
+fn a_caller_that_declares_no_failure_is_held_to_the_bounds_its_callees_return() {
+    let refused = tight(false);
+    let said = rust_said("tight", &refused);
+    assert_eq!(
+        said.code,
+        DiagnosticCode::AlgorithmAppendPastCapacity,
+        "{}",
+        said.message
+    );
+    assert!(
+        said.message.contains(
+            "the append of `U32(id)` to `out` is not proven to keep it within its 10 bytes \
+             (it can reach 16 bytes)"
+        ),
+        "{}",
+        said.message
+    );
+    let second = refused
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains(r#"expr="U32(id)""#))
+        .map(|(index, _)| u32::try_from(index + 1).expect("a short text"))
+        .nth(1);
+    assert_eq!(
+        said.location.as_ref().and_then(|location| location.line),
+        second,
+        "{}",
+        said.message
+    );
+
+    let dir = staged(&[("tight.scxml", tight(true))]);
+    let (_, text) = rust_unit(&dir.path().join("tight.scxml"));
+    assert_eq!(
+        compact(&text)
+            .matches("u32_bytes_into(id,&mutout.tail(8))?;")
+            .count(),
+        3,
+        "a body that declares may-fail hands each call the room left:\n{text}"
+    );
+}
+
 /// The bytes of a number of any unsigned width, as many as the width has and
 /// the least significant first: a generic over the width, as a serializer's
 /// writer of a fixed-width number is. Its body builds the bytes in a buffer
@@ -1125,9 +1209,12 @@ fn an_instance_of_a_generic_is_handed_the_room_of_its_own_bound() {
 
 /// The instances and their caller compile with every warning an error, and a
 /// program of them writes a record as its fields: the number's four bytes, the
-/// port's two, the count of the name's bytes in two bytes and the name. Turns
-/// red where the caller names an instance's body by another symbol than the
-/// instance's unit declares.
+/// port's two, the count of the name's bytes in two bytes and the name. The
+/// record's 38 bytes hold the bounds its three instances return, 8, 8 and 22,
+/// so every append of it is proven and its call answers nothing. Turns red
+/// where the caller names an instance's body by another symbol than the
+/// instance's unit declares, or where the proof reads the bound of a call
+/// from the generic and not from the instance.
 #[test]
 fn the_rust_of_a_record_written_by_instances_compiles_and_runs() {
     let Some(rustc) = sce_build::toolchain::require_any_or_skip(
@@ -1155,7 +1242,7 @@ fn the_rust_of_a_record_written_by_instances_compiles_and_runs() {
     let record = format!("record_bytes::{}", function_of(&units[3].1));
     let body = format!(
         "\x20   let mut out = SceBytes::<38, Inline>::new();\n\
-         \x20   {record}(0x0403_0201, 0x0605, \"ab\", &mut out).expect(\"the record fits\");\n\
+         \x20   {record}(0x0403_0201, 0x0605, \"ab\", &mut out);\n\
          \x20   assert_eq!(out.as_slice(), &[1u8, 2, 3, 4, 5, 6, 2, 0, b'a', b'b'][..]);\n"
     );
     compiles_and_runs(
@@ -1173,7 +1260,9 @@ fn the_rust_of_a_record_written_by_instances_compiles_and_runs() {
 /// each width (docs/adr/0166, D4) and lands nothing of the return, and each
 /// instance is a unit whose body writes into what its caller hands it. A
 /// program of the four instances writes as many bytes as each width has, the
-/// least significant first. Turns red where the check once lands a return
+/// least significant first, each call answering nothing: the loop's guard on
+/// the width holds every append of an instance within its 8 bytes
+/// (SCE_FORGE.md §4.12). Turns red where the check once lands a return
 /// that names a buffer as a value (`land_values`,
 /// `sce-build/src/forge/check_once.rs`).
 #[test]
@@ -1208,13 +1297,13 @@ fn an_instance_at_each_width_returns_the_buffer_its_body_builds() {
         .map(|(file, text)| format!("{}::{}", file.trim_end_matches(".rs"), function_of(&text)));
     let body = format!(
         "\x20   let mut out = SceBytes::<8, Inline>::new();\n\
-         \x20   {byte}(0x01, &mut out).expect(\"one byte fits\");\n\
+         \x20   {byte}(0x01, &mut out);\n\
          \x20   assert_eq!(out.as_slice(), &[1u8][..]);\n\
-         \x20   {short}(0x0201, &mut out).expect(\"two bytes fit\");\n\
+         \x20   {short}(0x0201, &mut out);\n\
          \x20   assert_eq!(out.as_slice(), &[1u8, 2][..]);\n\
-         \x20   {word}(0x0403_0201, &mut out).expect(\"four bytes fit\");\n\
+         \x20   {word}(0x0403_0201, &mut out);\n\
          \x20   assert_eq!(out.as_slice(), &[1u8, 2, 3, 4][..]);\n\
-         \x20   {long}(0x0807_0605_0403_0201, &mut out).expect(\"eight bytes fit\");\n\
+         \x20   {long}(0x0807_0605_0403_0201, &mut out);\n\
          \x20   assert_eq!(out.as_slice(), &[1u8, 2, 3, 4, 5, 6, 7, 8][..]);\n"
     );
     compiles_and_runs(

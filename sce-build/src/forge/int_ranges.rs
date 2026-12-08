@@ -46,9 +46,11 @@
 // The length of each buffer the body appends to is one more term of the zone.
 // An append grows it by what it appends, between the least and the most that
 // can be (one element of a list, one byte, a literal's bytes, a name's bytes
-// as the facts bound its length), so a guard on the length (`while len(out) <
-// 8`), or on a counter the appends move with (`taken < 7`, `len(out) - taken`
-// held by the zone), bounds what the buffer reaches. A `<sce:foreach>` makes at
+// as the facts bound its length, and for a call appended whole at most the
+// bound its callee's return states, docs/adr/0210, D4), so a guard on the
+// length (`while len(out) < 8`), or on a counter the appends move with
+// (`taken < 7`, `len(out) - taken` held by the zone), bounds what the buffer
+// reaches. A `<sce:foreach>` makes at
 // most as many rounds as its source holds elements, by the facts or its
 // declared bound, and each round adds at most its share, the most one round
 // can add over every path through the body: a counter of rounds that moves by
@@ -1904,9 +1906,11 @@ impl Analysis<'_, '_> {
     /// where nothing here bounds it): one element of a list; one byte of a
     /// byte buffer for a byte; the UTF-8 bytes of a code point a text buffer
     /// takes, one to four as its range says; and the bytes of a text or a
-    /// byte string, appended whole ([`byte_length`]). What the buffer does
-    /// not take is refused by its type where the append is lowered, and adds
-    /// nothing known here.
+    /// byte string, appended whole ([`byte_length`]), at most the bound its
+    /// callee's return states where it is the value a call answers
+    /// (docs/adr/0210, D4; the encode of a codec, docs/adr/0205). What the
+    /// buffer does not take is refused by its type where the append is
+    /// lowered, and adds nothing known here.
     fn appended_length(
         &self,
         target: &str,
@@ -1935,7 +1939,13 @@ impl Analysis<'_, '_> {
             (
                 Some(InferredType::BytesBuffer | InferredType::TextBuffer),
                 InferredType::Str | InferredType::Bytes,
-            ) => byte_length(&tree, env),
+            ) => match crate::forge::text_bound::called_bound(&tree, self.ctx) {
+                // A callee builds at most the bound its return states and
+                // may build nothing, so that is all a call adds, whatever
+                // room the lowering hands the callee.
+                Some(most) => (0, Some(i128::from(most))),
+                None => byte_length(&tree, env),
+            },
             _ => (0, None),
         }
     }
@@ -4216,6 +4226,17 @@ mod tests {
         locals: &[(&str, &str)],
         body: &[AlgorithmStmt],
     ) -> Vec<Unproven> {
+        unproven_appends_calling(params, locals, &[], body)
+    }
+
+    /// [`unproven_appends`] of a body that calls `callees`, each a name and
+    /// the signature it is registered under.
+    fn unproven_appends_calling(
+        params: &[(&str, &str)],
+        locals: &[(&str, &str)],
+        callees: &[(&str, crate::forge::types::FuncSig)],
+        body: &[AlgorithmStmt],
+    ) -> Vec<Unproven> {
         let typed = |spelled: &str| {
             AlgorithmValueType::algorithm_from_attr(spelled)
                 .unwrap_or_else(|| panic!("`{spelled}` is an algorithm's type"))
@@ -4229,6 +4250,9 @@ mod tests {
             ctx.insert_var(n, InferredType::from_sce_type(scalar));
         }
         ctx.insert_var("out", InferredType::BytesBuffer);
+        for (name, signature) in callees {
+            ctx.insert_func(name, signature.clone());
+        }
         let params: Vec<(String, AlgorithmValueType)> = params
             .iter()
             .map(|(n, spelled)| (n.to_string(), typed(spelled)))
@@ -4457,6 +4481,50 @@ mod tests {
         assert_eq!(
             unproven_appends(&[("label", "string[15]")], &[], &body),
             vec![("label".to_string(), "out".to_string(), Some(16), Some(17))]
+        );
+    }
+
+    /// docs/adr/0210, D4: a call appended whole adds at most the bound its
+    /// callee's return states, whatever room the lowering hands the callee,
+    /// so two calls of a callee that returns `bytes[8]` fit a buffer of 16
+    /// bytes and a third can reach 24. A callee whose signature states no
+    /// bound adds a length nothing here knows.
+    #[test]
+    fn a_call_appended_whole_adds_the_bytes_its_callees_return_states() {
+        use crate::forge::types::FuncSig;
+        let callee = |ret_bound: Option<u64>| FuncSig {
+            ret_bound,
+            ..FuncSig::new(
+                vec![InferredType::from_sce_type(&SceType::Uint32)],
+                InferredType::Bytes,
+            )
+        };
+        let twice = [
+            byte_buffer("out", 16),
+            append_to("out", "U32(a)"),
+            append_to("out", "U32(b)"),
+            ret("out"),
+        ];
+        let params = [("a", "uint32"), ("b", "uint32"), ("c", "uint32")];
+        let found = unproven_appends_calling(&params, &[], &[("U32", callee(Some(8)))], &twice);
+        assert!(found.is_empty(), "{found:?}");
+        let thrice = [
+            byte_buffer("out", 16),
+            append_to("out", "U32(a)"),
+            append_to("out", "U32(b)"),
+            append_to("out", "U32(c)"),
+            ret("out"),
+        ];
+        assert_eq!(
+            unproven_appends_calling(&params, &[], &[("U32", callee(Some(8)))], &thrice),
+            vec![("U32(c)".to_string(), "out".to_string(), Some(16), Some(24))]
+        );
+        assert_eq!(
+            unproven_appends_calling(&params, &[], &[("U32", callee(None))], &twice),
+            vec![
+                ("U32(a)".to_string(), "out".to_string(), Some(16), None),
+                ("U32(b)".to_string(), "out".to_string(), Some(16), None),
+            ]
         );
     }
 

@@ -307,7 +307,19 @@ fn normal_form_growth(callee: &TypedExpr) -> Option<u64> {
 /// callee declares no such bound, or that this context does not register, has
 /// none.
 fn call_bound(node: &TypedExpr, callee: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
-    let declared = match &callee.kind {
+    match declared_return_bound(callee, ctx) {
+        Some(bytes) => TextBound::Bounded(bytes),
+        None => TextBound::Unbounded(Unbounded::at(
+            node,
+            "is a call whose callee declares no bound on what it returns",
+        )),
+    }
+}
+
+/// The bound the signature of `callee` states on the text or byte string it
+/// returns, read by the two spellings a signature is resolved by.
+fn declared_return_bound(callee: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<u64> {
+    match &callee.kind {
         ExprKind::Ident(name) => ctx.lookup_func(name).and_then(|sig| sig.ret_bound),
         ExprKind::Member { object, property } => match &object.kind {
             ExprKind::Ident(object) => ctx
@@ -316,13 +328,20 @@ fn call_bound(node: &TypedExpr, callee: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBo
             _ => None,
         },
         _ => None,
-    };
-    match declared {
-        Some(bytes) => TextBound::Bounded(bytes),
-        None => TextBound::Unbounded(Unbounded::at(
-            node,
-            "is a call whose callee declares no bound on what it returns",
-        )),
+    }
+}
+
+/// The most bytes of the text or byte string `node` answers where it is,
+/// whole, a call whose callee's signature states the bound of what it returns
+/// ([`crate::forge::types::FuncSig::ret_bound`]): an imported algorithm that
+/// returns `string[M]` or `bytes[M]` (docs/adr/0210, D4), the encode of an
+/// imported codec (docs/adr/0205). `None` for every other expression and for
+/// a call whose callee states none. What an append of the call adds to a
+/// buffer at most ([`crate::forge::int_ranges`]).
+pub(crate) fn called_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<u64> {
+    match &node.kind {
+        ExprKind::Call { callee, .. } => declared_return_bound(callee, ctx),
+        _ => None,
     }
 }
 
