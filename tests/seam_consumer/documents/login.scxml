@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  login.scxml - a statechart that signs a person in through an identity
+  provider by the standard seam sce:std/auth/identity.scxml (docs/adr/0212;
+  docs/SCE_SEAMS.md, section 3). As it starts it begins a flow for the
+  provider and the redirect it names, and keeps the flow id the host answers:
+  the state, the nonce and the verifier of the flow stay with the host. It
+  then finishes the flow with the callback the provider sent back, and reads
+  the record the operation finish answers field by field.
+
+  Which answer admits a person is this document's rule, and no rule of the
+  seam: it admits a person whose answer is verified and whose email the
+  provider says they control, ends in unproven for a verified answer whose
+  email is not, and in refused on any refusal. It ends in unbegun when the
+  host did not begin a flow, and in broken or late when a call broke its
+  contract or returned later than the operation allows.
+
+  A session that serves a browser waits between the two calls, for as long as
+  the person is at the provider, and is handed the callback when they return.
+  This document holds the callback it will be sent as a constant, so that it
+  runs to its end with no event from outside.
+
+  The outcomes are the standard enumerations the seam's records import, so
+  the statechart compares each completion's outcome with their variants by
+  its own aliases.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="beginning" datamodel="sce-static" name="login">
+  <sce:import kind="seam" src="sce:std/auth/identity.scxml" as="identity"/>
+  <sce:import kind="enum" src="sce:std/auth/identity_begin_outcome.scxml" as="begin_outcome"/>
+  <sce:import kind="enum" src="sce:std/auth/identity_finish_outcome.scxml" as="finish_outcome"/>
+  <datamodel>
+    <data id="idp" sce:type="string[64]" expr="'corp'"/>
+    <data id="back" sce:type="string[256]" expr="'https://app.example/callback'"/>
+    <data id="returned" sce:type="string[256]" expr="'code=code-1&amp;state=state-1'"/>
+    <data id="flow" sce:type="string[64]" expr="''"/>
+    <data id="who" sce:type="string[256]" expr="''"/>
+  </datamodel>
+  <state id="beginning">
+    <invoke type="sce:seam" id="begin" sce:operation="identity.begin">
+      <param name="provider" expr="idp"/>
+      <param name="redirect" expr="back"/>
+    </invoke>
+    <transition event="done.invoke.begin" cond="_event.data.outcome === begin_outcome.begun" target="finishing">
+      <assign location="flow" expr="_event.data.flow_id"/>
+    </transition>
+    <transition event="done.invoke.begin" cond="_event.data.outcome !== begin_outcome.begun" target="unbegun"/>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <state id="finishing">
+    <invoke type="sce:seam" id="finish" sce:operation="identity.finish">
+      <param name="flow_id" expr="flow"/>
+      <param name="callback" expr="returned"/>
+    </invoke>
+    <transition event="done.invoke.finish" cond="_event.data.outcome === finish_outcome.verified &amp;&amp; _event.data.email_verified" target="admitted">
+      <assign location="who" expr="_event.data.subject"/>
+    </transition>
+    <transition event="done.invoke.finish" cond="_event.data.outcome === finish_outcome.verified" target="unproven"/>
+    <transition event="done.invoke.finish" cond="_event.data.outcome !== finish_outcome.verified" target="refused"/>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="admitted"/>
+  <final id="unproven"/>
+  <final id="refused"/>
+  <final id="unbegun"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>
