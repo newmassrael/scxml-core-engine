@@ -5784,40 +5784,52 @@ added. A `sce-static` statechart generated for Rust signs a person in through a 
 - **The imports.** `<sce:import kind="seam" src="sce:std/auth/identity.scxml" as="identity"/>`, and the two
   enumerations of its outcomes under any alias the statechart likes:
   `sce:std/auth/identity_begin_outcome.scxml` and `sce:std/auth/identity_finish_outcome.scxml`.
-- **Begin.** `<invoke type="sce:seam" id="begin" sce:operation="identity.begin">` with the `<param>`s `provider`
-  (the id the host's configuration names the provider by, at most 64 bytes) and `redirect` (the address the provider
-  sends the person back to, at most 2048). `done.invoke.begin` carries `_event.data.outcome`, and on `begun`
-  `_event.data.address` (where to send the person, at most 8192 bytes) and `_event.data.flow_id` (at most 64). The
-  statechart keeps the flow id and sends the person to the address. It never holds the state, the nonce or the PKCE
-  verifier: the host drew them and keeps them under the flow id. The refusals are `invalid_argument`,
-  `unknown_provider`, `busy` and `provider_unreachable`.
+- **Begin.** `<invoke type="sce:seam" id="begin" sce:operation="identity.begin">` with the `<param>`s `provider` (the
+  id the host's configuration names the provider by, at most 64 bytes), `redirect` (the address the provider sends the
+  person back to, at most 2048) and `lifetime_s` (how long the flow may live, a `uint32` of seconds from 1 to 3600:
+  the document's rule, with no default, and the host keeps the flow no longer). `done.invoke.begin` carries
+  `_event.data.outcome`, and on `begun` `_event.data.address` (where to send the person, at most 8192 bytes) and
+  `_event.data.flow_id` (at most 64). The statechart keeps the flow id and sends the person to the address. It never
+  holds the state, the nonce or the PKCE verifier: the host drew them and keeps them under the flow id. The refusals
+  are `invalid_argument` (an empty provider or redirect, a redirect the provider's configuration does not admit, a
+  lifetime of 0 or above 3600), `unknown_provider`, `busy` and `provider_unreachable`.
 - **Finish.** When the provider sends the person back, `<invoke type="sce:seam" id="finish"
   sce:operation="identity.finish">` with `flow_id` and `callback`, the query or the posted form exactly as it
   arrived at the redirect (bounded by the named bound `identity_callback`, 16384 unless the build gives
   `--limit identity_callback=N`). `done.invoke.finish` carries `_event.data.outcome`; on `verified`,
   `_event.data.issuer` and `_event.data.subject`, which together are who signed in, and `_event.data.email`,
-  `_event.data.email_verified`, `_event.data.name` and `_event.data.issued_ms` (milliseconds since
-  1970-01-01T00:00:00Z, the form of `utc_ms` of `sce-host-clock-now`). On any refusal every claim is empty, false or
-  zero.
-- **The refusals of finish** are thirteen: of the flow (`unknown_flow`, `flow_spent`, `flow_expired`,
-  `state_mismatch`), which leave the flow as it was; of the provider's answer (`provider_refused`,
+  `_event.data.email_verified`, `_event.data.name`, `_event.data.issued_ms` (milliseconds since
+  1970-01-01T00:00:00Z, the form of `utc_ms` of `sce-host-clock-now`) and `_event.data.multi_factor`, whether the
+  token records more than one factor: `true` when its `amr` holds `mfa` or methods of two classes of factor, or its
+  SAML context class is one of the four ADR 0212, D4 lists, and `false` wherever those tables do not decide it. A
+  document that requires a second factor tests it. On any refusal every claim is empty, false or zero.
+- **The refusals of finish** are fourteen: of the flow (`unknown_flow`, `flow_spent`, `flow_expired`,
+  `state_mismatch`), which leave the flow as it was; of the provider's answer (`declined`, `provider_refused`,
   `provider_unreachable`, `malformed`) and of the token (`signature_invalid`, `issuer_mismatch`,
   `audience_mismatch`, `expired`, `nonce_mismatch`, `authentication_unmet`), which spend it. The ten the claim
-  named keep their names; `provider_refused` (the person declined at the provider, or the provider refused the code),
-  `malformed` and `authentication_unmet` are added (ADR 0212, D5). A statechart that matches over the outcome
-  matches all fourteen variants; the first, and the value zero, is a refusal, and `verified` is the last.
+  named keep their names; `declined`, `provider_refused`, `malformed` and `authentication_unmet` are added (ADR
+  0212, D5). A statechart that matches over the outcome matches all fifteen variants; the first, and the value zero,
+  is a refusal, and `verified` is the last.
+- **`declined` is answered quietly and `provider_refused` is an alarm.** `declined` is the person at the provider:
+  they refused, gave up, or could not be signed in without an interaction (`access_denied`, `login_required`,
+  `consent_required`, `interaction_required`, `account_selection_required`; in SAML `AuthnFailed`, `RequestDenied`,
+  `NoPassive`). `provider_refused` is the provider refusing what the host asked: the request, or the exchange of the
+  code (`invalid_grant`, which a PKCE verifier that does not match answers, `invalid_client`, and every code the
+  tables of ADR 0212, D5 do not name). A document shows the sign-in again for the first and raises the second.
 - **What a document decides, and what it does not.** Which provider an account uses, which issuer it trusts, what a
   verified email is worth and whether a person is made on first sign-in are the document's rules over the record. That
   the answer is the provider's, is addressed to this client, is in time and answers this flow is the host's check,
   and the client secret is a host secret no document reads.
 - **The host.** The machine's `<Machine>Seams` trait gains `fn identity(&mut self) -> &mut dyn IdentityCalls`,
-  answered with `IdentityCaller::new(body, world, clock)`. The world implements `IdentityWorld`, eleven calls over the
+  answered with `IdentityCaller::new(body, world, clock)`. The world implements `IdentityWorld`, twelve calls over the
   host's flow store, its provider client and its clock: `may_begin`, `open` and `address` for `begin`; `claim`
-  (find the flow, check its age and the callback's state, and spend it, in one step) and `verify` (redeem the code,
-  judge the token) for `finish`; and `issuer`, `subject`, `email`, `email_verified`, `display_name` and `issued_ms`,
-  which the body calls only after `verify` answered `verified`. The body implements `Identity<W>` by asking the
-  world and decides nothing. The contract's ceilings are an hour for a flow's life, 65536 flows held and five minutes
-  of clock skew; the host configures less.
+  (find the flow, check its age against the lifetime it was opened with and the callback's state, and spend it, in
+  one step) and `verify` (redeem the code, judge the token) for `finish`; and `issuer`, `subject`, `email`,
+  `email_verified`, `display_name`, `issued_ms` and `multi_factor`, which the body calls only after `verify`
+  answered `verified`. The body implements `Identity<W>` by asking the world and decides nothing. The store keeps
+  each flow's lifetime with the flow, as `open` was given it. The contract's other ceilings are 65536 flows held and
+  five minutes of clock skew; the host configures less. A host maps each refusal of its provider by the tables of ADR
+  0212, D5, and reads `multi_factor` by the tables of D4.
 - **The claims in a log.** The record's schema marks `subject`, `email` and `name` personal, but the completion of
   a call of a seam carries its fields without their marks today, so a log of `_event.data.subject` writes it in
   clear and not as its keyed digest: keep the three out of logs by hand until the marks reach the completion (ADR

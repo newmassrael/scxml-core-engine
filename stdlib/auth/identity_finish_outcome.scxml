@@ -21,12 +21,21 @@
 
   Of the provider's answer, each of which spends the flow:
 
-  - `provider_refused`: the provider answered with a refusal of its own: an
-    error in the callback (the person declined, RFC 6749, section 4.1.2.1),
-    a refusal of the code or of its verifier at the token endpoint, or a
-    status that is no success;
+  - `declined`: the person did not complete the sign-in at the provider:
+    they refused it, gave it up, or could not be signed in without an
+    interaction the request did not allow (`access_denied`, RFC 6749,
+    section 4.1.2.1; `login_required` and its kin, OpenID Connect Core 1.0,
+    section 3.1.2.6; `AuthnFailed` and `RequestDenied` of a SAML status).
+    Nothing is wrong with the deployment, and a document answers it quietly;
+  - `provider_refused`: the provider refused what the host asked of it: the
+    request itself, or the exchange of the code at the token endpoint, among
+    them a verifier that does not match the challenge (`invalid_grant`,
+    RFC 7636, section 4.6) and a client it does not know (`invalid_client`).
+    The deployment is misconfigured or the answer was tampered with, and a
+    document treats it as an alarm. A refusal of the provider's that the
+    table of docs/adr/0212, D5 does not name is this one;
   - `provider_unreachable`: the provider, or the keys it publishes, could
-    not be reached;
+    not be reached, or it answered that it cannot serve now;
   - `malformed`: the answer could not be read, or lacks a part every answer
     has: the code, the token, the subject.
 
@@ -55,16 +64,17 @@
       <sce:variant name="flow_spent" value="1"/>
       <sce:variant name="flow_expired" value="2"/>
       <sce:variant name="state_mismatch" value="3"/>
-      <sce:variant name="provider_refused" value="4"/>
-      <sce:variant name="provider_unreachable" value="5"/>
-      <sce:variant name="malformed" value="6"/>
-      <sce:variant name="signature_invalid" value="7"/>
-      <sce:variant name="issuer_mismatch" value="8"/>
-      <sce:variant name="audience_mismatch" value="9"/>
-      <sce:variant name="expired" value="10"/>
-      <sce:variant name="nonce_mismatch" value="11"/>
-      <sce:variant name="authentication_unmet" value="12"/>
-      <sce:variant name="verified" value="13"/>
+      <sce:variant name="declined" value="4"/>
+      <sce:variant name="provider_refused" value="5"/>
+      <sce:variant name="provider_unreachable" value="6"/>
+      <sce:variant name="malformed" value="7"/>
+      <sce:variant name="signature_invalid" value="8"/>
+      <sce:variant name="issuer_mismatch" value="9"/>
+      <sce:variant name="audience_mismatch" value="10"/>
+      <sce:variant name="expired" value="11"/>
+      <sce:variant name="nonce_mismatch" value="12"/>
+      <sce:variant name="authentication_unmet" value="13"/>
+      <sce:variant name="verified" value="14"/>
     </data>
   </datamodel>
 </scxml>
