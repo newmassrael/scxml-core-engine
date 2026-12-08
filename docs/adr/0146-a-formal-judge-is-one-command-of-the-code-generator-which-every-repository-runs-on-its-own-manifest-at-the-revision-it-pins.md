@@ -23,6 +23,9 @@
   step.
 - Amended by: ADR 0179 (2026-12-02, the owner): D4 gains the TLAPS runner, `sce-codegen formal theorems`; D3 pins
   TLAPS by the source of one tlapm commit and builds it, since the release 1.5.0 cannot parse `Apalache.tla`.
+- Amended by: ADR 0165 (2026-11-29), D8: D5's format of `docs/formal/proofs.json` gains, for an entry, the crate root
+  its file is read from and the specification files it includes (`includes`), and for a mutant the included file it
+  is made `in` (`schemas/sce-formal-proofs.v1.schema.json`).
 - Amended 2026-12-05: every Java virtual machine the judge runs is sized from the one memory it is given (D4).
   Apalache's launcher gave its heap 4096 megabytes whatever the judge was given, and the symbolic runs of
   `docs/formal/traces.json` ran out of that heap on a run given 24 GB.

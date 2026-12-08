@@ -8,7 +8,11 @@
   `backends/rust/portable-bytes/tests/every_key_compares_by_one_total_order.rs`, its entry in `docs/formal/proofs.json` and `docs/formal/Compare.tla` in `docs/formal/models.json`. With it, of
   step 3, the judge's `includes` and its test `sce-build/tests/a_proof_holds_the_specification_it_includes.rs`,
   without which step 2's proof cannot be read: Verus reads the proved file with the specification it includes by
-  path. Steps 3 to 8 are otherwise not built.
+  path. Step 3 landed after it. Steps 4, 5 and 6 are built on the branch that builds them, and their tests are judged
+  where it lands, less what "Decided while building step 5" names as left out: `uint128`, a graph in an algorithm's
+  body, the cases of a record key through a generated document, and the case of a filtered table, which waits for
+  ADR 0151's step 7. Step 7 is not built ("What step 7 waits for"). Step 8 moved the documents whose subject is
+  built ("What step 8 moved, and what it left").
 - Amended by: ADR 0156 D17 (2026-11-29): what D9 and step 7 wait for, "a translation of the `sce-static` data model
   into the generated model, and the module of a map", is ADR 0156 D17, its order steps 2a to 2c, and
   `docs/formal/Map.tla`; "neither is a step of any record yet" no longer holds. `docs/formal/Compare.tla` is built by
@@ -880,6 +884,143 @@ Each a reading of the record where it left the form open; none changes what a st
    from a label of `graph.rs`.
 9. **The witness of a graph Kahn's order leaves nothing of is empty**: its driver writes no vertex and answers a
    length of zero, so a caller need not test the outcome before asking for it.
+
+## Decided while building step 4
+
+Each a reading of the record where it left the form open; none changes what a statement means.
+
+1. **The working storage is chosen by a trait of the tables' storage.** `GraphWorking` gives each storage a machine
+   names its collections by the working storage of its graphs (D6): `GraphStore<V, E, A>`, reserved in place at the
+   limits of the widest graph, for `Inline` and `Linear`, and `HeapGraphStore`, which grows to what the tables hold,
+   for `Heap`. `WorkingStore` is the one spelling a generated machine reads either by: made where the machine is
+   built, written through its own address so that no value of it is held on a stack (ADR 0175 D2), and lent for one
+   statement over the two tables the statement reads.
+2. **A caller that ranks a table keeps slots, not keys** (D5). A map and a set read an entry by the number of its slot
+   (`MapCursor::slot_number`, `position_of_slot`) and remove the entry at a position (`remove_at`), so the working
+   storage holds positions and `<sce:prune>` removes by them.
+3. **A cycle is written through a crossing where the list holds its elements in another type than the table holds its
+   keys** (`write_cycle_by`): a machine holds a record of an imported schema that is a map's key in the unit's type
+   (ADR 0108 D6, item 4) and a list's element in its own.
+4. **The independent model is `tests/forge/conformance/graph_model.py`**, and `tests/forge/conformance/graph_cases.json`
+   holds its 56 cases: 24 of integer keys, 16 of texts and 16 of records, each of at most eight vertices, twelve
+   entries and three roots, the bound the file names. `removed` counts the vertices a prune removed, never the entries.
+5. **A run of memory too short for its limits is refused where it is lent** (`GraphScratch::over`, D6), held by
+   `a_run_shorter_than_its_limits_is_refused_where_it_is_lent`; no statechart reaches it, since a machine's own
+   storage is made for its limits.
+
+## Decided while building step 5
+
+Each a reading of the record where it left the form open, and what of the step is left out, with its reason.
+
+1. **A graph is judged and lowered once, in the document's own scope with an entry of its `edges` bound beside it**:
+   `key`, and `row` for a map's value, as a `<foreach>` over the table would bind its key and its item. One binding
+   reads an entry for a walk's body and for a graph's expressions, so an entry is read the same way wherever it is
+   named. A statement is judged and lowered where it stands, so its roots read a loop's item inside the loop.
+2. **A vertex that is a record is taken by its name**, as a map takes a record key (ADR 0108 D3): a record variable,
+   the item or the key a `<foreach>` binds, an entry's `key` or `row`, or the payload of the event. An expression
+   computes a vertex that is a number, a `bool` or a text, and an enum's value names its variant.
+   Anything else is refused by `graph/endpoint-type-mismatch` for an end and `graph/roots-type-mismatch` for a root,
+   each naming what is accepted.
+3. **Roots are a vertex, or a set of vertices named whole**: a `set<K>` is the name of a variable, walked where the
+   machine holds it, and no expression builds one.
+4. **A graph's `id` is one word**, an ASCII letter or `_` and then letters, digits or `_`, the pattern the grammar
+   gives the attribute, held by the reader too where the schema is not checked: a statement names its graph by one
+   word and a page writes it as one.
+5. **The reader takes a `<sce:graph>` wherever it stands among the children of `<scxml>`.** D1 places it after the
+   `<datamodel>`; a graph is judged after every variable of the document is, so its place changes nothing it means,
+   and no refusal was added for one that stands before.
+6. **A graph and each statement have their lines on the page** and read back whole, each statement by one word in
+   every shape and lexicon.
+7. **A result's bound is compared as the build's numbers.** Two bounds of one name always agree, and two of different
+   names agree in the builds whose limits keep them so (D6: "the same name, or numbers the build compares").
+8. **A distance is a `uint64`, and `uint128` is left out.** Where `(B_V - 1) x max(W)` passes `2^64 - 1` the
+   statement is refused by `graph/label-may-overflow`, in place of the wider type D6 chooses. The question is asked
+   only of a statement that names a `distance`: the core sums a label in 128 bits (step 3, item 2), which no weight of
+   64 bits over a bound of 32 passes, so a statement that names the tree alone cannot overflow. `uint128` is a change
+   of the one type grammar, of every lane's refusal of it, of the codec's one form and of the saved form, none of which
+   a statement over a graph reads; it is a step of its own. With it are left out
+   `sce-build/tests/a_uint128_has_one_deterministic_form.rs`, the `uint128` half of
+   `a_graph_statement_is_refused_by_name_where_no_backend_lowers_it.rs`, and the amendments of ADR 0101 section 1 and
+   `SCE_FORGE.md` §3.3.
+9. **A graph in an algorithm's body is left out.** Step 5 reads, judges and lowers a statechart's graph. D1's graph
+   over an algorithm's slot or local, D3's refusal of an algorithm's parameter as a result, D6's working storage lent
+   through an algorithm's Rust signature, and the amendment of `SCE_FORGE.md` §4.12 wait for a step that gives an
+   algorithm's body the declaration. With it waits D3's rule that a map a statement writes is never an `inout`
+   argument of the same block's call, and its test: step 5 adds no refusal for it.
+10. **The cases are replayed through generated documents for integer and text keys** (`graph_cases_integer`,
+    `graph_cases_text` of `tests/forge/conformance/graph_machines/`, 40 of the 56). A case of record keys joins two
+    records in one row, a record composed of records that no statechart builds from an event's data today, so the 16
+    record cases are held at the library alone (step 4) and a record vertex in a generated document by
+    `a_vertex_that_is_a_record_is_taken_by_its_name` and by `graph_acl`, whose arcs are a set of records.
+11. **The case of a public `nodes` pruned through a filtered `edges`** (`view/filtered-table-flows-out`) waits for
+    ADR 0151's step 7, whose test file it joins; that step has not landed.
+12. **A machine's working storage holds at least one vertex**, since a storage of none has no place to lend, and a
+    document that declares no graph keeps none.
+
+## Decided while building step 6
+
+1. **The checks are functions of the scenarios library** (`backends/rust/scenarios/src/graph.rs`), each named as this
+   record lists it. `backends/rust/scenarios/tests/graph.rs` runs each as a test of its name, and the
+   `wasm32-unknown-unknown` module runs each by its name (`machine_check_names`, `run_machine_check`) under Node and in
+   Chrome, in an instance of its own, beside the scenarios it replays. No scenario file states them: a scenario is
+   replayed by every backend, and only Rust lowers a graph (D7).
+2. **The fixture is `sce-build/tests/fixtures/graph_machine/router_table.scxml`**, generated into the Rust tree by a
+   generation of its own. A result is read from the machine's saved state, where a statement's result stands in the
+   ascending order of its keys.
+3. **The build with no allocator generates the fixture again, with `--no-std`**, since the tree's machine is the one a
+   host with an allocator builds: `scripts/check_noalloc_codec.sh` compiles it against the engine with no feature and
+   the forge runtime and `sce-portable-bytes` without `alloc`. It compiles and runs nothing; what a statement answers
+   over tables held in place is held by step 4's cases, which every storage answers.
+4. **A view over a result is built again once the statement has written it.** A statement gives a view's circuit the
+   change of no entry: it is a writer of every result it names where the views a machine holds are kept, so the
+   machine builds the view again from the result after the statement, as it does after a `<sce:clear>` (ADR 0151 D9).
+   The value is the one D3's deltas would give, and the work is the result's size, which a statement that writes its
+   result whole already does. The fixture is `router_nearest.scxml`, which holds the view `least_costs` over the
+   costs a search writes, and the check is `a_view_over_a_graph_result_equals_its_recomputation_after_the_statement`.
+
+## What step 7 waits for
+
+Step 7 is not built. The header's amendment by ADR 0156 D17 places it after that record's order step 2c, and of what
+it waits for the tree holds this:
+
+- **The module of a map exists**: `docs/formal/Map.tla` and its laws (ADR 0156, order step 2a).
+- **The translation holds no map, no set and no list.** `sce-codegen model` translates a `sce-static` document's
+  integers, `bool`s, enums, records, unions, optional values and bounded texts (ADR 0156, order step 2b), so a document
+  is no longer refused whole by `Construct::Datamodel("sce-static")`, as D9 and step 7 say of the day they were
+  written. A `<data>` of a map, a set or a list is refused by `Construct::Data`, "whose form (docs/adr/0156, D17) no
+  translation writes yet" (`sce-build/src/formal/static_terms.rs`, `held`), and a graph is declared over nothing else.
+- **A statement over a graph is refused by name** (`Construct::Action`), with every other refusal of its document and
+  never passed over: `the_formal_model_refuses_each_statement_over_a_graph_by_name`
+  (`sce-build/tests/a_graph_is_declared_over_a_machines_tables.rs`) holds it for the router's table.
+
+So `docs/formal/Fixpoint.tla`, `docs/formal/Graph.tla`, `docs/formal/Graph_cases.tla`, the translation of each
+statement, the fixture's entry in `docs/formal/models.json` with its properties, and ADR 0151 D7's and D11's strata
+stated over `Fixpoint` are all step 7's, and until it lands what a document's properties say of a graph (C7) is *not
+judged* (D7). The Verus half of the one specification of a least fixed point is step 3's
+`backends/rust/formal-spec/fixpoint.rs`.
+
+## What step 8 moved, and what it left
+
+Moved, each with its "Amended by: ADR 0165" line where the document carries such lines:
+
+- `docs/SCE_ACCEPTED_SUBSET.md` §2.15, "A graph over a machine's tables" (D1 to D3, D6 and D7), and the appendix
+  rows of D11's codes, which step 5 wrote;
+- `schemas/sce-forge-ext.xsd`, the elements of D1 and D3 (step 5), and `SCE_WIRE_CONTRACTS.md`'s row of the graph
+  cases (step 4);
+- ADR 0108 D6 and ADR 0115 D11 and D13, whose lines were written on acceptance; ADR 0146 D5, the `includes` of an
+  entry of `docs/formal/proofs.json` and the file a mutant is made `in` (step 3);
+- ADR 0151 D2, and D4 and D9 as "Decided while building step 6" item 4 reads them;
+- ADR 0156 D2, for `docs/formal/Compare.tla` (step 2);
+- `docs/formal/README.md` and `docs/formal/proofs.json`, the theorems of D8 (steps 2 and 3).
+
+Left, each for the part of this record it waits for:
+
+- `SCE_FORGE.md` §3.3 and ADR 0101 section 1: `uint128` ("Decided while building step 5", item 8);
+- `SCE_FORGE.md` §4.12: a graph in an algorithm's body (item 9 there);
+- ADR 0151 D7 and D11 in TLA+, ADR 0156 D2's `Fixpoint.tla` and `Graph.tla`, and the semantics surface of
+  `SCE_WIRE_CONTRACTS.md`, which that document does not register yet: step 7;
+- ADR 0151 D10: its own step 7, which has not landed (item 11 there);
+- ADR 0118 D3: that record is proposed and not accepted.
 
 ## Sources
 

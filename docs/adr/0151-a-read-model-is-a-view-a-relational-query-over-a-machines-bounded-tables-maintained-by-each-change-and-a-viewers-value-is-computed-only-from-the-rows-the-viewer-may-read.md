@@ -11,6 +11,14 @@
   canonical atom (ADR 0047; ADR 0108 D1 as amended 2026-11-28), and not by the place it is declared in. The two
   agree wherever a document numbers its values in the order it declares them, and the number orders an open enum's
   values that no variant declares too, so keys, views and graphs share one order.
+- Amended by: ADR 0165 (step 6 of its order of work, 2026-12-08), D4 and D9: a statement over a graph is a writer of
+  every result it names, and `<sce:prune>` of its graph's two tables, where the views a machine holds are kept. It
+  gives a view's circuit the change of no entry, so a view over a table it writes is built again from the table once
+  the statement has written it, as after a `<sce:clear>`
+  (`sce-build/tests/fixtures/graph_machine/router_nearest.scxml`). D10's label of a statement's results waits for
+  step 7 of this record's order of work. D7's and D11's strata stated in TLA+ over ADR 0165's one specification of a
+  least fixed point wait for step 7 of that record's; in Verus the specification is
+  `backends/rust/formal-spec/fixpoint.rs`.
 - Amended by: ADR 0194 (2026-12-05, accepted, not yet built): a view may declare value parameters, each a lookup of a
   column or a seek bound of the first order column no lookup fixes (D1), and a page (`<sce:page>`): a read is a seek
   after a key of the result's total order, at most the result's bound, and the view's value is its first page (D2); a
