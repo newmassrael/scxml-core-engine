@@ -1186,6 +1186,7 @@ mod tests {
                 text_lists: false,
                 record_lists: false,
                 record_maps: false,
+                host_arguments: false,
             }
         );
     }

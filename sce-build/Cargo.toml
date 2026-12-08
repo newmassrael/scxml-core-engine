@@ -1298,6 +1298,15 @@ name = "a_host_action_is_lent_a_byte_string_and_a_text"
 path = "tests/a_host_action_is_lent_a_byte_string_and_a_text.rs"
 required-features = ["cli"]
 
+# A host action's argument reads the data of its transition's event as the
+# transition's guard does: a field of the record a link's row carries, lent on
+# Rust and on C11 (docs/adr/0111). It runs `sce-codegen`, so it carries the
+# `cli` gate.
+[[test]]
+name = "a_host_action_is_handed_what_a_link_s_row_carries"
+path = "tests/a_host_action_is_handed_what_a_link_s_row_carries.rs"
+required-features = ["cli"]
+
 # A host effect per element (docs/adr/0167, D3 and D6): a host action inside a
 # loop and a branch under the static data model, and what stays refused. It runs
 # `sce-codegen`, so it carries the `cli` gate.

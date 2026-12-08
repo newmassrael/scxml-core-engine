@@ -1,0 +1,77 @@
+# Mutation cases for "a host action is handed what a link's row carries"
+# (docs/adr/0124, amendments of 2026-12-07 and of 2026-12-08, "a host action's
+# argument reads the record its event carries").
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_host_action_is_handed_what_a_link_s_row_carries.cases`.
+#
+# A host action's argument reads `_event.data` as the transition's guard reads
+# it: the record of the schema the event carries, whole. The suite generates
+# `link_events_relay.scxml` and `link_events_teller.scxml` on the Rust and the
+# C11 lane and holds the calls they write, the refusals of what stays no
+# argument, and each backend to its row of `ComposedLowering`. The mutants take
+# one decision away each:
+#
+#   the check of an argument is told of no event's data;
+#   the call is rendered with no record of the event bound;
+#   the handle whole is refused as any record is, its two fields unnamed;
+#   a backend whose row holds no host argument is handed one;
+#   a payload a host action alone reads is not carried by the typed channel;
+#   a Rust text and byte string are handed as the record holds them, unborrowed;
+#   a C11 byte string is handed as the struct that holds it, not as its view;
+#   Rust's row holds no host argument.
+#
+# Anchors are literal slices of the source; an edit that moves one is reported
+# INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --test a_host_action_is_handed_what_a_link_s_row_carries
+mutation_targets sce-build/src/forge/native_action.rs sce-build/src/forge/static_lowering.rs sce-build/src/forge/event_schema_check.rs sce-build/src/forge/expr.rs
+mutation_oracles sce-build/tests/a_host_action_is_handed_what_a_link_s_row_carries.rs tests/forge/conformance/link_events/link_events_relay.scxml tests/forge/conformance/link_events/link_events_teller.scxml
+
+mutation_case "the check of an argument is told of no event's data" <<'PY'
+edit("sce-build/src/forge/native_action.rs",
+     "        let paths = host.scope.event_data(trigger);\n",
+     "        let paths = host.scope.event_data(trigger.filter(|_| false));\n")
+PY
+
+mutation_case "the call is rendered with no record of the event bound" <<'PY'
+edit("sce-build/src/forge/static_lowering.rs",
+     "    let paths = scope.event_data(event.map(|(event, _)| event));\n",
+     "    let paths = scope.event_data(event.map(|(event, _)| event).filter(|_| false));\n")
+PY
+
+mutation_case "the handle whole is refused as any record is" <<'PY'
+edit("sce-build/src/forge/native_action.rs",
+     "                    if host.slot_index == Some(alias.as_str())\n",
+     "                    if host.slot_index.is_none() && alias.is_empty()\n")
+PY
+
+mutation_case "a backend whose row holds no host argument is handed one" <<'PY'
+edit("sce-build/src/forge/event_schema_check.rs",
+     "            if lowers_reads && !lowers_host_arguments {\n",
+     "            if false && lowers_reads && !lowers_host_arguments {\n")
+PY
+
+mutation_case "a payload a host action alone reads is not carried by the typed channel" <<'PY'
+edit("sce-build/src/forge/static_lowering.rs",
+     "                    crate::forge::native_action::first_reading_event_data(action).is_some()\n",
+     "                    crate::forge::native_action::first_reading_event_data(action).is_none()\n")
+PY
+
+mutation_case "a Rust text and byte string are handed unborrowed" <<'PY'
+edit("sce-build/src/forge/expr.rs",
+     "            if matches!(position, Position::Copied | Position::HostArgument)\n                && matches!(expected, InferredType::Str | InferredType::Bytes) =>\n",
+     "            if matches!(position, Position::Copied)\n                && matches!(expected, InferredType::Str | InferredType::Bytes) =>\n")
+PY
+
+mutation_case "a C11 byte string is handed as the struct that holds it" <<'PY'
+edit("sce-build/src/forge/expr.rs",
+     "            if matches!(position, Position::Owned | Position::HostArgument)\n                && expected == InferredType::Bytes =>\n",
+     "            if matches!(position, Position::Owned)\n                && expected == InferredType::Bytes =>\n")
+PY
+
+mutation_case "Rust's row holds no host argument" <<'PY'
+edit("sce-build/src/forge/event_schema_check.rs",
+     "                text_lists: true,\n                host_arguments: true,\n                ..walks\n            },\n\n            Language::Kotlin => Self {",
+     "                text_lists: true,\n                host_arguments: false,\n                ..walks\n            },\n\n            Language::Kotlin => Self {")
+PY

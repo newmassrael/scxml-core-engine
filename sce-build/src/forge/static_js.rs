@@ -4060,6 +4060,13 @@ mod tests {
         let set = crate::forge::model::AlgorithmValueType::read("set<uint8>[2]").expect("a type");
         assert_eq!(lowering.maps, target.map_copy("m", &set, &set).is_some());
         assert_eq!(lowering.maps, target.map_entry("e", false).is_some());
+        // A host action's argument that reads a composed payload is an
+        // expression of the transition, lowered where the target's walk
+        // lowers a host action's arguments.
+        assert_eq!(
+            lowering.host_arguments,
+            target.lowers_host_action_arguments()
+        );
         assert_eq!(lowering.name, target.name());
     }
 

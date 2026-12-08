@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine that hands its host the text and the byte string a row of its link
+  carries, and the instance the row came in on (docs/adr/0124, amendment of
+  2026-12-08, "a host action's argument reads the record its event carries"):
+  it imports link_events_noted.scxml as `noted`, and on each note it calls
+  `told` with the note's name and tag and with the two values of the row's
+  handle, the slot and its generation, which the host makes its own index of.
+
+  The name and the tag are lent for the call (docs/adr/0124, as amended
+  2026-12-07): under the drive they are the bytes the link's pump decoded, read
+  where they stand. The machine holds no variable, so none of them is copied
+  into its data model, and the host keeps what it needs before it returns.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_teller" initial="listening">
+  <sce:import kind="link" src="link_events_noted.scxml" as="noted"/>
+  <state id="listening">
+    <transition event="noted.note">
+      <sce:action name="told" effect="notice">
+        <sce:arg name="name" expr="_event.data.name"/>
+        <sce:arg name="tag" expr="_event.data.tag"/>
+        <sce:arg name="slot" expr="_event.data.link.slot"/>
+        <sce:arg name="generation" expr="_event.data.link.generation"/>
+      </sce:action>
+    </transition>
+  </state>
+</scxml>

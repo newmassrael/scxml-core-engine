@@ -4987,10 +4987,7 @@ impl<'m> Writer<'m> {
         read: impl FnOnce(&StaticScope, &TypeCtx<'_>) -> R,
     ) -> Option<R> {
         let statics = self.statics.as_ref()?;
-        let schema = trigger.and_then(|event| self.model.imported_event_schemas.get(event));
-        let paths = statics
-            .scope
-            .paths(schema.map(|schema| schema.name.as_str()));
+        let paths = statics.scope.event_data(trigger);
         let mut ctx = statics.scope.ctx(&paths, &statics.enums);
         // What the tests around the expression prove, as every lane's judge
         // reads it there.
@@ -5025,13 +5022,12 @@ impl<'m> Writer<'m> {
         // until the computation is made, and no longer.
         let outcome = {
             let statics = self.statics.as_ref()?;
-            let schema = trigger.and_then(|event| model.imported_event_schemas.get(event));
             let event_data: Option<EventData<'_>> =
                 trigger.and_then(|event| match statics.payloads.get(event) {
                     Some(Some(fields)) => Some(EventData {
                         fields: fields.as_slice(),
                         record: payload_record(event, fields),
-                        schema: schema.map_or(event, |schema| schema.name.as_str()),
+                        schema: statics.scope.payload_schema(event).unwrap_or(event),
                     }),
                     _ => None,
                 });
@@ -6255,10 +6251,7 @@ impl<'m> Writer<'m> {
     /// none where it is another expression.
     fn delay_count(&self, text: &str, trigger: Option<&str>) -> Option<DelayCount> {
         let statics = self.statics.as_ref()?;
-        let schema = trigger.and_then(|event| self.model.imported_event_schemas.get(event));
-        let paths = statics
-            .scope
-            .paths(schema.map(|schema| schema.name.as_str()));
+        let paths = statics.scope.event_data(trigger);
         let mut ctx = statics.scope.ctx(&paths, &statics.enums);
         ctx.proven = self.proven.clone();
         crate::forge::delay_count::delay_count(text, &ctx)

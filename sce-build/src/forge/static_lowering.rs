@@ -13186,10 +13186,12 @@ pub fn lower(
             let trigger = transition.payload_event(&received).to_string();
             let schema = schemas.get(&trigger);
             // The schema `_event.data` is a record of, of entries or holding a
-            // composition alike.
-            let payload = schema
-                .map(|schema| schema.name.as_str())
-                .or_else(|| composed_payloads.get(&trigger).map(String::as_str));
+            // composition alike, as every reader of the transition asks it
+            // ([`StaticScope::payload_schema`]); one that holds a composition
+            // only for a target that spells the walks over it.
+            let payload = scope
+                .payload_schema(&trigger)
+                .filter(|_| schema.is_some() || composed_payloads.contains_key(&trigger));
             let paths = scope.paths(payload);
             rewrites.open_payload(
                 Some(&trigger),
@@ -13331,6 +13333,27 @@ pub fn lower(
             .flat_map(crate::model::LinkKind::raised_events)
             .filter(|event| composed_payloads.contains_key(*event))
             .map(str::to_string),
+    );
+    // docs/adr/0124, amendment of 2026-12-08, "a host action's argument reads
+    // the record its event carries": so does an event whose payload a host
+    // action's argument reads, on a target that renders the call itself
+    // (`crate::forge::native_action`) and binds the channel's record for it.
+    // This walk lowers none of that call's arguments, so nothing above read
+    // the payload for it; a payload of entries is added to the channel where
+    // the call is rendered, and one that holds a composition is declared
+    // below, as one a statement reads is.
+    payload_events.extend(
+        model
+            .states
+            .values()
+            .flat_map(|state| state.transitions.iter())
+            .filter(|transition| {
+                transition.actions.iter().any(|action| {
+                    crate::forge::native_action::first_reading_event_data(action).is_some()
+                })
+            })
+            .map(|transition| transition.payload_event(&received).to_string())
+            .filter(|event| composed_payloads.contains_key(event)),
     );
     // A payload that is read rides the typed channel, whose struct holds every
     // field its schema declares. An enum field is held there in the machine's
@@ -29205,15 +29228,19 @@ pub(crate) struct StaticArgument {
 /// Lower one `<sce:action>` argument of a `sce-static` document for `lang`:
 /// judged against the scope validation judged it against — the document's
 /// `scope`, and the event's payload when the action sits on a transition
-/// whose event carries one — and spelled with the renames every other
-/// lowered expression takes. `proven` are the subjects of the payload the
+/// whose event carries one ([`StaticScope::event_data`]) — and spelled with
+/// the renames every other lowered expression takes. `event` is the event of
+/// the transition the action stands on, with its schema's view of one entry
+/// per field where it has one, by which a target reads a field it reads by a
+/// read of its own ([`payload_enum_reads`]); `None` in content no event is in
+/// scope of. `proven` are the subjects of the payload the
 /// transition's `cond` proves present where the action stands (docs/adr/0055,
 /// section 3), so a `.value` validation admitted is lowered and not refused. `None`
 /// for an argument validation refused, which never reaches here, and for a backend
 /// that does not lower the model.
 pub(crate) fn lower_static_argument(
     scope: &StaticScope,
-    event: Option<(&str, &EntrySchema)>,
+    event: Option<(&str, Option<&EntrySchema>)>,
     arg: &crate::model::Param,
     lang: Language,
     proven: &Facts,
@@ -29231,7 +29258,7 @@ pub(crate) fn lower_static_argument(
 /// with the bound validation proved of it ([`StaticArgument::bound`]).
 pub(crate) fn lower_static_argument_as(
     scope: &StaticScope,
-    event: Option<(&str, &EntrySchema)>,
+    event: Option<(&str, Option<&EntrySchema>)>,
     arg: &crate::model::Param,
     lang: Language,
     proven: &Facts,
@@ -29247,7 +29274,7 @@ pub(crate) fn lower_static_argument_as(
 /// read by where a target reads it by a read of its own.
 fn lower_static_argument_into(
     scope: &StaticScope,
-    event: Option<(&str, &EntrySchema)>,
+    event: Option<(&str, Option<&EntrySchema>)>,
     arg: &crate::model::Param,
     lang: Language,
     proven: &Facts,
@@ -29255,17 +29282,20 @@ fn lower_static_argument_into(
     into: Option<&crate::forge::value_type::ValueType>,
 ) -> Option<StaticArgument> {
     let target = target_for(lang)?;
-    let paths = scope.paths(event.map(|(_, schema)| schema.name.as_str()));
+    let paths = scope.event_data(event.map(|(event, _)| event));
+    // The payload is bound where the event carries one, of entries or holding
+    // a composition alike: the record the walk of the transition reads its
+    // `cond` and its content through ([`lower`]).
+    let accessor = event
+        .filter(|_| !paths.is_empty())
+        .map(|(event, _)| target.payload_accessor(event));
     let mut ctx = scope.ctx(&paths, &[]).proving(proven.clone());
     let names = names(scope, target);
-    let accessor = event.map(|(event, _)| target.payload_accessor(event));
     // A field of the payload a target reads by a read of its own (C11's byte
     // string, an array and its length beside it, read as the view of them) is
     // read so here as every other statement of the document reads it.
     let payload_reads = match (event, accessor.as_deref()) {
-        (Some((_, schema)), Some(accessor)) => {
-            payload_enum_reads(target, Some(schema), accessor, enums)
-        }
+        (Some((_, schema)), Some(accessor)) => payload_enum_reads(target, schema, accessor, enums),
         _ => Vec::new(),
     };
     let mut renames = renames(&names, accessor.as_deref(), target);
@@ -29306,7 +29336,7 @@ fn lower_static_argument_into(
     Some(StaticArgument {
         text: lowered.text,
         ty,
-        reads_payload: event.is_some()
+        reads_payload: accessor.is_some()
             && crate::forge::expr::references_event_data_lexically(&arg.expr),
         can_fail: lowered.can_fail,
         bound,

@@ -1253,6 +1253,11 @@ pub struct StaticScope {
     /// imported schema, by the schema's name
     /// ([`crate::forge::value_path::payload_place`]).
     payload_places: Vec<(String, crate::forge::value_path::Place)>,
+    /// The name of the schema each event that carries one carries, by the
+    /// event: an EventSchema the document imports, the record a row of a link
+    /// it imports raises, the end of a host handle, each whole, whatever its
+    /// fields hold ([`crate::model::SCXMLModel::imported_event_schemas`]).
+    payload_schemas: std::collections::BTreeMap<String, String>,
     /// Each record variable's `<id>.<field>` ([`static_record_paths`]): the
     /// names the lowerings spell a field of a record by. A path is typed by
     /// walking the record's type ([`TypeCtx::values`]), not by this.
@@ -1729,10 +1734,16 @@ impl StaticScope {
                     .map(|place| (schema.name.clone(), place))
             })
             .collect();
+        let payload_schemas = model
+            .imported_event_schemas
+            .iter()
+            .map(|(event, schema)| (event.clone(), schema.name.clone()))
+            .collect();
         Some(Self {
             variables,
             type_scope: crate::forge::value_path::statechart_scope(model),
             payload_places,
+            payload_schemas,
             record_paths,
             record_string_bounds,
             optional_record_values,
@@ -2128,12 +2139,41 @@ impl StaticScope {
         })
     }
 
+    /// The name of the schema `_event.data` is a record of on a transition
+    /// taken on the event `trigger`
+    /// ([`crate::model::Transition::payload_event`]); `None` for an event that
+    /// carries no schema.
+    pub fn payload_schema(&self, trigger: &str) -> Option<&str> {
+        self.payload_schemas.get(trigger).map(String::as_str)
+    }
+
+    /// What `_event.data` is where an expression stands: on a transition
+    /// taken on the event `trigger`, the record of the schema that event
+    /// carries ([`Self::payload_schema`]), whole, whatever its fields hold; and
+    /// nothing in content no event is in scope of (`None`), or on a transition
+    /// whose event carries no schema.
+    ///
+    /// The one answer every reader of a transition asks: the judge of its
+    /// `cond` and of its content ([`crate::forge::static_datamodel::check`]),
+    /// the check of a host action's arguments and the call rendered from them
+    /// (`crate::forge::native_action`), each backend's lowering
+    /// ([`crate::forge::static_lowering`]) and the document's formal model, so
+    /// an expression one of them types is typed alike by the others.
+    pub fn event_data(
+        &self,
+        trigger: Option<&str>,
+    ) -> Vec<(String, crate::forge::value_path::Place)> {
+        self.paths(trigger.and_then(|trigger| self.payload_schema(trigger)))
+    }
+
     /// The names an expression may read a value through beside the
     /// statechart's variables: `_event.data`, a record of the schema named
     /// `payload`, when the expression sits on a transition whose event carries
     /// one. Every field, element and present value of it, at any depth, is
     /// typed by walking that record's type ([`TypeCtx::values`]), as a
-    /// variable's is.
+    /// variable's is. A transition asks [`Self::event_data`], which names the
+    /// schema by the transition's event; a reader that holds the schema's name
+    /// with no event of the document's asks this.
     pub fn paths(&self, payload: Option<&str>) -> Vec<(String, crate::forge::value_path::Place)> {
         payload
             .and_then(|schema| self.payload_places.iter().find(|(name, _)| name == schema))

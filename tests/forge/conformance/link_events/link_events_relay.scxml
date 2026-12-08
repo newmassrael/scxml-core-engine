@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine that hands its host what a row of its link carries (docs/adr/0124,
+  amendment of 2026-12-08, "a host action's argument reads the record its
+  event carries"): it imports link_events_session.scxml as `session`, and on
+  each item of a frame's list it calls `heard` with the item's sequence
+  number, a field of the value the row decodes, and the message id of the
+  frame the item came in, a field of the framer's view the row's record holds
+  as `header`.
+
+  An argument reads `_event.data` as the transition's `cond` and its
+  `<assign>`s read it: the record of the row's event. The machine holds no
+  variable, so nothing of the row is kept past the call.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_relay" initial="listening">
+  <sce:import kind="link" src="link_events_session.scxml" as="session"/>
+  <state id="listening">
+    <transition event="session.item">
+      <sce:action name="heard" effect="duty">
+        <sce:arg name="seq" expr="_event.data.seq"/>
+        <sce:arg name="msg_id" expr="_event.data.header.msg_id"/>
+      </sce:action>
+    </transition>
+  </state>
+</scxml>

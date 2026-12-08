@@ -548,7 +548,7 @@ pub fn check(
             // `_event.data` is a record of the schema whole, whatever its
             // fields hold, and is read at any depth (docs/adr/0086, section 6).
             let whole = model.imported_event_schemas.get(trigger);
-            let paths = scope.paths(whole.map(|schema| schema.name.as_str()));
+            let paths = scope.event_data(Some(trigger));
             let ctx = judge.ctx(&paths);
             // An enum field of the payload is a value of the enum the schema
             // names, as a record's field is, and the payload taken whole is a
