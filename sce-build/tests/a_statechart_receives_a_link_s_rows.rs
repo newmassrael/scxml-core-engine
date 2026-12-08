@@ -756,46 +756,144 @@ fn a_c11_row_s_text_is_copied_and_its_byte_string_is_lent() {
     );
 }
 
-/// docs/adr/0111, D2, as amended 2026-12-08: a post is taken after the pump's
-/// call returned, when the bytes a view is of are the pump's again, so a row
-/// whose record holds a byte string lent is posted as the record's JSON alone,
-/// in every build, and the slot keeps no record. The machine lifts the record
-/// out of that text where it takes the event, the byte string into its own
-/// buffer of the field, at which the record's view is then aimed. The JSON's
-/// writer holds the view to the bound of the field's type.
+/// docs/adr/0086, section 8, item 8, and docs/adr/0111, D2, as amended
+/// 2026-12-08: a post is taken after the pump's call returned, when the bytes
+/// a view is of are the pump's again. A row whose record holds a byte string
+/// lent is kept by a post as its record, with the bytes themselves in the slot
+/// of the entry: the post's writer makes the record, copies the bytes its
+/// views name into the slot and aims the views nowhere; each holder on the way
+/// copies as many bytes as the record counts, since a byte string may hold a
+/// NUL; and the machine aims the views of the record it holds at the slot of
+/// its current external event where it takes the event, before any reader
+/// reads the event's data. No JSON of the row is written and none is read.
 ///
-/// Red if the post keeps the record it made (a tag in the slot, or no
-/// `memset` of the payload), if the JSON is written under the trace port
-/// alone, if the lift reads the byte string into the view itself, or if the
-/// writer reads the bound off the view (`sizeof`).
+/// Red if the post writes the record's JSON or unmakes the record (`memset`
+/// of the payload, no tag), if the bytes are not copied or a view still names
+/// the poster's, if an entry counts the bytes as a text, if a count past the
+/// bound of its field is copied, or if the views are aimed after the event's
+/// data is bound, or never.
 #[test]
-fn a_c11_post_hands_on_a_lent_byte_string_as_the_record_s_json() {
+fn a_c11_post_keeps_a_lent_byte_string_as_its_bytes_in_the_slot() {
     let c11 = c11_of(notes());
-    assert!(
-        c11.contains("    sce_static_bytes_4_t lifted_noted_note_tag;\n"),
-        "the machine holds the buffer a delivery's byte string is lifted into:\n{c11}"
-    );
     let writer = c11_function(
         &c11,
         "SCE_SM_FN static void link_events_notes_post_write_noted(",
     );
     let posted = "    case LINK_EVENTS_NOTED_INBOUND_NOTED_NOTE:\n        \
-         input->as.event.event = LINK_EVENTS_NOTES_EVENT_NOTED_NOTE;\n";
-    let made =
-        "        link_events_notes_row_make_noted_note(&input->as.event.payload.as.noted_note, \
-         posted->instance, posted->received,\n                posted->header);\n        \
-         (void)link_events_notes_wire_noted_note(&input->as.event.payload.as.noted_note, \
-         input->as.event.data,\n                sizeof(input->as.event.data));\n        \
-         memset(&input->as.event.payload, 0, sizeof(input->as.event.payload));\n        break;\n";
-    for written in [posted, made] {
+         input->as.event.event = LINK_EVENTS_NOTES_EVENT_NOTED_NOTE;\n        \
+         input->as.event.payload.tag = LINK_EVENTS_NOTES_PAYLOAD_NOTED_NOTE;\n        \
+         link_events_notes_row_make_noted_note(&input->as.event.payload.as.noted_note, \
+         posted->instance, posted->received,\n                posted->header);\n";
+    let kept =
+        "        link_events_notes_row_keep_noted_note(&input->as.event.payload.as.noted_note, \
+         input->as.event.data);\n        break;\n";
+    for written in [posted, kept] {
         assert!(
             writer.contains(written),
             "the post writes {written}:\n{writer}"
         );
     }
     assert!(
-        !writer.contains("input->as.event.payload.tag =") && !writer.contains("_TRACE_PORT"),
-        "the slot keeps no record, and its JSON in every build:\n{writer}"
+        !writer.contains("_wire_noted_note") && !writer.contains("memset(&input->as.event.payload"),
+        "the slot keeps the record, and no JSON of it:\n{writer}"
+    );
+    let keep = c11_function(
+        &c11,
+        "SCE_SM_FN static void link_events_notes_row_keep_noted_note(\
+         link_events_notes_noted_note_payload_t *_row, char *slot) {",
+    );
+    assert!(
+        keep.ends_with(
+            "    size_t at = 0u;\n    \
+             if (_row->tag.len != 0u) {\n        \
+             memcpy(slot + at, _row->tag.data, _row->tag.len);\n        \
+             at += _row->tag.len;\n    }\n    \
+             _row->tag.data = NULL;\n    \
+             slot[at] = '\\0';"
+        ),
+        "the bytes are copied into the slot, and the view names the poster's no longer:\n{keep}"
+    );
+    assert!(
+        c11.contains(
+            "SCE_STATIC_ASSERT((size_t)LINK_EVENTS_NOTES_DATA_LEN > (size_t)4u,\n                  \
+             \"the slot of _event.data holds the byte strings a posted row lends\");\n\
+             SCE_SM_FN static void link_events_notes_row_keep_noted_note("
+        ),
+        "the build holds the slot to the bytes the writer copies into it:\n{c11}"
+    );
+    // Each holder copies what the record counts.
+    let counted = c11_function(&c11, "SCE_SM_FN static bool link_events_notes_event_kept(");
+    assert!(
+        counted.contains(
+            "    switch (src->payload.tag) {\n    \
+             case LINK_EVENTS_NOTES_PAYLOAD_NOTED_NOTE: {\n        \
+             size_t kept = 0u;\n        \
+             if (src->payload.as.noted_note.tag.len > 4u) {\n            return false;\n        }\n        \
+             kept += src->payload.as.noted_note.tag.len;\n        \
+             if (kept != 0u && src->data == NULL) {\n            return false;\n        }\n        \
+             *len = kept;\n        return true;\n    }\n    \
+             default:\n        \
+             *len = sce_text_length(src->data != NULL ? src->data : \"\");\n        return true;\n"
+        ),
+        "an entry counts a kept row's bytes by its record, and any other data as a text:\n{counted}"
+    );
+    let holder = c11_function(
+        &c11,
+        "SCE_SM_FN static SCE_C_UNUSED bool link_events_notes_event_keep(",
+    );
+    assert!(
+        holder.contains(
+            "    size_t len = 0u;\n    \
+             if (!link_events_notes_event_kept(src, &len)) {\n        return false;\n    }\n    \
+             if (len >= sizeof(dst->data)) {\n        return false;\n    }\n"
+        ) && holder.ends_with(
+            "    memcpy(dst->data, data, len);\n    dst->data[len] = '\\0';\n    return true;"
+        ),
+        "the entry copies the bytes counted, and ends them with a NUL:\n{holder}"
+    );
+    assert!(
+        !holder.contains("sce_text_length("),
+        "the entry reads no byte string as a text:\n{holder}"
+    );
+    // The take aims the views, before the event's data is bound.
+    let aim = c11_function(
+        &c11,
+        "SCE_SM_FN static void link_events_notes_aim_kept(link_events_notes_t *sm) {",
+    );
+    assert!(
+        aim.ends_with(
+            "    const uint8_t *at = (const uint8_t *)sm->current_external.data;\n    \
+             switch (sm->pending_payload.tag) {\n    \
+             case LINK_EVENTS_NOTES_PAYLOAD_NOTED_NOTE:\n        \
+             sm->pending_payload.as.noted_note.tag.data = at;\n        break;\n    \
+             default:\n        break;\n    }"
+        ),
+        "the view is aimed at the slot of the machine's current external event:\n{aim}"
+    );
+    let aimed = c11
+        .find("        link_events_notes_aim_kept(sm);\n")
+        .expect("the take aims the views");
+    let taken = c11[..aimed]
+        .rfind("event_queue_pop(sm, &sm->external_queue, &sm->current_external)")
+        .expect("the views are aimed where an external event is taken");
+    let between = &c11[taken..aimed];
+    assert!(
+        between.contains("        sm->pending_payload = evt.payload;\n")
+            && !between.contains("_event_data_of(")
+            && !between.contains("_lift_payload("),
+        "the views are aimed once the machine holds the record, before a reader is bound:\n{between}"
+    );
+    assert_eq!(
+        c11.matches("link_events_notes_aim_kept(sm);").count(),
+        c11.matches("event_queue_pop(sm, &sm->external_queue, &sm->current_external)")
+            .count(),
+        "once where an external event is taken, and nowhere else: no event of the internal \
+         queue holds a row:\n{c11}"
+    );
+    // The lift of a delivery that carries the record as text stays as it was.
+    assert!(
+        c11.contains("    sce_static_bytes_4_t lifted_noted_note_tag;\n"),
+        "the machine holds the buffer a delivery's byte string is lifted into:\n{c11}"
     );
     let lift = c11_function(&c11, "static bool link_events_notes_lift_noted_note(");
     for read in [
@@ -822,6 +920,91 @@ fn a_c11_post_hands_on_a_lent_byte_string_as_the_record_s_json() {
     assert!(
         !wire.contains("sizeof(((*payload).tag).data)"),
         "the size of a view's pointer is no bound:\n{wire}"
+    );
+}
+
+/// docs/adr/0086, section 8, item 8: an entry keeps the byte strings a record
+/// lends end to end, in the order the record declares them, so each holder
+/// counts every one of them and the take aims each view past the bytes of
+/// those before it. The copy makes the note's name a byte string too, of at
+/// most eight bytes, before its tag of at most four.
+///
+/// Red if a byte string after the first is left out of the count or of the
+/// copy, if its view is aimed where the first's is, or if the slot is held to
+/// the largest bound and not to their sum.
+#[test]
+fn a_c11_entry_keeps_the_byte_strings_a_record_lends_end_to_end() {
+    let c11 = c11_of(notes_of(
+        |codec| {
+            codec.replace(
+                "<sce:field id=\"name\" sce:type=\"string\"",
+                "<sce:field id=\"name\" sce:type=\"bytes\"",
+            )
+        },
+        |document| {
+            document
+                .replace(
+                    "cond=\"_event.data.name === 'ada'\"",
+                    "cond=\"named === 0\"",
+                )
+                .replace(
+                    "      <assign location=\"who\" expr=\"_event.data.name\"/>\n",
+                    "",
+                )
+        },
+    ));
+    let line = slot_input(&c11, "noted.note");
+    assert!(
+        line.ends_with(": 12 bytes of the byte strings its record lends, in a build with an inbox"),
+        "{line}"
+    );
+    assert!(
+        c11.contains("SCE_STATIC_ASSERT((size_t)LINK_EVENTS_NOTES_DATA_LEN > (size_t)12u,\n"),
+        "the slot is held to the sum of the bounds:\n{c11}"
+    );
+    let counted = c11_function(&c11, "SCE_SM_FN static bool link_events_notes_event_kept(");
+    assert!(
+        counted.contains(
+            "        size_t kept = 0u;\n        \
+             if (src->payload.as.noted_note.name.len > 8u) {\n            return false;\n        }\n        \
+             kept += src->payload.as.noted_note.name.len;\n        \
+             if (src->payload.as.noted_note.tag.len > 4u) {\n            return false;\n        }\n        \
+             kept += src->payload.as.noted_note.tag.len;\n        \
+             if (kept != 0u && src->data == NULL) {\n"
+        ),
+        "an entry counts each byte string, held to its own bound:\n{counted}"
+    );
+    let keep = c11_function(
+        &c11,
+        "SCE_SM_FN static void link_events_notes_row_keep_noted_note(",
+    );
+    assert!(
+        keep.ends_with(
+            "    size_t at = 0u;\n    \
+             if (_row->name.len != 0u) {\n        \
+             memcpy(slot + at, _row->name.data, _row->name.len);\n        \
+             at += _row->name.len;\n    }\n    \
+             _row->name.data = NULL;\n    \
+             if (_row->tag.len != 0u) {\n        \
+             memcpy(slot + at, _row->tag.data, _row->tag.len);\n        \
+             at += _row->tag.len;\n    }\n    \
+             _row->tag.data = NULL;\n    \
+             slot[at] = '\\0';"
+        ),
+        "the bytes of each are copied after those before it:\n{keep}"
+    );
+    let aim = c11_function(
+        &c11,
+        "SCE_SM_FN static void link_events_notes_aim_kept(link_events_notes_t *sm) {",
+    );
+    assert!(
+        aim.contains(
+            "    case LINK_EVENTS_NOTES_PAYLOAD_NOTED_NOTE:\n        \
+             sm->pending_payload.as.noted_note.name.data = at;\n        \
+             at += sm->pending_payload.as.noted_note.name.len;\n        \
+             sm->pending_payload.as.noted_note.tag.data = at;\n        break;\n"
+        ),
+        "each view is aimed past the bytes of those before it:\n{aim}"
     );
 }
 
@@ -1165,15 +1348,17 @@ fn notes_of(note: impl Fn(&str) -> String, machine: impl Fn(&str) -> String) -> 
     .unwrap_or_else(|refused| panic!("the copy is read: {refused:?}"))
 }
 
-/// docs/adr/0086, section 8, items 7 and 8: which builds write the text of a
+/// docs/adr/0086, section 8, items 7 and 8: which builds write data of a
 /// row's event into the slot is read off the machine. One whose own readers
-/// read an event's typed data alone has the text of a row it is lent written
-/// by a post, and that of a row it copies by none; one whose own readers read
-/// the text of every event has it written in every build, and its slot is one
+/// read an event's typed data alone has the bytes of a row it is lent kept by
+/// a post, as many as the bounds of the byte strings its record lends, and no
+/// data of a row it copies by any build; one whose own readers read the text
+/// of every event has that text written in every build, and its slot is one
 /// size and its trace port reads the text out of the entry.
 ///
 /// Red if a row is an input of every build of a machine that reads typed data
-/// alone, or of some builds only of a machine that reads the text.
+/// alone, or of some builds only of a machine that reads the text, or if a
+/// build is said to keep bytes of a row whose text it writes.
 #[test]
 fn the_builds_that_write_a_row_s_text_are_read_off_the_machine_s_readers() {
     use sce_build::forge::generator::{c11_data_slot, C11DataArrival, C11DataWritten};
@@ -1189,10 +1374,11 @@ fn the_builds_that_write_a_row_s_text_are_read_off_the_machine_s_readers() {
             input.arrival,
             input.written,
             slot.declared == slot.posted && slot.trace_data == 0,
+            input.lent_max_len,
         )
     };
     let mut m = notes();
-    let (arrival, written, _) = note(&m);
+    let (arrival, written, _, lent) = note(&m);
     assert_eq!(
         arrival,
         C11DataArrival::LinkRow,
@@ -1203,6 +1389,7 @@ fn the_builds_that_write_a_row_s_text_are_read_off_the_machine_s_readers() {
         C11DataWritten::Posted,
         "its record holds a byte string lent"
     );
+    assert_eq!(lent, 4, "an entry keeps the tag, of at most four bytes");
     let copied = c11_data_slot(&sessions(), "")
         .unwrap_or_else(|refused| panic!("the slot is computed: {refused:?}"));
     for event in EVENTS {
@@ -1218,7 +1405,7 @@ fn the_builds_that_write_a_row_s_text_are_read_off_the_machine_s_readers() {
         );
     }
     m.needs_script_engine = true;
-    let (arrival, written, one_size) = note(&m);
+    let (arrival, written, one_size, lent) = note(&m);
     assert_eq!(arrival, C11DataArrival::LinkRow);
     assert_eq!(
         written,
@@ -1229,6 +1416,7 @@ fn the_builds_that_write_a_row_s_text_are_read_off_the_machine_s_readers() {
         one_size,
         "so every build holds it, and no buffer of the trace port's does"
     );
+    assert_eq!(lent, 0, "and no entry keeps bytes beside that text");
 }
 
 /// The slot the header of the C11 machine `c11` declares for a build that
@@ -1251,23 +1439,25 @@ fn slot_of_the_build_that_writes_no_row(c11: &str, chosen: &str) -> u64 {
         .unwrap_or_else(|_| panic!("the slot is a number: {}", &number[..end]))
 }
 
-/// docs/adr/0086, section 8, item 7: the slot of `_event.data` holds what can
-/// enter it. A row whose record holds a byte string lent is lent under the
-/// drive, where the queue's entry holds no data of it, and is kept as the
-/// record's JSON by a post alone (docs/adr/0111, D2), so that JSON, six bytes
-/// of text for each byte of the string, is an input of a build with an inbox
-/// and of no other: the header declares the slot of each, and a machine that
-/// is only driven holds none of it, with its trace port or without. The run
-/// trace says no data of an event that carries a byte string (docs/adr/0156,
-/// D17), so the trace port holds no buffer for it. The copies give the note's
-/// tag a bound of 4096 and of 8192 bytes.
+/// docs/adr/0086, section 8, items 7 and 8: the slot of `_event.data` holds
+/// what can enter it. A row whose record holds a byte string lent is lent
+/// under the drive, where the queue's entry holds no data of it, and is kept
+/// by a post alone (docs/adr/0111, D2), as its record with the bytes
+/// themselves in the entry's slot: one byte for each byte of the string, where
+/// the record's JSON took six. So the bound of the byte string is an input of
+/// a build with an inbox and of no other: the header declares the slot of
+/// each, and a machine that is only driven holds none of it, with its trace
+/// port or without. The run trace says no data of an event that carries a
+/// byte string (docs/adr/0156, D17), so the trace port holds no buffer for it.
+/// The copies give the note's tag a bound of 32768 and of 65536 bytes.
 ///
 /// Red if the row is an input of every build (one `#define`), if the trace
-/// port is asked or the inbox is not, or if the slot of the build that is only
-/// driven grows with the bound of the byte string.
+/// port is asked or the inbox is not, if the slot of a build with an inbox
+/// holds the row's text and not its bytes, or if the slot of the build that is
+/// only driven grows with the bound of the byte string.
 #[test]
-fn a_c11_machine_that_is_only_driven_holds_no_text_of_a_row_it_is_lent() {
-    let slots = |bound: u32| -> (u64, u64) {
+fn a_c11_machine_that_is_only_driven_holds_no_bytes_of_a_row_it_is_lent() {
+    let driven = |bound: u32| -> u64 {
         let c11 = c11_of(notes_of(
             |codec| {
                 codec.replace(
@@ -1285,17 +1475,19 @@ fn a_c11_machine_that_is_only_driven_holds_no_text_of_a_row_it_is_lent() {
         let line = slot_input(&c11, "noted.note");
         assert!(
             line.contains("), which a row of a link raises: ")
-                && line.ends_with(" bytes, in a build with an inbox"),
+                && line.ends_with(
+                    " bytes of the byte strings its record lends, in a build with an inbox"
+                ),
             "{line}"
         );
-        let row = slot_bytes(line);
-        assert!(
-            row > 6 * u64::from(bound),
-            "the row's JSON holds each byte of the tag as six of text: {line}"
+        assert_eq!(
+            slot_bytes(line),
+            u64::from(bound),
+            "an entry keeps each byte of the tag as one byte: {line}"
         );
         let chosen = format!(
             "#if SCE_MAX_INBOX > 0\n#define LINK_EVENTS_NOTES_DATA_LEN_DECLARED {}u\n",
-            row + 1
+            u64::from(bound) + 1
         );
         let driven = slot_of_the_build_that_writes_no_row(&c11, &chosen);
         assert_eq!(
@@ -1309,25 +1501,24 @@ fn a_c11_machine_that_is_only_driven_holds_no_text_of_a_row_it_is_lent() {
             "the header says why the row is no input of every build:\n{c11}"
         );
         assert!(
+            c11.contains(&format!(
+                "SCE_STATIC_ASSERT((size_t)LINK_EVENTS_NOTES_DATA_LEN > (size_t){bound}u,\n"
+            )),
+            "the build holds the slot of a build with an inbox to the tag's bound:\n{c11}"
+        );
+        assert!(
             !c11.contains("_TRACE_DATA_LEN") && !c11.contains("trace_port_coupled_data"),
             "the trace port writes no text of a row the run trace says no data of:\n{c11}"
         );
-        (row, driven)
+        driven
     };
-    let (row, driven) = slots(4096);
-    let (larger_row, larger_driven) = slots(8192);
+    let smaller = driven(32768);
+    let larger = driven(65536);
     assert!(
-        driven <= 6 * 4096,
-        "the slot of a machine that is only driven holds no JSON of the tag: {driven}"
+        smaller <= 32768,
+        "the slot of a machine that is only driven holds no byte of the tag: {smaller}"
     );
-    assert!(
-        larger_row > row,
-        "the row's JSON grows with the tag's bound"
-    );
-    assert_eq!(
-        larger_driven, driven,
-        "and the slot of a machine that is only driven does not"
-    );
+    assert_eq!(larger, smaller, "and does not grow with the tag's bound");
 }
 
 /// docs/adr/0086, section 8, item 8: a row whose record holds no byte string
