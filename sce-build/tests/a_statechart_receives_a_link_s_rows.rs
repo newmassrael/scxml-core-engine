@@ -998,6 +998,408 @@ fn a_c11_post_keeps_a_lent_byte_string_as_its_bytes_in_the_slot() {
     );
 }
 
+/// The committed document `link_events_holder.scxml`, whose link receives into
+/// its receive pool and whose message is decoded by a codec that lends.
+fn holder() -> SCXMLModel {
+    let path = fixtures().join("link_events_holder.scxml");
+    SCXMLParser::new()
+        .parse_file(path.to_str().expect("a utf-8 path"))
+        .unwrap_or_else(|e| panic!("the document parses: {:?}", e.error))
+}
+
+/// docs/adr/0111, D4, amendments of 2026-12-08: a row whose byte string is a
+/// view of its frame, on a link pumped over its receive pool, is posted with
+/// no byte copied. The post is handed the index of the frame's slot, holds the
+/// value's byte string to that slot in the pool the host registered, takes a
+/// hold of the slot before it offers the input, and releases it where the
+/// inbox has no room. The entry keeps the record, whose view stays aimed at
+/// the slot, with the slot's index and its hold. A row that views nothing of
+/// the slot, the keepalive, is posted as on a link with no pool, and so is
+/// every row of a link that receives into none.
+///
+/// Red if the reading that types the rows does not say the pool, if the post
+/// takes no index or the machine no pool, if the bytes are copied into the
+/// entry's slot, if a view is not held to the slot, if the hold is taken after
+/// the offer or kept by a post the inbox refused, or if a link with no pool is
+/// written any of it.
+#[test]
+fn a_c11_post_of_a_row_that_views_its_frame_holds_the_slot_of_the_receive_pool() {
+    let model = holder();
+    let kind = model
+        .link_kinds
+        .iter()
+        .find(|kind| kind.alias == "gathered")
+        .expect("the document imports the link as `gathered`");
+    assert_eq!(
+        kind.frames_pool.as_deref(),
+        Some("link_events_rx_pool"),
+        "the link is pumped over the pool its rx-pool names"
+    );
+    assert_eq!(
+        kind.lent_rows,
+        ["gathered.message"],
+        "the message decodes by a codec that lends, and the keepalive carries the framer's value"
+    );
+    let c11 = c11_of(model);
+    for written in [
+        "#include \"link_events_gathered.h\"\n",
+        "#include \"link_events_rx_pool_over.h\"\n",
+        // The entry says whether it holds, beside the index.
+        "    bool framed;\n    sce_slot_index_t frame;\n",
+        // The pool the host registered, in the part a restart keeps.
+        "    struct {\n        link_events_rx_pool_over_t *gathered;\n    } link_frames;\n",
+        "sce_link_post_t link_events_holder_post_gathered(link_events_holder_t *sm, \
+         sce_slot_index_t instance,\n        sce_slot_index_t frame, \
+         const link_events_gathered_received_t *received, const stream_header_frame_t *header);\n",
+        "void link_events_holder_register_link_frames_gathered(link_events_holder_t *sm,\n        \
+         link_events_rx_pool_over_t *frames);\n",
+    ] {
+        assert!(
+            c11.contains(written),
+            "the machine writes {written}:\n{c11}"
+        );
+    }
+    let register = c11_function(
+        &c11,
+        "SCE_SM_FN void link_events_holder_register_link_frames_gathered(",
+    );
+    assert!(
+        register.ends_with("    sm->link_frames.gathered = frames;"),
+        "the registration keeps the pool:\n{register}"
+    );
+
+    // The value's byte string is held to the slot the index names.
+    let framed = c11_function(
+        &c11,
+        "SCE_SM_FN static bool link_events_holder_link_row_framed_gathered_message(",
+    );
+    assert!(
+        framed.contains(
+            "    link_events_rx_pool_span_t slot;\n    \
+             if (sm->link_frames.gathered == NULL) {\n        return false;\n    }\n    \
+             slot = link_events_rx_pool_over_lent(sm->link_frames.gathered, frame);\n    \
+             if (slot.ptr == NULL) {\n        return false;\n    }\n    \
+             if (!link_events_holder_link_lies_in(slot.ptr, slot.len, \
+             received->value.ev_gathered_message->body.data, \
+             received->value.ev_gathered_message->body.len)) {\n        return false;\n    }\n    \
+             return true;"
+        ),
+        "no pool, an index that names no lent slot and a body that lies elsewhere each answer \
+         false:\n{framed}"
+    );
+    let lies = c11_function(
+        &c11,
+        "SCE_SM_FN static bool link_events_holder_link_lies_in(",
+    );
+    assert!(
+        lies.contains("    if (len == 0u) {\n        return true;\n    }\n")
+            && lies.ends_with(
+                "    return at >= first && (size_t)(at - first) <= room && \
+                 len <= room - (size_t)(at - first);"
+            ),
+        "a view lies in the slot where its first byte and its last do:\n{lies}"
+    );
+    assert!(
+        !c11.contains("link_events_holder_link_row_framed_gathered_keepalive("),
+        "the keepalive views nothing of the slot:\n{c11}"
+    );
+
+    // The writer copies no byte, and the entry keeps the index.
+    let writer = c11_function(
+        &c11,
+        "SCE_SM_FN static void link_events_holder_post_write_gathered(",
+    );
+    assert!(
+        writer.contains(
+            "        input->as.event.payload.tag = LINK_EVENTS_HOLDER_PAYLOAD_GATHERED_MESSAGE;\n        \
+             link_events_holder_row_make_gathered_message(\
+             &input->as.event.payload.as.gathered_message, posted->instance, posted->received,\n                \
+             posted->header);\n"
+        ) && writer.contains(
+            "        input->as.event.framed = true;\n        \
+             input->as.event.frame = posted->frame;\n        break;\n"
+        ),
+        "the entry keeps the record and the index of the frame's slot:\n{writer}"
+    );
+    assert_eq!(
+        writer.matches("input->as.event.framed = true;").count(),
+        1,
+        "the message alone holds a slot:\n{writer}"
+    );
+    assert!(
+        !c11.contains("link_events_holder_row_keep_")
+            && !c11.contains("link_events_holder_aim_kept(")
+            && !writer.contains("_wire_gathered_message"),
+        "no byte of the body is copied into the entry's slot, and none is aimed at there:\n{c11}"
+    );
+    let line = slot_input(&c11, "gathered.message");
+    assert!(
+        line.contains("), which a row of a link raises: ")
+            && line.ends_with(" bytes of text, which no entry holds"),
+        "the slot of _event.data holds nothing of the message: {line}"
+    );
+
+    // The post holds before it offers, and releases where the inbox refuses.
+    let post = c11_function(
+        &c11,
+        "SCE_SM_FN sce_link_post_t link_events_holder_post_gathered(",
+    );
+    let held_to_the_slot = "    case LINK_EVENTS_GATHERED_INBOUND_GATHERED_MESSAGE:\n        \
+         if (!link_events_holder_row_fits_gathered_message(received, header)) {\n            \
+         return SCE_LINK_POST_UNFIT;\n        }\n";
+    let viewed = "        if (!link_events_holder_link_row_framed_gathered_message(sm, frame, received)) {\n            \
+         return SCE_LINK_POST_UNFIT;\n        }\n        framed = true;\n        break;\n";
+    let hold = "    if (framed && !link_events_rx_pool_over_hold(sm->link_frames.gathered, frame)) {\n        \
+         return SCE_LINK_POST_UNFIT;\n    }\n    \
+         if (sce_inbox_post_with(&sm->inbox, (unsigned char *)sm->inbox_slots, \
+         sizeof(sm->inbox_slots[0]),\n            \
+         link_events_holder_post_write_gathered, &posted)) {\n        \
+         return SCE_LINK_POST_TAKEN;\n    }\n    \
+         if (framed) {\n        \
+         (void)link_events_rx_pool_over_release(sm->link_frames.gathered, frame);\n    }\n    \
+         return SCE_LINK_POST_FULL;";
+    for written in [held_to_the_slot, viewed, "    posted.frame = frame;\n"] {
+        assert!(post.contains(written), "the post writes {written}:\n{post}");
+    }
+    assert!(
+        post.ends_with(hold),
+        "the hold is taken before the input is offered, and released where the inbox has no \
+         room:\n{post}"
+    );
+    assert_eq!(
+        post.matches("framed = true;").count(),
+        1,
+        "the keepalive's post takes no hold:\n{post}"
+    );
+
+    // A link that receives into no pool is posted as it was.
+    let plain = c11_of(reader());
+    for unwritten in [
+        "framed",
+        "link_frames",
+        "_link_lies_in(",
+        "_frame_end(",
+        "sce_slot_index_t frame",
+    ] {
+        assert!(
+            !plain.contains(unwritten),
+            "a machine whose link has no receive pool writes no {unwritten}:\n{plain}"
+        );
+    }
+    assert!(
+        plain.contains(
+            "sce_link_post_t link_events_reader_post_stream(link_events_reader_t *sm, \
+             sce_slot_index_t instance,\n        \
+             const link_events_stream_received_t *received, const stream_header_frame_t *header);\n"
+        ) && plain.contains("link_events_reader_row_keep_stream_message("),
+        "and keeps the bytes of a lent body in the entry's slot:\n{plain}"
+    );
+}
+
+/// docs/adr/0111, amendment of 2026-12-08, "where a C11 entry holds its
+/// frame's slot, and where it lets go": the post takes the one hold of an
+/// event, which moves with the entry and is released once where the entry
+/// ends. A queue keeps no event that does not say of a slot what its record
+/// does, releases what it has no room for and what it drops, and hands its
+/// hold on with the entry it pops. A view of a holder carries no hold but the
+/// view of an input the inbox held. The machine releases the slot of its
+/// current external event when the macrostep is complete, before it drains
+/// the inbox, with the record its readers read unbound first; and `_destroy`
+/// releases what the queue, the current event and the inbox still hold.
+///
+/// Red if a place an entry ends keeps the hold (a slot never returns to the
+/// pool), if a copy of an entry takes the hold with it (a slot is released
+/// twice), if the record stays bound to a slot the pool took back, or if the
+/// release follows the drain that takes the next event.
+#[test]
+fn a_c11_entry_that_holds_its_frame_s_slot_releases_it_once_where_it_ends() {
+    let c11 = c11_of(holder());
+    let whole = c11_function(
+        &c11,
+        "SCE_SM_FN static bool link_events_holder_event_frame_whole(",
+    );
+    assert!(
+        whole.ends_with(
+            "    switch (src->payload.tag) {\n    \
+             case LINK_EVENTS_HOLDER_PAYLOAD_GATHERED_MESSAGE:\n        \
+             return src->framed;\n    \
+             default:\n        return !src->framed;\n    }"
+        ),
+        "an event of the message holds, and no other does:\n{whole}"
+    );
+    let release = c11_function(
+        &c11,
+        "SCE_SM_FN static void link_events_holder_frame_release(",
+    );
+    assert!(
+        release.contains(
+            "    case LINK_EVENTS_HOLDER_PAYLOAD_GATHERED_MESSAGE:\n        \
+             if (sm->link_frames.gathered != NULL) {\n            \
+             (void)link_events_rx_pool_over_release(sm->link_frames.gathered, frame);\n        }\n        \
+             break;\n"
+        ),
+        "the hold is released in the pool of the event's link:\n{release}"
+    );
+    let held = c11_function(
+        &c11,
+        "SCE_SM_FN static void link_events_holder_held_frame_end(",
+    );
+    assert!(
+        held.ends_with(
+            "    if (held->framed) {\n        held->framed = false;\n        \
+             link_events_holder_frame_release(sm, &held->payload, held->frame);\n    }"
+        ),
+        "a holder that let go holds none:\n{held}"
+    );
+
+    // The queues.
+    let keep = c11_function(
+        &c11,
+        "SCE_SM_FN static SCE_C_UNUSED bool link_events_holder_event_keep(",
+    );
+    let refused = keep
+        .find(
+            "    if (!link_events_holder_event_frame_whole(src)) {\n        return false;\n    }\n",
+        )
+        .expect("an entry is kept of an event that says what its record does");
+    assert!(
+        refused
+            < keep
+                .find("link_events_holder_event_keep_members(dst, src);")
+                .expect("the entry keeps the members"),
+        "the event is refused before the entry is written:\n{keep}"
+    );
+    let members = c11_function(
+        &c11,
+        "SCE_SM_FN static SCE_C_UNUSED void link_events_holder_event_keep_members(",
+    );
+    assert!(
+        members.contains("    dst->framed = src->framed;\n    dst->frame = src->frame;\n"),
+        "the hold moves with the event:\n{members}"
+    );
+    let push = c11_function(&c11, "SCE_SM_FN static void event_queue_push(");
+    assert_eq!(
+        push.matches("        link_events_holder_event_frame_end(sm, evt);\n")
+            .count(),
+        2,
+        "an event the queue has no room for, and one it refuses, each end there:\n{push}"
+    );
+    let drop = c11_function(&c11, "SCE_SM_FN static void event_queue_drop(");
+    assert!(
+        drop.contains("    link_events_holder_held_frame_end(sm, &q->buf[q->head]);\n"),
+        "an entry dropped releases what it holds:\n{drop}"
+    );
+    let pop = c11_function(&c11, "SCE_SM_FN static bool event_queue_pop(");
+    assert!(
+        pop.contains(
+            "    link_events_holder_held_frame_end(sm, out);\n    \
+             *out = q->buf[q->head];\n    \
+             q->buf[q->head].framed = false;\n"
+        ),
+        "the hold moves to the holder the entry is popped into:\n{pop}"
+    );
+
+    // A view carries no hold but the one of an input the inbox held.
+    let view = c11_function(
+        &c11,
+        "SCE_SM_FN static SCE_C_UNUSED link_events_holder_event_with_meta_t \
+         link_events_holder_event_view(",
+    );
+    assert!(
+        view.contains("    view.framed = false;\n    view.frame = src->frame;\n"),
+        "a view of a holder takes no hold with it:\n{view}"
+    );
+    let apply = c11_function(&c11, "SCE_SM_FN static void apply_inbox_input(");
+    assert!(
+        apply.contains(
+            "        view.framed = input->as.event.framed;\n        \
+             link_events_holder_raise_external(sm, &view);\n"
+        ),
+        "the input's hold is handed on to the queue:\n{apply}"
+    );
+    assert_eq!(
+        c11.matches("view.framed = input->as.event.framed;").count(),
+        1,
+        "and no other view hands one on:\n{c11}"
+    );
+
+    // The end of the macrostep, before the drain that takes the next event.
+    let ended = c11_function(
+        &c11,
+        "SCE_SM_FN static void link_events_holder_current_frame_end(",
+    );
+    assert!(
+        ended.ends_with(
+            "    if (!sm->current_external.framed) {\n        return;\n    }\n    \
+             if (sm->pending_payload.tag == sm->current_external.payload.tag) {\n        \
+             sm->pending_payload.tag = LINK_EVENTS_HOLDER_PAYLOAD_NONE;\n        \
+             sm->event_data = link_events_holder_event_data_of(&sm->pending_payload);\n    }\n    \
+             link_events_holder_held_frame_end(sm, &sm->current_external);"
+        ),
+        "the record is unbound, and then the slot released:\n{ended}"
+    );
+    let loops = c11
+        .match_indices("run_main_event_loop(link_events_holder_t *sm) {")
+        .map(|(at, _)| at)
+        .collect::<Vec<_>>();
+    assert!(
+        !loops.is_empty(),
+        "the machine runs a main event loop:\n{c11}"
+    );
+    for at in &loops {
+        let body = &c11[*at..];
+        let body = &body[..body.find("\n}\n").expect("the loop ends")];
+        let completed = body
+            .find("process_internal_queue(sm);")
+            .expect("the loop completes the macrostep");
+        let released = body
+            .find("        link_events_holder_current_frame_end(sm);\n")
+            .expect("the loop releases the slot of the event it took");
+        let drained = body
+            .find("drain_inbox(sm);")
+            .expect("the loop drains the inbox");
+        assert!(
+            completed < released && released < drained,
+            "the slot is released once the macrostep is complete, before the inbox is \
+             drained:\n{body}"
+        );
+        assert_eq!(
+            body.matches("link_events_holder_current_frame_end(sm);")
+                .count(),
+            1,
+            "once a turn of the loop:\n{body}"
+        );
+    }
+
+    // The machine's destruction.
+    let all = c11_function(
+        &c11,
+        "SCE_SM_FN static void link_events_holder_held_frames_end(",
+    );
+    assert!(
+        all.contains(
+            "    while (sm->external_queue.count != 0u) {\n        \
+             event_queue_drop(sm, &sm->external_queue);\n    }\n    \
+             link_events_holder_current_frame_end(sm);\n"
+        ) && all.contains(
+            "        if (sm->inbox_taken.kind == LINK_EVENTS_HOLDER_INBOX_EXTERNAL_EVENT) {\n            \
+             link_events_holder_held_frame_end(sm, &sm->inbox_taken.as.event);\n        }\n"
+        ),
+        "the queue, the current event and each input of the inbox:\n{all}"
+    );
+    let destroy = c11_function(&c11, "SCE_SM_FN void link_events_holder_destroy(");
+    assert!(
+        destroy.contains("    link_events_holder_held_frames_end(sm);\n"),
+        "the machine's destruction releases what it still holds:\n{destroy}"
+    );
+    assert_eq!(
+        c11.matches("link_events_holder_current_frame_end(sm);")
+            .count(),
+        loops.len() + 1,
+        "the loop and the destruction, and nothing else, end the current event's hold:\n{c11}"
+    );
+}
+
 /// docs/adr/0086, section 8, item 8: the coupling of a link is the one
 /// producer of the events it raises whose delivery is read, and it hands the
 /// machine the record. So the door of a machine whose own readers read typed

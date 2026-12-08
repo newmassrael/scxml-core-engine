@@ -25,7 +25,7 @@ use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::expr::{self, ExprTarget};
 use crate::forge::expression_site::ExpressionSite;
 use crate::forge::link_rows::{RefusalCodecs, NO_ROW_PATH};
-use crate::forge::model::{BackpressurePolicy, CachePolicy, LinkModel, SceType};
+use crate::forge::model::{BackpressurePolicy, LinkModel, SceType};
 use crate::forge::types::InferredType;
 use crate::generator::Language;
 
@@ -669,15 +669,15 @@ pub(super) fn resolve(
             .map(|pool| tx_pool_of(pool, imports, lang, options))
     };
 
-    // docs/adr/0111, amendment of 2026-12-08: a link that injects nothing
-    // gathers no frame.
-    let rx_pool = if inbound_rows.is_empty() {
-        None
-    } else {
-        m.rx_pool
-            .as_deref()
-            .and_then(|pool| rx_pool_of(pool, imports, lang, options))
-    };
+    // docs/adr/0111, amendment of 2026-12-08: the pool the link gathers its
+    // frames in, by the rule a machine that imports the link reads too.
+    let rx_pool = crate::forge::link_rows::gathers_in(m, |alias| {
+        imports
+            .iter()
+            .find(|imp| imp.alias == alias && imp.kind == "buffer-pool")
+            .and_then(|imp| imp.buffer_pool_cache_policy)
+    })
+    .and_then(|pool| rx_pool_of(pool, imports, lang, options));
 
     let batching = match m.tx.stages {
         Some(stages) => {
@@ -921,11 +921,10 @@ fn tx_pool_of(
 }
 
 /// The pool `pool` names as the receive path gathers frames into it
-/// (docs/adr/0111, amendment of 2026-12-08): the pool the link imports under
-/// that alias, when a call may fill its slots. `None` for a pool the link
-/// does not import, whose cache policy it cannot read, and for one that
-/// maintains a cache: `rx_complete` invalidates the lines of such a slot,
-/// which loses what a call wrote, so its slots are a bus master's to fill.
+/// (docs/adr/0111, amendment of 2026-12-08): the buffer pool the link imports
+/// under that alias, which
+/// [`gathers_in`](crate::forge::link_rows::gathers_in) answered a call may
+/// fill; `None` for an alias the link imports no buffer pool under.
 fn rx_pool_of(
     pool: &str,
     imports: &[ImportContext],
@@ -935,9 +934,6 @@ fn rx_pool_of(
     let import = imports
         .iter()
         .find(|imp| imp.alias == pool && imp.kind == "buffer-pool")?;
-    if import.buffer_pool_cache_policy? == CachePolicy::Maintain {
-        return None;
-    }
     let name = import.document_name.as_str();
     let identity = super::forge_import_identity(name, &lang, true, options);
     let prefix = filters::to_snake_case(name.to_string());

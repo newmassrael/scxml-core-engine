@@ -2455,8 +2455,9 @@ the C11 decode to mean what the Rust one does, and that is decided here, before 
 ## Amendment, 2026-12-08: where a C11 entry holds its frame's slot, and where it lets go
 
 The two amendments before this one decide that the entry of a row whose byte string is a view of the frame keeps the
-index beside the record and holds the slot, and name the places the hold ends. Writing step (b) met six choices they
-leave open. They are decided here, before the code.
+index beside the record and holds the slot, and name the places the hold ends. Writing step (b) met choices they
+leave open. They are decided here, before the code; the two about a view and about the entry's slot were met in
+the code and are recorded with it.
 
 - **An entry says whether it holds.** A C11 event is made zeroed, and a zeroed index names a slot: the first slot of a
   pool, at the generation of its first lending. So the entry keeps a flag beside the index (`framed`, `frame`), false
@@ -2480,14 +2481,27 @@ leave open. They are decided here, before the code.
   index and each byte string of the value lies in that slot. Any other post of such a row is not taken
   (`SCE_LINK_POST_UNFIT`): one made before a pool is registered, one made from the pump that is handed no pool, with
   the index no slot has, and one whose value was decoded from other bytes than the slot's.
-- **Every row's post is handed the index.** `<machine>_post_<link>` of a link that receives into its rx-pool takes
-  the frame's index after the instance's handle, for every row, in the order `<link>_inject_over_fn` hands them, so
-  a host's inject hands its arguments on. A row that holds nothing does not read it. `<machine>_receive_<link>` is
-  as it was: under the drive the delivery's hold covers the call.
+- **The post of a link one of whose rows holds is handed the index.** `<machine>_post_<link>` of a link that
+  receives into its rx-pool, one of whose rows views its frame, takes the frame's index after the instance's handle,
+  for every row of that link, in the order `<link>_inject_over_fn` hands them, so a host's inject hands its arguments
+  on; and the machine has `<machine>_register_link_frames_<link>`. A row that holds nothing does not read the index.
+  A link none of whose rows holds, since no codec of its rows lends or the machine's own readers read the text of
+  every event, is posted as a link with no pool is, with no index and no registration: its entries would keep
+  nothing of a slot. `<machine>_receive_<link>` is as it was: under the drive the delivery's hold covers the call.
+- **A view takes no hold with it.** The machine reads what its holders hold through views (docs/adr/0086, section
+  8.5 (d)), and whoever keeps a view copies it. So a view of a holder says it holds nothing, and an event queued from
+  one is refused as an event no post made. The one view that hands a hold on is that of an input the inbox held, to
+  the entry of the external queue that keeps it.
+- **The entry's slot of `_event.data` holds nothing of such a row.** The record, the index and the flag are the
+  entry; the table of docs/adr/0086, section 8, item 8 gains the row.
 - **A C11 machine is made in storage its host holds.** `_init` and `_restore` construct a machine and read nothing
   of what the storage held, so neither can release what a machine there held. The rx-pool amendment's "a restore
   empties the queue it replaces, releasing what it held" is, in C11, the host's `_destroy` of the machine it
   replaces, as it is for everything else a C11 machine owns. The pool is registered once, before the first post, and
   stands until the machine is destroyed. It stands, with the inbox, in the part of the machine a child session
   started again in the same slot keeps (docs/adr/0084), so an input posted to the session that ended is released by
-  the one that follows it.
+  the one that follows it. `_destroy` takes each input the inbox holds when it is called, since an input is read
+  nowhere but out of the inbox, and releases the slot of one that holds, as a machine with a script engine takes
+  each to free its text. What this leaves: a post made to a child's slot after its session was destroyed, in a slot
+  no session is started in again, keeps its hold, since nothing takes that inbox again. A host ends its posts to a
+  session before the tree that holds it is destroyed.

@@ -15,7 +15,10 @@
 #   data past the slot is dropped with no count.
 #
 # The queue's push is emitted by the template, which the build reads at
-# generation time, so the template is the target.
+# generation time, so the template is the target. Each anchor spans the lines
+# the template writes between the test and the refusal for a machine whose
+# posted event holds a slot of a receive pool (docs/adr/0111, D4), which this
+# machine is not: the mutant's generated text differs in the refusal alone.
 #
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
@@ -26,8 +29,8 @@ mutation_oracles backends/c/tests/integration/test_untyped_data_by_name.c
 
 mutation_case "a refused event is counted but not named" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     "    if (!{{ csym_prefix }}{{ model.name }}_event_keep(&q->buf[q->tail], evt)) {\n        refuse_event_data(sm, &evt->event);\n",
-     "    if (!{{ csym_prefix }}{{ model.name }}_event_keep(&q->buf[q->tail], evt)) {\n        refuse_event_data(sm, NULL);\n")
+     "    if (!{{ csym_prefix }}{{ model.name }}_event_keep(&q->buf[q->tail], evt)) {\n{% if link_coupling and link_coupling.framed %}\n        {{ csym_prefix }}{{ model.name }}_event_frame_end(sm, evt);\n{% endif %}\n        refuse_event_data(sm, &evt->event);\n",
+     "    if (!{{ csym_prefix }}{{ model.name }}_event_keep(&q->buf[q->tail], evt)) {\n{% if link_coupling and link_coupling.framed %}\n        {{ csym_prefix }}{{ model.name }}_event_frame_end(sm, evt);\n{% endif %}\n        refuse_event_data(sm, NULL);\n")
 PY
 
 # The push is the only caller `refuse_event_data` and `sm` have on a machine
@@ -37,6 +40,6 @@ PY
 # so the mutant builds and the drop is what the test meets.
 mutation_case "data past the slot is dropped with no count" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     "    if (!{{ csym_prefix }}{{ model.name }}_event_keep(&q->buf[q->tail], evt)) {\n        refuse_event_data(sm, &evt->event);\n        return;\n",
-     "    if (!{{ csym_prefix }}{{ model.name }}_event_keep(&q->buf[q->tail], evt)) {\n        (void)sm;\n        (void)refuse_event_data;\n        return;\n")
+     "    if (!{{ csym_prefix }}{{ model.name }}_event_keep(&q->buf[q->tail], evt)) {\n{% if link_coupling and link_coupling.framed %}\n        {{ csym_prefix }}{{ model.name }}_event_frame_end(sm, evt);\n{% endif %}\n        refuse_event_data(sm, &evt->event);\n        return;\n",
+     "    if (!{{ csym_prefix }}{{ model.name }}_event_keep(&q->buf[q->tail], evt)) {\n{% if link_coupling and link_coupling.framed %}\n        {{ csym_prefix }}{{ model.name }}_event_frame_end(sm, evt);\n{% endif %}\n        (void)sm;\n        (void)refuse_event_data;\n        return;\n")
 PY

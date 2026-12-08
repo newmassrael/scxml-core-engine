@@ -45,9 +45,9 @@ use std::path::{Path, PathBuf};
 use crate::forge::codec_roles::{self, ElementId, Role};
 use crate::forge::error::{ForgeError, GenerateError, ImportError, Located, ValidationError};
 use crate::forge::model::{
-    BitSize, CodecEncoding, CodecField, CodecModel, EnumModel, EnumRef, EnumVariant,
-    EventSchemaModel, FlagInput, ForgeDocument, ForgeImport, ForgeKind, LinkInboundEvent,
-    LinkModel, LinkRowInput, SceType,
+    BitSize, BufferPoolModel, CachePolicy, CodecEncoding, CodecField, CodecModel, EnumModel,
+    EnumRef, EnumVariant, EventSchemaModel, FlagInput, ForgeDocument, ForgeImport, ForgeKind,
+    LinkInboundEvent, LinkModel, LinkRowInput, SceType,
 };
 use crate::forge::value_type::{Bound, ScopedRecord, TypeScope, ValueType};
 use crate::model::{
@@ -529,6 +529,22 @@ fn read_codec(dir: &Path, imports: &[ForgeImport], alias: &str) -> Option<ReadCo
     })
 }
 
+/// The buffer pool `alias` names among `imports`, which resolve against
+/// `dir`, read; `None` where no buffer-pool import has the alias or its
+/// document cannot be read as a buffer pool.
+fn read_pool(dir: &Path, imports: &[ForgeImport], alias: &str) -> Option<BufferPoolModel> {
+    let import = imports
+        .iter()
+        .find(|import| import.alias == alias && import.kind == ForgeKind::BufferPool)?;
+    let parsed = crate::forge::import_source::imported(dir, import)
+        .ok()?
+        .parsed?;
+    match parsed.document {
+        ForgeDocument::BufferPool(pool) => Some(pool),
+        _ => None,
+    }
+}
+
 /// The derived records of the record views read so far, each made once.
 #[derive(Default)]
 struct Views {
@@ -844,6 +860,10 @@ struct LinkRows {
     /// The events of `events` whose value a C11 link hands on as the value
     /// that borrows its byte string ([`c11_value_is_lent`]).
     lent: Vec<String>,
+    /// The name the document of the pool the link's instances gather their
+    /// frames in gives itself, where the link is pumped over one
+    /// ([`gathers_in`]).
+    frames_pool: Option<String>,
     /// The name the document of the link's framer gives itself, where the link
     /// declares rows.
     framer: String,
@@ -919,6 +939,33 @@ pub(crate) fn c11_value_is_lent(
         && rows.all(|row| row.each.is_none() && row.decode.as_deref().is_some_and(&lends))
 }
 
+/// The pool the instances of `link` gather their frames in (docs/adr/0111,
+/// amendment of 2026-12-08, "a link with an rx-pool lends its frame's slot to
+/// the events it posts"): the alias its `<sce:rx-pool ref>` names, where the
+/// link declares a row to hand a frame to, imports the pool as a buffer pool,
+/// and a call may fill that pool's slots. `policy` answers the cache policy of
+/// the buffer pool the link imports under an alias, and none for an alias it
+/// imports no buffer pool under.
+///
+/// None for a link that injects nothing, which gathers no frame; for a pool
+/// the link does not import, whose cache policy it cannot read; and for a pool
+/// that maintains a cache: `rx_complete` invalidates the lines of such a slot,
+/// which loses what a call wrote, so its slots are a bus master's to fill.
+///
+/// The link's generation, which writes the pump over the pool by it, and a
+/// machine that imports the link, whose posted event holds the slot that pump
+/// hands it, both read it here.
+pub(crate) fn gathers_in(
+    link: &LinkModel,
+    policy: impl Fn(&str) -> Option<CachePolicy>,
+) -> Option<&str> {
+    if link.inbound.is_empty() {
+        return None;
+    }
+    let pool = link.rx_pool.as_deref()?;
+    (policy(pool)? != CachePolicy::Maintain).then_some(pool)
+}
+
 /// What a machine's own imports give the typing of a link it imports: the
 /// record a handle is, under the alias it holds it by, and the records
 /// `sce:std/link/opened.scxml`, `sce:std/link/link_refusal.scxml` and
@@ -951,6 +998,7 @@ fn link_rows(
         rows: Vec::new(),
         events: Vec::new(),
         lent: Vec::new(),
+        frames_pool: None,
         framer: String::new(),
         refusal: None,
         signal: None,
@@ -975,6 +1023,14 @@ fn link_rows(
         ))
     })?;
     out.framer.clone_from(&framer.model.name);
+    // docs/adr/0111, amendment of 2026-12-08: the pool the link is pumped
+    // over, read once and held to the rule the link's own generation reads.
+    out.frames_pool = link
+        .rx_pool
+        .as_deref()
+        .and_then(|alias| read_pool(dir, imports, alias))
+        .filter(|pool| gathers_in(link, |_| Some(pool.cache_policy)).is_some())
+        .map(|pool| pool.name);
     let mut values: Vec<(String, RowValue)> = Vec::new();
     // docs/adr/0111, amendment of 2026-12-08: the codecs a row decodes by whose
     // C11 decode lends a byte string, each by the alias the link imports it
@@ -1583,6 +1639,7 @@ pub fn type_rows(
         }
         model.link_kinds[index].rows = read.events;
         model.link_kinds[index].lent_rows = read.lent;
+        model.link_kinds[index].frames_pool = read.frames_pool;
         model.link_kinds[index].framer = read.framer;
         if let Some(((path, held), codecs)) = named {
             model
@@ -1688,8 +1745,8 @@ fn refusal(link: &str, alias: &str, untyped: Untyped) -> ForgeError {
 
 #[cfg(test)]
 mod tests {
-    use super::c11_value_is_lent;
-    use crate::forge::model::{ForgeDocument, LinkModel};
+    use super::{c11_value_is_lent, gathers_in};
+    use crate::forge::model::{CachePolicy, ForgeDocument, LinkModel};
 
     /// A link whose framer is `frame` and whose rows are `rows`.
     fn link(rows: &str) -> LinkModel {
@@ -1766,6 +1823,49 @@ mod tests {
         assert!(
             !c11_value_is_lent(&rows, "unraised", |_| true),
             "an event no row raises has no value"
+        );
+    }
+
+    /// docs/adr/0111, amendment of 2026-12-08, "a link with an rx-pool lends
+    /// its frame's slot to the events it posts": a link gathers its frames in
+    /// the pool its `<sce:rx-pool>` names where it declares a row, imports the
+    /// pool as a buffer pool and a call may fill the pool's slots. Red if a
+    /// link that injects nothing, one that names no pool, one whose pool is no
+    /// buffer pool it imports, or one whose pool maintains a cache is said to
+    /// gather: the link would be written a pump over a pool it cannot fill,
+    /// and a machine that imports it a post that holds a slot no pump hands it.
+    #[test]
+    fn a_link_gathers_in_the_pool_it_names_where_a_call_may_fill_its_slots() {
+        let row = r##"    <sce:inbound event="one.message" when="decoded.kind === 1" decode="message"/>"##;
+        let mut pooled = link(row);
+        pooled.rx_pool = Some("pool".to_string());
+        let policy = |held: CachePolicy| move |alias: &str| (alias == "pool").then_some(held);
+        assert_eq!(gathers_in(&pooled, policy(CachePolicy::None)), Some("pool"));
+        assert_eq!(
+            gathers_in(&pooled, policy(CachePolicy::NonCacheable)),
+            Some("pool")
+        );
+        assert_eq!(
+            gathers_in(&pooled, policy(CachePolicy::Maintain)),
+            None,
+            "the lines of a slot that maintains a cache are invalidated when a receive completes"
+        );
+        assert_eq!(
+            gathers_in(&pooled, |_| None),
+            None,
+            "a pool the link imports no buffer pool under has no policy to read"
+        );
+        assert_eq!(
+            gathers_in(&link(row), policy(CachePolicy::None)),
+            None,
+            "a link that names no pool gathers in none"
+        );
+        let mut silent = pooled.clone();
+        silent.inbound.clear();
+        assert_eq!(
+            gathers_in(&silent, policy(CachePolicy::None)),
+            None,
+            "a link that injects nothing gathers no frame"
         );
     }
 }

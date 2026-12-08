@@ -1264,7 +1264,8 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    | Input | What the slot holds of it | Builds |
    |---|---|---|
    | an event a transition takes, a host-run invocation's result, an end of a host handle, the open of a link's instance, a reason, a send's data, the data of an event no schema declares | its text, `J` bytes and the NUL | every build |
-   | a row of a link whose record lends a byte string | the bytes and their NUL: the sum of the bounds of the byte strings the record lends, and one | one with an inbox |
+   | a row of a link whose record lends a byte string that is a view of its frame, on a link pumped over its `<sce:rx-pool>` (ADR 0111, D4, amendments of 2026-12-08) | nothing: the entry keeps the record, the index of the frame's slot and its hold of it, and the bytes stay in the pool's slot | none |
+   | any other row of a link whose record lends a byte string | the bytes and their NUL: the sum of the bounds of the byte strings the record lends, and one | one with an inbox |
    | any other row of a link, the event a link's refusals are posted as, the event a link signals its backpressure by | nothing: the record is the entry's payload | none |
    | any of the three, in a machine whose own readers read the text of every event (a script engine, an autoforwarded child) | its text, which the coupling writes | every build |
 
@@ -1317,7 +1318,9 @@ the encoder, and ADR 0085's domain bump starts signing with it.**
    What removes it is the structure ADR 0111, D2 decided and neither lane has built, a link with an
    `<sce:rx-pool>` whose posted event holds its frame's slot (D4), so that an entry is "a handle and a header, not
    a frame". That is the next step of the receive coupling. A switch is still not added: it would state in a build
-   flag what the pool makes unnecessary, and would stay behind as a second way to say it.
+   flag what the pool makes unnecessary, and would stay behind as a second way to say it. The C11 lane has built it
+   (ADR 0111, amendment of 2026-12-08, "where a C11 entry holds its frame's slot, and where it lets go"): the first
+   row of the table above, for a row whose codec lends its byte string.
 
    **Other lanes.** Rust, the other lane that couples a link, holds this already: its entry is the event with its
    payload, the record a post made (`InboxInput::external_typed`), its byte strings in the bounded type of the

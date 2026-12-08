@@ -971,6 +971,16 @@ pub struct C11CouplingRow {
     /// The most bytes an entry keeps of them: the sum of their bounds
     /// ([`c11_lent_max_len`]).
     pub lent_max_len: u64,
+    /// An entry of the event holds the slot of the receive pool its frame is
+    /// in ([`c11_frame_held`]): a post keeps the record with its views aimed
+    /// at that slot, the slot's index beside it, and no byte in the entry's
+    /// own slot.
+    pub framed: bool,
+    /// The statements by which a post holds each byte string of the value in
+    /// `received` to the slot `slot` its frame is in ([`c11_within`]), a byte
+    /// string that lies elsewhere a `return false;`; empty for a row whose
+    /// entry holds no slot.
+    pub within: String,
 }
 
 /// A byte string a C11 machine is lent ([`c11_lent_bytes`]): the field of the
@@ -1071,6 +1081,49 @@ fn c11_lent(out: &str, input: &str, max: u32, pad: &str, viewed: bool) -> C11Mad
         writes: format!("{pad}{out}.data = {data};\n{pad}{out}.len = {len};\n"),
         texts: false,
     }
+}
+
+/// The link whose receive pool an entry of `event` holds a slot of in the C11
+/// machine `model` (docs/adr/0111, amendments of 2026-12-08): the link is
+/// pumped over its rx-pool ([`LinkKind::frames_pool`]), it hands the event's
+/// value on as the value that borrows ([`LinkKind::lent_rows`]), so each byte
+/// string the record lends ([`c11_lent_bytes`]) is a view of the frame in the
+/// slot, and the machine's own readers read an event's typed data alone. A
+/// post of such an event takes a hold of the slot, and the entry is the record
+/// and the slot's index.
+///
+/// None for any other event: a row of a link that receives into no pool, a row
+/// whose value owns its bytes (the framer's own value, a codec whose decode
+/// lends nothing), whose views are of the delivery's copy, a row whose record
+/// lends nothing, and every event of a machine whose own readers read the text
+/// of an event's data, which a post writes into the entry's slot. A post keeps
+/// such a row as on a link with no pool.
+///
+/// The coupling, which writes the post, and the slot of `_event.data`, which
+/// holds nothing of such an event ([`crate::forge::generator::c11_data_slot`]),
+/// both read it here.
+pub(crate) fn c11_frame_held<'m>(model: &'m SCXMLModel, event: &str) -> Option<&'m LinkKind> {
+    if crate::forge::generator::c11_reads_event_wire(model)
+        || c11_lent_bytes(model, event).is_empty()
+    {
+        return None;
+    }
+    model
+        .link_kinds
+        .iter()
+        .find(|kind| kind.frames_pool.is_some() && kind.lent_rows.iter().any(|lent| lent == event))
+}
+
+/// The statement by which a post of the machine `sm` holds the byte string
+/// the link's value views at `input` to the slot its frame is in, `slot`, the
+/// span the pool answers of the frame's index (docs/adr/0111, amendment of
+/// 2026-12-08, "The views are held to the slot"): an entry keeps the view past
+/// the post, and holds that slot alone for it.
+fn c11_within(sm: &str, input: &str, pad: &str) -> String {
+    format!(
+        "{pad}if (!{sm}_link_lies_in(slot.ptr, slot.len, {input}.data, {input}.len)) {{\n{pad}    return \
+         false;\n{pad}}}\n"
+    )
 }
 
 /// The refusals of a link, as a C11 machine's coupling makes the record of the
@@ -1175,6 +1228,39 @@ pub struct C11CouplingKind {
     /// `signal-event`: an event of a row the inbox has no room for is counted
     /// in the tally of its instance, and the machine is told the count.
     pub signal: Option<C11CouplingSignal>,
+    /// The pool the link's instances receive into, where an entry of one of
+    /// its rows holds its frame's slot ([`C11CouplingRow::framed`]): the host
+    /// registers it with the machine, and the link's post is handed each
+    /// frame's index.
+    pub frames: Option<C11CouplingFrames>,
+}
+
+/// The receive pool of a link whose posted events hold their frame's slot in a
+/// C11 machine (docs/adr/0111, D4), as the machine names its lending form.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct C11CouplingFrames {
+    /// The prefix of the pool's functions and types, whose lending form is
+    /// `<pool>_over_t`.
+    pub pool: String,
+    /// The line that includes the header of the pool's lending form,
+    /// `<pool>_over.h`.
+    pub include: String,
+    /// The type of the function the link's pump over the pool injects an event
+    /// through, which hands each event the index of its frame's slot.
+    pub inject: String,
+}
+
+/// A row of a link whose entry in a C11 machine holds its frame's slot
+/// ([`c11_frame_held`]), as the machine releases that slot where the entry
+/// ends.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct C11CouplingFramed {
+    /// The tag of the event's data.
+    pub tag: String,
+    /// The name of the link's member among the pools the host registered.
+    pub link: String,
+    /// The prefix of the pool's functions ([`C11CouplingFrames::pool`]).
+    pub pool: String,
 }
 
 /// An event a C11 machine's coupling raises whose data a step of its run trace
@@ -1233,6 +1319,9 @@ pub struct C11Coupling {
     /// (docs/adr/0086, section 8, item 8). None for a machine whose own
     /// readers read the text, whose post keeps such a row as that text.
     pub kept: Vec<C11CouplingKept>,
+    /// The rows whose entry holds its frame's slot, in the order of the links
+    /// and their rows; none of them is among `kept`.
+    pub framed: Vec<C11CouplingFramed>,
 }
 
 /// What a C11 coupling makes a value of the machine's with: the statements
@@ -1328,6 +1417,9 @@ pub fn c11_coupling(
             // docs/adr/0111, amendment of 2026-12-08: the link hands this
             // event's value on as the value that borrows its byte string.
             let viewed = kind.lent_rows.contains(event);
+            // docs/adr/0111, D4: an entry of this event holds its frame's slot.
+            let framed = c11_frame_held(model, event).is_some();
+            let mut within = String::new();
             let alias = row_alias(event);
             let record = model
                 .imported_type_scope
@@ -1362,7 +1454,12 @@ pub fn c11_coupling(
                             crate::filters::to_snake_case(id.clone())
                         );
                         made.push(match c11_lends(id, ty) {
-                            Some(max) => c11_lent(&out, &input, max, "    ", viewed),
+                            Some(max) => {
+                                if framed {
+                                    within.push_str(&c11_within(&sm, &input, "    "));
+                                }
+                                c11_lent(&out, &input, max, "    ", viewed)
+                            }
                             None => maker.made(ty, &out, &input, 0, "    ").map_err(field_of)?,
                         });
                     }
@@ -1385,6 +1482,8 @@ pub fn c11_coupling(
                 lent_max_len: c11_lent_max_len(&lent),
                 lent,
                 member,
+                framed,
+                within,
             });
         }
         let refusal = match &kind.refused {
@@ -1396,6 +1495,18 @@ pub fn c11_coupling(
             }
             None => None,
         };
+        let frames = kind
+            .frames_pool
+            .as_deref()
+            .filter(|_| rows.iter().any(|row| row.framed))
+            .map(|pool| {
+                let pool = crate::filters::to_snake_case(pool.to_string());
+                C11CouplingFrames {
+                    include: format!("#include \"{pool}_over.h\""),
+                    inject: format!("{link}_inject_over_fn"),
+                    pool,
+                }
+            });
         kinds.push(C11CouplingKind {
             alias: kind.alias.clone(),
             name: crate::filters::to_c11_lower_ident(kind.alias.as_str().into()),
@@ -1412,6 +1523,7 @@ pub fn c11_coupling(
                 .map(|event| maker.signal(event))
                 .transpose()
                 .map_err(unmade)?,
+            frames,
         });
     }
     let wire = crate::forge::generator::c11_reads_event_wire(model);
@@ -1455,7 +1567,7 @@ pub fn c11_coupling(
         kinds
             .iter()
             .flat_map(|kind| &kind.rows)
-            .filter(|row| !row.lent.is_empty())
+            .filter(|row| !row.lent.is_empty() && !row.framed)
             .map(|row| C11CouplingKept {
                 tag: row.tag.clone(),
                 member: row.member.clone(),
@@ -1463,12 +1575,28 @@ pub fn c11_coupling(
             })
             .collect()
     };
+    let framed = kinds
+        .iter()
+        .flat_map(|kind| {
+            kind.frames.iter().flat_map(move |frames| {
+                kind.rows
+                    .iter()
+                    .filter(|row| row.framed)
+                    .map(move |row| C11CouplingFramed {
+                        tag: row.tag.clone(),
+                        link: kind.name.clone(),
+                        pool: frames.pool.clone(),
+                    })
+            })
+        })
+        .collect();
     Ok((!kinds.is_empty()).then_some(C11Coupling {
         kinds,
         texts,
         wire,
         traced,
         kept,
+        framed,
     }))
 }
 
@@ -1887,12 +2015,100 @@ impl C11Maker<'_> {
 #[cfg(test)]
 mod tests {
     use super::{
-        c11_lends, c11_lent, c11_lent_max_len, lent_made, lent_member, made,
-        refusal_fields_are_made, signal_fields_are_made, C11LentBytes, C11Maker, LentMember,
-        RustCarrier, RustComposed, SCXMLModel, SceType, ValueType, CLOSES_FIELD, HEADER_FIELD,
-        LINK_FIELD, LOST_FIELD, OFFSET_FIELD, UNTOLD_FIELD,
+        c11_frame_held, c11_lends, c11_lent, c11_lent_max_len, c11_within, lent_made, lent_member,
+        made, refusal_fields_are_made, row_alias, signal_fields_are_made, C11LentBytes, C11Maker,
+        LentMember, LinkKind, RustCarrier, RustComposed, SCXMLModel, SceType, ValueType,
+        CLOSES_FIELD, HEADER_FIELD, LINK_FIELD, LOST_FIELD, OFFSET_FIELD, UNTOLD_FIELD,
     };
     use crate::forge::value_type::{Bound, ScopedRecord};
+
+    /// A machine that imports one link as `g`, whose rows raise `g.message`, a
+    /// record of an address and a body of at most 64 bytes, and `g.keepalive`,
+    /// a record of a number. `pool` is the pool the link is pumped over, and
+    /// `lent` the events whose value the link hands on as the one that borrows.
+    fn gathering(pool: Option<&str>, lent: &[&str]) -> SCXMLModel {
+        let record = |fields: &[(&str, ValueType)]| ScopedRecord {
+            fields: fields
+                .iter()
+                .map(|(id, ty)| (id.to_string(), ty.clone()))
+                .collect(),
+            ..ScopedRecord::default()
+        };
+        let mut model = SCXMLModel::default();
+        model.link_kinds.push(LinkKind {
+            alias: "g".to_string(),
+            rows: vec!["g.message".to_string(), "g.keepalive".to_string()],
+            lent_rows: lent.iter().map(|event| (*event).to_string()).collect(),
+            frames_pool: pool.map(str::to_string),
+            ..LinkKind::default()
+        });
+        model.imported_type_scope.records.insert(
+            row_alias("g.message"),
+            record(&[
+                ("address", ValueType::Scalar(SceType::Uint16)),
+                ("body", ValueType::Bytes { max: Bound::of(64) }),
+            ]),
+        );
+        model.imported_type_scope.records.insert(
+            row_alias("g.keepalive"),
+            record(&[("seq", ValueType::Scalar(SceType::Uint16))]),
+        );
+        model
+    }
+
+    /// docs/adr/0111, D4, amendments of 2026-12-08: an entry of a row's event
+    /// holds its frame's slot where the link is pumped over a pool, hands the
+    /// event's value on as the one that borrows, the record lends a byte
+    /// string, and the machine's own readers read typed data. Red if a row of
+    /// a link with no pool, a row whose value owns its bytes, a row whose
+    /// record lends nothing or a machine that reads the text of every event is
+    /// said to hold a slot: its entry would keep a view of bytes it holds no
+    /// slot for, or a slot it reads nothing of.
+    #[test]
+    fn an_entry_holds_its_frame_s_slot_where_its_record_views_the_frame_in_a_pool() {
+        let held = gathering(Some("rx_pool"), &["g.message"]);
+        assert_eq!(
+            c11_frame_held(&held, "g.message").map(|kind| kind.alias.as_str()),
+            Some("g"),
+            "the message's body is a view of the frame in the pool's slot"
+        );
+        assert!(
+            c11_frame_held(&held, "g.keepalive").is_none(),
+            "a record that lends nothing views nothing of the slot"
+        );
+        assert!(
+            c11_frame_held(&held, "g.unraised").is_none(),
+            "an event no row raises holds nothing"
+        );
+        assert!(
+            c11_frame_held(&gathering(None, &["g.message"]), "g.message").is_none(),
+            "a link that receives into no pool has no slot to hold"
+        );
+        assert!(
+            c11_frame_held(&gathering(Some("rx_pool"), &[]), "g.message").is_none(),
+            "a value that owns its bytes is the delivery's copy, not the slot"
+        );
+        let mut wire = gathering(Some("rx_pool"), &["g.message"]);
+        wire.needs_script_engine = true;
+        assert!(
+            c11_frame_held(&wire, "g.message").is_none(),
+            "a machine that reads the text of every event is posted the text"
+        );
+    }
+
+    /// docs/adr/0111, amendment of 2026-12-08, "The views are held to the
+    /// slot": the statement a post holds one byte string of the link's value
+    /// to the span of its frame's slot by. Red if it reads the value's bytes
+    /// by another spelling than the view's, or answers anything but false for
+    /// bytes that lie elsewhere.
+    #[test]
+    fn a_post_holds_a_view_to_the_span_of_its_frame_s_slot() {
+        assert_eq!(
+            c11_within("m", "received->value.ev_g_message->body", "    "),
+            "    if (!m_link_lies_in(slot.ptr, slot.len, received->value.ev_g_message->body.data, \
+             received->value.ev_g_message->body.len)) {\n        return false;\n    }\n"
+        );
+    }
 
     /// docs/adr/0111, D2: the record of the event a link signals its
     /// backpressure by is held to what a machine writes of it, the handle and
