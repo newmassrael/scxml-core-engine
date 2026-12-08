@@ -595,7 +595,7 @@ typedef struct {{ csym_prefix }}{{ model.name }}_turn_inputs {
    statechart imports that the machine receives, at its schema's DATA_MAX_LEN
    (docs/adr/0086, section 2.2){% if data_slot.inputs %}:
 {% for input in data_slot.inputs %}
-     `{{ input.event }}` ({{ input.schema }}), which {% if input.arrival == 'host_result' %}a host-run invocation completes with{% elif input.arrival == 'host_handle_end' %}the door of host handles posts{% else %}a transition takes{% endif %}: {{ input.data_max_len }} bytes
+     `{{ input.event }}` ({{ input.schema }}), which {% if input.arrival == 'host_result' %}a host-run invocation completes with{% elif input.arrival == 'host_handle_end' %}the door of host handles posts{% elif input.arrival == 'link_row' %}a row of a link raises{% else %}a transition takes{% endif %}: {{ input.data_max_len }} bytes
 {% endfor %}
 {% else %}; it receives none.
 {% endif %}
@@ -2931,9 +2931,10 @@ void {{ csym_prefix }}{{ model.name }}_raise_external({{ csym_prefix }}{{ model.
    framer's value `header`, processed now. `instance` is the handle of the
    instance, which the host opened or a dial completed. The event's record is
    made of what the pump handed on in this machine's own storage and lent to
-   the call that processes it (docs/adr/0124, D2): a text and a byte string
-   are copied into the record's buffer of their bound, and nothing of the
-   pump's is kept once the call returns. An event of an instance the link's
+   the call that processes it (docs/adr/0124, D2): the value is held to every
+   bound of the record first, a text and a byte string are then copied into
+   the record's buffer of their bound, and nothing of the pump's is kept once
+   the call returns. An event of an instance the link's
    table no longer holds when the machine takes it is discarded. Returns
    false, and processes nothing, for a NULL `received` or `header`, for a
    call made while another lends, for a machine that is not running, and for
@@ -3041,6 +3042,33 @@ uint32_t {{ csym_prefix }}{{ model.name }}_refused_inbox_posts(const {{ csym_pre
    inbox from one start to the next, so a post in flight never meets one being
    built. */
 void {{ csym_prefix }}{{ model.name }}_build_inboxes({{ csym_prefix }}{{ model.name }}_t *sm);
+{% if link_coupling %}
+{% for k in link_coupling.kinds %}
+
+/* docs/adr/0111, D2: post the event a row of an instance of the link
+   `{{ k.alias }}` raised, handed on by the instance's pump (`{{ k.received }}`)
+   with the framer's value `header`, to this machine's inbox: what
+   `_receive_{{ k.name }}` does under the drive, from any other context. The
+   event's record is made of what the pump handed on in the slot the inbox
+   keeps it in, so nothing of the pump's is read once the post returns, and
+   the machine takes the event at its next boundary, in the order the inbox
+   took it. An event of an instance the link's table no longer holds when the
+   machine takes it is discarded.
+
+   `SCE_LINK_POST_TAKEN` when the inbox took it, after which the waker
+   `_inbox_wake_with` installed is called on this context.
+   `SCE_LINK_POST_FULL` when the inbox holds no free slot: the refusal is
+   counted by `_refused_inbox_posts`, and the same post may be taken later.
+   `SCE_LINK_POST_UNFIT`, with nothing posted or counted, for a NULL argument
+   and for a value that does not fit the record its event carries: a text past
+   its bound or holding a NUL, a byte string past its bound, a list past its
+   bound. The value is held to those bounds before a slot is taken, since the
+   inbox's writer cannot give a slot back. Safe from any context, once the
+   machine is initialised. */
+sce_link_post_t {{ csym_prefix }}{{ model.name }}_post_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t instance,
+        const {{ k.received }} *received, const {{ k.framer }} *header);
+{% endfor %}
+{% endif %}
 {% if host_door %}
 {% for k in host_door.kinds %}
 
