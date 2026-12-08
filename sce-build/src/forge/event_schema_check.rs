@@ -470,18 +470,23 @@ impl ComposedLowering {
             // ... and in the type `sce/forge/map.h` declares for its parts and
             // its bound, reserved in the machine (step 6), a map of a map, a
             // list or a record that holds a composition among them, each
-            // written in place (docs/adr/0108, D12); a list of texts in the
-            // machine's list layout over the buffer of its element's bound
-            // (docs/adr/0086, section 7.3); a list of records that hold a list
-            // in the machine's list layout over its own record (D13 item 1); a
-            // record that holds a map in the machine's own record, the field
-            // the type a map variable of its type is held in, started where
-            // the record stands (D13 item 2).
+            // written in place (docs/adr/0108, D12); a map walked in the order
+            // of the comparison its type names in the type the header's
+            // ordered macros declare over a function of the machine's that
+            // calls the generated algorithm (docs/adr/0207, "Order of work",
+            // step 5); a list of texts in the machine's list layout over the
+            // buffer of its element's bound (docs/adr/0086, section 7.3); a
+            // list of records that hold a list in the machine's list layout
+            // over its own record (D13 item 1); a record that holds a map in
+            // the machine's own record, the field the type a map variable of
+            // its type is held in, started where the record stands (D13 item
+            // 2).
             Language::C11 => Self {
                 unions: true,
                 records: true,
                 maps: true,
                 map_values: true,
+                map_orders: true,
                 text_lists: true,
                 record_lists: true,
                 record_maps: true,
@@ -3469,9 +3474,9 @@ mod tests {
     /// comparison its type names, itself or held at a key of a map, passes
     /// the gate every route asks, the checker's before any lowering's, is
     /// held by each lowering whose row walks one, the Interpreter's the first
-    /// ("Order of work", step 3) and Rust's the next (step 4), and is refused
-    /// by name, naming that record, by every lowering that holds a map and
-    /// walks none in such an order.
+    /// ("Order of work", step 3), Rust's the next (step 4) and C11's after it
+    /// (step 5), and is refused by name, naming that record, by a lowering
+    /// that holds a map and walks none in such an order.
     #[test]
     fn an_ordered_map_passes_the_gate_and_is_refused_by_each_lowering_that_walks_none() {
         use crate::generator::Language;
@@ -3492,7 +3497,17 @@ mod tests {
                 first_unlowered_composed_use(&model, ComposedLowering::ANY_BACKEND).is_none(),
                 "{written}"
             );
-            let lowerings = std::iter::once(ComposedLowering::ECMASCRIPT)
+            // Every lowering that holds a map walks one in its order now, so
+            // the refusal is held of a row that holds a map and walks none:
+            // what each such row was before its step, and what the row of a
+            // lowering that comes to hold a map is until its own.
+            let unwalked = ComposedLowering {
+                name: "unwalked",
+                map_orders: false,
+                ..ComposedLowering::of(Language::C11)
+            };
+            let lowerings = [ComposedLowering::ECMASCRIPT, unwalked]
+                .into_iter()
                 .chain(Language::ALL.iter().map(|l| ComposedLowering::of(*l)));
             for lowering in lowerings.filter(|lowering| lowering.maps) {
                 if lowering.map_orders {
@@ -3516,13 +3531,11 @@ mod tests {
                 );
             }
         }
-        // The Interpreter and Rust walk one, C11 holds a map and walks none
-        // so yet, and a lowering that holds no map refuses the map before its
-        // order.
+        // The Interpreter, Rust and C11 walk one, and a lowering that holds no
+        // map refuses the map before its order.
         assert!(ComposedLowering::ECMASCRIPT.map_orders);
         assert!(ComposedLowering::of(Language::Rust).map_orders);
-        let c11 = ComposedLowering::of(Language::C11);
-        assert!(c11.maps && !c11.map_orders);
+        assert!(ComposedLowering::of(Language::C11).map_orders);
         assert!(
             Language::ALL
                 .iter()

@@ -5946,6 +5946,12 @@ of its walks do not change.
   `SCE_MAP_NESTED_ORDERED_DECLARE(prefix, K, INNER, B, FEED, BEFORE)` and
   `SCE_SET_ORDERED_DECLARE(prefix, K, B, FEED, BEFORE)`. `SCE_MAP_DECLARE`, `SCE_MAP_NESTED_DECLARE` and
   `SCE_SET_DECLARE` keep their parameters and declare what they declared.
+- **A C11 machine holds an ordered variable in a type named by its comparison**,
+  `sce_static_map_<key>_<value>_<bound>_by_<comparison>_t` and `sce_static_set_<key>_<bound>_by_<comparison>_t`,
+  `<comparison>` the function the comparison's own header declares. The machine's header includes that header, which
+  until now only its source did, and declares `sce_static_order_<comparison>_<key>`, the function the map calls. A
+  host that names the type of such a variable, or its view (`..._view_t`), names it so; a variable of the put order
+  keeps its type's name.
 - **In an ordered C11 map a slot's `links.prev` is not the entry before it.** Read by slot number, the `prev` fields
   are the sorted positions of the entries; `links.next` is the entry after, as in every map, and is what a host's
   view walks. A host that walked a view backwards through `links.prev` does so only over a map of the put order.

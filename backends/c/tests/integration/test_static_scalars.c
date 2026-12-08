@@ -211,6 +211,8 @@
 #include "static_map_composite_key_sm.h"
 #include "static_map_full_saved.h"
 #include "static_map_full_sm.h"
+#include "static_map_key_order_saved.h"
+#include "static_map_key_order_sm.h"
 #include "static_map_list_saved.h"
 #include "static_map_list_sm.h"
 #include "static_map_nested_saved.h"
@@ -3902,6 +3904,12 @@ static int a_payload_enum_field_is_written_as_the_name_its_enum_declares(void) {
 //     variable, which a later write leaves the map's own record as it was.
 //   * `static_map_order`: a walk meets the entries in the order their keys were first put, and a
 //     walk whose body removes each entry walks the map as it was when the walk began.
+//   * `static_map_key_order` (docs/adr/0207): a map and a set whose types name the comparison their
+//     keys are walked in, each an algorithm generated beside the machine, which the type
+//     `sce/forge/map.h` declares for it calls where a key that is absent is put. A put takes its place
+//     by the comparison, at the front, in the middle or at the end, a key put again keeps its place,
+//     one removed and put again takes its place by the comparison, a full map is as it was, and the
+//     saved state, which is what a step's map is read out of, writes the entries in that order.
 //   * `static_map_composite_key`: a key of two 64-bit halves, looked up by the payload taken whole.
 //   * `static_set`: a set of texts, put, asked, walked and removed from, and full.
 //   * `static_map_take`: a table keyed by a peer's two 64-bit halves, lent by the address of the
@@ -3991,6 +3999,15 @@ static const variable_t map_order_variables[] = {
     {"lastAt", static_map_order_read_lastAt},
 };
 MAP_SCENARIO(static_map_order, map_order_states, map_order_variables, STATIC_MAP_ORDER_START_OK)
+
+VARIABLE_READER(static_map_key_order, lastAt)
+static const name_value_t map_key_order_states[] = {
+    {"ordering", STATIC_MAP_KEY_ORDER_STATE_ORDERING},
+};
+static const variable_t map_key_order_variables[] = {
+    {"lastAt", static_map_key_order_read_lastAt},
+};
+MAP_SCENARIO(static_map_key_order, map_key_order_states, map_key_order_variables, STATIC_MAP_KEY_ORDER_START_OK)
 
 VARIABLE_READER(static_map_composite_key, hits)
 static const name_value_t map_composite_key_states[] = {
@@ -4112,6 +4129,7 @@ int main(void) {
     bad |= static_map_full_scenario("static_map_full", 9);
     bad |= static_map_record_scenario("static_map_record", 10);
     bad |= static_map_order_scenario("static_map_order", 11);
+    bad |= static_map_key_order_scenario("static_map_key_order", 24);
     bad |= static_map_composite_key_scenario("static_map_composite_key", 7);
     bad |= static_set_scenario("static_set", 14);
     bad |= static_map_take_scenario("static_map_take", 12);

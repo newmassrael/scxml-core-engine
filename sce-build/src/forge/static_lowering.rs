@@ -394,10 +394,12 @@ pub struct StaticLowering {
     pub scratch: Option<Scratch>,
     /// The line of each unit whose types the machine's own header names, which
     /// that header includes: the unit of each algorithm whose types the storage
-    /// of [`Self::scratch`] is of (docs/adr/0082), and of each record and each
+    /// of [`Self::scratch`] is of (docs/adr/0082), of each record and each
     /// enum a map holds in its unit's type (docs/adr/0108, D6 item 4,
-    /// [`StaticTarget::map_unit`]). A target whose machine is one file imports
-    /// them beside [`Self::imports`].
+    /// [`StaticTarget::map_unit`]), and of each algorithm the type of a map
+    /// names as its order (docs/adr/0207, D1, [`StaticTarget::map_order`]).
+    /// A target whose machine is one file imports them beside
+    /// [`Self::imports`].
     pub header_imports: Vec<String>,
     /// The annotations the machine's file begins with, before its package, for
     /// what it uses of the code it calls — Kotlin's opt-in to the unsigned arrays
@@ -4208,8 +4210,11 @@ pub trait StaticTarget {
     /// one of its maps names (docs/adr/0207, D1 and D5), and how the map's
     /// type names it: the comparison is the generated algorithm, called with
     /// two keys as the map holds them, by a put of an absent key alone (D4).
-    /// `None` for a target that walks no map in the order of a comparison
-    /// yet, and for a key it hands the algorithm no value of.
+    /// What it declares calls the algorithm where the machine's types are
+    /// declared, so the unit of the algorithm is one those types name
+    /// ([`StaticLowering::header_imports`]). `None` for a target that walks
+    /// no map in the order of a comparison yet, and for a key it hands the
+    /// algorithm no value of.
     fn map_order(&self, _machine: &str, _order: &MapOrderOf<'_>) -> Option<MapOrderDefs> {
         None
     }
@@ -4217,12 +4222,13 @@ pub trait StaticTarget {
     /// its values' part) or a set (`value` `None`) of keys of the part `key`,
     /// bounded by `capacity`, is held in, for a target whose map type is
     /// declared by the machine itself: each part the type the machine holds it
-    /// in and the type the document writes it as. Made once however many
-    /// variables hold one. `value_start` names what starts the maps of a value
-    /// that is a record that holds a map or a set
-    /// ([`Self::record_maps_start`], docs/adr/0108, D13 item 2), and is `None`
-    /// for every other value. `None` for a target whose map type its runtime
-    /// declares.
+    /// in and the type the document writes it as, and `order` what names the
+    /// order `ty` is walked in ([`MapOrderDefs::name`]), `None` for the order
+    /// its keys were put. Made once however many variables hold one.
+    /// `value_start` names what starts the maps of a value that is a record
+    /// that holds a map or a set ([`Self::record_maps_start`], docs/adr/0108,
+    /// D13 item 2), and is `None` for every other value. `None` for a target
+    /// whose map type its runtime declares.
     fn map_type_def(
         &self,
         _ty: &str,
@@ -4230,6 +4236,7 @@ pub trait StaticTarget {
         _value: Option<(&str, &crate::forge::model::AlgorithmValueType)>,
         _value_start: Option<&str>,
         _capacity: u32,
+        _order: Option<&str>,
     ) -> Option<String> {
         None
     }
@@ -8795,12 +8802,12 @@ impl StaticTarget for RustTarget {
         );
         let (alias, key) = (order.alias, order.key);
         Some(MapOrderDefs {
-            def: format!(
+            def: Some(format!(
                 "/// docs/adr/0207, D1: the order `{alias}` a map's type names, the comparison \
                  `{call}`.\n\
                  #[allow(dead_code)]\n\
                  pub struct {name};"
-            ),
+            )),
             of_key: format!(
                 "/// docs/adr/0207, D2: a key of `{key}` is walked before another where \
                  `{alias}` answers so, asked by a put of an absent key alone (D4).\n\
@@ -9451,11 +9458,13 @@ pub struct MapOrderOf<'p> {
 /// ([`StaticTarget::map_order`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapOrderDefs {
-    /// What names the order in the type of a map ([`StaticTarget::map_type`]).
+    /// What names the order in the type of a map ([`StaticTarget::map_type`],
+    /// [`StaticTarget::map_type_def`]).
     pub name: String,
     /// The declaration of [`Self::name`], made once however many maps name
-    /// the order.
-    pub def: String,
+    /// the order. `None` for a target whose order is named by the comparison
+    /// itself and declares nothing of its own.
+    pub def: Option<String>,
     /// The declaration that makes [`Self::name`] the order of keys of the
     /// type [`MapOrderOf::key`], whose comparison calls the algorithm, made
     /// once for each type of key the order is named over.
@@ -13755,8 +13764,9 @@ struct TypeDeclarations<'t> {
     /// (docs/adr/0207, D1, [`Self::map_order`]).
     callees: &'t [StaticCallee],
     /// The line of each unit whose type a map holds a key or a value in
-    /// (docs/adr/0108, D6 item 4), and of each enum a field of such a record
-    /// holds in its unit's type, which the machine's types name
+    /// (docs/adr/0108, D6 item 4), of each enum a field of such a record
+    /// holds in its unit's type, and of each algorithm a map's type names as
+    /// its order (docs/adr/0207, D1), which the machine's types name
     /// ([`StaticLowering::header_imports`]).
     unit_imports: BTreeSet<String>,
     /// The functions each record a map holds in its unit's type crosses into
@@ -14068,8 +14078,19 @@ impl<'t> TypeDeclarations<'t> {
                 },
             )
             .ok_or_else(unwalked)?;
-        if self.declared.insert(format!("map order<{}>", order.name)) {
-            self.type_defs.push(order.def);
+        // What the order declares calls the comparison where the machine's
+        // types are declared, which the comparison's unit is then named by.
+        if let Some(Callee {
+            import: CalleeImport::Line(line),
+            ..
+        }) = target.callee(callee)
+        {
+            self.unit_imports.insert(line);
+        }
+        if let Some(def) = order.def {
+            if self.declared.insert(format!("map order<{}>", order.name)) {
+                self.type_defs.push(def);
+            }
         }
         if self
             .declared
@@ -14573,6 +14594,7 @@ fn map_type_of(
         value_held.zip(value_part),
         value_start.as_deref(),
         capacity,
+        order.as_deref(),
     );
     let saved_value = value
         .as_ref()
@@ -22530,15 +22552,103 @@ pub(crate) fn c11_list_def(elem: &str, capacity: u32, what: &str) -> String {
 /// (docs/adr/0108, D8), which `sce/forge/map.h` declares ([`c11_map_type_decl`]):
 /// named by its parts and its bound as a list is ([`c11_list_type`]), so two
 /// variables of one shape hold one type and a map of one is taken whole into
-/// the other.
-pub(crate) fn c11_map_type(key: &str, value: Option<&str>, capacity: u32) -> String {
-    let word = |ty: &str| {
-        c11_scalar_word(ty).map_or_else(|| ty.trim_end_matches("_t").to_string(), str::to_string)
-    };
+/// the other. A map walked in the order of a comparison (docs/adr/0207, D1) is
+/// named by `order` too, the function the comparison's unit declares
+/// ([`CTarget::map_order`]): the order is part of the type, so a map of one
+/// order is no map of another, and two machines of a program that order a map
+/// of one shape by one comparison hold one type.
+pub(crate) fn c11_map_type(
+    key: &str,
+    value: Option<&str>,
+    capacity: u32,
+    order: Option<&str>,
+) -> String {
+    let by = order.map_or_else(String::new, |order| format!("_by_{order}"));
     match value {
-        Some(value) => format!("sce_static_map_{}_{}_{capacity}_t", word(key), word(value)),
-        None => format!("sce_static_set_{}_{capacity}_t", word(key)),
+        Some(value) => format!(
+            "sce_static_map_{}_{}_{capacity}{by}_t",
+            c11_type_word(key),
+            c11_type_word(value)
+        ),
+        None => format!("sce_static_set_{}_{capacity}{by}_t", c11_type_word(key)),
     }
+}
+
+/// The word a C11 type is named by in the name of a type made of it
+/// ([`c11_map_type`], [`c11_map_order_before`]): a scalar's as the type
+/// grammar spells it ([`c11_scalar_word`]), and any other type's own name
+/// without its `_t`.
+fn c11_type_word(ty: &str) -> String {
+    c11_scalar_word(ty).map_or_else(|| ty.trim_end_matches("_t").to_string(), str::to_string)
+}
+
+/// The function a C11 map of keys held in the C type `key` is handed as the
+/// comparison of the order `order` its type names (docs/adr/0207, D2,
+/// `sce_map_before_fn`), which [`c11_map_order_def`] declares: named by the
+/// comparison and the key, so each type of key one comparison orders has its
+/// own.
+fn c11_map_order_before(order: &str, key: &str) -> String {
+    format!("sce_static_order_{order}_{}", c11_type_word(key))
+}
+
+/// The declaration of [`c11_map_order_before`], under a guard of its name,
+/// so every header of a program that orders a key of the type by the
+/// comparison declares it once: the function `sce/forge/map.h` calls with
+/// the addresses of two keys as a map holds them, which hands each to the
+/// algorithm `order` as its parameter takes it. A number, a `bool`, a value
+/// of an enum and a record are read by value in the type the map holds them
+/// in, which is the type the algorithm's parameter is of (a record's is its
+/// unit's, docs/adr/0108, D6 item 4); a text is the buffer's own bytes, and
+/// a byte string the view of its buffer. `None` for a key no map of C11
+/// holds.
+fn c11_map_order_def(
+    order: &str,
+    key: (&str, &crate::forge::model::AlgorithmValueType),
+) -> Option<String> {
+    use crate::forge::model::AlgorithmValueType;
+    let (held, ty) = key;
+    let (prelude, a, b) = match ty {
+        AlgorithmValueType::Scalar(
+            SceType::Float32 | SceType::Float64 | SceType::String | SceType::Bytes,
+        ) => return None,
+        AlgorithmValueType::Scalar(_) | AlgorithmValueType::Record { .. } => (
+            String::new(),
+            format!("*(const {held} *)a"),
+            format!("*(const {held} *)b"),
+        ),
+        AlgorithmValueType::Text { .. } => (
+            String::new(),
+            format!("((const {held} *)a)->data"),
+            format!("((const {held} *)b)->data"),
+        ),
+        AlgorithmValueType::Bytes { .. } => (
+            format!(
+                "    const {held} *first = (const {held} *)a;\n    \
+                 const {held} *second = (const {held} *)b;\n    \
+                 const sce_forge_bytes_view_t first_bytes = {{ first->data, first->len }};\n    \
+                 const sce_forge_bytes_view_t second_bytes = {{ second->data, second->len }};\n"
+            ),
+            "first_bytes".to_string(),
+            "second_bytes".to_string(),
+        ),
+        AlgorithmValueType::Optional { .. }
+        | AlgorithmValueType::Union { .. }
+        | AlgorithmValueType::List { .. }
+        | AlgorithmValueType::Map { .. }
+        | AlgorithmValueType::Set { .. }
+        | AlgorithmValueType::Decimal(_)
+        | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::Inductive { .. } => return None,
+    };
+    let before = c11_map_order_before(order, held);
+    let guard = before.to_uppercase();
+    Some(format!(
+        "#ifndef {guard}\n#define {guard}\n\
+         /* docs/adr/0207, D2: whether the key at `a` is walked before the key at `b`, as \
+         `{order}` answers,\n   asked by a put of an absent key alone (D4). */\n\
+         static inline bool {before}(const void *a, const void *b) {{\n\
+         {prelude}    return {order}({a}, {b});\n}}\n#endif"
+    ))
 }
 
 /// The function that writes the canonical bytes of a key of the C11 record type
@@ -22936,7 +23046,7 @@ pub(crate) fn c11_map_type_decl(
     value: Option<&str>,
     capacity: u32,
 ) -> Option<String> {
-    c11_map_type_decl_holding(ty, key, value, C11MapValue::Whole, capacity)
+    c11_map_type_decl_holding(ty, key, value, C11MapValue::Whole, capacity, None)
 }
 
 /// How a C11 map holds the value it is declared over
@@ -22972,22 +23082,35 @@ pub(crate) fn c11_record_maps_start(ty: &str) -> String {
 /// either starts each value where the map holds it under the seed drawn from
 /// the map's (`sce/forge/map.h`). A map of any other value is declared as
 /// [`c11_map_type_decl`] declares it, and compiles none of the nested map's
-/// functions.
+/// functions. A map walked in the order `order` names (docs/adr/0207, D1) is
+/// declared by the macro of its shape that takes a comparison
+/// (`SCE_MAP_ORDERED_DECLARE` and its kin), handed the function
+/// [`c11_map_order_def`] declares for the order and the key; `None` is the
+/// order the keys were put.
 fn c11_map_type_decl_holding(
     ty: &str,
     key: (&str, &crate::forge::model::AlgorithmValueType),
     value: Option<&str>,
     holds: C11MapValue<'_>,
     capacity: u32,
+    order: Option<&str>,
 ) -> Option<String> {
     let prefix = ty.trim_end_matches("_t");
     let guard = ty.to_uppercase().trim_end_matches("_T").to_string();
     let held_key = key.0;
     let feed = c11_map_key_feed(key)?;
+    let (ordered, before) = match order {
+        Some(order) => (
+            "_ORDERED",
+            format!(", {}", c11_map_order_before(order, held_key)),
+        ),
+        None => ("", String::new()),
+    };
     let (declared, shape) = match (value, holds) {
         (Some(value), C11MapValue::Keyed) => (
             format!(
-                "SCE_MAP_NESTED_DECLARE({prefix}, {held_key}, {}, {capacity}u, {prefix}_key_feed)",
+                "SCE_MAP_NESTED{ordered}_DECLARE({prefix}, {held_key}, {}, {capacity}u, \
+                 {prefix}_key_feed{before})",
                 value.trim_end_matches("_t")
             ),
             "a `map` of",
@@ -23001,12 +23124,16 @@ fn c11_map_type_decl_holding(
         ),
         (Some(value), C11MapValue::Whole) => (
             format!(
-                "SCE_MAP_DECLARE({prefix}, {held_key}, {value}, {capacity}u, {prefix}_key_feed)"
+                "SCE_MAP{ordered}_DECLARE({prefix}, {held_key}, {value}, {capacity}u, \
+                 {prefix}_key_feed{before})"
             ),
             "a `map` of",
         ),
         (None, _) => (
-            format!("SCE_SET_DECLARE({prefix}, {held_key}, {capacity}u, {prefix}_key_feed)"),
+            format!(
+                "SCE_SET{ordered}_DECLARE({prefix}, {held_key}, {capacity}u, \
+                 {prefix}_key_feed{before})"
+            ),
             "a `set` of",
         ),
     };
@@ -25771,10 +25898,9 @@ impl StaticTarget for CTarget {
     fn types_maps(&self) -> bool {
         true
     }
-    // The type `sce/forge/map.h` declares for the key, the value and the
-    // bound, named by them as a list's is ([`c11_map_type`]).
-    // A map walked in the order of a comparison is named by no type here yet
-    // (docs/adr/0207, "Order of work", step 5).
+    // The type `sce/forge/map.h` declares for the key, the value, the bound
+    // and the order, named by them as a list's is by its parts
+    // ([`c11_map_type`]).
     fn map_type(
         &self,
         key: &str,
@@ -25782,10 +25908,26 @@ impl StaticTarget for CTarget {
         capacity: u32,
         order: Option<&str>,
     ) -> Option<String> {
-        match order {
-            None => Some(c11_map_type(key, value, capacity)),
-            Some(_) => None,
+        Some(c11_map_type(key, value, capacity, order))
+    }
+    // docs/adr/0207, "Order of work", step 5: the order is named by the
+    // function the comparison's unit declares, which is the program's one
+    // name for that document, and the machine declares, for each type of key
+    // it orders by it, the function the runtime's map calls with the
+    // addresses of two keys ([`c11_map_order_def`]). A comparison whose call
+    // is no one function of that name (none an order names is, D2) is named
+    // by no type.
+    fn map_order(&self, _machine: &str, order: &MapOrderOf<'_>) -> Option<MapOrderDefs> {
+        let call = self.callee(order.callee)?.call;
+        let named = !call.is_empty() && call.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !named {
+            return None;
         }
+        Some(MapOrderDefs {
+            def: None,
+            of_key: c11_map_order_def(&call, (order.key, order.key_type))?,
+            name: call,
+        })
     }
     // The runtime's macro over the key's feed, under a guard of its name, so two
     // machines in one program declare it once ([`c11_map_type_decl`]).
@@ -25796,6 +25938,7 @@ impl StaticTarget for CTarget {
         value: Option<(&str, &crate::forge::model::AlgorithmValueType)>,
         value_start: Option<&str>,
         capacity: u32,
+        order: Option<&str>,
     ) -> Option<String> {
         use crate::forge::model::AlgorithmValueType;
         // A map whose value is a map or a set starts each value where it holds
@@ -25813,7 +25956,7 @@ impl StaticTarget for CTarget {
             Some(start) => C11MapValue::RecordOfMaps(start),
             None => C11MapValue::Whole,
         };
-        c11_map_type_decl_holding(ty, key, value.map(|part| part.0), holds, capacity)
+        c11_map_type_decl_holding(ty, key, value.map(|part| part.0), holds, capacity, order)
     }
     // The saved form of the map, under a guard of its own, in the machine's saved
     // unit ([`c11_map_saved_def`]).
@@ -34644,17 +34787,144 @@ mod tests {
     #[test]
     fn a_c11_map_type_is_named_by_its_parts_and_its_bound() {
         assert_eq!(
-            c11_map_type("uint32_t", Some("int32_t"), 3),
+            c11_map_type("uint32_t", Some("int32_t"), 3, None),
             "sce_static_map_uint32_int32_3_t"
         );
         assert_eq!(
-            c11_map_type("sce_static_string_8_t", None, 4),
+            c11_map_type("sce_static_string_8_t", None, 4, None),
             "sce_static_set_sce_static_string_8_4_t"
         );
         assert_eq!(
-            c11_map_type("bool", Some("m_record_face_t"), 2),
+            c11_map_type("bool", Some("m_record_face_t"), 2, None),
             "sce_static_map_bool_m_record_face_2_t"
         );
+    }
+
+    /// docs/adr/0207, D1 on C11: the order is part of the type's name, so a
+    /// map of one order is no map of another nor of the put order; the map is
+    /// declared by the macro that takes a comparison, handed the function the
+    /// machine declares for the order and the key; and that function hands
+    /// the algorithm each key as its parameter takes it, a number by value, a
+    /// text as its buffer's bytes and a byte string as a view.
+    #[test]
+    fn a_c11_ordered_map_is_named_and_declared_by_its_comparison() {
+        use crate::forge::model::AlgorithmValueType;
+        let held = c11_map_type("uint32_t", Some("int32_t"), 4, Some("id_after"));
+        assert_eq!(held, "sce_static_map_uint32_int32_4_by_id_after_t");
+        assert_ne!(
+            held,
+            c11_map_type("uint32_t", Some("int32_t"), 4, Some("id_before"))
+        );
+        assert_eq!(
+            c11_map_type("uint16_t", None, 3, Some("protocol_before")),
+            "sce_static_set_uint16_3_by_protocol_before_t"
+        );
+        let target = CTarget::new("m", "m", &std::collections::BTreeMap::new());
+        let uint32 = AlgorithmValueType::read("uint32").expect("a type");
+        let uint16 = AlgorithmValueType::read("uint16").expect("a type");
+        let int32 = AlgorithmValueType::read("int32").expect("a type");
+        let inner = AlgorithmValueType::read("set<uint16>[3]").expect("a type");
+        let map = target
+            .map_type_def(
+                &held,
+                ("uint32_t", &uint32),
+                Some(("int32_t", &int32)),
+                4,
+                Some("id_after"),
+            )
+            .expect("C11 declares an ordered map");
+        assert!(
+            map.contains(
+                "SCE_MAP_ORDERED_DECLARE(sce_static_map_uint32_int32_4_by_id_after, uint32_t, \
+                 int32_t, 4u, sce_static_map_uint32_int32_4_by_id_after_key_feed, \
+                 sce_static_order_id_after_uint32)"
+            ),
+            "{map}"
+        );
+        let set = target
+            .map_type_def(
+                "sce_static_set_uint16_3_by_protocol_before_t",
+                ("uint16_t", &uint16),
+                None,
+                3,
+                Some("protocol_before"),
+            )
+            .expect("C11 declares an ordered set");
+        assert!(
+            set.contains(
+                "SCE_SET_ORDERED_DECLARE(sce_static_set_uint16_3_by_protocol_before, uint16_t, \
+                 3u, sce_static_set_uint16_3_by_protocol_before_key_feed, \
+                 sce_static_order_protocol_before_uint16)"
+            ),
+            "{set}"
+        );
+        let nested = target
+            .map_type_def(
+                "sce_static_map_uint32_sce_static_set_uint16_3_2_by_id_after_t",
+                ("uint32_t", &uint32),
+                Some(("sce_static_set_uint16_3_t", &inner)),
+                2,
+                Some("id_after"),
+            )
+            .expect("C11 declares an ordered map of sets");
+        assert!(
+            nested.contains(
+                "SCE_MAP_NESTED_ORDERED_DECLARE(\
+                 sce_static_map_uint32_sce_static_set_uint16_3_2_by_id_after, uint32_t, \
+                 sce_static_set_uint16_3, 2u, "
+            ) && nested.contains(", sce_static_order_id_after_uint32)"),
+            "{nested}"
+        );
+        // A map of the put order names no comparison.
+        let plain = target
+            .map_type_def(
+                "sce_static_map_uint32_int32_4_t",
+                ("uint32_t", &uint32),
+                Some(("int32_t", &int32)),
+                4,
+                None,
+            )
+            .expect("C11 declares a map");
+        assert!(
+            plain.contains(
+                "SCE_MAP_DECLARE(sce_static_map_uint32_int32_4, uint32_t, int32_t, 4u, \
+                 sce_static_map_uint32_int32_4_key_feed)"
+            ) && !plain.contains("ORDERED"),
+            "{plain}"
+        );
+        // The function the map is handed, for each kind of key.
+        let number = c11_map_order_def("id_after", ("uint32_t", &uint32)).expect("a number");
+        assert!(
+            number.contains("#ifndef SCE_STATIC_ORDER_ID_AFTER_UINT32\n")
+                && number.contains(
+                    "static inline bool sce_static_order_id_after_uint32(const void *a, const \
+                     void *b) {\n    return id_after(*(const uint32_t *)a, *(const uint32_t \
+                     *)b);\n}"
+                ),
+            "{number}"
+        );
+        let text = AlgorithmValueType::read("string[8]").expect("a type");
+        let worded =
+            c11_map_order_def("tag_before", ("sce_static_string_8_t", &text)).expect("a text");
+        assert!(
+            worded.contains(
+                "static inline bool sce_static_order_tag_before_sce_static_string_8(const void \
+                 *a, const void *b) {\n    return tag_before(((const sce_static_string_8_t \
+                 *)a)->data, ((const sce_static_string_8_t *)b)->data);\n}"
+            ),
+            "{worded}"
+        );
+        let bytes = AlgorithmValueType::read("bytes[4]").expect("a type");
+        let viewed =
+            c11_map_order_def("id_before", ("sce_static_bytes_4_t", &bytes)).expect("bytes");
+        assert!(
+            viewed.contains(
+                "const sce_forge_bytes_view_t first_bytes = { first->data, first->len };"
+            ) && viewed.contains("    return id_before(first_bytes, second_bytes);\n}"),
+            "{viewed}"
+        );
+        let real = AlgorithmValueType::read("float64").expect("a type");
+        assert_eq!(c11_map_order_def("near", ("double", &real)), None);
     }
 
     /// docs/adr/0108, D1: a C11 record key writes each field's canonical bytes
@@ -35192,6 +35462,7 @@ mod tests {
                 Some(("sce_static_map_uint32_int32_2_t", &inner)),
                 None,
                 2,
+                None,
             )
             .expect("C11 declares a map of maps");
         assert!(
@@ -35208,6 +35479,7 @@ mod tests {
                 Some(("sce_static_list_uint16_3_t", &list)),
                 None,
                 2,
+                None,
             )
             .expect("C11 declares a map of lists");
         assert!(

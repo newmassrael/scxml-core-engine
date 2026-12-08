@@ -7319,12 +7319,26 @@ the two keys, a restored saved state puts each entry, so a saved array in any
 order is walked in the map's, and the Rust driver replays the same scenario. A
 comparison that builds a map of its own takes the seed of that map from its
 caller (docs/adr/0108, D8), which a map has none to hand where it puts a key:
-Rust refuses it by name as an order. `check` judges an ordered map on every
-route, and every other backend's `generate` refuses it as
-`generate/unsupported-feature`, naming the type and that record, until its own
-step, as do an algorithm's slot and a generic's type argument that hold one:
-the C++ suite lists the scenario as not yet lowered, and the other drivers name
-no scenario they do not replay. The order is
+Rust refuses it by name as an order. **C11 generates one** (step 5):
+`sce/forge/map.h` declares an ordered map by `SCE_MAP_ORDERED_DECLARE`,
+`SCE_MAP_NESTED_ORDERED_DECLARE` and `SCE_SET_ORDERED_DECLARE`, which take the
+comparison of two keys as the map holds them, and keeps the sorted positions
+where the slots' links to the entry before stood, in the map that holds its
+arrays and in the lent one alike. The machine's type is named by the
+comparison's own function after its bound
+(`sce_static_map_<key>_<value>_<bound>_by_<comparison>_t`), so a map of one
+order is no map of another, and the machine's header includes the comparison's
+and declares, for each type of key it orders by it, the function the map
+calls (`sce_static_order_<comparison>_<key>`). A map taken whole into a place
+of its order links each entry after the one before it and calls no comparison,
+a restored saved state puts each entry, the C11 driver replays the same
+scenario, and a comparison that takes its caller's seed is refused by name as
+on Rust. `check` judges an ordered map on every route, and every other
+backend's `generate` refuses it as `generate/unsupported-feature`, naming the
+type and that record, until its own step, as do an algorithm's slot and a
+generic's type argument that hold one: the C++ suite lists the scenario as not
+yet lowered, and the other drivers name no scenario they do not replay. The
+order is
 written `order:` and an alias and nothing else; any other text after a map's
 value or a set's key is refused where the type is read, as text of no type.
 `sce-build/tests/a_map_order_names_a_comparison_judged_where_the_type_is_declared.rs`

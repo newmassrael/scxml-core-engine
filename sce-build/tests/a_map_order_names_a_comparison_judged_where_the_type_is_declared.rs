@@ -9,9 +9,12 @@
 //! algorithms lands it, and by every lane until its own step does
 //! (`generate/unsupported-feature`, D8); lowered for the Interpreter,
 //! whose library puts an absent key at the place a binary search under the
-//! comparison finds (D5, "Order of work", step 3); and generated for Rust,
-//! whose machine holds the map in the runtime's map of that order, a unit type
-//! whose comparison calls the generated algorithm (step 4).
+//! comparison finds (D5, "Order of work", step 3); generated for Rust, whose
+//! machine holds the map in the runtime's map of that order, a unit type
+//! whose comparison calls the generated algorithm (step 4); and generated for
+//! C11, whose machine holds it in the type the header's ordered macros declare
+//! over a function of the machine's that calls the generated algorithm
+//! (step 5).
 //!
 //! Each refusal is the accepted statechart with its comparison changed, so the
 //! refusal is the comparison's and nothing else's.
@@ -515,14 +518,19 @@ fn the_interpreter_hands_a_put_the_comparison_its_map_is_walked_in() {
     );
 }
 
-/// `sce-codegen generate -l rust` of `path` into a scratch directory, with
-/// every document it imports where `with_imports` holds: whether it passed,
-/// what it printed, and the text of the machine's file, `<stem>_sm.rs`, empty
-/// where none was written.
-fn rust_machine(path: &Path, with_imports: bool) -> (bool, String, String) {
+/// `sce-codegen generate -l <lane>` of `path` into a scratch directory,
+/// with every document it imports where `with_imports` holds: whether it
+/// passed, what it printed, and the text of each file `<stem><suffix>` of
+/// `suffixes`, empty where none was written.
+fn generated(
+    lane: &str,
+    path: &Path,
+    with_imports: bool,
+    suffixes: &[&str],
+) -> (bool, String, Vec<String>) {
     let out_dir = tempfile::tempdir().expect("an output directory");
     let out = out_dir.path().to_str().expect("a utf-8 path").to_string();
-    let mut args = vec!["generate", "-l", "rust", "-o", out.as_str()];
+    let mut args = vec!["generate", "-l", lane, "-o", out.as_str()];
     if with_imports {
         args.push("--with-imports");
     }
@@ -531,9 +539,28 @@ fn rust_machine(path: &Path, with_imports: bool) -> (bool, String, String) {
         .file_stem()
         .and_then(|stem| stem.to_str())
         .expect("a document has a name");
-    let machine =
-        std::fs::read_to_string(out_dir.path().join(format!("{stem}_sm.rs"))).unwrap_or_default();
-    (ok, printed, machine)
+    let files = suffixes
+        .iter()
+        .map(|suffix| {
+            std::fs::read_to_string(out_dir.path().join(format!("{stem}{suffix}")))
+                .unwrap_or_default()
+        })
+        .collect();
+    (ok, printed, files)
+}
+
+/// [`generated`] for Rust: the text of the machine's file, `<stem>_sm.rs`.
+fn rust_machine(path: &Path, with_imports: bool) -> (bool, String, String) {
+    let (ok, printed, mut files) = generated("rust", path, with_imports, &["_sm.rs"]);
+    (ok, printed, files.remove(0))
+}
+
+/// [`generated`] for C11: the text of the machine's header, `<stem>_sm.h`,
+/// and of its saved unit's, `<stem>_saved.h`.
+fn c11_machine(path: &Path, with_imports: bool) -> (bool, String, String, String) {
+    let (ok, printed, mut files) = generated("c11", path, with_imports, &["_sm.h", "_saved.h"]);
+    let saved = files.remove(1);
+    (ok, printed, files.remove(0), saved)
 }
 
 /// docs/adr/0207, D1, D5 and "Order of work", step 4: the Rust machine holds
@@ -695,6 +722,197 @@ fn rust_refuses_by_name_an_order_whose_comparison_takes_its_callers_seed() {
             && printed.contains("SeenBefore")
             && printed.contains("builds a map of its own under the seed its caller hands it")
             && printed.contains("has no Rust lowering as a comparison")
+            && printed.contains("(docs/adr/0207, D8)"),
+        "the refusal names the comparison and why:\n{printed}"
+    );
+}
+
+/// docs/adr/0207, D1, D4, D5 and "Order of work", step 5: the C11 machine
+/// holds a map whose type names its order in a type named by the comparison,
+/// which `sce/forge/map.h` declares by the macro that takes one, handed a
+/// function of the machine's header that calls the generated algorithm with
+/// the two keys as its parameters take them: a number by value, a text as its
+/// buffer's bytes, and a record by value in the type its unit declares, which
+/// the map holds it in. The header includes the comparison's own before the
+/// function that calls it, and a restore puts each entry, so the map it
+/// keeps is in its order whatever order the saved state wrote.
+#[test]
+fn the_c11_machine_holds_an_ordered_map_in_a_type_of_its_order() {
+    assert!(ComposedLowering::of(Language::C11).map_orders);
+    let (ok, printed, header, saved) = c11_machine(&key_order_fixture(), true);
+    assert!(ok, "static_map_key_order is generated for C11:\n{printed}");
+    let ranked = "sce_static_map_uint32_int32_4_by_id_after";
+    let offered = "sce_static_set_uint16_3_by_protocol_before";
+    let id_before =
+        "static inline bool sce_static_order_id_after_uint32(const void *a, const void *b) {";
+    for part in [
+        id_before.to_string(),
+        "return id_after(*(const uint32_t *)a, *(const uint32_t *)b);".to_string(),
+        format!(
+            "SCE_MAP_ORDERED_DECLARE({ranked}, uint32_t, int32_t, 4u, {ranked}_key_feed, \
+             sce_static_order_id_after_uint32)"
+        ),
+        "return protocol_before(*(const uint16_t *)a, *(const uint16_t *)b);".to_string(),
+        format!(
+            "SCE_SET_ORDERED_DECLARE({offered}, uint16_t, 3u, {offered}_key_feed, \
+             sce_static_order_protocol_before_uint16)"
+        ),
+        format!("{ranked}_t"),
+        format!("{offered}_t"),
+    ] {
+        assert!(
+            header.contains(&part),
+            "the machine's header names its order: no `{part}` in\n{header}"
+        );
+    }
+    assert_eq!(
+        header.matches(id_before).count(),
+        1,
+        "the function an order is called by is declared once"
+    );
+    // The comparison's unit is included where the types that call it are.
+    for (include, called) in [
+        ("#include \"id_after.h\"", id_before),
+        (
+            "#include \"protocol_before.h\"",
+            "static inline bool sce_static_order_protocol_before_uint16(",
+        ),
+    ] {
+        let included = header
+            .find(include)
+            .unwrap_or_else(|| panic!("the header includes the comparison: no `{include}`"));
+        let calls = header.find(called).expect("the function that calls it");
+        assert!(
+            included < calls,
+            "`{include}` comes before the function that calls the comparison"
+        );
+    }
+    // A restore puts each entry (D4): the saved form of the type reads into a
+    // put of the type's own, which places the key by the comparison.
+    assert!(
+        saved.contains(&format!("{ranked}_t_saved_read("))
+            && saved.contains(&format!("{ranked}_put(into, key, value)"))
+            && saved.contains(&format!("{offered}_put(into, key)")),
+        "a restore puts each entry:\n{saved}"
+    );
+    // A map of the put order names no comparison.
+    let unordered = statechart(&[], "map<uint8, set<uint16>[2]>[4]");
+    let (_dir, path) = written(&unordered, &[]);
+    let (ok, printed, header, _) = c11_machine(&path, false);
+    assert!(ok, "a map of the put order is generated:\n{printed}");
+    assert!(
+        header.contains("SCE_SET_DECLARE(sce_static_set_uint16_2, uint16_t, 2u, ")
+            && !header.contains("ORDERED_DECLARE")
+            && !header.contains("sce_static_order_"),
+        "a map of the put order names no order:\n{header}"
+    );
+    // An ordered set held at a key of a map of the put order: the set's type
+    // names its order, and the map's, which names the set's, takes none.
+    let siblings = [("protocol_before.scxml", protocol_before())];
+    let nested = ordered("map<uint8, set<uint16, order:ProtocolBefore>[2]>[4]");
+    let (_dir, path) = written(&nested, &siblings);
+    let (ok, printed, header, _) = c11_machine(&path, false);
+    assert!(ok, "an ordered set held at a key is generated:\n{printed}");
+    let inner = "sce_static_set_uint16_2_by_protocol_before";
+    assert!(
+        header.contains(&format!(
+            "SCE_SET_ORDERED_DECLARE({inner}, uint16_t, 2u, {inner}_key_feed, \
+             sce_static_order_protocol_before_uint16)"
+        )) && header.contains(&format!(
+            "SCE_MAP_NESTED_DECLARE(sce_static_map_uint8_{inner}_4, uint8_t, {inner}, 4u, "
+        )) && header.contains("#include \"protocol_before.h\""),
+        "the set held at a key names its order:\n{header}"
+    );
+    // A text key is handed to the comparison as its buffer's bytes.
+    let text_before = algorithm(
+        "text_before",
+        &[],
+        &["string[8]", "string[8]"],
+        "bool",
+        false,
+        r#"<sce:return expr="true"/>"#,
+    );
+    let (_dir, path) = written(
+        &statechart(
+            &[("algorithm", "text_before.scxml", "TextBefore")],
+            "set<string[8], order:TextBefore>[4]",
+        ),
+        &[("text_before.scxml", text_before)],
+    );
+    let (ok, printed, header, _) = c11_machine(&path, false);
+    assert!(ok, "a set ordered by its text key is generated:\n{printed}");
+    assert!(
+        header.contains(
+            "return text_before(((const sce_static_string_8_t *)a)->data, ((const \
+             sce_static_string_8_t *)b)->data);"
+        ),
+        "a text key is handed over as its bytes:\n{header}"
+    );
+    // A record key is handed over by value, in the type its unit declares.
+    let peer_before = algorithm(
+        "peer_before",
+        &[("Peer", "peer.scxml")],
+        &["record:Peer", "record:Peer"],
+        "bool",
+        false,
+        r#"<sce:return expr="a.low &lt; b.low"/>"#,
+    );
+    let (_dir, path) = written(
+        &statechart(
+            &[
+                ("event-schema", "peer.scxml", "Peer"),
+                ("algorithm", "peer_before.scxml", "PeerBefore"),
+            ],
+            "set<record:Peer, order:PeerBefore>[4]",
+        ),
+        &[
+            ("peer.scxml", peer("peer")),
+            ("peer_before.scxml", peer_before),
+        ],
+    );
+    let (ok, printed, header, _) = c11_machine(&path, false);
+    assert!(
+        ok,
+        "a set ordered by its record key is generated:\n{printed}"
+    );
+    assert!(
+        header
+            .contains("return peer_before(*(const PeerPayload_t *)a, *(const PeerPayload_t *)b);")
+            && header
+                .contains("SCE_SET_ORDERED_DECLARE(sce_static_set_PeerPayload_4_by_peer_before, "),
+        "a record key is handed over by value:\n{header}"
+    );
+}
+
+/// docs/adr/0207, D4 and D8, with docs/adr/0108, D8, on C11: a comparison
+/// that builds a map of its own takes the seed of that map from its caller,
+/// which a map has none to hand where it puts a key, so the C11 machine
+/// refuses it by name as the Rust one does, before anything of it is
+/// written.
+#[test]
+fn c11_refuses_by_name_an_order_whose_comparison_takes_its_callers_seed() {
+    let seen_before = algorithm(
+        "seen_before",
+        &[],
+        &["uint16", "uint16"],
+        "bool",
+        false,
+        r#"<sce:var name="seen" type="set&lt;uint16&gt;[2]"/>
+    <sce:return expr="len(seen) == 0 &amp;&amp; a &lt; b"/>"#,
+    );
+    let document = statechart(
+        &[("algorithm", "seen_before.scxml", "SeenBefore")],
+        "set<uint16, order:SeenBefore>[4]",
+    );
+    let (_dir, path) = written(&document, &[("seen_before.scxml", seen_before)]);
+    let (ok, printed, header, _) = c11_machine(&path, false);
+    assert!(!ok, "C11 generates no such machine:\n{printed}");
+    assert!(header.is_empty(), "nothing of it is written:\n{header}");
+    assert!(
+        printed.contains("\"code\":\"generate/unsupported-feature\"")
+            && printed.contains("SeenBefore")
+            && printed.contains("builds a map of its own under the seed its caller hands it")
+            && printed.contains("has no C11 lowering as a comparison")
             && printed.contains("(docs/adr/0207, D8)"),
         "the refusal names the comparison and why:\n{printed}"
     );

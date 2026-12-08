@@ -2993,7 +2993,10 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # lends its table to and the enum, the record and the union it answers in
     # (`static_map_take`, D6 item 2). The table a router keeps by key expression and by
     # peer (`linkstate_interest`) holds a record key and a record value in its inner map,
-    # so its schemas are here too, those of its events beside them.
+    # so its schemas are here too, those of its events beside them. So are the two
+    # comparisons a map machine names as the orders of its map and its set
+    # (`static_map_key_order`, docs/adr/0207), which the machine's own header includes:
+    # the type of an ordered map calls its comparison.
     set(_STATE_ALGORITHM_HEADERS "")
     foreach(_STATE_HEADER schema_entry schema_total ledger_add ledger_total ledger_amount ledger_bump ledger_ids
                           ledger_larger ledger_line ledger_settles ledger_has ids_above
@@ -3002,7 +3005,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
                           schema_item_pick item_pick_first
                           schema_map_face schema_map_peer
                           enum_take_kind schema_take_duplicate union_take_result take_generation
-                          amounts_above
+                          amounts_above id_after protocol_before
                           linkstate_zid linkstate_qinfo linkstate_register linkstate_withdraw)
         if(_STATE_HEADER MATCHES "^(schema|enum|union|linkstate)_")
             set(_STATE_SOURCE
@@ -3338,6 +3341,14 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     sce_generate_static_integration_c_test(static_map_order
         "${SCE_C_INTEGRATION_GENERATED_DIR}"
         SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_map_order.scxml"
+    )
+    # A map and a set walked in the order of the comparison their types name
+    # (docs/adr/0207). Each comparison is an algorithm whose header is generated beside
+    # the machine (`_STATE_ALGORITHM_HEADERS`) and included by the machine's own.
+    sce_generate_static_integration_c_test(static_map_key_order
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_map_key_order.scxml"
+        STAGE_ALSO schema_entry.scxml algorithm_id_after.scxml algorithm_protocol_before.scxml
     )
     # A map machine lends its table to an algorithm that writes it in place, by a
     # `<sce:call>` that takes the union the algorithm answers (docs/adr/0108, D6 item 2).
@@ -3700,6 +3711,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${INTEGRATION_C_TEST_static_map_full_SOURCES}
         ${INTEGRATION_C_TEST_static_map_record_SOURCES}
         ${INTEGRATION_C_TEST_static_map_order_SOURCES}
+        ${INTEGRATION_C_TEST_static_map_key_order_SOURCES}
         ${INTEGRATION_C_TEST_static_map_take_SOURCES}
         ${INTEGRATION_C_TEST_static_map_returned_SOURCES}
         ${INTEGRATION_C_TEST_static_map_composite_key_SOURCES}

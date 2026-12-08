@@ -46530,7 +46530,10 @@ fn c11_algorithm_map_held(
     };
     let key_held = part_of(key)?;
     let value_held = value.map(part_of).transpose()?;
-    let held = c11_map_type(&key_held, value_held.as_deref(), capacity);
+    // An algorithm holds no map walked in the order of a comparison yet
+    // (docs/adr/0207, "Order of work", step 7): its reader refuses one by
+    // name, so the map here is of the order its keys were put.
+    let held = c11_map_type(&key_held, value_held.as_deref(), capacity, None);
     let unspelled = || -> ForgeError {
         GenerateError::unsupported(format!(
             "the map local `{name}` of {}, whose key c11 writes the bytes of in no way ({})",

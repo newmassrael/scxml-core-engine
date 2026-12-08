@@ -249,7 +249,17 @@ ordered map before any lane lowers one, as it judged a map before (ADR 0108, Ord
    `<Machine><Alias>Order`, declared once and made the order of each type of key it is named over. A comparison
    that builds a map of its own takes the seed of that map from its caller, ADR 0108 D8, which a map has none to
    hand where it puts a key: the Rust machine refuses it by name as an order.)
-5. C11: the map macros take a comparison and declare the array of positions.
+5. C11: the map macros take a comparison and declare the array of positions. (Landed 2026-12-08.
+   `SCE_MAP_ORDERED_DECLARE`, `SCE_MAP_NESTED_ORDERED_DECLARE` and `SCE_SET_ORDERED_DECLARE` take the comparison, a
+   function of the addresses of two keys as the map holds them, kept in the type's layout; the macros of the put
+   order hand none. As on Rust the array stands where the slots' links to the entry before stood, in the map that
+   holds its arrays and in the lent one, so the layouts and the sizes are as they were. A map taken whole links each
+   entry after the one before it and calls no comparison, since the build holds the two to one order (D1); a restore
+   puts each entry. The machine's type is named by the comparison's function,
+   `sce_static_map_<key>_<value>_<bound>_by_<comparison>_t`, which is the program's one name for the comparison's
+   document, so two machines that order a map of one shape by one comparison hold one type; its header includes the
+   comparison's and declares the function the map calls, one for each type of key the comparison orders. A
+   comparison that takes its caller's seed is refused by name, as on Rust.)
 6. The obligation of D3: derived by `sce-codegen formal obligations` and discharged by Kani.
 7. Algorithms: an ordered map's slot, local and return, the order named by the algorithm's own import and held to the
    statechart's at the crossing; a generic's algorithm parameter as an order.

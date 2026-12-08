@@ -3881,7 +3881,7 @@ fn c11_map_type_of(parts: &MapParts, capacity: u32) -> Option<C11MapType> {
             alias: r.record.clone(),
         },
     };
-    let type_name = c11_map_type(&key_held, Some(&value_held), capacity);
+    let type_name = c11_map_type(&key_held, Some(&value_held), capacity, None);
     let mut declaration = String::new();
     if let MapPartArg::Record(r) = &parts.key {
         let fields: Vec<(String, SceType)> = r

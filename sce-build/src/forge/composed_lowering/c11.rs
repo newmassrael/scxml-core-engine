@@ -2132,7 +2132,9 @@ mod tests {
     /// a record that holds a composition, which a lift writes whole and a saved
     /// state keeps by its type (docs/adr/0087, "Landing order" item 8), and a
     /// map or a set variable (docs/adr/0108, "Order of work", step 6), whose
-    /// value may be a map, a list or a record that holds one (D12).
+    /// value may be a map, a list or a record that holds one (D12), and which
+    /// may be walked in the order of the comparison its type names
+    /// (docs/adr/0207, "Order of work", step 5).
     #[test]
     fn the_c11_row_lowers_every_composed_position() {
         use crate::forge::event_schema_check::ComposedLowering;
@@ -2147,7 +2149,7 @@ mod tests {
                 sends: true,
                 maps: true,
                 map_values: true,
-                map_orders: false,
+                map_orders: true,
                 text_lists: true,
                 record_lists: true,
                 record_maps: true,
