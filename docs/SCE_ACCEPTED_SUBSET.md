@@ -8168,6 +8168,34 @@ Go, Python, Swift and the Interpreter's lowering refuse the `<data>` by name
 reader. `sce-build/tests/a_machine_reads_the_values_its_deployment_supplies.rs` holds
 the rules, and `a_deployment_value_is_no_line_of_the_saved_shape` the shape.
 
+**A table the deployment supplies.** A list of records under a named bound is a table a
+machine is configured with (`<data id="rows" sce:type="list&lt;record:Row&gt;[i2c_rows=32]"
+sce:from="deployment"/>`, the register writes that bring up the chips on a bus): it is
+read as a list of records of the machine's own is, a field of the row at an index
+(`rows[cursor].reg`, in an assignment, an operand and a guard), the row whole into a
+record variable of its schema (`<assign location="row" expr="rows[cursor]"/>`), its
+length, and a `<foreach>` over it whose item is a row (`each.wait_ms`) and whose index
+reads it again (`rows[i].bits`). An index that is not below the table's length, one
+computed from the length of an empty table among them, reads nothing: the statement is
+skipped and its block ends, a guard is false, and `error.execution` is raised. No
+statement writes the table, a row of it (`rows[cursor]`) or a field of a row
+(`rows[0].reg`), each `validation/deployment-value-assigned`, and a field of a loop's
+row is not written either, since a `<foreach>` binds its item to be read. The bound is
+the limit the type names, which a build moves (`sce-codegen --limit i2c_rows=512`, "A
+bound is written in the type" above): a `config:` that writes more rows than the build
+holds is refused where the machine is generated (`mesh/deploy-config-invalid`, its
+`actual` `config/rows`, saying both numbers), and a configuration file that holds more
+is refused by the machine's reader where the host starts (`tooMany` at `/rows`, with the
+bound), as a row that is no value of its record is, at its index (`/rows/1/reg`). The
+table is held once in the machine, in the list type a variable of that type is held in,
+beside the copy the host read it into; on C11 the reader fills a third on its own stack
+and hands it over only when every row read, so `<machine>_deployment_read` runs on a
+stack that holds the table once. `static_deployed_table.scxml` is the machine, replayed
+over a table of twenty-four rows and over one of none by the Rust, C++ and C11 drivers
+(`scenarios/static_deployed_table.json`, `scenarios/static_deployed_table_empty.json`),
+and `sce-build/tests/a_machine_reads_the_values_its_deployment_supplies.rs` holds each
+refusal and the limit.
+
 **A value its opener gives: `sce:from="open"`** (docs/adr/0206, D1, D2 and D5).
 `<data id="room" sce:type="uint32" sce:from="open" sce:range-min="1" sce:range-max="4096"/>`
 declares an open value: a top-level variable whoever opens the machine gives once, before
@@ -11018,8 +11046,9 @@ gives no `deployment` is `no-deployment`, and a `deployment` given to a machine 
 reads none is `deployment-not-read`; a `deployment` that is no object is `wrong-type`.
 A machine is built once, so scenarios that differ only in the deployment are one file
 per deployment, each naming the machine, and no step changes it
-(`scenarios/static_deployment.json`, replayed by the Rust and C++ drivers, the
-backends that lower the machine). A scenario of the
+(`scenarios/static_deployment.json`, and `scenarios/static_deployed_table.json` beside
+`scenarios/static_deployed_table_empty.json`, one machine under two tables, replayed by
+the Rust, C++ and C11 drivers, the backends that lower the machine). A scenario of the
 standard host features (`tests/host_features/scenarios`, docs/SCE_HOST_FEATURES.md)
 is its own dialect, `host-features`: its steps give the reference host directives
 (`host`) and expect what the host was asked and holds (`host_invokes`, `host_state`),

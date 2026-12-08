@@ -10,7 +10,10 @@
 // other backend, and the Interpreter's lowering, refuses it by name. A configuration the
 // deployment writes under the machine (docs/SCE_ACCEPTED_SUBSET.md §2.8.4) is checked
 // against the document when the machine is generated, each refusal on its own code, and
-// written beside the machine as the JSON its reader reads.
+// written beside the machine as the JSON its reader reads. A table, a list of records
+// under a bound a build may move (`sce-codegen --limit`), is held to the same rules: no
+// statement writes a row or a field of one, and a table past the bound the build was
+// given is refused where the machine is built.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -369,8 +372,13 @@ fn generated_c11(doc: &str) -> String {
     let said =
         String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "c11 generates the machine:\n{said}");
+    c_files(&out_dir)
+}
+
+/// Every `.h` and `.c` file of `dir`, joined: the C a generation wrote there.
+fn c_files(dir: &Path) -> String {
     let mut code = String::new();
-    for entry in std::fs::read_dir(&out_dir).expect("read the output") {
+    for entry in std::fs::read_dir(dir).expect("read the output") {
         let path = entry.expect("an entry").path();
         if path
             .extension()
@@ -568,6 +576,32 @@ fn fixtures() -> PathBuf {
     repo_root().join("sce-build/tests/fixtures/static_datamodel")
 }
 
+/// What `generate -l <language> --deploy <deploy>` of the fixture `machine`, each a file
+/// of [`fixtures`], writes beside the machine as `<machine>.config.json`.
+fn built_configuration(language: &str, deploy: &str, machine: &str) -> String {
+    let dir = tempdir().expect("tempdir");
+    let out = Command::new(sce_codegen_bin())
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .arg("--error-format=json")
+        .arg("generate")
+        .arg("-l")
+        .arg(language)
+        .arg("-o")
+        .arg(dir.path())
+        .arg("--no-format")
+        .arg("--deploy")
+        .arg(fixtures().join(deploy))
+        .arg(fixtures().join(format!("{machine}.scxml")))
+        .output()
+        .expect("invoke sce-codegen");
+    let said =
+        String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{language}:\n{said}");
+    std::fs::read_to_string(dir.path().join(format!("{machine}.config.json")))
+        .unwrap_or_else(|e| panic!("{language} wrote no configuration ({e}):\n{said}"))
+}
+
 /// The configuration `deployment/deploy.yaml` writes under `static_deployment` is the
 /// text the Rust and C++ machines are built from in their own tests
 /// (`a_machine_reads_its_deployments_values.rs`,
@@ -578,30 +612,360 @@ fn the_build_writes_the_configuration_the_machines_read() {
     let kept = std::fs::read_to_string(fixtures().join("deployment/static_deployment.config.json"))
         .expect("the committed configuration");
     for language in ["rust", "cpp"] {
-        let dir = tempdir().expect("tempdir");
-        let out = Command::new(sce_codegen_bin())
-            .arg("--workspace-root")
-            .arg(repo_root())
-            .arg("--error-format=json")
-            .arg("generate")
-            .arg("-l")
-            .arg(language)
-            .arg("-o")
-            .arg(dir.path())
-            .arg("--no-format")
-            .arg("--deploy")
-            .arg(fixtures().join("deployment/deploy.yaml"))
-            .arg(fixtures().join("static_deployment.scxml"))
-            .output()
-            .expect("invoke sce-codegen");
-        let said = String::from_utf8_lossy(&out.stderr).into_owned()
-            + &String::from_utf8_lossy(&out.stdout);
-        assert!(out.status.success(), "{language}:\n{said}");
-        let written = std::fs::read_to_string(dir.path().join("static_deployment.config.json"))
-            .unwrap_or_else(|e| panic!("{language} wrote no configuration ({e}):\n{said}"));
         assert_eq!(
-            written, kept,
+            built_configuration(language, "deployment/deploy.yaml", "static_deployment"),
+            kept,
             "{language}: the build writes the committed text"
         );
     }
+}
+
+/// The table `deployment/table.yaml` writes under `static_deployed_table`, a row a line
+/// with its fields in an order of the deployment's own, is the text the Rust and C++
+/// machines are built from in those tests: what the build writes beside the machine,
+/// for each backend that builds it, is the committed
+/// `deployment/static_deployed_table.config.json`, byte for byte, each row's fields in
+/// the order the row's schema declares them.
+#[test]
+fn the_build_writes_the_table_the_machines_read() {
+    let kept =
+        std::fs::read_to_string(fixtures().join("deployment/static_deployed_table.config.json"))
+            .expect("the committed table");
+    assert_eq!(
+        kept.matches(r#"{"chip":"#).count(),
+        24,
+        "the committed table holds the rows the scenario reads"
+    );
+    for language in ["rust", "cpp", "c11"] {
+        assert_eq!(
+            built_configuration(language, "deployment/table.yaml", "static_deployed_table"),
+            kept,
+            "{language}: the build writes the committed text"
+        );
+    }
+}
+
+/// The record a row of [`table`]'s list is a value of.
+const ROW_SCHEMA: &str = r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="row" sce:event-name="i2c.row">
+  <datamodel>
+    <data id="chip" sce:type="uint8" sce:direction="in"/>
+    <data id="reg" sce:type="uint16" sce:direction="in"/>
+    <data id="bits" sce:type="uint8" sce:direction="in"/>
+    <data id="wait_ms" sce:type="uint16" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A statechart whose deployment supplies a table, a list of at most four records
+/// under the limit `i2c_rows`, beside a record and two numbers of its own, and whose
+/// `go` transition holds `body`. A statement of the body stands on line
+/// [`TABLE_BODY_LINE`].
+fn table(body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="s" datamodel="sce-static" name="probe">
+  <sce:import kind="event-schema" src="row.scxml" as="Row"/>
+  <datamodel>
+    <data id="rows" sce:type="list&lt;record:Row&gt;[i2c_rows=4]" sce:from="deployment"/>
+    <data id="row" sce:type="record:Row">
+      <sce:set name="chip" expr="0"/>
+      <sce:set name="reg" expr="0"/>
+      <sce:set name="bits" expr="0"/>
+      <sce:set name="wait_ms" expr="0"/>
+    </data>
+    <data id="cursor" sce:type="uint32" expr="0"/>
+    <data id="count" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="s">
+    <transition event="go" type="internal">
+{body}
+    </transition>
+  </state>
+</scxml>
+"#
+    )
+}
+
+const TABLE_BODY_LINE: u32 = 18;
+
+fn check_table(args: &[&str], body: &str) -> (bool, String) {
+    run(args, &table(body), &[("row.scxml", ROW_SCHEMA)])
+}
+
+/// Every way a row of the table is read, by an index: a field of the row in an
+/// assignment and in a guard of an `<if>`, the row whole into a record of its schema,
+/// and each row as the item of a loop, a field of it read there and by the loop's
+/// index. The judge takes them all, and Rust, C++ and C11 lower them.
+#[test]
+fn a_row_of_a_deployed_table_is_read_by_index_on_rust_cpp_and_c11() {
+    let reads = r#"      <assign location="count" expr="count + rows[cursor].reg"/>
+      <if cond="rows[cursor].wait_ms &gt; 0">
+        <assign location="row" expr="rows[cursor]"/>
+      </if>
+      <assign location="row" expr="rows[len(rows) - 1]"/>
+      <foreach array="rows" item="each" index="i">
+        <assign location="count" expr="count + each.wait_ms + rows[i].bits"/>
+      </foreach>"#;
+    let (ok, out) = check_table(&["check"], reads);
+    assert!(ok, "the judge takes each read of a row:\n{out}");
+    for language in ["rust", "cpp", "c11"] {
+        let (ok, out) = check_table(&["check", "-l", language], reads);
+        assert!(ok, "{language} lowers each read of a row:\n{out}");
+    }
+}
+
+/// Every statement that would write the table, a row of it or a field of a row is
+/// refused as `validation/deployment-value-assigned`, on its own row, with the place
+/// as written as the record's `actual`; and a field of a row is not written through
+/// the item of a loop over the table either, which a `<foreach>` binds to be read.
+#[test]
+fn every_statement_that_writes_a_deployed_table_is_refused() {
+    let writes = [
+        (
+            r#"      <assign location="rows[0].reg" expr="1"/>"#,
+            "rows[0].reg",
+        ),
+        (
+            r#"      <assign location="rows[cursor]" expr="row"/>"#,
+            "rows[cursor]",
+        ),
+        (r#"      <assign location="rows" expr="rows"/>"#, "rows"),
+        (r#"      <sce:append target="rows" expr="row"/>"#, "rows"),
+        (r#"      <sce:clear target="rows"/>"#, "rows"),
+        (
+            r#"      <foreach array="rows" item="rows"><assign location="count" expr="1"/></foreach>"#,
+            "rows",
+        ),
+        (
+            r#"      <foreach array="rows" item="each" index="rows"><assign location="count" expr="1"/></foreach>"#,
+            "rows",
+        ),
+    ];
+    for (body, place) in writes {
+        let (ok, out) = check_table(&["check"], body);
+        assert!(!ok, "a write of `{place}` is refused:\n{out}");
+        assert_refused_at(
+            &out,
+            "validation/deployment-value-assigned",
+            TABLE_BODY_LINE,
+        );
+        assert!(
+            out.contains(&format!("\"actual\":\"{place}\"")),
+            "the place written is the record's `actual`:\n{out}"
+        );
+    }
+    let (ok, out) = check_table(
+        &["check"],
+        r#"      <foreach array="rows" item="each"><assign location="each.reg" expr="1"/></foreach>"#,
+    );
+    assert!(!ok, "a field of a loop's row is not written:\n{out}");
+    assert!(
+        out.contains("each.reg"),
+        "the refusal names the place:\n{out}"
+    );
+}
+
+/// What a build of the table machine said and wrote.
+struct BuiltTable {
+    ok: bool,
+    said: String,
+    /// The configuration the build wrote beside the machine, if it wrote one.
+    config: Option<String>,
+    /// The C the build wrote, every `.h` and `.c` file joined; empty for another
+    /// language.
+    c: String,
+}
+
+/// `sce-codegen [--limit <limit>]... generate -l <language> --deploy` of the table
+/// machine the fixture directory holds (`static_deployed_table.scxml`, here under the
+/// name `probe` a deployment of [`deployment`] gives it), its deployment writing
+/// `rows` rows under it.
+fn build_table(language: &str, limits: &[&str], rows: usize) -> BuiltTable {
+    let dir = tempdir().expect("tempdir");
+    let machine = std::fs::read_to_string(fixtures().join("static_deployed_table.scxml"))
+        .expect("the table machine")
+        .replace(r#"name="static_deployed_table""#, r#"name="probe""#);
+    assert!(
+        machine.contains(r#"name="probe""#),
+        "the fixture is named as the deployment names it"
+    );
+    let path = dir.path().join("probe.scxml");
+    std::fs::write(&path, machine).expect("write probe");
+    std::fs::copy(
+        fixtures().join("schema_i2c_row.scxml"),
+        dir.path().join("schema_i2c_row.scxml"),
+    )
+    .expect("copy the schema of a row");
+    let written: Vec<String> = (0..rows)
+        .map(|row| format!("{{ chip: 72, reg: {row}, bits: 1, wait_ms: 0 }}"))
+        .collect();
+    let deploy_path = dir.path().join("deploy.yaml");
+    std::fs::write(
+        &deploy_path,
+        deployment(&format!(
+            "        config:\n          rows: [{}]\n",
+            written.join(", ")
+        )),
+    )
+    .expect("write deploy");
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir_all(&out_dir).expect("out dir");
+    let mut command = Command::new(sce_codegen_bin());
+    command
+        .arg("--workspace-root")
+        .arg(repo_root())
+        .arg("--error-format=json");
+    for limit in limits {
+        command.arg("--limit").arg(limit);
+    }
+    let out = command
+        .arg("generate")
+        .arg("-l")
+        .arg(language)
+        .arg("-o")
+        .arg(&out_dir)
+        .arg("--no-format")
+        .arg("--deploy")
+        .arg(&deploy_path)
+        .arg(&path)
+        .output()
+        .expect("invoke sce-codegen");
+    BuiltTable {
+        ok: out.status.success(),
+        said: String::from_utf8_lossy(&out.stderr).into_owned()
+            + &String::from_utf8_lossy(&out.stdout),
+        config: std::fs::read_to_string(out_dir.join("probe.config.json")).ok(),
+        c: c_files(&out_dir),
+    }
+}
+
+/// Assert `built` refused a table of `rows` rows as past the `bound` the build holds
+/// it to: `mesh/deploy-config-invalid` at the table, saying both numbers, and no
+/// configuration written.
+fn assert_past_the_bound(built: &BuiltTable, rows: usize, bound: u32) {
+    assert!(
+        !built.ok,
+        "{rows} rows are past the {bound} the table holds:\n{}",
+        built.said
+    );
+    assert!(
+        built
+            .said
+            .contains("\"code\":\"mesh/deploy-config-invalid\""),
+        "a table past its bound is no value of its type:\n{}",
+        built.said
+    );
+    assert!(
+        built.said.contains("\"actual\":\"config/rows\""),
+        "the refusal names the table:\n{}",
+        built.said
+    );
+    assert!(
+        built
+            .said
+            .contains(&format!("holds {rows} elements, past the {bound} ")),
+        "the refusal says how many rows it was given and how many it holds:\n{}",
+        built.said
+    );
+    assert!(
+        built.config.is_none(),
+        "a refused configuration is not written"
+    );
+}
+
+/// The table machine is built by Rust, C++ and C11 from a deployment that fills its
+/// table to the bound it is written with, 32 rows: the build writes every row beside
+/// the machine, and C11's reader of the configuration opens the list within that
+/// bound and holds it in a list of that many rows.
+#[test]
+fn a_deployed_table_within_its_bound_is_built_by_rust_cpp_and_c11() {
+    for language in ["rust", "cpp", "c11"] {
+        let built = build_table(language, &[], 32);
+        assert!(built.ok, "{language} builds the table:\n{}", built.said);
+        let config = built
+            .config
+            .unwrap_or_else(|| panic!("{language} wrote no configuration:\n{}", built.said));
+        assert!(
+            config.starts_with(
+                r#"{"rows":[{"chip":72,"reg":0,"bits":1,"wait_ms":0},{"chip":72,"reg":1,"#
+            ),
+            "{language}: each row's fields in the order its schema declares them:\n{config}"
+        );
+        assert_eq!(
+            config.matches(r#"{"chip":"#).count(),
+            32,
+            "{language}: every row is written"
+        );
+        if language == "c11" {
+            for held in [
+                "sce_payload_list_open_within(sce_value, 0u, 32u,",
+                "record_row_list_32_t",
+                "sce_forge_checked_index_from_",
+            ] {
+                assert!(
+                    built.c.contains(held),
+                    "no `{held}` in the C11 machine:\n{}",
+                    built.c
+                );
+            }
+        }
+    }
+}
+
+/// A table of one row more than the bound is refused where the machine is built,
+/// whichever backend it is built for, before anything is written.
+#[test]
+fn a_deployed_table_past_its_bound_is_refused_where_the_machine_is_built() {
+    for language in ["rust", "cpp", "c11"] {
+        assert_past_the_bound(&build_table(language, &[], 33), 33, 32);
+    }
+}
+
+/// The bound is the limit `i2c_rows`, which a build moves (`sce-codegen --limit`,
+/// docs/SCE_ACCEPTED_SUBSET.md §2.15, "A bound is written in the type"): a table the
+/// document as written takes is refused by a build given a smaller number, and a
+/// build given a larger one takes a table of hundreds of rows, which C11's reader
+/// then opens within the number the build was given and holds in a list of it.
+#[test]
+fn a_limit_moves_the_bound_a_deployed_table_is_held_to() {
+    let small = ["i2c_rows=8"];
+    let built = build_table("rust", &small, 8);
+    assert!(built.ok, "eight rows fit a table of eight:\n{}", built.said);
+    assert_past_the_bound(&build_table("rust", &small, 9), 9, 8);
+
+    let large = ["i2c_rows=512"];
+    assert_past_the_bound(&build_table("c11", &large, 513), 513, 512);
+    let built = build_table("c11", &large, 400);
+    assert!(
+        built.ok,
+        "four hundred rows fit a table of 512:\n{}",
+        built.said
+    );
+    assert_eq!(
+        built
+            .config
+            .as_deref()
+            .map(|config| config.matches(r#"{"chip":"#).count()),
+        Some(400),
+        "every row is written:\n{}",
+        built.said
+    );
+    for held in [
+        "sce_payload_list_open_within(sce_value, 0u, 512u,",
+        "record_row_list_512_t",
+    ] {
+        assert!(
+            built.c.contains(held),
+            "no `{held}` in the C11 machine built at 512:\n{}",
+            built.c
+        );
+    }
+    assert!(
+        !built.c.contains("record_row_list_32_t"),
+        "no list of the bound as written is left in a machine built at 512:\n{}",
+        built.c
+    );
 }
