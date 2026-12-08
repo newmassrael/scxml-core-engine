@@ -6136,10 +6136,22 @@ algorithms that return a byte string, and the goldens and trees of every `may-fa
 operation the interval analysis proves change. A consumer regenerates its forge code.
 
 - **A Rust algorithm that returns `bytes[N]` and declares no `may-fail` returns `()`**, where it returned
-  `Result<(), CapacityExceeded>`: the build proves every append of its body within the `N` bytes, and each append
-  is `sce_forge_runtime::algorithm::proven::appended(out.push(..))`, which stops only where the proof is broken.
+  `Result<(), CapacityExceeded>`: the build proves every append of its body within the `N` bytes, and the
+  function reads what its body answers over the whole destination through
+  `sce_forge_runtime::algorithm::proven::appended`, which stops only where the proof is broken.
   `sce:std/hash/sha256` is one. A call that hands on or unwraps the old `Result` (`sha256(&data, &mut out)?`,
   `.expect(..)`) no longer compiles; call it as a statement, `sha256(&data, &mut out);`.
+- **Its body, `f_into` (ADR 0210, D8), still answers `Result<(), CapacityExceeded>`.** The proof is of the whole
+  `N` bytes, and `f_into` writes the room its caller hands it, which may be less: a host that calls
+  `f_into(args, &mut buffer.tail(N))` reads the answer, the capacity failure of that room. Only `f`, over the
+  whole destination, answers nothing.
+- **A call appended whole counts as the bound its callee states.** In a body that declares no `may-fail`,
+  `<sce:append target="out" expr="Callee(a)"/>` adds at most the `M` of the callee's `bytes[M]` or `string[M]`,
+  and `Codec.encode(v)` at most the codec's most encoded bytes, whatever the call writes: three calls of a callee
+  that returns `bytes[8]` are proven in a buffer of 24 bytes and refused in one of 10
+  (`algorithm/append-past-capacity`). Widen the buffer and the return to the sum of the bounds, or declare
+  `may-fail`, where a call past the room left answers `capacity-exceeded` when it runs. The encode of a codec
+  with no most encoded bytes is proven nowhere and needs `may-fail`.
 - **A C11 one returns `void`**, where it returned `bool`; a call tested in an `if` no longer compiles, so call it
   as a statement. The branch past the capacity is `SCE_UNREACHED()`, and the file includes `sce/portability.h`.
 - **Such a document with an append the build cannot prove within its bound is refused**

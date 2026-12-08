@@ -9,6 +9,12 @@
 //! refused on every backend and in the Interpreter, by name, before any code
 //! is written; the signature is never widened to a failure it does not state.
 //!
+//! The proof is of the buffer's whole bound. Rust's body, `<symbol>_into`,
+//! writes the room its caller hands it, which an `<sce:append>` of a call may
+//! make smaller than that bound (docs/adr/0210, D4 and D8), so it keeps the
+//! capacity failure of the room; `<symbol>`, which hands it the whole
+//! destination, is where the proof holds and answers nothing.
+//!
 //! * `frame_padded`: three header bytes, then a pad while the frame is
 //!   shorter than 8, a guard on the length.
 //! * `frame_copied`: a byte, a message copied while fewer than 7 are taken,
@@ -67,24 +73,39 @@ fn compact_unit(name: &str, language: Language) -> String {
 }
 
 /// Rust writes a proven frame into the caller's `SceBytes<8>` and answers
-/// nothing: no `Result`, no `CapacityExceeded`, and each append read by
-/// the runtime's `proven::appended`, which stops only where the proof is
-/// broken.
+/// nothing: `<symbol>` states no `Result`, and reads what its body answers
+/// over the whole destination through the runtime's `proven::appended`,
+/// which stops only where the proof is broken. The body, `<symbol>_into`,
+/// keeps the capacity failure of the room it is handed, each append handing
+/// it on, since a caller may hand it less than the 8 bytes the proof is of.
 #[test]
 fn rust_writes_a_proven_frame_answering_nothing() {
     for name in PROVEN {
         let code = compact_unit(name, Language::Rust);
         for held in [
-            "out:&mutSceBytes<8,SceStorage>){",
-            "sce_forge_runtime::algorithm::proven::appended(out.push(b0));",
-            "sce_forge_runtime::algorithm::proven::appended(out.push(pad));",
-            "return;",
+            format!(
+                "out:&mutSceBytes<8,SceStorage>){{\
+                 sce_forge_runtime::algorithm::proven::appended({name}_into("
+            ),
+            "&mutout.destination()))}".to_string(),
+            "out:&mut::sce_forge_runtime::portable::Destination<'_,u8,SCE_ROOM,SceStorage>)\
+             ->Result<(),CapacityExceeded>{"
+                .to_string(),
+            "out.push(b0)?;".to_string(),
+            "out.push(pad)?;".to_string(),
+            "returnOk(());".to_string(),
         ] {
-            assert!(code.contains(held), "{name}: no `{held}` in:\n{code}");
+            assert!(code.contains(&held), "{name}: no `{held}` in:\n{code}");
         }
-        for absent in ["CapacityExceeded", "->Result<", "Ok(())"] {
-            assert!(!code.contains(absent), "{name}: `{absent}` in:\n{code}");
-        }
+        assert_eq!(
+            code.matches("->Result<").count(),
+            1,
+            "{name}: the body alone states a failure, of its room:\n{code}"
+        );
+        assert!(
+            !code.contains("proven::appended(out."),
+            "{name}: an append of the body is read as proven of a room no proof bounds:\n{code}"
+        );
     }
 }
 

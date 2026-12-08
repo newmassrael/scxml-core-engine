@@ -56,13 +56,25 @@ pub const SCE_DOCUMENT_DIGEST: u64 = {{ document_digest }};
    text, and is the second over the whole of it. The second holds the body,
    written against a part of a collection its caller holds: the whole of it,
    or the room an `<sce:append>` of the call has left. The first is one call
-   and is always hinted inline; the second carries the hint of a leaf. #}
+   and is always hinted inline; the second carries the hint of a leaf.
+   Where every append of a byte string is proven within its bound
+   (`into_proven`, SCE_FORGE.md §4.12) the first answers nothing: the proof is
+   of the whole destination, so it reads what the second answers through the
+   runtime's `proven::appended`. The second keeps the capacity failure of the
+   room it is handed, which an append of the call may make smaller than the
+   bound (docs/adr/0210, D4). #}
 {{ consts_prelude }}{% if into_symbol %}
 #[allow(clippy::all)]
 #[inline]
+{% if into_proven %}
+pub fn {{ primary_symbol }}{{ generics }}({{ params_str }}) {
+    sce_forge_runtime::algorithm::proven::appended({{ into_symbol }}({{ into_args }}))
+}
+{% else %}
 pub fn {{ primary_symbol }}{{ generics }}({{ params_str }}) -> {{ return_type }} {
     {{ into_symbol }}({{ into_args }})
 }
+{% endif %}
 
 /// The body of [`{{ primary_symbol }}`], which writes the value it returns into
 /// the part of a collection its caller hands it (docs/adr/0210, D8).

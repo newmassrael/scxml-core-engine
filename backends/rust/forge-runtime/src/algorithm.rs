@@ -437,13 +437,14 @@ pub mod proven {
         panic!("an index SCE's interval analysis proved in range was not (SCE_FORGE.md §3.4.1)")
     }
 
-    /// An append to a buffer, `written` its answer, that the interval
-    /// analysis proved keeps the buffer within its capacity (SCE_FORGE.md
-    /// §4.12): what the algorithm that makes it, a byte string's that declares
-    /// no `may-fail`, reads in place of the failure it has no channel for.
-    /// The append is made whole; a refused one stops the program, from one
-    /// cold site, as a broken index proof does, and never drops in silence
-    /// what it appends.
+    /// The appends to a buffer, `written` their answer, that the interval
+    /// analysis proved keep the buffer within its capacity (SCE_FORGE.md
+    /// §4.12): what an algorithm that returns a byte string and declares no
+    /// `may-fail` reads, of its body written over the whole of its caller's
+    /// destination (docs/adr/0210), in place of the failure it has no channel
+    /// for. Each append is made whole; a refused one stops the program, from
+    /// one cold site, as a broken index proof does, and never drops in
+    /// silence what it appends.
     #[inline(always)]
     pub fn appended<E>(written: Result<(), E>) {
         if written.is_err() {
