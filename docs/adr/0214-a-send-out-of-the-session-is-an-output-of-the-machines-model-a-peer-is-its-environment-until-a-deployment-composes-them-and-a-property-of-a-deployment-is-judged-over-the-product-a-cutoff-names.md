@@ -119,9 +119,9 @@ the session, and every other refused by name.
 | `target="#_internal"` | the internal queue, as before |
 | `target` `#_parent`, `#_<invokeid>`, `#<peer>`, the origin of an instance | an output, `to` the target as written (D1) |
 | `target` `#_scxml_<sessionid>`, `sce://scxml/<id>` | refused: `a target that names a session by its id`; whether it is the session itself is not known where the document is read |
-| `targetexpr` | refused: `a targetexpr`. Its translation is an output whose `to` is one of the finitely many texts the expression can compute, each a destination of the document; it is not built, since no document asked for it |
+| `targetexpr` | a choice among the values its `sce:targets` declare (ADR 0005, decision 3), by the text the expression computes: each declared value is the destination it would be as a written `target`, tried in the order declared. A text that is none of them, or is `undefined`, raises `error.communication` on the internal queue where the document declares the event, sends nothing and ends the block, judged before the event's data is read; an expression that fails raises `error.execution`. A declared value with no translation as a `target` is refused under that target's name, and one that is a peer of a deployment or the route to the instances of an open machine as `a targetexpr that may name a peer of a deployment or an instance of an open machine` (order step 9) |
 | `event` | the event's variant, as before |
-| `eventexpr` | refused: `an eventexpr` |
+| `eventexpr` | where the expression is a text the document writes, or a choice among such texts (`c ? 'a' : 'b'`, nested as deep as it is written): the send of each name under the condition that chooses it, the condition a computation like any other. An empty name is the argument error (`error.execution`, nothing sent). Out of the session every name goes. To the session itself a name is delivered as the lanes resolve a computed name: where the document's events hold it or a token prefix of it, or a transition takes any event; else no transition could take it, every lane drops it, and the model puts it on no queue. An expression that reads its name from a place is refused, `an eventexpr that is no choice among names the document writes`: a model's events are the ones its document writes, the data model declares no set of names as it does of targets, and a text a place holds may be any. A fact said into the journal names its event as written |
 | `<param>`, `namelist` | the fields of the record the event's schema declares, each the value of the pair of its name, as before |
 | `<content expr="P">`, `P` a place that holds a record (`_event.data`, a record `<data>`) | each field of the event's schema read from the field of `P` of its name: the value that came is the value that goes, field by field, so what is handed on is in the model as a flow of values and not as an opaque payload |
 | `<content>` of another form (a body, an expression that is no record place) | refused: `a <content> that is no record a place holds` |
@@ -189,7 +189,8 @@ Two things keep this from being silently stronger than it reads.
 
 What the platform does with an output it cannot deliver (`error.communication`) is the environment's: the event,
 where the machine takes it, is one the exploration names. It is under `error`, so the bound does not list it; an
-exploration of a machine that handles it names it.
+exploration of a machine that handles it names it. One `error.communication` is the machine's own, and the model
+raises it at the statement: that of a `targetexpr` whose text is none of the values the send declares (D2).
 
 ### D4. An observation says what the macrostep sent
 
@@ -574,7 +575,9 @@ read: a run held to calls it does not say would be refused step by step for the 
    committed model, so it is taken when a document needs it.
 8. An output through a processor a build declares, with the declaration given to the model's reader (D2).
    *(landed)*
-9. `targetexpr` over a finite set of destinations; a keyed pool as a family of sessions in a product.
+9. `targetexpr` over the destinations its `sce:targets` declare, and `eventexpr` over the names its expression
+   writes (D2). *(landed)* Left of it: a keyed pool as a family of sessions in a product, which is what a
+   `targetexpr` over the instances of an open machine (`mesh://<machine>/{instance}`) addresses.
 
 ## Sources
 
