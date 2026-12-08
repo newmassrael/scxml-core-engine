@@ -7428,6 +7428,22 @@ fn reserved_code_identifier_message(
             );
         }
     }
+    // A type the generated C11 or C++ code writes (docs/adr/0213, D14) is no
+    // keyword, and the message says what it is.
+    if crate::reader_names::is_c_type_name(language, spelled) {
+        let word = if spelled == value {
+            format!("'{value}' is the name of a type the generated {language} code writes")
+        } else {
+            format!(
+                "{language} spells '{value}' as '{spelled}', the name of a type its generated \
+                 code writes"
+            )
+        };
+        return format!(
+            "<{element} {attr}=\"{value}\">: {word}, and a name of the document so spelled is \
+             read where the type is meant — rename it"
+        );
+    }
     let word = if spelled == value {
         format!("'{value}' is a reserved word in {language}")
     } else {

@@ -2047,6 +2047,62 @@ mod tests {
         );
     }
 
+    /// docs/adr/0213, D14: a name of the document that a C11 or C++ backend
+    /// spells as a type its generated code writes (`reader_names::c_type_names`)
+    /// is refused where it is declared, an argument of a host's act and a field
+    /// of a codec alike, and the refusal says it is a type. A name that is no
+    /// type it writes is taken. Turns red if `is_reserved_word` stops asking
+    /// the type names, or the message calls one a keyword.
+    #[test]
+    fn a_name_a_c_backend_writes_as_a_type_is_refused() {
+        let check = |text: &str| -> Result<(), String> {
+            let parsed = roxmltree::Document::parse(text).expect("a well-formed document");
+            let root = parsed.root_element();
+            let dialect = Dialect::of(&root);
+            reject_malformed(&root, "t", dialect).map_err(|e| e.error.to_string())
+        };
+        let argument = |name: &str| {
+            format!(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                          xmlns:sce="http://sce.dev/ext"
+                          version="1.0" datamodel="sce-static" initial="s">
+                     <state id="s">
+                       <onentry>
+                         <sce:action name="forward" effect="duty">
+                           <sce:arg name="{name}" expr="1"/>
+                         </sce:action>
+                       </onentry>
+                     </state>
+                   </scxml>"#
+            )
+        };
+        let field = |id: &str| {
+            format!(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                          xmlns:sce="http://sce.dev/ext"
+                          sce:kind="codec" sce:default-endian="big" version="1.0">
+                     <datamodel>
+                       <sce:field id="{id}" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+                     </datamodel>
+                   </scxml>"#
+            )
+        };
+        for name in ["size_t", "uint8_t", "int32_t", "uintptr_t"] {
+            for (what, text) in [("argument", argument(name)), ("field", field(name))] {
+                let refused = check(&text)
+                    .err()
+                    .unwrap_or_else(|| panic!("{what} `{name}` is refused"));
+                assert!(
+                    refused.contains("the name of a type") && !refused.contains("reserved word"),
+                    "the refusal of the {what} `{name}` says it is a type: {refused}"
+                );
+            }
+        }
+        for name in ["size", "uint8", "count_of_t"] {
+            assert_eq!(check(&argument(name)), Ok(()), "an argument `{name}`");
+        }
+    }
+
     #[test]
     fn the_table_carries_no_attribute_twice() {
         let mut seen: Vec<(&str, &str)> = IDENTIFIER_ATTRIBUTES

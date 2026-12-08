@@ -4164,7 +4164,11 @@ language spells that kind of name:
 and C++ a reserved word includes what the preprocessor takes first: a
 macro the C library headers define (a const `eof` is `EOF` there) and a
 name the standard reserves to the implementation (beginning `__`, or `_`
-and a capital). The
+and a capital). It also includes a type the generated C or C++ writes
+unqualified (`size_t`, `uint8_t`, `int32_t`, `uintptr_t`, read from the
+templates and from the spelling of each scalar type, docs/adr/0213 D14),
+whose name a later declaration in the same scope would read as the
+variable. The
 spelling differs by kind and by backend — a const is `UPPER_SNAKE`
 everywhere, so a const `default` is `DEFAULT` and is accepted; a variant
 is `Pascal` in Rust and C++, so a variant `match` is `Match` and is

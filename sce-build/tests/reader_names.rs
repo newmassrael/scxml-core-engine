@@ -25,7 +25,10 @@ use std::str::FromStr;
 use sce_build::forge::codegen_matrix::emitting;
 use sce_build::forge::model::ForgeKind;
 use sce_build::generator::Language;
-use sce_build::reader_names::{emitted_members, rendered_members, reserved};
+use sce_build::reader_names::{
+    c_type_names, c_type_names_written, emitted_members, rendered_members, reserved, reserved_in,
+    Case, Spellings, NOT_DECLARED,
+};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -166,6 +169,75 @@ fn every_member_a_generated_type_defines_is_reserved() {
          reader could be given one of these names:\n  {}",
         unreserved.into_iter().collect::<Vec<_>>().join("\n  ")
     );
+}
+
+/// docs/adr/0213, D14: every type name a generated C11 or C++ file writes where
+/// a scope looks its ordinary identifiers up is one a document cannot name a
+/// variable, a parameter or a member: one `reader_names::c_type_names` holds,
+/// or a keyword the backend reserves already (`wchar_t` in C++). That set is
+/// read from the templates and from the spelling of each scalar type; a type
+/// the generator comes to write by another path (a Rust emitter's own text)
+/// fails here, by name. A type built from a machine's name, under the C11
+/// symbol prefix of a machine the run emitted, is the document's and is not one.
+#[test]
+fn every_type_name_a_c_output_writes_unqualified_is_held() {
+    let mut unheld: BTreeSet<String> = BTreeSet::new();
+    for (index, (fixture, extra)) in fixtures().into_iter().enumerate() {
+        for language in emitting(ForgeKind::Statechart)
+            .filter(|language| matches!(language, Language::C11 | Language::Cpp))
+        {
+            let (_, artifacts) = generate(
+                &fixture,
+                language,
+                &extra,
+                &format!("types-{index}-{}", language.canonical_name()),
+            );
+            // Every machine the run emitted, a local `<invoke>`'s child among
+            // them, prefixes the types built from its name.
+            let prefixes: Vec<String> = artifacts
+                .iter()
+                .map(|artifact| {
+                    let stem = artifact.file_stem().unwrap_or_default().to_string_lossy();
+                    format!("{}_", stem.strip_suffix("_sm").unwrap_or(&stem))
+                })
+                .collect();
+            for artifact in &artifacts {
+                let source = std::fs::read_to_string(artifact).expect("artifact reads");
+                for name in c_type_names_written(language, &source) {
+                    let built = prefixes
+                        .iter()
+                        .any(|prefix| name.starts_with(prefix.as_str()));
+                    let held =
+                        c_type_names(language).contains(&name) || reserved_word(language, &name);
+                    if !built && !held {
+                        unheld.insert(format!(
+                            "{} `{name}` in {}",
+                            language.canonical_name(),
+                            artifact.file_name().unwrap_or_default().to_string_lossy()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        unheld.is_empty(),
+        "generated C11 or C++ writes types `reader_names::c_type_names` does not hold, so a \
+         document could name a parameter or a member as one:\n  {}",
+        unheld.into_iter().collect::<Vec<_>>().join("\n  ")
+    );
+}
+
+/// Whether `language` reserves `spelled`, asked of the one keyword list
+/// `reader_names` keeps for every backend.
+fn reserved_word(language: Language, spelled: &str) -> bool {
+    let mut spellings: Spellings = NOT_DECLARED;
+    let column = Language::ALL
+        .iter()
+        .position(|l| *l == language)
+        .expect("a language of Language::ALL");
+    spellings[column] = &[Case::Verbatim];
+    reserved_in(spelled, &spellings).is_some()
 }
 
 #[test]
