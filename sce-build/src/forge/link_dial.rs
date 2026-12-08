@@ -361,6 +361,11 @@ pub fn read_kinds(
             refusal_codecs: Vec::new(),
             backpressure_event: link.instances.backpressure_event.clone(),
             blocks: link.backpressure == BackpressurePolicy::Block,
+            refusal_closes: crate::forge::link_rows::refusal_closes(
+                &link,
+                &link_dir,
+                &parsed.imports,
+            ),
             rows: Vec::new(),
             framer: String::new(),
             transmit: crate::forge::link_rows::send_side(&link, &link_dir, &parsed.imports),

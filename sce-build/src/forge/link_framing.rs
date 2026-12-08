@@ -36,11 +36,13 @@
 //! counting what follows, generates no path for a lost boundary
 //! ([`FrameLength::loses_boundary`]).
 
+use std::path::Path;
+
 use crate::forge::error::{ForgeError, ValidationError};
 use crate::forge::generator::ImportContext;
 use crate::forge::model::{
-    BitSize, CodecEncoding, CodecField, CodecModel, Endian, FramerLength, LengthCounts, LinkModel,
-    SceType,
+    BitSize, CodecEncoding, CodecField, CodecModel, Endian, ForgeImport, ForgeKind, FramerLength,
+    LengthCounts, LinkModel, SceType,
 };
 
 /// Where a framer's header states the length of its frame.
@@ -104,6 +106,25 @@ impl FrameLength {
     pub fn loses_boundary(&self) -> bool {
         self.framer_refuses_header() || matches!(self.counts, LengthCounts::Frame)
     }
+}
+
+/// The aliases of the enums among `imports`, a codec's own, read against
+/// `dir`, whose set is open (`sce:strict-variants="false"`): a field of one
+/// reads a value from every carrier, which tells whether the codec's decode
+/// of its header can refuse one ([`HeaderJudge`]). One reading for the link's
+/// own generation and for a machine that imports the link
+/// (`crate::forge::link_rows::refusal_closes`), so both say the same of a
+/// lost boundary.
+pub fn open_enums(imports: &[ForgeImport], dir: &Path) -> Vec<String> {
+    imports
+        .iter()
+        .filter(|import| import.kind == ForgeKind::Enum)
+        .filter(|import| {
+            crate::forge::import_source::enum_model_in(imports, dir, &import.alias)
+                .is_some_and(|model| !model.strict_variants)
+        })
+        .map(|import| import.alias.clone())
+        .collect()
 }
 
 /// Whether the decode of `field`, a header field of fixed width present in

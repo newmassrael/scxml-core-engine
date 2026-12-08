@@ -542,7 +542,10 @@ impl {{ machine_name }}Payload {
                 reason,
                 offset: <u32 as ::core::convert::TryFrom<usize>>::try_from(refusal.offset)
                     .unwrap_or(u32::MAX),
-                closes: refusal.closes,
+                {# The link's refusal says whether the instance closes only
+                   where its stream can lose where its frames start; the
+                   refusal of any other link has no such member. #}
+                closes: {{ "refusal.closes" if refusal.closes else "false" }},
                 {# The inbox this coupling posts into is unbounded, so it takes
                    every refusal and the latch of an instance counts none into
                    another (docs/adr/0111, D2, as amended 2026-12-08). #}
