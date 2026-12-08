@@ -953,7 +953,7 @@ pub trait ByteRun: Entries + RunWalk + Copy {
     /// copied and no byte is written alone. A run whose walk hands other bytes
     /// than its length panics, naming the run (docs/adr/0204, decision 4).
     fn write_to<K: crate::codec::SceSink + ?Sized>(&self, w: &mut K) -> Result<(), K::Error> {
-        write_walked(self, w)
+        write_walked(self, RunWalk::len(self), w)
     }
 
     /// Whether `other` holds the same bytes in the same order, however either
@@ -964,12 +964,21 @@ pub trait ByteRun: Entries + RunWalk + Copy {
 }
 
 /// Write the slices `walk` hands into `w`, each by one write, in order, and
-/// hold the walk to its length: the length prefix was written from `len()`,
-/// so a walk that hands other bytes has written a frame no reader takes. The
-/// write of every run that is not one slice or a run laid out, in place and
-/// out of line ([`crate::cold::put_run`]) alike.
+/// hold the walk to `len`, the length its run was made with: the length
+/// prefix was written from it, so a walk that hands other bytes has written a
+/// frame no reader takes. The write of every run that is not one slice or a
+/// run laid out, in place and out of line ([`crate::cold::put_run`]) alike.
+///
+/// It is out of line, one copy for each sink, and the one function in which
+/// a write calls through a walker for its slices: a codec's write holds a
+/// call where its run is walked and no call through a pointer of its own, so
+/// what an encode's stack reaches through a walker is what the call of
+/// `each` here reaches, which a stack reading states once (docs/adr/0204,
+/// decision 8; `scripts/codec_frame_probe.sh`).
+#[inline(never)]
 pub(crate) fn write_walked<K: crate::codec::SceSink + ?Sized>(
     walk: &dyn RunWalk,
+    len: usize,
     w: &mut K,
 ) -> Result<(), K::Error> {
     let mut written: Result<(), K::Error> = Ok(());
@@ -981,7 +990,7 @@ pub(crate) fn write_walked<K: crate::codec::SceSink + ?Sized>(
         }
     });
     written?;
-    if handed != walk.len() {
+    if handed != len {
         run_changed();
     }
     Ok(())
@@ -1109,11 +1118,11 @@ impl<'a> RunBytes<'a> {
                 slices: slices.as_slice().iter(),
                 rest: &[],
             },
-            RunForm::Walked(walk) => RunBytesForm::Walked {
+            RunForm::Walked { walk, len } => RunBytesForm::Walked {
                 walk,
                 slice: 0,
                 at: 0,
-                remaining: walk.len(),
+                remaining: len,
             },
         };
         Self { form }
@@ -1164,7 +1173,8 @@ impl Iterator for RunBytes<'_> {
 
 impl ByteRun for crate::table::FrameRun<'_> {
     /// Each slice by one write, in order: a run laid out writes its slices, a
-    /// walked run the slices its walk hands, held to its length
+    /// walked run the slices its walk hands, held to the length the run
+    /// keeps, by the one function that calls through a walker
     /// (docs/adr/0204). The one writer of a run, whichever form it is in.
     fn write_to<K: crate::codec::SceSink + ?Sized>(&self, w: &mut K) -> Result<(), K::Error> {
         match self.form() {
@@ -1174,7 +1184,7 @@ impl ByteRun for crate::table::FrameRun<'_> {
                 }
                 Ok(())
             }
-            RunForm::Walked(walk) => write_walked(walk, w),
+            RunForm::Walked { walk, len } => write_walked(walk, len, w),
         }
     }
 }
@@ -2415,6 +2425,65 @@ mod tests {
         };
         let mut written = Recording::default();
         let Ok(()) = FrameRun::walked(&lying).write_to(&mut written);
+    }
+
+    /// A walk that counts how often its length is asked.
+    struct Asked<'s> {
+        slices: &'s [&'s [u8]],
+        asks: core::sync::atomic::AtomicUsize,
+    }
+
+    impl RunWalk for Asked<'_> {
+        fn len(&self) -> usize {
+            self.asks
+                .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            self.slices.iter().map(|s| s.len()).sum()
+        }
+
+        fn each(&self, f: &mut dyn FnMut(&[u8])) {
+            for slice in self.slices {
+                f(slice);
+            }
+        }
+    }
+
+    // A walked run asks its walker's length once, where it is made, and keeps
+    // the answer: its bound, the length a prefix is written from and the count
+    // its write is held to are read from the run, so an encode calls through
+    // the walker for its slices alone, in the one function that writes them
+    // (docs/adr/0204, decision 8).
+    #[test]
+    fn a_walked_run_asks_its_walkers_length_once_where_it_is_made() {
+        let slices: [&[u8]; 3] = [&[1, 2], &[], &[3]];
+        let walk = Asked {
+            slices: &slices,
+            asks: core::sync::atomic::AtomicUsize::new(0),
+        };
+        let asks = || walk.asks.load(core::sync::atomic::Ordering::Relaxed);
+        let run = FrameRun::walked(&walk);
+        assert_eq!(asks(), 1);
+        assert_eq!(
+            (run.len(), run.entry_count(), run.is_empty()),
+            (3, 3, false)
+        );
+        let bounded = Bounded::<FrameRun<'_>, 8>::new(run).expect("three bytes");
+        assert_eq!(bounded.len(), 3);
+        let mut written = Recording::default();
+        let Ok(()) = bounded.write_to(&mut written);
+        assert_eq!(written.bytes.as_slice(), &[1, 2, 3]);
+        assert_eq!(written.writes, slices.len());
+        assert_eq!(asks(), 1);
+    }
+
+    // The length a walked run keeps takes no word of a parts value: a run of
+    // either form is three words, the form told by the walker's pointer
+    // (docs/adr/0204, decision 7).
+    #[test]
+    fn a_run_of_either_form_is_three_words() {
+        assert_eq!(
+            core::mem::size_of::<FrameRun<'_>>(),
+            3 * core::mem::size_of::<usize>()
+        );
     }
 
     #[test]
