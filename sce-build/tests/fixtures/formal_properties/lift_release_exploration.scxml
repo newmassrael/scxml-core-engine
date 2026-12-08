@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0163, D15, "A violation through a lift": the shelf searched
+     with one event from outside, whose text is the release 1.4, the release
+     2.0, or `2`, which the grammar refuses where it ends. The lift may read
+     the one release named for `version`; the build reads each text an event
+     carries by the codec's plan, so it knows what every text of this
+     exploration reads as and no run takes the model's choice. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="lift_release_exploration">
+  <sce:machine src="lift_release.scxml"/>
+  <sce:outside most="1">
+    <sce:event name="release.given">
+      <sce:value>{"text": "1.4"}</sce:value>
+      <sce:value>{"text": "2.0"}</sce:value>
+      <sce:value>{"text": "2"}</sce:value>
+    </sce:event>
+  </sce:outside>
+  <sce:sampled data="version">
+    <sce:value>{"major": 1, "minor": 4}</sce:value>
+  </sce:sampled>
+</scxml>

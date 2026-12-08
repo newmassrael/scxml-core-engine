@@ -1087,9 +1087,14 @@ the first refusal it finds instead of the least.
     and what has no text to
     `behaviour::scenario`, whose refusal of a run that took a choice is the verdict's reason. A value that
     holds a list is printed with the array of its elements; a map or a set is read by no lift by schema (ADR 0108
-    D7) and has no text. The two halves are tested apart, the model's statement and
-    the reader of a run; no test runs TLC over a document that lifts and breaks a property, which waits for a
-    properties fixture of such a document. Tests: in `lift_text.rs`,
+    D7) and has no text. The model's statement and the reader of a run are each tested alone, and the two are run
+    whole by the properties judge in the gate of the formal models
+    (`sce-build/tests/fixtures/formal_properties/`): `lift_level.scxml`, which lifts by a schema, and
+    `lift_release.scxml`, which lifts through the text codec `lift_release_text.scxml`, each keep a number of what
+    they read, each exploration names a text that breaks the property its properties state, and the verdict of each
+    is *violated* (`LEVEL-1`, `RELEASE-1`); `properties.rs`'s
+    `a_lift_is_written_to_read_each_text_its_exploration_names` holds what the two models are written with. Tests:
+    in `lift_text.rs`,
     `the_text_printed_of_a_value_is_the_one_a_lift_reads_back`, `a_list_and_a_union_are_printed_as_a_lift_reads_them`,
     `a_value_with_no_text_is_named_with_why` and
     `a_text_written_to_be_refused_is_paired_with_the_code_the_reader_gives`; in `document_model.rs`,

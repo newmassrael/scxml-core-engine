@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0163, D15, "A violation through a lift": what the shelf would
+     promise if it checked what it read, and does not: no release past the
+     first major is kept. The text `2.0` breaks it, through a lift by a text
+     codec that took no choice of the model's, so the verdict is violated. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="lift_release_properties">
+  <sce:machine src="lift_release.scxml"/>
+  <sce:guarantee>
+    <sce:always req="RELEASE-1" cond="major &lt;= 1"/>
+  </sce:guarantee>
+</scxml>

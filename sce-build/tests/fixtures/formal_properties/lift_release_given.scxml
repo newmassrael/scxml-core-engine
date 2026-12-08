@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- `release.given` (docs/adr/0163, D15): the text a sender hands
+     `lift_release.scxml`, which lifts it from the payload in place. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="lift_release_given"
+       sce:event-name="release.given">
+  <datamodel>
+    <data id="text" sce:type="string[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>
