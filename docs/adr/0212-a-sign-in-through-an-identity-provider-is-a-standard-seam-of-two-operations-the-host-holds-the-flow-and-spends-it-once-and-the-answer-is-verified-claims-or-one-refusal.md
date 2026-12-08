@@ -1,16 +1,16 @@
 # ADR 0212 — A sign-in through an identity provider is a standard seam of two operations: the host holds the flow and spends it once, and the answer is verified claims or one refusal
 
-- Status: Accepted (2026-12-08), decided by the main session under the owner's standing rule for what no record has
-  decided: the most long-term correct, textbook structure, cost ignored, decided and not asked. The claim it answers
-  is owner-approved. "Order of work" lists the steps; steps 1 to 3 land with this record.
+- Status: Accepted (2026-12-08), under the owner's standing rule: the most long-term correct, textbook structure,
+  cost ignored, decided and not asked. The claim it answers is owner-approved. "Order of work" lists the steps;
+  steps 1 to 3 land with this record.
 - Requested by: sce-licensing claim 28 (a sign-in through an identity provider), which blocks the single sign-on an
   account may require of its staff. Its documents decide everything around the sign-in (which account requires it,
   which issuer an account trusts, which domains it admits, that a user is made on first sign-in or refused) and
   cannot decide whether a provider's answer is genuine: that needs the provider's keys, a signature check over JOSE
   or XML, and an HTTP exchange with the provider, which are the host's.
 - Amends: ADR 0170, "Amended 2026-12-07: the host features are standard seams" (a standard seam that no host feature
-  stood for before it; a standard seam that states its promises over a world state); docs/SCE_SEAMS.md sections 1,
-  3.6 and 9; docs/SCE_ACCEPTED_SUBSET.md section 2.12; docs/SCE_CODEC_CONSUMER_MIGRATION.md.
+  stood for before it; a standard seam that states its promises over a world state); docs/SCE_SEAMS.md sections 3.6
+  and 9; docs/SCE_ACCEPTED_SUBSET.md section 2.12; docs/SCE_CODEC_CONSUMER_MIGRATION.md.
 - Depends on: ADR 0170 (D1, D2, D5 and D8; "Amended in order step 5", items 1 and 10; "Amended 2026-12-07: the
   frame is stated"; "Amended 2026-12-07: the host features are standard seams"), ADR 0172 (the two clocks of a
   machine), ADR 0109 D14 (the marks of a schema).
@@ -174,8 +174,12 @@ replay.
   characters in the other (SAML Core, 8.3.6); a subject is at most 255 characters in one (OpenID Connect Core 1.0,
   section 2) and a persistent name identifier of at most 256 in the other (SAML Core, 8.3.7); an email address is at
   most 254 bytes (RFC 5321, section 4.5.3.1, as corrected).
-- **The subject, the email and the name are marked `personal`** (ADR 0109 D14), so a `<log>` or an audit entry of
-  the record writes none of them in clear.
+- **The subject, the email and the name are marked `personal`** (ADR 0109 D14) in the record's schema: a durable
+  log writes a personal value as its keyed digest, so that equal values correlate and none is read. The mark is what
+  a host and a document that takes the record as a schema read. The completion of a call of a seam carries the
+  record field by field, and the fields of the record the build derives for it carry no mark today, so a statechart
+  that writes `_event.data.subject` to a log writes it in clear; order step 8 carries the marks across. Until then
+  the rule is the consumer's to keep: none of the three in a log.
 - **No token crosses the seam.** The identity token, an access token and a refresh token stay with the host; the six
   claims are everything a document is given. A document that needs another claim asks for a field of this record in
   a record of its own.
@@ -426,6 +430,10 @@ template is edited.
    when ADR 0170's "Amended 2026-12-07", item 8, is repaid; this seam is then modelled as the other standard seams
    are, its texts as the contract module holds a text.
 7. **C11 and C++ callers**, with the lanes of D10.
+8. **The marks of a record reach the completion of a call.** The record the build derives for the completion of a
+   call of a seam takes each field's `sce:sensitivity` from the schema of the record the operation answers, for every
+   standard seam at once (`sce:std/crypto/random_drawn.scxml` marks its bytes secret the same way), so that what ADR
+   0109 D14 says of a marked field holds of `_event.data` too.
 
 ## Open questions
 

@@ -5818,6 +5818,14 @@ added. A `sce-static` statechart generated for Rust signs a person in through a 
   which the body calls only after `verify` answered `verified`. The body implements `Identity<W>` by asking the
   world and decides nothing. The contract's ceilings are an hour for a flow's life, 65536 flows held and five minutes
   of clock skew; the host configures less.
+- **The claims in a log.** The record's schema marks `subject`, `email` and `name` personal, but the completion of
+  a call of a seam carries its fields without their marks today, so a log of `_event.data.subject` writes it in
+  clear and not as its keyed digest: keep the three out of logs by hand until the marks reach the completion (ADR
+  0212, D4 and order step 8).
+- **A worked example** is `tests/seam_consumer`: the statechart `documents/login.scxml`, the body
+  `src/host_identity.rs`, which a host may take as it is, and a provider double with a test for each refusal,
+  `tests/a_person_signs_in_through_the_standard_identity_seam.rs`. The double stands in for the signature and the
+  challenge, so it is a model of what a host's adapter must answer and no test of one.
 - **Lanes, and what is not judged yet.** As every statechart that imports a seam, one that calls `identity` is
   generated for Rust alone today; the interface of the seam is generated for Rust and C11. The formal judge's model
   of a machine refuses a call that answers a record until it reads one (ADR 0170, the amendment of 2026-12-07, item
