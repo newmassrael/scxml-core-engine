@@ -389,18 +389,24 @@ typed by two answers. Each decision is recorded here.
   2026-12-07), under the drive a slice of the slot the pump decoded the frame in, and off it of the owned record
   the engine took. Nothing is copied, and the machine needs no variable. The parameter's lifetime is the call's,
   so a host that keeps the slice past its return does not compile; what a host keeps, it copies.
-- **In C11 they are pointers into the record the machine was lent.** The member declares `const char *` for a text
-  and `const uint8_t *` with a `size_t` for a byte string, and the call hands it the buffer of the record
-  `sm->event_data` points at: the text's buffer, and the two parts of the view of the byte string's. The call
+- **In C11 they are pointers the record the machine was lent holds.** The member declares `const char *` for a text
+  and `const uint8_t *` with a `size_t` for a byte string, and the call hands it what the record
+  `sm->event_data` points at holds: the text's buffer, and the two parts of the byte string's view. The call
   copies nothing and the machine needs no variable. C has no type that ends a pointer's life, so the bound is the
-  contract: each pointer is the caller's until the member returns and no longer, since the record is the member
-  `received` of the machine, written again for the next event, or a slot of the inbox. What a host keeps, it
-  copies before it returns.
-- **The C11 coupling still copies once.** ADR 0111's receive coupling in C11 makes the row's record in the
-  machine's own storage and copies a text and a byte string into buffers of their bound there, so a byte string of
-  a large bound is copied once for each event, before any reader, a host action among them, reads it. This
-  amendment adds no copy to that and removes none. A byte string held in the C11 record as a view of the slot it
-  was decoded in is what would remove it, and remains.
+  contract: each pointer is the caller's until the member returns and no longer. Under the drive the record is the
+  member `received` of the machine, unmade when the pump's call returns, and the view of a row's own byte string
+  is of the slot the pump decoded the frame in. Off it the record is the one the machine lifted where it took the
+  event, and the view is of a buffer of the machine's own, written again for the next event of the row. What a host
+  keeps, it copies before it returns.
+- **The C11 coupling copies a text, and lends a row's own byte string.** ADR 0111's receive coupling in C11 makes
+  the row's record in the machine's own storage and copies a text into a buffer of its bound there: a C reader and
+  a host's `const char *` read a text that ends in a NUL, and the codec's text in the slot ends in none. A byte
+  string the row carries as a field of its own is held in the record as a view of the slot it was decoded in
+  (`sce_forge_bytes_view_t`), so under the drive nothing copies it before a reader, a host action among them, reads
+  it; a posted row's is written into the inbox's slot as text and read out into a buffer of the machine's own where
+  the event is taken (docs/adr/0111, the amendment "a C11 machine is lent a row's byte string"). A byte string
+  inside an optional value, a record or a list is copied with its holder. This amendment adds no copy to that and
+  removes none.
 - **A payload only a host action reads rides the typed channel.** A generated backend renders the call ahead of
   its walk of the transition, so the walk read no payload for it. An event whose payload holds a composition and
   is read by a host action's argument alone is counted among the events whose payload is read, and the records its
@@ -418,5 +424,7 @@ typed by two answers. Each decision is recorded here.
   text each lane writes for each kind of argument, each refusal, and each backend to its row. The Rust machines are
   compiled and driven by `backends/rust/forge-conformance/tests/forge_link_events.rs`, under the drive and off it,
   and the C11 machines by `backends/c/tests/integration/test_a_host_is_handed_what_a_link_s_row_carries.c`.
-- **What remains**: a byte string of a row lent to a C11 machine as a view of the slot; the lowering in Kotlin,
-  C++, Go, Python and Swift, each a row of the table.
+- **What remains**: the lowering in Kotlin, C++, Go, Python and Swift, each a row of the table. A byte string of a
+  row is lent to a C11 machine as a view of the slot now, and what remains of that lend, the slot of `_event.data`
+  still sized for the text of every row's record, is recorded where it was written (docs/adr/0111, the amendment
+  "a C11 machine is lent a row's byte string").

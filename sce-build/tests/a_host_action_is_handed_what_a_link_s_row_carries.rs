@@ -298,11 +298,11 @@ fn rust_lends_a_row_s_text_and_byte_string_for_the_call_and_copies_neither() {
 }
 
 /// The C11 member takes the text as a `const char *` and the byte string as a
-/// `const uint8_t *` and its length, and the call hands it pointers into the
-/// record the machine was lent for the event (`sm->event_data`): the text's
-/// buffer, and the view of the byte string's, whose two parts are the member's
-/// two parameters. The machine declares no variable, and the call copies
-/// nothing into one.
+/// `const uint8_t *` and its length, and the call hands it the pointers the
+/// record the machine was lent for the event holds (`sm->event_data`): the
+/// text's buffer, and the view the record holds of the byte string, whose two
+/// parts are the member's two parameters. The machine declares no variable,
+/// and the call copies nothing into one.
 #[test]
 fn c11_hands_a_row_s_text_and_byte_string_as_pointers_into_the_lent_record() {
     let c11 = c11_of(teller());

@@ -11,11 +11,14 @@
 // in, a field of the framer's view the row's record holds as `header`.
 // `link_events_teller` imports `link_events_noted` and calls `told` with a
 // note's name and tag and the two values of the handle the note came in on. A
-// text is handed as a `const char *` and a byte string as its pointer and its
-// length, each into the record the machine was lent for the event
-// (`sm->event_data`), so each is the caller's for the call and no longer: the
-// host here copies what it keeps before it returns, and the note read after it
-// leaves that copy as it was.
+// text is handed as a `const char *` into the record the machine was lent for
+// the event (`sm->event_data`), and a byte string as the pointer and the
+// length of the view that record holds: of the bytes the note was decoded in
+// under the drive, and of a buffer of the machine's own off it
+// (docs/adr/0111, amendment of 2026-12-08, "a C11 machine is lent a row's byte
+// string"). Each is the caller's for the call and no longer: the host here
+// copies what it keeps before it returns, and the note read after it leaves
+// that copy as it was.
 //
 // Fixtures: tests/forge/conformance/link_events/link_events_relay.scxml and
 // link_events_teller.scxml, generated at build time by
@@ -266,9 +269,12 @@ static void a_host_is_handed_a_row_s_text_and_byte_string_and_the_instance_they_
     link_events_teller_destroy(&teller);
 }
 
-/* Off the drive, a posted row's record is made in the inbox's slot, and the
-   host is handed the text and the byte string of it where the machine takes
-   the event, alike. */
+/* Off the drive, a posted note is kept in the inbox's slot as the text of its
+   record and no record: its tag is a byte string the record holds as a view,
+   and the bytes it was decoded in are the pump's again when the post returns.
+   The machine lifts the record out of that text where it takes the event, the
+   tag into a buffer of its own, and the host is handed the text and the byte
+   string of it alike. */
 static void a_host_is_handed_a_posted_row_s_text_and_byte_string_alike(void) {
     told_calls_t calls;
     noted_t noted;
