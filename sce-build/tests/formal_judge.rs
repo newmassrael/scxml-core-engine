@@ -269,6 +269,57 @@ fn a_manifest_not_as_the_tree_is_is_refused_with_exit_1() {
     );
 }
 
+/// A module `sce-codegen model` wrote against other modules of the semantics
+/// than the judge carries, or one that says `sce-codegen model` wrote it and
+/// names none, is refused by name where the manifest is declared, before any
+/// tool is admitted (docs/adr/0211, D6). Turns red if a consumer's stale
+/// generated model reaches TLC, where SANY or a run would answer for it with
+/// no cause named, or the refusal does not say to regenerate it.
+#[test]
+fn a_model_generated_at_another_revision_is_refused_by_name_with_exit_1() {
+    let fixture = consumer_manifest();
+    let fixture = fixture.parent().expect("its directory");
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let notice = "\\* written by `sce-codegen model`: regenerate it, never edit it.\n";
+    for (name, head, said) in [
+        (
+            "stale-model",
+            format!("{notice}\\* sce-semantics-sha256: {}\n", "0".repeat(64)),
+            "Counter.tla was written by sce-codegen model against other semantics modules than \
+             this judge carries (it names 000000000000",
+        ),
+        (
+            "unmarked-model",
+            notice.to_string(),
+            "Counter.tla was written by sce-codegen model and does not name the semantics \
+             modules it was written against",
+        ),
+    ] {
+        let manifest = fixture_copy(
+            fixture,
+            name,
+            &[(
+                "Counter.tla",
+                "---- MODULE Counter ----\n",
+                &format!("---- MODULE Counter ----\n{head}"),
+            )],
+        );
+        let (status, stdout, record) =
+            formal(&["models", "--manifest", shown(&manifest)], &missing);
+        let _ = std::fs::remove_dir_all(manifest.parent().expect("its directory"));
+        assert_eq!(status, Some(1), "{name}");
+        assert_eq!(stdout, "", "a failure writes nothing on stdout");
+        let record = record.expect("a diagnostic record");
+        assert_eq!(record["code"], "formal/declaration", "{record}");
+        let message = record["message"].as_str().expect("a message");
+        assert!(message.contains(said), "{record}");
+        assert!(
+            message.contains("regenerate it at this revision"),
+            "{record}"
+        );
+    }
+}
+
 #[test]
 fn the_toolchain_printed_is_the_one_compiled_in() {
     let (status, stdout, _) = formal(&["toolchain"], Path::new(""));

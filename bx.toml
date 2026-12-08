@@ -2576,7 +2576,9 @@ outputs = [
 # files, and its inputs the generator's block, whose sce-build/** holds the chart and its seam
 # (sce-build/tests/fixtures/formal_seam_call) and the fixtures
 # (sce-build/tests/fixtures/static_datamodel), the documents' directories of resources/ and
-# docs/formal/documents.
+# docs/formal/documents. Each module the step writes names in its head the digest of the modules
+# of the semantics the generator carries (docs/adr/0211, D6), so those eight modules of
+# docs/formal, written by hand and compiled into the generator, are its inputs too.
 [actions.regen-formal-models]
 run = 'scripts/regen_all_committed_trees.sh formal-models'
 inputs = [
@@ -2636,6 +2638,14 @@ inputs = [
     "resources/570/**",
     "resources/403/**",
     "docs/formal/documents/**",
+    "docs/formal/AppendixD.tla",
+    "docs/formal/DocumentTables.tla",
+    "docs/formal/Values.tla",
+    "docs/formal/Checked.tla",
+    "docs/formal/Map.tla",
+    "docs/formal/Effects.tla",
+    "docs/formal/AppendixDTimed.tla",
+    "docs/formal/Clock.tla",
 ]
 outputs = [
     "docs/formal/W3CTest388.tla",
