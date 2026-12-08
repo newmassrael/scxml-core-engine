@@ -159,6 +159,27 @@ RUNNER="$REPO_ROOT/scripts/gate"
     exit 1
 }
 
+# ── A line the landing queue judged is not judged again.
+#
+# The queue's integrator names the lines its judgment passed
+# (`$BX_LAND_PRE_PUSH_VERDICT`), and this hook is what judged them, on the same
+# commit over the same value of the target. Those lines leave the list the
+# gates walk; the checks above, of what the push publishes, have walked every
+# line already. `PREPUSH_FULL=1` asks for every gate, so it drops none.
+# prepush-gates.sh says what the file is and what it does not grant.
+# shellcheck source=tools/git-hooks/prepush-gates.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/prepush-gates.sh"
+if [[ "${PREPUSH_FULL:-0}" != "1" ]]; then
+    prepush_drop_judged_refs <<<"$GATED_REFS"
+    if [[ -n "$PREPUSH_JUDGED_REFS" ]]; then
+        GATED_REFS="$PREPUSH_UNJUDGED_REFS"
+        if [[ -z "$GATED_REFS" ]]; then
+            printf '\n==> pre-push: the landing queue judged every line of this push — no gate runs again\n' >&2
+            exit 0
+        fi
+    fi
+fi
+
 # ── The tree the gates read is the commit this push publishes.
 #
 # The gates judge the checkout, and the push publishes commits. Those are the
@@ -242,9 +263,8 @@ fi
 # as it came: the landing queue's integrator reads it, and lands only on 0.
 #
 # `run_gates` and the choice of selection (`prepush_select_refs`) live in
-# prepush-gates.sh, so its test drives the same functions this hook runs.
-# shellcheck source=tools/git-hooks/prepush-gates.sh
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/prepush-gates.sh"
+# prepush-gates.sh (sourced above), so its test drives the same functions this
+# hook runs.
 prepush_select_refs <<<"$GATED_REFS"
 if (( ${#PREPUSH_SELECT_ARGS[@]} )); then
     printf '\n==> pre-push: this push updates refs/heads/main — judged as a landing, ci_only gates audited after it lands\n' >&2

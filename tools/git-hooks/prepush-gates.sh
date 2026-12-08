@@ -31,6 +31,31 @@
 # Through bx the push is the set of checks `prepush` (bx.toml), planned by the
 # runner from the same selection arguments an in-place run takes.
 #
+# ## A line the landing queue judged is not judged again
+#
+# The integrator judges a candidate by running this hook for the landing push's
+# own line, and then makes that push, which runs this hook once more. For that
+# second run it names the lines its judgment passed in the file
+# `$BX_LAND_PRE_PUSH_VERDICT` (bx RFC 0024, 3.6 and 4.6a): a first line
+# `bx-land-pre-push-verdict 1`, then git's four words a line. A pushed line
+# whose local sha, remote ref and remote sha are those of a line of that file is
+# the commit this hook passed over that value of the target, so its gates are
+# not run a second time. The first word is a name the pushing side chose and is
+# not compared. A target that moved has another remote sha, matches no line, and
+# is judged as any push is.
+#
+# Measured 2026-12-08, before this: one item's judgment took 303 s and its push
+# 1064 s, since no unit of the judgment was kept for the push to read (four are
+# keyed by the whole tree, one reads the network) and each was measured again.
+#
+# What stays: the checks of what a push PUBLISHES (terms, identities, the
+# consumer guide) walk every pushed line as before, since they cost seconds.
+# `PREPUSH_FULL=1` asks for every gate and gets it, whatever the file names. A
+# file that cannot be read, or begins with another first line, names nothing:
+# every line is judged, and the hook says why. The variable is no secret and
+# needs none: like `SKIP_PREPUSH` it is a way past the gates for whoever sets
+# it, and the remote lets the integrator alone move main.
+#
 # ## The status is handed through unchanged
 #
 # The integrator reads the hook's exit status: 0 lands the item, 1 is a gate
@@ -57,6 +82,49 @@ prepush_select_refs() {
             PREPUSH_SELECT_ARGS=(--landing)
             return 0
         fi
+    done
+    return 0
+}
+
+PREPUSH_VERDICT_FORMAT="bx-land-pre-push-verdict 1"
+
+# prepush_drop_judged_refs  (the gated refs on stdin, git's four words a line)
+#   -> sets PREPUSH_UNJUDGED_REFS, the lines the gates still walk, and
+#      PREPUSH_JUDGED_REFS, the lines `$BX_LAND_PRE_PUSH_VERDICT` names; says one
+#      line on stderr for each line it drops, and one when the file names none.
+prepush_drop_judged_refs() {
+    local entry="" lref="" lsha="" rref="" rsha="" text="" judged="" line=""
+    PREPUSH_UNJUDGED_REFS=""
+    PREPUSH_JUDGED_REFS=""
+    if [[ -n "${BX_LAND_PRE_PUSH_VERDICT:-}" ]]; then
+        if ! text="$(cat -- "$BX_LAND_PRE_PUSH_VERDICT" 2>/dev/null)"; then
+            printf 'pre-push: the landing verdict %s cannot be read; every line is judged\n' \
+                "$BX_LAND_PRE_PUSH_VERDICT" >&2
+        elif [[ "${text%%$'\n'*}" != "$PREPUSH_VERDICT_FORMAT" ]]; then
+            printf 'pre-push: the landing verdict begins "%s", not "%s"; every line is judged\n' \
+                "${text%%$'\n'*}" "$PREPUSH_VERDICT_FORMAT" >&2
+        elif [[ "$text" == *$'\n'* ]]; then
+            # The words after the first, a line each: what a pushed line is compared with.
+            while IFS= read -r line || [[ -n "$line" ]]; do
+                read -r lref lsha rref rsha <<<"$line" || true
+                line=""
+                [[ -n "${rsha:-}" ]] && judged+="$lsha $rref $rsha"$'\n'
+            done <<<"${text#*$'\n'}"
+        fi
+    fi
+    # A last line with no newline is a line too (`read` fails on it, having read it).
+    while IFS= read -r entry || [[ -n "$entry" ]]; do
+        lref="" lsha="" rref="" rsha=""
+        read -r lref lsha rref rsha <<<"$entry" || true
+        entry=""
+        [[ -n "${lsha:-}" ]] || continue
+        if [[ -n "$judged" ]] && grep -qxF -- "$lsha $rref $rsha" <<<"$judged"; then
+            PREPUSH_JUDGED_REFS+="$lref $lsha $rref $rsha"$'\n'
+            printf 'pre-push: %s at %s over %s is a line the landing queue judged; its gates are not run again\n' \
+                "$rref" "${lsha:0:12}" "${rsha:0:12}" >&2
+            continue
+        fi
+        PREPUSH_UNJUDGED_REFS+="$lref $lsha $rref $rsha"$'\n'
     done
     return 0
 }

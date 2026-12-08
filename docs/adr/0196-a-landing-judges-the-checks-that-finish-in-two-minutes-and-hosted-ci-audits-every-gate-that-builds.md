@@ -63,3 +63,21 @@ the ceiling: when bx's warm seat and verdict reuse (ADR 0160 D4, D5) bring it do
   for checks whose red a follow-up repays.
 - **Judge nothing before landing.** ADR 0160 refused it for the reason that still holds: a broken tree, an
   unregenerated file or a mis-cut commit lands and every session builds on it. The checks that stay are those.
+
+## Amendment, 2026-12-08: the landing push reads the judgment it follows
+
+The integrator judges a candidate by running the pre-push hook for the landing push's own line, and then pushes,
+which runs the hook again. Measured over the items landed on 2026-12-08, the second run was the larger part of a
+landing: item 820 was judged in 303s and pushed in 1064s, item 816 in 311s and 532s, item 813 in 1012s and 3315s.
+No unit of the judgment was kept for the push to read (four are keyed by the whole tree and one reads the
+network), so each was measured a second time while the connection to the remote stayed open.
+
+bx has named the lines its judgment passed since 2026-11-14 (`BX_LAND_PRE_PUSH_VERDICT`, bx RFC 0024, 3.6 and
+4.6a); this repository's hook did not read them. It does now (`prepush_drop_judged_refs` in
+`tools/git-hooks/prepush-gates.sh`): a pushed line whose commit, remote ref and remote value are a line of that
+file runs no gate again. The checks of what a push publishes (terms, identities, the consumer guide) still walk
+every line, a target that moved matches no line and is judged as any push, and `PREPUSH_FULL=1` runs every gate
+whatever the file names. `tools/git-hooks/test-prepush-gates.sh` holds the ten cases.
+
+This is not a kept verdict (bx RFC 0020) and does not replace declaring a gate's inputs: a kept pass spares the
+judgment of an unchanged tree, and this spares only the second run of a judgment just made.

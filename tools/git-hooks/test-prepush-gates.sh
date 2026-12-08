@@ -32,6 +32,18 @@
 #  22. the runner exports SCE_GATE_LANDING for --landing
 #  23. in a landing, a suite that passes beside a service the gate started returns without waiting for it
 #
+# A line the landing queue judged is not judged again (`$BX_LAND_PRE_PUSH_VERDICT`, the whole hook):
+#  24. a main update the verdict names asks for no gate, where bx would have failed it
+#  25. and the hook says the queue judged it
+#  26. the first word of a verdict's line is a name the pushing side chose, and is not compared
+#  27. a verdict for another value of main (the target moved) leaves the push judged as a landing
+#  28. a verdict for another commit does too
+#  29. a verdict of another format names nothing
+#  30. a verdict that cannot be read names nothing
+#  31. a verdict that holds its first line alone names nothing
+#  32. PREPUSH_FULL=1 plans every gate whatever the verdict names
+#  33. a judged main update beside a branch judges the branch alone, and not as a landing
+#
 # Usage: tools/git-hooks/test-prepush-gates.sh   (no network, no build; a few seconds)
 
 set -euo pipefail
@@ -121,7 +133,7 @@ hook_case() {
     : >"$LOG"
     (
         cd "$REPO"
-        env -u BX -u PREPUSH_FULL -u SKIP_PREPUSH -u BX_FLEET_BIN \
+        env -u BX -u PREPUSH_FULL -u SKIP_PREPUSH -u BX_FLEET_BIN -u BX_LAND_PRE_PUSH_VERDICT \
             BX_LAND_REFS_DESCRIPTION="$WORK/description.tsv" \
             PREPUSH_TEST_LOG="$LOG" \
             SCE_RESTRICTED_TERMS="$WORK/terms.txt" \
@@ -162,6 +174,60 @@ hook_case "12 PREPUSH_FULL on a main update plans --all --landing, status as is"
 hook_case "13 a genuine landing queue item asks for no gate" 0 \
     "" "refs/heads/topic $TIP refs/bx-land/main/items/0000000001-abc $Z" \
     BX="$WORK/bin/bx" PREPUSH_TEST_BX_RC=1
+
+# ── A line the landing queue judged is not judged again ─────────────────────────────────────────
+#
+# The integrator's landing push names the lines its judgment passed (`$BX_LAND_PRE_PUSH_VERDICT`,
+# prepush-gates.sh). Where a case expects no gate the stand-in bx would fail (status 1) and record
+# that it was asked, so a hook that still judged the line is red on both counts. The mutant each of
+# 24, 26 and 33 turns red on is a hook that walks GATED_REFS as it was classified; 27 and 28 turn
+# red on a comparison that leaves the remote sha or the commit out; 29 to 31 on a file trusted
+# without its first line.
+VERDICT_FORMAT="bx-land-pre-push-verdict 1"
+# verdict <file> <line>...  -> the file holding those lines
+verdict() {
+    local file="$1"
+    shift
+    printf '%s\n' "$@" >"$file"
+}
+verdict "$WORK/v-main" "$VERDICT_FORMAT" "$MAIN"
+verdict "$WORK/v-named" "$VERDICT_FORMAT" "refs/bx-land/main/candidate $TIP refs/heads/main $BASE"
+verdict "$WORK/v-moved" "$VERDICT_FORMAT" "refs/heads/main $TIP refs/heads/main $A"
+verdict "$WORK/v-other" "$VERDICT_FORMAT" "refs/heads/main $A refs/heads/main $BASE"
+verdict "$WORK/v-format" "bx-land-pre-push-verdict 2" "$MAIN"
+verdict "$WORK/v-first-line" "$VERDICT_FORMAT"
+
+hook_case "24 a main update the verdict names asks for no gate" 0 \
+    "" "$MAIN" BX="$WORK/bin/bx" PREPUSH_TEST_BX_RC=1 BX_LAND_PRE_PUSH_VERDICT="$WORK/v-main"
+if grep -q 'the landing queue judged every line of this push' "$WORK/hook.out"; then
+    pass "25 and the hook says the queue judged it"
+else
+    fail "25 and the hook says the queue judged it" "its output:"
+    sed 's/^/      /' "$WORK/hook.out"
+fi
+hook_case "26 the first word of a verdict's line is not compared" 0 \
+    "" "$MAIN" BX="$WORK/bin/bx" PREPUSH_TEST_BX_RC=1 BX_LAND_PRE_PUSH_VERDICT="$WORK/v-named"
+hook_case "27 a verdict for another value of main leaves the push judged as a landing" 0 \
+    "$PLAN --landing --changed-in $BASE..$TIP" "$MAIN" \
+    BX="$WORK/bin/bx" PREPUSH_TEST_BX_RC=0 BX_LAND_PRE_PUSH_VERDICT="$WORK/v-moved"
+hook_case "28 a verdict for another commit does too" 0 \
+    "$PLAN --landing --changed-in $BASE..$TIP" "$MAIN" \
+    BX="$WORK/bin/bx" PREPUSH_TEST_BX_RC=0 BX_LAND_PRE_PUSH_VERDICT="$WORK/v-other"
+hook_case "29 a verdict of another format names nothing" 0 \
+    "$PLAN --landing --changed-in $BASE..$TIP" "$MAIN" \
+    BX="$WORK/bin/bx" PREPUSH_TEST_BX_RC=0 BX_LAND_PRE_PUSH_VERDICT="$WORK/v-format"
+hook_case "30 a verdict that cannot be read names nothing" 0 \
+    "$PLAN --landing --changed-in $BASE..$TIP" "$MAIN" \
+    BX="$WORK/bin/bx" PREPUSH_TEST_BX_RC=0 BX_LAND_PRE_PUSH_VERDICT="$WORK/v-absent"
+hook_case "31 a verdict that holds its first line alone names nothing" 0 \
+    "$PLAN --landing --changed-in $BASE..$TIP" "$MAIN" \
+    BX="$WORK/bin/bx" PREPUSH_TEST_BX_RC=0 BX_LAND_PRE_PUSH_VERDICT="$WORK/v-first-line"
+hook_case "32 PREPUSH_FULL plans every gate whatever the verdict names" 2 \
+    "$PLAN --all --landing" "$MAIN" \
+    BX="$WORK/bin/bx" PREPUSH_TEST_BX_RC=2 PREPUSH_FULL=1 BX_LAND_PRE_PUSH_VERDICT="$WORK/v-main"
+hook_case "33 a judged main update beside a branch judges the branch alone" 0 \
+    "$PLAN --changed-in $BASE..$TIP" "$MAIN"$'\n'"$TOPIC" \
+    BX="$WORK/bin/bx" PREPUSH_TEST_BX_RC=0 BX_LAND_PRE_PUSH_VERDICT="$WORK/v-main"
 
 # ── A landing counts no skip as a pass (scripts/gates/lib.sh) ────────────────────────────────────
 #
