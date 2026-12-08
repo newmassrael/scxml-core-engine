@@ -200,6 +200,62 @@ fn a_list_the_variable_cannot_hold_is_refused() {
     );
 }
 
+/// A list handed to an algorithm no statechart calls is refused as the call,
+/// by the slot that keeps it from crossing, and not as a list read where no
+/// value is: here the algorithm's list holds records of a schema the
+/// statechart does not import, which it holds no list of.
+#[test]
+fn a_list_handed_to_an_algorithm_no_statechart_calls_is_refused_by_its_slot() {
+    let schema = std::fs::read_to_string(fixtures().join("schema_entry.scxml"))
+        .expect("the fixture schema")
+        .replace("name=\"schema_entry\"", "name=\"schema_line\"");
+    let algorithm = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="ledger_ids"
+       version="1.0">
+  <sce:import kind="event-schema" src="schema_line.scxml" as="Line"/>
+  <sce:signature>
+    <sce:param name="lines" type="list&lt;record:Line&gt;"/>
+    <sce:return type="uint32" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="sum" type="uint32" init="0"/>
+    <sce:foreach item="line" in="lines">
+      <sce:assign target="sum" expr="sum + line.id"/>
+    </sce:foreach>
+    <sce:return expr="sum"/>
+  </sce:body>
+</scxml>
+"#;
+    let (ok, out) = run(
+        &["check", "-l", "rust"],
+        &machine(None),
+        &[
+            ("schema_line.scxml", &schema),
+            ("algorithm_ledger_ids.scxml", algorithm),
+        ],
+    );
+    assert!(
+        !ok,
+        "a list handed to an algorithm no statechart calls:\n{out}"
+    );
+    assert!(
+        out.contains("\"code\":\"expression/unsupported-construct\""),
+        "expected expression/unsupported-construct:\n{out}"
+    );
+    assert!(
+        out.contains("a call to algorithm `IdSum`")
+            && out.contains("the statechart does not import that document as an event-schema"),
+        "the refusal is the call's, naming the slot:\n{out}"
+    );
+    assert!(
+        !out.contains("reading the list"),
+        "the list is no value read where none is:\n{out}"
+    );
+}
+
 #[test]
 fn a_record_or_list_the_algorithm_returns_is_taken_whole_and_not_read_into() {
     assert_refused(

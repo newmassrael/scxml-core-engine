@@ -2156,6 +2156,18 @@ impl<'a> Judge<'a> {
                 return Err(unheld_text(callee));
             }
         }
+        // A list, a map or a set named as an argument of an algorithm no
+        // statechart calls is what a call that crossed would take whole
+        // (docs/adr/0108, D6 item 4; docs/adr/0207, D6). The call is refused by
+        // the slot the statechart cannot fill, in the words every call of such
+        // an algorithm is refused in, before the name is judged as a value read
+        // where none is: no call takes it, and that is why.
+        if let Some((callee, why)) = self.scope.state_handed_to_no_callee(expr) {
+            return Err(place(
+                crate::forge::expr::host_only_call(&callee.alias, why, Some(callee.alias.clone()))
+                    .at(None),
+            ));
+        }
         let expr = state.text.as_str();
         if let Some(list) = self.scope.list_read_as_value(expr) {
             return Err(place(list_read_refusal(&list)));

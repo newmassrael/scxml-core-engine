@@ -269,8 +269,12 @@ ordered map before any lane lowers one, as it judged a map before (ADR 0108, Ord
    is, over what each reads of its import (`sce-build/src/forge/map_order.rs`). At the crossing the slot's order is
    read as the alias the statechart imports the same comparison document under, so the fit of D1 compares two
    aliases of one document as equal and refuses every other pair; a statechart that imports one comparison document
-   twice names it by the first of its imports. The scenario `static_map_key_order_lent.json`: a map written in
-   place, a map returned in another order than the one lent, and a set an algorithm builds for itself. A generated
+   twice names it by the first of its imports. A slot ordered by a comparison the statechart does not import leaves
+   the algorithm one no statechart calls, and a call that hands it a map is refused as that call, naming the slot
+   and the alias the algorithm imports the comparison under, before the map is judged as a value read where none
+   is; a list handed to an algorithm no statechart calls is refused the same way. The scenario
+   `static_map_key_order_lent.json`: a map written in place, a map returned in another order than the one lent, and a
+   set an algorithm builds for itself. A generated
    lane walks one in an algorithm in the landing that lists it in `ALGORITHM_MAP_ORDER_BACKENDS`, and until then
    refuses the algorithm where it renders it and the statechart's call where it lowers it, by name. Rust is listed:
    a Rust type names a comparison where it is declared, a machine's in the machine's file, so a function is generic

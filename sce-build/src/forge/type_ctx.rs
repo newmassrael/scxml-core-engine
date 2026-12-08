@@ -2331,6 +2331,53 @@ impl StaticScope {
         })
     }
 
+    /// The imported algorithm no statechart calls that `expr` hands a list, a
+    /// map or a set variable by its name, with why no statechart calls it
+    /// ([`StaticCallee::host_only`]): a slot the statechart cannot fill, the
+    /// order of a map among them where the statechart does not import the
+    /// comparison the algorithm names it by (docs/adr/0207, D6), and a record
+    /// a map holds whose document it does not import (docs/adr/0108, D6 item
+    /// 4). The name is what a call that crossed would take whole, so it is the
+    /// call that is refused, and the name is no value read where none is
+    /// ([`Self::list_read_as_value`], [`Self::map_read_as_value`]). `None` for
+    /// an expression that hands no such algorithm such a name, and for one
+    /// that does not parse, which the judge refuses in its own words.
+    pub fn state_handed_to_no_callee(&self, expr: &str) -> Option<(&StaticCallee, &str)> {
+        use crate::forge::expr::ArgShape;
+        let sites =
+            crate::forge::expr::call_sites(expr, &|name| self.uncalled(name).is_some()).ok()?;
+        sites
+            .iter()
+            .find(|site| {
+                site.args.iter().any(|arg| match &arg.shape {
+                    ArgShape::Name(name) => self.held_whole(name),
+                    ArgShape::EventData | ArgShape::Null | ArgShape::Other => false,
+                })
+            })
+            .and_then(|site| self.uncalled(&site.callee))
+    }
+
+    /// The imported algorithm `alias` names that no statechart calls, with why
+    /// ([`StaticCallee::host_only`]).
+    fn uncalled(&self, alias: &str) -> Option<(&StaticCallee, &str)> {
+        self.callees
+            .iter()
+            .find(|callee| callee.alias == alias && callee.kind.is_algorithm())
+            .and_then(|callee| callee.host_only.as_deref().map(|why| (callee, why)))
+    }
+
+    /// Whether `name` is a variable that is a list, a map or a set: one an
+    /// expression names whole only where a call or an `<assign>` takes it.
+    fn held_whole(&self, name: &str) -> bool {
+        self.variables.iter().any(|variable| {
+            variable.id == name
+                && variable
+                    .value_type
+                    .as_ref()
+                    .is_some_and(|ty| ty.list_elem().is_some() || ty.map_key().is_some())
+        })
+    }
+
     /// The imported callee `expr` is, taken whole, a call of that returns a list a
     /// statechart does not take — and why not, as [`StaticCallee::list_refusal`] words it.
     pub fn refused_list_call(&self, expr: &str) -> Option<(&StaticCallee, &str)> {
