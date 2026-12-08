@@ -23,7 +23,20 @@ where
     I: IntoIterator<Item = P>,
     P: AsRef<Path>,
 {
-    for path in paths {
-        println!("cargo:rerun-if-changed={}", path.as_ref().display());
+    for instruction in rerun_if_changed_instructions(paths) {
+        println!("{instruction}");
     }
+}
+
+/// The lines [`rerun_if_changed`] prints for `paths`, one `cargo:` instruction
+/// each, for a caller that says what it told Cargo as well as telling it.
+pub(crate) fn rerun_if_changed_instructions<I, P>(paths: I) -> Vec<String>
+where
+    I: IntoIterator<Item = P>,
+    P: AsRef<Path>,
+{
+    paths
+        .into_iter()
+        .map(|path| format!("cargo:rerun-if-changed={}", path.as_ref().display()))
+        .collect()
 }

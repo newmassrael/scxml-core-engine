@@ -9,9 +9,10 @@ use std::ffi::OsString;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
+use crate::cargo::rerun_if_changed_instructions;
 use crate::{
-    build_variable, modules_in, rerun_if_changed, write_module_declarations, Error, Generator,
-    ModuleDeclaration, Plan, Reads, PROGRAM_VARIABLE,
+    build_variable, modules_in, write_module_declarations, Error, Generator, ModuleDeclaration,
+    Plan, Reads, PROGRAM_VARIABLE,
 };
 
 /// The directory of `OUT_DIR` a build writes into when its generation names
@@ -97,6 +98,10 @@ pub struct Built {
     pub output_dir: PathBuf,
     /// Each file the run wrote, as the plan named it.
     pub files: Vec<PathBuf>,
+    /// Each `cargo:` instruction the build printed, in order: what it watches
+    /// of the program and of the generator's sources it was judged against
+    /// ([`Generator::watched`]), then what the run read.
+    pub instructions: Vec<String>,
 }
 
 impl Built {
@@ -352,27 +357,30 @@ impl Generation {
     }
 
     /// Make the run from a build script: find the program
-    /// ([`Generator::locate`]), write into [`Generation::output_dir_in`]
-    /// `OUT_DIR`, and tell Cargo to run the script again when the program,
-    /// a source of the generator it was judged against
-    /// ([`Generator::watched`]), the variable that names it, or anything the
-    /// run read changes. A checkout that moves under a build is so judged
-    /// again, and a program built from the sources before the move refused.
+    /// ([`Generator::locate`]) and make the run as [`Generation::build_with`]
+    /// does into `OUT_DIR`. Cargo is told to run the script again when the
+    /// variable that names the program changes before the program is looked
+    /// for, so a program refused is looked for again once another is named.
     pub fn build(&self) -> Result<Built, Error> {
         let out_dir = build_variable("OUT_DIR")?;
         println!("cargo:rerun-if-env-changed={PROGRAM_VARIABLE}");
         let generator = Generator::locate()?;
-        rerun_if_changed(generator.watched());
         self.build_with(&generator, &out_dir)
     }
 
     /// [`Generation::build`] with `generator`, `out_dir` taken as
-    /// `OUT_DIR`: plan the run, make it, and tell Cargo what it read. The
-    /// files built are the ones planned, so a file an earlier build wrote and
-    /// this one does not is none of them. When the program could not record
-    /// every file the run read, it writes no list, and the build watches each
-    /// document's directory and each include directory instead.
+    /// `OUT_DIR`: plan the run, make it, and tell Cargo to run the script
+    /// again when the program, a source of the generator it was judged against
+    /// ([`Generator::watched`]), or anything the run read changes; a checkout
+    /// that moves under a build is so judged again, and a program built from
+    /// the sources before the move refused. What it told Cargo is
+    /// [`Built::instructions`]. The files built are the ones planned, so a
+    /// file an earlier build wrote and this one does not is none of them. When
+    /// the program could not record every file the run read, it writes no
+    /// list, and the build watches each document's directory and each include
+    /// directory instead.
     pub fn build_with(&self, generator: &Generator, out_dir: &Path) -> Result<Built, Error> {
+        let mut instructions = rerun_if_changed_instructions(generator.watched());
         let output_dir = self.output_dir_in(out_dir);
         let plan = self.plan(generator, &output_dir)?;
         let reads_file = out_dir.join(format!(
@@ -389,13 +397,17 @@ impl Generation {
             }
         }
         self.run(generator, &output_dir, &reads_file)?;
-        match Reads::read(&reads_file)? {
-            Some(reads) => rerun_if_changed(reads.watched(None)),
-            None => rerun_if_changed(self.unlisted_watch()),
+        instructions.extend(match Reads::read(&reads_file)? {
+            Some(reads) => rerun_if_changed_instructions(reads.watched(None)),
+            None => rerun_if_changed_instructions(self.unlisted_watch()),
+        });
+        for instruction in &instructions {
+            println!("{instruction}");
         }
         Ok(Built {
             output_dir,
             files: plan.files,
+            instructions,
         })
     }
 
@@ -549,6 +561,7 @@ mod tests {
                 PathBuf::from("/elsewhere/y.rs"),
             ],
             output_dir: output_dir.clone(),
+            instructions: Vec::new(),
         };
         let modules: Vec<(String, PathBuf, bool)> = built
             .modules()
@@ -700,6 +713,22 @@ esac
             ]
         );
         assert!(output_dir.join("door_sm.rs").is_file());
+        // What the build told Cargo starts with the program and each source it
+        // was judged against, so a source that changes runs the build again.
+        let watching = |path: &Path| format!("cargo:rerun-if-changed={}", path.display());
+        assert_eq!(
+            built.instructions[..3],
+            [
+                watching(known.as_path()),
+                watching(sources[0].as_path()),
+                watching(sources[1].as_path())
+            ]
+        );
+        assert!(
+            built.instructions.len() > 3,
+            "the build watches what the run read too: {:?}",
+            built.instructions
+        );
         assert_eq!(
             built.modules(),
             [ModuleDeclaration {

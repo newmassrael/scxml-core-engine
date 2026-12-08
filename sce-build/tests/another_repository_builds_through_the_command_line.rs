@@ -527,6 +527,18 @@ fn the_build_crate_runs_this_program_as_a_build_script_would() {
         .expect("the run is built");
     let output_dir = out_dir.join(DEFAULT_DIRECTORY);
     assert_eq!(built.output_dir, output_dir);
+    // What the build told Cargo names every file of the witness set, so the
+    // build script runs again, and holds the program to the checkout again,
+    // when a source of the generator changes under it.
+    for source in &witness {
+        let instruction = format!("cargo:rerun-if-changed={}", source.display());
+        assert!(
+            built.instructions.contains(&instruction),
+            "the build does not watch {}: {:?}",
+            source.display(),
+            built.instructions
+        );
+    }
     for file in &built.files {
         assert!(
             file.is_file(),
