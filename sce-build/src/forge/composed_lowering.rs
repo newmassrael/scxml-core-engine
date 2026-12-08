@@ -91,9 +91,9 @@ pub(crate) use python::{
 };
 pub(crate) use rust::{
     rust_bounded_list, rust_bytes_type, rust_case_ident, rust_case_view, rust_decimal_type,
-    rust_empty_map, rust_machine_keeps_inline, rust_machine_storage, rust_map_type, rust_text_type,
-    rust_union_member, rust_union_tag_method, rust_unit_union_read, RUST_EMPTY_LIST, RUST_PORTABLE,
-    RUST_STORAGE,
+    rust_empty_map, rust_machine_keeps_inline, rust_machine_storage, rust_map_type,
+    rust_read_bytes, rust_read_text, rust_text_type, rust_union_member, rust_union_tag_method,
+    rust_unit_union_read, RUST_EMPTY_LIST, RUST_PORTABLE, RUST_STORAGE,
 };
 pub(crate) use swift::{
     swift_case_ident, swift_case_read, swift_raise_checks, swift_union_member,

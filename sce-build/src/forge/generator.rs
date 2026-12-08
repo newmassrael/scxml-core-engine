@@ -7463,8 +7463,12 @@ fn rust_composed_payload(
     // holds the frame's slot, and as a copy on the heap where the post copies
     // it, each of which dereferences to the slice the borrowed form reads. No
     // record holds an array of the member's bound, so the machine's payload is
-    // not the size of its largest row on every stack that holds an event.
+    // not the size of its largest row on every stack that holds an event. A
+    // machine whose door lifts the row out of its text reads each such member
+    // onto the heap too, so the lift makes no value of the bound on the stack.
     let held = crate::forge::link_coupling::rust_row_held(model, machine_name, event);
+    let heap_reads =
+        crate::forge::link_coupling::rust_heap_reads(model, machine_name, event, &spelling);
     RustPayloadParts {
         field_lines: members
             .iter()
@@ -7473,6 +7477,7 @@ fn rust_composed_payload(
         lift_fields: readers
             .iter()
             .map(|(id, read)| {
+                let read = heap_reads.get(id).unwrap_or(read);
                 format!("                    {id}: fields.field(\"{id}\").and_then(|v| {read})?,\n")
             })
             .collect(),

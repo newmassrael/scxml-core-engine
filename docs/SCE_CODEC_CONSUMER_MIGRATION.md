@@ -7256,10 +7256,11 @@ written as it was, and so is every C11 machine.
 Landing: the commit that adds this section. No committed generated tree imports a link, so none moves.
 
 - **A posted record holds each text and byte string on the heap.** Where a Rust machine's post copies a row's value
-  (a link with no rx-pool, or one over an `owner`'s pool) and the machine's own readers read typed data, the record
-  of the row's event holds each text and byte string, present or optional, as
+  (a link with no rx-pool, one over an `owner`'s pool, or any link of a machine whose own readers read the text of
+  every event), the record of the row's event holds each text and byte string, present or optional, as
   `SceString<N, sce_rust_runtime::portable::Heap>` and `SceBytes<N, sce_rust_runtime::portable::Heap>`, where it
-  held `SceString<N, SceStorage>` and `SceBytes<N, SceStorage>`. The bound is the same. The machine's payload is a few words whatever a row's bound,
+  held `SceString<N, SceStorage>` and `SceBytes<N, SceStorage>`. The bound is the same. A machine that reads text
+  lifts the record out of that text onto the heap too. The machine's payload is a few words whatever a row's bound,
   so a machine whose row carries a byte string of hundreds of KiB runs on a small stack.
 - **A reader of the record reads it as before.** `payload.data()` and every duty and guard read the borrowed form,
   as `&str` and `&[u8]`. Code that names a field of the record by its type writes the `Heap` storage; code that
