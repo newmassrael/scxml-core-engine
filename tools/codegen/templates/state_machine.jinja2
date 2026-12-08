@@ -1752,7 +1752,7 @@ public:
                 const auto json_bytes = err.toJsonBytes();
                 this->scheduleEvent(
                     PolicyType::Event::Error_communication,
-                    std::chrono::milliseconds(timeout_ms),
+                    ::SCE::SendSchedulingHelper::microsOfMs(timeout_ms),
                     /* sendId */ "__sce_barrier_timeout_{{ _pid }}",
                     std::string(json_bytes.begin(), json_bytes.end()));
             },

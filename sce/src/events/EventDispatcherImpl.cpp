@@ -115,11 +115,11 @@ std::future<SendResult> EventDispatcherImpl::sendEvent(const EventDescriptor &ev
             auto effectiveDelay = event.delay;
             if (isPlatform && effectiveDelay.count() == 0) {
                 // Platform events queue immediately (0ms) to prevent nested processing
-                effectiveDelay = std::chrono::milliseconds(0);
+                effectiveDelay = std::chrono::microseconds(0);
                 SCE_LOG_DEBUG("Platform event '{}' queued immediately (0ms)", event.eventName);
             }
 
-            SCE_LOG_DEBUG("Scheduling delayed event '{}' with {}ms delay in session '{}' (sendId: '{}')",
+            SCE_LOG_DEBUG("Scheduling delayed event '{}' with {}us delay in session '{}' (sendId: '{}')",
                           event.eventName, effectiveDelay.count(), event.sessionId, event.sendId);
 
             // Schedule the event for delayed execution. A delayed send's
@@ -175,7 +175,7 @@ bool EventDispatcherImpl::cancelEvent(const std::string &sendId, const std::stri
 }
 
 std::future<SendResult> EventDispatcherImpl::sendEventDelayed(const EventDescriptor &event,
-                                                              std::chrono::milliseconds delay) {
+                                                              std::chrono::microseconds delay) {
     // This is handled by the main sendEvent method based on the delay in the event descriptor
     EventDescriptor delayedEvent = event;
     delayedEvent.delay = delay;

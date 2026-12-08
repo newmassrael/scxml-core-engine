@@ -462,7 +462,7 @@ void InteractiveTestRunner::reset() {
         SCE_LOG_DEBUG("[RESET] Current scheduler has {} scheduled events before restore",
                       currentScheduledEvents.size());
         for (const auto &event : currentScheduledEvents) {
-            SCE_LOG_DEBUG("[RESET] Current scheduled event: '{}' (sendId: {}, remainingTime: {}ms)", event.eventName,
+            SCE_LOG_DEBUG("[RESET] Current scheduled event: '{}' (sendId: {}, remainingTime: {}us)", event.eventName,
                           event.sendId, event.remainingTime.count());
         }
     }
@@ -634,7 +634,10 @@ int InteractiveTestRunner::getNextScheduledEventTime() const {
     if (scheduler_) {
         auto scheduledEvents = scheduler_->getScheduledEvents();
         for (const auto &event : scheduledEvents) {
-            int remainingMs = static_cast<int>(event.remainingTime.count());
+            // In whole milliseconds, rounded up: a caller that waits them wakes no
+            // earlier than the deadline (docs/adr/0134).
+            int remainingMs =
+                static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(event.remainingTime).count());
             if (remainingMs < minTime) {
                 minTime = remainingMs;
             }
@@ -695,7 +698,7 @@ void InteractiveTestRunner::captureSnapshot() {
                                                   event.eventType, event.eventData, event.content, paramsMap);
 
             SCE_LOG_DEBUG(
-                "[SNAPSHOT CAPTURE] Scheduled event: '{}' (sendId: {}, originalDelay: {}ms, remainingTime: {}ms)",
+                "[SNAPSHOT CAPTURE] Scheduled event: '{}' (sendId: {}, originalDelay: {}us, remainingTime: {}us)",
                 event.eventName, event.sendId, event.originalDelay.count(), event.remainingTime.count());
         }
     }
@@ -710,12 +713,12 @@ void InteractiveTestRunner::captureSnapshot() {
 
     // W3C SCXML 3.13: Capture scheduler logical time for MANUAL mode deterministic stepping
     // Logical time must be saved with snapshot to ensure deterministic event scheduling after restoration
-    int64_t schedulerLogicalTimeMs = 0;
+    int64_t schedulerLogicalTimeUs = 0;
     if (scheduler_) {
         auto schedulerImpl = std::dynamic_pointer_cast<EventSchedulerImpl>(scheduler_);
         if (schedulerImpl) {
-            schedulerLogicalTimeMs = schedulerImpl->getLogicalTime().count();
-            SCE_LOG_DEBUG("[SNAPSHOT CAPTURE] Scheduler logical time: {}ms", schedulerLogicalTimeMs);
+            schedulerLogicalTimeUs = schedulerImpl->getLogicalTime().count();
+            SCE_LOG_DEBUG("[SNAPSHOT CAPTURE] Scheduler logical time: {}us", schedulerLogicalTimeUs);
         }
     }
 
@@ -736,7 +739,7 @@ void InteractiveTestRunner::captureSnapshot() {
     snapshotManager_.captureSnapshot(
         activeStates, dataModel, internalQueue, externalQueue, pendingUIEvents, scheduledEventsSnapshots, activeInvokes,
         executedEvents_, stateMachine_->isRunning(), stateMachine_->terminalState(), currentStep_, lastEventName_,
-        lastTransitionSource_, lastTransitionTarget_, schedulerLogicalTimeMs);
+        lastTransitionSource_, lastTransitionTarget_, schedulerLogicalTimeUs);
 }
 
 bool InteractiveTestRunner::restoreSnapshot(const StateSnapshot &snapshot) {
@@ -818,10 +821,10 @@ bool InteractiveTestRunner::restoreSnapshot(const StateSnapshot &snapshot) {
             }
 
             SCE_LOG_DEBUG(
-                "[SNAPSHOT RESTORE] Restoring event '{}' (sendId: {}, originalDelay: {}ms, remainingTime: {}ms, "
+                "[SNAPSHOT RESTORE] Restoring event '{}' (sendId: {}, originalDelay: {}us, remainingTime: {}us, "
                 "step: {})",
-                eventSnapshot.eventName, eventSnapshot.sendId, eventSnapshot.originalDelayMs,
-                eventSnapshot.remainingTimeMs, snapshot.stepNumber);
+                eventSnapshot.eventName, eventSnapshot.sendId, eventSnapshot.originalDelayUs,
+                eventSnapshot.remainingTimeUs, snapshot.stepNumber);
 
             // W3C SCXML 6.2.4: Recreate send operation with remaining time
             EventDescriptor event;
@@ -840,15 +843,15 @@ bool InteractiveTestRunner::restoreSnapshot(const StateSnapshot &snapshot) {
             // W3C SCXML 3.13: Time-travel debugging - use different delay based on snapshot type
             // Step 0 (initial snapshot): Use originalDelay for reset (fresh start)
             // Other steps: Use remainingTime for accurate time-travel restoration
-            auto delay = (snapshot.stepNumber == 0) ? std::chrono::milliseconds(eventSnapshot.originalDelayMs)
-                                                    : std::chrono::milliseconds(eventSnapshot.remainingTimeMs);
+            auto delay = (snapshot.stepNumber == 0) ? std::chrono::microseconds(eventSnapshot.originalDelayUs)
+                                                    : std::chrono::microseconds(eventSnapshot.remainingTimeUs);
 
             auto future = eventDispatcher_->sendEventDelayed(event, delay);
 
-            SCE_LOG_DEBUG("InteractiveTestRunner: Restored parent scheduled event '{}' (sendId: {}, delay: {}ms, "
-                          "remainingTime: {}ms, originalDelay: {}ms, step: {})",
-                          eventSnapshot.eventName, eventSnapshot.sendId, delay.count(), eventSnapshot.remainingTimeMs,
-                          eventSnapshot.originalDelayMs, snapshot.stepNumber);
+            SCE_LOG_DEBUG("InteractiveTestRunner: Restored parent scheduled event '{}' (sendId: {}, delay: {}us, "
+                          "remainingTime: {}us, originalDelay: {}us, step: {})",
+                          eventSnapshot.eventName, eventSnapshot.sendId, delay.count(), eventSnapshot.remainingTimeUs,
+                          eventSnapshot.originalDelayUs, snapshot.stepNumber);
         }
 
         SCE_LOG_DEBUG("InteractiveTestRunner: Restored {} scheduled events to scheduler with exact remainingTime",
@@ -861,9 +864,9 @@ bool InteractiveTestRunner::restoreSnapshot(const StateSnapshot &snapshot) {
     if (scheduler_) {
         auto schedulerImpl = std::dynamic_pointer_cast<EventSchedulerImpl>(scheduler_);
         if (schedulerImpl) {
-            schedulerImpl->setLogicalTime(std::chrono::milliseconds(snapshot.schedulerLogicalTimeMs));
-            SCE_LOG_DEBUG("[SNAPSHOT RESTORE] Scheduler logical time restored to {}ms (step: {})",
-                          snapshot.schedulerLogicalTimeMs, snapshot.stepNumber);
+            schedulerImpl->setLogicalTime(std::chrono::microseconds(snapshot.schedulerLogicalTimeUs));
+            SCE_LOG_DEBUG("[SNAPSHOT RESTORE] Scheduler logical time restored to {}us (step: {})",
+                          snapshot.schedulerLogicalTimeUs, snapshot.stepNumber);
         }
     }
 
@@ -1220,7 +1223,8 @@ emscripten::val InteractiveTestRunner::getScheduledEvents() const {
             auto eventObj = emscripten::val::object();
             eventObj.set("eventName", event.eventName);
             eventObj.set("sendId", event.sendId);
-            eventObj.set("remainingTime", event.remainingTime.count());
+            // The view reads milliseconds: the wait left, rounded up to a whole one.
+            eventObj.set("remainingTime", std::chrono::ceil<std::chrono::milliseconds>(event.remainingTime).count());
             eventObj.set("sessionId", event.sessionId);
             array.call<void>("push", eventObj);
         }
@@ -1380,7 +1384,9 @@ std::string InteractiveTestRunner::getScheduledEvents() const {
 
             json += "{\"eventName\":\"" + event.eventName + "\"";
             json += ",\"sendId\":\"" + event.sendId + "\"";
-            json += ",\"remainingTime\":" + std::to_string(event.remainingTime.count());
+            // The view reads milliseconds: the wait left, rounded up to a whole one.
+            json += ",\"remainingTime\":" +
+                    std::to_string(std::chrono::ceil<std::chrono::milliseconds>(event.remainingTime).count());
             json += ",\"sessionId\":\"" + event.sessionId + "\"}";
         }
     }

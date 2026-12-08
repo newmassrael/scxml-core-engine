@@ -184,14 +184,14 @@ bool SnapshotComparator::compareScheduledEvents(const ScheduledEventSnapshot &ex
         return false;
     }
 
-    // Allow timing tolerance for remainingTimeMs
-    int64_t timeDiff = std::abs(expected.remainingTimeMs - actual.remainingTimeMs);
-    if (timeDiff > timingToleranceMs) {
+    // Allow timing tolerance for remainingTimeUs, which is held in microseconds
+    int64_t timeDiffUs = std::abs(expected.remainingTimeUs - actual.remainingTimeUs);
+    if (timeDiffUs > static_cast<int64_t>(timingToleranceMs) * 1000) {
         return false;
     }
 
-    // originalDelayMs should match exactly (not timing-sensitive)
-    if (expected.originalDelayMs != actual.originalDelayMs) {
+    // originalDelayUs should match exactly (not timing-sensitive)
+    if (expected.originalDelayUs != actual.originalDelayUs) {
         return false;
     }
 

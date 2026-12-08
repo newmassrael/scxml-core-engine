@@ -1952,14 +1952,14 @@ void SCXMLInvokeHandler::restoreChildState(const StateSnapshot &childSnapshot, c
                         }
 
                         // Schedule with remaining time (not original delay)
-                        auto delay = std::chrono::milliseconds(eventSnapshot.remainingTimeMs);
+                        auto delay = std::chrono::microseconds(eventSnapshot.remainingTimeUs);
                         auto future = session.eventDispatcher->sendEventDelayed(event, delay);
 
                         SCE_LOG_DEBUG(
                             "SCXMLInvokeHandler: Restored child scheduled event '{}' (sendId: {}, remainingTime: "
-                            "{}ms, originalDelay: {}ms)",
-                            eventSnapshot.eventName, eventSnapshot.sendId, eventSnapshot.remainingTimeMs,
-                            eventSnapshot.originalDelayMs);
+                            "{}us, originalDelay: {}us)",
+                            eventSnapshot.eventName, eventSnapshot.sendId, eventSnapshot.remainingTimeUs,
+                            eventSnapshot.originalDelayUs);
                     }
 
                     SCE_LOG_DEBUG("SCXMLInvokeHandler: Restored {} child scheduled events for session {}",

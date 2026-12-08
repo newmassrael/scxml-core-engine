@@ -415,7 +415,9 @@ public:
         /// `#_internal` for its internal one, the target as the send wrote it
         /// otherwise (`#_parent`, `#_<invokeid>`, a session, a processor).
         std::string target;
-        std::chrono::milliseconds dueAt{0};
+        /// The moment it came due, on the clock of the scheduler that released
+        /// it, in its microseconds.
+        std::chrono::microseconds dueAt{0};
         /// The delivery, done when a turn opens past `dueAt`.
         std::function<void()> deliver;
     };
@@ -438,23 +440,24 @@ public:
     bool holdUntilItsTurn(HeldDelivery held);
 
     /**
-     * @brief A turn of the machine opened at `readingMs`, the one reading of the
-     *        clock its delays are counted from (docs/adr/0172, D3)
+     * @brief A turn of the machine opened at `readingUs`, the one reading of the
+     *        clock its delays are counted from, in its microseconds
+     *        (docs/adr/0172, D3)
      *
-     * From here until `closeTurn`, a release past `readingMs` is held
+     * From here until `closeTurn`, a release past `readingUs` is held
      * (`holdUntilItsTurn`). The deliveries held before that are due by
-     * `readingMs` are taken out and handed back, in the order of their due
+     * `readingUs` are taken out and handed back, in the order of their due
      * moments, for the caller to do now, before anything of the turn runs. None
      * for a turn whose clock could not be read, which holds nothing.
      */
-    std::vector<std::function<void()>> openTurnAt(std::optional<int64_t> readingMs);
+    std::vector<std::function<void()>> openTurnAt(std::optional<int64_t> readingUs);
 
     /// The turn opened by `openTurnAt` has ended.
     void closeTurn();
 
-    /// Whether a delivery held for a later turn is due by `nowMs`: what a machine
+    /// Whether a delivery held for a later turn is due by `nowUs`: what a machine
     /// that has just ended a turn opens the next one for.
-    bool holdsReleasesDueBy(int64_t nowMs) const;
+    bool holdsReleasesDueBy(int64_t nowUs) const;
 
     /**
      * @brief Drop the held delivery of the send `sendId`, for a `<cancel>`
@@ -612,7 +615,7 @@ public:
     /// released (`holdUntilItsTurn`), and the reading of the turn running now,
     /// none between turns. Both guarded by `synchronousQueueMutex_`.
     std::vector<HeldDelivery> heldDeliveries_;
-    std::optional<int64_t> turnReadingMs_;
+    std::optional<int64_t> turnReadingUs_;
 
     // Time-travel debugging support - track last processed event
     std::string lastProcessedEventName_;

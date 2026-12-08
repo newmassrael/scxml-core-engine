@@ -134,7 +134,7 @@ void EventRaiserImpl::shutdown() {
         std::priority_queue<QueuedEvent, std::vector<QueuedEvent>, QueuedEventComparator> emptySyncQueue;
         synchronousQueue_.swap(emptySyncQueue);
         heldDeliveries_.clear();
-        turnReadingMs_.reset();
+        turnReadingUs_.reset();
     }
 
     isRunning_.store(false);
@@ -915,7 +915,7 @@ void EventRaiserImpl::getEventQueues(std::vector<EventSnapshot> &outInternal,
     for (const auto &held : heldDeliveries_) {
         EventSnapshot snapshot(held.name, held.data, held.sendId, "", "", "", 0);
         snapshot.held = true;
-        snapshot.dueAtMs = held.dueAt.count();
+        snapshot.dueAtUs = held.dueAt.count();
         snapshot.heldTarget = held.target;
         if (held.target == "#_internal") {
             outInternal.push_back(snapshot);
@@ -950,21 +950,21 @@ void EventRaiserImpl::clearQueue() {
 
 bool EventRaiserImpl::holdUntilItsTurn(HeldDelivery held) {
     std::lock_guard<std::mutex> lock(synchronousQueueMutex_);
-    if (!turnReadingMs_ || held.dueAt.count() <= *turnReadingMs_) {
+    if (!turnReadingUs_ || held.dueAt.count() <= *turnReadingUs_) {
         return false;
     }
-    SCE_LOG_DEBUG("EventRaiserImpl: '{}' came due at {}ms, after the reading {}ms of the turn running now; held for "
+    SCE_LOG_DEBUG("EventRaiserImpl: '{}' came due at {}us, after the reading {}us of the turn running now; held for "
                   "the next turn",
-                  held.name, held.dueAt.count(), *turnReadingMs_);
+                  held.name, held.dueAt.count(), *turnReadingUs_);
     heldDeliveries_.push_back(std::move(held));
     return true;
 }
 
-std::vector<std::function<void()>> EventRaiserImpl::openTurnAt(std::optional<int64_t> readingMs) {
+std::vector<std::function<void()>> EventRaiserImpl::openTurnAt(std::optional<int64_t> readingUs) {
     std::lock_guard<std::mutex> lock(synchronousQueueMutex_);
-    turnReadingMs_ = readingMs;
+    turnReadingUs_ = readingUs;
     std::vector<std::function<void()>> due;
-    if (!readingMs || heldDeliveries_.empty()) {
+    if (!readingUs || heldDeliveries_.empty()) {
         return due;
     }
     // In the order the deliveries came due: released in that order, so a stable sort
@@ -974,7 +974,7 @@ std::vector<std::function<void()>> EventRaiserImpl::openTurnAt(std::optional<int
                      [](const HeldDelivery &a, const HeldDelivery &b) { return a.dueAt < b.dueAt; });
     std::vector<HeldDelivery> later;
     for (auto &held : heldDeliveries_) {
-        if (held.dueAt.count() > *readingMs) {
+        if (held.dueAt.count() > *readingUs) {
             later.push_back(std::move(held));
         } else {
             due.push_back(std::move(held.deliver));
@@ -986,13 +986,13 @@ std::vector<std::function<void()>> EventRaiserImpl::openTurnAt(std::optional<int
 
 void EventRaiserImpl::closeTurn() {
     std::lock_guard<std::mutex> lock(synchronousQueueMutex_);
-    turnReadingMs_.reset();
+    turnReadingUs_.reset();
 }
 
-bool EventRaiserImpl::holdsReleasesDueBy(int64_t nowMs) const {
+bool EventRaiserImpl::holdsReleasesDueBy(int64_t nowUs) const {
     std::lock_guard<std::mutex> lock(synchronousQueueMutex_);
     return std::any_of(heldDeliveries_.begin(), heldDeliveries_.end(),
-                       [nowMs](const HeldDelivery &held) { return held.dueAt.count() <= nowMs; });
+                       [nowUs](const HeldDelivery &held) { return held.dueAt.count() <= nowUs; });
 }
 
 bool EventRaiserImpl::cancelHeld(const std::string &sendId) {

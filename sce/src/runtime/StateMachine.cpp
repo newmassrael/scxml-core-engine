@@ -498,9 +498,9 @@ std::shared_ptr<StateMachine> StateMachine::createFromSCXMLString(IScriptEngine 
  * second: the clock is the scheduler's own (`IEventScheduler::now`, the logical
  * clock in MANUAL mode), the delay is the moment less that clock's reading now, and
  * the send id is one the document cannot name. The ledger reads the moment off the
- * same clock (`nowMs`), so the moment and the firing are one clock's: a moment of
- * the steady clock converted against a logical one, or by a second steady reading a
- * millisecond later, came due early. It holds the
+ * same clock (`nowUs`, in the microseconds it counts), so the moment and the firing
+ * are one clock's: a moment of the steady clock converted against a logical one, or
+ * by a second steady reading taken later, came due early. It holds the
  * moment each pending deadline comes due, which the scheduler does not answer by
  * token. The ledger's own logic stays in the ledger.
  *
@@ -517,7 +517,7 @@ public:
     /// The clock a deadline is a moment of: the scheduler's it is armed on. With no
     /// scheduler no deadline can be armed, and arming one says so; the reading is
     /// then the clock's epoch.
-    uint64_t nowMs() const {
+    uint64_t nowUs() const {
         const std::shared_ptr<IEventScheduler> scheduler = schedulerOf();
         if (!scheduler) {
             return 0;
@@ -535,7 +535,7 @@ public:
     }
 
     void scheduleHostInvokeDeadlineAt(uint64_t token, std::shared_ptr<const HostInvokeDeadline> deadline,
-                                      uint64_t atMs) {
+                                      uint64_t atUs) {
         const std::shared_ptr<IEventScheduler> scheduler = schedulerOf();
         if (!scheduler) {
             SCE_LOG_ERROR("StateMachine: the deadline of host-run invocation '{}' cannot be armed: session '{}' has "
@@ -547,9 +547,9 @@ public:
         // The scheduler adds the delay to a clock counted in nanoseconds, so a
         // delay is held below what that count can carry; the ledger already holds
         // the moment at the clock's maximum rather than letting it wrap.
-        const uint64_t now = nowMs();
-        const uint64_t waitMs = std::min<uint64_t>(atMs > now ? atMs - now : 0, FARTHEST_DELAY_MS);
-        const auto delay = std::chrono::milliseconds(static_cast<int64_t>(waitMs));
+        const uint64_t now = nowUs();
+        const uint64_t waitUs = std::min<uint64_t>(atUs > now ? atUs - now : 0, FARTHEST_DELAY_US);
+        const auto delay = std::chrono::microseconds(static_cast<int64_t>(waitUs));
 
         // Named, in the scheduler's views, by the event it raises if it comes due
         // while the invocation still runs.
@@ -558,10 +558,10 @@ public:
         entry.type = "platform";
         entry.sendId = sendId;
         entry.delay = delay;
-        // The moment it comes due, on the scheduler's clock: the reading `nowMs` gave
+        // The moment it comes due, on the scheduler's clock: the reading `nowUs` gave
         // (the turn's, inside one) plus the wait, not the scheduler's reading when it
         // arms the entry.
-        entry.dueAt = std::chrono::milliseconds(static_cast<int64_t>(now + waitMs));
+        entry.dueAt = std::chrono::microseconds(static_cast<int64_t>(now + waitUs));
         const std::weak_ptr<StateMachine> owner = machine_.weak_from_this();
         // Judged in a turn of this session whose reading is past it, as every delayed
         // send of the session is (docs/adr/0172, D3): one that comes due while a turn
@@ -574,7 +574,7 @@ public:
         auto target = std::make_shared<HeldUntilItsTurnTarget>(act, machine_.eventRaiser_);
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            pending_[token] = Pending{sendId, atMs};
+            pending_[token] = Pending{sendId, atUs};
         }
         try {
             (void)scheduler->scheduleEvent(entry, delay, target, sendId, "").get();
@@ -611,7 +611,7 @@ public:
         if (pending == pending_.end()) {
             return std::nullopt;
         }
-        return pending->second.atMs;
+        return pending->second.atUs;
     }
 
     /// The deadline of start @p token left the scheduler: it is no longer pending.
@@ -623,12 +623,12 @@ public:
 private:
     /// About a hundred years: far below what the scheduler's nanosecond clock can
     /// add, and farther than any deadline that is meant to come due.
-    static constexpr uint64_t FARTHEST_DELAY_MS = 100ULL * 365 * 24 * 60 * 60 * 1000;
+    static constexpr uint64_t FARTHEST_DELAY_US = 100ULL * 365 * 24 * 60 * 60 * 1000 * 1000;
 
     /// A deadline the scheduler holds: the entry's send id, and the moment it comes due.
     struct Pending {
         std::string sendId;
-        uint64_t atMs = 0;
+        uint64_t atUs = 0;
     };
 
     std::shared_ptr<IEventScheduler> schedulerOf() const {
@@ -2698,7 +2698,7 @@ void StateMachine::adoptHostProcessorsOf(const StateMachine &parent) {
 
 bool StateMachine::performHostInvoke(const HostInvokeRequest &request) {
     const auto report = hostInvokes_.start(*invokers_, request, sessionId_, *hostInvokeDeadlines_,
-                                           [this] { return hostInvokeDeadlines_->nowMs(); });
+                                           [this] { return hostInvokeDeadlines_->nowUs(); });
     if (!report.has_value()) {
         return false;
     }

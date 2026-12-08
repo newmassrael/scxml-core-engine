@@ -54,7 +54,7 @@ std::future<SendResult> W3CTestEventDispatcher::sendEvent(const EventDescriptor 
     try {
         // W3C SCXML 6.2: Check if this is a delayed event
         if (event.delay.count() > 0) {
-            SCE_LOG_DEBUG("W3CTestEventDispatcher: Event '{}' has delay {}ms - scheduling for W3C compliance",
+            SCE_LOG_DEBUG("W3CTestEventDispatcher: Event '{}' has delay {}us - scheduling for W3C compliance",
                           event.eventName, event.delay.count());
             return sendEventDelayed(event, event.delay);
         }
@@ -87,8 +87,8 @@ bool W3CTestEventDispatcher::cancelEvent(const std::string &sendId, const std::s
 }
 
 std::future<SendResult> W3CTestEventDispatcher::sendEventDelayed(const EventDescriptor &event,
-                                                                 std::chrono::milliseconds delay) {
-    SCE_LOG_DEBUG("W3CTestEventDispatcher: Scheduling delayed event '{}' with {}ms delay (W3C compliance mode)",
+                                                                 std::chrono::microseconds delay) {
+    SCE_LOG_DEBUG("W3CTestEventDispatcher: Scheduling delayed event '{}' with {}us delay (W3C compliance mode)",
                   event.eventName, delay.count());
 
     try {
@@ -175,7 +175,7 @@ std::future<SendResult> W3CTestEventDispatcher::executeEventImmediately(const Ev
         lastEventParams_[event.eventName] = event.params;
 
         // REFACTOR: Use EventScheduler for immediate execution (0ms delay)
-        auto future = scheduler_->scheduleEvent(event, std::chrono::milliseconds(0), nullptr, "", event.sessionId);
+        auto future = scheduler_->scheduleEvent(event, std::chrono::microseconds(0), nullptr, "", event.sessionId);
         std::string sendId = future.get();  // Get the assigned sendId from EventScheduler
 
         SCE_LOG_INFO("W3CTestEventDispatcher: Event '{}' dispatched successfully with sendId '{}'", event.eventName,

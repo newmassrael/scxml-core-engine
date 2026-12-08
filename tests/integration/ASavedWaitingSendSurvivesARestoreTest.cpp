@@ -215,6 +215,26 @@ TEST(ASavedWaitingSendSurvivesARestore, AWaitingSendIsSavedWithTheRequestItWasAr
     EXPECT_EQ(saved.toJson(), sharedWaiting());
 }
 
+// docs/adr/0134: the engine's clock counts microseconds and the saved text names a wall-clock
+// millisecond. A wait that is not a whole number of them is saved as the next whole one, so
+// the restored send comes due no earlier than the one that was saved, and the restored
+// deadline is held to its microsecond again.
+TEST(ASavedWaitingSendSurvivesARestore, AWaitThatIsNotAWholeMillisecondIsSavedAsTheNextWholeOne) {
+    auto machine = waiting();
+    machine->advanceTimeUs(300);
+    const auto saved = machine->saveAt(kSavedAtMs);
+    ASSERT_EQ(saved.pending.size(), 1u) << "one send is waiting";
+    EXPECT_EQ(saved.pending[0].due, kSavedAtMs + 400)
+        << "399.7 ms are left of the wait: saved as 400 of the wall's milliseconds, never 399";
+
+    Host host;
+    auto back = restoredHostSend(host, saved.toJson(), 0);
+    back->advanceTimeUs(399'999);
+    EXPECT_TRUE(host.calls.empty()) << "a microsecond before its restored moment the send was made";
+    back->advanceTimeUs(1);
+    EXPECT_EQ(host.calls.size(), 1u) << "the restored send is due 400 ms, 400000 microseconds, on";
+}
+
 TEST(ASavedWaitingSendSurvivesARestore, ARestoredSendIsMadeWhenItsMomentComesWithTheJobItWasArmedWith) {
     // Back 50 ms after the save: the send has 350 ms left of the 400 it had.
     Host host;

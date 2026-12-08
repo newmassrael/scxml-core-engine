@@ -126,16 +126,16 @@ PY
 
 mutation_case "the cpp engine reads its clock per statement instead of once per turn" <<'PY'
 edit("sce/include/static/StaticExecutionEngine.h",
-     """        return turnNowMs_.has_value() ? *turnNowMs_ : clock_->elapsedMs();""",
-     """        return clock_->elapsedMs();""")
+     """        return turnNowUs_.has_value() ? *turnNowUs_ : clock_->elapsedUs();""",
+     """        return clock_->elapsedUs();""")
 PY
 
 mutation_case "the cpp turn guard never opens a turn" <<'PY'
 edit("sce/include/static/StaticExecutionEngine.h",
-     """        if (turnNowMs_.has_value()) {
+     """        if (turnNowUs_.has_value()) {
             return false;
         }
-        turnNowMs_ = clock_->elapsedMs();""",
+        turnNowUs_ = clock_->elapsedUs();""",
      """        return false;""")
 PY
 
@@ -149,7 +149,7 @@ mutation_case "the cpp turn latch is never released" <<'PY'
 edit("sce/include/static/StaticExecutionEngine.h",
      """    void endTurn(bool opened) {
         if (opened) {
-            turnNowMs_.reset();
+            turnNowUs_.reset();
         }
     }""",
      """    void endTurn(bool opened) {
@@ -157,11 +157,11 @@ edit("sce/include/static/StaticExecutionEngine.h",
     }""")
 PY
 
-mutation_case "the cpp advanceTimeMs moves the clock without running what it made due" <<'PY'
+mutation_case "the cpp advanceTimeUs moves the clock without running what it made due" <<'PY'
 edit("sce/include/static/StaticExecutionEngine.h",
-     """        manual->advance(ms);
+     """        manual->advanceUs(us);
         tick();""",
-     """        manual->advance(ms);""")
+     """        manual->advanceUs(us);""")
 PY
 
 mutation_case "the c11 machine reads its clock per statement instead of once per turn" <<'PY'

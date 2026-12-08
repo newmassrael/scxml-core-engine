@@ -432,7 +432,7 @@ TEST_F(ADelayIsCountedFromItsTurnTest, TheQueueViewListsASendHeldForTheNextTurn)
     }
     ASSERT_NE(held, nullptr) << "the queue view shown while the turn ran omits `due`, which will arrive";
     EXPECT_TRUE(held->held) << "`due` is not yet in the queue, and is marked held";
-    EXPECT_EQ(held->dueAtMs, 100) << "the moment it came due";
+    EXPECT_EQ(held->dueAtUs, 100000) << "the moment it came due, in the clock's microseconds";
     EXPECT_EQ(held->sendid, "lease");
     EXPECT_EQ(held->heldTarget, "") << "it goes to this session's own external queue";
     for (const auto &entry : internal) {

@@ -65,7 +65,7 @@ public:
      *
      * @param expected Expected snapshot state
      * @param actual Actual snapshot state
-     * @param timingToleranceMs Tolerance for scheduledEvents.remainingTimeMs (default 10ms)
+     * @param timingToleranceMs Tolerance for scheduledEvents.remainingTimeUs, in milliseconds (default 10ms)
      * @return SnapshotDiff with detailed comparison results
      */
     static SnapshotDiff compare(const StateSnapshot &expected, const StateSnapshot &actual, int timingToleranceMs = 10);
@@ -89,7 +89,7 @@ public:
      *
      * @param expected Expected scheduled event
      * @param actual Actual scheduled event
-     * @param timingToleranceMs Tolerance for remainingTimeMs (default 10ms)
+     * @param timingToleranceMs Tolerance for remainingTimeUs, in milliseconds (default 10ms)
      * @return true if scheduled events are identical within tolerance
      */
     static bool compareScheduledEvents(const ScheduledEventSnapshot &expected, const ScheduledEventSnapshot &actual,

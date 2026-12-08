@@ -166,12 +166,12 @@ namespace {
 /// than about the machine the suite runs on.
 class SteppingClock : public ::SCE::ISceClock {
 public:
-    explicit SteppingClock(uint64_t stepMs) : stepMs_(stepMs) {}
+    explicit SteppingClock(uint64_t stepMs) : stepUs_(stepMs * 1000) {}
 
-    uint64_t elapsedMs() const override {
+    uint64_t elapsedUs() const override {
         ++readings_;
-        nowMs_ += stepMs_;
-        return nowMs_;
+        nowUs_ += stepUs_;
+        return nowUs_;
     }
 
     int readings() const {
@@ -179,8 +179,8 @@ public:
     }
 
 private:
-    uint64_t stepMs_;
-    mutable uint64_t nowMs_ = 0;
+    uint64_t stepUs_;
+    mutable uint64_t nowUs_ = 0;
     mutable int readings_ = 0;
 };
 
@@ -272,6 +272,32 @@ TEST(LateTickHonoursCancelAotTest, AManualClockDrivesTheMachineToTheSameVerdict)
         << "`finish` is armed for 100 ms after `active` is entered, so the machine "
            "should be done";
     EXPECT_EQ(sm->nowMs(), 500u) << "the host moved this clock 400 + 100 ms and nothing else may move it";
+    EXPECT_EQ(sm->nowUs(), 500000u) << "500 ms is 500000 of the microseconds the clock counts";
+}
+
+/// docs/adr/0134: the scheduler holds a deadline to its microsecond. `poke` is
+/// due 100 ms after the start: a microsecond before it nothing is due and the
+/// wait left is that one microsecond (a whole millisecond to a host that sleeps
+/// in them, rounded up so it wakes no earlier), and the microsecond after it
+/// delivers `poke`.
+TEST(LateTickHonoursCancelAotTest, ADeadlineIsHeldToItsMicrosecond) {
+    auto sm = startedOn(std::make_shared<::SCE::ManualClock>(0));
+
+    sm->advanceTimeUs(99999);
+    EXPECT_EQ(sm->getCurrentState(), SM::State::Waiting)
+        << "`poke` is due at 100000 us and was delivered at 99999: the deadline was rounded down";
+    const auto waitUs = sm->timeUntilNextScheduledUs();
+    ASSERT_TRUE(waitUs.has_value());
+    EXPECT_EQ(waitUs->count(), 1) << "one microsecond is left before `poke`";
+    const auto waitMs = sm->timeUntilNextScheduled();
+    ASSERT_TRUE(waitMs.has_value());
+    EXPECT_EQ(waitMs->count(), 1) << "a host that sleeps in milliseconds is told the next whole one, not none";
+    EXPECT_EQ(sm->nowUs(), 99999u);
+    EXPECT_EQ(sm->nowMs(), 99u) << "the millisecond reading is the clock's whole milliseconds";
+
+    sm->advanceTimeUs(1);
+    EXPECT_EQ(sm->getCurrentState(), SM::State::Active)
+        << "`poke` is due at 100000 us, and the clock reached it without delivering it";
 }
 
 /// Determinism is the point, so it is asserted as such: the same call sequence
@@ -353,9 +379,10 @@ TEST(LateTickHonoursCancelAotTest, NowMsAnswersOnEveryKindOfClock) {
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     EXPECT_GE(wall->nowMs(), a) << "the wall clock went backwards between two readings";
 
-    auto manual = startedOn(std::make_shared<::SCE::ManualClock>(7));
-    EXPECT_EQ(manual->nowMs(), 7u) << "a manual clock reads exactly what the host set, and initialize() must "
-                                      "not have moved it";
+    auto manual = startedOn(std::make_shared<::SCE::ManualClock>(7500));
+    EXPECT_EQ(manual->nowUs(), 7500u) << "a manual clock reads exactly what the host set, and initialize() must "
+                                         "not have moved it";
+    EXPECT_EQ(manual->nowMs(), 7u) << "the millisecond reading is the clock's whole milliseconds, rounded down";
 }
 
 }  // namespace SCE::Tests

@@ -80,7 +80,7 @@ public:
      * @param delay Delay duration (respected for W3C compliance testing)
      * @return Future containing SendResult
      */
-    std::future<SendResult> sendEventDelayed(const EventDescriptor &event, std::chrono::milliseconds delay) override;
+    std::future<SendResult> sendEventDelayed(const EventDescriptor &event, std::chrono::microseconds delay) override;
 
     /**
      * @brief Check if event is pending (W3C SCXML compliance)

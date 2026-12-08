@@ -67,7 +67,7 @@ EventSchedulerImpl::~EventSchedulerImpl() {
 }
 
 std::future<std::string> EventSchedulerImpl::scheduleEvent(const EventDescriptor &event,
-                                                           std::chrono::milliseconds delay,
+                                                           std::chrono::microseconds delay,
                                                            std::shared_ptr<IEventTarget> target,
                                                            const std::string &sendId, const std::string &sessionId) {
     if (!isRunning()) {
@@ -96,7 +96,7 @@ std::future<std::string> EventSchedulerImpl::scheduleEvent(const EventDescriptor
     // an event armed after the host moved the clock on would sort ahead of an older one with a
     // later logical deadline, and the older one would not be released when its time came.
     const bool manual = mode_.load(std::memory_order_acquire) == SchedulerMode::MANUAL;
-    const auto currentLogicalTime = std::chrono::milliseconds(logicalTime_.load(std::memory_order_acquire));
+    const auto currentLogicalTime = std::chrono::microseconds(logicalTime_.load(std::memory_order_acquire));
     // docs/adr/0172, D3: a send whose sender counted its delay from an instant of its
     // own names the moment it comes due on this clock (`now()`), which is its deadline
     // whatever time has passed since that instant; any other is due `delay` from now.
@@ -111,7 +111,7 @@ std::future<std::string> EventSchedulerImpl::scheduleEvent(const EventDescriptor
 
     if (manual) {
         scheduledEvent->logicalExecuteTime = logicalDue;
-        SCE_LOG_DEBUG("EventSchedulerImpl: Scheduled event '{}' at logical time {}ms (current: {}ms, delay: {}ms)",
+        SCE_LOG_DEBUG("EventSchedulerImpl: Scheduled event '{}' at logical time {}us (current: {}us, delay: {}us)",
                       event.eventName, scheduledEvent->logicalExecuteTime.count(), currentLogicalTime.count(),
                       delay.count());
     }
@@ -146,7 +146,7 @@ std::future<std::string> EventSchedulerImpl::scheduleEvent(const EventDescriptor
         }
     }
 
-    SCE_LOG_DEBUG("EventSchedulerImpl: Scheduled event '{}' with sendId '{}' for {}ms delay in session '{}'",
+    SCE_LOG_DEBUG("EventSchedulerImpl: Scheduled event '{}' with sendId '{}' for {}us delay in session '{}'",
                   event.eventName, actualSendId, delay.count(), sessionId);
 
 #if SCE_HAS_THREADS
@@ -352,7 +352,7 @@ void EventSchedulerImpl::executeScheduledEvent(const ScheduledEventPtr &eventPtr
     // The name is read before the event is moved out: the log lines below name it.
     const std::string eventName = eventPtr->event.eventName;
     try {
-        SCE_LOG_DEBUG("EventSchedulerImpl: {} executing event '{}' in session '{}' at logical time {}ms", context,
+        SCE_LOG_DEBUG("EventSchedulerImpl: {} executing event '{}' in session '{}' at logical time {}us", context,
                       eventName, sessionId, eventPtr->logicalExecuteTime.count());
 
         EventDescriptor eventWithTimestamp = std::move(eventPtr->event);
@@ -363,8 +363,7 @@ void EventSchedulerImpl::executeScheduledEvent(const ScheduledEventPtr &eventPtr
         // with no delay (a platform event queued through the scheduler) is no delayed
         // send, and carries none.
         if (eventPtr->originalDelay.count() > 0) {
-            eventWithTimestamp.dueAt =
-                dueMsOf(*eventPtr, mode_.load(std::memory_order_acquire) == SchedulerMode::MANUAL);
+            eventWithTimestamp.dueAt = dueOf(*eventPtr, mode_.load(std::memory_order_acquire) == SchedulerMode::MANUAL);
         } else {
             eventWithTimestamp.dueAt.reset();
         }
@@ -399,14 +398,14 @@ size_t EventSchedulerImpl::processReadyEvents() {
                 break;  // Event not ready yet
             }
         } else {
-            auto currentLogicalTime = std::chrono::milliseconds(logicalTime_.load(std::memory_order_acquire));
+            auto currentLogicalTime = std::chrono::microseconds(logicalTime_.load(std::memory_order_acquire));
             if (scheduledEvent->logicalExecuteTime > currentLogicalTime) {
-                SCE_LOG_DEBUG("EventSchedulerImpl: Event '{}' not ready - logical time {}ms < scheduled {}ms",
+                SCE_LOG_DEBUG("EventSchedulerImpl: Event '{}' not ready - logical time {}us < scheduled {}us",
                               scheduledEvent->event.eventName, currentLogicalTime.count(),
                               scheduledEvent->logicalExecuteTime.count());
                 break;
             }
-            SCE_LOG_DEBUG("EventSchedulerImpl: Event '{}' ready - logical time {}ms >= scheduled {}ms",
+            SCE_LOG_DEBUG("EventSchedulerImpl: Event '{}' ready - logical time {}us >= scheduled {}us",
                           scheduledEvent->event.eventName, currentLogicalTime.count(),
                           scheduledEvent->logicalExecuteTime.count());
         }
@@ -547,8 +546,8 @@ void EventSchedulerImpl::timerThreadMain() {
         } else {
             auto now = wallNow();
             if (nextExecutionTime > now) {
-                auto waitTime = std::chrono::duration_cast<std::chrono::milliseconds>(nextExecutionTime - now);
-                SCE_LOG_DEBUG("EventSchedulerImpl: Waiting {}ms for next event", waitTime.count());
+                auto waitTime = std::chrono::duration_cast<std::chrono::microseconds>(nextExecutionTime - now);
+                SCE_LOG_DEBUG("EventSchedulerImpl: Waiting {}us for next event", waitTime.count());
 
                 if (clockSource_) {
                     // A clock a host owns moves when the host says so (`clockAdvanced`),
@@ -665,13 +664,13 @@ std::chrono::steady_clock::time_point EventSchedulerImpl::wallNow() const {
     return std::chrono::steady_clock::now();
 }
 
-std::chrono::milliseconds EventSchedulerImpl::dueMsOf(const ScheduledEvent &entry, bool manual) {
+std::chrono::microseconds EventSchedulerImpl::dueOf(const ScheduledEvent &entry, bool manual) {
     if (manual) {
         return entry.logicalExecuteTime;
     }
-    // Whole milliseconds, rounded down: the reading of a turn opened once the entry
+    // Whole microseconds, rounded down: the reading of a turn opened once the entry
     // was released, also rounded down, is never below it.
-    return std::chrono::duration_cast<std::chrono::milliseconds>(entry.executeAt.time_since_epoch());
+    return std::chrono::duration_cast<std::chrono::microseconds>(entry.executeAt.time_since_epoch());
 }
 
 void EventSchedulerImpl::setClockSource(ClockSource source) {
@@ -694,15 +693,17 @@ std::vector<ScheduledEventInfo> EventSchedulerImpl::getScheduledEvents() const {
     std::vector<ScheduledEventInfo> result;
     const bool manual = mode_.load(std::memory_order_acquire) == SchedulerMode::MANUAL;
     const auto now = wallNow();
-    const auto logicalNow = std::chrono::milliseconds(logicalTime_.load(std::memory_order_acquire));
+    const auto logicalNow = std::chrono::microseconds(logicalTime_.load(std::memory_order_acquire));
 
     std::shared_lock<std::shared_mutex> lock(mutex_);
 
     // Iterate through ordered map (already sorted by time)
     for (const auto &[key, event] : executionQueue_) {
         // In MANUAL mode the time left is what the logical clock has yet to cover.
-        const auto remaining = manual ? std::max(std::chrono::milliseconds(0), event->logicalExecuteTime - logicalNow)
-                                      : std::chrono::duration_cast<std::chrono::milliseconds>(event->executeAt - now);
+        // Otherwise the wait left, rounded up to the next whole microsecond, so an
+        // entry armed again with it comes due no earlier than it would have.
+        const auto remaining = manual ? std::max(std::chrono::microseconds(0), event->logicalExecuteTime - logicalNow)
+                                      : std::chrono::ceil<std::chrono::microseconds>(event->executeAt - now);
 
         result.push_back({event->event.eventName, event->sendId, remaining, event->originalDelay, event->sessionId,
                           event->event.target, event->event.type, event->event.data, event->event.content,
@@ -751,10 +752,10 @@ size_t EventSchedulerImpl::forcePoll() {
             auto oldLogicalTime = logicalTime_.exchange(newLogicalTime, std::memory_order_release);
 
             SCE_LOG_DEBUG(
-                "EventSchedulerImpl: MANUAL mode - advanced logical time from {}ms to {}ms (next event: '{}')",
+                "EventSchedulerImpl: MANUAL mode - advanced logical time from {}us to {}us (next event: '{}')",
                 oldLogicalTime, newLogicalTime, nextEvent->event.eventName);
         } else {
-            SCE_LOG_DEBUG("EventSchedulerImpl: MANUAL mode - no scheduled events, logical time unchanged at {}ms",
+            SCE_LOG_DEBUG("EventSchedulerImpl: MANUAL mode - no scheduled events, logical time unchanged at {}us",
                           logicalTime_.load(std::memory_order_acquire));
         }
     }
@@ -763,7 +764,7 @@ size_t EventSchedulerImpl::forcePoll() {
     return processReadyEvents();
 }
 
-size_t EventSchedulerImpl::advanceTime(std::chrono::milliseconds delta) {
+size_t EventSchedulerImpl::advanceTime(std::chrono::microseconds delta) {
     if (!isRunning()) {
         return 0;
     }
@@ -773,32 +774,32 @@ size_t EventSchedulerImpl::advanceTime(std::chrono::milliseconds delta) {
         return 0;
     }
     if (delta.count() < 0) {
-        SCE_LOG_ERROR("EventSchedulerImpl: advanceTime() cannot move the logical clock back by {}ms", -delta.count());
+        SCE_LOG_ERROR("EventSchedulerImpl: advanceTime() cannot move the logical clock back by {}us", -delta.count());
         return 0;
     }
 
     const auto oldLogicalTime = logicalTime_.fetch_add(delta.count(), std::memory_order_acq_rel);
-    SCE_LOG_DEBUG("EventSchedulerImpl: MANUAL mode - advanced logical time from {}ms by {}ms", oldLogicalTime,
+    SCE_LOG_DEBUG("EventSchedulerImpl: MANUAL mode - advanced logical time from {}us by {}us", oldLogicalTime,
                   delta.count());
     return processReadyEvents();
 }
 
-std::chrono::milliseconds EventSchedulerImpl::getLogicalTime() const {
-    return std::chrono::milliseconds(logicalTime_.load(std::memory_order_acquire));
+std::chrono::microseconds EventSchedulerImpl::getLogicalTime() const {
+    return std::chrono::microseconds(logicalTime_.load(std::memory_order_acquire));
 }
 
-std::chrono::milliseconds EventSchedulerImpl::now() const {
+std::chrono::microseconds EventSchedulerImpl::now() const {
     // The clock `scheduleEvent` counts a delay from, in the mode it reads it in.
     if (mode_.load(std::memory_order_acquire) == SchedulerMode::MANUAL) {
         return getLogicalTime();
     }
-    return std::chrono::duration_cast<std::chrono::milliseconds>(wallNow().time_since_epoch());
+    return std::chrono::duration_cast<std::chrono::microseconds>(wallNow().time_since_epoch());
 }
 
-void EventSchedulerImpl::setLogicalTime(std::chrono::milliseconds timeMs) {
-    auto oldTime = logicalTime_.exchange(timeMs.count(), std::memory_order_release);
-    SCE_LOG_DEBUG("EventSchedulerImpl: Logical time set from {}ms to {}ms (snapshot restoration)", oldTime,
-                  timeMs.count());
+void EventSchedulerImpl::setLogicalTime(std::chrono::microseconds time) {
+    auto oldTime = logicalTime_.exchange(time.count(), std::memory_order_release);
+    SCE_LOG_DEBUG("EventSchedulerImpl: Logical time set from {}us to {}us (snapshot restoration)", oldTime,
+                  time.count());
 }
 
 }  // namespace SCE

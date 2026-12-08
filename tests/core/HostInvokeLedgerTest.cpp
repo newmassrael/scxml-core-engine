@@ -33,8 +33,8 @@ using ::SCE::Core::HostInvokeTimedOut;
 class RecordingDeadlines {
 public:
     void scheduleHostInvokeDeadlineAt(uint64_t token, std::shared_ptr<const ::SCE::HostInvokeDeadline> deadline,
-                                      uint64_t atMs) {
-        armed[token] = std::make_pair(std::move(deadline), atMs);
+                                      uint64_t atUs) {
+        armed[token] = std::make_pair(std::move(deadline), atUs);
     }
 
     void dropHostInvokeDeadline(uint64_t token) {
@@ -83,14 +83,15 @@ struct Handed {
     return made;
 }
 
-/// A clock that answers `atMs` and counts how often it was read.
+/// A clock that answers `atUs`, in the microseconds an engine's clock counts, and
+/// counts how often it was read.
 struct CountingNow {
-    uint64_t atMs = 0;
+    uint64_t atUs = 0;
     int reads = 0;
 
     uint64_t operator()() {
         ++reads;
-        return atMs;
+        return atUs;
     }
 };
 
@@ -187,8 +188,9 @@ TEST(HostInvokeLedger, ARefusedStartNeverRan) {
 }
 
 // The deadline param is the engine's: it is taken out of what the host is handed and
-// armed on the engine's clock. When it comes due on a running start, the host is told
-// to stop and the report is the timeout; a completion after it is refused.
+// armed on the engine's clock, whose microseconds its milliseconds are counted in
+// (docs/adr/0134). When it comes due on a running start, the host is told to stop and
+// the report is the timeout; a completion after it is refused.
 TEST(HostInvokeLedger, ADeadlineIsArmedFromItsParamAndEndsTheRunWhenItComesDue) {
     HostInvokeLedger ledger;
     RecordingDeadlines deadlines;
@@ -208,12 +210,13 @@ TEST(HostInvokeLedger, ADeadlineIsArmedFromItsParamAndEndsTheRunWhenItComesDue) 
     EXPECT_EQ(handed.starts[0].params.count(std::string(::SCE::HOST_INVOKE_DEADLINE_PARAM)), 0u)
         << "the host was handed the engine's deadline param";
     EXPECT_EQ(handed.starts[0].params.count("kept"), 1u);
-    ASSERT_EQ(deadlines.hostInvokeDeadlineDueAt(0), std::optional<uint64_t>(1250));
+    ASSERT_EQ(deadlines.hostInvokeDeadlineDueAt(0), std::optional<uint64_t>(251000))
+        << "250 ms after a reading of 1000 microseconds is 251000 microseconds";
     EXPECT_EQ(now.reads, 1);
 
     const auto saved = ledger.running(deadlines, now);
     ASSERT_EQ(saved.size(), 1u);
-    EXPECT_EQ(saved[0].dueAtMs, std::optional<uint64_t>(1250)) << "a save does not read the pending deadline";
+    EXPECT_EQ(saved[0].dueAtUs, std::optional<uint64_t>(251000)) << "a save does not read the pending deadline";
 
     const ::SCE::HostInvokeDeadline due = *deadlines.armed.at(0).first;
     deadlines.armed.erase(0);
@@ -318,11 +321,11 @@ TEST(HostInvokeLedger, RestoredInvocationsStartAtTheNextMacrostepOrEndWithoutASt
     ASSERT_EQ(saved.size(), 4u);
     EXPECT_EQ(saved[0].request->processorType, "gone") << "a save is not ordered by type and id";
     EXPECT_EQ(saved[1].request->invokeId, "armed");
-    EXPECT_EQ(saved[1].dueAtMs, std::optional<uint64_t>(500));
+    EXPECT_EQ(saved[1].dueAtUs, std::optional<uint64_t>(500));
     EXPECT_EQ(saved[2].request->invokeId, "cancelled");
-    EXPECT_FALSE(saved[2].dueAtMs.has_value());
+    EXPECT_FALSE(saved[2].dueAtUs.has_value());
     EXPECT_EQ(saved[3].request->invokeId, "passed");
-    EXPECT_EQ(saved[3].dueAtMs, std::optional<uint64_t>(40)) << "a deadline that passed is not saved as due now";
+    EXPECT_EQ(saved[3].dueAtUs, std::optional<uint64_t>(40)) << "a deadline that passed is not saved as due now";
 
     EXPECT_FALSE(ledger.cancel(invokers, "svc", "cancelled", deadlines));
 

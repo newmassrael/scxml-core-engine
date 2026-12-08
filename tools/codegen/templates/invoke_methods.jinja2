@@ -1080,17 +1080,18 @@
     }
 
     // W3C SCXML 6.4: the nearest deadline among the running children, so a host
-    // that walks time by `timeUntilNextScheduled()` does not step over a timer a
-    // child armed. The ticking above is what makes it this machine's. Emitted
-    // beside `tickChildren`, so the concept that finds one finds both; a child
-    // in its final state has ended, and what it armed is no longer owed.
-    std::optional<std::chrono::milliseconds> nextChildDeadline() const {
-        std::optional<std::chrono::milliseconds> soonest;
+    // that walks time by `timeUntilNextScheduledUs()` does not step over a timer a
+    // child armed, in the microseconds the clock they share counts. The ticking
+    // above is what makes it this machine's. Emitted beside `tickChildren`, so the
+    // concept that finds one finds both; a child in its final state has ended, and
+    // what it armed is no longer owed.
+    std::optional<std::chrono::microseconds> nextChildDeadline() const {
+        std::optional<std::chrono::microseconds> soonest;
         {% for state_id, state in model.states | dictsort %}
         {% if state.invokes | scxml %}
         {% for invoke_info in state.invokes | scxml %}
         if (child_{{ invoke_info.field_suffix }}_ && !child_{{ invoke_info.field_suffix }}_->isInFinalState()) {
-            if (auto due = child_{{ invoke_info.field_suffix }}_->timeUntilNextScheduled();
+            if (auto due = child_{{ invoke_info.field_suffix }}_->timeUntilNextScheduledUs();
                 due.has_value() && (!soonest || *due < *soonest)) {
                 soonest = due;
             }
@@ -1103,7 +1104,7 @@
         {% for candidate in invoke_info.candidates %}
         if (child_{{ invoke_info.field_suffix | candidate_identifier(candidate.stem) }}_ &&
             !child_{{ invoke_info.field_suffix | candidate_identifier(candidate.stem) }}_->isInFinalState()) {
-            if (auto due = child_{{ invoke_info.field_suffix | candidate_identifier(candidate.stem) }}_->timeUntilNextScheduled();
+            if (auto due = child_{{ invoke_info.field_suffix | candidate_identifier(candidate.stem) }}_->timeUntilNextScheduledUs();
                 due.has_value() && (!soonest || *due < *soonest)) {
                 soonest = due;
             }
@@ -1111,7 +1112,7 @@
         {% endfor %}
         {% else %}
         if (child_{{ invoke_info.field_suffix }}_ && !child_{{ invoke_info.field_suffix }}_->isInFinalState()) {
-            if (auto due = child_{{ invoke_info.field_suffix }}_->timeUntilNextScheduled();
+            if (auto due = child_{{ invoke_info.field_suffix }}_->timeUntilNextScheduledUs();
                 due.has_value() && (!soonest || *due < *soonest)) {
                 soonest = due;
             }

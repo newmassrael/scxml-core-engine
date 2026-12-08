@@ -82,7 +82,7 @@ std::future<SendResult> InternalEventTarget::send(const EventDescriptor &event) 
             }
 
             SCE_LOG_DEBUG("InternalEventTarget::send() - Calling raiseEventWithPriority('{}', '{}', {}, "
-                          "sender='{}', sendid='{}', logicalTime={}ms, timestampNs={})",
+                          "sender='{}', sendid='{}', logicalTime={}us, timestampNs={})",
                           eventName, eventData, (isExternal_ ? "EXTERNAL" : "INTERNAL"), delivered.sender, event.sendId,
                           event.logicalExecuteTime.count(), timestampNs);
             // Build typed event data from typedParams if available (engine-agnostic pipeline)

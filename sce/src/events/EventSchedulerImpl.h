@@ -56,11 +56,11 @@ public:
     virtual ~EventSchedulerImpl();
 
     // IEventScheduler implementation
-    std::future<std::string> scheduleEvent(const EventDescriptor &event, std::chrono::milliseconds delay,
+    std::future<std::string> scheduleEvent(const EventDescriptor &event, std::chrono::microseconds delay,
                                            std::shared_ptr<IEventTarget> target, const std::string &sendId = "",
                                            const std::string &sessionId = "") override;
 
-    std::chrono::milliseconds now() const override;
+    std::chrono::microseconds now() const override;
 
     bool cancelEvent(const std::string &sendId, const std::string &sessionId = "") override;
     size_t cancelEventsForSession(const std::string &sessionId) override;
@@ -73,11 +73,12 @@ public:
     SchedulerMode getMode() const override;
     size_t forcePoll() override;
 
-    std::chrono::milliseconds getLogicalTime() const;
-    void setLogicalTime(std::chrono::milliseconds timeMs);
+    std::chrono::microseconds getLogicalTime() const;
+    void setLogicalTime(std::chrono::microseconds time);
 
-    /// What the AUTOMATIC-mode clock reads, in milliseconds since its origin.
-    using ClockSource = std::function<std::chrono::milliseconds()>;
+    /// What the AUTOMATIC-mode clock reads, in microseconds since its origin: the
+    /// precision a delay is read to (docs/adr/0134).
+    using ClockSource = std::function<std::chrono::microseconds()>;
 
     /**
      * @brief Read AUTOMATIC-mode time off `source` rather than the steady clock
@@ -103,8 +104,9 @@ public:
      * The host-owned counterpart of the wall clock: a delayed send armed with
      * `<send delay>` fires once the clock has covered its delay, however long
      * the host took to get there. `forcePoll()` jumps to the next deadline
-     * whatever it is; this moves time by the amount the caller names, which
-     * is what a simulation or a replay of a recorded run has to say.
+     * whatever it is; this moves time by the amount the caller names, to the
+     * microsecond, which is what a simulation or a replay of a recorded run
+     * has to say.
      *
      * Events run on the calling thread, in the order of their deadlines.
      * Needs `SchedulerMode::MANUAL`: in AUTOMATIC mode the wall clock owns
@@ -113,7 +115,7 @@ public:
      *
      * @return Number of events released
      */
-    size_t advanceTime(std::chrono::milliseconds delta);
+    size_t advanceTime(std::chrono::microseconds delta);
 
 #if !SCE_HAS_THREADS
     /**
@@ -135,16 +137,16 @@ private:
     struct ScheduledEvent {
         EventDescriptor event;
         std::chrono::steady_clock::time_point executeAt;
-        std::chrono::milliseconds originalDelay;
+        std::chrono::microseconds originalDelay;
         std::shared_ptr<IEventTarget> target;
         std::promise<std::string> sendIdPromise;
         std::string sendId;
         std::string sessionId;
         uint64_t sequenceNumber = 0;
-        std::chrono::milliseconds logicalExecuteTime{0};
+        std::chrono::microseconds logicalExecuteTime{0};
 
         ScheduledEvent(const EventDescriptor &evt, std::chrono::steady_clock::time_point execTime,
-                       std::chrono::milliseconds origDelay, std::shared_ptr<IEventTarget> tgt, const std::string &id,
+                       std::chrono::microseconds origDelay, std::shared_ptr<IEventTarget> tgt, const std::string &id,
                        const std::string &sessId, uint64_t seqNum)
             : event(evt), executeAt(execTime), originalDelay(origDelay), target(std::move(tgt)), sendId(id),
               sessionId(sessId), sequenceNumber(seqNum) {}
@@ -175,8 +177,8 @@ private:
     /// keyed by time_point either way; in MANUAL mode the point is the logical deadline measured
     /// from the clock's epoch, so the order is the order of logical deadlines and no wall reading
     /// enters it.
-    static std::chrono::steady_clock::time_point logicalTimePoint(std::chrono::milliseconds logicalMs) {
-        return std::chrono::steady_clock::time_point{} + logicalMs;
+    static std::chrono::steady_clock::time_point logicalTimePoint(std::chrono::microseconds logical) {
+        return std::chrono::steady_clock::time_point{} + logical;
     }
 
     size_t processReadyEvents();
@@ -185,10 +187,10 @@ private:
     /// the steady clock otherwise, as a point on the queue's time base.
     std::chrono::steady_clock::time_point wallNow() const;
 
-    /// The moment an entry comes due, in milliseconds on the clock `now()` reads:
-    /// its logical deadline in MANUAL mode, its deadline's whole milliseconds
+    /// The moment an entry comes due, in microseconds on the clock `now()` reads:
+    /// its logical deadline in MANUAL mode, its deadline's whole microseconds
     /// otherwise.
-    static std::chrono::milliseconds dueMsOf(const ScheduledEvent &entry, bool manual);
+    static std::chrono::microseconds dueOf(const ScheduledEvent &entry, bool manual);
     void requestThreadsStop();
     std::string generateSendId();
     std::chrono::steady_clock::time_point getNextExecutionTime() const;
@@ -265,7 +267,7 @@ private:
     std::atomic<uint64_t> eventSequenceCounter_{0};
     EventExecutionCallback executionCallback_;
     std::atomic<SchedulerMode> mode_{SchedulerMode::AUTOMATIC};
-    std::atomic<std::chrono::milliseconds::rep> logicalTime_{0};
+    std::atomic<std::chrono::microseconds::rep> logicalTime_{0};
     /// The AUTOMATIC-mode clock a host owns (`setClockSource`), empty for the
     /// steady clock.
     ClockSource clockSource_;

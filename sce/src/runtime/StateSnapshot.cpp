@@ -14,7 +14,7 @@ void SnapshotManager::captureSnapshot(
     const std::vector<EventSnapshot> &pendingUIEvents, const std::vector<ScheduledEventSnapshot> &scheduledEvents,
     const std::vector<InvokeSnapshot> &activeInvokes, const std::vector<EventSnapshot> &executedEvents, bool running,
     const std::optional<std::string> &terminalState, int stepNumber, const std::string &lastEvent,
-    const std::string &transitionSource, const std::string &transitionTarget, int64_t schedulerLogicalTimeMs) {
+    const std::string &transitionSource, const std::string &transitionTarget, int64_t schedulerLogicalTimeUs) {
     StateSnapshot snapshot;
     snapshot.activeStates = activeStates;
     snapshot.dataModel = dataModel;
@@ -28,7 +28,7 @@ void SnapshotManager::captureSnapshot(
     snapshot.terminalState = terminalState;
     snapshot.stepNumber = stepNumber;
     snapshot.lastEventName = lastEvent;
-    snapshot.schedulerLogicalTimeMs = schedulerLogicalTimeMs;
+    snapshot.schedulerLogicalTimeUs = schedulerLogicalTimeUs;
 
     // Set incoming transition (how we arrived at this state)
     snapshot.incomingTransitionSource = transitionSource;

@@ -70,7 +70,7 @@ protected:
     /// Register a handler that answers `turn.done` and records when it ran.
     void registerAnsweringHandler(Machine &sm) {
         sm.registerEventProcessor(DECLARED_TYPE, [this](const SCE::HostSendRequest &) {
-            calls.push_back(clock->elapsedMs());
+            calls.push_back(clock->elapsedUs() / 1000);
             return std::vector<SCE::HostSendResponse>{{"turn.done", "", std::nullopt}};
         });
     }
@@ -98,7 +98,8 @@ TEST_F(DelayedHostSendAotTest, AHostServedSendWaitsForItsDelay) {
     // Nothing is due at 0 ms. This is the whole defect in one assertion: with
     // the host branch chosen ahead of the delay branch, `initialize()` has
     // already performed the act by the time this line runs.
-    EXPECT_TRUE(calls.empty()) << "the handler was asked to perform a delay=\"200ms\" send at " << clock->elapsedMs()
+    EXPECT_TRUE(calls.empty()) << "the handler was asked to perform a delay=\"200ms\" send at "
+                               << clock->elapsedUs() / 1000
                                << " ms. §scxml-6.2.4 makes the delay the wait the document asked for, and "
                                   "§scxml-6.2.5 does not exempt a host-served processor from it";
     EXPECT_EQ(sm.getCurrentState(), State::Waiting);

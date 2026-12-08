@@ -1080,11 +1080,11 @@ bool ActionExecutorImpl::executeSendAction(const SendAction &action) {
         // id, the message discarded rather than scheduled under some default
         // wait, and the block ends (§scxml-4.9). An expression that throws
         // reaches the catch below. A static delay was judged above. The
-        // schedulers count milliseconds, so the delay waits its microseconds
-        // rounded up to the next one, never down (ARCHITECTURE.md, "Durations").
-        std::chrono::milliseconds delay{0};
+        // schedulers count microseconds, the precision a delay is read to, so
+        // the delay waits its own count (ARCHITECTURE.md, "Durations").
+        std::chrono::microseconds delay{0};
         if (!action.getDelay().empty()) {
-            delay = SendSchedulingHelper::schedulerTicks(*SendSchedulingHelper::parseDelayString(action.getDelay()));
+            delay = *SendSchedulingHelper::parseDelayString(action.getDelay());
         } else if (!action.getDelayExpr().empty()) {
             const std::string delayStr = evaluateExpression(action.getDelayExpr());
             const auto parsed = SendSchedulingHelper::parseDelayString(delayStr);
@@ -1096,7 +1096,7 @@ bool ActionExecutorImpl::executeSendAction(const SendAction &action) {
                 }
                 return false;
             }
-            delay = SendSchedulingHelper::schedulerTicks(*parsed);
+            delay = *parsed;
         }
 
         // ALL script engine operations complete - now safe to call EventDispatcher
@@ -1315,7 +1315,7 @@ void ActionExecutorImpl::setHostEventProcessors(std::shared_ptr<const TreeEventP
     hostEventProcessors_ = std::move(processors);
 }
 
-bool ActionExecutorImpl::performHostServedSend(const HostSendRequest &request, std::chrono::milliseconds delay) {
+bool ActionExecutorImpl::performHostServedSend(const HostSendRequest &request, std::chrono::microseconds delay) {
     // docs/adr/0084, D4: the act is the registered processor's, and what it
     // answers arrives from outside the machine, on the external queue, in the
     // order the processor wrote it (HostSendHandler).
@@ -1437,10 +1437,10 @@ void ActionExecutorImpl::readTurnSampleDeclaration() {
 }
 
 std::optional<int64_t> ActionExecutorImpl::turnReadingOn(const std::shared_ptr<IEventScheduler> &scheduler) const {
-    if (!turnNowMs_ || !scheduler || scheduler != turnClock_) {
+    if (!turnNowUs_ || !scheduler || scheduler != turnClock_) {
         return std::nullopt;
     }
-    return turnNowMs_;
+    return turnNowUs_;
 }
 
 std::optional<int64_t> ActionExecutorImpl::clockReading() const {
@@ -1452,14 +1452,14 @@ std::optional<int64_t> ActionExecutorImpl::clockReading() const {
     return reading > 0 ? static_cast<int64_t>(reading) : 0;
 }
 
-std::optional<std::chrono::milliseconds>
-ActionExecutorImpl::dueInTurn(std::chrono::milliseconds delay,
+std::optional<std::chrono::microseconds>
+ActionExecutorImpl::dueInTurn(std::chrono::microseconds delay,
                               const std::shared_ptr<IEventScheduler> &scheduler) const {
     const auto reading = turnReadingOn(scheduler);
     if (!reading) {
         return std::nullopt;
     }
-    return std::chrono::milliseconds(*reading) + delay;
+    return std::chrono::microseconds(*reading) + delay;
 }
 
 bool ActionExecutorImpl::openTurn() {
@@ -1474,13 +1474,14 @@ bool ActionExecutorImpl::openTurn() {
     // send the earlier deadline, and they came due in the order the host's
     // scheduler made rather than the order the document wrote.
     turnClock_ = delayScheduler();
-    turnNowMs_ = clockReading();
+    turnNowUs_ = clockReading();
     if (!turnInputs_) {
         return true;
     }
-    // D3: the instant is that reading; with no scheduler no delay can be armed, and
-    // the reading is the clock's epoch.
-    const int64_t nowMs = turnNowMs_.value_or(0);
+    // D3: the instant is that reading, in the whole milliseconds the sample names
+    // it in (rounded down, as every engine's is; docs/adr/0134); with no scheduler
+    // no delay can be armed, and the reading is the clock's epoch.
+    const int64_t nowMs = turnNowUs_.value_or(0) / 1000;
     // D2 and D4: what the host holds for each input, asked by name once. One it
     // answers none for is left out of the sample, so a read of it fails.
     auto inputs = std::make_shared<ScriptObject>();
@@ -1509,7 +1510,7 @@ bool ActionExecutorImpl::openTurn() {
 
 bool ActionExecutorImpl::closeTurn() {
     if (turnsOpen_ > 0 && --turnsOpen_ == 0) {
-        turnNowMs_.reset();
+        turnNowUs_.reset();
         turnClock_.reset();
         return true;
     }

@@ -182,10 +182,10 @@ public:
     bool closeTurn();
 
     /// The reading of the delay clock the turn running now opened at, in
-    /// milliseconds since that clock's origin; none between turns, or with no
+    /// microseconds since that clock's origin; none between turns, or with no
     /// scheduler to read.
     std::optional<int64_t> turnReading() const {
-        return turnNowMs_;
+        return turnNowUs_;
     }
 
     /**
@@ -194,7 +194,7 @@ public:
      */
     std::optional<int64_t> turnReadingOn(const std::shared_ptr<IEventScheduler> &scheduler) const;
 
-    /// What the delay clock reads now, in milliseconds since its origin; none with
+    /// What the delay clock reads now, in microseconds since its origin; none with
     /// no scheduler.
     std::optional<int64_t> clockReading() const;
 
@@ -225,9 +225,9 @@ private:
     /// first takes the sample, and one inside it finds it taken.
     unsigned turnsOpen_ = 0;
     /// The reading of the delay clock the turn running now opened at, in
-    /// milliseconds since that clock's origin, and the scheduler it was read off;
+    /// microseconds since that clock's origin, and the scheduler it was read off;
     /// none between turns, or with no scheduler to read (`openTurn`).
-    std::optional<int64_t> turnNowMs_;
+    std::optional<int64_t> turnNowUs_;
     std::shared_ptr<IEventScheduler> turnClock_;
 
     /**
@@ -238,7 +238,7 @@ private:
      * None between turns, and for a scheduler other than the one the turn's
      * reading was taken off, which counts the delay from the moment it arms it.
      */
-    std::optional<std::chrono::milliseconds> dueInTurn(std::chrono::milliseconds delay,
+    std::optional<std::chrono::microseconds> dueInTurn(std::chrono::microseconds delay,
                                                        const std::shared_ptr<IEventScheduler> &scheduler) const;
 
     /**
@@ -254,7 +254,7 @@ private:
      * @return false only when a delay could not be armed, which the caller
      *         reports as it reports a send that could not be dispatched
      */
-    bool performHostServedSend(const HostSendRequest &request, std::chrono::milliseconds delay);
+    bool performHostServedSend(const HostSendRequest &request, std::chrono::microseconds delay);
 
     // Assignment context tracking to prevent _event updates during assign actions
 

@@ -268,6 +268,38 @@ TEST(SchedulerManualModeTest, AdvancingTheLogicalClockReleasesExactlyWhatItsSpan
     scheduler->shutdown();
 }
 
+// docs/adr/0134: the scheduler's clock counts microseconds, the precision a delay is read to, so
+// a delay below a millisecond is neither rounded up to one nor down to none: 300 microseconds is
+// due 300 microseconds on, and what is left of it is told to the microsecond.
+TEST(SchedulerManualModeTest, ADelayBelowAMillisecondIsDueAtItsMicrosecond) {
+    std::vector<std::string> fired;
+    auto scheduler = std::make_shared<EventSchedulerImpl>(
+        [&fired](const EventDescriptor &event, std::shared_ptr<IEventTarget>, const std::string &) -> bool {
+            fired.push_back(event.eventName);
+            return true;
+        });
+    scheduler->setMode(SchedulerMode::MANUAL);
+
+    EventDescriptor brief;
+    brief.eventName = "brief";
+    scheduler->scheduleEvent(brief, std::chrono::microseconds(300), std::make_shared<AcceptingTarget>(), "a", "s");
+
+    EXPECT_EQ(scheduler->advanceTime(std::chrono::microseconds(299)), 0u)
+        << "299 microseconds released a 300 microsecond delay: the delay was rounded down";
+    const auto waiting = scheduler->getScheduledEvents();
+    ASSERT_EQ(waiting.size(), 1u);
+    EXPECT_EQ(waiting[0].remainingTime, std::chrono::microseconds(1));
+    EXPECT_EQ(waiting[0].originalDelay, std::chrono::microseconds(300));
+    EXPECT_EQ(scheduler->now(), std::chrono::microseconds(299));
+
+    EXPECT_EQ(scheduler->advanceTime(std::chrono::microseconds(1)), 1u)
+        << "300 microseconds did not release a 300 microsecond delay: the delay was rounded up";
+    EXPECT_EQ(fired, std::vector<std::string>{"brief"});
+    EXPECT_EQ(scheduler->getLogicalTime(), std::chrono::microseconds(300));
+
+    scheduler->shutdown();
+}
+
 // The queue is ordered by logical deadline in MANUAL mode. An event armed after the clock moved
 // on, with a shorter delay than one armed earlier, has the later deadline, and ordering by the
 // wall reading at the time of arming put it first: the older event then stood behind one that

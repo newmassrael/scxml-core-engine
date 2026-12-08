@@ -565,9 +565,9 @@ if (::SCE::SendHelper::isUnreachableTarget(dynamicTarget)) {
 // time. The expression failing is the argument error, and so is a value that
 // is not the CSS2 time the clause names (ARCHITECTURE.md, "Durations"): the
 // message is not scheduled under some default wait. The scheduler counts
-// milliseconds, so the wait is the delay's microseconds rounded up to the next
-// one, never down (ARCHITECTURE.md, "Durations").
-[[maybe_unused]] std::chrono::milliseconds delayMs{0};
+// microseconds, the precision the delay is read to, so the wait is the delay's
+// own count (ARCHITECTURE.md, "Durations").
+[[maybe_unused]] std::chrono::microseconds delayUs{0};
 {% if action.native_delay %}
 {# `datamodel="sce-static"`: the wait is a string computed from the machine's
    fields (`Action::native_delay`) and read as the CSS2 time it must be; no
@@ -587,7 +587,7 @@ if (::SCE::SendHelper::isUnreachableTarget(dynamicTarget)) {
     if (!parsedDelay) {
 {{ send_arg_error('SendDelayInvalid', "<send> delayexpr is not a CSS2 time", block_end, '        ') }}
     }
-    delayMs = ::SCE::SendSchedulingHelper::schedulerTicks(*parsedDelay);
+    delayUs = *parsedDelay;
 }
 {% elif has_script %}
 {
@@ -601,15 +601,15 @@ if (::SCE::SendHelper::isUnreachableTarget(dynamicTarget)) {
     if (!parsedDelay) {
 {{ send_arg_error('SendDelayInvalid', "<send> delayexpr is not a CSS2 time", block_end, '        ') }}
     }
-    delayMs = ::SCE::SendSchedulingHelper::schedulerTicks(*parsedDelay);
+    delayUs = *parsedDelay;
 }
 {% else %}
 #error "SCE codegen drift: `<send delayexpr=>` is a dynamic attribute, yet this machine emits no script engine. script_engine_analyzer::send_has_dynamic_attr must raise SendDynamicAttr for it."
 {% endif %}
 {% elif action.delay %}
 // The build read the static delay once, by the grammar every engine shares, in
-// microseconds; the scheduler waits them rounded up to its next millisecond.
-[[maybe_unused]] const std::chrono::milliseconds delayMs = ::SCE::SendSchedulingHelper::schedulerTicks(std::chrono::microseconds{ {{ action.delay_us }} });
+// microseconds, and the scheduler waits that count.
+[[maybe_unused]] const std::chrono::microseconds delayUs{ {{ action.delay_us }} };
 {% endif %}
 {% set has_delay = action.delay or action.delayexpr %}
 {% if is_http and action.targetexpr %}
@@ -712,7 +712,7 @@ engine.performMeshSend("#_parent", {{ event_name_cpp }}, eventData, sendId, "");
 // drops it — the engine dispatches nothing once final (test187) — and it
 // carries the payload, this invocation's id and this session as its origin
 // when `deliverToParent` hands it over.
-engine.scheduleRoutedEvent(Event{}, delayMs, sendId, eventData, "",
+engine.scheduleRoutedEvent(Event{}, delayUs, sendId, eventData, "",
                            ::SCE::ScheduledRoute{::SCE::ScheduledRoute::Kind::Parent, {{ event_name_cpp }}, ""});
 {% else %}
 // W3C SCXML 6.2: immediate send to the parent. It takes the delayed send's
@@ -764,7 +764,7 @@ if (!engine.getPolicy().deliverToParent(::SCE::Common::ForwardedEvent{
     // invocation is named now and reached when the delay has elapsed, or
     // reported then if it has ended by that time (W3C SCXML C.1).
     engine.scheduleRoutedEvent(
-        Event{}, delayMs, sendId, eventData, sessionId_.value_or(""),
+        Event{}, delayUs, sendId, eventData, sessionId_.value_or(""),
         ::SCE::ScheduledRoute{::SCE::ScheduledRoute::Kind::Invocation, {{ event_name_cpp }}, "{{ child_ns.invoke.invoke_id | escape_cpp }}"});
 {% else %}
     // W3C SCXML C.1 + docs/adr/0090: the SCXML processor writes this
@@ -828,14 +828,14 @@ engine.raise(Engine::EventWithMetadata::platformError(
     hostRequest.invokeId = engine.currentEventInvokeId();
 {% if action.delayexpr or host_delay_us > 0 %}
 {% if not action.delayexpr %}
-    const auto hostDelayMs = ::SCE::SendSchedulingHelper::schedulerTicks(std::chrono::microseconds{ {{ host_delay_us }} });
+    const std::chrono::microseconds hostDelayUs{ {{ host_delay_us }} };
 {% endif %}
     // §scxml-6.2.4: arm it. The engine performs the act when the deadline
     // arrives and reports it there if nobody does, so the unregistered-handler
     // branch belongs only to the immediate form — this site has returned long
     // before the deadline. §scxml-6.3: it lands in the delayed-send queue under
     // sendId, so a `<cancel>` reaches it and the host never sees the act.
-    engine.scheduleHostSend(hostRequest, {% if action.delayexpr %}delayMs{% else %}hostDelayMs{% endif %}, sendId);
+    engine.scheduleHostSend(hostRequest, {% if action.delayexpr %}delayUs{% else %}hostDelayUs{% endif %}, sendId);
 {% else %}
     const auto hostServed = engine.performHostSend(hostRequest);
     // §scxml-6.2: a declared type with no handler registered is, from the
@@ -857,7 +857,7 @@ engine.raise(Engine::EventWithMetadata::platformError(
 // W3C SCXML 6.2.4: a delay postpones the POST, not the processor that makes it —
 // the request waits in the queue every delayed send does (so `<cancel>` reaches
 // it) and its deadline dispatches it through performHttpSend().
-engine.scheduleHttpSend({% if action.targetexpr %}dynamicTarget{% else %}"{{ action.target }}"{% endif %}, {{ event_name_cpp }}, {% if action.native_content_value %}contentText{% elif action.contentexpr and not (action.params or action.namelist or action.content) %}eventData{% else %}{{ action.content | cpp_text_expr }}{% endif %}, params, delayMs, sendId);
+engine.scheduleHttpSend({% if action.targetexpr %}dynamicTarget{% else %}"{{ action.target }}"{% endif %}, {{ event_name_cpp }}, {% if action.native_content_value %}contentText{% elif action.contentexpr and not (action.params or action.namelist or action.content) %}eventData{% else %}{{ action.content | cpp_text_expr }}{% endif %}, params, delayUs, sendId);
 {% else %}
 engine.performHttpSend({% if action.targetexpr %}dynamicTarget{% else %}"{{ action.target }}"{% endif %}, {{ event_name_cpp }}, {% if action.native_content_value %}contentText{% elif action.contentexpr and not (action.params or action.namelist or action.content) %}eventData{% else %}{{ action.content | cpp_text_expr }}{% endif %}, params, sendId);
 {% endif %}
@@ -871,7 +871,7 @@ if (sendEvent) {
     // the table SendHelper::classifyTarget holds for every C++ path.
     const auto routed = engine.sendToTarget({{ event_enum_cpp }}, {{ event_name_cpp }}, dynamicTarget,
                                             {% if has_script %}sessionId_.value_or(""){% else %}""{% endif %},
-                                            {% if has_delay %}delayMs{% else %}std::chrono::milliseconds{0}{% endif %},
+                                            {% if has_delay %}delayUs{% else %}std::chrono::microseconds{0}{% endif %},
                                             sendId, eventData, {% if has_script %}sessionId_.value_or(""){% else %}""{% endif %});
     if (routed == Engine::TargetSendOutcome::Unsupported) {
 {{ send_arg_error('SendTargetInvalid', "<send> targetexpr produced a value that is not a target", block_end, '        ') }}
@@ -897,14 +897,14 @@ if (sendEvent) {
 {% set delayed_origin_cpp = 'sessionId_.value_or("")' if (model.needs_script_engine or model.needs_event_origin) else ('sessionIdText()' if holds_session_id else '""') %}
 {% if not action.targetexpr and action.target == '#_internal' %}
 // W3C SCXML 6.2 + C.1: delayed to this session's internal queue.
-engine.scheduleRoutedEvent({{ event_enum_cpp }}, delayMs, sendId, eventData, {{ delayed_origin_cpp }},
+engine.scheduleRoutedEvent({{ event_enum_cpp }}, delayUs, sendId, eventData, {{ delayed_origin_cpp }},
                            ::SCE::ScheduledRoute{::SCE::ScheduledRoute::Kind::InternalQueue, {% if dyn_event %}eventName{% else %}""{% endif %}, ""});
 {% elif not action.targetexpr and action.target.startswith('#') and not action.target.startswith('#_') %}
 // W3C SCXML 6.2 + SCE_MESH.md §mesh-9.5: delayed to the Mesh peer
 // "{{ action.target }}". The peer and the invokeid of the event
 // being processed now (§mesh-10.7) are fixed at the send; the deadline delivers
 // through the Mesh route an immediate `#<peer>` send takes.
-engine.scheduleRoutedEvent({{ event_enum_cpp }}, delayMs, sendId, eventData, {{ delayed_origin_cpp }},
+engine.scheduleRoutedEvent({{ event_enum_cpp }}, delayUs, sendId, eventData, {{ delayed_origin_cpp }},
                            ::SCE::ScheduledRoute{::SCE::ScheduledRoute::Kind::MeshPeer, "",
                                                  "{{ action.target | escape_cpp }}", engine.currentEventInvokeId()});
 {% else %}
@@ -914,10 +914,10 @@ engine.scheduleRoutedEvent({{ event_enum_cpp }}, delayMs, sendId, eventData, {{ 
 {% if dyn_event %}
     // §scxml-5.10: the entry carries the name the event was sent under, which is
     // `_event.name` when the delay is over and the member is not called that.
-    engine.scheduleRoutedEvent(*sendEvent, delayMs, sendId, eventData, {{ delayed_origin_cpp }},
+    engine.scheduleRoutedEvent(*sendEvent, delayUs, sendId, eventData, {{ delayed_origin_cpp }},
                                ::SCE::ScheduledRoute{::SCE::ScheduledRoute::Kind::ExternalQueue, eventName});
 {% else %}
-    engine.scheduleEvent({{ event_enum_cpp }}, delayMs, sendId, eventData, {{ delayed_origin_cpp }});
+    engine.scheduleEvent({{ event_enum_cpp }}, delayUs, sendId, eventData, {{ delayed_origin_cpp }});
 {% endif %}
 }
 {% endif %}
