@@ -7105,8 +7105,15 @@ uint16&gt;[2]"` on a field `subs` of the schema `Hat`. Its key is judged as a
 variable's is, through every record it names (`validation/map-key-type`), and its
 value is one a map holds at a key (D12). A map inside another type of the field (a
 list's element, an optional value) is refused where the type is read
-(`validation/map-in-wire-position`). The record of such a schema has no wire form,
-so its event carries no payload, and each wire use of it is refused where it is
+(`validation/map-in-wire-position`). The field's map is walked in the order its
+keys were put: a field whose type names an order (`set&lt;uint16,
+order:ProtocolBefore&gt;[4]`, docs/adr/0207), outermost or as the value of the
+field's map, is refused by name where the schema is read
+(`generate/unsupported-feature`, naming docs/adr/0207, D6), since an order is a
+comparison judged where a statechart's variable or an algorithm declares the type.
+A statechart's own ordered map may hold the record
+(`map&lt;uint32, record:Hat, order:IdAfter&gt;[2]`). The record of such a schema has
+no wire form, so its event carries no payload, and each wire use of it is refused where it is
 written, by the same code, naming the field that holds the map (`subs:
 map<uint8, uint16>[2]`): a transition on its event that reads `_event.data`, a
 `<send>` of its event, a `<sce:lift>` into it, a codec's entry, a rule of a

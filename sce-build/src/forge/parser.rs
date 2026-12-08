@@ -20413,7 +20413,9 @@ enum FieldPlace {
     /// map or a set, outermost, which no wire form holds, so the record that
     /// holds one is refused at each wire use of it, not where it is declared.
     /// A map or a set inside another type of the field (a list's element, an
-    /// optional value) is refused here as a wire position refuses one.
+    /// optional value) is refused here as a wire position refuses one, and one
+    /// whose type names the order it is walked in (docs/adr/0207, D6) is
+    /// refused by name, at any depth.
     Schema,
     /// A field of a record member of an inductive document (docs/adr/0164,
     /// D1), a part of a tree whose map of children is the tree's: a member that
@@ -20463,7 +20465,9 @@ fn refuse_map_on_the_wire(
 /// exception, refused here at any depth in a wire position: no wire form holds
 /// one yet (`validation/map-in-wire-position`, docs/adr/0108, D7). An event
 /// schema's field may be a map or a set outermost (D13 item 2), and holds none
-/// inside another type. A `sce:max-size`
+/// inside another type; the one it holds is walked in the order its keys were
+/// put, and a field whose type names an order (docs/adr/0207, D6) is refused
+/// by name (`generate/unsupported-feature`). A `sce:max-size`
 /// beside a type with no length is handed back with the `sce:limit` beside
 /// it, kept as the field's bound as it always was; its rule is the
 /// validators'.
@@ -20490,7 +20494,24 @@ fn read_schema_value_type(
         FieldPlace::Schema if !outermost_keyed => {
             refuse_map_on_the_wire(data, doc_name, element, "sce:type", text, &written)?;
         }
-        FieldPlace::Schema | FieldPlace::Member => {}
+        // docs/adr/0207, D2 and D6: an order is a comparison judged where a
+        // statechart's variable or an algorithm declares the type, and no
+        // judge reads a schema's field for one, so the map or the set a field
+        // holds is walked in the order its keys were put, and a field whose
+        // type names an order at any depth is refused by name.
+        FieldPlace::Schema => {
+            if let Some(ordered) = written.ordered_map() {
+                return Err(located(
+                    data,
+                    doc_name,
+                    crate::forge::error::GenerateError::unsupported(format!(
+                        "{element}: {}",
+                        crate::forge::value_type::record_map_order_unheld(&ordered.to_string())
+                    )),
+                ));
+            }
+        }
+        FieldPlace::Member => {}
     }
     let bound_attr = match written.outermost_bounded() {
         Some(WrittenType::List { .. }) => "max-count",

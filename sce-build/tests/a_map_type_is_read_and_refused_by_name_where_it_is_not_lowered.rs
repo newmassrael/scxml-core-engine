@@ -239,6 +239,50 @@ fn a_map_is_refused_in_a_wire_position() {
     ));
 }
 
+/// docs/adr/0207, D6 with docs/adr/0108, D13 item 2: the map or the set an
+/// event schema's field holds is walked in the order its keys were put. A
+/// field whose type names an order, outermost or as the value of the field's
+/// map, is refused by name where the schema is read
+/// (`generate/unsupported-feature`), naming the ordered type and the record
+/// that says where one stands; the same field in put order is held.
+#[test]
+fn an_event_schemas_field_holds_no_map_that_names_an_order() {
+    for (ty, ordered) in [
+        (
+            "set<uint16, order:Before>[4]",
+            "set<uint16, order:Before>[4]",
+        ),
+        (
+            "map<uint8, bool, order:Before>[4]",
+            "map<uint8, bool, order:Before>[4]",
+        ),
+        (
+            "map<uint8, set<uint16, order:Before>[2]>[4]",
+            "set<uint16, order:Before>[2]",
+        ),
+    ] {
+        let refused = parse_forge(&schema(ty), label()).expect_err(ty);
+        assert_eq!(code_of(&refused), "generate/unsupported-feature", "{ty}");
+        let sentence = refused.to_string();
+        assert!(
+            sentence.contains(&format!(
+                "`{ordered}`: a map or a set an event schema's field holds is walked in the \
+                 order its keys were put (docs/adr/0108, D13)"
+            )) && sentence.contains("(docs/adr/0207, D6)"),
+            "{ty}: {sentence}"
+        );
+    }
+    for ty in ["set<uint16>[4]", "map<uint8, bool>[4]"] {
+        assert!(
+            matches!(
+                parse_forge(&schema(ty), label()),
+                Ok(Some(ForgeDocument::EventSchema(_)))
+            ),
+            "{ty} in put order is held"
+        );
+    }
+}
+
 /// docs/adr/0108, D1: a key whose equality is not exact, or which is no one
 /// bounded value, is refused where the type is read, wherever it stands: a
 /// float, an optional, a union, a list, a map and a set. The refusal names the
