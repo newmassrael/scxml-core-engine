@@ -2301,6 +2301,18 @@ impl<'a> TypeCtx<'a> {
         })
     }
 
+    /// Whether `expr` is the name of a buffer the body is building
+    /// ([`InferredType::is_buffer`]): what a `<sce:return>` hands back by its
+    /// name (SCE_FORGE.md §4.12; docs/adr/0184, D3), where there is no value to
+    /// judge. The one answer each judge of a body asks before it reads what a
+    /// return returns as a value, which the typed pipeline refuses a buffer
+    /// as. That the buffer a return names is the body's output, of the type
+    /// the signature returns, is the parser's rule, held before any judge is
+    /// asked.
+    pub fn names_buffer(&self, expr: &str) -> bool {
+        self.lookup_var(expr.trim()).is_buffer()
+    }
+
     /// Whether `name` already means something here — a variable, a record, a
     /// function, an imported enum or a place a value holds — so a name a
     /// statement is about to bring into scope (a loop's variable) would hide

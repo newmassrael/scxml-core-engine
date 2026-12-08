@@ -27,7 +27,9 @@
 //!   allocator. The append keeps its capacity rule (D4): a value that passes
 //!   the buffer's bound, or the callee's own, fails the caller.
 //! * A generic is called as its instances (D9): the instance's unit and the
-//!   bound its return evaluates to at the instance's arguments.
+//!   bound its return evaluates to at the instance's arguments. A generic over
+//!   the type of a number returns the buffer its body builds as any body does,
+//!   and each instance of it writes as many bytes as its width has.
 //! * A document that is no algorithm declares no buffer, so on Rust its call
 //!   of such an algorithm is refused by the return.
 
@@ -374,6 +376,72 @@ fn function_of(text: &str) -> String {
         .to_string()
 }
 
+/// The units `declared` names, which `crate_dir` holds, compiled as a library
+/// with every warning an error, and then the program over them whose `main`
+/// is `body`, under the imports `uses`, built and run. `said` is what a
+/// program that fails did not hold.
+fn compiles_and_runs(
+    rustc: &Path,
+    crate_dir: &Path,
+    declared: &str,
+    uses: &str,
+    body: &str,
+    said: &str,
+) {
+    let runtime = tempfile::tempdir().expect("a scratch directory for the runtime");
+    let flags = common::rust_runtime::rustc_flags(runtime.path());
+
+    let lib = crate_dir.join("lib.rs");
+    std::fs::write(&lib, declared).expect("write the crate root");
+    let checked = Command::new(rustc)
+        .args([
+            "--edition=2021",
+            "--crate-type=lib",
+            "--emit=metadata",
+            "-D",
+            "warnings",
+            "--out-dir",
+        ])
+        .arg(crate_dir.join("out"))
+        .arg(&lib)
+        .args(&flags)
+        .output()
+        .expect("rustc runs");
+    assert!(
+        checked.status.success(),
+        "the generated Rust does not compile under -D warnings:\n{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+
+    // A program reads a few items of each unit, so it is built without the
+    // lib's deny of warnings: an item no program reads is dead code there.
+    let main = crate_dir.join("main.rs");
+    std::fs::write(
+        &main,
+        format!("{declared}\n{uses}\nfn main() {{\n{body}}}\n"),
+    )
+    .expect("write the program");
+    let program = crate_dir.join("probe");
+    let built = Command::new(rustc)
+        .args(["--edition=2021", "--crate-type=bin", "-o"])
+        .arg(&program)
+        .arg(&main)
+        .args(&flags)
+        .output()
+        .expect("rustc runs");
+    assert!(
+        built.status.success(),
+        "the program of the generated units does not build:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(&program).output().expect("the program runs");
+    assert!(
+        ran.status.success(),
+        "{said}:\n{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
 /// What the Rust lane says first of the document `text`, written as
 /// `<name>.scxml` beside the callees.
 fn rust_said(name: &str, text: &str) -> Diagnostic {
@@ -476,93 +544,46 @@ fn the_rust_of_a_frame_built_of_its_parts_compiles_and_runs() {
         .iter()
         .map(|(module, _)| format!("pub mod {module};\n"))
         .collect();
-    let runtime = tempfile::tempdir().expect("a scratch directory for the runtime");
-    let flags = common::rust_runtime::rustc_flags(runtime.path());
-
-    let lib = crate_dir.path().join("lib.rs");
-    std::fs::write(&lib, &declared).expect("write the crate root");
-    let checked = Command::new(&rustc)
-        .args([
-            "--edition=2021",
-            "--crate-type=lib",
-            "--emit=metadata",
-            "-D",
-            "warnings",
-            "--out-dir",
-        ])
-        .arg(crate_dir.path().join("out"))
-        .arg(&lib)
-        .args(&flags)
-        .output()
-        .expect("rustc runs");
-    assert!(
-        checked.status.success(),
-        "the generated Rust does not compile under -D warnings:\n{}",
-        String::from_utf8_lossy(&checked.stderr)
-    );
-
     let frame = call_of(&modules, "frame");
     let tagged = call_of(&modules, "tagged");
     let tight = call_of(&modules, "tight");
     let holds_overfull = call_of(&modules, "holds_overfull");
     let checked_frame = call_of(&modules, "checked_frame");
-    // A program reads a few items of each unit, so it is built without the
-    // lib's deny of warnings: an item no program reads is dead code there.
-    let main = crate_dir.path().join("main.rs");
-    std::fs::write(
-        &main,
-        format!(
-            "{declared}\n\
-             use sce_portable_bytes::{{Heap, Inline, SceBytes, SceString}};\n\
-             fn main() {{\n\
-             \x20   let some = [1u8, 2, 3, 4, b's', b'o', b'm', b'e', 1, 2, 3, 4];\n\
-             \x20   let none = [1u8, 2, 3, 4, b'n', b'o', b'n', b'e', 1, 2, 3, 4];\n\
-             \x20   let mut inline = SceBytes::<16, Inline>::new();\n\
-             \x20   {frame}(0x0403_0201, 1, &mut inline).expect(\"the frame fits\");\n\
-             \x20   assert_eq!(inline.as_slice(), &some[..]);\n\
-             \x20   {frame}(0x0403_0201, 0, &mut inline).expect(\"the frame fits\");\n\
-             \x20   assert_eq!(inline.as_slice(), &none[..]);\n\
-             \x20   let mut heap = SceBytes::<16, Heap>::new();\n\
-             \x20   {frame}(0x0403_0201, 1, &mut heap).expect(\"the frame fits\");\n\
-             \x20   assert_eq!(heap.as_slice(), &some[..]);\n\
-             \x20   let mut text = SceString::<12, Inline>::new();\n\
-             \x20   {tagged}(1, &mut text).expect(\"the text fits\");\n\
-             \x20   assert_eq!(text.as_str(), \"n=some\");\n\
-             \x20   let mut short = SceBytes::<10, Inline>::new();\n\
-             \x20   assert!({tight}(7, &mut short).is_err(), \"a room of two bytes\");\n\
-             \x20   let mut roomy = SceBytes::<16, Inline>::new();\n\
-             \x20   {holds_overfull}(2, &mut roomy).expect(\"two bytes are the callee's bound\");\n\
-             \x20   assert_eq!(roomy.as_slice(), &[7u8, 7][..]);\n\
-             \x20   assert!(\n\
-             \x20       {holds_overfull}(3, &mut roomy).is_err(),\n\
-             \x20       \"a callee past its own bound\"\n\
-             \x20   );\n\
-             \x20   let mut checked = SceBytes::<16, Inline>::new();\n\
-             \x20   {checked_frame}(7, &mut checked).expect(\"7 is below 1000\");\n\
-             \x20   assert_eq!(checked.as_slice(), &[7u8, 7][..]);\n\
-             \x20   assert!({checked_frame}(1000, &mut checked).is_err(), \"1000 is refused\");\n\
-             }}\n"
-        ),
-    )
-    .expect("write the program");
-    let program = crate_dir.path().join("probe");
-    let built = Command::new(&rustc)
-        .args(["--edition=2021", "--crate-type=bin", "-o"])
-        .arg(&program)
-        .arg(&main)
-        .args(&flags)
-        .output()
-        .expect("rustc runs");
-    assert!(
-        built.status.success(),
-        "the program of the generated units does not build:\n{}",
-        String::from_utf8_lossy(&built.stderr)
+    let body = format!(
+        "\x20   let some = [1u8, 2, 3, 4, b's', b'o', b'm', b'e', 1, 2, 3, 4];\n\
+         \x20   let none = [1u8, 2, 3, 4, b'n', b'o', b'n', b'e', 1, 2, 3, 4];\n\
+         \x20   let mut inline = SceBytes::<16, Inline>::new();\n\
+         \x20   {frame}(0x0403_0201, 1, &mut inline).expect(\"the frame fits\");\n\
+         \x20   assert_eq!(inline.as_slice(), &some[..]);\n\
+         \x20   {frame}(0x0403_0201, 0, &mut inline).expect(\"the frame fits\");\n\
+         \x20   assert_eq!(inline.as_slice(), &none[..]);\n\
+         \x20   let mut heap = SceBytes::<16, Heap>::new();\n\
+         \x20   {frame}(0x0403_0201, 1, &mut heap).expect(\"the frame fits\");\n\
+         \x20   assert_eq!(heap.as_slice(), &some[..]);\n\
+         \x20   let mut text = SceString::<12, Inline>::new();\n\
+         \x20   {tagged}(1, &mut text).expect(\"the text fits\");\n\
+         \x20   assert_eq!(text.as_str(), \"n=some\");\n\
+         \x20   let mut short = SceBytes::<10, Inline>::new();\n\
+         \x20   assert!({tight}(7, &mut short).is_err(), \"a room of two bytes\");\n\
+         \x20   let mut roomy = SceBytes::<16, Inline>::new();\n\
+         \x20   {holds_overfull}(2, &mut roomy).expect(\"two bytes are the callee's bound\");\n\
+         \x20   assert_eq!(roomy.as_slice(), &[7u8, 7][..]);\n\
+         \x20   assert!(\n\
+         \x20       {holds_overfull}(3, &mut roomy).is_err(),\n\
+         \x20       \"a callee past its own bound\"\n\
+         \x20   );\n\
+         \x20   let mut checked = SceBytes::<16, Inline>::new();\n\
+         \x20   {checked_frame}(7, &mut checked).expect(\"7 is below 1000\");\n\
+         \x20   assert_eq!(checked.as_slice(), &[7u8, 7][..]);\n\
+         \x20   assert!({checked_frame}(1000, &mut checked).is_err(), \"1000 is refused\");\n"
     );
-    let ran = Command::new(&program).output().expect("the program runs");
-    assert!(
-        ran.status.success(),
-        "a caller does not answer what its parts make:\n{}",
-        String::from_utf8_lossy(&ran.stderr)
+    compiles_and_runs(
+        &rustc,
+        crate_dir.path(),
+        &declared,
+        "use sce_portable_bytes::{Heap, Inline, SceBytes, SceString};",
+        &body,
+        "a caller does not answer what its parts make",
     );
 }
 
@@ -968,7 +989,8 @@ fn a_callee_that_can_fail_is_called_only_where_its_failure_is_received() {
 
 /// The bytes of a number of any unsigned width, as many as the width has and
 /// the least significant first: a generic over the width, as a serializer's
-/// field writer is.
+/// writer of a fixed-width number is. Its body builds the bytes in a buffer
+/// and returns the buffer by its name.
 fn unsigned_bytes() -> String {
     algorithm(
         "unsigned_bytes",
@@ -1132,64 +1154,78 @@ fn the_rust_of_a_record_written_by_instances_compiles_and_runs() {
     for (file, text) in &units {
         std::fs::write(crate_dir.path().join(file), text).expect("write the unit");
     }
-    let runtime = tempfile::tempdir().expect("a scratch directory for the runtime");
-    let flags = common::rust_runtime::rustc_flags(runtime.path());
-
-    let lib = crate_dir.path().join("lib.rs");
-    std::fs::write(&lib, &declared).expect("write the crate root");
-    let checked = Command::new(&rustc)
-        .args([
-            "--edition=2021",
-            "--crate-type=lib",
-            "--emit=metadata",
-            "-D",
-            "warnings",
-            "--out-dir",
-        ])
-        .arg(crate_dir.path().join("out"))
-        .arg(&lib)
-        .args(&flags)
-        .output()
-        .expect("rustc runs");
-    assert!(
-        checked.status.success(),
-        "the generated Rust does not compile under -D warnings:\n{}",
-        String::from_utf8_lossy(&checked.stderr)
-    );
-
     let record = format!("record_bytes::{}", function_of(&units[3].1));
-    let main = crate_dir.path().join("main.rs");
-    std::fs::write(
-        &main,
-        format!(
-            "{declared}\n\
-             use sce_portable_bytes::{{Inline, SceBytes}};\n\
-             fn main() {{\n\
-             \x20   let mut out = SceBytes::<38, Inline>::new();\n\
-             \x20   {record}(0x0403_0201, 0x0605, \"ab\", &mut out).expect(\"the record fits\");\n\
-             \x20   assert_eq!(out.as_slice(), &[1u8, 2, 3, 4, 5, 6, 2, 0, b'a', b'b'][..]);\n\
-             }}\n"
-        ),
-    )
-    .expect("write the program");
-    let program = crate_dir.path().join("probe");
-    let built = Command::new(&rustc)
-        .args(["--edition=2021", "--crate-type=bin", "-o"])
-        .arg(&program)
-        .arg(&main)
-        .args(&flags)
-        .output()
-        .expect("rustc runs");
-    assert!(
-        built.status.success(),
-        "the program of the generated units does not build:\n{}",
-        String::from_utf8_lossy(&built.stderr)
+    let body = format!(
+        "\x20   let mut out = SceBytes::<38, Inline>::new();\n\
+         \x20   {record}(0x0403_0201, 0x0605, \"ab\", &mut out).expect(\"the record fits\");\n\
+         \x20   assert_eq!(out.as_slice(), &[1u8, 2, 3, 4, 5, 6, 2, 0, b'a', b'b'][..]);\n"
     );
-    let ran = Command::new(&program).output().expect("the program runs");
-    assert!(
-        ran.status.success(),
-        "the record is not written as its fields:\n{}",
-        String::from_utf8_lossy(&ran.stderr)
+    compiles_and_runs(
+        &rustc,
+        crate_dir.path(),
+        &declared,
+        "use sce_portable_bytes::{Inline, SceBytes};",
+        &body,
+        "the record is not written as its fields",
+    );
+}
+
+/// A generic over the type of a number returns the buffer its body builds, by
+/// its name, as any body that builds one does: the check once judges it at
+/// each width (docs/adr/0166, D4) and lands nothing of the return, and each
+/// instance is a unit whose body writes into what its caller hands it. A
+/// program of the four instances writes as many bytes as each width has, the
+/// least significant first. Turns red where the check once lands a return
+/// that names a buffer as a value (`land_values`,
+/// `sce-build/src/forge/check_once.rs`).
+#[test]
+fn an_instance_at_each_width_returns_the_buffer_its_body_builds() {
+    let dir = record_documents();
+    let unsigned = dir.path().join("unsigned_bytes.scxml");
+    let units = ["W=uint8", "W=uint16", "W=uint32", "W=uint64"]
+        .map(|width| instance_unit(&unsigned, &[width], &[]));
+    for (file, text) in &units {
+        let body = format!("pub fn {}_into<", function_of(text));
+        assert!(
+            text.contains(&body),
+            "{file}: no body over a destination:\n{text}"
+        );
+    }
+
+    let Some(rustc) = sce_build::toolchain::require_any_or_skip(
+        &["rustc"],
+        "compile and run the instances of a generic that returns the buffer it builds",
+    ) else {
+        return;
+    };
+    let crate_dir = tempfile::tempdir().expect("a scratch directory");
+    for (file, text) in &units {
+        std::fs::write(crate_dir.path().join(file), text).expect("write the unit");
+    }
+    let declared: String = units
+        .iter()
+        .map(|(file, _)| format!("pub mod {};\n", file.trim_end_matches(".rs")))
+        .collect();
+    let [byte, short, word, long] = units
+        .map(|(file, text)| format!("{}::{}", file.trim_end_matches(".rs"), function_of(&text)));
+    let body = format!(
+        "\x20   let mut out = SceBytes::<8, Inline>::new();\n\
+         \x20   {byte}(0x01, &mut out).expect(\"one byte fits\");\n\
+         \x20   assert_eq!(out.as_slice(), &[1u8][..]);\n\
+         \x20   {short}(0x0201, &mut out).expect(\"two bytes fit\");\n\
+         \x20   assert_eq!(out.as_slice(), &[1u8, 2][..]);\n\
+         \x20   {word}(0x0403_0201, &mut out).expect(\"four bytes fit\");\n\
+         \x20   assert_eq!(out.as_slice(), &[1u8, 2, 3, 4][..]);\n\
+         \x20   {long}(0x0807_0605_0403_0201, &mut out).expect(\"eight bytes fit\");\n\
+         \x20   assert_eq!(out.as_slice(), &[1u8, 2, 3, 4, 5, 6, 7, 8][..]);\n"
+    );
+    compiles_and_runs(
+        &rustc,
+        crate_dir.path(),
+        &declared,
+        "use sce_portable_bytes::{Inline, SceBytes};",
+        &body,
+        "an instance does not write as many bytes as its width has",
     );
 }
 

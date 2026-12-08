@@ -632,6 +632,69 @@ fn two_numeric_parameters_are_judged_at_each_combination_and_a_refusal_names_it(
     parse(&scaled(2));
 }
 
+/// An algorithm of a `$W` of `unsigned` that returns the bytes of its
+/// `value`, as many as the width has and the least significant first, in the
+/// byte buffer its body builds: a serializer's writer of a fixed-width number.
+fn width_bytes() -> String {
+    algorithm(
+        r#"  <sce:type-param name="W" of="unsigned"/>"#,
+        r#"    <sce:param name="value" type="$W"/>
+    <sce:return type="bytes[8]"/>"#,
+        r#"    <sce:var name="out" type="bytes[8]"/>
+    <sce:var name="k" type="uint32" init="0"/>
+    <sce:while cond="k &lt; _x.types.$W.bits / 8">
+      <sce:var name="b" type="uint8" init="(value &gt;&gt; (8 * k)) &amp; 255"/>
+      <sce:append target="out" expr="b"/>
+      <sce:assign target="k" expr="k + 1"/>
+    </sce:while>
+    <sce:return expr="out"/>"#,
+    )
+}
+
+/// An algorithm of a `$W` of `unsigned` that returns a letter its `value`
+/// picks, in the text buffer its body builds.
+fn width_letter() -> String {
+    algorithm(
+        r#"  <sce:type-param name="W" of="unsigned"/>"#,
+        r#"    <sce:param name="value" type="$W"/>
+    <sce:return type="string[8]"/>"#,
+        r#"    <sce:var name="out" type="string[8]"/>
+    <sce:var name="low" type="uint8" init="value &amp; 15"/>
+    <sce:append target="out" expr="65 + (low % 16)"/>
+    <sce:return expr="out"/>"#,
+    )
+}
+
+/// The judgement at each member lands each returned value in the scalar the
+/// signature returns, and a buffer the body builds is returned by its name,
+/// which is no value (SCE_FORGE.md section 4.12): nothing of it lands, for a
+/// byte buffer and a text buffer alike. Turns red where `land_values`
+/// (`sce-build/src/forge/check_once.rs`) lands a return that names a buffer.
+#[test]
+fn a_buffer_the_body_builds_is_returned_by_name_at_each_member() {
+    parse(&width_bytes());
+    parse(&width_letter());
+}
+
+/// An algorithm of a `$W` of `unsigned` that returns `literal`.
+fn capped(literal: &str) -> String {
+    algorithm(
+        r#"  <sce:type-param name="W" of="unsigned"/>"#,
+        r#"    <sce:param name="x" type="$W"/>
+    <sce:return type="$W"/>"#,
+        &format!(r#"    <sce:return expr="{literal}"/>"#),
+    )
+}
+
+/// A returned value that is no buffer is still judged at each member: 0x1FF
+/// fits uint16, uint32 and uint64, and no uint8.
+#[test]
+fn a_returned_value_that_is_no_buffer_is_judged_at_each_member() {
+    let err = refused(&capped("0x1FF"));
+    assert_eq!(members_named(&err), ["$W = uint8"]);
+    parse(&capped("0xFF"));
+}
+
 // ── Revisions of a generic schema ───────────────────────────────────────────
 
 #[test]

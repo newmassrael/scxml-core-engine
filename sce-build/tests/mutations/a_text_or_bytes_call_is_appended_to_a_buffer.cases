@@ -14,14 +14,16 @@
 # handed the room the buffer has left, at most the bound of the callee's
 # return, read as a text where a text is written into a byte buffer. A document
 # that is no algorithm declares no buffer, so on Rust its call is refused by
-# the return. Each case below breaks one of these and is killed by
+# the return. A generic over the type of a number is called as its instances,
+# and returns the buffer its body builds by its name, which the check once
+# lands nothing of. Each case below breaks one of these and is killed by
 # `an_algorithm_appends_the_text_or_bytes_another_algorithm_returns`.
 #
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --test an_algorithm_appends_the_text_or_bytes_another_algorithm_returns
-mutation_targets sce-build/src/forge/buffer_call.rs sce-build/src/forge/generator.rs sce-build/src/forge/type_ctx.rs sce-build/src/lib.rs backends/rust/portable-bytes/src/lib.rs
+mutation_targets sce-build/src/forge/buffer_call.rs sce-build/src/forge/check_once.rs sce-build/src/forge/generator.rs sce-build/src/forge/type_ctx.rs sce-build/src/lib.rs backends/rust/portable-bytes/src/lib.rs
 mutation_oracles sce-build/tests/an_algorithm_appends_the_text_or_bytes_another_algorithm_returns.rs
 
 mutation_case "a call below the whole of an expression is not looked for" <<'PY'
@@ -121,4 +123,10 @@ mutation_case "a document that is no algorithm calls on Rust an algorithm that w
 edit("sce-build/src/forge/type_ctx.rs",
      r'''            imp.destination_only.as_deref().or(imp.host_only.as_deref()),''',
      r'''            imp.host_only.as_deref(),''')
+PY
+
+mutation_case "the check once lands the buffer a generic over a number's type returns as a value" <<'PY'
+edit("sce-build/src/forge/check_once.rs",
+     r'''            } if !ctx.names_buffer(expr) => {''',
+     r'''            } if !expr.is_empty() => {''')
 PY

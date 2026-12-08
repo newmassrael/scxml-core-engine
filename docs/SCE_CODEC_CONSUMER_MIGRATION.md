@@ -6013,6 +6013,12 @@ another that returns a text or a byte string. No diagnostic code is added.
   writes into the room the buffer has left and no value is held between the two, with and without the `alloc`
   feature. A value past the smaller of `M` and that room fails the calling algorithm with the capacity failure
   it already answers. A generic is called as its instance, at the bound the instance's return evaluates to.
+- **A generic over the type of a number may build and return a byte string or a text.** A document that declares
+  a type parameter of a numeric class (`<sce:type-param name="W" of="unsigned"/>`) and returns the buffer its
+  body builds, `<sce:return expr="out"/>`, was refused where it was read, alone, as an instance and as an import
+  (`expression/unsupported-construct`, "a buffer the body is building, used as a value"), and is accepted: the
+  judgement at each number of the class read the returned name as a value. Its instance is the unit the same
+  body written at the argument generates. No document that was accepted changes.
 - **Anywhere else in an algorithm's body such a call is refused, on every backend and in the Interpreter**
   (`expression/unsupported-construct`, "it stands only as the whole value appended to a byte buffer"): an
   operand, an argument, a condition, a local's `init`, the value of an `<sce:assign>` or an `<sce:return>`, the

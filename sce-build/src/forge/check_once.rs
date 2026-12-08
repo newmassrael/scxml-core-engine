@@ -808,7 +808,9 @@ fn judge_body(algorithm: &AlgorithmModel, file: &str) -> Result<(), Located<Forg
 }
 
 /// Each local's `init` and each returned value of `body` judged against the
-/// scalar it lands in: a literal its type cannot hold is refused there.
+/// scalar it lands in: a literal its type cannot hold is refused there. A
+/// return of the buffer the body builds lands nothing: it names the buffer,
+/// which is no value ([`TypeCtx::names_buffer`]).
 fn land_values(
     body: &[AlgorithmStmt],
     returns: Option<&WrittenType>,
@@ -829,7 +831,7 @@ fn land_values(
             AlgorithmStmt::Return {
                 expr: Some(expr),
                 expr_spelling,
-            } => {
+            } if !ctx.names_buffer(expr) => {
                 if let Some(place) = returns.and_then(WrittenType::scalar) {
                     land(expr, expr_spelling.as_ref(), place, ctx)?;
                 }
@@ -848,7 +850,7 @@ fn land_values(
                 land_values(body, returns, ctx)?;
             }
             AlgorithmStmt::Var { init: None, .. }
-            | AlgorithmStmt::Return { expr: None, .. }
+            | AlgorithmStmt::Return { .. }
             | AlgorithmStmt::RecordVar { .. }
             | AlgorithmStmt::RecordFromCall { .. }
             | AlgorithmStmt::UnionVar { .. }

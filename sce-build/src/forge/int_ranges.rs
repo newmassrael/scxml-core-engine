@@ -777,12 +777,7 @@ impl Analysis<'_, '_> {
                 // to judge, and the typed pipeline, which refuses a buffer used
                 // as a value, would leave the whole body unjudged.
                 // A record or a union is returned by name as well.
-                let by_name = |e: &&str| {
-                    self.returns_by_name
-                        || self
-                            .declared_type(e.trim())
-                            .is_some_and(InferredType::is_buffer)
-                };
+                let by_name = |e: &&str| self.returns_by_name || self.ctx.names_buffer(e);
                 if let Some(e) = expr.as_deref().filter(|e| !by_name(e)) {
                     self.stored(e, expr_spelling.as_ref(), env, self.ret);
                 }
