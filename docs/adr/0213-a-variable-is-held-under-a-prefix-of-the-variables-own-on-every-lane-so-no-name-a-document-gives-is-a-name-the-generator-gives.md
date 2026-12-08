@@ -412,7 +412,7 @@ author's names are the ones that do not move.
   (`static_js::installer_id`): the id of no `<data>` the document declares and no name a `<foreach>` binds.
   Nothing reads it.
 - The two refusals of a variable are removed, and the library's name leaves the list the lowering of an
-  algorithm refuses (`static_js_algorithm::RESERVED`); nothing reaches them. One of them was also the only answer the lowering had for
+  algorithm refuses (`static_js_algorithm::check_name`); nothing reaches them. One of them was also the only answer the lowering had for
   a document under a script data model whose doors were installed already (it declared `SceStaticInstalled`).
   Such a document is now returned as it is, the installing `<data>` told by what it installs, so lowering what
   was lowered changes nothing there either.

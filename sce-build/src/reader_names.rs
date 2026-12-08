@@ -767,6 +767,82 @@ static C_LIBRARY_MACRO_FAMILIES: LazyLock<Regex> = LazyLock::new(|| {
     .expect("the C library macro families are a fixed pattern")
 });
 
+/// The language of the document the Interpreter runs, as a refusal names it
+/// beside the seven a backend generates. The Interpreter is no [`Language`]:
+/// it generates nothing, and runs a `datamodel="sce-static"` document as the
+/// ECMAScript document `forge::static_js` lowers it to.
+pub const ECMASCRIPT: &str = "ecmascript";
+
+/// The names ECMAScript gives no way to declare as a plain variable where the
+/// Interpreter holds one: its reserved words, those of strict code among them
+/// (the Interpreter's script engine writes a variable in a strict function,
+/// which refuses `eval`, `arguments` and the words reserved for later use as
+/// the name written), and the three values of the global object no script
+/// can write (`undefined`, `NaN`, `Infinity`).
+///
+/// An object of the language that a script can write over (`Math`, `String`)
+/// is no word of the language and is not here: what the lowered document
+/// does beside a variable of such a name is `forge::static_js`'s to say.
+const ECMASCRIPT_RESERVED: &[&str] = &[
+    "Infinity",
+    "NaN",
+    "arguments",
+    "await",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "debugger",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "enum",
+    "eval",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "function",
+    "if",
+    "implements",
+    "import",
+    "in",
+    "instanceof",
+    "interface",
+    "let",
+    "new",
+    "null",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "return",
+    "static",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "undefined",
+    "var",
+    "void",
+    "while",
+    "with",
+    "yield",
+];
+
+/// Whether `spelled` is a name the document the Interpreter runs cannot
+/// declare as a variable ([`ECMASCRIPT_RESERVED`]).
+pub(crate) fn is_ecmascript_reserved_word(spelled: &str) -> bool {
+    ECMASCRIPT_RESERVED.contains(&spelled)
+}
+
 /// Whether a C or C++ translation unit cannot declare `spelled` as a plain
 /// name: a macro of [`C_LIBRARY_MACROS`] or [`C_LIBRARY_MACRO_FAMILIES`], or a
 /// name the C and C++ standards reserve to the implementation, which spells
@@ -876,14 +952,15 @@ impl Case {
 }
 
 /// How each backend spells one kind of declared name, as the folds of
-/// [`Case`] it applies, in [`Language::ALL`] order. An empty entry is a
-/// backend that emits no identifier from the name at all — it never
-/// reaches source, or reaches it only with something added.
-pub type Spellings = [&'static [Case]; 7];
+/// [`Case`] it applies, in [`Language::ALL`] order, and last how the
+/// ECMAScript document the Interpreter runs spells it ([`ECMASCRIPT`]). An
+/// empty entry is a backend that emits no identifier from the name at all —
+/// it never reaches source, or reaches it only with something added.
+pub type Spellings = [&'static [Case]; 8];
 
 /// A name no backend declares: a reference to a name declared elsewhere,
 /// which is refused where it is declared, or one used only at build time.
-pub const NOT_DECLARED: Spellings = [&[], &[], &[], &[], &[], &[], &[]];
+pub const NOT_DECLARED: Spellings = [&[], &[], &[], &[], &[], &[], &[], &[]];
 
 /// The first backend, in [`Language::ALL`] order, that reserves the code
 /// identifier `name` as `spellings` says it spells it, with that spelling.
@@ -896,17 +973,32 @@ pub const NOT_DECLARED: Spellings = [&[], &[], &[], &[], &[], &[], &[]];
 /// C++'s `default`, and a variant `match` (Rust spells it `Match`) as
 /// Rust's `match`, while a variant `self` was refused only because the
 /// wrong fold happened to agree with Rust's `Self`.
-pub fn reserved_in(name: &str, spellings: &Spellings) -> Option<(Language, String)> {
+///
+/// The Interpreter is asked eighth, of the document it runs: it is a lane a
+/// document runs on as the seven are, and a variable `function` is no more a
+/// name it can hold than `override` is one Rust can. The language is
+/// answered by the name a refusal gives it, a backend's
+/// [`Language::canonical_name`] or [`ECMASCRIPT`].
+pub fn reserved_in(name: &str, spellings: &Spellings) -> Option<(&'static str, String)> {
+    let (backends, interpreter) = spellings.split_at(Language::ALL.len());
     Language::ALL
         .iter()
         .copied()
-        .zip(spellings.iter())
+        .zip(backends)
         .find_map(|(language, cases)| {
             cases
                 .iter()
                 .map(|case| case.spell(name))
                 .find(|spelled| is_reserved_word(language, spelled))
-                .map(|spelled| (language, spelled))
+                .map(|spelled| (language.canonical_name(), spelled))
+        })
+        .or_else(|| {
+            interpreter
+                .iter()
+                .flat_map(|cases| cases.iter())
+                .map(|case| case.spell(name))
+                .find(|spelled| is_ecmascript_reserved_word(spelled))
+                .map(|spelled| (ECMASCRIPT, spelled))
         })
 }
 
@@ -1602,6 +1694,51 @@ pub fn assign(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Interpreter is asked eighth, of the ECMAScript document it runs:
+    /// its reserved words, those of strict code and the three values no
+    /// script can write, and no object of the language a script can write
+    /// over. A backend that reserves the same spelling is the one named.
+    /// Turns red where the eighth column is not read.
+    #[test]
+    fn the_interpreter_is_asked_of_the_document_it_runs() {
+        let mut spellings: Spellings = NOT_DECLARED;
+        assert_eq!(reserved_in("function", &spellings), None);
+        spellings[Language::ALL.len()] = &[Case::Verbatim];
+        for word in [
+            "function",
+            "instanceof",
+            "new",
+            "eval",
+            "arguments",
+            "implements",
+            "undefined",
+            "NaN",
+            "Infinity",
+            "let",
+            "yield",
+        ] {
+            assert_eq!(
+                reserved_in(word, &spellings),
+                Some((ECMASCRIPT, word.to_string())),
+                "{word}"
+            );
+        }
+        for name in [
+            "Math", "String", "In", "Function", "nan", "override", "auto",
+        ] {
+            assert_eq!(reserved_in(name, &spellings), None, "{name}");
+        }
+        spellings[0] = &[Case::Verbatim];
+        assert_eq!(
+            reserved_in("let", &spellings),
+            Some((Language::Rust.canonical_name(), "let".to_string()))
+        );
+        assert!(
+            ECMASCRIPT_RESERVED.windows(2).all(|pair| pair[0] < pair[1]),
+            "sorted, each word once"
+        );
+    }
 
     fn name(id: &str, language: Language) -> Option<String> {
         match spell(id, language) {

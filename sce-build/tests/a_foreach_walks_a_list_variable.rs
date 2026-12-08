@@ -154,6 +154,18 @@ fn a_loop_variable_is_a_name_the_generated_code_can_declare() {
         r#"<foreach array="picked" item="sce_v"/>"#,
         "does not begin `sce_`",
     );
+    // A word ECMAScript reserves is one the Interpreter cannot hold the loop's
+    // variable by, and the Interpreter is a lane the document runs on.
+    for word in ["function", "instanceof", "debugger", "undefined"] {
+        refused(
+            &format!(r#"<foreach array="picked" item="{word}"/>"#),
+            "a name ECMAScript does not reserve",
+        );
+    }
+    refused(
+        r#"<foreach array="picked" item="v" index="arguments"/>"#,
+        "a name ECMAScript does not reserve",
+    );
     // A keyword in one backend is a name no document can use in any.
     for keyword in ["fun", "match", "class"] {
         refused(

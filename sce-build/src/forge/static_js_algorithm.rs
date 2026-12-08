@@ -111,61 +111,13 @@ use crate::forge::types::{InferredType, OptionalElem, TypeCtx};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-/// Words a name may not be in ECMAScript, and the object of the language this
-/// lowering itself reads from the scope a function body runs in. The library
-/// is read there too, under a name no parameter or local can take
-/// ([`RUNTIME_GLOBAL`], docs/adr/0213, D11).
-const RESERVED: &[&str] = &[
-    "arguments",
-    "await",
-    "break",
-    "case",
-    "catch",
-    "class",
-    "const",
-    "continue",
-    "debugger",
-    "default",
-    "delete",
-    "do",
-    "else",
-    "enum",
-    "eval",
-    "export",
-    "extends",
-    "false",
-    "finally",
-    "for",
-    "function",
-    "if",
-    "implements",
-    "import",
-    "in",
-    "instanceof",
-    "interface",
-    "let",
-    "new",
-    "null",
-    "package",
-    "private",
-    "protected",
-    "public",
-    "return",
-    "static",
-    "super",
-    "switch",
-    "this",
-    "throw",
-    "true",
-    "try",
-    "typeof",
-    "var",
-    "void",
-    "while",
-    "with",
-    "yield",
-    "Math",
-];
+/// The object of the language this lowering itself reads from the scope a
+/// function body runs in, which a parameter or a local of that name would
+/// hide. The words ECMAScript reserves are the document language's to ask
+/// (`crate::reader_names::is_ecmascript_reserved_word`), and the library is
+/// read under a name no parameter or local can take ([`RUNTIME_GLOBAL`],
+/// docs/adr/0213, D11).
+const READ_FROM_SCOPE: &[&str] = &["Math"];
 
 /// The language the imports are read in. An import is read once, for every
 /// fact the typing needs — a record's fields, a callee's parameters and whether
@@ -303,8 +255,12 @@ fn consts(m: &AlgorithmModel) -> Result<String, GenerateError> {
     Ok(out)
 }
 
+/// A parameter, a local and a constant are asked where the document is read
+/// (`validation/reserved-code-identifier`, the Interpreter's column of
+/// `scxml_identifier::spellings_of`); what a loop binds is asked by no rule
+/// of the document, so this is the answer for it, and the guard for the rest.
 fn check_name(algorithm: &str, name: &str) -> Result<(), GenerateError> {
-    if RESERVED.contains(&name) {
+    if crate::reader_names::is_ecmascript_reserved_word(name) || READ_FROM_SCOPE.contains(&name) {
         return Err(GenerateError::unsupported(format!(
             "the algorithm `{algorithm}`: the name `{name}` is one ECMAScript keeps, so it \
              cannot be a variable of the function it becomes; rename it"
@@ -2232,16 +2188,27 @@ mod tests {
             "{bytes}"
         );
 
-        // A word only ECMAScript reserves: one every backend reserves (`default`
-        // is a C++ keyword) is refused by the parser before it reaches here, and
-        // this is the guard for the rest.
+        // A word ECMAScript reserves, as the item of a loop: a parameter, a
+        // local and a constant of that name are refused where the document is
+        // read, for every backend, and what a loop binds is refused here.
         let keyword = lowered(
-            false,
-            r#"<sce:param name="debugger" type="uint8"/>"#,
-            r#"<sce:return expr="debugger"/>"#,
+            true,
+            r#"<sce:param name="xs" type="list&lt;int32&gt;"/>"#,
+            r#"<sce:var name="total" type="uint8" init="0"/>
+    <sce:foreach item="debugger" in="xs">
+      <sce:assign target="total" expr="total + 1"/>
+    </sce:foreach>
+    <sce:return expr="total"/>"#,
         )
-        .expect_err("a keyword cannot be a parameter");
-        assert!(keyword.contains("`debugger`"), "{keyword}");
+        .expect_err("a keyword cannot be the item of a loop");
+        assert!(
+            keyword.contains("the name `debugger` is one ECMAScript keeps"),
+            "{keyword}"
+        );
+        for kept in ["debugger", "function", "undefined", "Math"] {
+            assert!(check_name("probe", kept).is_err(), "{kept}");
+        }
+        assert!(check_name("probe", "total").is_ok());
     }
 
     #[test]

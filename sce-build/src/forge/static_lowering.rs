@@ -40440,8 +40440,11 @@ mod tests {
     }
 
     /// The claim docs/adr/0213 answers: a Rust policy holds a `session_id`,
-    /// an `actions` and a `new` of its own, and a document's variable of each
-    /// name is held beside them in a field of the variables' prefix. A host
+    /// an `actions` and a `build` of its own, and a document's variable of
+    /// each name is held beside them in a field of the variables' prefix (a
+    /// variable `new`, the policy's other constructor, is no name of the
+    /// document language: ECMAScript reserves it, and the Interpreter is a
+    /// lane a document runs on). A host
     /// reads a published variable by the author's spelling where the policy
     /// has no function of that name (a field of the policy is none), and each
     /// read and write the document makes is of the variable's field.
@@ -40452,7 +40455,7 @@ mod tests {
   <datamodel>
     <data id="session_id" sce:type="string" sce:capacity="36" expr="''" sce:direction="out"/>
     <data id="actions" sce:type="uint32" expr="1" sce:direction="out"/>
-    <data id="new" sce:type="uint32" expr="actions" sce:direction="out"/>
+    <data id="build" sce:type="uint32" expr="actions" sce:direction="out"/>
     <data id="count" sce:type="uint32" expr="0" sce:direction="out"/>
   </datamodel>
   <state id="s">
@@ -40480,7 +40483,7 @@ mod tests {
             [
                 ("session_id", "v_session_id", Some("session_id")),
                 ("actions", "v_actions", None),
-                ("new", "v_new", None),
+                ("build", "v_build", None),
                 ("count", "v_count", Some("count")),
             ]
         );
@@ -40489,7 +40492,7 @@ mod tests {
         let init = &lowered.fields[2].init;
         assert!(
             init.contains("v_actions") && !init.contains("self."),
-            "the initial value of `new` reads the local of `actions`: {init}"
+            "the initial value of `build` reads the local of `actions`: {init}"
         );
         let written = &model.states["s"].transitions[0].actions[0].native_code;
         assert!(
