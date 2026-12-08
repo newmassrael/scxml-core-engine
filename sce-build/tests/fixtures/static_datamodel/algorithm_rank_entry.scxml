@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A map walked in the order of a comparison, written in place by the algorithm
+  it is lent to (docs/adr/0207, D6; docs/adr/0108, D6 item 2): `ranked` holds
+  an amount at each id, highest id first. The slot names the order by the
+  algorithm's own import of the comparison, `After`, which is the document the
+  statechart that lends the map imports under a name of its own. The put
+  places an id the map does not hold where the comparison finds its place,
+  replaces the amount of one it holds where it stands, and leaves a full map as
+  it was; the algorithm answers whether the map holds the amount.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="rank_entry"
+       version="1.0">
+  <sce:import kind="algorithm" src="algorithm_id_after.scxml" as="After"/>
+  <sce:import kind="enum" src="sce:std/collection/put_outcome.scxml" as="PutOutcome"/>
+  <sce:signature>
+    <sce:param name="ranked" type="map&lt;uint32, int32, order:After&gt;" inout="true"/>
+    <sce:param name="id" type="uint32"/>
+    <sce:param name="amount" type="int32"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="stored" type="enum:PutOutcome" init="PutOutcome.inserted"/>
+    <sce:put target="ranked" key="id" expr="amount" outcome="stored"/>
+    <sce:return expr="stored !== PutOutcome.full"/>
+  </sce:body>
+</scxml>

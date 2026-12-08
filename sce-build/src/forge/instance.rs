@@ -366,9 +366,11 @@ pub(crate) fn substituted(ty: &WrittenType, at: &Substitution<'_>) -> WrittenTyp
             elem: Box::new(substituted(elem, at)),
             max: bound(max),
         },
-        // docs/adr/0207, D1: the order is the comparison the generic names,
-        // kept as written; an ordered map stands in no algorithm's slot until
-        // that record's step for algorithms lands, so none reaches an instance.
+        // docs/adr/0207, D1 and D6: the order is the comparison the generic
+        // names by an import of its own, which its instance keeps, so it is
+        // kept as written. A type argument that holds an ordered map is
+        // refused by name where the argument is read
+        // (`crate::forge::type_param`), so no order is substituted in.
         TypeOf::Map {
             key,
             value,

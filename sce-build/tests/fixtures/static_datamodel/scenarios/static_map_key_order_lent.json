@@ -1,0 +1,49 @@
+{
+  "machine": "static_map_key_order_lent",
+  "about": "A map walked in the order of a comparison, lent to an algorithm and taken back from one (docs/adr/0207, D1 and D6). `ranked` is walked highest id first and is written in place by `RankEntry`, whose slot names the order by its own import of the comparison: an id it does not hold takes its place by the comparison, at the front, at the end or in the middle, one it holds keeps its place and takes the amount, and a full map is as it was, which the algorithm answers as `stored`. `amounts` holds the same entries in the order their ids were put. `RankedAbove` walks `ranked` in its order, keeps the first two entries above `least` and returns them in a map walked lowest id first, which `kept` takes whole: the two it keeps are not the two a walk in put order would find, and the order it returns them in is not the order it put them in. `HighestId` puts the ids of `amounts` into a set of its own walked highest id first and answers the first a walk of it meets. A map is stated as the array of its entries, each [key, value], in its order. Expected values are derived from the documents, not observed from a backend.",
+  "steps": [
+    { "expect": { "state": "ranking", "variables": { "ranked": [], "amounts": [], "kept": [], "stored": false, "highest": 0, "least": 10, "errors": 0 } } },
+
+    { "event": "ledger.entry", "data": { "id": 3, "amount": 30 },
+      "expect": { "variables": { "amounts": [[3, 30]], "ranked": [[3, 30]], "stored": true } } },
+    { "note": "5 is after 3 in the order the ids were put and before it in the map's: the algorithm's put places it first",
+      "event": "ledger.entry", "data": { "id": 5, "amount": 50 },
+      "expect": { "variables": { "amounts": [[3, 30], [5, 50]], "ranked": [[5, 50], [3, 30]], "stored": true } } },
+    { "note": "2 is before no id the map holds: it goes last",
+      "event": "ledger.entry", "data": { "id": 2, "amount": 5 },
+      "expect": { "variables": { "amounts": [[3, 30], [5, 50], [2, 5]], "ranked": [[5, 50], [3, 30], [2, 5]], "stored": true } } },
+    { "note": "4 takes its place between 5 and 3",
+      "event": "ledger.entry", "data": { "id": 4, "amount": 40 },
+      "expect": { "variables": { "amounts": [[3, 30], [5, 50], [2, 5], [4, 40]], "ranked": [[5, 50], [4, 40], [3, 30], [2, 5]], "stored": true } } },
+
+    { "note": "the set the algorithm builds is walked highest id first, whatever order `amounts` holds its ids in: 3 was put first and 5 is met first",
+      "event": "top",
+      "expect": { "variables": { "highest": 5 } } },
+    { "note": "the first two above 10 in the order of `ranked` are 5 and 4, where the order the ids were put in would find 3 and 5; the map returned holds 4 first, though 5 was put into it first",
+      "event": "keep",
+      "expect": { "variables": { "kept": [[4, 40], [5, 50]], "errors": 0 } } },
+
+    { "note": "4 is held: the algorithm's put replaces its amount where it stands",
+      "event": "ledger.entry", "data": { "id": 4, "amount": 8 },
+      "expect": { "variables": { "amounts": [[3, 30], [5, 50], [2, 5], [4, 8]], "ranked": [[5, 50], [4, 8], [3, 30], [2, 5]], "stored": true } } },
+    { "note": "8 is not above 10: the two kept are 5 and 3, and the map returned replaces what `kept` held",
+      "event": "keep",
+      "expect": { "variables": { "kept": [[3, 30], [5, 50]], "errors": 0 } } },
+
+    { "note": "`ranked` holds its four: the algorithm answers that 9 was not stored, and the map is as it was; `amounts` has room for it",
+      "event": "ledger.entry", "data": { "id": 9, "amount": 90 },
+      "expect": { "variables": { "amounts": [[3, 30], [5, 50], [2, 5], [4, 8], [9, 90]], "ranked": [[5, 50], [4, 8], [3, 30], [2, 5]], "stored": false } } },
+    { "event": "top",
+      "expect": { "variables": { "highest": 9 } } },
+
+    { "event": "raise",
+      "expect": { "variables": { "least": 40 } } },
+    { "note": "one entry above 40",
+      "event": "keep",
+      "expect": { "variables": { "kept": [[5, 50]], "errors": 0 } } },
+
+    { "note": "2 is held: a full map replaces its amount where it stands, and the algorithm answers that it holds it",
+      "event": "ledger.entry", "data": { "id": 2, "amount": 6 },
+      "expect": { "variables": { "amounts": [[3, 30], [5, 50], [2, 6], [4, 8], [9, 90]], "ranked": [[5, 50], [4, 8], [3, 30], [2, 6]], "stored": true, "highest": 9, "kept": [[5, 50]], "least": 40, "errors": 0 } } }
+  ]
+}

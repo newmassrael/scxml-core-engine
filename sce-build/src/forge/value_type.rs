@@ -3077,9 +3077,10 @@ pub const MAP_CALL_LANDING: &str = "docs/adr/0108, Order of work, step 7";
 /// lane, one step at a time (docs/adr/0207, D8).
 pub const MAP_ORDER_LANDING: &str = "docs/adr/0207, D8";
 
-/// The step that judges and lowers a map or a set walked in the order of a
-/// comparison in an algorithm's parameter, local or return (docs/adr/0207,
-/// D6), which a refusal of one there cites.
+/// The step that lowers, lane by lane, a map or a set walked in the order of
+/// a comparison in an algorithm's parameter, local or return, and that holds
+/// one as a generic's type argument (docs/adr/0207, D6), which a refusal of
+/// one there cites.
 pub const MAP_ORDER_SLOT_LANDING: &str = "docs/adr/0207, Order of work, step 7";
 
 /// The sentence of the refusal of a map or a set, spelled `place`, by a

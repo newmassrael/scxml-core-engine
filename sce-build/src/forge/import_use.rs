@@ -238,12 +238,19 @@ impl Names<'_> {
                 self.value_ty(elem)
             }
             // A map names what its key and its value name, a set what its key
-            // names (docs/adr/0108, D1).
-            AlgorithmValueType::Map { key, value, .. } => {
+            // names (docs/adr/0108, D1), and each the comparison its order
+            // names, the document's use of that import (docs/adr/0207, D1).
+            AlgorithmValueType::Map {
+                key, value, order, ..
+            } => {
                 self.value_ty(key);
                 self.value_ty(value);
+                self.opt_name(order.comparison());
             }
-            AlgorithmValueType::Set { key, .. } => self.value_ty(key),
+            AlgorithmValueType::Set { key, order, .. } => {
+                self.value_ty(key);
+                self.opt_name(order.comparison());
+            }
         }
     }
 

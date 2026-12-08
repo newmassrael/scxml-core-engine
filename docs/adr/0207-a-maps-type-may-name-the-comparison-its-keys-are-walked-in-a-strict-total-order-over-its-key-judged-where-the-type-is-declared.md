@@ -260,9 +260,20 @@ ordered map before any lane lowers one, as it judged a map before (ADR 0108, Ord
    document, so two machines that order a map of one shape by one comparison hold one type; its header includes the
    comparison's and declares the function the map calls, one for each type of key the comparison orders. A
    comparison that takes its caller's seed is refused by name, as on Rust.)
-6. The obligation of D3: derived by `sce-codegen formal obligations` and discharged by Kani.
+6. The obligation of D3: derived by `sce-codegen formal obligations` and discharged by Kani. (Waits for ADR 0169's
+   order of work, step 4, which builds that command and the obligation manifest: until it lands no build derives an
+   obligation, so the laws of a comparison are its author's to keep and nothing here checks them.)
 7. Algorithms: an ordered map's slot, local and return, the order named by the algorithm's own import and held to the
-   statechart's at the crossing; a generic's algorithm parameter as an order.
+   statechart's at the crossing; a generic's algorithm parameter as an order. (Landed in part 2026-12-08: the
+   judgment, the crossing and the Interpreter. An algorithm's order is judged by the rule of D2 that a statechart's
+   is, over what each reads of its import (`sce-build/src/forge/map_order.rs`). At the crossing the slot's order is
+   read as the alias the statechart imports the same comparison document under, so the fit of D1 compares two
+   aliases of one document as equal and refuses every other pair; a statechart that imports one comparison document
+   twice names it by the first of its imports. The scenario `static_map_key_order_lent.json`: a map written in
+   place, a map returned in another order than the one lent, and a set an algorithm builds for itself. A generated
+   lane walks one in an algorithm in the landing that lists it in `ALGORITHM_MAP_ORDER_BACKENDS`, and until then
+   refuses the algorithm where it renders it and the statechart's call where it lowers it, by name. A generic's type
+   argument still refuses an ordered map by name.)
 8. C++, Kotlin, Go, Python, Swift, one landing each.
 
 ## Open questions

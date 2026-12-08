@@ -7050,6 +7050,10 @@ pub(crate) fn judge_algorithm_body(
     m: &forge::model::AlgorithmModel,
     imports: &[forge::generator::ImportContext],
 ) -> Result<(), forge::error::ForgeError> {
+    // The order a map's type names is a comparison of its key among the
+    // algorithm's own imports (docs/adr/0207, D2 and D6): judged where the
+    // type is declared, before anything of the body reads the map.
+    forge::map_order::check_algorithm(m, imports)?;
     // A call of the decode or the encode of an imported codec: its callee, its
     // argument, the failure it hands the body and the place it stands in
     // (docs/adr/0205, D2 to D4).

@@ -7335,10 +7335,28 @@ a restored saved state puts each entry, the C11 driver replays the same
 scenario, and a comparison that takes its caller's seed is refused by name as
 on Rust. `check` judges an ordered map on every route, and every other
 backend's `generate` refuses it as `generate/unsupported-feature`, naming the
-type and that record, until its own step, as do an algorithm's slot and a
-generic's type argument that hold one: the C++ suite lists the scenario as not
-yet lowered, and the other drivers name no scenario they do not replay. The
-order is
+type and that record, until its own step, as does a generic's type argument
+that holds one: the C++ suite lists the scenario as not yet lowered, and the
+other drivers name no scenario they do not replay. **An algorithm holds one**
+(D6, step 7): a parameter, a local and a return name the order by the
+algorithm's own import of the comparison, which is that import's use, and each
+is judged where the slot is declared by the rule a statechart's variable is
+held to, under the same code. A statechart lends an ordered map only to a slot
+of its order and takes one an algorithm returns only into a variable of it,
+and the two orders are one when both name one comparison document, under
+whatever alias each document imports it: any other pair, a map in put order on
+one side among them, is refused as the map lent or returned that the variable
+does not hold, the slot's order named by the statechart's alias of the
+document, and a comparison the statechart does not import is refused naming
+it. The Interpreter lowers an algorithm's put into such a map with the
+function the algorithm's own import is installed as, and
+`scenarios/static_map_key_order_lent.json` holds it to a map an algorithm
+writes in place, a map one returns in another order than the one it is lent,
+and a set one builds for itself. Rust and C11 refuse such an algorithm where
+they render it, and a statechart's call that lends such a map or takes one back
+where they lower it, as `generate/unsupported-feature` naming that step, until
+each walks one in an algorithm (`codegen_matrix::ALGORITHM_MAP_ORDER_BACKENDS`).
+The order is
 written `order:` and an alias and nothing else; any other text after a map's
 value or a set's key is refused where the type is read, as text of no type.
 `sce-build/tests/a_map_order_names_a_comparison_judged_where_the_type_is_declared.rs`

@@ -598,6 +598,20 @@ pub const ALGORITHM_LISTED_RECORD_BACKENDS: &[Language] = &[Language::Rust];
 /// "Storage"), so no frame holds more than one entry.
 pub const ALGORITHM_MAP_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
 
+/// The backends that lower an algorithm over a map or a set whose type names
+/// the comparison its keys are walked in (docs/adr/0207, D6 and "Order of
+/// work", step 7): a parameter lent such a map, one written in place, a local
+/// and a return, each walked in its order and a put of an absent key placed by
+/// the comparison. Each is among [`ALGORITHM_MAP_BACKENDS`], which lower the
+/// map itself. A backend joins this list in the change that gives it those
+/// spellings; one not listed refuses such an algorithm by name
+/// (`generate/unsupported-feature`) where it renders it, and a statechart's
+/// call that lends such a map or takes one back where the statechart is
+/// lowered (`static_lowering::lent_map_order_unlowered`), so that no lane
+/// walks one in the order each key was first put. The Interpreter's ECMAScript
+/// lowering lowers both and is no [`Language`]: its target answers for itself.
+pub const ALGORITHM_MAP_ORDER_BACKENDS: &[Language] = &[];
+
 /// The backends on which a `sce-static` statechart calls an imported algorithm
 /// that returns a text or a byte string, `string[N]` or `bytes[N]`, or takes a
 /// byte string. A text or a byte string returned is taken whole by an

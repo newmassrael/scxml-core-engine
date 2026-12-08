@@ -78,6 +78,7 @@ pub mod link_dial;
 pub mod link_framing;
 pub mod link_rows;
 pub mod manifest;
+pub(crate) mod map_order;
 pub(crate) mod map_searches;
 pub mod model;
 pub mod model_answer;

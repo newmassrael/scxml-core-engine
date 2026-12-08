@@ -440,6 +440,28 @@ fn own_union_aliases(model: &SCXMLModel, base_dir: &Path) -> HashMap<String, Str
     aliases
 }
 
+/// The alias `model` imports each algorithm document under, by the document's
+/// identity (docs/adr/0207, D1 and D6): what the order of a map slot of an
+/// imported algorithm is named by in the statechart, since two orders are one
+/// when both name one comparison document. An algorithm document that cannot
+/// be read is left out, and an order that names it is refused where the slot
+/// is read.
+fn own_algorithm_aliases(model: &SCXMLModel, base_dir: &Path) -> HashMap<String, String> {
+    let mut aliases = HashMap::new();
+    for import in model
+        .forge_imports
+        .iter()
+        .filter(|i| i.kind == ForgeKind::Algorithm)
+    {
+        if let Ok(imported) = crate::forge::import_source::imported(base_dir, import) {
+            aliases
+                .entry(imported.source.identity())
+                .or_insert_with(|| import.alias.clone());
+        }
+    }
+    aliases
+}
+
 /// The alias the statechart imports the record `alias` of `imports` (written
 /// relative to `base_dir`) under, when the record is one a call copies field by
 /// field into the algorithm's own type and back: every field a number, a truth
@@ -567,25 +589,61 @@ fn crossing_union(
     })
 }
 
-/// What names the key and the value of a map or a set an algorithm is lent
-/// (docs/adr/0108, D6 item 4) as the statechart that lends it names them: the
-/// algorithm's own imports (`imports`, written relative to `base`), and the
-/// statechart's imports of records (`own`) and unions (`own_unions`) by
-/// document, and of enums by `enum_alias`. `what` says where the algorithm
-/// holds the map, for a refusal.
+/// What names the key, the value and the order of a map or a set an algorithm
+/// is lent (docs/adr/0108, D6 item 4; docs/adr/0207, D6) as the statechart
+/// that lends it names them: the algorithm's own imports (`imports`, written
+/// relative to `base`), and the statechart's imports of records (`own`),
+/// unions (`own_unions`) and algorithms (`own_algorithms`) by document, and of
+/// enums by `enum_alias`. `what` says where the algorithm holds the map, for
+/// a refusal.
 struct LentNames<'a> {
     what: &'a str,
     imports: &'a [ForgeImport],
     base: &'a Path,
     own: &'a HashMap<RecordId, String>,
     own_unions: &'a HashMap<String, String>,
+    own_algorithms: &'a HashMap<String, String>,
     enum_alias: &'a dyn Fn(&str) -> Result<SceType, String>,
 }
 
 impl LentNames<'_> {
+    /// `order`, the order a map or a set of the algorithm's names by its own
+    /// import of the comparison, as the statechart names it (docs/adr/0207, D1
+    /// and D6): by the alias the statechart imports the same document under,
+    /// which is what the crossing holds the two orders to be one by. The order
+    /// each key was first put in is the same on both sides. A comparison the
+    /// statechart does not import orders no variable of its own to lend or to
+    /// take the map into, and is refused naming it.
+    fn order_of(
+        &self,
+        order: &crate::forge::value_type::MapOrder,
+    ) -> Result<crate::forge::value_type::MapOrder, String> {
+        let Some(alias) = order.comparison() else {
+            return Ok(order.clone());
+        };
+        self.imports
+            .iter()
+            .find(|i| i.alias == alias && i.kind == ForgeKind::Algorithm)
+            .and_then(|import| crate::forge::import_source::imported(self.base, import).ok())
+            .and_then(|imported| {
+                self.own_algorithms
+                    .get(&imported.source.identity())
+                    .cloned()
+            })
+            .map(crate::forge::value_type::MapOrder::By)
+            .ok_or_else(|| {
+                format!(
+                    "its {} is walked in the order of the comparison `{alias}` stands for, and \
+                     the statechart does not import that document as an algorithm",
+                    self.what
+                )
+            })
+    }
+
     /// `ty`, a type the algorithm writes in its own names, in the statechart's:
     /// a record, a union and an enum by the alias the statechart imports the
-    /// same document under, at any depth, and every other type as it is. A map
+    /// same document under, at any depth, the order of a map or a set
+    /// likewise ([`Self::order_of`]), and every other type as it is. A map
     /// is lent whole, so a record in it is the one its document declares on
     /// both sides and crosses no field, and is held to no rule of what a call
     /// copies ([`crossing_record`]); a document the statechart does not import
@@ -638,12 +696,12 @@ impl LentNames<'_> {
                 key: inner(key)?,
                 value: inner(value)?,
                 max: max.clone(),
-                order: order.clone(),
+                order: self.order_of(order)?,
             },
             AlgorithmValueType::Set { key, max, order } => AlgorithmValueType::Set {
                 key: inner(key)?,
                 max: max.clone(),
-                order: order.clone(),
+                order: self.order_of(order)?,
             },
             AlgorithmValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -720,6 +778,21 @@ fn crossable_enum<'d>(
     Ok(held)
 }
 
+/// The documents a statechart imports, each kind by what a slot of an imported
+/// algorithm names it by: what the slot is named by in the statechart
+/// ([`value_signature`]).
+struct OwnImports {
+    /// Each event-schema's alias, by its record ([`own_record_aliases`]).
+    records: HashMap<RecordId, String>,
+    /// Each enum document, by its alias ([`own_enum_documents`]).
+    enums: BTreeMap<String, EnumDocument>,
+    /// Each union document's alias, by its identity ([`own_union_aliases`]).
+    unions: HashMap<String, String>,
+    /// Each algorithm document's alias, by its identity
+    /// ([`own_algorithm_aliases`]).
+    algorithms: HashMap<String, String>,
+}
+
 /// The signature of `algorithm` as a statechart calls it, when it takes or returns a
 /// record, a list or a value of an enum: `Ok(None)` for one with only scalar slots
 /// that are no enum (the list of numbers a statechart takes whole, which has its own
@@ -746,11 +819,15 @@ fn value_signature(
     algorithm: &AlgorithmModel,
     callee_imports: &[ForgeImport],
     callee_base: &Path,
-    own: &HashMap<RecordId, String>,
-    own_enums: &BTreeMap<String, EnumDocument>,
-    own_unions: &HashMap<String, String>,
+    own: &OwnImports,
     calls_seeded: bool,
 ) -> Result<Option<StaticValueSignature>, String> {
+    let OwnImports {
+        records: own,
+        enums: own_enums,
+        unions: own_unions,
+        algorithms: own_algorithms,
+    } = own;
     let signature = &algorithm.signature;
     let holds_enum = |t: &AlgorithmValueType| matches!(t.scalar(), Some(SceType::Enum(_)));
     let state_param = signature
@@ -906,6 +983,7 @@ fn value_signature(
                 base: callee_base,
                 own,
                 own_unions,
+                own_algorithms,
                 enum_alias: &enum_alias,
             };
             Ok(StaticSlot::Map(MapSlot {
@@ -1034,9 +1112,12 @@ pub(crate) fn resolve(
     diag_label: &str,
 ) -> Result<Vec<StaticCallee>, Located<ForgeError>> {
     let mut callees = Vec::new();
-    let own = own_record_aliases(model, base_dir);
-    let own_enums = own_enum_documents(model, base_dir);
-    let own_unions = own_union_aliases(model, base_dir);
+    let own = OwnImports {
+        records: own_record_aliases(model, base_dir),
+        enums: own_enum_documents(model, base_dir),
+        unions: own_union_aliases(model, base_dir),
+        algorithms: own_algorithm_aliases(model, base_dir),
+    };
     for import in model
         .forge_imports
         .iter()
@@ -1096,7 +1177,7 @@ pub(crate) fn resolve(
             // imported, naming why. Its own imports are written relative to it.
             let function_base = source.path.parent().unwrap_or(base_dir);
             let callee =
-                function_callee(import, &parsed, function_base, &own_enums).map_err(|reason| {
+                function_callee(import, &parsed, function_base, &own.enums).map_err(|reason| {
                     Located::new(
                         ScxmlSemanticError::StaticDatamodelRule {
                             construct: format!(
@@ -1132,28 +1213,21 @@ pub(crate) fn resolve(
         // maps in its caller's storage holds too, and so whether it takes one.
         let calls_seeded =
             calls_one_that_takes_map_seed(&parsed.document, &parsed.imports, callee_base);
-        let (value, host_only, refused_why) = match value_signature(
-            algorithm,
-            &parsed.imports,
-            callee_base,
-            &own,
-            &own_enums,
-            &own_unions,
-            calls_seeded,
-        ) {
-            Ok(Some(value)) => (Some(value), None, None),
-            Ok(None) => (None, signature.host_only, None),
-            Err(reason) => (
-                None,
-                Some(format!(
-                    "{}: {reason}",
-                    signature
-                        .host_only
-                        .unwrap_or_else(|| "has a slot a statechart cannot pass".to_string())
-                )),
-                Some(reason),
-            ),
-        };
+        let (value, host_only, refused_why) =
+            match value_signature(algorithm, &parsed.imports, callee_base, &own, calls_seeded) {
+                Ok(Some(value)) => (Some(value), None, None),
+                Ok(None) => (None, signature.host_only, None),
+                Err(reason) => (
+                    None,
+                    Some(format!(
+                        "{}: {reason}",
+                        signature
+                            .host_only
+                            .unwrap_or_else(|| "has a slot a statechart cannot pass".to_string())
+                    )),
+                    Some(reason),
+                ),
+            };
         callees.push(StaticCallee {
             alias: import.alias.clone(),
             document_name: parsed.document.name().to_string(),

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The comparison a map's type names as its order (docs/adr/0207, D2): whether
+  the id `a` is walked before the id `b`, which is so exactly when it is the
+  lower one. A map ordered by it is walked lowest id first, the reverse of the
+  order `algorithm_id_after.scxml` gives, so a map built in it from a walk of
+  a map in the other is told from one that kept the order it was put in. It is
+  a strict total order whose ties are equality (D3): no id is lower than
+  itself, a lower of a lower is lower, and of two ids that differ one is the
+  lower. `algorithm_ranked_above.scxml` returns its map in it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="id_before"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="a" type="uint32"/>
+    <sce:param name="b" type="uint32"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="a &lt; b"/>
+  </sce:body>
+</scxml>

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A set an algorithm builds for itself in the order its type names
+  (docs/adr/0207, D6): the ids of `amounts` that hold an amount above zero,
+  put into a set walked highest id first (`After`) in whatever order
+  `amounts` holds them, and the first id a walk of the set meets, which is
+  the highest. The order `amounts` holds its ids in is the order they were
+  put, so the answer is the set's order and not the map's. A put that names
+  no outcome fails on a full set, so the algorithm declares may-fail; the set
+  holds as many ids as the map it is lent by its caller here.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="highest_id"
+       version="1.0">
+  <sce:import kind="algorithm" src="algorithm_id_after.scxml" as="After"/>
+  <sce:signature>
+    <sce:param name="amounts" type="map&lt;uint32, int32&gt;"/>
+    <sce:return type="uint32" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="ids" type="set&lt;uint32, order:After&gt;[5]"/>
+    <sce:foreach in="amounts" item="amount" key="id">
+      <sce:if cond="amount &gt; 0">
+        <sce:put target="ids" key="id"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:var name="highest" type="uint32" init="0"/>
+    <sce:var name="found" type="bool" init="false"/>
+    <sce:foreach in="ids" item="held">
+      <sce:if cond="!found">
+        <sce:assign target="highest" expr="held"/>
+        <sce:assign target="found" expr="true"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:return expr="highest"/>
+  </sce:body>
+</scxml>

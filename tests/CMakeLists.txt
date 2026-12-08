@@ -669,7 +669,8 @@ apply_sce_test_policies(static_datamodel_generated_cpp_test)
 # among them (D12); the table a router keeps by key expression and peer
 # (linkstate_interest) is one, and so is a map walked in the order of the comparison
 # its type names (docs/adr/0207, D8, static_map_key_order), which the Interpreter
-# walks first. A list of texts in a statechart's variable
+# walks first, alone and lent to an algorithm (static_map_key_order_lent). A list of
+# texts in a statechart's variable
 # (docs/adr/0086, section 7.3) is held by the Interpreter, Rust and C11, and the
 # generator refuses it for C++ by name until its own step (static_list_text), and so
 # is a list whose element is a record that holds a list (docs/adr/0108, D13 item 1,
@@ -685,9 +686,9 @@ sce_add_static_scenario_suite(
     FIXTURES ${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel
     NOT_YET_LOWERED static_map static_map_full static_map_record static_map_composite_key static_set
                     static_map_order static_map_take static_map_returned static_map_nested
-                    static_map_list static_map_record_list static_map_key_order linkstate_interest
-                    static_list_text static_print static_lift_version static_record_list_rows
-                    static_map_record_map
+                    static_map_list static_map_record_list static_map_key_order
+                    static_map_key_order_lent linkstate_interest static_list_text static_print
+                    static_lift_version static_record_list_rows static_map_record_map
 )
 # The machines of the target's other tests that no scenario replays: a BasicHTTP
 # send, whose request a scenario has no word for; the hybrid invokes held to which

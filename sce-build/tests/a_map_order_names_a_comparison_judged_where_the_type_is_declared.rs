@@ -5,9 +5,11 @@
 //! the comparison of its key the document imports under that alias, judged by
 //! the `sce-static` checker where the type is declared
 //! (`validation/map-order-comparison`, D2), and the document's use of that
-//! import; refused by name in an algorithm's slot until the step for
-//! algorithms lands it, and by every lane until its own step does
-//! (`generate/unsupported-feature`, D8); lowered for the Interpreter,
+//! import, in an algorithm's parameter, local and return as in a statechart's
+//! variable, a map lent only to a slot whose order is the same comparison
+//! document (D1 and D6); refused by every lane until its own step lands it
+//! (`generate/unsupported-feature`, D8), and in an algorithm until the lane
+//! walks one there ("Order of work", step 7); lowered for the Interpreter,
 //! whose library puts an absent key at the place a binary search under the
 //! comparison finds (D5, "Order of work", step 3); generated for Rust, whose
 //! machine holds the map in the runtime's map of that order, a unit type
@@ -22,12 +24,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sce_build::forge::diagnostic::ToDiagnostics;
-use sce_build::forge::error::{ForgeError, Located};
 use sce_build::forge::event_schema_check::ComposedLowering;
-use sce_build::forge::parser::parse_forge;
 use sce_build::generator::Language;
-use sce_build::DocumentLabel;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -376,44 +374,387 @@ fn an_order_that_names_no_comparison_of_its_key_is_refused_where_it_is_declared(
     );
 }
 
-fn label() -> DocumentLabel<'static> {
-    DocumentLabel {
-        identifier: "probe",
-        diagnostic_label: "probe.scxml",
+/// An algorithm named `name` that imports `imports` (a kind, a file beside it
+/// and an alias), whose `<sce:signature>` holds `signature` and whose body is
+/// `body`.
+fn algorithm_of(name: &str, imports: &[(&str, &str, &str)], signature: &str, body: &str) -> String {
+    let imports: String = imports
+        .iter()
+        .map(|(kind, src, alias)| {
+            format!("\n  <sce:import kind=\"{kind}\" src=\"{src}\" as=\"{alias}\"/>")
+        })
+        .collect();
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="{name}" version="1.0">{imports}
+  <sce:signature>
+    {signature}
+  </sce:signature>
+  <sce:body>
+    {body}
+  </sce:body>
+</scxml>
+"#
+    )
+}
+
+/// The directory of the fixtures of the static datamodel.
+fn fixtures() -> PathBuf {
+    repo_root().join("sce-build/tests/fixtures/static_datamodel")
+}
+
+/// The machine of `scenarios/static_map_key_order_lent.json`: a map walked
+/// highest id first that one algorithm writes in place, a second walks and
+/// answers with a map walked lowest id first, and a third that builds a set
+/// of its own walked highest id first.
+const LENT: &str = "static_map_key_order_lent.scxml";
+
+/// The three algorithms [`LENT`] calls, each naming an order by its own
+/// import of the comparison.
+const LENT_ALGORITHMS: [&str; 3] = [
+    "algorithm_rank_entry.scxml",
+    "algorithm_ranked_above.scxml",
+    "algorithm_highest_id.scxml",
+];
+
+/// docs/adr/0207, D2, D6 and "Order of work", step 7: an algorithm names the
+/// order of a map or a set it holds, in a parameter, a local or its return,
+/// by its own import of the comparison, and each is judged where the slot is
+/// declared by the rule a statechart's variable is held to
+/// (`validation/map-order-comparison`), in the same words: an alias no
+/// algorithm goes by, an import of another kind, an algorithm of another
+/// shape and a comparison of another key.
+#[test]
+fn an_algorithm_names_an_order_by_its_own_import_judged_where_its_slot_is_declared() {
+    // Accepted: a map lent to be written in place, a map lent and a map
+    // returned in another order, and a set local.
+    for file in LENT_ALGORITHMS {
+        let (ok, out) = run(&["check"], &fixtures().join(file));
+        assert!(ok, "{file} is accepted:\n{out}");
+    }
+    let refused = |document: &str, siblings: &[(&str, String)], part: &str| {
+        let (ok, out) = check(document, siblings);
+        assert!(!ok, "expected a refusal holding `{part}`:\n{out}");
+        assert!(
+            out.contains("\"code\":\"validation/map-order-comparison\"")
+                && out.contains("is no comparison of its key")
+                && out.contains(part),
+            "expected validation/map-order-comparison holding `{part}`:\n{out}"
+        );
+    };
+    let before = [("algorithm", "protocol_before.scxml", "Before")];
+    let comparison = || vec![("protocol_before.scxml", protocol_before())];
+    let walked = r#"<sce:return expr="len(held) &gt; 0"/>"#;
+    // A parameter whose order no import goes by.
+    refused(
+        &algorithm_of(
+            "probe",
+            &[],
+            r#"<sce:param name="held" type="set&lt;uint16, order:Before&gt;"/>
+    <sce:return type="bool"/>"#,
+            walked,
+        ),
+        &[],
+        "no algorithm the document imports goes by that alias",
+    );
+    // A parameter whose order is an import of another kind.
+    refused(
+        &algorithm_of(
+            "probe",
+            &[("event-schema", "peer.scxml", "Before")],
+            r#"<sce:param name="held" type="set&lt;uint16, order:Before&gt;"/>
+    <sce:return type="bool"/>"#,
+            walked,
+        ),
+        &[("peer.scxml", peer("peer"))],
+        "not an algorithm",
+    );
+    // A local whose key is not the key its comparison takes.
+    refused(
+        &algorithm_of(
+            "probe",
+            &before,
+            r#"<sce:param name="next" type="uint32"/>
+    <sce:return type="bool"/>"#,
+            r#"<sce:var name="held" type="map&lt;uint32, bool, order:Before&gt;[4]"/>
+    <sce:return expr="has(held, next)"/>"#,
+        ),
+        &comparison(),
+        "its parameter 1 takes no `uint32`",
+    );
+    // A return whose order names an algorithm of three parameters.
+    let three = algorithm(
+        "protocol_before",
+        &[],
+        &["uint16", "uint16", "uint16"],
+        "bool",
+        false,
+        r#"<sce:return expr="true"/>"#,
+    );
+    refused(
+        &algorithm_of(
+            "probe",
+            &before,
+            r#"<sce:return type="set&lt;uint16, order:Before&gt;[4]" may-fail="true"/>"#,
+            r#"<sce:var name="held" type="set&lt;uint16, order:Before&gt;[4]"/>
+    <sce:return expr="held"/>"#,
+        ),
+        &[("protocol_before.scxml", three)],
+        "it takes 3 parameters, and a comparison takes two keys",
+    );
+}
+
+/// The statechart that counts `offered`, a variable of `ty`, by the
+/// algorithm `count_offered.scxml` it imports as `CountOffered`, beside
+/// the imports `imports` (a file beside it and an alias, each an algorithm)
+/// and the variables `more` (an id and a type).
+fn counting(imports: &[(&str, &str)], ty: &str, more: &[(&str, &str)]) -> String {
+    let imports: String = imports
+        .iter()
+        .map(|(src, alias)| {
+            format!("\n  <sce:import kind=\"algorithm\" src=\"{src}\" as=\"{alias}\"/>")
+        })
+        .collect();
+    let more: String = more
+        .iter()
+        .map(|(id, ty)| format!("\n    <data id=\"{id}\" sce:type=\"{}\"/>", escaped(ty)))
+        .collect();
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" initial="s" datamodel="sce-static" name="probe">{imports}
+  <sce:import kind="algorithm" src="count_offered.scxml" as="CountOffered"/>
+  <datamodel>
+    <data id="offered" sce:type="{}"/>{more}
+    <data id="count" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="s">
+    <transition event="count" type="internal">
+      <assign location="count" expr="CountOffered(offered)"/>
+    </transition>
+  </state>
+</scxml>
+"#,
+        escaped(ty)
+    )
+}
+
+/// The algorithm `count_offered`, which imports `imports` and answers how
+/// many keys the set it is lent holds, a set of `slot`.
+fn count_offered(imports: &[(&str, &str, &str)], slot: &str) -> String {
+    algorithm_of(
+        "count_offered",
+        imports,
+        &format!(
+            "<sce:param name=\"held\" type=\"{}\"/>\n    <sce:return type=\"uint32\"/>",
+            escaped(slot)
+        ),
+        r#"<sce:return expr="len(held)"/>"#,
+    )
+}
+
+/// The comparison of two `uint16` keys, the larger first.
+fn protocol_after() -> String {
+    algorithm(
+        "protocol_after",
+        &[],
+        &["uint16", "uint16"],
+        "bool",
+        false,
+        r#"<sce:return expr="a &gt; b"/>"#,
+    )
+}
+
+/// docs/adr/0207, D1 and D6: a statechart lends a map to a slot of its own
+/// order, and the two orders are one when both name one comparison document,
+/// under whatever alias each imports it. A slot ordered by another document,
+/// one ordered by a document the statechart does not import, and a map in
+/// put order where the other side names an order, either way round, are each
+/// refused, the slot's order named as the statechart names the document.
+#[test]
+fn a_map_is_lent_only_to_a_slot_whose_order_is_the_same_comparison_document() {
+    let ordered_slot = || {
+        count_offered(
+            &[("algorithm", "protocol_before.scxml", "Before")],
+            "set<uint16, order:Before>",
+        )
+    };
+    let before = ("protocol_before.scxml", "ProtocolBefore");
+    let after = ("protocol_after.scxml", "ProtocolAfter");
+    // One document under two aliases, `ProtocolBefore` and `Before`.
+    let (ok, out) = check(
+        &counting(&[before], OFFERED, &[]),
+        &[
+            ("protocol_before.scxml", protocol_before()),
+            ("count_offered.scxml", ordered_slot()),
+        ],
+    );
+    assert!(ok, "one comparison document under two aliases:\n{out}");
+    let refused = |document: &str, siblings: &[(&str, String)], part: &str| {
+        let (ok, out) = check(document, siblings);
+        assert!(
+            !ok && out.contains(part),
+            "expected a refusal holding `{part}`:\n{out}"
+        );
+    };
+    // Two documents: the variable is walked the larger first.
+    refused(
+        &counting(
+            &[before, after],
+            "set<uint16, order:ProtocolAfter>[16]",
+            &[("other", "set<uint16, order:ProtocolBefore>[4]")],
+        ),
+        &[
+            ("protocol_before.scxml", protocol_before()),
+            ("protocol_after.scxml", protocol_after()),
+            ("count_offered.scxml", ordered_slot()),
+        ],
+        "and the algorithm takes set<uint16, order:ProtocolBefore>",
+    );
+    // The statechart does not import the slot's comparison at all.
+    refused(
+        &counting(&[], "set<uint16>[16]", &[]),
+        &[
+            ("protocol_before.scxml", protocol_before()),
+            ("count_offered.scxml", ordered_slot()),
+        ],
+        "the statechart does not import that document as an algorithm",
+    );
+    // The variable is in put order and the slot names an order.
+    refused(
+        &counting(
+            &[before],
+            "set<uint16>[16]",
+            &[("other", "set<uint16, order:ProtocolBefore>[4]")],
+        ),
+        &[
+            ("protocol_before.scxml", protocol_before()),
+            ("count_offered.scxml", ordered_slot()),
+        ],
+        "`offered` is of type set<uint16>[16], and the algorithm takes set<uint16, \
+         order:ProtocolBefore>",
+    );
+    // The variable names an order and the slot is in put order.
+    refused(
+        &counting(&[before], OFFERED, &[]),
+        &[
+            ("protocol_before.scxml", protocol_before()),
+            ("count_offered.scxml", count_offered(&[], "set<uint16>")),
+        ],
+        "order:ProtocolBefore>[16], and the algorithm takes set<uint16>",
+    );
+}
+
+/// docs/adr/0207, D6, D8 and "Order of work", step 7: a lane walks a map in
+/// its order in an algorithm in the step that lists it in
+/// `codegen_matrix::ALGORITHM_MAP_ORDER_BACKENDS`. A lane it lists generates
+/// the algorithms and the statechart that lends them its maps; every other
+/// refuses each by name as an unsupported feature: a lane that lowers an
+/// algorithm's map refuses the order, naming this step, where it renders the
+/// algorithm and where it lowers the statechart's call, and a lane that
+/// lowers none refuses the map (docs/adr/0108, "Order of work", step 7).
+#[test]
+fn every_lane_walks_an_ordered_map_in_an_algorithm_or_refuses_it_by_name() {
+    use sce_build::forge::codegen_matrix::{ALGORITHM_MAP_BACKENDS, ALGORITHM_MAP_ORDER_BACKENDS};
+    for &language in Language::ALL {
+        let lane = language.canonical_name();
+        let generate = |path: &Path| {
+            let out_dir = tempfile::tempdir().expect("an output directory");
+            let out_dir = out_dir.path().to_str().expect("a utf-8 path").to_string();
+            let mut args = vec!["generate", "-l", lane, "-o", out_dir.as_str()];
+            if language == Language::Go {
+                args.extend(["--go-module-prefix", "example.test/generated"]);
+            }
+            run(&args, path)
+        };
+        let walks = ALGORITHM_MAP_ORDER_BACKENDS.contains(&language);
+        assert!(
+            !walks || ALGORITHM_MAP_BACKENDS.contains(&language),
+            "{lane} walks an ordered map in an algorithm and lowers no algorithm's map"
+        );
+        let (ok, out) = generate(&fixtures().join(LENT));
+        if walks {
+            assert!(ok, "{lane} lends an ordered map:\n{out}");
+        } else {
+            assert!(!ok, "{lane} lends no ordered map yet:\n{out}");
+            let named = if ALGORITHM_MAP_BACKENDS.contains(&language) {
+                out.contains("a map or a set walked in the order of the comparison its type names")
+                    && out.contains(&format!(
+                        "has no {lane} lowering of the call yet (docs/adr/0207, Order of work, \
+                         step 7)"
+                    ))
+            } else {
+                out.contains(&format!(
+                    "has no {lane} lowering of the call yet (docs/adr/0108, Order of work, step 7)"
+                ))
+            };
+            assert!(
+                out.contains("\"code\":\"generate/unsupported-feature\"") && named,
+                "{lane} refuses the call by name:\n{out}"
+            );
+        }
+        for file in LENT_ALGORITHMS {
+            let (ok, out) = generate(&fixtures().join(file));
+            if walks {
+                assert!(ok, "{lane} generates {file}:\n{out}");
+                continue;
+            }
+            assert!(!ok, "{lane} generates no {file} yet:\n{out}");
+            assert!(
+                out.contains("\"code\":\"generate/unsupported-feature\""),
+                "{lane} refuses {file} as an unsupported feature:\n{out}"
+            );
+            if ALGORITHM_MAP_BACKENDS.contains(&language) {
+                assert!(
+                    out.contains("order:After")
+                        && out.contains(&format!(
+                            "and {lane} does not walk one in an algorithm yet (docs/adr/0207, \
+                             Order of work, step 7)"
+                        )),
+                    "{lane} names the order of {file} and the step:\n{out}"
+                );
+            }
+        }
     }
 }
 
-/// The wire code of the first record `refusal` reports.
-fn code_of(refusal: &Located<ForgeError>) -> String {
-    serde_json::to_value(refusal.error.to_diagnostics()[0].code)
-        .expect("a code serialises")
-        .as_str()
-        .expect("a code is a string")
-        .to_string()
-}
-
-/// docs/adr/0207, D6 and "Order of work", step 7: an ordered map in an
-/// algorithm's parameter or local is refused by name, naming the step that
-/// lands it, so no lowering walks it in the order each key was first put.
+/// docs/adr/0207, D5, D6 and "Order of work", step 7: the Interpreter's
+/// lowering of the statechart installs each algorithm it calls and each
+/// comparison those name, and an algorithm's put into an ordered map hands
+/// the library the function its own import of the comparison is installed
+/// as: the map it is lent to write in place, the map it returns and the set
+/// it builds for itself.
 #[test]
-fn an_ordered_map_in_an_algorithm_is_refused_by_name() {
-    for (param, body) in [
-        ("set<uint16, order:Before>", r#"<sce:return expr="true"/>"#),
-        (
-            "uint16",
-            r#"<sce:var name="held" type="map&lt;uint16, bool, order:Before&gt;[4]"/>
-    <sce:return expr="true"/>"#,
-        ),
+fn the_interpreter_hands_an_algorithms_put_the_comparison_its_import_names() {
+    let fixture = fixtures().join(LENT);
+    let lowered = sce_build::forge::static_js::lower_file(
+        fixture.to_str().expect("a utf-8 path"),
+        Vec::new(),
+    )
+    .unwrap_or_else(|refusal| panic!("static_map_key_order_lent does not lower: {refusal}"));
+    for installed in [
+        "SceStatic.algorithms.id_after = function",
+        "SceStatic.algorithms.id_before = function",
+        "SceStatic.algorithms.rank_entry = function",
+        "SceStatic.algorithms.ranked_above = function",
+        "SceStatic.algorithms.highest_id = function",
     ] {
-        let document = algorithm("probe", &[], &[param], "bool", false, body);
-        let refused = parse_forge(&document, label()).expect_err(param);
-        assert_eq!(code_of(&refused), "generate/unsupported-feature", "{param}");
-        let sentence = refused.to_string();
         assert!(
-            sentence.contains("order:Before")
-                && sentence.contains("walked in the order of the comparison its type names")
-                && sentence.contains("(docs/adr/0207, Order of work, step 7)"),
-            "{param}: {sentence}"
+            lowered.contains(installed),
+            "installed beside the library: no `{installed}` in\n{lowered}"
+        );
+    }
+    for put in [
+        // The map lent in a holder of its bound, put in the lender's order.
+        "order: SceStatic.algorithms.id_after}, __lent0.capacity, ",
+        // The map returned, of two entries, lowest id first.
+        "order: SceStatic.algorithms.id_before}, 2, ",
+        // The set of the algorithm's own, of five keys, highest id first.
+        "set: true, order: SceStatic.algorithms.id_after}, 5, ",
+    ] {
+        assert!(
+            lowered.contains(put),
+            "an algorithm's put names the function of its comparison: no `{put}` \
+             in\n{lowered}"
         );
     }
 }

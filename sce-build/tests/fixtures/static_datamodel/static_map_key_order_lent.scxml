@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15, "A map walked in
+  the order of its keys"; docs/adr/0207, D1 and D6): a map walked in the order
+  of a comparison, lent to an algorithm and taken back from one.
+
+  `ranked` holds an amount at each id and is walked highest id first
+  (`IdAfter`); `amounts` holds the same entries in the order their ids were
+  put; `kept` is walked lowest id first (`IdBefore`). Each algorithm names
+  an order by its own import of the comparison, under a name of its own, and
+  the call holds the two to be one document. `ledger.entry` puts its amount
+  into `amounts` and lends `ranked` to `algorithm_rank_entry.scxml`, which
+  puts the amount in place where the comparison places its id and answers
+  whether the map holds it, false for an id a full map has no room for. `keep`
+  takes into `kept`, whole, the map `algorithm_ranked_above.scxml` returns:
+  the first two entries of `ranked`, in its order, above `least`, held lowest
+  id first. `top` asks `algorithm_highest_id.scxml` for the highest id of
+  `amounts`, which it finds by a set of its own walked highest id first.
+  `raise` moves `least` to 40.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="ranking" datamodel="sce-static" name="static_map_key_order_lent">
+  <sce:import kind="event-schema" src="schema_entry.scxml" as="Entry"/>
+  <sce:import kind="algorithm" src="algorithm_id_after.scxml" as="IdAfter"/>
+  <sce:import kind="algorithm" src="algorithm_id_before.scxml" as="IdBefore"/>
+  <sce:import kind="algorithm" src="algorithm_rank_entry.scxml" as="RankEntry"/>
+  <sce:import kind="algorithm" src="algorithm_ranked_above.scxml" as="RankedAbove"/>
+  <sce:import kind="algorithm" src="algorithm_highest_id.scxml" as="HighestId"/>
+  <datamodel>
+    <data id="ranked" sce:type="map&lt;uint32, int32, order:IdAfter&gt;[4]" sce:direction="out"/>
+    <data id="amounts" sce:type="map&lt;uint32, int32&gt;[5]" sce:direction="out"/>
+    <data id="kept" sce:type="map&lt;uint32, int32, order:IdBefore&gt;[3]" sce:direction="out"/>
+    <data id="stored" sce:type="bool" expr="false" sce:direction="out"/>
+    <data id="highest" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="least" sce:type="int32" expr="10" sce:direction="out"/>
+    <data id="errors" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="ranking">
+    <transition event="ledger.entry" type="internal">
+      <sce:put target="amounts" key="_event.data.id" expr="_event.data.amount"/>
+      <sce:call expr="RankEntry(ranked, _event.data.id, _event.data.amount)" location="stored"/>
+    </transition>
+    <transition event="keep" type="internal">
+      <assign location="kept" expr="RankedAbove(ranked, least)"/>
+    </transition>
+    <transition event="top" type="internal">
+      <assign location="highest" expr="HighestId(amounts)"/>
+    </transition>
+    <transition event="raise" type="internal">
+      <assign location="least" expr="40"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="errors + 1"/>
+    </transition>
+  </state>
+</scxml>

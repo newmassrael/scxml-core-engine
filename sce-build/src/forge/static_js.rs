@@ -1183,6 +1183,12 @@ impl StaticTarget for JsTarget {
     fn lends_maps(&self) -> bool {
         true
     }
+    // ... and one walked in the order of a comparison, the array in that
+    // order, which the algorithm's own puts keep by the function its own
+    // import of the comparison is installed as (docs/adr/0207, D6).
+    fn lends_ordered_maps(&self) -> bool {
+        true
+    }
     // The element that replaces the `<sce:call>` (docs/adr/0108, D6 item 2): a
     // `<script>` that builds the holder of each map the call writes in place,
     // `{map, capacity}` under its placeholder, makes the call, and then writes

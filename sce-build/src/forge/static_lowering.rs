@@ -1821,6 +1821,46 @@ pub(crate) fn lent_map_unlowered(scope: &StaticScope, lane: &str) -> Result<(), 
     }
 }
 
+/// The refusal of a statechart whose scope calls an imported algorithm that
+/// takes or returns a map or a set whose type names the comparison its keys
+/// are walked in, on the lane `lane` (docs/adr/0207, D6 and D8): the map is
+/// lent or taken whole in its order, which a lane lowers in the step that
+/// walks one in an algorithm
+/// ([`crate::forge::codegen_matrix::ALGORITHM_MAP_ORDER_BACKENDS`],
+/// [`StaticTarget::lends_ordered_maps`]). The one refusal every lane that
+/// does not asks where its lowering of a `sce-static` document begins, as
+/// [`lent_map_unlowered`] is, so that no adapter hands an algorithm a map of
+/// an order its unit does not walk. The caller asks whether its lane lends
+/// one; this answers for the scope. `Ok` for a scope that lends no such map
+/// and takes none back.
+pub(crate) fn lent_map_order_unlowered(
+    scope: &StaticScope,
+    lane: &str,
+) -> Result<(), GenerateError> {
+    let ordered = scope.callees.iter().find_map(|callee| {
+        let value = callee.value.as_ref()?;
+        value
+            .params
+            .iter()
+            .chain(value.ret.as_ref())
+            .find_map(|slot| match slot {
+                StaticSlot::Map(map) if map.ty.ordered_map().is_some() => Some((callee, map)),
+                _ => None,
+            })
+    });
+    match ordered {
+        Some((callee, map)) => Err(GenerateError::unsupported(format!(
+            "`{}(…)`: an imported algorithm that takes or returns {}, a map or a set walked \
+             in the order of the comparison its type names, has no {lane} lowering of the call \
+             yet ({})",
+            callee.alias,
+            map.ty.as_attr(),
+            crate::forge::value_type::MAP_ORDER_SLOT_LANDING
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// How much of the calls of an imported algorithm that returns a text or a
 /// byte string, or takes a byte string, a lane lowers (docs/adr/0184;
 /// docs/adr/0187, D3): what [`text_call_unlowered`] refuses the rest of by
@@ -3001,6 +3041,22 @@ pub trait StaticTarget {
         self.expr_target()
             .language()
             .is_some_and(|lang| ALGORITHM_MAP_BACKENDS.contains(&lang))
+    }
+    /// Whether this target lends an imported algorithm a map or a set whose
+    /// type names the comparison its keys are walked in, and takes one back
+    /// (docs/adr/0207, D6): the algorithm walks the map in the order its
+    /// caller holds it in, so the adapter names the map's type with its
+    /// order. A target that does not refuses the document that makes such a
+    /// call by name ([`lent_map_order_unlowered`]). A generated backend
+    /// answers by
+    /// [`crate::forge::codegen_matrix::ALGORITHM_MAP_ORDER_BACKENDS`], the
+    /// list its algorithm's own lowering of an ordered map is held to; the
+    /// Interpreter, which is no [`Language`], answers for itself.
+    fn lends_ordered_maps(&self) -> bool {
+        use crate::forge::codegen_matrix::ALGORITHM_MAP_ORDER_BACKENDS;
+        self.expr_target()
+            .language()
+            .is_some_and(|lang| ALGORITHM_MAP_ORDER_BACKENDS.contains(&lang))
     }
     /// Which calls of an imported algorithm that returns a text or a byte
     /// string, or takes a byte string, this target lowers
@@ -11814,6 +11870,11 @@ pub fn lower(
     // for a map slot; each lane's entry asks it first ([`lent_map_unlowered`]).
     if !target.lends_maps() {
         lent_map_unlowered(&scope, lang)?;
+    }
+    // ... and a map walked in the order of a comparison, of a target that
+    // lends a map and none in an order yet ([`lent_map_order_unlowered`]).
+    if !target.lends_ordered_maps() {
+        lent_map_order_unlowered(&scope, lang)?;
     }
     // Asked again, as the map refusal above is, of a target lowered on its own
     // ([`text_call_unlowered`]).

@@ -1049,6 +1049,12 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheInterpreterDoesWha
     EXPECT_NE(std::find(replayed.begin(), replayed.end(), "static_map_key_order"), replayed.end())
         << "static_map_key_order was not replayed: a map walked in the order of a comparison has no lowering "
         << "for the Interpreter";
+    // ... and such a map lent to an algorithm that writes it in place, returned by one in another
+    // order and built by one for itself (docs/adr/0207, D6): the algorithm's put is handed the
+    // function of the comparison its own import names.
+    EXPECT_NE(std::find(replayed.begin(), replayed.end(), "static_map_key_order_lent"), replayed.end())
+        << "static_map_key_order_lent was not replayed: an algorithm that walks a map in the order of a "
+        << "comparison has no lowering for the Interpreter";
     // ... and a list of texts (docs/adr/0086, section 7.3), an array of strings each held to its
     // element's bound, alone and beside the table a router keeps by key expression and by peer
     // (docs/adr/0108, D12), whose purge keeps the key expressions it empties in one.

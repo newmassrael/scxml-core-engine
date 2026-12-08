@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A map lent in one order and a map returned in another (docs/adr/0207, D6;
+  docs/adr/0108, D5): `ranked` is walked highest id first (`After`), and the
+  first two of its entries whose amount is above `least` are kept in a map
+  walked lowest id first (`Before`). The two it keeps are the two highest ids
+  above `least`, which a walk in the order the ids were put would not find,
+  and the map returned holds the lower of them first, which the order they
+  were put into it is not. A map return declares may-fail; no put here fails,
+  since a third is never made.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="ranked_above"
+       version="1.0">
+  <sce:import kind="algorithm" src="algorithm_id_after.scxml" as="After"/>
+  <sce:import kind="algorithm" src="algorithm_id_before.scxml" as="Before"/>
+  <sce:signature>
+    <sce:param name="ranked" type="map&lt;uint32, int32, order:After&gt;"/>
+    <sce:param name="least" type="int32"/>
+    <sce:return type="map&lt;uint32, int32, order:Before&gt;[2]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="kept" type="map&lt;uint32, int32, order:Before&gt;[2]"/>
+    <sce:foreach in="ranked" item="amount" key="id">
+      <sce:if cond="amount &gt; least &amp;&amp; len(kept) &lt; 2">
+        <sce:put target="kept" key="id" expr="amount"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:return expr="kept"/>
+  </sce:body>
+</scxml>

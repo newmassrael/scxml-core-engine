@@ -6785,6 +6785,47 @@ impl AlgorithmModel {
         self.first_held(|ty| ty.map_key().is_some())
     }
 
+    /// The first parameter, local or return whose type holds a map or a set
+    /// that names the comparison its keys are walked in (docs/adr/0207, D1),
+    /// at any depth, named as [`Self::first_map`] names a map, with its type:
+    /// what a lane that walks no algorithm's map in an order refuses it by
+    /// ([`crate::forge::codegen_matrix::ALGORITHM_MAP_ORDER_BACKENDS`]). `None`
+    /// for an algorithm that holds none.
+    pub fn first_ordered_map(&self) -> Option<(&str, &AlgorithmValueType)> {
+        self.first_held(|ty| ty.ordered_map().is_some())
+    }
+
+    /// Each type the algorithm declares a value of, with the element that
+    /// declares it: each parameter's, each local's and its return's, in that
+    /// order. What a rule of a type is judged at, where the rule reads the
+    /// algorithm's imports and so cannot be judged where the type is read
+    /// ([`crate::forge::map_order::check_algorithm`]).
+    pub fn declared_types(&self) -> Vec<(String, &AlgorithmValueType)> {
+        let params = self
+            .signature
+            .params
+            .iter()
+            .map(|p| (format!("<sce:param name=\"{}\">", p.name), &p.sce_type));
+        let locals = self
+            .body_bindings()
+            .into_iter()
+            .filter_map(|binding| match binding {
+                AlgorithmBinding::Local { name, sce_type } => {
+                    Some((format!("<sce:var name=\"{name}\">"), sce_type))
+                }
+                AlgorithmBinding::ForeachItem { .. }
+                | AlgorithmBinding::ForeachKey { .. }
+                | AlgorithmBinding::RecordLocal { .. }
+                | AlgorithmBinding::UnionLocal { .. } => None,
+            });
+        let returned = self
+            .signature
+            .return_type
+            .iter()
+            .map(|ty| ("<sce:return>".to_string(), ty));
+        params.chain(locals).chain(returned).collect()
+    }
+
     /// The first decimal the algorithm holds, at any depth of a parameter, a
     /// local or its return, named as [`Self::first_map`] names a map, with its
     /// type: what a lane that serves no decimal refuses it by (docs/adr/0162,

@@ -223,6 +223,11 @@ fn every_fixture_is_lowered_or_refused_by_name() {
         // search under the comparison's function (docs/adr/0207, "Order of
         // work", step 3).
         "static_map_key_order",
+        // ... and such a map lent to an algorithm that writes it in place,
+        // returned by one in another order and built by one for itself, each
+        // put handed the function of the comparison the algorithm's own
+        // import names (docs/adr/0207, D6).
+        "static_map_key_order_lent",
         // ... and a list of texts, an array of strings each held to its
         // element's bound (docs/adr/0086, section 7.3), alone and beside the
         // table a router keeps by key expression and by peer.

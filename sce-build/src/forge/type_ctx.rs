@@ -1524,21 +1524,33 @@ fn value_sig(callee: &StaticCallee, nothing: Option<InferredType>) -> Option<Fun
 }
 
 /// Whether the map or set `held` has the entries of the map or set `slot`: the
-/// same constructor, and a key and a value of the same type ([`same_type`]),
-/// whatever bound either states on itself ([`StaticScope::map_argument`]).
+/// same constructor, a key and a value of the same type ([`same_type`]), and
+/// one order (docs/adr/0207, D1: a map is taken whole only into a place of its
+/// own order, and lent only to a slot of it), whatever bound either states on
+/// itself ([`StaticScope::map_argument`]). The slot names its order by the
+/// alias the statechart imports the comparison's document under
+/// (`crate::forge::static_imports`), so one alias is one comparison.
 fn same_entries(held: &AlgorithmValueType, slot: &AlgorithmValueType) -> bool {
     match (held, slot) {
         (
-            AlgorithmValueType::Map { key, value, .. },
+            AlgorithmValueType::Map {
+                key, value, order, ..
+            },
             AlgorithmValueType::Map {
                 key: slot_key,
                 value: slot_value,
+                order: slot_order,
                 ..
             },
-        ) => same_type(key, slot_key) && same_type(value, slot_value),
-        (AlgorithmValueType::Set { key, .. }, AlgorithmValueType::Set { key: slot_key, .. }) => {
-            same_type(key, slot_key)
-        }
+        ) => same_type(key, slot_key) && same_type(value, slot_value) && order == slot_order,
+        (
+            AlgorithmValueType::Set { key, order, .. },
+            AlgorithmValueType::Set {
+                key: slot_key,
+                order: slot_order,
+                ..
+            },
+        ) => same_type(key, slot_key) && order == slot_order,
         _ => false,
     }
 }

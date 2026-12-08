@@ -56,7 +56,11 @@
 //! A map or a set (docs/adr/0108, D5) is what a statechart holds one as
 //! ([`crate::forge::static_js`]): the array of its entries in the order their
 //! keys were first put, `[key, value]` of a map and the key of a set, read by
-//! `len`, `has` and `m[k]` through the library, and never changed in place. A
+//! `len`, `has` and `m[k]` through the library, and never changed in place.
+//! One whose type names the comparison its keys are walked in (docs/adr/0207,
+//! D1 and D6) is the array in that order: a put hands the library the function
+//! the body's own import of the comparison is installed as, and the library
+//! places an absent key by it, as it does for a statechart. A
 //! local starts as the empty array and a `<sce:put>`, a `<sce:remove>` and a
 //! `<sce:clear>` write it again, a put held to the bound the local states. A
 //! parameter lent to be read is the caller's array itself, which nothing
@@ -390,6 +394,16 @@ impl Imports {
             .and_then(|context| context.record.as_ref())
     }
 
+    /// What the algorithm the import `alias` names is installed as: the
+    /// function a put into a map whose order is that alias hands the library
+    /// (docs/adr/0207, D5). `None` for an alias no callable algorithm goes by.
+    fn comparison(&self, alias: &str) -> Option<String> {
+        self.contexts
+            .iter()
+            .find(|context| context.alias == alias && context.is_callable_algorithm())
+            .map(|context| context.qualified_call.clone())
+    }
+
     /// Why the schema the import `alias` names is no record an algorithm holds
     /// yet, when its field is a composition ([`ImportContext::record_composed`]).
     fn record_composed(&self, alias: &str) -> Option<&str> {
@@ -681,16 +695,15 @@ impl Body<'_> {
     }
 
     /// The map or set `target` a `<sce:put>`, a `<sce:remove>` or a
-    /// `<sce:clear>` writes (docs/adr/0108, D5): its place, the type the
-    /// library reads it by ([`crate::forge::static_js::map_descriptor`]), and
-    /// the most entries it holds. Only a local and an `inout` parameter are
-    /// written, which the parser held every such statement to; any other name
-    /// is refused here all the same rather than written.
+    /// `<sce:clear>` writes (docs/adr/0108, D5): its place and the most
+    /// entries it holds. Only a local and an `inout` parameter are written,
+    /// which the parser held every such statement to; any other name is
+    /// refused here all the same rather than written.
     fn map_written(
         &self,
         element: &str,
         target: &str,
-    ) -> Result<(crate::forge::value_path::Place, String, &str), ForgeError> {
+    ) -> Result<(crate::forge::value_path::Place, &str), ForgeError> {
         let capacity = self
             .maps
             .get(target)
@@ -714,17 +727,54 @@ impl Body<'_> {
                     format!("{element}, whose target this build did not type"),
                 )
             })?;
-        let descriptor = crate::forge::static_js::map_descriptor(&place, self.ctx.value_scope)
-            .ok_or_else(|| {
-                refusal(
-                    self.algorithm,
-                    format!(
-                        "{element}, whose key of type `{}` has no ecmascript spelling",
-                        place.ty
-                    ),
-                )
-            })?;
-        Ok((place, descriptor, capacity))
+        Ok((place, capacity))
+    }
+
+    /// The type the library reads the map or set at `place` by where a
+    /// `<sce:remove>` or a `<sce:clear>` writes it
+    /// ([`crate::forge::static_js::map_descriptor`]): its key, and no order,
+    /// since a remove finds its key by the key's text and calls no comparison
+    /// (docs/adr/0207, D4).
+    fn read_descriptor(
+        &self,
+        element: &str,
+        place: &crate::forge::value_path::Place,
+    ) -> Result<String, ForgeError> {
+        crate::forge::static_js::map_descriptor(place, self.ctx.value_scope).ok_or_else(|| {
+            refusal(
+                self.algorithm,
+                format!(
+                    "{element}, whose key of type `{}` has no ecmascript spelling",
+                    place.ty
+                ),
+            )
+        })
+    }
+
+    /// The type the library reads the map or set at `place` by where a
+    /// `<sce:put>` writes it ([`crate::forge::static_js::put_descriptor`],
+    /// docs/adr/0207, D5 and D6): for one whose type names the comparison its
+    /// keys are walked in, its key and the function that comparison is
+    /// installed as, which this body's own import of it names, so a put of an
+    /// absent key places it where a statechart that holds the map would.
+    fn put_descriptor(
+        &self,
+        element: &str,
+        place: &crate::forge::value_path::Place,
+    ) -> Result<String, ForgeError> {
+        crate::forge::static_js::put_descriptor(place, self.ctx.value_scope, &|alias| {
+            self.imports.comparison(alias)
+        })
+        .ok_or_else(|| {
+            refusal(
+                self.algorithm,
+                format!(
+                    "{element}, whose key of type `{}` has no ecmascript spelling, or whose \
+                     order names no algorithm this body imports",
+                    place.ty
+                ),
+            )
+        })
     }
 
     /// `written`, a key or a value of type `ty` an `<sce:put>` or an
@@ -1265,7 +1315,8 @@ impl Body<'_> {
             } => {
                 let map = target.trim();
                 let element = format!("<sce:put target=\"{map}\">");
-                let (place, descriptor, capacity) = self.map_written(&element, map)?;
+                let (place, capacity) = self.map_written(&element, map)?;
+                let descriptor = self.put_descriptor(&element, &place)?;
                 let key_place = place.map_key().ok_or_else(|| {
                     refusal(
                         self.algorithm,
@@ -1305,7 +1356,8 @@ impl Body<'_> {
             } => {
                 let map = target.trim();
                 let element = format!("<sce:remove target=\"{map}\">");
-                let (place, descriptor, _) = self.map_written(&element, map)?;
+                let (place, _) = self.map_written(&element, map)?;
+                let descriptor = self.read_descriptor(&element, &place)?;
                 let key_place = place.map_key().ok_or_else(|| {
                     refusal(
                         self.algorithm,
@@ -1324,7 +1376,10 @@ impl Body<'_> {
             }
             AlgorithmStmt::Clear { target, .. } => {
                 let map = target.trim();
-                self.map_written(&format!("<sce:clear target=\"{map}\">"), map)?;
+                let element = format!("<sce:clear target=\"{map}\">");
+                let (place, _) = self.map_written(&element, map)?;
+                // Held to a key the library reads, as a put and a remove are.
+                self.read_descriptor(&element, &place)?;
                 format!("{map} = [];")
             }
             // The body goes on only where the condition holds, and fails
@@ -2054,6 +2109,63 @@ mod tests {
         ] {
             assert!(function.contains(&part), "`{part}` in {function}");
         }
+    }
+
+    /// The function the fixture algorithm `file` lowers to, judged and lowered
+    /// from beside the documents it imports.
+    fn lowered_fixture(file: &str) -> String {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/static_datamodel");
+        let text = std::fs::read_to_string(dir.join(file)).expect("read the algorithm");
+        let stem = file.trim_end_matches(".scxml");
+        let parsed = crate::forge::parser::parse_forge_with_imports(
+            &text,
+            crate::DocumentLabel::symmetric(stem),
+        )
+        .unwrap_or_else(|e| panic!("{file} does not parse: {e:?}"))
+        .expect("an algorithm document");
+        let ForgeDocument::Algorithm(algorithm) = &parsed.document else {
+            panic!("{file} is not an algorithm");
+        };
+        let imports = Imports::resolve(&algorithm.name, &parsed.imports, &dir)
+            .unwrap_or_else(|e| panic!("the imports of {file} resolve: {e}"));
+        judge(algorithm, &imports).unwrap_or_else(|e| panic!("the body of {file} is judged: {e}"));
+        lower(algorithm, &imports).unwrap_or_else(|e| panic!("{file} lowers: {e}"))
+    }
+
+    /// docs/adr/0207, D4, D5 and D6: a put into a map or a set whose type
+    /// names its order is handed the function the comparison is installed as,
+    /// found by the algorithm's own import of it, after the key in the
+    /// descriptor the library reads the map by: a map lent to be written in
+    /// place, a map the algorithm returns and a set it builds for itself. A
+    /// put into a map of the put order names none, and neither does a read.
+    #[test]
+    fn a_put_into_an_ordered_map_is_handed_the_function_its_import_names() {
+        let lent = lowered_fixture("algorithm_rank_entry.scxml");
+        let put = "{ var __wrote = SceStatic.mapPut(ranked, {key: 'integer', order: \
+                   SceStatic.algorithms.id_after}, __lent0.capacity, id, amount); ranked = \
+                   __wrote.map; stored = __wrote.outcome; }";
+        assert!(lent.contains(put), "`{put}` in {lent}");
+
+        let returned = lowered_fixture("algorithm_ranked_above.scxml");
+        let put = "kept = SceStatic.mapPutOrFail(kept, {key: 'integer', order: \
+                   SceStatic.algorithms.id_before}, 2, id, amount);";
+        assert!(returned.contains(put), "`{put}` in {returned}");
+        assert!(
+            !returned.contains("SceStatic.algorithms.id_after"),
+            "a map that is only walked is handed no comparison: {returned}"
+        );
+
+        let built = lowered_fixture("algorithm_highest_id.scxml");
+        let put = "ids = SceStatic.mapPutOrFail(ids, {key: 'integer', set: true, order: \
+                   SceStatic.algorithms.id_after}, 5, id);";
+        assert!(built.contains(put), "`{put}` in {built}");
+
+        let unordered = lowered_fixture("algorithm_amounts_above.scxml");
+        assert!(
+            unordered.contains("SceStatic.mapPutOrFail(kept, {key: 'integer'}, 2, id, amount);"),
+            "a map of the put order names no comparison: {unordered}"
+        );
     }
 
     /// A construct with no lowering yet is named, and the algorithm is not

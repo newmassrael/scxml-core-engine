@@ -4818,8 +4818,11 @@ impl<'a> Judge<'a> {
             let alias = ordered.comparison;
             self.read.borrow_mut().insert(alias.to_string());
             let why = match self.scope.callees.iter().find(|c| c.alias == alias) {
-                None => Some("no algorithm the document imports goes by that alias".to_string()),
-                Some(callee) => comparison_refusal(callee, ordered.key),
+                None => Some(crate::forge::map_order::UNIMPORTED.to_string()),
+                Some(callee) => crate::forge::map_order::refusal(
+                    &comparison_of(callee, ordered.key),
+                    ordered.key,
+                ),
             };
             if let Some(why) = why {
                 let value = spelling
@@ -4830,13 +4833,7 @@ impl<'a> Judge<'a> {
                         element,
                         attr: "sce:type".into(),
                         value,
-                        rule: format!(
-                            "`{alias}`, the order of `{}`, is no comparison of its key `{}`: \
-                             {why}; a comparison is an algorithm the document imports that takes \
-                             two keys of the key's type, answers bool, declares no may-fail and \
-                             writes no slot in place (docs/adr/0207, D2)",
-                            ordered.map, ordered.key
-                        ),
+                        rule: crate::forge::map_order::rule(alias, ordered.map, ordered.key, &why),
                     }
                     .into(),
                     self.diag_label,
@@ -8942,71 +8939,45 @@ impl<'a> Judge<'a> {
     }
 }
 
-/// Why the callee a map's order names is no comparison of the key `key`
-/// (docs/adr/0207, D2), or `None` for one that is: an algorithm the
-/// statechart calls that takes two keys of the key's type, each parameter
-/// holding the longest text the key holds, answers `bool`, declares no
-/// may-fail and writes no slot in place. That it orders the keys totally is
-/// the obligation its proof discharges (D3), not this judgment.
-fn comparison_refusal(
-    callee: &crate::forge::type_ctx::StaticCallee,
+/// What a statechart reads of the callee a map's order names, as the
+/// comparison of the key `key` (docs/adr/0207, D2,
+/// [`crate::forge::map_order::refusal`]). An algorithm that takes or returns a
+/// record, a list, a map or an enum states its slots in the statechart's
+/// reading of them, one of scalars only as scalars, and one with a slot a
+/// statechart cannot pass states why. A slot written in place is a map's,
+/// which is no key: the parameters' types refuse it.
+fn comparison_of<'a>(
+    callee: &'a crate::forge::type_ctx::StaticCallee,
     key: &crate::forge::model::AlgorithmValueType,
-) -> Option<String> {
+) -> crate::forge::map_order::Comparison<'a> {
+    use crate::forge::map_order::ComparisonSlots;
     use crate::forge::model::SceType;
     use crate::forge::type_ctx::StaticSlot;
-    if !callee.kind.is_algorithm() {
-        return Some(format!(
-            "it is imported as a {}, not an algorithm",
-            callee.kind.forge_kind()
-        ));
-    }
-    if callee.may_fail {
-        return Some("it declares may-fail".to_string());
-    }
-    // An algorithm that takes or returns a record, a list, a map or an enum
-    // states its slots in the statechart's reading of them, one of scalars
-    // only as scalars, and one with a slot a statechart cannot pass states
-    // none. A slot written in place is a map's, which is no key: the
-    // parameters' types refuse it.
-    let (params, ret) = match (&callee.value, &callee.host_only) {
-        (Some(value), _) => (value.params.clone(), value.ret.clone()),
-        (None, Some(why)) => return Some(format!("no statechart calls it: {why}")),
-        (None, None) => (
-            callee
+    let slots = match (&callee.value, &callee.host_only) {
+        (Some(value), _) => Ok(ComparisonSlots {
+            takes_key: value
                 .params
                 .iter()
-                .cloned()
-                .map(StaticSlot::Scalar)
-                .collect::<Vec<_>>(),
-            callee.ret.clone().map(StaticSlot::Scalar),
-        ),
+                .map(|slot| slot_holds_key(slot, key))
+                .collect(),
+            answers_bool: value.ret == Some(StaticSlot::Scalar(SceType::Bool)),
+        }),
+        (None, Some(why)) => Err(format!("no statechart calls it: {why}")),
+        (None, None) => Ok(ComparisonSlots {
+            takes_key: callee
+                .params
+                .iter()
+                .map(|taken| key.scalar() == Some(taken))
+                .collect(),
+            answers_bool: callee.ret == Some(SceType::Bool),
+        }),
     };
-    if params.len() != 2 {
-        return Some(format!(
-            "it takes {} parameters, and a comparison takes two keys",
-            params.len()
-        ));
+    crate::forge::map_order::Comparison {
+        other_kind: (!callee.kind.is_algorithm()).then(|| callee.kind.forge_kind().to_string()),
+        may_fail: callee.may_fail,
+        slots,
+        param_bounds: &callee.param_bounds,
     }
-    if ret != Some(StaticSlot::Scalar(SceType::Bool)) {
-        return Some("it answers no bool".to_string());
-    }
-    if let Some(at) = params.iter().position(|slot| !slot_holds_key(slot, key)) {
-        return Some(format!("its parameter {} takes no `{key}`", at + 1));
-    }
-    let longest = key.stated_outer_bound().map(|bound| bound.max);
-    for (at, bound) in callee.param_bounds.iter().enumerate() {
-        let Some(bound) = bound else {
-            continue;
-        };
-        if !matches!(longest, Some(longest) if longest <= bound.max) {
-            return Some(format!(
-                "its parameter {} holds at most {} bytes, and a key of `{key}` may hold more",
-                at + 1,
-                bound.max
-            ));
-        }
-    }
-    None
 }
 
 /// Whether the parameter `slot` of an algorithm takes a key of the type

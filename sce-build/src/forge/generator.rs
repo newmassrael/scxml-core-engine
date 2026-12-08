@@ -46111,11 +46111,7 @@ fn reject_map_in_unsupported_lang(
     let Some((name, ty)) = m.first_map() else {
         return Ok(());
     };
-    let held = if name == "return" {
-        format!("a return of {}", ty.as_attr())
-    } else {
-        format!("`{name}` of {}", ty.as_attr())
-    };
+    let held = algorithm_held(name, ty);
     Err(GenerateError::unsupported_at(
         format!(
             "algorithm '{}' holds {held}, and {} does not lower a map or a set in an algorithm \
@@ -46123,6 +46119,51 @@ fn reject_map_in_unsupported_lang(
             m.name,
             lang.canonical_name(),
             crate::forge::value_type::MAP_LANDING
+        ),
+        m.source_location.clone(),
+    )
+    .into())
+}
+
+/// What a refusal says an algorithm holds: the parameter or local `name` of
+/// the type `ty`, or its return where `name` is `"return"`, as
+/// [`AlgorithmModel::first_map`] and its kin name it.
+fn algorithm_held(name: &str, ty: &AlgorithmValueType) -> String {
+    if name == "return" {
+        format!("a return of {}", ty.as_attr())
+    } else {
+        format!("`{name}` of {}", ty.as_attr())
+    }
+}
+
+/// docs/adr/0207, D6 and D8: an algorithm that holds a map or a set whose type
+/// names the comparison its keys are walked in generates only on a backend
+/// that walks one in an algorithm
+/// ([`crate::forge::codegen_matrix::ALGORITHM_MAP_ORDER_BACKENDS`]); on any
+/// other it is refused by name, naming the step that lands the lowering lane
+/// by lane, before any statement of its body is lowered, so that no lane walks
+/// it in the order each key was first put. A backend that lowers no
+/// algorithm's map has refused the map itself first
+/// ([`reject_map_in_unsupported_lang`]).
+fn reject_map_order_in_unsupported_lang(
+    m: &AlgorithmModel,
+    lang: crate::generator::Language,
+) -> Result<(), ForgeError> {
+    use crate::forge::codegen_matrix::ALGORITHM_MAP_ORDER_BACKENDS;
+    if ALGORITHM_MAP_ORDER_BACKENDS.contains(&lang) {
+        return Ok(());
+    }
+    let Some((name, ty)) = m.first_ordered_map() else {
+        return Ok(());
+    };
+    let held = algorithm_held(name, ty);
+    Err(GenerateError::unsupported_at(
+        format!(
+            "algorithm '{}' holds {held}, a map or a set walked in the order of the comparison \
+             its type names, and {} does not walk one in an algorithm yet ({})",
+            m.name,
+            lang.canonical_name(),
+            crate::forge::value_type::MAP_ORDER_SLOT_LANDING
         ),
         m.source_location.clone(),
     )
@@ -46146,11 +46187,7 @@ fn reject_enum_list_in_unsupported_lang(
     let Some((name, ty)) = m.first_enum_list() else {
         return Ok(());
     };
-    let held = if name == "return" {
-        format!("a return of {}", ty.as_attr())
-    } else {
-        format!("`{name}` of {}", ty.as_attr())
-    };
+    let held = algorithm_held(name, ty);
     let served: Vec<&'static str> = ALGORITHM_ENUM_LIST_BACKENDS
         .iter()
         .map(|candidate| candidate.canonical_name())
@@ -55315,6 +55352,7 @@ fn render_algorithm(
     reject_may_fail_in_unsupported_lang(m, lang)?;
     reject_union_in_unsupported_lang(m, lang)?;
     reject_map_in_unsupported_lang(m, lang)?;
+    reject_map_order_in_unsupported_lang(m, lang)?;
     reject_enum_list_in_unsupported_lang(m, lang)?;
     reject_text_buffer_in_unsupported_lang(m, lang)?;
     let l = LangCtx::new(lang, imports);
