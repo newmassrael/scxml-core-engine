@@ -668,7 +668,7 @@ pub fn step_values(model: &RecordedModel, trace: &RunTrace) -> Result<Written, S
                             at,
                             format!(
                                 "the event {event} with the data {} is no event of the model",
-                                said_json(said.data.as_ref())
+                                said.data.as_ref().unwrap_or(&Value::Null)
                             ),
                         ))
                     }
@@ -697,7 +697,8 @@ pub fn step_values(model: &RecordedModel, trace: &RunTrace) -> Result<Written, S
         let mut calls = Vec::with_capacity(said.called.len());
         for call in &said.called {
             let tag = document_model::call_tag(&call.name);
-            match observed::saved_variant(&model.types.call, &tag, call.arguments.as_ref())
+            let arguments = call.arguments.clone().map(Value::Object);
+            match observed::saved_variant(&model.types.call, &tag, arguments.as_ref())
                 .map_err(|why| format!("the type the model gives its calls holds {why}"))?
             {
                 Some((value, found)) => {

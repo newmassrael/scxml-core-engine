@@ -341,19 +341,18 @@ fn variant_value(ty: &Snowcat, tag: &str, data: Option<&Value>) -> Result<Option
     variant_in(ty, tag, data, Form::Observed, &mut Found::default())
 }
 
-/// The value of the variant `tag` of the type `ty` that carries `fields`
-/// in the saved form, as [`variant_value`] reads it, and what writing it
-/// found: an event a step of a run trace took, or a call of the host it made
-/// (docs/adr/0156, D17).
+/// The value of the variant `tag` of the type `ty` that carries `data`, one
+/// value in the saved form, as [`variant_value`] reads it, and what writing
+/// it found: an event a step of a run trace took, with its data, or a call of
+/// the host it made, with the object of its arguments (docs/adr/0156, D17 and
+/// the amendment of 2026-12-09).
 pub fn saved_variant(
     ty: &Snowcat,
     tag: &str,
-    fields: Option<&serde_json::Map<String, Value>>,
+    data: Option<&Value>,
 ) -> Result<Option<(String, Found)>, String> {
     let mut found = Found::default();
-    let data = fields.map(|fields| Value::Object(fields.clone()));
-    variant_in(ty, tag, data.as_ref(), Form::Saved, &mut found)
-        .map(|value| value.map(|v| (v, found)))
+    variant_in(ty, tag, data, Form::Saved, &mut found).map(|value| value.map(|v| (v, found)))
 }
 
 fn variant_in(
@@ -1293,15 +1292,33 @@ mod tests {
     }
 
     /// An event or a call of a run trace is the variant its tag names, with
-    /// the data or the arguments in the saved form. Turns red if data are
-    /// read for a variant that carries none, or none for one that carries a
-    /// record.
+    /// the data or the arguments in the saved form; an event's data one
+    /// value, a record's fields or the value itself. Turns red if data are
+    /// read for a variant that carries none, none for one that carries a
+    /// value, or a value of the saved form is written as another.
     #[test]
     fn a_saved_variant_carries_its_data_in_the_saved_form() {
-        let ty = parse_type("Ev_go({amount: Int}) | Ev_stop(UNIT)").expect("a type");
+        let ty =
+            parse_type("Ev_count(Int) | Ev_go({amount: Int}) | Ev_stop(UNIT)").expect("a type");
         let amount = json!({"amount": "4294967296"});
         assert_eq!(
-            saved_variant(&ty, "Ev_go", amount.as_object()),
+            saved_variant(&ty, "Ev_count", Some(&json!("4294967296"))),
+            Ok(Some((
+                r#"Variant("Ev_count", 4294967296)"#.to_string(),
+                Found { past_tlc: true }
+            )))
+        );
+        assert_eq!(
+            saved_variant(&ty, "Ev_count", Some(&json!(3))),
+            Ok(Some((
+                r#"Variant("Ev_count", 3)"#.to_string(),
+                Found::default()
+            )))
+        );
+        assert_eq!(saved_variant(&ty, "Ev_count", None), Ok(None));
+        assert_eq!(saved_variant(&ty, "Ev_count", Some(&json!(true))), Ok(None));
+        assert_eq!(
+            saved_variant(&ty, "Ev_go", Some(&amount)),
             Ok(Some((
                 r#"Variant("Ev_go", [amount |-> 4294967296])"#.to_string(),
                 Found { past_tlc: true }
@@ -1315,7 +1332,7 @@ mod tests {
             )))
         );
         assert_eq!(saved_variant(&ty, "Ev_go", None), Ok(None));
-        assert_eq!(saved_variant(&ty, "Ev_stop", amount.as_object()), Ok(None));
+        assert_eq!(saved_variant(&ty, "Ev_stop", Some(&amount)), Ok(None));
         assert_eq!(saved_variant(&ty, "Ev_other", None), Ok(None));
     }
 }

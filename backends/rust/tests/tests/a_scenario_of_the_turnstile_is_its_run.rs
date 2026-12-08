@@ -107,11 +107,12 @@ fn replay_on<P: StatePolicy>(policy: P, name: &str, inputs: &[Input]) -> RunTrac
         match input.kind {
             InputKind::Arrive => {
                 // docs/adr/0156, D17: the event carries the data the scenario
-                // gives it, its fields in the saved form, the JSON its delivery
+                // gives it, one value in the saved form, the JSON its delivery
                 // reads; one that carries none is given none.
-                let data = input.data.as_ref().map_or_else(String::new, |fields| {
-                    serde_json::Value::Object(fields.clone()).to_string()
-                });
+                let data = input
+                    .data
+                    .as_ref()
+                    .map_or_else(String::new, serde_json::Value::to_string);
                 engine.raise_external_by_name(&input.event, &data);
                 engine.tick();
             }

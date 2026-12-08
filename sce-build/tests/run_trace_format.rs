@@ -110,6 +110,12 @@ fn corpus() -> Vec<(&'static str, String)> {
                 r#"{"kind": "start", "entered": ["s0"], "configuration": ["s0"], "datamodel": {"n": 0, "big": "4294967296", "kept": [{"k": "a", "v": 1}], "name": null}, "called": [{"name": "show", "arguments": {"n": 0}}, {"name": "open", "arguments": null}]}, {"kind": "external", "event": "go", "data": {"by": 2}, "fired": [], "exited": [], "entered": [], "configuration": ["s0"], "datamodel": {"n": 2, "big": "4294967296", "kept": [], "name": "x"}, "called": []}"#,
             ),
         ),
+        (
+            "run_with_event_data_of_one_value",
+            run(&format!(
+                r#"{START}, {{"kind": "external", "event": "count", "data": 3, {empty}}}, {{"kind": "external", "event": "seat", "data": "A1", {empty}}}, {{"kind": "internal", "event": "raw", "data": [0, 255], {empty}}}, {{"kind": "external", "event": "on", "data": true, {empty}}}"#
+            )),
+        ),
         ("not_json", "not json".to_string()),
         (
             "another_version",
@@ -236,9 +242,9 @@ fn corpus() -> Vec<(&'static str, String)> {
             ),
         ),
         (
-            "event_data_that_is_no_object",
+            "event_data_of_an_empty_name",
             run(&format!(
-                r#"{START}, {{"kind": "external", "event": "e", "data": 1, {empty}}}"#
+                r#"{START}, {{"kind": "external", "event": "e", "data": {{"": 1}}, {empty}}}"#
             )),
         ),
         (
@@ -571,7 +577,7 @@ fn a_written_run_reads_back_the_same() {
             held(1),
             held(2),
             Said {
-                data: Some(object(r#"{"by": 3}"#)),
+                data: Some(serde_json::Value::Object(object(r#"{"by": 3}"#))),
                 ..held(5)
             },
             held(5),
@@ -699,7 +705,7 @@ fn a_written_run_reads_back_the_same() {
                 kind: InputKind::Arrive,
                 after: 1,
                 event: "go".to_string(),
-                data: Some(object(r#"{"by": 3}"#)),
+                data: Some(serde_json::json!(3)),
             },
             Input {
                 kind: InputKind::Due,

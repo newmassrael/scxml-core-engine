@@ -609,7 +609,7 @@ impl Reading<'_> {
         &self,
         queue: &str,
         tables: &ModelTables,
-    ) -> Result<(String, Option<Map<String, Json>>), String> {
+    ) -> Result<(String, Option<Json>), String> {
         let count = self.queued_count(queue)?;
         let value = self.value(queue)?;
         let refused = || self.refuse(&format!("`{queue}` ends in no event"), &value);
@@ -679,13 +679,9 @@ impl Reading<'_> {
         })
     }
 
-    /// The data `event`, a value of the machine's events, carries, in the
-    /// saved form; none for an event that carries none.
-    fn data_of(
-        &self,
-        tables: &ModelTables,
-        event: &Value,
-    ) -> Result<Option<Map<String, Json>>, String> {
+    /// The data `event`, a value of the machine's events, carries, one value
+    /// in the saved form; none for an event that carries none.
+    fn data_of(&self, tables: &ModelTables, event: &Value) -> Result<Option<Json>, String> {
         let refused = || self.refuse("an event is no value of the machine's events", event);
         let (tag, carried) = variant_of(event).ok_or_else(refused)?;
         let name = event_of_tag(tag).ok_or_else(refused)?;
@@ -698,12 +694,14 @@ impl Reading<'_> {
                 event,
             )
         })?;
-        saved_fields(fields, carried).map(Some).ok_or_else(|| {
-            self.refuse(
-                &format!("the data of the event {name} are no value of its schema's fields"),
-                event,
-            )
-        })
+        saved_fields(fields, carried)
+            .map(|fields| Some(Json::Object(fields)))
+            .ok_or_else(|| {
+                self.refuse(
+                    &format!("the data of the event {name} are no value of its schema's fields"),
+                    event,
+                )
+            })
     }
 
     /// A call of the host as `told.called` holds it: the operation's name and
@@ -1602,7 +1600,7 @@ mod tests {
         };
         let coin = "[Ev_coin |-> [amount |-> 200]]";
         let push = "[Ev_push |-> \"U_OF_UNIT\"]";
-        let amount = serde_json::json!({"amount": 200}).as_object().cloned();
+        let amount = Some(serde_json::json!({"amount": 200}));
         assert_eq!(last(&queue(&[coin, push])), Ok(("push".to_string(), None)));
         assert_eq!(last(&queue(&[coin])), Ok(("coin".to_string(), amount)));
         assert!(
@@ -1978,7 +1976,7 @@ mod tests {
             }]
         );
         assert_eq!(run.said[0].data, None, "the start takes no event");
-        let amount = Some(object(serde_json::json!({"amount": 200})));
+        let amount = Some(serde_json::json!({"amount": 200}));
         assert_eq!(run.said[1].data, amount);
         assert_eq!(
             run.said[1].datamodel,

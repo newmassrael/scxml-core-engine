@@ -59,8 +59,9 @@ typedef void (*sce_trace_json_datamodel_fn)(sce_jw_t *w, const void *machine);
 
 /* The data an event step's delivery carried, `data`: the JSON value it is,
  * written again, or null for a delivery that carried none. A text that is no
- * JSON is written as the string it is, which the reader of the format refuses
- * where it reads an object: the step says what came, and does not guess at
+ * JSON is written as the string it is, a text, which the judge holds to the
+ * type the model gives the event's data, one value (docs/adr/0156, the
+ * amendment of 2026-12-09): the step says what came, and does not guess at
  * what was meant. */
 static inline void sce_trace_json_data_(sce_jw_t *w, const char *data) {
     if (data == NULL || data[0] == '\0') {

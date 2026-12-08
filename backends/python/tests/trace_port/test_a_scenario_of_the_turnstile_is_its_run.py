@@ -74,7 +74,7 @@ class _Input:
     """One event the environment put on the external queue during a scenario:
     ``arrive``, from outside, or ``due``, a delayed send come due, ``after``
     the count of steps of the run that were over when it came, from 1, and
-    ``data`` the JSON its event carries (docs/adr/0156, D17), its fields in the
+    ``data`` the JSON its event carries (docs/adr/0156, D17), one value in the
     saved form, or ``None`` for an event that carries none."""
 
     kind: str

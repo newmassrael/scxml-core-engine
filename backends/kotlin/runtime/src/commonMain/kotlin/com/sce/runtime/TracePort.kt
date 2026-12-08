@@ -215,8 +215,9 @@ class RunTrace {
  * The data a delivery carried, [data], as a step says it (docs/adr/0156, D17):
  * the JSON value its text is, written again as one compact value with each
  * number in the spelling it came in, or `null` for a delivery that carried
- * nothing. A text that is no JSON is said as the string it is, which the reader
- * of the format refuses where it reads an object: the step says what came, and
+ * nothing. A text that is no JSON is said as the string it is, a text, which the
+ * judge holds to the type the model gives the event's data, one value
+ * (docs/adr/0156, the amendment of 2026-12-09): the step says what came, and
  * does not guess at what was meant.
  */
 fun saidData(data: String): String? {

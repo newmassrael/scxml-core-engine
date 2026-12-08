@@ -244,9 +244,10 @@ func writeTraceJSON(out *strings.Builder, json string) {
 
 // saidData is the data a delivery carried, text, as a step says it: the JSON
 // value it is, written again as one compact value, or empty for a delivery that
-// carried nothing. A text that is no JSON is said as the string it is, which
-// the reader of the format refuses where it reads an object: the step says what
-// came, and does not guess at what was meant.
+// carried nothing. A text that is no JSON is said as the string it is, a text,
+// which the judge holds to the type the model gives the event's data, one value
+// (docs/adr/0156, the amendment of 2026-12-09): the step says what came, and
+// does not guess at what was meant.
 func saidData(text string) string {
 	if text == "" {
 		return ""
