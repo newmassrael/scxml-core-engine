@@ -2095,19 +2095,26 @@ impl WrittenType {
                     max,
                 }
             }
-            Self::Map { key, value, max } => {
+            Self::Map {
+                key,
+                value,
+                max,
+                order,
+            } => {
                 let max = bound(max)?;
                 Self::Map {
                     key: Box::new(key.bind_open_values(bind)?),
                     value: Box::new(value.bind_open_values(bind)?),
                     max,
+                    order,
                 }
             }
-            Self::Set { key, max } => {
+            Self::Set { key, max, order } => {
                 let max = bound(max)?;
                 Self::Set {
                     key: Box::new(key.bind_open_values(bind)?),
                     max,
+                    order,
                 }
             }
         })
