@@ -1249,8 +1249,8 @@ SCE_SM_FN static bool {{ _t }}_saved_resume_child({{ _t }}_t *sm, const sce_save
             }
         }
 {% endif %}
-        sm->{{ slot }}_active = true;
-        sce_copy_bounded_id(sm->child_{{ inv.field_suffix }}_invoke_id, invoke_id);
+        sm->active_{{ slot }} = true;
+        sce_copy_bounded_id(sm->invoke_id_of_child_{{ inv.field_suffix }}, invoke_id);
         if (!{{ csym_prefix }}{{ target.stem }}_resume(&sm->{{ slot }}, child->session, child->format, wall_now_ms, err)) {
             return sce_saved_within(err, path);
         }
@@ -1754,7 +1754,7 @@ bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *
 {% for inv in family %}
 {% for target in (inv.candidates if inv.candidates else ([{'stem': inv.child_name}] if inv.kind == 'Scxml' else [])) %}
 {% set slot = ('child_' ~ (inv.field_suffix | candidate_identifier(target.stem))) if inv.candidates else ('child_' ~ inv.field_suffix) %}
-        if (sm->{{ slot }}_active && !{{ csym_prefix }}{{ target.stem }}_is_in_final_state(&sm->{{ slot }})) {
+        if (sm->active_{{ slot }} && !{{ csym_prefix }}{{ target.stem }}_is_in_final_state(&sm->{{ slot }})) {
             sce_jw_element(w);
             sce_jw_begin_object(w);
             sce_saved_write_member_text(w, "id", "{{ inv.invoke_id | escape_c }}");

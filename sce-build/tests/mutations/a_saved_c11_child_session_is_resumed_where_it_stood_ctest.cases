@@ -57,8 +57,8 @@ PY
 
 mutation_case "a resumed child is not marked running" <<'PY'
 edit("tools/codegen/templates/c/saved.c.jinja2",
-     "        sm->{{ slot }}_active = true;\n        sce_copy_bounded_id(sm->child_",
-     "        sce_copy_bounded_id(sm->child_")
+     "        sm->active_{{ slot }} = true;\n        sce_copy_bounded_id(sm->invoke_id_of_child_",
+     "        sce_copy_bounded_id(sm->invoke_id_of_child_")
 PY
 
 mutation_case "a restore does not carry the count of starts on" <<'PY'
@@ -71,8 +71,8 @@ PY
 
 mutation_case "a child that has ended is saved as if it were running" <<'PY'
 edit("tools/codegen/templates/c/saved.c.jinja2",
-     "        if (sm->{{ slot }}_active && !{{ csym_prefix }}{{ target.stem }}_is_in_final_state(&sm->{{ slot }})) {",
-     "        if (sm->{{ slot }}_active) {")
+     "        if (sm->active_{{ slot }} && !{{ csym_prefix }}{{ target.stem }}_is_in_final_state(&sm->{{ slot }})) {",
+     "        if (sm->active_{{ slot }}) {")
 PY
 
 # ── What a judge of a tree holds a child to ─────────────────────────

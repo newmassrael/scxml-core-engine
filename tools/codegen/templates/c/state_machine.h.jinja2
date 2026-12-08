@@ -1609,17 +1609,20 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
        child SM instance. cpp uses `std::vector<PendingInvoke>` and
        `std::shared_ptr<ChildSM>`; C11 mirrors with the bounded queue
        from `sce/invoke.h` and value-typed embedded child structs, which
-       stand at the end of this struct (see there). `_active` flips on at
-       execute-pending-invokes, off at destroy / cancel. */
+       stand at the end of this struct (see there). `active_child_<slot>`
+       flips on at execute-pending-invokes, off at destroy / cancel. What
+       is held for an invoke is named with its id last, behind a word no
+       other member begins with, so no id spells the member of another
+       (docs/adr/0213). */
     sce_invoke_pending_queue_t pending_invokes;
     {% for invoke_info in model.invokes | scxml %}
-    bool child_{{ invoke_info.field_suffix }}_active;
+    bool active_child_{{ invoke_info.field_suffix }};
     /* W3C SCXML 6.4 / 6.3.1: spawn-time invoke id stamped from
        `sce_invoke_pending_t::invoke_id` so `_drive_active_children`
        can fill `done.invoke.invoke_id` even when the child SM itself
        does not carry parent-routing fields (no `<send target="#_parent">`
        in the child means no `invoke_id` slot on the child struct). */
-    char child_{{ invoke_info.field_suffix }}_invoke_id[SCE_MAX_ID_LEN];
+    char invoke_id_of_child_{{ invoke_info.field_suffix }}[SCE_MAX_ID_LEN];
     {% endfor %}
     {% for invoke_info in model.invokes | hybrid %}
     /* W3C SCXML 6.4 (test216/530): hybrid invoke child slot. Identical
@@ -1632,14 +1635,14 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
     /* §2.13: one slot per declared candidate, at most one ever active. C11
        has no interface to hold them behind, so the shape is the one the
        cpp backend uses — a slot each, every lifecycle site guarded by its
-       own `_active` flag. */
+       own `active_child_<slot>` flag. */
 {% for candidate in invoke_info.candidates %}
-    bool child_{{ invoke_info.field_suffix | candidate_identifier(candidate.stem) }}_active;
+    bool active_child_{{ invoke_info.field_suffix | candidate_identifier(candidate.stem) }};
 {% endfor %}
-    char child_{{ invoke_info.field_suffix }}_invoke_id[SCE_MAX_ID_LEN];
+    char invoke_id_of_child_{{ invoke_info.field_suffix }}[SCE_MAX_ID_LEN];
 {% else %}
-    bool child_{{ invoke_info.field_suffix }}_active;
-    char child_{{ invoke_info.field_suffix }}_invoke_id[SCE_MAX_ID_LEN];
+    bool active_child_{{ invoke_info.field_suffix }};
+    char invoke_id_of_child_{{ invoke_info.field_suffix }}[SCE_MAX_ID_LEN];
 {% endif %}
     {% endfor %}
     {% for invoke_info in model.invokes | scxml_family %}
@@ -1812,14 +1815,14 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
 {% for target in tree_slots.targets %}
     /* D2 as amended at step 10: the directory's entry for `{{ target.slot }}`, the
        session it holds now or none (sce/inbox.h). */
-    sce_inbox_directory_slot_t {{ target.slot }}_directory;
+    sce_inbox_directory_slot_t directory_of_{{ target.slot }};
 {% endfor %}
 {% endif %}
 #endif
 {% if (model.invokes | scxml_family) or (model.invokes | unsupported) %}
     /* §scxml-6.4: the embedded child machines, one per `<invoke>` slot (one
        per candidate of a hybrid invoke that declares them), each live while its
-       `_active` flag above is set. Last, behind the inbox, because each holds
+       `active_child_<slot>` flag above is set. Last, behind the inbox, because each holds
        the inbox of the session it runs. */
 {% for invoke_info in model.invokes | scxml %}
     {{ csym_prefix }}{{ invoke_info.child_name }}_t child_{{ invoke_info.field_suffix }};

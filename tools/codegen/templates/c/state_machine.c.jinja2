@@ -952,7 +952,7 @@ SCE_SM_FN static SCE_C_UNUSED bool deliver_to_invocation({{ csym_prefix }}{{ mod
     if (sce_text_compare(invoke_id, "{{ invoke_info.invoke_id | escape_c }}") == 0) {
 {% for target in child_targets %}
 {% set slot = ('child_' ~ (invoke_info.field_suffix | candidate_identifier(target.stem))) if invoke_info.candidates else ('child_' ~ invoke_info.field_suffix) %}
-        if (sm->{{ slot }}_active && !{{ csym_prefix }}{{ target.stem }}_is_in_final_state(&sm->{{ slot }})) {
+        if (sm->active_{{ slot }} && !{{ csym_prefix }}{{ target.stem }}_is_in_final_state(&sm->{{ slot }})) {
             {{ csym_prefix }}{{ target.stem }}_raise_external_forwarded(&sm->{{ slot }}, fwd);
             return true;
         }
@@ -973,7 +973,7 @@ SCE_SM_FN static SCE_C_UNUSED bool invocation_is_running(const {{ csym_prefix }}
     if (sce_text_compare(invoke_id, "{{ invoke_info.invoke_id | escape_c }}") == 0) {
 {% for target in child_targets %}
 {% set slot = ('child_' ~ (invoke_info.field_suffix | candidate_identifier(target.stem))) if invoke_info.candidates else ('child_' ~ invoke_info.field_suffix) %}
-        if (sm->{{ slot }}_active && !{{ csym_prefix }}{{ target.stem }}_is_in_final_state(&sm->{{ slot }})) {
+        if (sm->active_{{ slot }} && !{{ csym_prefix }}{{ target.stem }}_is_in_final_state(&sm->{{ slot }})) {
             return true;
         }
 {% endfor %}
@@ -991,7 +991,7 @@ SCE_SM_FN static SCE_C_UNUSED const char *invocation_of_session(const {{ csym_pr
 {% set child_targets = invoke_info.candidates if invoke_info.candidates else [{'stem': invoke_info.child_name}] %}
 {% for target in child_targets %}
 {% set slot = ('child_' ~ (invoke_info.field_suffix | candidate_identifier(target.stem))) if invoke_info.candidates else ('child_' ~ invoke_info.field_suffix) %}
-    if (sm->{{ slot }}_active && !{{ csym_prefix }}{{ target.stem }}_is_in_final_state(&sm->{{ slot }}) &&
+    if (sm->active_{{ slot }} && !{{ csym_prefix }}{{ target.stem }}_is_in_final_state(&sm->{{ slot }}) &&
         sce_text_compare(sm->{{ slot }}.session_id, session_id) == 0) {
         return "{{ invoke_info.invoke_id | escape_c }}";
     }
@@ -4141,7 +4141,7 @@ SCE_SM_FN static void execute_exit_actions({{ csym_prefix }}{{ model.name }}_t *
         sce_invoke_pending_cancel_for_state(&sm->pending_invokes,
                                             (int){{ csym_prefix | upper }}{{ model.name | upper }}_STATE_{{ state_id | to_c11_upper_ident }});
         {% for invoke_info in state.invokes | scxml %}
-        if (sm->child_{{ invoke_info.field_suffix }}_active) {
+        if (sm->active_child_{{ invoke_info.field_suffix }}) {
             {% if invoke_info.child_has_send_to_parent %}
             /* W3C SCXML 6.4 cancel-drop semantics (test252): NULL the
                child's parent dispatch BEFORE the child is stopped, so a
@@ -4162,7 +4162,7 @@ SCE_SM_FN static void execute_exit_actions({{ csym_prefix }}{{ model.name }}_t *
 {{ tree_directory.apply_held(csym_prefix, invoke_info.child_name, 'child_' ~ invoke_info.field_suffix) }}
 {% endif %}
             {{ csym_prefix }}{{ invoke_info.child_name }}_destroy(&sm->child_{{ invoke_info.field_suffix }});
-            sm->child_{{ invoke_info.field_suffix }}_active = false;
+            sm->active_child_{{ invoke_info.field_suffix }} = false;
         }
         {% endfor %}
         {% for invoke_info in state.invokes | hybrid %}
@@ -4175,13 +4175,13 @@ SCE_SM_FN static void execute_exit_actions({{ csym_prefix }}{{ model.name }}_t *
 {% set cancel_targets = invoke_info.candidates if invoke_info.candidates else [{'stem': invoke_info.child_name}] %}
 {% for target in cancel_targets %}
 {% set slot = ('child_' ~ (invoke_info.field_suffix | candidate_identifier(target.stem))) if invoke_info.candidates else ('child_' ~ invoke_info.field_suffix) %}
-        if (sm->{{ slot }}_active) {
+        if (sm->active_{{ slot }}) {
 {% if invoke_info.candidates and target.child_is_static %}
 {{ tree_directory.leave(slot, inbox_endings) }}
 {{ tree_directory.apply_held(csym_prefix, target.stem, slot) }}
 {% endif %}
             {{ csym_prefix }}{{ target.stem }}_destroy(&sm->{{ slot }});
-            sm->{{ slot }}_active = false;
+            sm->active_{{ slot }} = false;
         }
 {% endfor %}
         {% endfor %}
@@ -5670,7 +5670,7 @@ SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_forward_to_autoforward_c
     {% for state_id, state in model.states | dictsort %}
     {% for invoke_info in state.invokes | scxml %}
     {% if invoke_info.autoforward %}
-    if (sm->child_{{ invoke_info.field_suffix }}_active) {
+    if (sm->active_child_{{ invoke_info.field_suffix }}) {
         {{ csym_prefix }}{{ invoke_info.child_name }}_raise_external_forwarded(
             &sm->child_{{ invoke_info.field_suffix }}, &fwd);
     }
@@ -8182,7 +8182,7 @@ SCE_SM_FN static bool {{ csym_prefix }}{{ model.name }}_end_host_invoke_in({{ cs
     }
 {% endif %}
 {% for target in tree_slots.targets %}
-    if (sm->{{ target.slot }}_active &&
+    if (sm->active_{{ target.slot }} &&
         (failed ? {{ csym_prefix }}{{ target.stem }}_fail_host_invoke_in(&sm->{{ target.slot }}, session_id, processor_type,
                                                                          invoke_id, token, data, origin)
                 : {{ csym_prefix }}{{ target.stem }}_complete_host_invoke_in(&sm->{{ target.slot }}, session_id, processor_type,
@@ -8665,7 +8665,7 @@ SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_inbox_route_ending({{ csym_pref
         return false;
     }
 {% for target in tree_slots.targets %}
-    if (sce_inbox_directory_holds(&sm->{{ target.slot }}_directory, ending->session_id)) {
+    if (sce_inbox_directory_holds(&sm->directory_of_{{ target.slot }}, ending->session_id)) {
         *taken = {{ csym_prefix }}{{ target.stem }}_inbox_post_ending(&sm->{{ target.slot }}, ending);
         return true;
     }

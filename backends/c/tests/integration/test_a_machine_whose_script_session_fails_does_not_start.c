@@ -351,7 +351,7 @@ static void a_child_whose_session_fails_leaves_its_parent_with_error_execution_a
               engine.made);
         // The slot of `<invoke id="chatty">` holds no child: nothing drives,
         // cancels or destroys a session that never started.
-        CHECK(!sm.child_chatty_active, "%s: the child whose start was refused is not kept", name_of(steps[i]));
+        CHECK(!sm.active_child_chatty, "%s: the child whose start was refused is not kept", name_of(steps[i]));
         a_child_may_send_many_events_in_one_tick_event_t error = P(EVENT_FINISH);
         CHECK(a_child_may_send_many_events_in_one_tick_unhandled_error_events(&sm) == 1u,
               "%s: the invoke ends in one error event", name_of(steps[i]));

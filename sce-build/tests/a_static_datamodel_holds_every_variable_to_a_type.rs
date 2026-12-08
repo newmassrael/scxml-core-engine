@@ -7453,6 +7453,62 @@ fn a_rust_machine_writes_a_location_only_to_the_member_of_its_variable() {
     );
 }
 
+/// docs/adr/0213: what a C11 machine holds for an `<invoke>` is named with the
+/// invoke's id last. Four invokes stand in one state, their ids one id and
+/// that id with a word the generator writes about a child behind it (`kid`,
+/// `kid_active`, `kid_invoke_id`, `kid_directory`), and the machine's struct
+/// declares each member of each once. With the word behind the id,
+/// `child_kid_active` was the flag of `kid` and the slot of `kid_active`.
+///
+/// Turns red where a member held for an invoke is named with more behind the
+/// invoke's id.
+#[test]
+fn a_c11_machine_holds_invokes_whose_ids_differ_by_a_word_the_generator_writes() {
+    let ids = ["kid", "kid_active", "kid_invoke_id", "kid_directory"];
+    let invokes: String = ids
+        .iter()
+        .map(|id| {
+            format!(
+                r#"<invoke type="scxml" id="{id}"><content><scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" initial="k" datamodel="sce-static"><state id="k"><transition event="end" target="over"/></state><final id="over"/></scxml></content></invoke>"#
+            )
+        })
+        .collect();
+    let document = format!(
+        r##"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" initial="s" datamodel="sce-static">
+  <state id="s">{invokes}</state>
+  <final id="done"/>
+</scxml>
+"##
+    );
+    let header = generated_sources("c11", "h", &document).join("\n");
+    // The lines that declare `member`: a declaration ends in the member's
+    // name, or in the bound of its array.
+    let declared = |member: &str| {
+        header
+            .lines()
+            .filter_map(|line| line.trim().strip_suffix(';'))
+            .map(|declaration| declaration.split('[').next().unwrap_or(declaration))
+            .filter(|declaration| declaration.ends_with(&format!(" {member}")))
+            .count()
+    };
+    for id in ids {
+        for held in [
+            "child_",
+            "active_child_",
+            "invoke_id_of_child_",
+            "invoke_starts_",
+        ] {
+            let member = format!("{held}{id}");
+            assert_eq!(
+                declared(&member),
+                1,
+                "`{member}` is declared once for `<invoke id=\"{id}\">`:\n{header}"
+            );
+        }
+    }
+}
+
 /// docs/adr/0213, D7: a variable spelled as the member another is held in has
 /// no reader on a backend where the two would be one name. `v_gauge` is where
 /// C++ and Python hold `gauge`, and its camelCase, `vGauge`, where Kotlin and

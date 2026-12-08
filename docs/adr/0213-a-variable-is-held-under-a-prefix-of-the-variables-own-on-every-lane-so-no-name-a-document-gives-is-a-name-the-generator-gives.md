@@ -153,7 +153,8 @@ variable stays what it is, and it cannot:
   lower-snake id holds, as `model::invoke_identifier` does for an invoke's id. Then `expiresAt` is no longer read
   as `expires_at()`. Of the 1,597 `<data id>` of the committed `sce-static` documents 95 (6%) are not lower-snake
   (`expiresAt` of `request_life.scxml` is one); their hosts would change for a pair no committed document
-  declares. An invoke's id can be escaped because no host calls a member by it.
+  declares. An invoke's id can be escaped because what a parent builds from it are members of the machine's own;
+  the one place a host writes a name built from it is the typed host-invoke interface (step 8b).
 - Moving it only where the document declares the pair: the name a host reads for `countMax` would then depend on
   whether some other variable is declared, so adding a variable renames a reader its author did not touch. D7
   rejected a reader that comes and goes with another declaration for the same reason.
@@ -202,7 +203,7 @@ What a document names, and the rule that keeps two of each apart:
 | An import's alias: `<sce:import as>` | the types a machine names from it (`<Machine><Alias>Enum`, `<Machine><Alias>Record`, C11's `<machine>_record_<alias>_t`). The aliases of a document are one namespace whatever each imports, as the refusal of one alias written twice has it | **D9**, scope the document |
 | An enum's variant: `<sce:variant name>` of an enum document | the enumerators of one type (PascalCase on Rust, C++ and Go, `UPPER_SNAKE` on Kotlin, Python and C11, camelCase on Swift) and the cases of every union over the enum. An exact duplicate stays `validation/enum-variant-duplicate-name`. A pair a fold joins passed `check`; the enum's own unit declared one enumerator twice, and each lane's union refused the pair in its own words where a union held the enum | **D9**, scope the enum, whichever `<data>` holds the variant. The refusals of a union's cases are removed |
 | A state, a history state, an event | the members of the state and event types | `scxml/generated-name-collision` (section 2.14.1), by each lane's own spelling |
-| An invoke's id | the fields a parent builds from it | `model::invoke_identifier`: injective, so nothing is refused. Against the members a lane fixes: step 8 |
+| An invoke's id | the fields a parent builds from it | `model::invoke_identifier`: injective, so nothing is refused. Against the members a lane fixes, and against each other: "What a lane builds from an invoke's id" |
 | An input beside a host action | the methods of one interface | ADR 0172, D4 (`reject_input_named_as_an_act`) |
 | A host action beside a child's host operation | the methods of one interface | `check_host_operations` |
 | A record's field | the members of one record type | written as the author spelled it on every lane, so no fold joins two |
@@ -303,6 +304,64 @@ argument are held by tests, since the templates now lean on them:
 Go and Swift have no such arm (their `<assign>` is the lowered statement or the engine's, and nothing else), and
 C++, C11 and Python write a location only through the engine or the lowered statement.
 
+## What a lane builds from an invoke's id
+
+`model::invoke_identifier` gives every `<invoke>` an identifier that differs from every other invoke's in each case
+a lane writes it in, and a lower snake id is its own identifier. So an id is a name of the document, as free as
+a variable's, and what a lane builds from it has two ways to be a name twice: a member the lane fixes begins as
+a built one does (Rust's `child_session_id` beside `child_<id>`, step 3), or two built shapes meet where one
+goes on behind the id. The rule that excludes both is the one Rust already followed: **a name built from an
+invoke's id ends in the id, behind a fixed half that begins no other built name of the lane and no member the
+lane fixes.** Two such names are then one name only where their ids are one id.
+
+Read off the templates of all seven lanes, and off the runtime types a generated machine extends:
+
+| Lane | Where the names stand | The names | A fixed member begins as one | Two of them meet |
+|---|---|---|---|---|
+| Rust | fields and functions of the policy | `child_<id>`, `pending_done_invoke_<id>`, `invoke_starts_<id>`; `defer_invoke_<id>`, `settle_child_<id>` | no (it did: `child_session_id`, step 3) | no |
+| C++ | data members of the policy, which end in `_` | `child_<id>_`, `invokeStarts_<id>_`, `_mesh_resolved_src_<id>_` | no | no |
+| C11 | members of the machine's struct | `child_<id>`, `active_child_<id>`, `invoke_id_of_child_<id>`, `directory_of_child_<id>`, `invoke_starts_<id>`; `of_child_<id>` in the struct of a saved check | no | **they did**: the flag, the started id and the directory were `child_<id>_active`, `child_<id>_invoke_id` and `child_<id>_directory` |
+| Go | fields and methods of the policy; a type of the package | `child<Id>`, `pendingDoneInvoke<Id>`, `invokeStarts<Id>`, `resumeChild<Id>`; `childEngineWrapper<Machine>_<Id>` | no | no |
+| Kotlin | nowhere: an invoke is held by its id, a string | none | | |
+| Python | attributes and methods of the policy; names of the module | `_invoke_starts_<id>`, `_resume_child_<id>`; `_child_module_<ID>`, `_child_opt_in_<ID>`, `_child_host_<ID>` | no | no |
+| Swift | properties and functions of the policy | `sceInvokeChild<Id>`, `sceInvokeDone<Id>`, `sceInvokeStarts<Id>`, `sceInvokeStem<Id>`, `sceStartInvoke<Id>`, `sceStartHostInvoke<Id>`, `sceSettleInvoke<Id>`, `sceJudgeSavedChild<Id>` | no | no |
+
+No fixed half begins as a variable's member does (`v_`, or `v` and an uppercase letter), so the names of an
+invoke and the names of a variable do not meet either. A candidate of a hybrid invoke is named from
+`<id>_0j_<stem>`, which is no invoke's identifier (`model::invoke_candidate_identifier`).
+
+**C11.** A machine with `<invoke id="kid">` and `<invoke id="kid_active">` declared `child_kid_active` twice in
+its struct, once as the flag of `kid` and once as the child of `kid_active`; `kid_invoke_id` and
+`kid_directory` did the same against the started id and the directory. The three are now `active_child_<id>`,
+`invoke_id_of_child_<id>` and `directory_of_child_<id>`. The other choice, a mark behind the id that no
+identifier holds, would have kept the words in their order and written a member no C programmer would guess.
+
+`a_name_built_from_an_invokes_id_ends_in_the_id_behind_a_half_of_its_own` (`reader_names.rs`) reads the rule off
+every template of the tree, so the table is not kept by hand: more of a name behind an id, a fixed half that
+begins another, or a member that begins as a built name does turns it red.
+
+**Left open (step 8b): the typed host-invoke interface.** A document that types an invoke a host runs is given
+an interface spelled from the invoke's identifier: `start_<id>` and `cancel_<id>` for the host to implement,
+`complete_<id>` for it to call, and the records `<Machine><Id>Request` and `<Machine><Id>Result`, each in the
+lane's case. They follow the rule but for one fixed half: `complete_` also begins the runtime's
+`complete_host_invoke`. Read, not generated:
+
+- C11 writes `<machine>_complete_<id>` among the machine's functions, where `<machine>_complete_host_invoke`,
+  `_complete_host_invoke_from` and `_complete_host_invoke_in` stand: an invoke of one of those three ids, typed
+  with a result, defines a function twice. Its `<machine>_<id>_request_t` stands beside
+  `<machine>_host_request_t`, which an `<invoke id="host">` typed with a request spells.
+- C++ and Kotlin write `complete<Id>` as a member of the machine, whose engine has `completeHostInvoke` and
+  `completeHostInvokeIn`. On C++ the member hides the engine's function of that name, which its own body calls.
+- Rust writes `complete_<id>` as a function of a trait the engine implements, beside the engine's own
+  `complete_host_invoke`, which a call by method syntax then reaches first.
+- Go, Swift and Python write the completion as a function of the package or module, with the machine's name in
+  it on Go and Swift; nothing fixed was found beside it.
+
+The separation moves a name a host writes, on seven lanes at once: `complete_<id>` under a half of its own
+(`complete_invoke_<id>`) and C11's record types likewise. That is a change to the host's side of every typed
+invoke for the sake of four ids no committed document uses, so it is recorded for a decision and not taken
+here.
+
 ## Considered and rejected
 
 - **`check` refuses each name a lane reserves, naming the lane and the field** (the claim's second form). It moves
@@ -354,6 +413,11 @@ C++, C11 and Python write a location only through the engine or the lowered stat
   Python, one attribute held both variables. Two host actions whose arguments differ were written as two
   methods of one name on C++, Kotlin and Swift, which those languages read as an overload; whether any host
   compiled against one was not measured. Rename one; the refusal names both and the spelling they share.
+- **A C11 machine names the flag, the started id and the directory of an invoked child with the id last**:
+  `sm->active_child_<id>`, `sm->invoke_id_of_child_<id>`, `sm->directory_of_child_<id>`, where it wrote
+  `child_<id>_active`, `child_<id>_invoke_id` and `child_<id>_directory`. The child itself is still
+  `sm->child_<id>`. A C11 machine is a build output, so only a host that read one of the three members by name
+  changes; one test of the repository did.
 - **An enum with two variants a fold spells alike is refused where the enum is read**, for every lane. Before, it
   generated a unit that declared one enumerator twice on the lanes whose convention joined the two (`dot` and
   `Dot`: every lane but Swift), and a union over it was refused at generation with
@@ -374,7 +438,8 @@ C++, C11 and Python write a location only through the engine or the lowered stat
 | 6b | A forge Procedure on C++, Go, Kotlin and C11 writes a datum beside members of the template's own ("A forge Procedure") | Left open |
 | 6c | A stateful import of a forge document is a public member under its alias on every kind that holds one (a procedure, a validator), beside the template's members | Left open |
 | 7 | The Rust `<assign>` and `<send idlocation>` arms, and the Kotlin `<assign>` arm, that wrote the location as a member of the machine where it has no script engine and no lowered statement: reached by no document, and removed ("The arms nothing reached") | Landed |
-| 8 | The names the other lanes build from an invoke's id (`child_<id>` and its like) against their own fixed members: read for Rust here, not for the other six | Left open |
+| 8 | The names every lane builds from an invoke's id for the machine that holds the invoke (`child_<id>` and its like), against the lane's fixed members and against each other: read for all seven, and C11's three names that went on behind the id are written with the id last ("What a lane builds from an invoke's id") | Landed |
+| 8b | The typed host-invoke interface is spelled from an invoke's id too (`start_<id>`, `cancel_<id>`, `complete_<id>`, `<Machine><Id>Request`), in names a host writes. `complete_<id>` shares its fixed half with the runtime's `complete_host_invoke` on every lane that has one in the same scope, and C11's `<machine>_<id>_request_t` with `<machine>_host_request_t` ("What a lane builds from an invoke's id") | Left open |
 
 The tests, each of which reads the generator's names from the generator:
 
@@ -412,6 +477,11 @@ The tests, each of which reads the generator's names from the generator:
   an `impl` and an `execute` that declare each name once. `the_procedure_template_names_nothing_in_the_variables_prefix`
   (the same file) is D5 for that template, and `a_rust_procedure_holds_a_name_as_a_static_machine_holds_a_variable`
   (`forge/generator.rs`) holds the two spellings of the prefix to each other.
+- `a_name_built_from_an_invokes_id_ends_in_the_id_behind_a_half_of_its_own` (`reader_names.rs`) and
+  `a_c11_machine_holds_invokes_whose_ids_differ_by_a_word_the_generator_writes`
+  (`sce-build/tests/a_static_datamodel_holds_every_variable_to_a_type.rs`): step 8. The first reads every
+  lane's templates; the second generates a C11 machine of four invokes whose ids are one id and that id with
+  each word C11 wrote behind it, and counts the declarations of each member.
 - `a_rust_machine_writes_a_location_only_to_the_member_of_its_variable`
   (`sce-build/tests/a_static_datamodel_holds_every_variable_to_a_type.rs`): two variables named as fields of the
   policy, written by an `<assign>` and a `<send idlocation>`, beside a twin named for nothing; the policy's own

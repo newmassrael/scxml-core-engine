@@ -375,7 +375,7 @@ SCE_SM_FN static bool {{ walk.fn }}process_next_external_event({{ csym_prefix }}
         {% for state_id, state in model.states | dictsort %}
         {% for invoke_info in state.invokes | scxml %}
         {% if invoke_info.finalize_content %}
-                if (sm->child_{{ invoke_info.field_suffix }}_active
+                if (sm->active_child_{{ invoke_info.field_suffix }}
                     && sce_text_compare(_evt_sender, sm->child_{{ invoke_info.field_suffix }}.session_id) == 0) {
                     (void)luaL_dostring(sm->L,
                         {{ invoke_info.finalize_content | to_lua_script | c_text_expr }});

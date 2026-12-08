@@ -12,7 +12,8 @@
     its parent's `_destroy` in `c/invoke_methods.jinja2`), so the directory
     cannot name a session differently from one site to the next.
 
-    `slot` is the member the child stands in (`child_<suffix>`), `stem` its
+    `slot` is the member the child stands in (`child_<suffix>`; the directory
+    of the slot is the member `directory_of_<slot>`), `stem` its
     document, `keeps_directory` whether the parent keeps a directory (a machine
     whose inbox takes host-invoke endings, `inbox_endings`), and `prefix` the
     symbol prefix.
@@ -23,7 +24,7 @@
 /* docs/adr/0084, D2 as amended at step 10: the session enters the tree's
    directory before its first macrostep, so a post naming it from now on is put
    in its own inbox. */
-sce_inbox_directory_enter(&sm->{{ slot }}_directory, sm->{{ slot }}.session_id);
+sce_inbox_directory_enter(&sm->directory_of_{{ slot }}, sm->{{ slot }}.session_id);
 #endif
 {% endif %}
 {%- endmacro %}
@@ -33,7 +34,7 @@ sce_inbox_directory_enter(&sm->{{ slot }}_directory, sm->{{ slot }}.session_id);
 #if SCE_MAX_INBOX > 0
 /* docs/adr/0084, D2 as amended at step 10: the session leaves the tree's
    directory as it ends, so a post naming it from now on is refused. */
-sce_inbox_directory_leave(&sm->{{ slot }}_directory);
+sce_inbox_directory_leave(&sm->directory_of_{{ slot }});
 #endif
 {% endif %}
 {%- endmacro %}

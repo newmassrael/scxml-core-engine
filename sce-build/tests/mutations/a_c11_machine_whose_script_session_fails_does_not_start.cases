@@ -117,7 +117,7 @@ PY
 # The parent marks the child whose start was refused as running and goes on as
 # if it had started.
 # Killer: `a_child_whose_session_fails_leaves_its_parent_with_error_execution_and_no_child`,
-# which finds `child_chatty_active` set.
+# which finds `active_child_chatty` set.
 
 mutation_case "the child whose start was refused is kept" <<'PY'
 edit("tools/codegen/templates/c/invoke_methods.jinja2",

@@ -45,7 +45,7 @@
 // raises `childToParent` (with p01's invoke_id stamped by
 // `_init_with_parent`); the parent's external-dequeue finalize-arm
 // (lifted in commit H, test233) iterates registered finalize bodies
-// and runs only the one whose arm's `child_X_invoke_id` matches the
+// and runs only the one whose arm's `invoke_id_of_child_X` matches the
 // dequeued event's `invoke_id`. p02's child never sends to parent, so
 // p02's finalize never receives a matching event — Var2 stays 1.
 //

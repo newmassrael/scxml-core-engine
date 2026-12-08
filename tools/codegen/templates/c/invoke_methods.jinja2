@@ -20,7 +20,7 @@
    clock of its own to hand over, and the child keeps the monotonic default. #}
 {% set child_clock_c = 'sce_clock_following(&sm->clock)' if model.needs_event_scheduler else 'sce_clock_monotonic()' %}
 {# docs/adr/0084: whether this machine keeps a directory of the sessions its slots
-   hold (`_directory` members, `_macros/c_tree_directory.jinja2`). Kept in step
+   hold (`directory_of_<slot>` members, `_macros/c_tree_directory.jinja2`). Kept in step
    with the same `set` in `state_machine.h.jinja2`. #}
 {% set inbox_endings = model.host_invoker_types or static_datamodel %}
 
@@ -96,7 +96,7 @@
 {# ── docs/adr/0096 + §scxml-6.4: a child whose start was refused ─────────
    The child's start answers `_child_started` (its `_init`, `_init_with_clock`
    or `_init_with_parent`), which the site declares. A child that did not start
-   is not kept: its `_active` flag stays clear, so nothing drives, cancels or
+   is not kept: its `active_child_<slot>` flag stays clear, so nothing drives, cancels or
    destroys it, and no `done.invoke` is raised for it. The parent raises
    error.execution on its internal queue instead, the path a namelist that
    cannot be read takes, naming the invoke and, for a script session that
@@ -903,13 +903,13 @@ static void {{ csym_prefix }}{{ model.name }}_execute_pending_invokes({{ csym_pr
 {{ release_handed_arguments(invoke_info, model) }}
 {{ refuse_unstarted_child(invoke_info.child_name, 'sm->child_' ~ invoke_info.field_suffix, invoke_info, model, csym_prefix) }}
             {% endif %}
-            sm->child_{{ invoke_info.field_suffix }}_active = true;
+            sm->active_child_{{ invoke_info.field_suffix }} = true;
             /* W3C SCXML 6.3.1: persist the spawn-time invoke id so
                `_drive_active_children` can stamp `done.invoke.invoke_id`
                for async-final children whose own SM struct does not
                carry an `invoke_id` slot (test247-shape children with
                no `<send target="#_parent">`). */
-            sce_copy_bounded_id(sm->child_{{ invoke_info.field_suffix }}_invoke_id, p->invoke_id);
+            sce_copy_bounded_id(sm->invoke_id_of_child_{{ invoke_info.field_suffix }}, p->invoke_id);
             {% if invoke_info.child_is_static %}
 {{ hand_arguments(invoke_info, model, csym_prefix, false) }}
 {{ seed_static_child('sm->child_' ~ invoke_info.field_suffix, invoke_info.child_name, invoke_info.params, [], model, csym_prefix) }}
@@ -1145,8 +1145,8 @@ sce_copy_bounded_id(_done_evt.name, "done.invoke.{{ invoke_info.invoke_id | esca
 {{ release_handed_arguments(invoke_info, model) }}
 {{ refuse_unstarted_child(candidate.stem, 'sm->child_' ~ (invoke_info.field_suffix | candidate_identifier(candidate.stem)), invoke_info, model, csym_prefix) }}
 {% endif %}
-                sm->child_{{ invoke_info.field_suffix | candidate_identifier(candidate.stem) }}_active = true;
-                sce_copy_bounded_id(sm->child_{{ invoke_info.field_suffix }}_invoke_id, p->invoke_id);
+                sm->active_child_{{ invoke_info.field_suffix | candidate_identifier(candidate.stem) }} = true;
+                sce_copy_bounded_id(sm->invoke_id_of_child_{{ invoke_info.field_suffix }}, p->invoke_id);
 {% if candidate.child_is_static %}
 {{ hand_arguments(invoke_info, model, csym_prefix, false) }}
 {{ seed_static_child("sm->child_" ~ (invoke_info.field_suffix | candidate_identifier(candidate.stem)), candidate.stem, candidate.seeds, candidate.unkept, model, csym_prefix) }}
@@ -1217,8 +1217,8 @@ sce_copy_bounded_id(_done_evt.name, "done.invoke.{{ invoke_info.invoke_id | esca
                                                                         sce_map_seed_of_child(sm->map_seed, p->invoke_id){% endif %});
 {{ release_handed_arguments(invoke_info, model) }}
 {{ refuse_unstarted_child(invoke_info.child_name, 'sm->child_' ~ invoke_info.field_suffix, invoke_info, model, csym_prefix) }}
-            sm->child_{{ invoke_info.field_suffix }}_active = true;
-            sce_copy_bounded_id(sm->child_{{ invoke_info.field_suffix }}_invoke_id, p->invoke_id);
+            sm->active_child_{{ invoke_info.field_suffix }} = true;
+            sce_copy_bounded_id(sm->invoke_id_of_child_{{ invoke_info.field_suffix }}, p->invoke_id);
             if ({{ csym_prefix }}{{ invoke_info.child_name }}_is_in_final_state(&sm->child_{{ invoke_info.field_suffix }})) {
                 {{ csym_prefix }}{{ model.name }}_event_with_meta_t _done_evt;
                 memset(&_done_evt, 0, sizeof(_done_evt));
@@ -1277,7 +1277,7 @@ static void {{ csym_prefix }}{{ model.name }}_drive_active_children({{ csym_pref
 {% set tick_targets = invoke_info.candidates if invoke_info.candidates else [{'stem': invoke_info.child_name}] %}
 {% for target in tick_targets %}
 {% set slot = ('child_' ~ (invoke_info.field_suffix | candidate_identifier(target.stem))) if invoke_info.candidates else ('child_' ~ invoke_info.field_suffix) %}
-    if (sm->{{ slot }}_active
+    if (sm->active_{{ slot }}
         && !{{ csym_prefix }}{{ target.stem }}_is_in_final_state(&sm->{{ slot }})) {
 {% if target.child_is_static is defined and target.child_is_static %}
         /* SCE_MESH.md, Child Sessions in Mesh: what arrived for the child on
@@ -1303,7 +1303,7 @@ static void {{ csym_prefix }}{{ model.name }}_drive_active_children({{ csym_pref
    document listens for the generic descriptor it is matched through. */
 sce_copy_bounded_id(_done_evt.name, "done.invoke.{{ invoke_info.invoke_id | escape_c }}");
 {% endif %}
-            sce_copy_bounded_id(_done_evt.invoke_id, sm->child_{{ invoke_info.field_suffix }}_invoke_id);
+            sce_copy_bounded_id(_done_evt.invoke_id, sm->invoke_id_of_child_{{ invoke_info.field_suffix }});
             {# W3C SCXML 5.5 + 6.3.1: hybrid async-final donedata carry, asked
                of the candidate that ended; a stub (`{'stem': …}`) carries no
                `<donedata>` and so names no flag, and nothing is lifted. #}
@@ -1314,7 +1314,7 @@ sce_copy_bounded_id(_done_evt.name, "done.invoke.{{ invoke_info.invoke_id | esca
 {% endfor %}
     {% endfor %}
     {% for invoke_info in state.invokes | scxml %}
-    if (sm->child_{{ invoke_info.field_suffix }}_active
+    if (sm->active_child_{{ invoke_info.field_suffix }}
         && !{{ csym_prefix }}{{ invoke_info.child_name }}_is_in_final_state(&sm->child_{{ invoke_info.field_suffix }})) {
         {% if invoke_info.child_is_static %}
         /* SCE_MESH.md, Child Sessions in Mesh: what arrived for the child on
@@ -1354,7 +1354,7 @@ sce_copy_bounded_id(_done_evt.name, "done.invoke.{{ invoke_info.invoke_id | esca
    document listens for the generic descriptor it is matched through. */
 sce_copy_bounded_id(_done_evt.name, "done.invoke.{{ invoke_info.invoke_id | escape_c }}");
 {% endif %}
-            sce_copy_bounded_id(_done_evt.invoke_id, sm->child_{{ invoke_info.field_suffix }}_invoke_id);
+            sce_copy_bounded_id(_done_evt.invoke_id, sm->invoke_id_of_child_{{ invoke_info.field_suffix }});
             {% if invoke_info.child_ends_with_done_data %}
             /* W3C SCXML 5.5 + 6.3.1: scxml async-final donedata carry —
                the child reached `<final>` during a post-init macrostep
@@ -1377,26 +1377,26 @@ sce_copy_bounded_id(_done_evt.name, "done.invoke.{{ invoke_info.invoke_id | esca
 static void {{ csym_prefix }}{{ model.name }}_destroy_active_children({{ csym_prefix }}{{ model.name }}_t *sm) {
     {% for state_id, state in model.states | dictsort %}
     {% for invoke_info in state.invokes | scxml %}
-    if (sm->child_{{ invoke_info.field_suffix }}_active) {
+    if (sm->active_child_{{ invoke_info.field_suffix }}) {
 {% if invoke_info.child_is_static %}
 {{ tree_directory.leave('child_' ~ invoke_info.field_suffix, inbox_endings) }}
 {{ tree_directory.apply_held(csym_prefix, invoke_info.child_name, 'child_' ~ invoke_info.field_suffix) }}
 {% endif %}
         {{ csym_prefix }}{{ invoke_info.child_name }}_destroy(&sm->child_{{ invoke_info.field_suffix }});
-        sm->child_{{ invoke_info.field_suffix }}_active = false;
+        sm->active_child_{{ invoke_info.field_suffix }} = false;
     }
     {% endfor %}
     {% for invoke_info in state.invokes | hybrid %}
 {% set destroy_targets = invoke_info.candidates if invoke_info.candidates else [{'stem': invoke_info.child_name}] %}
 {% for target in destroy_targets %}
 {% set slot = ('child_' ~ (invoke_info.field_suffix | candidate_identifier(target.stem))) if invoke_info.candidates else ('child_' ~ invoke_info.field_suffix) %}
-    if (sm->{{ slot }}_active) {
+    if (sm->active_{{ slot }}) {
 {% if invoke_info.candidates and target.child_is_static %}
 {{ tree_directory.leave(slot, inbox_endings) }}
 {{ tree_directory.apply_held(csym_prefix, target.stem, slot) }}
 {% endif %}
         {{ csym_prefix }}{{ target.stem }}_destroy(&sm->{{ slot }});
-        sm->{{ slot }}_active = false;
+        sm->active_{{ slot }} = false;
     }
 {% endfor %}
     {% endfor %}

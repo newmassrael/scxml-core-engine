@@ -1791,6 +1791,178 @@ mod tests {
         }
     }
 
+    /// The backend a template of the tree writes a machine for, by the name
+    /// the tree's root knows the template under; `None` for one that writes
+    /// no machine.
+    fn machine_lane(template: &str) -> Option<&'static str> {
+        for lane in ["rust", "go", "kotlin", "python", "swift"] {
+            if template.starts_with(&format!("{lane}/"))
+                || template.starts_with(&format!("_macros/{lane}_"))
+            {
+                return Some(lane);
+            }
+        }
+        if template.starts_with("c/") || template.starts_with("_macros/c_") {
+            return Some("c11");
+        }
+        let cpp = !template.contains('/')
+            || template.starts_with("actions/")
+            || template.starts_with("_macros/cpp_");
+        cpp.then_some("cpp")
+    }
+
+    /// What a backend holds for an `<invoke>` is named from the invoke's id
+    /// ([`crate::model::invoke_identifier`]), and the id is a name of the
+    /// document: every lower snake id is one. So such a name ends in the id,
+    /// behind a fixed half that begins no other such name of the backend and
+    /// no member the backend fixes, and two of them are one name only where
+    /// their ids are one id. C11 wrote `child_<id>_active` beside
+    /// `child_<id>`, and an `<invoke id="kid_active">` beside an `<invoke
+    /// id="kid">` declared `child_kid_active` twice (docs/adr/0213).
+    ///
+    /// Read off every template of the tree. Turns red where a template writes
+    /// more of a name behind the id, where one fixed half begins another, and
+    /// where a member a backend fixes begins as a built one does.
+    #[test]
+    fn a_name_built_from_an_invokes_id_ends_in_the_id_behind_a_half_of_its_own() {
+        let built =
+            regex(r"([A-Za-z_][A-Za-z0-9_]*)?\{\{[^{}]*\bfield_suffix\b[^{}]*\}\}([A-Za-z0-9_]*)");
+        let joined = regex(r#"['"]([^'"]*)['"]\s*~\s*\(?\s*[a-z_.]*\bfield_suffix\b"#);
+        let appended = regex(r#"\bfield_suffix\b[^~{}%'"]*~\s*['"]([^'"]*)['"]"#);
+        let slot_then_more = regex(r"\{\{\s*(?:[a-z_]+\.)?slot\s*\}\}[A-Za-z0-9_]");
+        let trailing_name = regex(r"[A-Za-z_][A-Za-z0-9_]*$");
+        // By backend: each fixed half, and whether the id follows it in Pascal
+        // case.
+        let mut halves: BTreeMap<&'static str, BTreeSet<(String, bool)>> = BTreeMap::new();
+        let templates = crate::template_registry::scope_of("");
+        for &(template, text) in &templates {
+            let lane = machine_lane(template);
+            // C++ ends a data member in `_`, so its id is last but for that.
+            let ends = |tail: &str| tail.is_empty() || (lane == Some("cpp") && tail == "_");
+            for caps in built.captures_iter(text) {
+                let whole = caps.get(0).expect("a match");
+                assert!(
+                    ends(&caps[2]),
+                    "{template}: `{}` goes on behind the invoke's id",
+                    whole.as_str()
+                );
+                let (Some(lane), Some(half)) = (lane, caps.get(1)) else {
+                    continue;
+                };
+                // A half that follows another tag is part of a name built from
+                // more than the id (`childEngineWrapper<Machine>_<Id>`).
+                if !text[..half.start()].ends_with('}') {
+                    halves.entry(lane).or_default().insert((
+                        half.as_str().to_string(),
+                        whole.as_str().contains("to_pascal_case"),
+                    ));
+                }
+            }
+            for caps in joined.captures_iter(text) {
+                let whole = caps.get(0).expect("a match");
+                let literal = caps.get(1).expect("a literal");
+                let joined_to_more = text[..whole.start()].trim_end().ends_with('~');
+                let (Some(lane), Some(half)) = (lane, trailing_name.find(literal.as_str())) else {
+                    continue;
+                };
+                if !joined_to_more {
+                    halves
+                        .entry(lane)
+                        .or_default()
+                        .insert((half.as_str().to_string(), false));
+                }
+            }
+            for caps in appended.captures_iter(text) {
+                assert!(
+                    lane == Some("cpp") && &caps[1] == "_",
+                    "{template}: `{}` joins more of a name behind the invoke's id",
+                    &caps[0]
+                );
+            }
+            assert!(
+                !slot_then_more.is_match(text),
+                "{template}: a slot built from an invoke's id has more of a name written behind it"
+            );
+        }
+
+        for lane in ["c11", "cpp", "go", "python", "rust", "swift"] {
+            assert!(
+                halves.contains_key(lane),
+                "{lane} builds names from an invoke's id: {halves:?}"
+            );
+        }
+        assert!(
+            !halves.contains_key("kotlin"),
+            "Kotlin holds an invoke by its id and builds no name from it: {halves:?}"
+        );
+        for held in [
+            "child_",
+            "active_child_",
+            "invoke_id_of_child_",
+            "invoke_starts_",
+        ] {
+            assert!(
+                halves["c11"].iter().any(|(half, _)| half == held),
+                "C11 holds `{held}<id>`: {halves:?}"
+            );
+        }
+        for (lane, of_lane) in &halves {
+            for (half, _) in of_lane {
+                for (other, _) in of_lane {
+                    assert!(
+                        half == other || !other.starts_with(half.as_str()),
+                        "{lane}: `{other}<id>` begins as `{half}<id>` does"
+                    );
+                }
+            }
+        }
+
+        // How each backend's templates reach a member of the type that holds
+        // these names: through the machine in C11, Go, Rust and Python, by a
+        // name ending in `_` in C++, and by the bare name in Swift.
+        let members: [(&str, Regex); 6] = [
+            ("c11", regex(r"\bsm->([A-Za-z_][A-Za-z0-9_]*)")),
+            ("go", regex(r"\bp\.([A-Za-z_][A-Za-z0-9_]*)")),
+            ("rust", regex(r"\bself\.([A-Za-z_][A-Za-z0-9_]*)")),
+            ("python", regex(r"\bself\.([A-Za-z_][A-Za-z0-9_]*)")),
+            ("cpp", regex(r"\b([A-Za-z_][A-Za-z0-9_]*_)\b")),
+            ("swift", regex(r"\b([A-Za-z_][A-Za-z0-9_]*)\b")),
+        ];
+        for (lane, member) in &members {
+            let of_lane = &halves[*lane];
+            let own = templates
+                .iter()
+                .filter(|(template, _)| machine_lane(template) == Some(*lane));
+            for &(template, text) in own {
+                for caps in member.captures_iter(text) {
+                    let reached = caps.get(1).expect("a name");
+                    // The fixed half of a built name, with its id still a tag.
+                    if text[reached.end()..].starts_with("{{") {
+                        continue;
+                    }
+                    for (half, pascal) in of_lane {
+                        let Some(rest) = reached.as_str().strip_prefix(half.as_str()) else {
+                            continue;
+                        };
+                        let begins_an_id = rest.chars().next().is_some_and(|c| {
+                            c.is_ascii_digit()
+                                || if *pascal {
+                                    c.is_ascii_uppercase()
+                                } else {
+                                    c.is_ascii_lowercase()
+                                }
+                        });
+                        assert!(
+                            !begins_an_id,
+                            "{template}: the member `{}` is a name `{half}<id>` spells",
+                            reached.as_str()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// A Kotlin dispatch or table split into parts (`kotlin/dispatch.kt.jinja2`)
     /// reserves its parts by the name its call gives: `<name>Part` for a
     /// literal name, the fixed half for one built from the document. And a
