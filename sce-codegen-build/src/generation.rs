@@ -354,14 +354,15 @@ impl Generation {
     /// Make the run from a build script: find the program
     /// ([`Generator::locate`]), write into [`Generation::output_dir_in`]
     /// `OUT_DIR`, and tell Cargo to run the script again when the program,
-    /// the variable that names it, or anything the run read changes.
+    /// a source of the generator it was judged against
+    /// ([`Generator::watched`]), the variable that names it, or anything the
+    /// run read changes. A checkout that moves under a build is so judged
+    /// again, and a program built from the sources before the move refused.
     pub fn build(&self) -> Result<Built, Error> {
         let out_dir = build_variable("OUT_DIR")?;
         println!("cargo:rerun-if-env-changed={PROGRAM_VARIABLE}");
         let generator = Generator::locate()?;
-        if generator.program().is_file() {
-            rerun_if_changed([generator.program()]);
-        }
+        rerun_if_changed(generator.watched());
         self.build_with(&generator, &out_dir)
     }
 
@@ -433,7 +434,7 @@ impl Generation {
 mod tests {
     use super::*;
     use crate::scratch::Scratch;
-    use crate::{source_checkout, INTERFACE_VERSION, PROGRAM, VERIFY_COMMAND};
+    use crate::{source_checkout, INTERFACE_VERSION, LIST_SOURCES_FLAG, PROGRAM, VERIFY_COMMAND};
 
     fn strings(line: &[OsString]) -> Vec<String> {
         line.iter()
@@ -644,7 +645,10 @@ esac
             .expect("this crate's tests are built from the checkout it is a member of");
         let scratch = Scratch::new("fake-program");
         let current = "exit 0";
-        let known = fake_program(&scratch, "known", crate::interface_line!(), current);
+        // The program of this checkout lists the sources of its digest, as
+        // the generator does when it is asked with `--list-sources`.
+        let listing = "printf '%s\\n' \"$3/sce-build/src/lib.rs\" \"$3/Cargo.lock\"\n  exit 0";
+        let known = fake_program(&scratch, "known", crate::interface_line!(), listing);
         let newer = fake_program(&scratch, "newer", "interface 999", current);
         let older = fake_program(&scratch, "older", "", current);
         let stale = fake_program(
@@ -669,6 +673,17 @@ esac
         assert_eq!(generator.interface(), INTERFACE_VERSION);
         assert_eq!(generator.version().revision, "0.0.0 (fake)");
         assert_eq!(generator.checkout(), Some(checkout.as_path()));
+        let sources = [
+            checkout.join("sce-build/src/lib.rs"),
+            checkout.join("Cargo.lock"),
+        ];
+        assert_eq!(generator.sources(), sources);
+        // A build watches the program and the sources it was judged against,
+        // so it runs again, and judges again, when either moves.
+        assert_eq!(
+            generator.watched(),
+            [known.clone(), sources[0].clone(), sources[1].clone()]
+        );
 
         let out_dir = scratch.path().join("out");
         std::fs::create_dir_all(&out_dir).expect("an OUT_DIR");
@@ -701,7 +716,10 @@ esac
             "generate door.scxml --language rust --output-dir {} --emit include",
             output_dir.display()
         );
-        let verify = format!("{VERIFY_COMMAND} --root {}", checkout.display());
+        let verify = format!(
+            "{VERIFY_COMMAND} --root {} {LIST_SOURCES_FLAG}",
+            checkout.display()
+        );
         assert_eq!(calls.len(), 4, "{calls:?}");
         assert_eq!(calls[0], "--version");
         assert_eq!(calls[1], verify);

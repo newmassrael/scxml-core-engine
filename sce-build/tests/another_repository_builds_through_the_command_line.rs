@@ -516,6 +516,11 @@ fn the_build_crate_runs_this_program_as_a_build_script_would() {
     assert!(sce_build::generator_witness::holds_generator_sources(
         &repo_root()
     ));
+    // And the build watches what the comparison read: the program lists the
+    // set its digest is taken over, which is the witness set of this checkout.
+    let witness = sce_build::generator_witness::witness_paths(&repo_root())
+        .expect("the checkout's witness set is read");
+    assert_eq!(generator.sources(), witness.as_slice());
     let generation = Generation::new().document(&door);
     let built = generation
         .build_with(&generator, &out_dir)

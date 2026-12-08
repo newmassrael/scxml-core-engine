@@ -236,6 +236,57 @@ fn a_tree_without_the_witness_set_is_unverifiable_not_stale() {
     );
 }
 
+/// `verify-generator --list-sources` on `root`: its exit status, and what it
+/// printed on stdout, one path a line.
+fn listed_sources(root: &Path) -> (i32, Vec<String>) {
+    let out = Command::new(sce_codegen_bin())
+        .arg("verify-generator")
+        .arg("--root")
+        .arg(root)
+        .arg("--list-sources")
+        .output()
+        .expect("sce-codegen runs");
+    (
+        out.status.code().expect("no signal"),
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
+/// A current binary asked for its sources lists the set its digest was taken
+/// over, each member under the root it was asked of, and nothing else: what
+/// a build that runs it watches (`sce-codegen-build`'s `Generator::watched`,
+/// the Bazel plan rule's `ctx.watch`) is the set the comparison reads. A
+/// binary that is refused lists nothing, so no build watches the sources of
+/// a comparison that failed.
+#[test]
+fn a_current_binary_lists_the_set_its_digest_is_taken_over() {
+    let scratch = tempfile::tempdir().expect("scratch dir");
+    stage_witness_set(scratch.path());
+    let expected: Vec<String> = sce_build::generator_witness::witness_paths(scratch.path())
+        .expect("the staged set is read")
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    let (status, listed) = listed_sources(scratch.path());
+    assert_eq!(status, 0, "the staged copy is current");
+    assert!(
+        listed.len() > sce_build::generator_witness::WITNESS_FILES.len(),
+        "the list holds the trees' members as well as the named files: {listed:?}"
+    );
+    assert_eq!(listed, expected);
+
+    let edited = scratch.path().join("sce-build/src/generator_witness.rs");
+    let mut bytes = std::fs::read(&edited).expect("read a staged source");
+    bytes.extend_from_slice(b"\n// one byte the binary never saw\n");
+    std::fs::write(&edited, &bytes).expect("write a staged source");
+    let (status, listed) = listed_sources(scratch.path());
+    assert_eq!(status, 20, "an edited generator source did not refuse");
+    assert!(listed.is_empty(), "a refused binary listed {listed:?}");
+}
+
 // ── The declared set against what the compiler read ───────────────────
 //
 // The tests above stage exactly the declared set and ask whether the

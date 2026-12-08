@@ -4903,6 +4903,12 @@ enum Commands {
         /// anywhere inside the checkout finds it.
         #[arg(long)]
         root: Option<String>,
+        /// When the binary is current, print each file of the set its
+        /// digest is taken over, one path per line, under the root: what a
+        /// build that runs this binary watches, so that it runs again, and
+        /// asks again, when a source of the generator changes.
+        #[arg(long)]
+        list_sources: bool,
     },
 
     /// Write a generated tree into a directory from its actions (ADR 0097).
@@ -5839,7 +5845,9 @@ pub fn main() {
             deploy,
         } => cmd_verify(&out_dir, &input_root, deploy.as_deref(), error_format),
         Commands::SourceHash(args) => cmd_source_hash(&args),
-        Commands::VerifyGenerator { root } => cmd_verify_generator(root.as_deref(), error_format),
+        Commands::VerifyGenerator { root, list_sources } => {
+            cmd_verify_generator(root.as_deref(), list_sources, error_format)
+        }
         Commands::Materialize {
             tree,
             into,
@@ -17460,8 +17468,12 @@ impl<'r> VerifyDocuments<'r> {
 /// is how the previous attempt at this check failed.
 ///
 /// Silence on success is deliberate: this runs on every CMake configure,
-/// and a line of output per configure trains the reader to skip it.
-fn cmd_verify_generator(root: Option<&str>, error_format: ErrorFormat) {
+/// and a line of output per configure trains the reader to skip it. With
+/// `list_sources` a current binary prints the members of the witness set
+/// ([`crate::generator_witness::witness_paths`]), the files the digest was
+/// just taken over, so a build watches the set the comparison reads and no
+/// copy of it.
+fn cmd_verify_generator(root: Option<&str>, list_sources: bool, error_format: ErrorFormat) {
     // An explicit `--root` is taken verbatim rather than run through
     // `locate_workspace_root`. That chain validates a candidate by looking
     // for `tools/codegen/templates/` and falls through to the next layer
@@ -17519,6 +17531,21 @@ fn cmd_verify_generator(root: Option<&str>, error_format: ErrorFormat) {
             },
             "",
         );
+    }
+
+    if list_sources {
+        let paths = crate::generator_witness::witness_paths(&workspace_root).unwrap_or_else(|e| {
+            error_format.emit_and_exit(
+                &CliError::GeneratorSourceUnverifiable {
+                    root: shown,
+                    reason: e.to_string(),
+                },
+                "",
+            )
+        });
+        for path in paths {
+            println!("{}", path.display());
+        }
     }
 }
 

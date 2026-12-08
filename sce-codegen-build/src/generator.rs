@@ -34,6 +34,10 @@ pub const PROGRAM_VARIABLE: &str = "SCE_CODEGEN";
 /// sources in the tree its `--root` names.
 pub const VERIFY_COMMAND: &str = "verify-generator";
 
+/// The flag of [`VERIFY_COMMAND`] that has a program built from the tree list
+/// the files of the set its digest was taken over, one path a line.
+pub const LIST_SOURCES_FLAG: &str = "--list-sources";
+
 /// The manifest of the generator's own package, relative to the root of a
 /// checkout: one of the files `sce-codegen verify-generator` reads a
 /// checkout of the generator's sources by.
@@ -58,6 +62,7 @@ pub struct Generator {
     version: Version,
     interface: u32,
     checkout: Option<PathBuf>,
+    sources: Vec<PathBuf>,
 }
 
 impl Generator {
@@ -89,14 +94,16 @@ impl Generator {
         }
         let version = Version::parse(&String::from_utf8_lossy(&output.stdout));
         let interface = judge_interface(&program, &version)?;
-        if let Some(checkout) = &checkout {
-            judge_sources(&program, &version, checkout)?;
-        }
+        let sources = match &checkout {
+            Some(checkout) => judge_sources(&program, &version, checkout)?,
+            None => Vec::new(),
+        };
         Ok(Self {
             program,
             version,
             interface,
             checkout,
+            sources,
         })
     }
 
@@ -121,6 +128,26 @@ impl Generator {
     /// alone.
     pub fn checkout(&self) -> Option<&Path> {
         self.checkout.as_deref()
+    }
+
+    /// The files of [`Generator::checkout`] the program was built from, as it
+    /// listed them: the set the digest it was judged by is taken over. None
+    /// when it was judged by its interface alone.
+    pub fn sources(&self) -> &[PathBuf] {
+        &self.sources
+    }
+
+    /// What a build that runs the program watches of it: the program itself
+    /// when it is a file, and each of [`Generator::sources`], so that the
+    /// build runs again, and judges again, when the program is rebuilt or a
+    /// source of the generator changes under it.
+    pub fn watched(&self) -> Vec<PathBuf> {
+        let mut watched = Vec::with_capacity(self.sources.len() + 1);
+        if self.program.is_file() {
+            watched.push(self.program.clone());
+        }
+        watched.extend(self.sources.iter().cloned());
+        watched
     }
 
     /// Run the program on `arguments`, its answer whatever its exit status.
@@ -198,19 +225,29 @@ fn checkout_of(source: &Path, starts: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// Refuse `program`, which said `version` of itself, unless it answers that
-/// it was built from the sources in `checkout`. Any answer but yes is a
+/// it was built from the sources in `checkout`, and return the files of the
+/// set its digest is taken over, as it lists them. Any answer but yes is a
 /// refusal: one that the sources differ, one that it cannot tell (a program
 /// built where its sources could not be read carries no digest of them), and
 /// one from a program that does not know the question.
-fn judge_sources(program: &Path, version: &Version, checkout: &Path) -> Result<(), Error> {
+fn judge_sources(
+    program: &Path,
+    version: &Version,
+    checkout: &Path,
+) -> Result<Vec<PathBuf>, Error> {
     let arguments = [
         OsString::from(VERIFY_COMMAND),
         OsString::from("--root"),
         checkout.into(),
+        OsString::from(LIST_SOURCES_FLAG),
     ];
     let output = run(program, &arguments)?;
     if output.status.success() {
-        return Ok(());
+        return Ok(String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(PathBuf::from)
+            .collect());
     }
     Err(Error::NotFromCheckout {
         program: program.to_path_buf(),

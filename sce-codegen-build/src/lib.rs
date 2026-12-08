@@ -73,8 +73,8 @@ pub use cargo::{build_variable, rerun_if_changed};
 pub use error::Error;
 pub use generation::{Built, Checked, Emit, Generation, DEFAULT_DIRECTORY};
 pub use generator::{
-    locate_program, source_checkout, Generator, GENERATOR_MANIFEST, PROGRAM, PROGRAM_VARIABLE,
-    VERIFY_COMMAND,
+    locate_program, source_checkout, Generator, GENERATOR_MANIFEST, LIST_SOURCES_FLAG, PROGRAM,
+    PROGRAM_VARIABLE, VERIFY_COMMAND,
 };
 pub use interface::{judge_interface, Version, INTERFACE_VERSION, KNOWN_INTERFACES};
 pub use modules::{module_declarations, modules_in, write_module_declarations, ModuleDeclaration};
