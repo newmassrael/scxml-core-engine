@@ -3680,8 +3680,8 @@ static bool frames_start(void *sm) {
            STATIC_DEPLOYED_FRAMES_START_OK;
 }
 
-static bool static_deployed_frames_advance_clock(void *sm, int64_t ms) {
-    static_deployed_frames_advance_time_ms((static_deployed_frames_t *)sm, (uint64_t)ms);
+static bool static_deployed_frames_advance_clock(void *sm, int64_t us) {
+    static_deployed_frames_advance_time_us((static_deployed_frames_t *)sm, (uint64_t)us);
     static_deployed_frames_run((static_deployed_frames_t *)sm);
     return true;
 }
