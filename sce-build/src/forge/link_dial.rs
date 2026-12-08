@@ -369,6 +369,7 @@ pub fn read_kinds(
             rows: Vec::new(),
             lent_rows: Vec::new(),
             frames_pool: None,
+            frames_shared: false,
             framer: String::new(),
             transmit: crate::forge::link_rows::send_side(&link, &link_dir, &parsed.imports),
             line: import.line,

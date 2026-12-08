@@ -7223,3 +7223,30 @@ committed generated tree holds a shared pool's Rust module.
   are equal when their bytes are.
 - **The pool's own `hold`, `release` and `lent` are unchanged**, and a release by index of a hold a value took
   returns a slot its views still read: a caller that holds by value releases by dropping it.
+
+## A Rust machine's posted event holds its frame's slot in a shared receive pool (ADR 0111, D2 and D4)
+
+Landing: the commit that adds this section. It changes a generated Rust machine that imports a link pumped over its
+`<sce:rx-pool>` (the section "A link with an rx-pool is pumped over the pool") whose pool is
+`<sce:sharing>shared</sce:sharing>`, one of whose rows carries a record that holds a text or a byte string, where the
+machine's own readers read typed data: no script engine and no autoforwarded child. No committed machine imported
+such a link, so no generated tree moves; a machine whose link receives into an `owner`'s pool, or into none, is
+written as it was, and so is every C11 machine.
+
+- **`post_{link}` of `{Machine}Post` is handed the pool and the frame's index**: `(link, frames, frame, received,
+  header)`, `frames` the link's rx-pool as `&'static {Pool}<St>` over any storage that is `Send`, and `frame` the
+  `SlotIndex` the link's `pump_over` hands its `inject`, for every row of that link. A pool declared in a `static`
+  is such a reference. `receive_{link}` is unchanged.
+- **A row whose record holds a text or a byte string is posted with no byte copied.** The record holds each, present
+  or optional, as a `FrameText` or a `FrameBytes` (the section "A hold of a shared Rust pool's lent slot is a
+  value"), which holds the slot and dereferences to the `str` or the `[u8]`, in place of the owned text or byte
+  string; every reader of `_event.data` reads it as before. No inject seam makes a row's payload, so a host that
+  posts and reads meets no other change.
+- **The slot is the pool's again where the engine drops the event**: where it takes the next event or returns to its
+  host, where it discards the event of an instance its link's table no longer holds, and where an inbox or a queue
+  that holds it is emptied or dropped with its engine. A deployment sizes the pool for the frames its machine has
+  posted and not yet processed.
+- **The post answers `sce_rust_runtime::FramePostRefusal`**: `Inbox`, the inbox's refusal as before, or `Unfit`,
+  where `frame` names no slot the pool holds lent or a text or a byte string of the value does not lie in that
+  slot. Either way nothing is held. A row whose record holds no text or byte string is posted as the record it owns,
+  whatever `frame` names.

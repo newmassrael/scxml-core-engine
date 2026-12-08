@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A datagram link that receives into its receive pool and whose row carries a
+  text and a byte string (docs/adr/0111, D2 and D4, amendments of 2026-12-08
+  and 2026-12-09): link_events_noted.scxml's framing, the three bytes of
+  link_events_frame.scxml and a note of link_events_note.scxml behind them,
+  with `<sce:rx-pool ref="link_events_rx_pool"/>`. Pumped over a pool of that
+  pool's lending type, the link asks the world below it for one datagram at a
+  time, which the world writes whole in a slot of the pool, and the note is
+  handed on where it was written, with the index of its slot: its name and
+  its tag lie in the slot.
+
+  The framer says no byte string, so the header a note's record holds is plain
+  data, and the name and the tag are a text and a byte string of the record
+  itself. An event that outlives the pump's call views them where they lie and
+  holds the slot, which returns to the pool when the last view of it is let
+  go. link_events_keeper.scxml imports the link.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_gathered_notes" version="1.0">
+  <sce:import as="link_events_frame" src="link_events_frame.scxml" kind="codec"/>
+  <sce:import as="link_events_note" src="link_events_note.scxml" kind="codec"/>
+  <sce:import as="link_events_rx_pool" src="link_events_rx_pool.scxml" kind="buffer-pool"/>
+  <sce:link-class>udp</sce:link-class>
+  <sce:framer ref="link_events_frame"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="1"/>
+  <sce:rx-pool ref="link_events_rx_pool"/>
+  <sce:events>
+    <sce:inbound event="kept.note" decode="link_events_note"/>
+  </sce:events>
+</scxml>

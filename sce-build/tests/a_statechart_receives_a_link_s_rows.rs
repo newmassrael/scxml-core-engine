@@ -1196,6 +1196,258 @@ fn a_c11_post_of_a_row_that_views_its_frame_holds_the_slot_of_the_receive_pool()
     );
 }
 
+/// The committed document `link_events_keeper.scxml`, whose link receives into
+/// a receive pool that is shared and whose note is a text and a byte string of
+/// the row's own record.
+fn keeper() -> SCXMLModel {
+    let path = fixtures().join("link_events_keeper.scxml");
+    SCXMLParser::new()
+        .parse_file(path.to_str().expect("a utf-8 path"))
+        .unwrap_or_else(|e| panic!("the document parses: {:?}", e.error))
+}
+
+/// The documents a copy of `link_events_keeper.scxml` is read beside, and
+/// the document itself: what [`keeper_with`] edits.
+const KEEPER: &str = "link_events_keeper.scxml";
+const KEEPER_IMPORTS: [&str; 3] = [
+    "link_events_gathered_notes.scxml",
+    "link_events_note.scxml",
+    "link_events_rx_pool.scxml",
+];
+
+/// The committed document `link_events_keeper.scxml` beside copies of what it
+/// imports, each of `edits` applied to the copy it names: the document, the
+/// text it replaces and the text written in its place. An edit that names no
+/// document of the set, or that changes nothing, is a stale test.
+fn keeper_with(edits: &[(&str, &str, &str)]) -> SCXMLModel {
+    for (document, _, _) in edits {
+        assert!(
+            *document == KEEPER || KEEPER_IMPORTS.contains(document),
+            "{document} is a document of the keeper's set"
+        );
+    }
+    let copy = |name: &str| {
+        let committed = std::fs::read_to_string(fixtures().join(name))
+            .unwrap_or_else(|e| panic!("read {name}: {e}"));
+        edits
+            .iter()
+            .filter(|(document, _, _)| *document == name)
+            .fold(committed, |text, (_, from, to)| {
+                let edited = text.replace(*from, to);
+                assert_ne!(edited, text, "the copy of {name} is edited: {from}");
+                edited
+            })
+    };
+    let imported = KEEPER_IMPORTS.map(|name| (name, copy(name)));
+    let beside: Vec<(&str, &str)> = imported
+        .iter()
+        .map(|(name, text)| (*name, text.as_str()))
+        .collect();
+    read_beside(&copy(KEEPER), &beside)
+        .unwrap_or_else(|refused| panic!("the copy is read: {refused:?}"))
+}
+
+/// What a Rust machine writes only where an event of it holds the slot of its
+/// frame (docs/adr/0111, D4, amendment of 2026-12-09).
+const FRAME_HELD: [&str; 6] = [
+    "FramePool",
+    "FrameHold",
+    "FrameBytes",
+    "FrameText",
+    "FramePostRefusal",
+    "sce_framed_",
+];
+
+/// docs/adr/0111, D4, amendment of 2026-12-09: the Rust machine's post of a
+/// row whose record views its frame, on a link pumped over a receive pool that
+/// is `shared`, copies no byte of the frame. The record holds the note's name
+/// as a `FrameText` and its tag as a `FrameBytes`, views that hold the slot;
+/// the post is handed the pool and the index of the slot, takes the hold its
+/// views are made of in the arm of the row that holds, and answers
+/// `FramePostRefusal`. Every row of the committed link views its frame, so
+/// the machine writes no maker of a record that owns. Under the drive the
+/// record is lent as it was, borrowed from the slot.
+///
+/// Red if the reading that types the rows does not say the pool is shared, if
+/// the record keeps an array of a member's bound, if a maker copies the name
+/// or the tag, if the post is handed no pool or answers the inbox's refusal
+/// alone, or if the drive makes a view.
+#[test]
+fn a_rust_post_of_a_row_that_views_its_frame_holds_the_slot_of_a_shared_receive_pool() {
+    let model = keeper();
+    let kind = model
+        .link_kinds
+        .iter()
+        .find(|kind| kind.alias == "kept")
+        .expect("the document imports the link as `kept`");
+    assert_eq!(
+        (kind.frames_pool.as_deref(), kind.frames_shared),
+        (Some("link_events_rx_pool"), true),
+        "the link is pumped over the pool, which says it is shared"
+    );
+    let rust = rust_of(model);
+    for written in [
+        // The record holds the name and the tag as views, and reads itself as
+        // the borrowed form every reader reads.
+        "pub name: ::sce_rust_runtime::portable::FrameText,",
+        "pub tag: ::sce_rust_runtime::portable::FrameBytes,",
+        "pub name: &'e str,",
+        "pub tag: &'e [u8],",
+        "name: &self.name,",
+        "tag: &self.tag,",
+        // The maker of the record a post queues.
+        "fn sce_framed_kept<P>(",
+        "frames: &'static P,",
+        "P: ::sce_rust_runtime::portable::FramePool + 'static,",
+        "super::link_events_gathered_notes::LinkEventsGatheredNotesReceived::KeptNote(value) => {",
+        "let frame = ::sce_rust_runtime::portable::FrameHold::take(frames, frame)?;",
+        "name: frame.text_of(&value.name[..])?,",
+        "tag: frame.bytes_of(&value.tag[..])?,",
+        // The post.
+        "fn post_kept<St>(",
+        "frames: &'static super::link_events_rx_pool::LinkEventsRxPool<St>,",
+        "frame: ::sce_rust_runtime::portable::SlotIndex,",
+        ") -> ::core::result::Result<(), ::sce_rust_runtime::FramePostRefusal>",
+        "St: super::link_events_rx_pool::SlotStore + ::core::marker::Send + 'static,",
+        "LinkEventsKeeperPayload::sce_framed_kept(frames, frame, link, received, header)",
+        "return ::core::result::Result::Err(::sce_rust_runtime::FramePostRefusal::Unfit);",
+        "::sce_rust_runtime::FramePostRefusal::Inbox(refused.map(|_| ()))",
+        // Under the drive, the borrowed form made of the slot.
+        "name: &value.name[..],",
+        "tag: &value.tag[..],",
+        "self.process_event_with(LinkEventsKeeperEvent::KeptNote, event_data);",
+    ] {
+        assert!(
+            rust.contains(written),
+            "the Rust machine writes {written}:\n{rust}"
+        );
+    }
+    assert_eq!(
+        rust.matches("Self::KeptNote(LinkEventsKeeperKeptNotePayload {")
+            .count(),
+        1,
+        "the record of the note is made once, of views: no maker copies it"
+    );
+    assert!(
+        !rust.contains("fn received_kept("),
+        "every row of the link views its frame, so no record that owns is made:\n{rust}"
+    );
+    assert_eq!(
+        rust.matches("FrameHold::take(").count(),
+        1,
+        "one hold is taken, where the views are made of it"
+    );
+    assert_eq!(
+        rust.matches("fn post_kept").count(),
+        2,
+        "the trait's and the inbox's, each handed the pool: no post of the link copies a frame"
+    );
+}
+
+/// docs/adr/0111, D4, amendment of 2026-12-09, "Which link holds": a row of
+/// the same link whose record views nothing of the slot is posted as the
+/// record it owns, by the maker a link with no pool has, and takes no hold; a
+/// link whose pool is an `owner`'s, and a link that receives into no pool,
+/// are posted as they were, every text and byte string copied under its bound.
+///
+/// Red if the hold is taken for a row that views nothing, if the maker of the
+/// records that own makes the note too, if the post of a row that owns is not
+/// reached from the post of the link, or if a link whose pool is an
+/// `owner`'s, or that has none, is written any of what holds a slot.
+#[test]
+fn a_rust_post_holds_no_slot_for_a_row_that_views_nothing_or_a_pool_that_is_not_shared() {
+    // The link's note behind a message id, and a second row that carries the
+    // framer's own value, which the machine counts.
+    let mixed = rust_of(keeper_with(&[
+        (
+            "link_events_gathered_notes.scxml",
+            "    <sce:inbound event=\"kept.note\" decode=\"link_events_note\"/>\n",
+            "    <sce:inbound event=\"kept.note\" when=\"decoded.msg_id === 0x02\"\n                 \
+             decode=\"link_events_note\"/>\n    <sce:inbound event=\"kept.frame\"/>\n",
+        ),
+        (
+            KEEPER,
+            "    <transition event=\"stop\" target=\"stopped\"/>\n",
+            "    <transition event=\"kept.frame\">\n      \
+             <assign location=\"others\" expr=\"others + 1\"/>\n    </transition>\n    \
+             <transition event=\"stop\" target=\"stopped\"/>\n",
+        ),
+    ]));
+    for written in [
+        "fn received_kept(",
+        "super::link_events_gathered_notes::LinkEventsGatheredNotesReceived::KeptFrame(value) => (",
+        "_ => return ::core::option::Option::None,",
+        "fn sce_framed_kept<P>(",
+        "super::link_events_gathered_notes::LinkEventsGatheredNotesReceived::KeptNote(value) => {",
+        "_ => Self::received_kept(link, received, header),",
+        "fn post_kept<St>(",
+    ] {
+        assert!(
+            mixed.contains(written),
+            "the Rust machine writes {written}:\n{mixed}"
+        );
+    }
+    assert!(
+        !mixed.contains(
+            "super::link_events_gathered_notes::LinkEventsGatheredNotesReceived::KeptNote(value) => ("
+        ),
+        "the maker of the records that own makes no note:\n{mixed}"
+    );
+    assert_eq!(
+        mixed.matches("FrameHold::take(").count(),
+        1,
+        "the arm of the row that views nothing takes no hold"
+    );
+
+    // A pool only the holder of the drive moves: no value that names it is
+    // `Send`, so the post copies, as on a link with no pool.
+    let owner = keeper_with(&[(
+        "link_events_rx_pool.scxml",
+        "  <sce:sharing>shared</sce:sharing>\n",
+        "",
+    )]);
+    let kind = owner
+        .link_kinds
+        .iter()
+        .find(|kind| kind.alias == "kept")
+        .expect("the copy imports the link as `kept`");
+    assert_eq!(
+        (kind.frames_pool.as_deref(), kind.frames_shared),
+        (Some("link_events_rx_pool"), false),
+        "the link is pumped over the pool, which is its owner's"
+    );
+    for (what, plain, record) in [
+        ("an owner's pool", rust_of(owner), "LinkEventsKeeperPayload"),
+        (
+            "no receive pool",
+            rust_of(notes()),
+            "LinkEventsNotesPayload",
+        ),
+    ] {
+        for unwritten in FRAME_HELD {
+            assert!(
+                !plain.contains(unwritten),
+                "a machine whose link has {what} writes no {unwritten}:\n{plain}"
+            );
+        }
+        assert!(
+            plain.contains(
+                "name: ::sce_rust_runtime::portable::SceString::from_text(&value.name[..]).ok()?,"
+            ),
+            "its post copies the name under the record's bound ({what}):\n{plain}"
+        );
+        assert!(
+            plain
+                .contains(") -> ::core::result::Result<(), ::sce_rust_runtime::InboxRefusal<()>>;"),
+            "and answers the inbox's refusal, as it did ({what}):\n{plain}"
+        );
+        assert!(
+            plain.contains(&format!("{record}::received_")),
+            "by the maker of the record that owns ({what}):\n{plain}"
+        );
+    }
+}
+
 /// docs/adr/0111, amendment of 2026-12-08, "where a C11 entry holds its
 /// frame's slot, and where it lets go": the post takes the one hold of an
 /// event, which moves with the entry and is released once where the entry

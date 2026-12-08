@@ -470,11 +470,17 @@ type SceStorage = {{ machine_name }}Storage;
 {% for kind in link_coupling.kinds %}
 
 impl {{ machine_name }}Payload {
+{% if kind.owns or not kind.frames %}
     /// The event a row of the link `{{ kind.alias }}` raised, with its data, made of
     /// what a pump of an instance of the link hands on: the value the row
     /// carries, the framer's value, and `link`, the handle of the instance the
     /// frame came in on (docs/adr/0111, D2).
-{% if kind.fallible %}
+{% if kind.frames %}
+    /// None for a row whose record views its frame, which
+    /// `sce_framed_{{ kind.method }}` makes of the hold of the frame's slot, and
+    /// where a text, a byte string or a list of the value does not fit the
+    /// record the event carries.
+{% elif kind.fallible %}
     /// None where a text, a byte string or a list of the value does not fit
     /// the record the event carries, whose bound is the one the codec's decode
     /// holds it to, so the decode refuses it first.
@@ -485,7 +491,7 @@ impl {{ machine_name }}Payload {
         {{ kind.header }}: &{{ kind.framer }},
     ) -> {% if kind.fallible %}::core::option::Option<({{ machine_name }}Event, Self)>{% else %}({{ machine_name }}Event, Self){% endif %} {
         {{ "::core::option::Option::Some(" if kind.fallible else "" }}match received {
-{% for row in kind.rows %}
+{% for row in kind.rows %}{% if not row.framed_fields %}
             {{ kind.received }}::{{ row.received }}({{ row.value }}) => (
                 {{ machine_name }}Event::{{ row.variant }},
                 Self::{{ row.variant }}({{ row.payload }} {
@@ -494,9 +500,61 @@ impl {{ machine_name }}Payload {
 {% endfor %}
                 }),
             ),
-{% endfor %}
+{% endif %}{% endfor %}
+{% if kind.frames %}
+            _ => return ::core::option::Option::None,
+{% endif %}
         }{{ ")" if kind.fallible else "" }}
     }
+{% endif %}
+{% if kind.frames %}
+
+    /// The event a row of the link `{{ kind.alias }}` raised, with its data, made
+    /// to be queued past the pump's call (docs/adr/0111, D4, as amended
+    /// 2026-12-09): of what the pump hands on, and of the slot `frame` names
+    /// in `frames`, the link's receive pool, which the frame was read into. A
+    /// row's text and byte string are each a view of the frame that holds the
+    /// slot by a hold of its own, so no byte of them is copied, and the slot is
+    /// the pool's again when the last of them is dropped. A row whose record
+    /// views nothing is made as the record it owns, and reads nothing of
+    /// `frames`.
+    ///
+    /// None, of a row whose record views its frame, where `frame` names no
+    /// slot `frames` holds lent, or a text or a byte string of the value does
+    /// not lie in that slot, as one decoded from other bytes does not; nothing
+    /// is held then.
+    fn sce_framed_{{ kind.method }}<P>(
+        frames: &'static P,
+        frame: ::sce_rust_runtime::portable::SlotIndex,
+        link: ::sce_rust_runtime::portable::SlotIndex,
+        received: &{{ kind.received }},
+        {{ kind.header }}: &{{ kind.framer }},
+    ) -> ::core::option::Option<({{ machine_name }}Event, Self)>
+    where
+        P: ::sce_rust_runtime::portable::FramePool + 'static,
+    {
+        match received {
+{% for row in kind.rows %}{% if row.framed_fields %}
+            {{ kind.received }}::{{ row.received }}({{ row.value }}) => {
+                {# The hold the views are made of: each takes its own, and this
+                   one is released where the arm returns. #}
+                let frame = ::sce_rust_runtime::portable::FrameHold::take(frames, frame)?;
+                ::core::option::Option::Some((
+                    {{ machine_name }}Event::{{ row.variant }},
+                    Self::{{ row.variant }}({{ row.payload }} {
+{% for f in row.framed_fields %}
+                        {{ f.id }}: {{ f.made }},
+{% endfor %}
+                    }),
+                ))
+            }
+{% endif %}{% endfor %}
+{% if kind.owns %}
+            _ => Self::received_{{ kind.method }}(link, received, {{ kind.header }}),
+{% endif %}
+        }
+    }
+{% endif %}
 {% if kind.refusal %}
 {% set refusal = kind.refusal %}
 
@@ -690,6 +748,39 @@ impl{{ policy_generics_decl }} {{ machine_name }}Receive for ::sce_rust_runtime:
 /// scope with `use …::{{ machine_name }}Post;`.
 pub trait {{ machine_name }}Post {
 {% for kind in link_coupling.kinds %}
+{% if kind.frames %}
+    /// The event a row of an instance of the link `{{ kind.alias }}` raised, handed
+    /// on with the framer's value by the instance's pump over its receive pool,
+    /// posted (docs/adr/0111, D4, as amended 2026-12-09). `link` is the handle
+    /// of the instance; the engine discards the event if the link's table no
+    /// longer holds the instance when it takes it. `frames` is the pool the
+    /// link is pumped over and `frame` the index the pump handed on, of the
+    /// slot the frame was read into.
+    ///
+    /// A row's text and byte string are posted as views of the frame, with no
+    /// byte copied: each holds the slot by a hold of its own, taken here, and
+    /// releases it where the record is dropped, so the slot is the pool's again
+    /// when the engine is done with the event, or at once where the post is
+    /// refused. The delivery's own hold stays the pump's.
+    ///
+    /// # Errors
+    ///
+    /// `Unfit`, of a row whose record views its frame, where `frame` names
+    /// no slot `frames` holds lent, or a text or a byte string of `received`
+    /// does not lie in that slot; the inbox's refusal, when it did not take
+    /// the post. Either way nothing is held. A row whose record views nothing
+    /// is posted as the record it owns, whatever `frame` names.
+    fn post_{{ kind.method }}<St>(
+        &self,
+        link: ::sce_rust_runtime::portable::SlotIndex,
+        frames: &'static {{ kind.frames.pool }}<St>,
+        frame: ::sce_rust_runtime::portable::SlotIndex,
+        received: &{{ kind.received }},
+        header: &{{ kind.framer }},
+    ) -> ::core::result::Result<(), ::sce_rust_runtime::FramePostRefusal>
+    where
+        St: {{ kind.frames.store }} + ::core::marker::Send + 'static;
+{% else %}
     /// The event a row of an instance of the link `{{ kind.alias }}` raised, handed
     /// on by the instance's pump with the framer's value, posted. `link` is the
     /// handle of the instance; the engine discards the event if the link's table
@@ -705,6 +796,7 @@ pub trait {{ machine_name }}Post {
         received: &{{ kind.received }},
         header: &{{ kind.framer }},
     ) -> ::core::result::Result<(), ::sce_rust_runtime::InboxRefusal<()>>;
+{% endif %}
 {% if kind.refusal %}
     /// A frame, or a value of one, an instance of the link `{{ kind.alias }}`
     /// refused, handed on by the instance's pump, posted as the event the link
@@ -727,6 +819,29 @@ pub trait {{ machine_name }}Post {
 
 impl{{ policy_generics_decl }} {{ machine_name }}Post for ::sce_rust_runtime::EngineInbox<{{ machine_name }}Policy{{ policy_generics_use }}> {
 {% for kind in link_coupling.kinds %}
+{% if kind.frames %}
+    fn post_{{ kind.method }}<St>(
+        &self,
+        link: ::sce_rust_runtime::portable::SlotIndex,
+        frames: &'static {{ kind.frames.pool }}<St>,
+        frame: ::sce_rust_runtime::portable::SlotIndex,
+        received: &{{ kind.received }},
+        header: &{{ kind.framer }},
+    ) -> ::core::result::Result<(), ::sce_rust_runtime::FramePostRefusal>
+    where
+        St: {{ kind.frames.store }} + ::core::marker::Send + 'static,
+    {
+        let ::core::option::Option::Some((event, payload)) =
+            {{ machine_name }}Payload::sce_framed_{{ kind.method }}(frames, frame, link, received, header)
+        else {
+            return ::core::result::Result::Err(::sce_rust_runtime::FramePostRefusal::Unfit);
+        };
+        let input = ::sce_rust_runtime::InboxInput::external_typed(event, payload);
+        self.post(input).map_err(|refused| {
+            ::sce_rust_runtime::FramePostRefusal::Inbox(refused.map(|_| ()))
+        })
+    }
+{% else %}
     fn post_{{ kind.method }}(
         &self,
         link: ::sce_rust_runtime::portable::SlotIndex,
@@ -750,6 +865,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Post for ::sce_rust_runtime::En
 {% endif %}
         self.post(input).map_err(|refused| refused.map(|_| ()))
     }
+{% endif %}
 {% if kind.refusal %}
 
     fn post_refused_{{ kind.method }}(

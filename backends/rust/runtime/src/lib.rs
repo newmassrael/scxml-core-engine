@@ -723,8 +723,10 @@ pub use inbox::BoundedInbox;
 #[cfg(feature = "std")]
 pub use inbox::{EngineInbox, InboxWaker, TreeInboxes};
 /// docs/adr/0084: what a thread that does not own an engine may post to its
-/// inbox, and why a post was refused.
-pub use inbox::{InboxInput, InboxInputOf, InboxRefusal};
+/// inbox, and why a post was refused; and, of the post of an event that holds
+/// the slot of its frame, the refusal that also says no frame was held
+/// (docs/adr/0111, D4).
+pub use inbox::{FramePostRefusal, InboxInput, InboxInputOf, InboxRefusal};
 /// The [`log`] facade crate, re-exported so generated code can reach it
 /// without the consumer declaring it. Present with the `log` feature, which
 /// `default` holds; without it the macros write nothing and need no facade

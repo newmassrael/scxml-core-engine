@@ -47,7 +47,7 @@ use crate::forge::error::{ForgeError, GenerateError, ImportError, Located, Valid
 use crate::forge::model::{
     BitSize, BufferPoolModel, CachePolicy, CodecEncoding, CodecField, CodecModel, EnumModel,
     EnumRef, EnumVariant, EventSchemaModel, FlagInput, ForgeDocument, ForgeImport, ForgeKind,
-    LinkInboundEvent, LinkModel, LinkRowInput, SceType,
+    LinkInboundEvent, LinkModel, LinkRowInput, PoolSharing, SceType,
 };
 use crate::forge::value_type::{Bound, ScopedRecord, TypeScope, ValueType};
 use crate::model::{
@@ -864,6 +864,9 @@ struct LinkRows {
     /// frames in gives itself, where the link is pumped over one
     /// ([`gathers_in`]).
     frames_pool: Option<String>,
+    /// Whether that pool is `shared` (`<sce:sharing>`): a context other than
+    /// the holder of the drive moves its slots too.
+    frames_shared: bool,
     /// The name the document of the link's framer gives itself, where the link
     /// declares rows.
     framer: String,
@@ -999,6 +1002,7 @@ fn link_rows(
         events: Vec::new(),
         lent: Vec::new(),
         frames_pool: None,
+        frames_shared: false,
         framer: String::new(),
         refusal: None,
         signal: None,
@@ -1025,12 +1029,15 @@ fn link_rows(
     out.framer.clone_from(&framer.model.name);
     // docs/adr/0111, amendment of 2026-12-08: the pool the link is pumped
     // over, read once and held to the rule the link's own generation reads.
-    out.frames_pool = link
+    let frames = link
         .rx_pool
         .as_deref()
         .and_then(|alias| read_pool(dir, imports, alias))
-        .filter(|pool| gathers_in(link, |_| Some(pool.cache_policy)).is_some())
-        .map(|pool| pool.name);
+        .filter(|pool| gathers_in(link, |_| Some(pool.cache_policy)).is_some());
+    out.frames_shared = frames
+        .as_ref()
+        .is_some_and(|pool| pool.sharing == PoolSharing::Shared);
+    out.frames_pool = frames.map(|pool| pool.name);
     let mut values: Vec<(String, RowValue)> = Vec::new();
     // docs/adr/0111, amendment of 2026-12-08: the codecs a row decodes by whose
     // C11 decode lends a byte string, each by the alias the link imports it
@@ -1640,6 +1647,7 @@ pub fn type_rows(
         model.link_kinds[index].rows = read.events;
         model.link_kinds[index].lent_rows = read.lent;
         model.link_kinds[index].frames_pool = read.frames_pool;
+        model.link_kinds[index].frames_shared = read.frames_shared;
         model.link_kinds[index].framer = read.framer;
         if let Some(((path, held), codecs)) = named {
             model
