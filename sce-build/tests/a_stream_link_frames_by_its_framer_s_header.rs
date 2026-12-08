@@ -683,7 +683,12 @@ fn a_c11_link_whose_framer_refuses_a_header_judges_each_by_it() {
     );
     assert_has(&code, "    bool closes;");
     assert_has(&code, "link_events_judged_link_is_lost(");
-    assert_has(&code, "if (read->kind == SCE_LINK_READ_LOST) {");
+    assert_has(
+        &code,
+        "link_events_judged_refuse_header(reading->refused, reading->ctx, read->bytes, read->len,\n        \
+         read->kind == SCE_LINK_READ_LOST);",
+    );
+    assert_has(&code, "    if (lost) {");
     assert_lacks(&code, "SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE");
 }
 

@@ -327,8 +327,9 @@ static inline sce_link_gather_ended_t sce_link_gather_read(sce_link_deframe_t *s
  * for what `stream` asks for and writes it in the slot, and each whole frame
  * is handed to `each` in the slot it was read into, with the slot's index. A
  * frame whose header states a length past the slot is read past and handed on
- * as oversize, and a header `header_ok` refuses, or one a slot cannot hold,
- * loses the stream. `ctx` is handed to `header_ok` and to `each`.
+ * as oversize, and a header `header_ok` refuses (none where it is NULL), or
+ * one a slot cannot hold, loses the stream. `ctx` is handed to `header_ok`
+ * and to `each`.
  *
  * A frame an earlier pump's delivery stopped at is handed on again first, and
  * nothing is read while it still stops. The reading stops when the world has

@@ -32,6 +32,13 @@
  * `{{ snake_name }}_over.h`'s, which includes this header and the pool's
  * lending form: this header includes the pool's own header alone.
 {% endif %}
+{% if events.rx_pool %}
+ * The receive path over the receive pool (docs/adr/0111, D2 and D4, amendment
+ * of 2026-12-08), which gathers each frame in a slot of a pool of the pool's
+ * lending type and hands the slot's index on with each event, is
+ * `{{ snake_name }}_over.h`'s too: this header holds what an instance keeps
+ * for it between two pumps and includes no pool.
+{% endif %}
 {% else %}
  * The link declares no `<sce:events>` row, so it is a byte endpoint: `rx`
  * and `tx` carry the bytes the framer `{{ framer }}` frames, and no event is
@@ -54,6 +61,9 @@
 #include "sce/forge/codec.h"
 {% if events.stream %}
 #include "sce/forge/link_stream.h"
+{% endif %}
+{% if events.rx_pool %}
+#include "sce/forge/link_gather.h"
 {% endif %}
 {{ events.framer_include }}
 {% for line in events.includes %}
@@ -166,6 +176,10 @@ typedef enum {
     /* The frame's header states a length past the slot the instance reads
      * into, or the slot cannot hold a header (docs/adr/0111, amendment of
      * 2026-12-07). */
+{% if events.rx_pool and not events.stream %}
+    /* Or a datagram received over the receive pool is longer than a slot of
+     * the pool (amendment of 2026-12-08). */
+{% endif %}
     {{ upper_name }}_REFUSAL_REASON_OVERSIZE = 1,
     /* No row's `when` holds for the frame. */
     {{ upper_name }}_REFUSAL_REASON_UNMATCHED = 2
@@ -442,16 +456,72 @@ typedef struct {
 {% endif %}
 } {{ snake_name }}_reading_t;
 
+/* Hand `refused` the refusal of a header, `len` bytes at `bytes`, that ended
+ * a frame's reading: a frame read past because its header states a length
+ * past the slot, the instance staying open{% if stream.loses %}; or, `lost`, a header refused,
+ * which loses where the stream's frames start and closes the instance{% endif %}. The
+ * reader that reads into the instance's slot and the one that gathers into a
+ * receive pool hand their headers here alike. */
+static inline void {{ snake_name }}_refuse_header({{ snake_name }}_refused_fn refused, void *ctx,
+    const uint8_t *bytes, size_t len{% if stream.loses %}, bool lost{% endif %}) {
+{% if stream.framer_is_header %}
+    {{ events.framer_type }} decoded;
+    sce_forge_cursor_t cursor;
+{% endif %}
+{% if stream.loses %}
+    if (lost) {
+{% if stream.framer_judges %}
+        sce_forge_codec_status_t status;
+        cursor = sce_forge_cursor_init(bytes, len);
+        status = {{ events.framer_prefix }}_decode(&cursor, &decoded);
+{% if stream.counts_frame %}
+        if (status == SCE_FORGE_CODEC_OK) {
+            /* The framer read the header, which states a frame shorter than
+             * itself. */
+            {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
+                {{ upper_name }}_REFUSAL_REASON_CODEC, SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE, len, &decoded, true);
+        } else {
+            {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
+                {{ upper_name }}_REFUSAL_REASON_CODEC, status, len, NULL, true);
+        }
+{% else %}
+        /* The length counts what follows the header, so only the framer's
+         * decode loses one. */
+        {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
+            {{ upper_name }}_REFUSAL_REASON_CODEC, status, len, NULL, true);
+{% endif %}
+{% elif stream.framer_is_header %}
+        /* The header states a frame shorter than itself; the framer's decode
+         * of a header refuses none. */
+        cursor = sce_forge_cursor_init(bytes, len);
+        (void){{ events.framer_prefix }}_decode(&cursor, &decoded);
+        {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
+            {{ upper_name }}_REFUSAL_REASON_CODEC, SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE, len, &decoded, true);
+{% else %}
+        /* The header states a frame shorter than itself. */
+        {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
+            {{ upper_name }}_REFUSAL_REASON_CODEC, SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE, len, NULL, true);
+{% endif %}
+        return;
+    }
+{% endif %}
+{% if stream.framer_is_header %}
+    /* A header that states a frame reads as a value of the framer. */
+    cursor = sce_forge_cursor_init(bytes, len);
+    (void){{ events.framer_prefix }}_decode(&cursor, &decoded);
+{% else %}
+    (void)bytes;
+{% endif %}
+    {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }}, {{ upper_name }}_REFUSAL_REASON_OVERSIZE,
+        SCE_FORGE_CODEC_OK, len, {% if stream.framer_is_header %}&decoded{% else %}NULL{% endif %}{% if stream.loses %}, false{% endif %});
+}
+
 /* A frame the stream's reader ended: a whole one goes to the rows; one whose
  * header states a length past the slot was read past, and is refused as
  * oversize with the instance staying open{% if stream.loses %}; a header refused loses where the
  * stream's frames start, and its refusal closes the instance{% endif %}. */
 static inline void {{ snake_name }}_read(void *ctx, const sce_link_read_t *read) {
     {{ snake_name }}_reading_t *reading = ({{ snake_name }}_reading_t *)ctx;
-{% if stream.framer_is_header %}
-    {{ events.framer_type }} decoded;
-    sce_forge_cursor_t cursor;
-{% endif %}
     if (read->kind == SCE_LINK_READ_FRAME) {
 {% if events.blocks %}
         reading->done = 0u;
@@ -465,50 +535,8 @@ static inline void {{ snake_name }}_read(void *ctx, const sce_link_read_t *read)
 {% endif %}
         return;
     }
-{% if stream.loses %}
-    if (read->kind == SCE_LINK_READ_LOST) {
-{% if stream.framer_judges %}
-        sce_forge_codec_status_t status;
-        cursor = sce_forge_cursor_init(read->bytes, read->len);
-        status = {{ events.framer_prefix }}_decode(&cursor, &decoded);
-{% if stream.counts_frame %}
-        if (status == SCE_FORGE_CODEC_OK) {
-            /* The framer read the header, which states a frame shorter than
-             * itself. */
-            {{ snake_name }}_refuse(reading->refused, reading->ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
-                {{ upper_name }}_REFUSAL_REASON_CODEC, SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE, read->len, &decoded, true);
-        } else {
-            {{ snake_name }}_refuse(reading->refused, reading->ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
-                {{ upper_name }}_REFUSAL_REASON_CODEC, status, read->len, NULL, true);
-        }
-{% else %}
-        /* The length counts what follows the header, so only the framer's
-         * decode loses one. */
-        {{ snake_name }}_refuse(reading->refused, reading->ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
-            {{ upper_name }}_REFUSAL_REASON_CODEC, status, read->len, NULL, true);
-{% endif %}
-{% elif stream.framer_is_header %}
-        /* The header states a frame shorter than itself; the framer's decode
-         * of a header refuses none. */
-        cursor = sce_forge_cursor_init(read->bytes, read->len);
-        (void){{ events.framer_prefix }}_decode(&cursor, &decoded);
-        {{ snake_name }}_refuse(reading->refused, reading->ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
-            {{ upper_name }}_REFUSAL_REASON_CODEC, SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE, read->len, &decoded, true);
-{% else %}
-        /* The header states a frame shorter than itself. */
-        {{ snake_name }}_refuse(reading->refused, reading->ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
-            {{ upper_name }}_REFUSAL_REASON_CODEC, SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE, read->len, NULL, true);
-{% endif %}
-        return;
-    }
-{% endif %}
-{% if stream.framer_is_header %}
-    /* A header that states a frame reads as a value of the framer. */
-    cursor = sce_forge_cursor_init(read->bytes, read->len);
-    (void){{ events.framer_prefix }}_decode(&cursor, &decoded);
-{% endif %}
-    {{ snake_name }}_refuse(reading->refused, reading->ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }}, {{ upper_name }}_REFUSAL_REASON_OVERSIZE,
-        SCE_FORGE_CODEC_OK, read->len, {% if stream.framer_is_header %}&decoded{% else %}NULL{% endif %}{% if stream.loses %}, false{% endif %});
+    {{ snake_name }}_refuse_header(reading->refused, reading->ctx, read->bytes, read->len{% if stream.loses %},
+        read->kind == SCE_LINK_READ_LOST{% endif %});
 }
 {% endif %}
 {% if events.blocks %}
@@ -654,7 +682,7 @@ static inline size_t {{ prefix }}_pump(
  * next pump hands that event on again, and asks the driver for nothing until
  * the consumer takes it. */
 static inline bool {{ prefix }}_is_blocked(const {{ self_type }} *self) {
-    return self->held.blocked;
+    return self->held.blocked{% if events.rx_pool %} || sce_link_gather_is_blocked(&self->gather){% endif %};
 }
 {% else %}
 static inline size_t {{ prefix }}_pump(
@@ -738,7 +766,7 @@ static inline size_t {{ prefix }}_pump(
  * next pump hands that event on again, and asks the driver for nothing until
  * the consumer takes it. */
 static inline bool {{ prefix }}_is_blocked(const {{ self_type }} *self) {
-    return self->held.blocked;
+    return self->held.blocked{% if events.rx_pool %} || sce_link_gather_is_blocked(&self->gather){% endif %};
 }
 {% else %}
 static inline size_t {{ prefix }}_pump(
@@ -854,6 +882,12 @@ typedef struct {
     /* What the receive path keeps of a frame it stopped at. */
     {{ snake_name }}_held_t held;
 {% endif %}
+{% if events and events.rx_pool %}
+    /* What the receive path over the receive pool keeps between two pumps
+     * (`{{ snake_name }}_over.h`): the slot a frame is partly read into,
+     * whether the last pump found no free slot, and the frame it stopped at. */
+    sce_link_gather_t gather;
+{% endif %}
 } {{ snake_name }}_link_t;
 
 /* Build the link wrapper from a driver handle. The driver owns the
@@ -867,6 +901,9 @@ static inline void {{ snake_name }}_link_init(
 {% endif %}
 {% if events and events.blocks %}
     {{ snake_name }}_held_init(&self->held);
+{% endif %}
+{% if events and events.rx_pool %}
+    sce_link_gather_init(&self->gather);
 {% endif %}
 }
 
@@ -933,6 +970,9 @@ typedef struct {
 {% if events and events.blocks %}
     {{ snake_name }}_held_t held;
 {% endif %}
+{% if events and events.rx_pool %}
+    sce_link_gather_t gather;
+{% endif %}
 } {{ snake_name }}_established_session_t;
 
 /* Build the Sibling wrapper from a driver handle sharing the same
@@ -948,6 +988,9 @@ static inline void {{ snake_name }}_established_session_init(
 {% endif %}
 {% if events and events.blocks %}
     {{ snake_name }}_held_init(&self->held);
+{% endif %}
+{% if events and events.rx_pool %}
+    sce_link_gather_init(&self->gather);
 {% endif %}
 }
 

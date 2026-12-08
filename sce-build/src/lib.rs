@@ -10207,6 +10207,10 @@ fn validate_and_enrich_imports(
             // slice without re-walking the imports.
             if let forge::model::ForgeDocument::BufferPool(pm) = &doc {
                 ctx.buffer_pool_slot_size = Some(pm.slot_size);
+                // docs/adr/0111, amendment of 2026-12-08: the pool's cache
+                // policy decides whether a link that names it as its
+                // `<sce:rx-pool>` has a receive path a call fills.
+                ctx.buffer_pool_cache_policy = Some(pm.cache_policy);
             }
             // RFC §synth-5-P Migration: a worker's inbox is a queue it
             // imports, and the queue must be single-consumer. The worker

@@ -1028,10 +1028,13 @@ add_test(NAME broadcast_log_check_c_set
 # header can or cannot lose where frames start, and two more, a datagram link
 # and a stream, stop where their consumer has no room and go on from the event
 # it did not take (`<sce:backpressure>block</sce:backpressure>`,
-# docs/adr/0111, D2, as amended 2026-12-08). The link calls the
+# docs/adr/0111, D2, as amended 2026-12-08). Three more receive into a receive
+# pool, a slot of it for each frame, which is lent to the frame's events
+# (docs/adr/0111, D2 and D4, amendment of 2026-12-08): a stream, a stream that
+# stops where its consumer has no room, and a datagram link. The link calls the
 # framer's decode, each codec's decode and encode and the pool's slot functions by
 # the names their documents generate, which only compiling them together shows.
-# The twenty documents are shared with the Rust arm, in one set, in the order
+# The twenty-four documents are shared with the Rust arm, in one set, in the order
 # that puts what a document imports before it.
 set(LINK_EVENTS_DIR "${REPO_ROOT}/tests/forge/conformance/link_events")
 set(LINK_EVENTS_C_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/link_events_headers")
@@ -1041,7 +1044,8 @@ foreach(_document link_events_frame link_events_query link_events_tx_pool link_e
                   link_events_batching link_events_item link_events_batch link_events_greeting link_events_session
                   stream_header_frame stream_header_message link_events_stream link_events_counted
                   link_events_header link_events_kind link_events_kinded_frame link_events_judged
-                  link_events_blocking link_events_stream_blocking)
+                  link_events_blocking link_events_stream_blocking link_events_rx_pool link_events_gathered
+                  link_events_gathered_blocking link_events_gathered_datagram)
     list(APPEND LINK_EVENTS_C_DOCUMENTS "${LINK_EVENTS_DIR}/${_document}.scxml")
 endforeach()
 sce_codegen_generation(_LINK_EVENTS_C
@@ -1054,7 +1058,9 @@ target_sources(generate_link_events_headers_c PRIVATE ${_LINK_EVENTS_C_HEADERS})
 
 # The pump of the batching link runs the C11 runtime's lending body of the seam
 # sce:std/link/link_lend.scxml (seams/link_lend_loopback.c), whose generated
-# header sce/forge/link_batch.h includes from the runtime's root.
+# header sce/forge/link_batch.h includes from the runtime's root. The receive
+# pool is shared, so its book moves through the sce_atomic_* intrinsics and the
+# test links the host's.
 add_executable(link_events_test_c "${CMAKE_CURRENT_SOURCE_DIR}/link_events_test.c" ${_LINK_EVENTS_C_SOURCES}
     "${REPO_ROOT}/backends/c/runtime/seams/link_lend_loopback.c")
 add_dependencies(link_events_test_c generate_link_events_headers_c)
@@ -1064,6 +1070,7 @@ target_include_directories(link_events_test_c PRIVATE
     "${CORE_RUNTIME_INCLUDE_DIR}"
     "${REPO_ROOT}/backends/c/runtime")
 target_compile_options(link_events_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_link_libraries(link_events_test_c PRIVATE sce_queue_host_intrinsics)
 add_test(NAME link_events_c COMMAND link_events_test_c)
 
 # The door's table of host handles (docs/adr/0111, D3, as amended 2026-12-05):

@@ -11,7 +11,10 @@
  * those documents generate. Here the headers CMakeLists.txt generates from
  * tests/forge/conformance/link_events/ are compiled under -Werror, and the
  * links are driven over a driver whose wire loops back: what a send hands the
- * driver is what the next pump reads.
+ * driver is what the next pump reads. The links that receive into a receive
+ * pool (docs/adr/0111, D2 and D4, amendment of 2026-12-08) are pumped over a
+ * pool of the pool's lending type, over storage the test holds, and a world
+ * that writes where it is told.
  */
 
 #include <stdbool.h>
@@ -24,6 +27,9 @@
 #include "link_events_blocking.h"
 #include "link_events_counted.h"
 #include "link_events_direct.h"
+#include "link_events_gathered_blocking_over.h"
+#include "link_events_gathered_datagram_over.h"
+#include "link_events_gathered_over.h"
 #include "link_events_header.h"
 #include "link_events_judged.h"
 #include "link_events_pooled.h"
@@ -1172,6 +1178,472 @@ static void a_stream_that_blocks_keeps_its_frame_in_the_slot_and_the_rest_of_the
     }
 }
 
+/* ── A link that receives into its receive pool (docs/adr/0111, D2 and D4,
+ * amendment of 2026-12-08) ──────────────────────────────────────────────── */
+
+/* The receive side of a stream's world that writes where it is told: the
+ * stream's next bytes, at most `piece` of them and no more than the room
+ * holds. What the room has no place for stays with the world. */
+static bool stream_fill(void *self, uint8_t *room, size_t room_len, size_t *len) {
+    stream_t *stream = (stream_t *)self;
+    size_t left = stream->len - stream->at;
+    size_t taken = left < stream->piece ? left : stream->piece;
+    if (left == 0u) {
+        return false;
+    }
+    if (taken > room_len) {
+        taken = room_len;
+    }
+    memcpy(room, stream->bytes + stream->at, taken);
+    stream->at += taken;
+    *len = taken;
+    return true;
+}
+
+/* A world of datagrams that writes where it is told: the next one, as much of
+ * it as the room holds, answered by its own length. */
+#define PARCELS 4
+
+typedef struct {
+    const uint8_t *bytes[PARCELS];
+    size_t lens[PARCELS];
+    size_t count;
+    size_t at;
+} parcels_t;
+
+static bool parcels_fill(void *self, uint8_t *room, size_t room_len, size_t *len) {
+    parcels_t *parcels = (parcels_t *)self;
+    size_t kept;
+    if (parcels->at >= parcels->count) {
+        return false;
+    }
+    kept = parcels->lens[parcels->at] < room_len ? parcels->lens[parcels->at] : room_len;
+    memcpy(room, parcels->bytes[parcels->at], kept);
+    *len = parcels->lens[parcels->at];
+    ++parcels->at;
+    return true;
+}
+
+/* It hands out no piece of its own: what it holds is asked for by `fill`. */
+static bool parcels_rx(void *self, sce_forge_link_rx_frame_t *out) {
+    (void)self;
+    (void)out;
+    return false;
+}
+
+static const sce_forge_link_ops_t PARCELS_OPS = {parcels_rx, stream_tx, stream_poll};
+
+/* What a pump over the receive pool handed its consumer, in the order it did:
+ * each event with its value, the index of the slot its frame is in, whether
+ * the pool holds that slot lent and where in the test's storage it lies; and
+ * each refusal with its path, reason, codec status and whether the framer's
+ * value came with it. `hold` has each message's event
+ * take a hold of its frame's slot; `room` is how many events the consumer of
+ * a link that blocks still takes, and `offered` how many it was offered. */
+#define GATHERED_HEARD 8
+
+typedef struct {
+    link_events_rx_pool_over_t *pool;
+    const uint8_t *arena;
+    size_t arena_len;
+    bool hold;
+    size_t room;
+    size_t offered;
+    char kinds[GATHERED_HEARD]; /* 'e' an event, 'r' a refusal */
+    int values[GATHERED_HEARD]; /* a message's address or a datagram's msg_id; -2 for a keepalive */
+    int events[GATHERED_HEARD];
+    sce_slot_index_t frames[GATHERED_HEARD];
+    bool lent[GATHERED_HEARD];
+    size_t offsets[GATHERED_HEARD];
+    int paths[GATHERED_HEARD];
+    int reasons[GATHERED_HEARD];
+    sce_forge_codec_status_t statuses[GATHERED_HEARD];
+    bool headers[GATHERED_HEARD];
+    size_t count;
+} gathered_heard_t;
+
+static void gathered_heard_init(gathered_heard_t *heard, link_events_rx_pool_over_t *pool, const uint8_t *arena,
+                                size_t arena_len) {
+    memset(heard, 0, sizeof *heard);
+    heard->pool = pool;
+    heard->arena = arena;
+    heard->arena_len = arena_len;
+}
+
+/* Note an event handed on with the slot `frame` names, and return its place. */
+static size_t gathered_heard_event(gathered_heard_t *heard, sce_slot_index_t frame, int event, int value) {
+    size_t at = heard->count < GATHERED_HEARD ? heard->count++ : GATHERED_HEARD - 1u;
+    link_events_rx_pool_span_t span = link_events_rx_pool_over_lent(heard->pool, frame);
+    uintptr_t start = (uintptr_t)(const void *)heard->arena;
+    uintptr_t where = (uintptr_t)(const void *)span.ptr;
+    heard->kinds[at] = 'e';
+    heard->events[at] = event;
+    heard->values[at] = value;
+    heard->frames[at] = frame;
+    heard->lent[at] = span.ptr != NULL && where >= start && where - start < heard->arena_len;
+    heard->offsets[at] = heard->lent[at] ? (size_t)(where - start) : 0u;
+    return at;
+}
+
+static void gathered_heard_refusal(gathered_heard_t *heard, int path, int reason, sce_forge_codec_status_t status,
+                                   bool header) {
+    size_t at = heard->count < GATHERED_HEARD ? heard->count++ : GATHERED_HEARD - 1u;
+    heard->kinds[at] = 'r';
+    heard->paths[at] = path;
+    heard->reasons[at] = reason;
+    heard->statuses[at] = status;
+    heard->headers[at] = header;
+}
+
+static void heard_gathered(void *ctx, sce_slot_index_t frame, const link_events_gathered_received_t *received,
+                           const stream_header_frame_t *decoded) {
+    gathered_heard_t *heard = (gathered_heard_t *)ctx;
+    (void)decoded;
+    if (received->event == LINK_EVENTS_GATHERED_INBOUND_GATHERED_MESSAGE) {
+        (void)gathered_heard_event(heard, frame, (int)received->event,
+                                   (int)received->value.ev_gathered_message->address);
+        if (heard->hold) {
+            CHECK(link_events_rx_pool_over_hold(heard->pool, frame), "an event takes a hold of its frame's slot");
+        }
+    } else {
+        (void)gathered_heard_event(heard, frame, (int)received->event, -2);
+    }
+}
+
+static void refused_gathered(void *ctx, const link_events_gathered_refusal_t *refusal) {
+    gathered_heard_refusal((gathered_heard_t *)ctx, (int)refusal->path, (int)refusal->reason, refusal->status,
+                           refusal->header != NULL);
+}
+
+/* A message frame of the consumer's protocol into `out`: `address` and one
+ * byte of body. Returns its length, eleven bytes. */
+static size_t message_frame(uint8_t *out, uint16_t address, uint8_t body) {
+    size_t len = header_frame(out, 2, body, 3);
+    out[8] = (uint8_t)(address >> 8);
+    out[9] = (uint8_t)address;
+    return len;
+}
+
+/* A stream link with an `<sce:rx-pool>` reads each frame into a slot of a
+ * pool of the pool's lending type, which its world fills, and hands each
+ * event on with the index of the slot its frame is in, which the delivery
+ * holds for the call. A frame whose header states a length past a slot is read
+ * past and refused as oversize, a frame no row holds for is consumed whole,
+ * and every slot is back with the pool when the pump returns. */
+static void a_stream_s_frames_are_handed_on_in_the_slots_of_its_receive_pool(void) {
+    static _Alignas(32) uint8_t arena[128];
+    uint8_t bytes[160];
+    size_t len = 0;
+    stream_t stream;
+    link_events_rx_pool_over_t pool;
+    link_events_gathered_link_t link;
+    gathered_heard_t heard;
+    size_t injected;
+    len += header_frame(bytes + len, 1, 0, 0);
+    len += message_frame(bytes + len, 0x0123, 0xAA);
+    len += header_frame(bytes + len, 2, 0x77, 80); /* past the 64-byte slots */
+    len += header_frame(bytes + len, 3, 0xEE, 1);  /* a type no row reads */
+    len += header_frame(bytes + len, 1, 0, 0);
+    CHECK(link_events_rx_pool_init_over(&pool, arena, sizeof arena, 2u, 64u), "two slots of 64 bytes");
+    gathered_heard_init(&heard, &pool, arena, sizeof arena);
+    stream.bytes = bytes;
+    stream.len = len;
+    stream.at = 0;
+    stream.piece = 5;
+    link_events_gathered_link_init(&link, stream_on(&stream));
+
+    injected =
+        link_events_gathered_link_pump_over(&link, &pool, stream_fill, 0, heard_gathered, refused_gathered, &heard);
+
+    CHECK(injected == 3 && heard.count == 5, "three events and two refusals, in the stream's order");
+    CHECK(heard.kinds[0] == 'e' && heard.values[0] == -2 && heard.lent[0],
+          "the keepalive first, in a slot the delivery holds");
+    CHECK(heard.kinds[1] == 'e' && heard.values[1] == 0x0123 && heard.lent[1],
+          "the message, decoded where the world wrote it");
+    CHECK(heard.kinds[2] == 'r' && heard.paths[2] == LINK_EVENTS_GATHERED_REFUSAL_PATH_STREAM_HEADER_FRAME &&
+              heard.reasons[2] == LINK_EVENTS_GATHERED_REFUSAL_REASON_OVERSIZE &&
+              heard.statuses[2] == SCE_FORGE_CODEC_OK && !heard.headers[2],
+          "the frame past a slot is read past, and the instance stays open");
+    CHECK(heard.kinds[3] == 'r' && heard.paths[3] == LINK_EVENTS_GATHERED_REFUSAL_PATH_NO_ROW &&
+              heard.reasons[3] == LINK_EVENTS_GATHERED_REFUSAL_REASON_UNMATCHED && heard.headers[3],
+          "a type no row reads is consumed whole");
+    CHECK(heard.kinds[4] == 'e' && heard.values[4] == -2, "the keepalive after them is read as any other");
+    CHECK(stream.at == len && link_events_rx_pool_over_free_count(&pool) == 2u,
+          "the stream is read to its end, and every slot is back with the pool");
+    CHECK(!link_events_gathered_link_is_starved(&link), "the pump did not starve");
+}
+
+/* An event that outlives the pump's call takes a hold of its frame's slot,
+ * where the frame stays as the world wrote it until the release that leaves
+ * no hold. A pump that finds no free slot stops and asks its world for
+ * nothing, and the pump after a release reads on. */
+static void an_event_that_holds_its_frame_s_slot_keeps_it_until_its_release(void) {
+    static _Alignas(32) uint8_t arena[128];
+    uint8_t bytes[33];
+    size_t len = 0;
+    stream_t stream;
+    link_events_rx_pool_over_t pool;
+    link_events_gathered_link_t link;
+    gathered_heard_t heard;
+    size_t injected;
+    len += message_frame(bytes + len, 0x0101, 0xA1);
+    len += message_frame(bytes + len, 0x0202, 0xA2);
+    len += message_frame(bytes + len, 0x0303, 0xA3);
+    CHECK(link_events_rx_pool_init_over(&pool, arena, sizeof arena, 2u, 64u), "two slots of 64 bytes");
+    gathered_heard_init(&heard, &pool, arena, sizeof arena);
+    heard.hold = true;
+    stream.bytes = bytes;
+    stream.len = len;
+    stream.at = 0;
+    stream.piece = sizeof bytes; /* every frame is with the world before the first pump */
+    link_events_gathered_link_init(&link, stream_on(&stream));
+
+    injected =
+        link_events_gathered_link_pump_over(&link, &pool, stream_fill, 0, heard_gathered, refused_gathered, &heard);
+    CHECK(injected == 2 && heard.count == 2 && heard.values[0] == 0x0101 && heard.values[1] == 0x0202,
+          "two frames, each in a slot of its own");
+    CHECK(link_events_gathered_link_is_starved(&link) && link_events_rx_pool_over_free_count(&pool) == 0u,
+          "each event holds its frame's slot, and the third frame finds none free");
+    CHECK(stream.at == 22u, "the third frame is still with the world, whole");
+    CHECK(heard.lent[0] && heard.lent[1] && heard.offsets[0] != heard.offsets[1],
+          "two frames held at once lie in two slots");
+
+    injected =
+        link_events_gathered_link_pump_over(&link, &pool, stream_fill, 0, heard_gathered, refused_gathered, &heard);
+    CHECK(injected == 0 && stream.at == 22u && link_events_gathered_link_is_starved(&link),
+          "a pump reads nothing while every slot is held");
+
+    CHECK(link_events_rx_pool_over_release(&pool, heard.frames[0]) && link_events_rx_pool_over_free_count(&pool) == 1u,
+          "the release that leaves no hold frees the slot");
+    injected =
+        link_events_gathered_link_pump_over(&link, &pool, stream_fill, 0, heard_gathered, refused_gathered, &heard);
+    CHECK(injected == 1 && heard.count == 3 && heard.values[2] == 0x0303 && stream.at == len,
+          "the pump after the release reads on");
+    CHECK(heard.lent[2] && memcmp(arena + heard.offsets[1], bytes + 11, 11) == 0 &&
+              memcmp(arena + heard.offsets[2], bytes + 22, 11) == 0,
+          "each held frame lies in its slot as the wire carried it");
+
+    CHECK(link_events_rx_pool_over_release(&pool, heard.frames[1]) &&
+              link_events_rx_pool_over_release(&pool, heard.frames[2]) &&
+              link_events_rx_pool_over_free_count(&pool) == 2u,
+          "every hold released, every slot is back with the pool");
+    injected =
+        link_events_gathered_link_pump_over(&link, &pool, stream_fill, 0, heard_gathered, refused_gathered, &heard);
+    CHECK(injected == 0 && !link_events_gathered_link_is_starved(&link) && heard.count == 3,
+          "a pump that armed a slot did not starve, and nothing was refused");
+}
+
+/* Between two pumps an instance holds a slot only while a frame of its stream
+ * is partly read, and its close returns that slot when the instance ends
+ * there. */
+static void an_instance_keeps_a_slot_only_for_a_frame_partly_read(void) {
+    static _Alignas(32) uint8_t arena[128];
+    uint8_t bytes[11];
+    stream_t stream;
+    link_events_rx_pool_over_t pool;
+    link_events_gathered_link_t link;
+    gathered_heard_t heard;
+    size_t injected;
+    size_t len = message_frame(bytes, 0x0123, 0xAA);
+    CHECK(link_events_rx_pool_init_over(&pool, arena, sizeof arena, 2u, 64u), "two slots of 64 bytes");
+    gathered_heard_init(&heard, &pool, arena, sizeof arena);
+    stream.bytes = bytes;
+    stream.len = 9; /* the header and one byte of the payload */
+    stream.at = 0;
+    stream.piece = sizeof bytes;
+    link_events_gathered_link_init(&link, stream_on(&stream));
+
+    injected =
+        link_events_gathered_link_pump_over(&link, &pool, stream_fill, 0, heard_gathered, refused_gathered, &heard);
+    CHECK(injected == 0 && link_events_rx_pool_over_free_count(&pool) == 1u &&
+              !link_events_gathered_link_is_starved(&link),
+          "the instance keeps the slot its frame is partly read into");
+
+    stream.len = len;
+    injected =
+        link_events_gathered_link_pump_over(&link, &pool, stream_fill, 0, heard_gathered, refused_gathered, &heard);
+    CHECK(injected == 1 && heard.count == 1 && heard.values[0] == 0x0123, "the rest of the frame ends it");
+    CHECK(link_events_rx_pool_over_free_count(&pool) == 2u, "an instance with no frame begun holds no slot");
+
+    stream.len = 9;
+    stream.at = 0;
+    injected =
+        link_events_gathered_link_pump_over(&link, &pool, stream_fill, 0, heard_gathered, refused_gathered, &heard);
+    CHECK(injected == 0 && link_events_rx_pool_over_free_count(&pool) == 1u, "a frame is partly read again");
+    link_events_gathered_link_close_over(&link, &pool);
+    CHECK(link_events_rx_pool_over_free_count(&pool) == 2u, "an instance that ends returns the slot it holds");
+}
+
+static bool heard_waiting(void *ctx, sce_slot_index_t frame, const link_events_gathered_blocking_received_t *received,
+                          const stream_header_frame_t *decoded) {
+    gathered_heard_t *heard = (gathered_heard_t *)ctx;
+    (void)decoded;
+    ++heard->offered;
+    if (heard->room == 0u || heard->count >= GATHERED_HEARD) {
+        return false;
+    }
+    --heard->room;
+    (void)gathered_heard_event(heard, frame, (int)received->event,
+                               received->event == LINK_EVENTS_GATHERED_BLOCKING_INBOUND_WAITING_MESSAGE
+                                   ? (int)received->value.ev_waiting_message->address
+                                   : -2);
+    return true;
+}
+
+static void refused_waiting(void *ctx, const link_events_gathered_blocking_refusal_t *refusal) {
+    gathered_heard_refusal((gathered_heard_t *)ctx, (int)refusal->path, (int)refusal->reason, refusal->status,
+                           refusal->header != NULL);
+}
+
+/* A stream that blocks and receives into its pool stops at the event its
+ * consumer does not take: the frame waits in its slot, which the delivery
+ * keeps its hold of, and the world is asked for nothing behind it, in
+ * whatever pieces the stream comes. The next pump offers that event again
+ * before it reads on, so the consumer takes everything, in the stream's
+ * order, and an instance closed while it waits releases the hold. */
+static void a_stream_that_blocks_keeps_its_frame_in_the_slot_the_pool_lent(void) {
+    static const size_t pieces[] = {5, 64};
+    for (size_t round = 0; round < sizeof pieces / sizeof pieces[0]; ++round) {
+        static _Alignas(32) uint8_t arena[128];
+        uint8_t bytes[38];
+        size_t len = 0;
+        stream_t stream;
+        link_events_rx_pool_over_t pool;
+        link_events_gathered_blocking_link_t link;
+        gathered_heard_t heard;
+        size_t injected;
+        len += header_frame(bytes + len, 1, 0, 0);
+        len += message_frame(bytes + len, 0x0123, 0xAA);
+        len += header_frame(bytes + len, 1, 0, 0);
+        len += message_frame(bytes + len, 0x0456, 0xBB);
+        memset(arena, 0, sizeof arena);
+        CHECK(link_events_rx_pool_init_over(&pool, arena, sizeof arena, 2u, 64u), "two slots of 64 bytes");
+        gathered_heard_init(&heard, &pool, arena, sizeof arena);
+        stream.bytes = bytes;
+        stream.len = len;
+        stream.at = 0;
+        stream.piece = pieces[round];
+        link_events_gathered_blocking_link_init(&link, stream_on(&stream));
+
+        /* Room for one event: the keepalive. The message behind it stops the
+         * path, and nothing behind the message is asked for. */
+        heard.room = 1;
+        injected = link_events_gathered_blocking_link_pump_over(&link, &pool, stream_fill, 0, heard_waiting,
+                                                                refused_waiting, &heard);
+        CHECK(len == 38 && injected == 1 && heard.count == 1 && heard.values[0] == -2 && heard.offered == 2,
+              "the keepalive is taken, the message offered");
+        CHECK(link_events_gathered_blocking_link_is_blocked(&link) && stream.at == 19u &&
+                  link_events_rx_pool_over_free_count(&pool) == 1u,
+              "the message waits in its slot, and the world was asked for no byte behind it");
+        CHECK(memcmp(arena, bytes + 8, 11) == 0 || memcmp(arena + 64, bytes + 8, 11) == 0,
+              "the message lies in a slot of the pool as the wire carried it");
+
+        /* No room: the message is offered again, and the world is asked for
+         * nothing. */
+        injected = link_events_gathered_blocking_link_pump_over(&link, &pool, stream_fill, 0, heard_waiting,
+                                                                refused_waiting, &heard);
+        CHECK(injected == 0 && heard.count == 1 && heard.offered == 3 && stream.at == 19u,
+              "the message is offered again, alone");
+
+        /* Room for one: the message, read from the slot it waited in. The
+         * keepalive behind it stops the path. */
+        heard.room = 1;
+        injected = link_events_gathered_blocking_link_pump_over(&link, &pool, stream_fill, 0, heard_waiting,
+                                                                refused_waiting, &heard);
+        CHECK(injected == 1 && heard.count == 2 && heard.values[1] == 0x0123 && heard.lent[1] && heard.offered == 5,
+              "the message that waited is taken from its slot, the keepalive behind it offered");
+        CHECK(link_events_gathered_blocking_link_is_blocked(&link) && stream.at == 27u, "the path holds the keepalive");
+
+        /* Room for the rest. */
+        heard.room = 4;
+        injected = link_events_gathered_blocking_link_pump_over(&link, &pool, stream_fill, 0, heard_waiting,
+                                                                refused_waiting, &heard);
+        CHECK(injected == 2 && heard.count == 4 && heard.values[2] == -2 && heard.values[3] == 0x0456 &&
+                  heard.offered == 7,
+              "the keepalive and the message behind it, each once, in the stream's order");
+        CHECK(!link_events_gathered_blocking_link_is_blocked(&link) && stream.at == len &&
+                  link_events_rx_pool_over_free_count(&pool) == 2u,
+              "the path holds nothing, the stream is read to its end, and every slot is back with the pool");
+
+        /* An instance closed while a frame waits releases the delivery's
+         * hold. */
+        stream.at = 8;
+        stream.len = 19;
+        heard.room = 0;
+        injected = link_events_gathered_blocking_link_pump_over(&link, &pool, stream_fill, 0, heard_waiting,
+                                                                refused_waiting, &heard);
+        CHECK(injected == 0 && link_events_gathered_blocking_link_is_blocked(&link) &&
+                  link_events_rx_pool_over_free_count(&pool) == 1u,
+              "a message waits in its slot");
+        link_events_gathered_blocking_link_close_over(&link, &pool);
+        CHECK(!link_events_gathered_blocking_link_is_blocked(&link) && link_events_rx_pool_over_free_count(&pool) == 2u,
+              "the instance's close returns the slot the message waited in");
+    }
+}
+
+static void heard_parcel(void *ctx, sce_slot_index_t frame, const link_events_gathered_datagram_received_t *received,
+                         const link_events_frame_t *decoded) {
+    (void)gathered_heard_event((gathered_heard_t *)ctx, frame, (int)received->event, (int)decoded->msg_id);
+}
+
+static void refused_parcel(void *ctx, const link_events_gathered_datagram_refusal_t *refusal) {
+    gathered_heard_refusal((gathered_heard_t *)ctx, (int)refusal->path, (int)refusal->reason, refusal->status,
+                           refusal->header != NULL);
+}
+
+/* A datagram link with an `<sce:rx-pool>` asks its world for one datagram at
+ * a time, whole in a slot of the pool, and hands its events on with the
+ * slot's index. A datagram longer than a slot is refused as oversize by the
+ * framer's path, nothing of it is handed to a row, and the datagrams after it
+ * are read as any other. */
+static void datagrams_are_handed_on_in_the_slots_of_their_receive_pool(void) {
+    static const uint8_t hello[] = {0x02, 0x05, 0x00};
+    static const uint8_t other[] = {0x07, 0x00, 0x01};
+    static _Alignas(32) uint8_t arena[64];
+    uint8_t long_one[40]; /* past the 32-byte slots */
+    parcels_t parcels;
+    sce_forge_link_t driver;
+    link_events_rx_pool_over_t pool;
+    link_events_gathered_datagram_link_t link;
+    gathered_heard_t heard;
+    size_t injected;
+    memset(long_one, 0x02, sizeof long_one);
+    memset(&parcels, 0, sizeof parcels);
+    parcels.bytes[0] = hello;
+    parcels.lens[0] = sizeof hello;
+    parcels.bytes[1] = long_one;
+    parcels.lens[1] = sizeof long_one;
+    parcels.bytes[2] = other;
+    parcels.lens[2] = sizeof other;
+    parcels.count = 3;
+    driver.ops = &PARCELS_OPS;
+    driver.self = &parcels;
+    CHECK(link_events_rx_pool_init_over(&pool, arena, sizeof arena, 2u, 32u), "two slots of 32 bytes");
+    gathered_heard_init(&heard, &pool, arena, sizeof arena);
+    link_events_gathered_datagram_link_init(&link, driver);
+
+    injected = link_events_gathered_datagram_link_pump_over(&link, &pool, parcels_fill, 0, heard_parcel, refused_parcel,
+                                                            &heard);
+
+    CHECK(injected == 3 && heard.count == 4, "three events and one refusal, in the wire's order");
+    CHECK(heard.kinds[0] == 'e' && heard.events[0] == LINK_EVENTS_GATHERED_DATAGRAM_INBOUND_PARCEL_HELLO &&
+              heard.values[0] == 2 && heard.lent[0],
+          "the guarded row raises the hello first, in a slot the delivery holds");
+    CHECK(heard.kinds[1] == 'e' && heard.events[1] == LINK_EVENTS_GATHERED_DATAGRAM_INBOUND_PARCEL_ANY &&
+              heard.values[1] == 2 && heard.offsets[1] == heard.offsets[0],
+          "the unguarded row raises its event for the same datagram, in the same slot");
+    CHECK(heard.kinds[2] == 'r' && heard.paths[2] == LINK_EVENTS_GATHERED_DATAGRAM_REFUSAL_PATH_LINK_EVENTS_FRAME &&
+              heard.reasons[2] == LINK_EVENTS_GATHERED_DATAGRAM_REFUSAL_REASON_OVERSIZE &&
+              heard.statuses[2] == SCE_FORGE_CODEC_OK && !heard.headers[2],
+          "the datagram past a slot is refused whole, and the instance stays open");
+    CHECK(heard.kinds[3] == 'e' && heard.events[3] == LINK_EVENTS_GATHERED_DATAGRAM_INBOUND_PARCEL_ANY &&
+              heard.values[3] == 7,
+          "the datagram after it is read as any other");
+    CHECK(parcels.at == 3 && link_events_rx_pool_over_free_count(&pool) == 2u &&
+              !link_events_gathered_datagram_link_is_starved(&link),
+          "every datagram is read, and every slot is back with the pool");
+}
+
 int main(void) {
     a_pump_injects_every_row_that_holds();
     a_send_through_the_pool_is_the_frame_the_next_pump_reads();
@@ -1185,6 +1657,11 @@ int main(void) {
     a_returned_slot_tells_the_exhausted_instance_and_a_drained_one_is_idle();
     a_link_that_blocks_stops_at_the_event_its_consumer_did_not_take();
     a_stream_that_blocks_keeps_its_frame_in_the_slot_and_the_rest_of_the_piece();
+    a_stream_s_frames_are_handed_on_in_the_slots_of_its_receive_pool();
+    an_event_that_holds_its_frame_s_slot_keeps_it_until_its_release();
+    an_instance_keeps_a_slot_only_for_a_frame_partly_read();
+    a_stream_that_blocks_keeps_its_frame_in_the_slot_the_pool_lent();
+    datagrams_are_handed_on_in_the_slots_of_their_receive_pool();
     if (failures != 0) {
         fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

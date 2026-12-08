@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A stream link that receives into its receive pool and stops where its
+  consumer has no room (docs/adr/0111, D2 and D4, amendment of 2026-12-08):
+  link_events_gathered.scxml under
+  `<sce:backpressure>block</sce:backpressure>`. The C11 pump over the pool
+  stops at the event its consumer does not take: the frame waits in its slot,
+  which the delivery keeps its hold of, the bytes behind it stay with the
+  world, and the next pump goes on from that event before it asks the world
+  for more.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_gathered_blocking" version="1.0">
+  <sce:import as="stream_header_frame" src="stream_header_frame.scxml" kind="codec"/>
+  <sce:import as="stream_header_message" src="stream_header_message.scxml" kind="codec"/>
+  <sce:import as="link_events_rx_pool" src="link_events_rx_pool.scxml" kind="buffer-pool"/>
+  <sce:link-class>tcp</sce:link-class>
+  <sce:framer ref="stream_header_frame" length-field="payload_length"/>
+  <sce:backpressure>block</sce:backpressure>
+  <sce:instances capacity="1"/>
+  <sce:rx-pool ref="link_events_rx_pool"/>
+  <sce:events>
+    <sce:inbound event="waiting.keepalive" when="decoded.payload_type === 1"/>
+    <sce:inbound event="waiting.message" when="decoded.payload_type === 2"
+                 decode="stream_header_message"/>
+  </sce:events>
+</scxml>
