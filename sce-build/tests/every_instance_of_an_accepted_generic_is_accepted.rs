@@ -403,7 +403,7 @@ impl Ty {
             TypeClass::Entry => self.scalar() || matches!(self, Ty::Text(_)),
             TypeClass::Scalar => self.scalar(),
             TypeClass::Fixed => self.scalar() || matches!(self, Ty::Named(_)),
-            TypeClass::Record => matches!(
+            TypeClass::Record | TypeClass::Product => matches!(
                 self,
                 Ty::Named(Doc::Point | Doc::Twin | Doc::Label | Doc::Holder)
             ),

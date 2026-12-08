@@ -583,6 +583,7 @@ Each name is unique among the document's parameters, and each parameter is named
 | `scalar` | a fixed-width number, `bool` or an enum | a local initialised or assigned whole; the element of a list an algorithm holds | `entry`, `fixed` |
 | `fixed` | a fixed-width number, `bool`, an enum, a record or a union | a view of `$T` stands where a value of `$T` stands | `present`, `wire` |
 | `record` | a record type, an instance of a parametric schema included | a union's case; the element of a list of records an algorithm holds | `fixed` |
+| `product` | a record type, an instance of a parametric schema included | its fields, read by `<sce:fields>` and given by `<sce:build>` (ADR 0209, D2 and D4) | `record` |
 | `cbor` | a type that holds no map and no set at any depth | to be imported a CBOR codec at | `wire` |
 | `integer` | the eight integer types | the integer operations and literals; `_x.types.$W.bits`, `.min`, `.max` | `key`, `scalar` |
 | `unsigned` | `uint8` to `uint64` | as `integer` | `integer` |
@@ -590,6 +591,8 @@ Each name is unique among the document's parameters, and each parameter is named
 | `float` | `float32` and `float64` | the operations and literals of a float; `_x.types.$W.bits` | `scalar` |
 
 Nothing else is granted: a value of a parameter's type is reached only through a class it holds, an algorithm parameter whose signature names its type, or a CBOR codec imported under `cbor`.
+
+**A record's fields** are decided by [ADR 0209](docs/adr/0209-a-generic-walks-the-fields-of-a-record-its-parameter-names-branches-on-each-fields-type-by-arms-judged-apart-and-each-instance-is-the-statements-its-record-makes.md). `product` is `record`'s predicate under a grant of another kind: a generic over `record` moves a record and cannot tell its fields, and one over `product` computes from them. Built so far: the class (step 2 of that record's order of work), which a parameter declares and an argument is held to, and which grants what `record` grants. `<sce:fields>` and `<sce:build>` are not elements of the grammar yet, and a body that writes one is refused where it is written (`validation/unsupported-kind`).
 
 **An import passes the arguments.**
 

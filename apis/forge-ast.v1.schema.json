@@ -11509,6 +11509,13 @@
           "type": "string"
         },
         {
+          "description": "A record type whose fields a generic walks and builds (docs/adr/0209, D1).",
+          "enum": [
+            "product"
+          ],
+          "type": "string"
+        },
+        {
           "description": "A type that has its one deterministic CBOR form.",
           "enum": [
             "cbor"

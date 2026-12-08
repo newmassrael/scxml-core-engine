@@ -76,6 +76,8 @@ fn implied(class: TypeClass) -> &'static [TypeClass] {
         }
         TypeClass::Scalar => &[TypeClass::Entry, TypeClass::Fixed],
         TypeClass::Record => &[TypeClass::Fixed],
+        // docs/adr/0209, D1: the predicate is `record`'s, the grant another.
+        TypeClass::Product => &[TypeClass::Record],
         TypeClass::Cbor => &[TypeClass::Wire],
         TypeClass::Integer => &[TypeClass::Key, TypeClass::Scalar],
         TypeClass::Unsigned | TypeClass::Signed => &[TypeClass::Integer],
@@ -493,7 +495,7 @@ impl Member {
             | TypeClass::Scalar
             | TypeClass::Fixed
             | TypeClass::Cbor => true,
-            TypeClass::Record => false,
+            TypeClass::Record | TypeClass::Product => false,
             TypeClass::Key | TypeClass::Integer => self.sort != NumberSort::Float,
             TypeClass::Unsigned => self.sort == NumberSort::Unsigned,
             TypeClass::Signed => self.sort == NumberSort::Signed,
@@ -2760,7 +2762,7 @@ impl Generic<'_> {
                 TypeOf::Scalar(_) | TypeOf::Record { .. } | TypeOf::Union { .. } => None,
                 _ => no("no number, bool, enum, record or union, and writes a bound at its top"),
             },
-            TypeClass::Record => match ty {
+            TypeClass::Record | TypeClass::Product => match ty {
                 TypeOf::Record { .. } => None,
                 _ => no("no record"),
             },

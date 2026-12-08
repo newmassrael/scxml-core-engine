@@ -17,6 +17,10 @@
 - Amended by: ADR 0192 (2026-12-05, accepted, not yet built): D2's bound parameter may be written in an expression of
   bound parameters, compared by the check once (D4) by its normal form and evaluated by the elaboration (D5); an
   algorithm's parameter may state the bound of the value it takes.
+- Amended by: ADR 0209 (2026-12-08): D2 gains a thirteenth class, `product`, a record type whose fields a generic
+  walks and builds; D4's check once of a generic that holds a static statement is the check of its forms; D5's
+  instance writes each static statement as the statements its record makes, and the making ends by ADR 0209 D8; a
+  parameter whose fields are walked or built meets neither condition of D7.
 - Amended by: ADR 0194 (2026-12-05, accepted, not yet built): open question 9 and "Not in scope" are answered: a view's
   parameters are values a read supplies (`<sce:param>`, used as `$name`), not types or bounds, so a view stays
   outside D1's four parametric kinds and `type-param/kind-not-parametric` still refuses it.

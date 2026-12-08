@@ -73,6 +73,8 @@ pub enum TypeClass {
     Fixed,
     /// A record type.
     Record,
+    /// A record type whose fields a generic walks and builds (docs/adr/0209, D1).
+    Product,
     /// A type that has its one deterministic CBOR form.
     Cbor,
     /// The eight integer types.
@@ -87,7 +89,7 @@ pub enum TypeClass {
 
 impl TypeClass {
     /// Every class, in the order D2's table lists them.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Present,
         Self::Wire,
         Self::Key,
@@ -95,6 +97,7 @@ impl TypeClass {
         Self::Scalar,
         Self::Fixed,
         Self::Record,
+        Self::Product,
         Self::Cbor,
         Self::Integer,
         Self::Unsigned,
@@ -112,6 +115,7 @@ impl TypeClass {
             Self::Scalar => "scalar",
             Self::Fixed => "fixed",
             Self::Record => "record",
+            Self::Product => "product",
             Self::Cbor => "cbor",
             Self::Integer => "integer",
             Self::Unsigned => "unsigned",

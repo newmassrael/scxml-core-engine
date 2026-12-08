@@ -27,11 +27,12 @@ use std::path::Path;
 use common::generic_documents::{
     algorithm, codec, importer_of, parse, schema, union, write_record_and_codec, KIND, LABEL,
 };
-use sce_build::forge::check_once::{check_imports, rule, Site};
+use sce_build::forge::check_once::{check_imports, entailed, rule, Site};
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, Located, ValidationError};
 use sce_build::forge::model::ParsedForge;
 use sce_build::forge::parser::parse_forge_with_imports;
+use sce_build::forge::type_param::TypeClass;
 use tempfile::tempdir;
 
 fn refused(text: &str) -> Located<ForgeError> {
@@ -992,6 +993,58 @@ fn an_argument_outside_its_parameters_class_min_or_signature_is_refused() {
         code_of(&err).as_str()
     );
     assert!(err.to_string().contains("min 2"), "{err}");
+}
+
+// ── The class of a record whose fields a generic walks ──────────────────────
+
+/// `product` is `record`'s predicate under another grant (docs/adr/0209, D1).
+/// Turns red where `implied` (`check_once.rs`) stops answering `record` for
+/// it, and where `misfit` takes a type that is no record for one.
+#[test]
+fn product_holds_of_a_record_and_entails_what_record_does() {
+    let held = entailed(&[TypeClass::Product]);
+    for class in [
+        TypeClass::Record,
+        TypeClass::Fixed,
+        TypeClass::Present,
+        TypeClass::Wire,
+    ] {
+        assert!(held.contains(&class), "product entails {}", class.as_attr());
+    }
+    assert_eq!(TypeClass::from_attr("product"), Some(TypeClass::Product));
+    // What `record` grants, `product` grants: a union's case.
+    parse(&union("product"));
+    // An argument that is no record is outside the class.
+    let dir = tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("entry.scxml"),
+        schema(
+            1,
+            r#"  <sce:type-param name="E" of="product"/>"#,
+            r#"    <data id="element" sce:type="$E" sce:direction="in"/>"#,
+        ),
+    )
+    .expect("write the generic");
+    let holder = parse(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="holder" sce:event-name="probe.holder">
+  <sce:import kind="event-schema" src="entry.scxml" as="Entry">
+    <sce:type-arg name="E" type="uint64"/>
+  </sce:import>
+  <datamodel>
+    <data id="inner" sce:type="record:Entry" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#,
+    );
+    let err = check_imports(&holder, dir.path(), "holder.scxml").expect_err("uint64 is no record");
+    assert!(
+        matches!(code_of(&err), DiagnosticCode::TypeParamArgumentOutsideClass),
+        "{}: {err}",
+        code_of(&err).as_str()
+    );
+    assert!(err.to_string().contains("no record"), "{err}");
 }
 
 // ── An instance is no event's schema ────────────────────────────────────────
