@@ -214,8 +214,8 @@
             "_sce_wire_text = {}\n"
             "function _sce_donedata_to_wire(v)\n"
             "  if v == nil then return '' end\n"
-            "  if getmetatable(v) == _sce_wire_text then return v[1] end\n"
-            "  return JSON.stringify(v)\n"
+            "  if _sce_engine.getmetatable(v) == _sce_wire_text then return v[1] end\n"
+            "  return _sce_engine.JSON.stringify(v)\n"
             "end",
         {% if model.needs_donedata_helper or model.needs_namelist_helper %}
         /* W3C SCXML 5.7 + C.1 (test343, test553): donedata `<param>` and
@@ -684,8 +684,8 @@
         "{{ item_loc }} = nil; "
         {% if index %}"{{ index_loc }} = nil; "{% endif %}
         "do local _a = ({{ array | to_lua_expr | escape_c }}); "
-        "if _isArray(_a) or type(_a) == 'table' then "
-        "for _i, _v in ipairs(_a) do "
+        "if _isArray(_a) or _sce_engine.type(_a) == 'table' then "
+        "for _i, _v in _sce_engine.ipairs(_a) do "
         "{{ item_loc }} = _v"
         {% if index %}"; {{ index_loc }} = _i - 1"{% endif %}
         " end end end");
@@ -705,7 +705,7 @@
     if (luaL_dostring(sm->L,
         "{{ slot }} = ({{ array | to_lua_expr | escape_c }}); "
         "if _isArray({{ slot }}) then return #{{ slot }} "
-        "elseif type({{ slot }}) == 'table' then return 0 "
+        "elseif _sce_engine.type({{ slot }}) == 'table' then return 0 "
         "else return -1 end") == 0) {
         _sce_n = (int)lua_tointeger(sm->L, -1);
     }
@@ -778,7 +778,7 @@
    evaluated, so nothing can fail. #}
 {% macro lua_stash_donedata_wire(wire) %}
     (void)luaL_dostring(sm->L,
-        "_sce_donedata = setmetatable({ \"{{ wire | escape_lua | escape_c }}\" }, _sce_wire_text)");
+        "_sce_donedata = _sce_engine.setmetatable({ \"{{ wire | escape_lua | escape_c }}\" }, _sce_wire_text)");
 {% endmacro %}
 
 {% macro lua_eval_donedata_content(lua) %}
@@ -823,7 +823,7 @@
           "local _expr = '{{ chosen_expr | escape_c }}'; "
           "local _base = _expr:match('^[%a_][%w_]*'); "
           "if _base and not _scxml_declared[_base] and _G[_base] == nil then "
-            "error('ReferenceError: ' .. _base .. ' is not defined') "
+            "_sce_engine.error('ReferenceError: ' .. _base .. ' is not defined') "
           "end; "
           "_sce_donedata[\"{{ param_name | escape_lua | escape_c }}\"] = ({{ chosen_expr | to_lua_expr | escape_c }}) "
         "end") != 0) {
@@ -875,7 +875,7 @@
     {{ out_ok }} = false;
     {{ out_buf }}[0] = '\0';
     if (luaL_dostring(sm->L,
-        "return tostring(({{ expr | to_lua_expr | escape_c }}))") == 0) {
+        "return _sce_engine.tostring(({{ expr | to_lua_expr | escape_c }}))") == 0) {
         size_t _evt_len = 0u;
         const char *_evt_str = lua_tolstring(sm->L, -1, &_evt_len);
         if (_evt_str != NULL) {
@@ -921,23 +921,23 @@
 {% macro lua_wire_string_fn() %}
         "local function _w(v)\n"
         "  if v == nil then return '' end\n"
-        "  local t = type(v)\n"
+        "  local t = _sce_engine.type(v)\n"
         "  if t == 'string' then return v end\n"
-        "  if t == 'boolean' then return tostring(v) end\n"
+        "  if t == 'boolean' then return _sce_engine.tostring(v) end\n"
         "  if t == 'number' then\n"
-        "    local i = math.tointeger(v)\n"
-        "    if i ~= nil then return tostring(i) end\n"
-        "    return tostring(v)\n"
+        "    local i = _sce_engine.math.tointeger(v)\n"
+        "    if i ~= nil then return _sce_engine.tostring(i) end\n"
+        "    return _sce_engine.tostring(v)\n"
         "  end\n"
-        "  if t == 'table' then return JSON.stringify(v) end\n"
-        "  return tostring(v)\n"
+        "  if t == 'table' then return _sce_engine.JSON.stringify(v) end\n"
+        "  return _sce_engine.tostring(v)\n"
         "end\n"
 {% endmacro %}
 {# `record_as`, when given, is the name the evaluated value is also kept under
    in `_sce_invoke_pairs`, as the data model holds it: a host-run `<invoke>`
    reads its request's event data (the pairs as JSON) from that table, so the
    one evaluation that renders the text also supplies the typed value. #}
-{% macro lua_record_pair(record_as) %}{% if record_as %}"table.insert(_sce_invoke_pairs, {\"{{ record_as | escape_lua | escape_c }}\", v})\n"{% endif %}{% endmacro %}
+{% macro lua_record_pair(record_as) %}{% if record_as %}"_sce_engine.table.insert(_sce_invoke_pairs, {\"{{ record_as | escape_lua | escape_c }}\", v})\n"{% endif %}{% endmacro %}
 {# docs/adr/0086, section 8.6 (d): the copy of the wire text `_wire_str`,
    `_wire_len` bytes, into where the caller asked. With `role`, a role of the
    scratch (a row of the pairs, the invocation's content), grown in the engine's
@@ -1085,23 +1085,23 @@
     if (luaL_dostring(sm->L,
         "if not _scxml_declared['{{ var_name | escape_c }}'] and "
           "_G['{{ var_name | escape_c }}'] == nil then "
-          "error('namelist variable not declared: {{ var_name | escape_c }}') "
+          "_sce_engine.error('namelist variable not declared: {{ var_name | escape_c }}') "
         "end\n"
         "local v = ({{ var_name | escape_c }})\n"
 {% if record_as %}
         {{ lua_record_pair(record_as) }}
 {% endif %}
         "if v == nil then return '' end\n"
-        "local t = type(v)\n"
+        "local t = _sce_engine.type(v)\n"
         "if t == 'string' then return v end\n"
-        "if t == 'boolean' then return tostring(v) end\n"
+        "if t == 'boolean' then return _sce_engine.tostring(v) end\n"
         "if t == 'number' then\n"
-        "  local i = math.tointeger(v)\n"
-        "  if i ~= nil then return tostring(i) end\n"
-        "  return tostring(v)\n"
+        "  local i = _sce_engine.math.tointeger(v)\n"
+        "  if i ~= nil then return _sce_engine.tostring(i) end\n"
+        "  return _sce_engine.tostring(v)\n"
         "end\n"
-        "if t == 'table' then return JSON.stringify(v) end\n"
-        "return tostring(v)") == 0) {
+        "if t == 'table' then return _sce_engine.JSON.stringify(v) end\n"
+        "return _sce_engine.tostring(v)") == 0) {
         size_t _wire_len = 0u;
         const char *_wire_str = lua_tolstring(sm->L, -1, &_wire_len);
         if (_wire_str != NULL) {
