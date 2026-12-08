@@ -312,8 +312,14 @@ also provides `@sce//:sce_host_cose`, the reference host's COSE operations, when
 (`sodium = "@libsodium//:sodium"`; docs/adr/0107, D7). The Windows lane (`.github/workflows/windows-msvc.yml`) builds
 both with MSVC. The checkout's channel also provides the header tiers generated C11 includes, each a target of its own
 with the name and the boundary of its CMake target: `@sce//:sce_c_runtime` (`sce/*.h`), `@sce//:sce_forge_runtime_c`
-(`sce/forge/*.h`) and `@sce//:sce_seam_runtime_c` (the standard seams' `seams/generated/*.h`). The packaged tree holds
-no C runtime.
+(`sce/forge/*.h`) and `@sce//:sce_seam_runtime_c` (the standard seams' `seams/generated/*.h`).
+The packaged tree holds no C runtime. A Bazel build generates through the same channel (docs/adr/0111, the amendment of
+2026-12-08): the repository rule `sce_codegen_plan` of `scripts/sce_repo.bzl` asks `sce-codegen --plan generate` what
+the generations of a set of documents write when its repository is fetched, as `cmake/SCECodegenPlan.cmake` asks it when
+a tree is configured, and `sce_generated_library` of `@sce//:sce_codegen.bzl` declares one action for each generation
+from that answer and compiles the files it names: generated C11 as the library's own, with the C runtimes as its
+implementation dependencies, and generated C++ as its public headers. A BUILD file names documents and a plan, never a
+generated file.
 
 The embed payload ships source + cmake utilities + codegen templates, but **not** the `sce-codegen` binary (platform-specific). Consumers place `sce-codegen` on `PATH`; `SCECodegen.cmake` resolves it via `find_program` and auto-detects `SCE_TEMPLATE_DIR` relative to the shipped `tools/codegen/templates/` — no manual configuration required.
 

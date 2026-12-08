@@ -174,6 +174,11 @@ on:
       - 'cmake/SCECodegenPlan.cmake'
       - 'cmake/SCEStaticW3CTest.cmake'
       - 'cmake/SCEStaticIntegrationFixture.cmake'
+      # The Bazel channel's repository rules and the rules that run a plan's
+      # generations, which the same suite compiles in and holds to asking the
+      # plan the module asks and declaring the files it names.
+      - 'scripts/sce_repo.bzl'
+      - 'scripts/sce_codegen.bzl'
       # The module the plan module includes, which
       # `a_configure_asks_each_plan_once_per_input_state` configures a project
       # through with a real `cmake`.
@@ -411,6 +416,11 @@ on:
       - 'cmake/SCECodegenPlan.cmake'
       - 'cmake/SCEStaticW3CTest.cmake'
       - 'cmake/SCEStaticIntegrationFixture.cmake'
+      # The Bazel channel's repository rules and the rules that run a plan's
+      # generations, which the same suite compiles in and holds to asking the
+      # plan the module asks and declaring the files it names.
+      - 'scripts/sce_repo.bzl'
+      - 'scripts/sce_codegen.bzl'
       # The module the plan module includes, which
       # `a_configure_asks_each_plan_once_per_input_state` configures a project
       # through with a real `cmake`.

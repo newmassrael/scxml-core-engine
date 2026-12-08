@@ -91,6 +91,17 @@
 //! (`cmake/SCECodegen.cmake`) were the last to declare generations so; each
 //! now includes the module and declares every generation through
 //! `sce_codegen_generation` ([`their_generations_are_declared_through_the_module`]).
+//!
+//! The Bazel channel (`scripts/sce_repo.bzl`, `scripts/sce_codegen.bzl`;
+//! docs/adr/0111, the amendment of 2026-12-08) is held to the same plan. Bazel
+//! is not run here either, so what is read is the text of the two files: the
+//! repository rule `sce_codegen_plan` asks the generator with the flags the
+//! module asks with ([`the_bazel_route_asks_the_plan_the_cmake_module_asks`])
+//! and is fetched again for the environment a kept answer is keyed on
+//! ([`a_bazel_plan_is_asked_again_when_the_environment_the_generator_reads_changes`]),
+//! and the rules that run a plan's generations declare the files it names and
+//! spell no generated name
+//! ([`the_bazel_rules_declare_what_a_plan_names_and_spell_no_generated_name`]).
 
 mod common;
 
@@ -2723,6 +2734,20 @@ fn environment_the_generator_reads() -> std::collections::BTreeSet<String> {
     names
 }
 
+/// What a `set(<variable> ...)` of the plan module lists after the variable:
+/// the flags a plan is asked with (`_ARGUMENTS`), the environment a kept
+/// answer is keyed on (`_ENVIRONMENT`).
+fn plan_module_list(variable: &str) -> Vec<String> {
+    invocations(&cmake_code(PLAN_MODULE), "set")
+        .into_iter()
+        .find(|set| set.args.first().map(String::as_str) == Some(variable))
+        .unwrap_or_else(|| panic!("cmake/SCECodegenPlan.cmake sets `{variable}`"))
+        .args
+        .into_iter()
+        .skip(1)
+        .collect()
+}
+
 /// A kept answer is keyed on every environment variable the generator reads
 /// that could change it, and on none it does not read: a variable left out
 /// lets an answer the generator would now give differently be reused.
@@ -2734,15 +2759,8 @@ fn the_key_of_a_kept_plan_carries_the_environment_the_generator_reads() {
         "the scan of the generator's sources found neither the template directory nor the \
          confinement it reads, so it reads nothing: {read:?}"
     );
-    let module = cmake_code(PLAN_MODULE);
-    let keyed: std::collections::BTreeSet<String> = invocations(&module, "set")
-        .into_iter()
-        .find(|set| set.args.first().map(String::as_str) == Some("_ENVIRONMENT"))
-        .expect("cmake/SCECodegenPlan.cmake names the environment a kept answer is keyed on")
-        .args
-        .into_iter()
-        .skip(1)
-        .collect();
+    let keyed: std::collections::BTreeSet<String> =
+        plan_module_list("_ENVIRONMENT").into_iter().collect();
     let exempt: std::collections::BTreeSet<String> = ENVIRONMENT_NO_PLAN_DEPENDS_ON
         .iter()
         .map(|(name, _)| name.to_string())
@@ -2764,6 +2782,150 @@ fn the_key_of_a_kept_plan_carries_the_environment_the_generator_reads() {
         unread.is_empty(),
         "{unread:?} is named for a variable the generator no longer reads"
     );
+}
+
+// The Bazel route (docs/adr/0111, the amendment of 2026-12-08).
+
+/// The repository rules of the Bazel channel, `sce_codegen_plan` among them:
+/// the one place of that channel that asks the generator for a plan. Compiled
+/// in, as the CMake routes are.
+const BAZEL_REPOSITORY_RULES: &str = include_str!("../../scripts/sce_repo.bzl");
+/// The rules that run the generations of a plan and compile what they write.
+const BAZEL_BUILD_RULES: &str = include_str!("../../scripts/sce_codegen.bzl");
+
+/// How often `needle` is written in `text`.
+fn written(text: &str, needle: &str) -> usize {
+    text.matches(needle).count()
+}
+
+/// The Bazel route asks the plan the CMake module asks: the flags
+/// `_sce_codegen_plan_arguments` sets before the run, written in that order
+/// where `sce_codegen_plan` of scripts/sce_repo.bzl runs the generator. A flag
+/// the module gains, as it gained `--plan-machines`, is one the Bazel rule has
+/// to ask with too, or its answer lacks what the flag states. The rule runs no
+/// other program, so no second place asks.
+#[test]
+fn the_bazel_route_asks_the_plan_the_cmake_module_asks() {
+    let flags = plan_module_list("_ARGUMENTS");
+    assert!(
+        flags.first().map(String::as_str) == Some("--plan") && flags.len() > 1,
+        "the plan module's request no longer begins `--plan` and what it states: {flags:?}"
+    );
+    let asked = flags
+        .iter()
+        .map(|flag| format!("\"{flag}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    assert!(
+        BAZEL_REPOSITORY_RULES.contains(&asked),
+        "scripts/sce_repo.bzl does not ask a plan with {asked}, the flags \
+         `_sce_codegen_plan_arguments` of cmake/SCECodegenPlan.cmake asks with"
+    );
+    assert_eq!(
+        written(BAZEL_REPOSITORY_RULES, "ctx.execute("),
+        1,
+        "scripts/sce_repo.bzl runs a program in more than one place; the one it runs is the \
+         generator, asked for a plan"
+    );
+}
+
+/// A Bazel plan is asked again when a variable the generator reads changes, as
+/// a kept CMake answer is keyed on each: the variables `sce_codegen_plan`
+/// names (`environ`) and the one it gives every run itself are the ones the
+/// module's key carries, which
+/// [`the_key_of_a_kept_plan_carries_the_environment_the_generator_reads`] holds
+/// to the generator's sources.
+#[test]
+fn a_bazel_plan_is_asked_again_when_the_environment_the_generator_reads_changes() {
+    let keyed: std::collections::BTreeSet<String> =
+        plan_module_list("_ENVIRONMENT").into_iter().collect();
+    let rule = BAZEL_REPOSITORY_RULES
+        .split_once("sce_codegen_plan = repository_rule(")
+        .expect("scripts/sce_repo.bzl defines the rule `sce_codegen_plan`")
+        .1;
+    let named = rule
+        .split_once("environ = [")
+        .and_then(|(_, after)| after.split_once(']'))
+        .expect("`sce_codegen_plan` names the environment it is fetched again for")
+        .0;
+    let given = BAZEL_REPOSITORY_RULES
+        .split_once("_GENERATOR_ENVIRONMENT = {")
+        .and_then(|(_, after)| after.split_once('}'))
+        .expect("scripts/sce_repo.bzl names the environment it gives the generator")
+        .0;
+    let variable = regex::Regex::new(r#""(SCE_[A-Z0-9_]+)""#).expect("pattern");
+    let bazel: std::collections::BTreeSet<String> = variable
+        .captures_iter(named)
+        .chain(variable.captures_iter(given))
+        .map(|found| found[1].to_string())
+        .collect();
+    assert_eq!(
+        bazel, keyed,
+        "the environment `sce_codegen_plan` of scripts/sce_repo.bzl is fetched again for, with \
+         what it gives the generator itself, is not the environment a kept plan of \
+         cmake/SCECodegenPlan.cmake is keyed on"
+    );
+}
+
+/// The Bazel rules declare the files a plan names and spell no generated name
+/// themselves: the one `declare_file` of scripts/sce_codegen.bzl reads the
+/// names of its plan, nothing there finds a file by a pattern or declares a
+/// directory in place of its files, and neither file spells a fragment of a
+/// generated name, but for the source map's, which the plan's reader leaves
+/// out of every answer as the CMake module does. A generation's run is spelled
+/// once, where the plan is asked, and the action is handed it.
+#[test]
+fn the_bazel_rules_declare_what_a_plan_names_and_spell_no_generated_name() {
+    for fragment in GENERATED_NAME_FRAGMENTS {
+        assert!(
+            !BAZEL_BUILD_RULES.contains(*fragment),
+            "scripts/sce_codegen.bzl spells `{fragment}`, a fragment of a generated file's name"
+        );
+    }
+    for fragment in GENERATED_NAME_FRAGMENTS
+        .iter()
+        .filter(|fragment| **fragment != "sce_sourcemap")
+    {
+        assert!(
+            !BAZEL_REPOSITORY_RULES.contains(*fragment),
+            "scripts/sce_repo.bzl spells `{fragment}`, a fragment of a generated file's name"
+        );
+    }
+    assert_eq!(
+        written(BAZEL_BUILD_RULES, "declare_file("),
+        1,
+        "scripts/sce_codegen.bzl declares a file in more than one place"
+    );
+    assert!(
+        BAZEL_BUILD_RULES.contains("for name in ctx.attr.files"),
+        "scripts/sce_codegen.bzl no longer declares the files its plan names"
+    );
+    for by_hand in ["declare_directory(", "glob(", "genrule", "run_shell("] {
+        assert_eq!(
+            written(BAZEL_BUILD_RULES, by_hand),
+            0,
+            "scripts/sce_codegen.bzl writes `{by_hand}`: a generation's files are declared from \
+             its plan and its run is the generator's alone"
+        );
+    }
+    assert_eq!(
+        written(BAZEL_BUILD_RULES, "actions.run("),
+        1,
+        "scripts/sce_codegen.bzl runs a generation in more than one place"
+    );
+    assert_eq!(
+        written(BAZEL_REPOSITORY_RULES, "\"generate\""),
+        1,
+        "scripts/sce_repo.bzl spells a generation's run in more than one place"
+    );
+    for of_the_run in ["\"generate\"", "--no-format", "--limit", "--plan"] {
+        assert_eq!(
+            written(BAZEL_BUILD_RULES, of_the_run),
+            0,
+            "scripts/sce_codegen.bzl spells {of_the_run}: a generation is run with the \
+             arguments its plan was asked with, which scripts/sce_repo.bzl spells once"
+        );
+    }
 }
 
 // The scanner, held to what it must see and what it must not.

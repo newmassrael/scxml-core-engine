@@ -19,6 +19,7 @@
     "extra": ["sce/include/**", "embed/MANIFEST.json",
               "backends/cpp/forge-runtime/include/**",
               "scripts/smoke_bazel_consumer.sh", "scripts/sce_repo.bzl",
+              "scripts/sce_codegen.bzl",
               "scripts/lib/bazel_pins.sh", "tests/bazel_consumer/**"],
     # The most expensive gate in the set: three scratch-directory builds,
     # one of which packages embed/ from scratch and builds a consumer
