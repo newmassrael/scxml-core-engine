@@ -18081,11 +18081,15 @@ enum FormalCommand {
     ///
     /// The two documents may be of a deployment of machines in place of one
     /// machine (`<sce:deployment src>`, docs/adr/0214, D6 to D8). Each
-    /// `<sce:always>` is then judged as an invariant of the product of the
-    /// machines the exploration names as members, each the model it is judged
-    /// alone as, wired as the deployment binds them; a verdict that holds
-    /// names the counts the search reached, the most events to each member
-    /// and the most a wire holds. That every macrostep ends is each machine's
+    /// guarantee is then judged over the product of the machines the
+    /// exploration names as members, each the model it is judged alone as,
+    /// wired as the deployment binds them; a verdict that holds names the
+    /// counts the search reached, the most events to each member and the
+    /// most a wire holds. A guarantee of progress (`<sce:recurs>`,
+    /// `<sce:leads-to>`) is judged with what each binding promises its wire
+    /// and no more, which the report names (`progress is judged with: ...`):
+    /// a wire whose binding declares no `receipt: durable` may hold or drop
+    /// an event for ever. That every macrostep ends is each machine's
     /// own judgement and is not judged of a product, and `--record`,
     /// `--recorded`, `--scenarios` and `--coverage`, which are of one
     /// machine's judgement, are refused (`formal/declaration`).

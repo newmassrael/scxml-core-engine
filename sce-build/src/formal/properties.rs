@@ -461,6 +461,17 @@ pub enum Judged {
     Refinement,
 }
 
+impl Judged {
+    /// What a guarantee written in `form` is judged as.
+    fn of(form: &PropertyForm) -> Self {
+        match form {
+            PropertyForm::Always { .. } | PropertyForm::Step { .. } => Judged::Invariant,
+            PropertyForm::Recurs { .. } | PropertyForm::LeadsTo { .. } => Judged::Temporal,
+            PropertyForm::Possible { .. } => Judged::Possible,
+        }
+    }
+}
+
 /// A guarantee with one part replaced by what makes it stronger.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Strengthened {
@@ -1035,11 +1046,7 @@ fn write_as(
             ));
             continue;
         }
-        let judged = match property.form {
-            PropertyForm::Always { .. } | PropertyForm::Step { .. } => Judged::Invariant,
-            PropertyForm::Recurs { .. } | PropertyForm::LeadsTo { .. } => Judged::Temporal,
-            PropertyForm::Possible { .. } => Judged::Possible,
-        };
+        let judged = Judged::of(&property.form);
         // docs/adr/0115, D15: a bound is not an assumption, and a behaviour
         // that ends at a bound is neither proof nor violation of a progress
         // property. A progress guarantee is written so that such a behaviour
@@ -1056,10 +1063,17 @@ fn write_as(
         if matches!(property.form, PropertyForm::Always { .. }) {
             contract.kept.push((property.req.clone(), texts[0].clone()));
         }
+        // Each condition of one machine's guarantee is of its observation.
+        let made = vec!["obs.made".to_string(); texts.len()];
+        let over = Over {
+            made: &made,
+            before: "before.observation.made",
+            bound: escape.then_some("BoundReached"),
+        };
         statements.push_str(&format!(
             "\\* {}\n{operator} ==\n    {}\n\n",
             property.req,
-            formula(&property.form, &texts, escape)
+            formula(&property.form, &texts, &over)
         ));
         let witness = (judged == Judged::Possible).then(|| {
             let name = format!("{operator}Unseen");
@@ -1081,7 +1095,7 @@ fn write_as(
                 let name = format!("{operator}Stronger{number}");
                 statements.push_str(&format!(
                     "{name} ==\n    {}\n\n",
-                    formula(&property.form, &replaced, escape)
+                    formula(&property.form, &replaced, &over)
                 ));
                 strengthened.push(Strengthened {
                     part: atom.part.clone(),
@@ -1893,35 +1907,65 @@ fn capacities_text(capacities: &[Capacity]) -> String {
     text
 }
 
+/// What the conditions of a guarantee are read over, as [`formula`] states
+/// it. A guarantee of one machine reads that machine's observation; one of a
+/// deployment reads each member's (docs/adr/0214, D8).
+struct Over<'a> {
+    /// For each condition, in the order of its text: that every machine it
+    /// reads has made an observation, before which it says nothing.
+    made: &'a [String],
+    /// That every machine the condition of an `<sce:step>` reads has made
+    /// an observation before its last, which `previous()` reads.
+    before: &'a str,
+    /// The formula a behaviour that ends at a bound of the search satisfies,
+    /// where such a behaviour judges nothing of the guarantee
+    /// (docs/adr/0115, D15): a progress guarantee of a search that has one.
+    bound: Option<&'a str>,
+}
+
 /// The formula of a guarantee in `form`, over its conditions translated
-/// (`texts`, in the order [`Writer::slots`] gives them). `escape`: a
-/// behaviour that ends at the most events from outside, where the bound
-/// refuses every arrival from some step on, judges nothing of it
-/// (docs/adr/0115, D15).
-fn formula(form: &PropertyForm, texts: &[String], escape: bool) -> String {
-    let observed = |condition: &str| format!("(obs.made /\\ ({condition}))");
+/// (`texts`, in the order [`conditions`] gives them) and what they are read
+/// over.
+fn formula(form: &PropertyForm, texts: &[String], over: &Over<'_>) -> String {
+    let observed = |at: usize| format!("({} /\\ ({}))", over.made[at], texts[at]);
     let stated = match form {
-        PropertyForm::Always { .. } => format!("obs.made => ({})", texts[0]),
+        PropertyForm::Always { .. } => format!("{} => ({})", over.made[0], texts[0]),
         PropertyForm::Step { .. } => {
-            format!("(obs.made /\\ before.observation.made) => ({})", texts[0])
+            format!("({} /\\ {}) => ({})", over.made[0], over.before, texts[0])
         }
-        PropertyForm::Recurs { unless: None, .. } => format!("[]<>{}", observed(&texts[0])),
+        PropertyForm::Recurs { unless: None, .. } => format!("[]<>{}", observed(0)),
         PropertyForm::Recurs {
             unless: Some(_), ..
-        } => format!(
-            "([]<>{}) \\/ (<>[]{})",
-            observed(&texts[0]),
-            observed(&texts[1])
-        ),
-        PropertyForm::LeadsTo { .. } => {
-            format!("{} ~> {}", observed(&texts[0]), observed(&texts[1]))
-        }
-        PropertyForm::Possible { .. } => observed(&texts[0]),
+        } => format!("([]<>{}) \\/ (<>[]{})", observed(0), observed(1)),
+        PropertyForm::LeadsTo { .. } => format!("{} ~> {}", observed(0), observed(1)),
+        PropertyForm::Possible { .. } => observed(0),
     };
-    if escape {
-        format!("BoundReached \\/ ({stated})")
-    } else {
-        stated
+    match over.bound {
+        Some(bound) => format!("{bound} \\/ ({stated})"),
+        None => stated,
+    }
+}
+
+/// The conditions a guarantee in `form` is written with, in the order
+/// [`formula`] reads them: each as written, whether it stands where the
+/// guarantee is stronger when it is false, and whether it may read the
+/// observation before (`<sce:step>`).
+fn conditions(form: &PropertyForm) -> Vec<(&str, bool, bool)> {
+    match form {
+        PropertyForm::Always { cond } | PropertyForm::Possible { cond } => {
+            vec![(cond.as_str(), true, false)]
+        }
+        PropertyForm::Step { cond } => vec![(cond.as_str(), true, true)],
+        PropertyForm::Recurs { cond, unless } => {
+            let mut written = vec![(cond.as_str(), true, false)];
+            if let Some(unless) = unless {
+                written.push((unless.as_str(), true, false));
+            }
+            written
+        }
+        PropertyForm::LeadsTo { from, to } => {
+            vec![(from.as_str(), false, false), (to.as_str(), true, false)]
+        }
     }
 }
 
@@ -2218,22 +2262,7 @@ impl Writer {
     /// The conditions of a guarantee in `form`, each translated, in the order
     /// [`formula`] reads them, or `None` with each refusal recorded.
     fn slots(&mut self, world: &World<'_>, place: &str, form: &PropertyForm) -> Option<Vec<Slot>> {
-        let written: Vec<(&str, bool, bool)> = match form {
-            PropertyForm::Always { cond } | PropertyForm::Possible { cond } => {
-                vec![(cond.as_str(), true, false)]
-            }
-            PropertyForm::Step { cond } => vec![(cond.as_str(), true, true)],
-            PropertyForm::Recurs { cond, unless } => {
-                let mut written = vec![(cond.as_str(), true, false)];
-                if let Some(unless) = unless {
-                    written.push((unless.as_str(), true, false));
-                }
-                written
-            }
-            PropertyForm::LeadsTo { from, to } => {
-                vec![(from.as_str(), false, false), (to.as_str(), true, false)]
-            }
-        };
+        let written = conditions(form);
         let mut slots = Vec::with_capacity(written.len());
         let mut whole = true;
         for (source, positive, previous) in written {
@@ -2382,6 +2411,18 @@ struct PropertyScope<'a> {
     sends_read: usize,
 }
 
+/// Why `previous()` is refused in a condition of another form than
+/// `<sce:step>`.
+const PREVIOUS_OF_A_STEP: &str =
+    "previous() reads the observation before, which only an <sce:step> condition reads";
+
+/// Why `previous()` is refused inside `previous()`.
+const PREVIOUS_INSIDE_PREVIOUS: &str = "previous() inside previous(), which has no translation: \
+                                        only the observation before the last one is kept";
+
+/// Why `previous()` is refused with no argument, or with several.
+const PREVIOUS_TAKES_ONE: &str = "previous() takes one expression";
+
 /// What a refusal of a condition says where an assumption reads the machine:
 /// the assumption is then refused as one about the machine itself, which
 /// names what it read, and this text is not shown.
@@ -2510,19 +2551,13 @@ impl Scope for PropertyScope<'_> {
                     }
                 };
                 if !previous_allowed {
-                    return Err("previous() reads the observation before, which only an \
-                                <sce:step> condition reads"
-                        .to_string());
+                    return Err(PREVIOUS_OF_A_STEP.to_string());
                 }
                 if inside_previous {
-                    return Err(
-                        "previous() inside previous(), which has no translation: only \
-                                the observation before the last one is kept"
-                            .to_string(),
-                    );
+                    return Err(PREVIOUS_INSIDE_PREVIOUS.to_string());
                 }
                 let [argument] = args else {
-                    return Err("previous() takes one expression".to_string());
+                    return Err(PREVIOUS_TAKES_ONE.to_string());
                 };
                 self.reading = Reading::Observation {
                     previous_allowed,

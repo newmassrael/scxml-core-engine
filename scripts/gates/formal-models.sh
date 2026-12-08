@@ -502,6 +502,36 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "$GUARD_UNREAD" \
         "GUARD-1 (<sce:always>): not judged: \`post\` keeps it under what it assumes of its peers, and what it rests on does not stand: $GUARD_UNREAD" \
         "GUARD-2 (<sce:always>): not judged: \`gate\` keeps it under what it assumes of its peers, and what it rests on does not stand: $GUARD_UNREAD"
+    # docs/adr/0214, D6 and D8: the yard again, its post built with the defect,
+    # judged for what comes of a revocation, each guarantee in a form of its
+    # own over the product. That the post comes to be shut once the gate is
+    # closed is progress over the wire the gate revokes it by, and a progress
+    # guarantee is judged with what each binding promises and no more, which
+    # the report names: it holds of the deployment whose gate declares a
+    # durable receipt for the post, where that wire delivers what it holds,
+    # and is violated of the one whose bindings promise none, where the wire
+    # may hold or drop the revocation for ever. That the post stands again
+    # and again unless the gate stays closed, that a gate closed at its
+    # observation before is closed still, and that it stays possible that
+    # the post stands or the gate is closed hold of both. Each holds within
+    # the most events to each machine, which the search reaches; a wire holds
+    # three events at most, which no run passes.
+    REVOKE_WITHIN="holds within: the most events to \`post\` (3); the most events to \`gate\` (2); the most events to \`bell\` (1) reached"
+    REVOKE_MEMBERS="progress is judged with: no member's interpreter is starved; each delayed send of a member comes due; the wire from \`post\` to \`gate\` is owed nothing (no \`receipt: durable\`)"
+    REVOKE_BELL="the wire from \`bell\` to \`gate\` is owed nothing (no \`receipt: durable\`)"
+    judge_properties guard_durable_revocation_properties.scxml guard_durable_revocation_exploration.scxml 0 \
+        "$REVOKE_MEMBERS; the wire from \`gate\` to \`post\` delivers what it holds (\`receipt: durable\`); $REVOKE_BELL" \
+        "GUARD-REVOKE-1 (<sce:leads-to>): $REVOKE_WITHIN" \
+        "GUARD-REVOKE-2 (<sce:recurs>): $REVOKE_WITHIN" \
+        "GUARD-REVOKE-3 (<sce:step>): $REVOKE_WITHIN" \
+        "GUARD-REVOKE-4 (<sce:possible>): $REVOKE_WITHIN" \
+        "every property holds as judged"
+    judge_properties guard_revocation_properties.scxml guard_revocation_exploration.scxml 1 \
+        "$REVOKE_MEMBERS; the wire from \`gate\` to \`post\` is owed nothing (no \`receipt: durable\`); $REVOKE_BELL" \
+        "GUARD-REVOKE-1 (<sce:leads-to>): violated" \
+        "GUARD-REVOKE-2 (<sce:recurs>): $REVOKE_WITHIN" \
+        "GUARD-REVOKE-3 (<sce:step>): $REVOKE_WITHIN" \
+        "GUARD-REVOKE-4 (<sce:possible>): $REVOKE_WITHIN"
     # docs/adr/0214, D5: a stock that keeps a journal and the tally that follows
     # it, a deployment of two machines. In the product each fact the stock
     # says comes to the tally off an instance of JournalService.tla, in the

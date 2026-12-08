@@ -1064,10 +1064,11 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "a declaration: it emits nothing; sce-codegen formal properties judges it with \
                  an exploration of the same machine",
                 "one <sce:deployment src> may stand where <sce:machine> would, the YAML of a \
-                 deployment of machines: each <sce:always> is then judged over the product of \
-                 the machines the exploration names, and a condition reads each by its name in \
-                 the deployment, as first.In('s'), first.x or first.sent('#to', 'event') \
-                 (docs/adr/0214, D8)",
+                 deployment of machines: each guarantee is then judged over the product of \
+                 the machines the exploration names, one of progress with what each binding \
+                 promises its wire and no more, and a condition reads each machine by its name \
+                 in the deployment, as first.In('s'), first.x or first.sent('#to', 'event') \
+                 (docs/adr/0214, D6 and D8)",
                 "of a deployment it may also hold the argument by which its guarantees follow \
                  from each machine's own: one <sce:contract machine properties> per machine, the \
                  properties it is judged alone by, and one <sce:discharge assume of by from> per \

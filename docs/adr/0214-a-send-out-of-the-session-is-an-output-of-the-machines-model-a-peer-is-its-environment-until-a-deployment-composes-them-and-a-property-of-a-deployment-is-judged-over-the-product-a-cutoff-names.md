@@ -291,8 +291,27 @@ The product of a set of machines of one deployment (ADR 0156, D8) is the paralle
   (`invoked_by`) is part of its parent's model and is no member.
 
 Each wire is given the weakest channel its binding allows, so a safety property of the product holds of every
-deployment with those bindings. A progress property over a wire that may drop needs the fairness the binding
-promises, which is order step 6.
+deployment with those bindings.
+
+**Progress.** A progress guarantee of the product (`<sce:recurs>`, `<sce:leads-to>`, D8) is judged of the
+behaviours that are fair as follows and of no others, and the judgement names each
+(`progress is judged with: ...`):
+
+- **A member** is owed what it is owed alone (ADR 0115, D15; ADR 0156, D17): its interpreter is not starved, and
+  each delayed send of it comes due.
+- **A wire** is owed what its binding promises. One whose binding declares `receipt: durable` delivers the event
+  it has held longest (weak fairness of that delivery), which is what a durable receipt promises of what is sent
+  (`DurableReceipt.tla`, `Delivered` under `Fair`); so each event it holds comes to be delivered, whatever order
+  it delivers in. One whose binding declares none is owed nothing: it may hold or drop an event for ever.
+- **A member that follows a journal** goes on taking its entries (weak fairness of the take), which is what a
+  follower of a journal is (`EventJournal.tla`, `Followed` under `Fair`).
+- **The environment** is owed nothing: no event from outside need ever come.
+
+So that a receiver comes to act on what it was sent holds over a wire with a durable receipt and is violated over
+one without, and the difference is the deployment's to declare. A behaviour that ends at a bound of the search is
+neither proof nor violation of progress (ADR 0115, D15), so it satisfies a progress guarantee as written: a
+member's own bound, as where it is judged alone; the count of a member that withholds an event a wire or a journal
+holds for it; a wire or a journal at its most (D7). A verdict that holds names the bounds the search reached.
 
 ### D7. The cutoff of a product is named by an exploration of the deployment
 
@@ -332,9 +351,16 @@ Each member is observed as it is alone, at the end of each of its macrosteps, an
 observation of each: a state inside a macrostep is no state a user of the machine sees (ADR 0115, D15). A condition
 says nothing until each machine it reads has made an observation, and a `<data>` it reads is one the machine
 publishes, as of one machine.
-`<sce:always>` is judged as an invariant of the product, and one that holds is judged again with each part made
-stronger, as of one machine. Over the product the other forms are refused by name until order step 6, and so are
-`_event` and `previous()` in a condition, each of one machine's macrostep. On either route (D9) an `<sce:assume>`,
+A guarantee is written in any form one of a machine is, and judged over the product as that form is of one
+machine: `<sce:always>` and `<sce:step>` as invariants of the product, `<sce:recurs>` and `<sce:leads-to>` as
+properties of it under the fairness D6 names, and `<sce:possible>` as `AG EF` over the product's graph, a
+violation said only of a space explored whole (ADR 0115, D9). One that holds is judged again with each part made
+stronger, as of one machine. The members take their steps one at a time, so the product has no one step before:
+in an `<sce:step>`, `previous(e)` reads each machine `e` reads at the observation before that machine's own
+last, and the condition says nothing until each machine it reads has made two observations. A step that reads one
+machine is so what it is in that machine's own properties, which is how the other route judges it (D9). A
+possibility that holds has no witness written: a witness is a scenario, the run of one machine. `_event` in a
+condition is refused by name, being of one machine's macrostep. On either route (D9) an `<sce:assume>`,
 an observer and a `<sce:refines>` on a deployment's own properties are refused by name, each being of one machine
 and written in that machine's properties, and so is a name read of no machine.
 
@@ -407,8 +433,9 @@ of D6 among them, and the two bindings' promises are not read. A journal forges 
 fact its session said. An assumption of the order in which events come
 would need `ordering: required` of the sender's binding, and one that what was sent does come would need
 `receipt: durable` and the wire's fairness: over a wire that may drop, *may not come* is part of what the
-receiver assumes. Neither is written as an assumption yet, since an assumption reads one event; they are order
-step 6. The events a member sends a machine are taken to come from the members alone, as the product takes them
+receiver assumes. Neither is written as an assumption yet, since an assumption reads one event: until one is, a
+guarantee that rests on either is judged over the product, which reads both promises (D6).
+The events a member sends a machine are taken to come from the members alone, as the product takes them
 (D7); what the assumption still excludes of the events its machine's exploration gives that no member sends is
 named with the verdict as assumed of what is outside the deployment. An entry of an observed stream the machine
 follows is among those, whatever member says an event of its name.
@@ -449,6 +476,16 @@ alone: every behaviour of a deployment with those bindings, restricted to the me
 behaviour of the product. An entry the follower has not taken yet stands for one not yet visible to it: `Take` is
 an action of its own, so the journal's model gives the follower an entry at any moment after it was said and at no
 moment before.
+
+The product's verdict on progress is sound for the fairness it names (D6). A behaviour of a deployment with those
+bindings in which no member is starved, each delayed send comes due, each wire with a durable receipt delivers
+what it holds and each follower goes on reading is, restricted to the members, a fair behaviour of the product
+while it is within the counts, and one that ends at a bound where it leaves them, of which a progress guarantee as
+written says nothing. No fairness is given that a binding does not promise: a wire that may drop is owed no
+delivery and the environment no arrival, so a guarantee that holds rests on neither. Weak fairness of the delivery
+of the event held longest is implied by every held event coming to be delivered, in whatever order: the event held
+longest stays so until it is delivered. A violation is a fair behaviour of the product, which a deployment with
+those bindings may show: an event a wire with no receipt held or dropped is one such a channel may hold or drop.
 
 The verdict by composition is sound by induction on the first assumption broken (Misra and Chandy; Abadi and
 Lamport's `E` while-plus `M`). Suppose a behaviour of the deployment, each member within its own bounds, in which
@@ -525,11 +562,13 @@ read: a run held to calls it does not say would be refused step by step for the 
    `<sce:always>`. *(landed with it)* Then route (a)'s discharge: a judge that reads each machine's properties
    and the discharges the deployment's properties name, and checks that the sender's guarantee implies the
    receiver's assumption of the event that comes. *(landed)* Left of it: an assumption that reads what the machine
-   sent (D3) and a guarantee over two machines, each of which needs a wire's history in the contract, and the
-   obligation as a kind of ADR 0169 D3 (`composition`), keyed by the two documents and the binding.
-6. Progress over a product: the fairness a binding's promise gives a wire, and `<sce:leads-to>` of a deployment.
-   The journal's model (`JournalService.tla`) *(landed: the journal of a member another member follows, D5)* and
-   the causal group's as members of a product (D6).
+   sent (D3) and a guarantee over two machines, each of which needs a wire's history in the contract; an assumption
+   of the order events come in or that one comes (D9), which the product judges meanwhile; and the obligation as a
+   kind of ADR 0169 D3 (`composition`), keyed by the two documents and the binding.
+6. Progress over a product: the fairness a binding's promise gives a wire, and every form of a guarantee of a
+   deployment (`<sce:step>`, `<sce:recurs>`, `<sce:leads-to>`, `<sce:possible>`). *(landed)* The journal's
+   model (`JournalService.tla`) *(landed: the journal of a member another member follows, D5)* and the causal
+   group's as members of a product (D6).
 7. A delayed output: one pending list for every delayed send, whose due step tells the output where the send was
    made out of the session. It changes `$pending` and `Due` of the semantics modules, and with them every
    committed model, so it is taken when a document needs it.

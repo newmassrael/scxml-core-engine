@@ -647,9 +647,15 @@ and the exploration a `<sce:wire>`, that the exploration has a `<sce:journal>` w
 member follows the journal of another (`follows:` of the deployment), and that a
 member another sends, or whose journal it follows says a fact, bounds its arrivals
 (`most`). Of the properties of a deployment the judge has a translation for
-`<sce:always>` in `<sce:guarantee>`, whose condition reads each machine by its name
-in the deployment (`first.In('s')`, `first.x`, `first.sent('#to', 'event')`); every
-other form, an `<sce:assume>`, an `<sce:observer>`, an `<sce:refines>`, a
+each form of `<sce:guarantee>` (`<sce:always>`, `<sce:step>`, `<sce:recurs>`,
+`<sce:leads-to>`, `<sce:possible>`), whose conditions read each machine by its name
+in the deployment (`first.In('s')`, `first.x`, `first.sent('#to', 'event')`); in an
+`<sce:step>`, `previous(e)` reads each machine `e` reads at the observation before
+that machine's own last. An `<sce:recurs>` and an `<sce:leads-to>` are judged with
+what each binding promises its wire and no more (docs/adr/0214, D6), which the
+report names: a wire whose binding declares no `receipt: durable` may hold or drop
+an event for ever. An `<sce:assume>`, an `<sce:observer>`, an `<sce:refines>`,
+`_event` in a condition, a `previous()` outside an `<sce:step>` or inside another, a
 binding of `delivery: causal` and a member that follows the journal of another from a
 pool keyed by a field of an entry's data (`sessions.key_from: data.<field>`) are
 refused by name (`formal/no-translation`).

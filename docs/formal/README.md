@@ -330,7 +330,7 @@ no run gives from outside.
 **A deployment of machines** (docs/adr/0214, D6 to D8). A property no one machine states of itself, that two holders
 are never one seat's at once, that what one machine sent another has acted on, is a property of the machines together.
 A properties document and an exploration may be of a deployment (`<sce:deployment src>`, the deployment's YAML, where
-`<sce:machine>` would stand), and `sce-codegen formal properties` then judges each `<sce:always>` over the product
+`<sce:machine>` would stand), and `sce-codegen formal properties` then judges each guarantee over the product
 of the machines the exploration names (`<sce:member machine exploration>`: a machine's name in the deployment and the
 exploration it is judged alone with). The product's module instantiates each member's properties module, the one it
 is judged alone as, over variables of its own (`M<k> == INSTANCE <document>Member<k>Properties WITH ...`), so a
@@ -355,22 +355,41 @@ events a wire holds (1)` and `the most entries a journal holds (2)`), each set o
 member's exploration names, with the member's name before it, and `one session of the pool` or `one instance of the
 open machine` for a member the deployment runs many of, of which the product holds one. A condition reads each
 machine by its name, at that machine's last observation and once each machine it reads has made one:
-`first.In('holding')`, `ledger.held`, `first.sent('#ledger', 'ledger.reserve')`. A guarantee that holds is judged
-again with each part made stronger, as one machine's is. Refused by name: every form but `<sce:always>`, an
-`<sce:assume>`, an observer and a refinement on the properties of a deployment, `_event` and `previous()` in a
-condition, a member that sends another by a binding of `delivery: causal`, and `--record`, `--recorded`,
+`first.In('holding')`, `ledger.held`, `first.sent('#ledger', 'ledger.reserve')`. A guarantee is written in any
+form one of a machine is and judged as that form is: `<sce:always>` and `<sce:step>` as invariants of the product,
+`<sce:recurs>` and `<sce:leads-to>` as properties of it, and `<sce:possible>` as `AG EF` over its graph, with no
+witness written, a witness being a scenario of one machine. In an `<sce:step>`, `previous(e)` reads each machine
+`e` reads at the observation before that machine's own last, the members taking their steps one at a time, and the
+condition says nothing until each machine it reads has made two. A guarantee that holds is judged again with each
+part made stronger, as one machine's is. A guarantee of progress is judged with what each binding promises and no
+more, and the report says with what before the verdicts (`progress is judged with: ...`): no member's interpreter
+is starved and each delayed send of a member comes due, as where a member is judged alone; a wire whose binding
+declares `receipt: durable` delivers what it holds (`ProductLiveSpec` states weak fairness of the delivery of the
+event it has held longest), and one whose binding declares none is owed nothing, so it may hold or drop an event
+for ever; a member that follows a journal goes on taking its entries; and the environment is owed no arrival. A
+behaviour that ends at a bound of the search satisfies a progress guarantee as written (`ProductBoundReached`: a
+member's own bound, the count of a member that withholds what a wire or a journal holds for it, a wire or a
+journal at its most), and a verdict that holds names the bounds reached. Refused by name: an `<sce:assume>`, an
+observer and a refinement on the properties of a deployment, `_event` in a condition and a `previous()` outside an
+`<sce:step>`, a member that sends another by a binding of `delivery: causal`, and `--record`, `--recorded`,
 `--scenarios` and `--coverage`, which are of one machine's judgement; a member that sends another with no binding for
 it, an exploration that names no `<sce:wire>` where members send one another or no `<sce:journal>` where one
 follows the journal of another, and a member another sends that names no `most` are problems of the declaration.
 That every macrostep of a member ends is that member's own judgement and
-is not judged again over the product. This is the product at a named cutoff; progress over a product is a later
-step of ADR 0214, and what one machine assumes of its peers is discharged by composition, below. The fixture's
+is not judged again over the product. This is the product at a named cutoff; what one machine assumes of its peers
+is discharged by composition, below. The fixture's
 `holders_deploy.yaml` runs two desks and the ledger they ask: HOLDERS-1, that the two desks are never both holding,
 holds of the product within the most events to each machine, and the ledger built with `double-grant` breaks it.
 Its `shelf_deploy.yaml` runs a stock that keeps a journal and the tally that follows it: SHELF-ORDER-1, that the
 tally reads no removal before the addition it removes, holds of the product because the entries come in the order
 said, where the tally judged alone, given them in any order, breaks; the stock built with `phantom` says a removal
-first and breaks it.
+first and breaks it. Its yard (`guard_deploy.yaml`, below) is judged for what comes of a revocation, the post built
+with `hasty`, each guarantee in a form of its own (`guard_revocation_properties.scxml`): that the post comes to be
+shut once the gate is closed (GUARD-REVOKE-1, an `<sce:leads-to>`) is violated there, where no binding promises a
+receipt and the wire the gate revokes the post over may drop the revocation, and holds of
+`guard_durable_deploy.yaml`, the same yard whose gate declares `receipt: durable` for the post; that the post
+stands again and again unless the gate stays closed, that a gate closed at its observation before is closed
+still, and that it stays possible that the post stands or the gate is closed hold of both.
 
 **A deployment by composition** (docs/adr/0214, D9). The product proves nothing past its cutoff and does not scale.
 The other route judges each machine alone and composes what each keeps: the properties of the deployment name each
