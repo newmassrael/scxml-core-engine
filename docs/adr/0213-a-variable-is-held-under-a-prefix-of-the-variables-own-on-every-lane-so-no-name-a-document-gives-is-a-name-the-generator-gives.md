@@ -43,7 +43,7 @@ generator also names in:
   beside the parameters `session_id`, `actions`, `script_engine`, `map_seed` and `deployment`. A variable of one of
   those names rebinds the parameter before the generator reads it.
 - **The functions of the policy.** A published variable got a reader of its name whatever the policy already had. A
-  variable `new`, `build` or `actions` is a function defined twice; one named as a function of the runtime's trait
+  variable `build` or `actions` is a function defined twice; one named as a function of the runtime's trait
   (`initial_state`, `within`) compiles, and a call on the policy then reaches the reader and not the trait's.
 
 `sce-codegen check` passed all of them. It holds a `<data id>` to the grammar of a code identifier and to the
@@ -121,8 +121,10 @@ sees.
 - **D8. Nothing is refused for being a name the generator gives.** No diagnostic is added for it and none changes.
   A document may name a variable anything the grammar of a code identifier accepts, less the reserved words of the
   languages that write the name in form 2 (`validation/reserved-code-identifier`, as before; those are the
-  language's words, not the generator's). The one refusal this record adds is between two names of the document's
-  own (D9).
+  language's words, not the generator's), and less what "The Interpreter" below adds for the same reason: the
+  words ECMAScript reserves, the Interpreter's language being asked as the other seven are, and an id that begins
+  with `_`, which SCXML keeps for the processor. Neither is a name the generator gives. The one refusal this
+  record adds between two names of the document's own is D9.
 - **D9. Two names of one kind differ in snake_case, in camelCase and in PascalCase, and each of the three
   spellings of a name is a name.** It is a rule of the document language, stated without a lane, and a document
   that breaks it is refused where it is read, for every lane and for none, as `validation/folded-code-identifier`
@@ -412,34 +414,76 @@ author's names are the ones that do not move.
   (`static_js::installer_id`): the id of no `<data>` the document declares and no name a `<foreach>` binds.
   Nothing reads it.
 - The two refusals of a variable are removed, and the library's name leaves the list the lowering of an
-  algorithm refuses (`static_js_algorithm::check_name`); nothing reaches them. One of them was also the only answer the lowering had for
-  a document under a script data model whose doors were installed already (it declared `SceStaticInstalled`).
+  algorithm refuses (`static_js_algorithm::check_name`); nothing reaches them. One of them was also the only
+  answer the lowering had for a document under a script data model whose doors were installed already (it
+  declared `SceStaticInstalled`).
   Such a document is now returned as it is, the installing `<data>` told by what it installs, so lowering what
   was lowered changes nothing there either.
 
 D8 holds for the Interpreter with it: no variable is refused for a name the lowering, the library or the engine
 gives.
 
-**Left open (step 5b): the language's names and the processor's.** The scope also holds what ECMAScript and the
-SCXML processor put there, and those are not SCE's to move.
+**The language's names and the processor's (step 5b).** The scope also holds what ECMAScript and the SCXML
+processor put there, and those are not SCE's to move. Before this step a `<data id="Math">` was `v_math` on every
+generated lane and, under the Interpreter, its initial value stood where the lowered `Math.trunc(...)` read; the
+system variables were ids the grammar accepted; and a word ECMAScript reserves and no generated language does
+(`function`, `instanceof`) passed `validation/reserved-code-identifier`, which asked the seven generated
+languages. They are three kinds of name, and each is closed by a structure of its own (owner, 2026-12-08).
 
-- The lowered text reads `String`, `Number`, `Math` and `Error` outside the library, and `In`; the library
-  reads more (`BigInt` among them). A `<data id="Math">` is `v_math` on every generated lane and no rule refuses
-  it; under the Interpreter its initial value stands where the lowered `Math.trunc(...)` reads.
-- The system variables (`_event`, `_sessionid`, `_name`, `_ioprocessors`, `_x`) are ids the grammar accepts.
-- A word ECMAScript reserves and no generated language does (`function`, `instanceof`) passes
-  `validation/reserved-code-identifier`, which asks the seven generated languages, and is no variable a script
-  can declare; a global the language does not let be written (`undefined`, `NaN`, `Infinity`) keeps its value.
+- **(i) The objects of the language, and `In`: read only as the library was handed them.** The library is a
+  function of the objects it reads (`Array`, `BigInt`, `Error`, `In`, `Map`, `Math`, `Number`, `Object`,
+  `String`, `SyntaxError`, `WeakMap`, `globalThis`, `isFinite`, `parseInt`): its first line names them as
+  parameters and its last line is the call that hands them, so inside it each name is the library's own binding
+  and not the scope's. The arguments are evaluated when the `<data>` that installs the library runs, and that
+  `<data>` is the document's first (`static_js::installer_edit`, the one place both lowerings write it; a
+  document that reads the library and declares no `<data>` is given a `<datamodel>` to hold it, where it was
+  refused), so the library takes each object before any variable is initialised. The lowered text reads the six
+  it needs as members of the library, a name that holds a `$`: `$SceStatic.Math`, `$SceStatic.String`,
+  `$SceStatic.Number`, `$SceStatic.BigInt`, `$SceStatic.Error` and `$SceStatic.In` (`static_js::HELD_*`). The
+  engine asked the door through `String(...)`; the door's reader answers a text itself, and the engine asks it
+  bare. Nothing is refused: a `<data id="Math">` is a variable to the lowered text as it is to a generated
+  lane, and the lowering of an algorithm no longer keeps `Math` from a parameter or a local.
+- **(ii) The words ECMAScript reserves: the eighth language of `validation/reserved-code-identifier`.** The
+  Interpreter is a lane that runs the document, and its language holds a variable, a loop's variable and the
+  parameters, locals and constants of an algorithm under the name written. "One document, the same answer on
+  every lane" is what that rule means, so the Interpreter's language is a row the rule lacked and not a new
+  rule, and no diagnostic code is added: the message names `ecmascript` where it names a generated language.
+  The words are ECMA-262's reserved words, the words strict code reserves, `arguments` and `eval`, and the three
+  globals no script can write (`undefined`, `NaN`, `Infinity`) (`reader_names::ECMASCRIPT_RESERVED`). The
+  generated languages are asked first, so a word one of them reserves too is still named for that language. The
+  names a statechart's `<foreach>` binds are held by the judge of the static data model, for every lane
+  (`static_datamodel`), as its other rules for them are. What a loop of an algorithm binds
+  (`<sce:foreach item key>`) is a row the rule has for no language: each lane answers for it where it generates
+  (Swift refuses a word it reserves there, and the Interpreter's lowering a word ECMAScript reserves,
+  `static_js_algorithm::check_name`), and that row is not added here. `new`, a variable the Rust policy could
+  not hold before D2, is such a word and is now refused for every lane.
+- **(iii) The system variables: an id that begins with `_` is no variable's.** SCXML keeps every name that
+  begins with `_` for the processor (W3C SCXML 5.10, the system variables), so the grammar of a `sce-static`
+  variable's id, and of the names a `<foreach>` binds, refuses one (`scxml_identifier::is_variable_identifier`,
+  `validation/malformed-code-identifier`, the code the grammar already had). It is refused where the document is
+  read, for `check` and for every lane alike. `_event`, `_sessionid`, `_name`, `_ioprocessors` and `_x` are
+  therefore no variable, and neither is a name the processor may yet take. No tracked fixture declared one.
 
-Two ways are open, and the choice is the owner's. (i) is (a), with its cost. (ii) keeps the author's names: the
-library keeps the objects of the language it and the lowered text read, when it is installed (its `<data>` is the
-document's first, initialised before any other), the lowered text reaches them through `$SceStatic`, and the
-names a script cannot hold at all (the reserved words, the three globals, the system variables and `In`) are
-refused for every lane where the document is read, the Interpreter's language asked as the other seven are by the
-rule D8 already keeps. (ii) adds refused names, which are the language's and the standard's and not the
-generator's; it was not started here because it changes what `check` refuses. The lowering of an algorithm
-already does a part of (ii) by lane: it refuses, alone, a parameter or a local named as a word ECMAScript keeps
-or as `Math` (`static_js_algorithm::check_name`), in a document the generated lanes take.
+**Still open (step 5c): the names the engine reads.** The lowering and the library are not the only text the
+script engine is handed. The engine composes script of its own while a document runs, and reads objects of the
+language in it by their names. Read from `sce/src/scripting` and `sce/include`; none was run:
+
+| Where | What it reads | When | A variable of that name |
+|---|---|---|---|
+| `ScriptDialect::stringify`, `DataModelReadHelper::readJson` | `JSON.stringify(...)` | Each time a value that is no text is handed out: a `<log>`, a `<param>`, a host's read of a variable | `JSON`: the read fails |
+| `ScriptDialect::isArray` (`ForeachHelper`) | `(...) instanceof Array` | Each `<foreach>` | `Array`: the loop is refused |
+| `JSEngine::defineReadOnlyView`, `setupEventObject` | `new Proxy(...)`, `Object.defineProperty(...)` | When `_event` is built, on the first event bound | `Proxy`: `_event` is not built. `Object` is no variable (Kotlin's reader is `object`) |
+| The setters of the system variables | `console.log(...)`, `new Error(...)`, `String(...)` | A write of a system variable | None in a lowered document: the typed language writes no name that begins with `_` |
+
+So three ids the rules accept (`JSON`, `Array`, `Proxy`) are lowered and are not held to what the generated
+lanes do with them. It is not closed here because the text is the engine's and not the lowering's, and it is
+not one engine's: the questions of `ScriptDialect` are spelled once for every engine behind `IScriptEngine`
+(`JSON.stringify` is the same text for the Lua engine), so holding the objects under a name with a `$` is a
+change to what that seam asks of an engine, and to text every ECMAScript document's run goes through, the W3C
+conformance suite among them. Two ways are open. (a) The engine takes the objects it reads when a session is
+created, as it installs `In`, under a name that holds a `$`, and its composed text reads them there; the seam's
+contract grows by that name. (b) The three names are refused, which the decision on (i) set aside ("nothing is
+refused for a name the language gives"). (a) is the one consistent with this record.
 
 ## Considered and rejected
 
@@ -512,6 +556,23 @@ or as `Math` (`static_js_algorithm::check_name`), in a document the generated la
   so is a local of an algorithm named `SceStatic`. A consumer that matched that text no longer sees it.
 - **The `<data>` that installs the library is not always `SceStaticInstalled`**: a document that writes that
   name anywhere is given the name with `_` after it. Nothing read the id but tests.
+- **A `sce-static` variable, or a name a `<foreach>` binds, that begins with `_` is refused**
+  (`validation/malformed-code-identifier`), for `check` and every lane. Before, a generated lane held `_x` under
+  its prefix and the Interpreter met the processor's own names. Rename it. No tracked fixture declared one.
+- **A `sce-static` variable, a name a `<foreach>` binds, or a parameter, a local or a constant of an algorithm
+  that is a word ECMAScript reserves is refused** (`validation/reserved-code-identifier`, the language named
+  `ecmascript`), for `check` and every lane: `function`, `instanceof`, `new`, `delete`, `typeof`, `void`,
+  `with`, `debugger`, `arguments`, `eval`, `undefined`, `NaN`, `Infinity` and the rest of
+  `reader_names::ECMASCRIPT_RESERVED` that no generated language reserved for that name already. A generated
+  lane took such a document before and the Interpreter did not run it. Rename it. No tracked fixture declared
+  one; three test documents did (`new`, twice, and `debugger`) and were renamed.
+- **A lowered document reads `$SceStatic.Math`, `$SceStatic.String`, `$SceStatic.Number`, `$SceStatic.BigInt`,
+  `$SceStatic.Error` and `$SceStatic.In`** where it read the bare names, so a lowered document is lowered again
+  (none is committed). A consumer that matched the text of a lowered expression (`In('s')`, `String(x)`,
+  `Math.trunc(a / b)`) matches the new spelling. A document that reads the library and declares no `<data>`
+  is lowered, where it was refused with `generate/unsupported-feature`.
+- **A local or a parameter of an algorithm named `Math` is lowered for the Interpreter**, where it was
+  refused as a name "ECMAScript keeps".
 
 ## Order of work
 
@@ -523,7 +584,8 @@ or as `Math` (`static_js_algorithm::check_name`), in a document the generated la
 | 4 | Two ids one fold makes equal, and an id a fold empties: refused where the document is read, for every lane, by a rule of the document language (D9): variables, host actions, arguments and import aliases, `validation/folded-code-identifier` | Landed |
 | 4b | An enum's variants under the same rule, in place of the refusal each lane gave a union's cases | Landed |
 | 5 | The Interpreter: the variables apart from the names the lowering, the library and the engine put in the script's scope, which hold a `$`; the installing `<data>` under an id the document does not write; the two refusals by name removed (D11) | Landed |
-| 5b | The Interpreter: the variables apart from the names ECMAScript and the SCXML processor put in the same scope (`Math`, `String`, `In`, `_event`, the words the language reserves) ("The Interpreter") | Left open |
+| 5b | The Interpreter: the variables apart from the names ECMAScript and the SCXML processor put in the same scope ("The Interpreter"): (i) the objects of the language and `In` read only as the library was handed them, by a first `<data>`; (ii) ECMAScript the eighth language `validation/reserved-code-identifier` asks; (iii) an id that begins with `_` no variable's | Landed |
+| 5c | The Interpreter: the objects of the language the engine's own script reads by name while a document runs (`JSON`, `Array`, `Proxy`), behind the script seam every engine answers ("The Interpreter", "Still open") | Left open |
 | 6 | A forge Procedure on Rust: its data and helpers held under the variables' prefix, in the struct and among the parameters of `execute` (D10) | Landed |
 | 6b | A forge Procedure on C++, Go, Kotlin and C11 writes a datum beside members of the template's own ("A forge Procedure") | Left open |
 | 6c | A stateful import of a forge document is a public member under its alias on every kind that holds one (a procedure, a validator), beside the template's members | Left open |
@@ -589,8 +651,30 @@ The tests, each of which reads the generator's names from the generator:
 - `every_name_written_into_the_scripts_scope_holds_a_dollar`,
   `a_variable_may_take_a_name_the_lowering_once_kept` and
   `the_installer_takes_an_id_the_document_writes_nowhere` (`forge/static_js.rs`),
-  `a_local_may_be_named_as_the_library_was_and_not_as_the_language_names` (`forge/static_js_algorithm.rs`):
+  `a_local_may_be_named_as_the_library_was_and_as_an_object_of_the_language` (`forge/static_js_algorithm.rs`):
   the constants, each old name as a variable, and the installing id.
+- `nothing_the_lowering_writes_reads_an_object_of_the_language_by_its_name`
+  (`sce-build/tests/a_static_datamodel_lowers_for_the_interpreter.rs`): step 5b (i), read from what the lowering
+  writes. Over every fixture that lowers, an expression reads a name of the script's scope (the constructors and
+  functions of ECMA-262's global object, `console`, `In`) only as a variable the document declares or a name
+  the expression binds; what the installer writes beside the library reads none; and the library reads each one
+  as a parameter and is called with the objects of those names.
+- `the_library_is_handed_the_objects_of_the_language_and_holds_those_the_lowered_text_reads`,
+  `a_variable_may_be_named_as_an_object_of_the_language` and
+  `a_document_that_declares_no_data_is_given_the_installer` (`forge/static_js.rs`): the library's parameters
+  against its call and against `HELD_*`; variables `Math`, `String`, `Number`, `BigInt` and `Error` lowered,
+  the installer first; a document with no `<data>`.
+- `AVariableMayBeNamedAsAnObjectOfTheLanguage`
+  (`tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp`): the same five variables run
+  under the engine: a division, a sum past its type, an ordering of two 64-bit variables and `In()`.
+- `a_name_the_interpreter_holds_as_written_is_no_word_ecmascript_reserves` (`scxml_identifier.rs`),
+  `the_interpreter_is_asked_of_the_document_it_runs` (`reader_names.rs`) and
+  `a_variable_named_as_a_word_ecmascript_reserves_is_refused_the_same_for_every_backend`
+  (`sce-build/tests/a_static_datamodel_holds_every_variable_to_a_type.rs`): step 5b (ii). `check` and every lane
+  refuse the document under the one code, naming `ecmascript`.
+- `a_static_variables_id_does_not_begin_with_an_underscore` (`scxml_identifier.rs`) and
+  `a_variable_named_as_the_system_names_is_refused_the_same_for_every_backend` (the same file as above): step
+  5b (iii), the five system variables and an id of the processor's shape.
 - `AVariableMayTakeANameTheLoweringOnceKept`
   (`tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp`): the one of these that runs the
   engine. Variables named `SceStatic`, `SceStaticInstalled`, `SceTurn`, `sceWrote` and `sceOutcome` are
