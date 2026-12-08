@@ -15888,6 +15888,55 @@ topology:
         );
     }
 
+    /// docs/adr/0156, D17: a call of an algorithm that the judge types under
+    /// the name of how its arguments are held (`state_call_name`) is read as
+    /// the call of that algorithm. The census of 2026-12-09 found every such call
+    /// refused as "X is not provided ... Available: X__v": a list handed in a
+    /// guard with `&&` and `!` (`Has__v`), and an algorithm that takes only a
+    /// value of an enum besides scalars, whose name codes nothing (`Settles__`).
+    /// Turns red if the model types the call as written, or looks its algorithm
+    /// up under the name the rewrite gives it (`static_terms::call`'s
+    /// `reading.state.alias`).
+    #[test]
+    fn a_call_is_the_algorithms_whatever_name_the_judge_types_it_under() {
+        let document = static_fixture(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="open">
+                <sce:import kind="event-schema" src="schema_entry.scxml" as="Entry"/>
+                <sce:import kind="enum" src="enum_item_status.scxml" as="Status"/>
+                <sce:import kind="algorithm" src="algorithm_ledger_has.scxml" as="Has"/>
+                <sce:import kind="algorithm" src="algorithm_ledger_settles.scxml" as="Settles"/>
+                <datamodel>
+                    <data id="entries" sce:type="list&lt;record:Entry&gt;[8]"/>
+                    <data id="status" sce:type="enum:Status" expr="Status.open"/>
+                    <data id="vetted" sce:type="bool" expr="false"/>
+                </datamodel>
+                <state id="open">
+                    <transition event="ledger.entry" type="internal"
+                            cond="status === Status.done &amp;&amp; !Has(entries, _event.data.id)">
+                        <assign location="vetted" expr="Settles(status, _event.data.amount)"/>
+                    </transition>
+                </state>
+            </scxml>"#,
+        );
+        let written = write(
+            &document,
+            &fixture_path("static_datamodel"),
+            Options::default(),
+        )
+        .unwrap_or_else(|refused| panic!("{refused:?}"));
+        let text = format!("{}{}", written.text, written.flat);
+        for part in [
+            "DocAlgorithm_ledger_has(data.entries, ",
+            "DocAlgorithm_ledger_settles(data.status, ",
+        ] {
+            assert!(text.contains(part), "missing {part:?} in\n{text}");
+        }
+        for renamed in ["Has__v(", "Settles__("] {
+            assert!(!text.contains(renamed), "{renamed:?} in\n{text}");
+        }
+    }
+
     /// docs/adr/0156, D17: a value of an enum is its variant's name, compared
     /// by equality alone, and the enum's variants in their declared order are
     /// the predicate of its `<data>`. Turns red if a variant is written as the
