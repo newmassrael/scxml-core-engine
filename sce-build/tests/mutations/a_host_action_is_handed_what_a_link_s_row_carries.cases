@@ -72,6 +72,6 @@ PY
 
 mutation_case "Rust's row holds no host argument" <<'PY'
 edit("sce-build/src/forge/event_schema_check.rs",
-     "                text_lists: true,\n                host_arguments: true,\n                ..walks\n            },\n\n            Language::Kotlin => Self {",
-     "                text_lists: true,\n                host_arguments: false,\n                ..walks\n            },\n\n            Language::Kotlin => Self {")
+     "                record_maps: true,\n                host_arguments: true,\n                ..walks\n            },\n\n            Language::Kotlin => Self {",
+     "                record_maps: true,\n                host_arguments: false,\n                ..walks\n            },\n\n            Language::Kotlin => Self {")
 PY
