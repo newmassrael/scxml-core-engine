@@ -155,9 +155,11 @@ abstract class GenerateForgeFixtures : DefaultTask() {
 // The generator is rebuilt from this checkout's sources by the root build's
 // `:buildSceCodegen` whenever cargo is on PATH, so a schema change in
 // conformance.rs cannot be silently ignored by a jvmTest calling an old binary.
-// In CI the task is skipped and the downloaded artifact is used.
+// In CI that task is skipped and the downloaded artifact is used. Either binary
+// is held to this checkout's sources by `:verifySceCodegen`, which each
+// generating task here depends on.
 val generateForgeFixtures by tasks.registering(GenerateForgeFixtures::class) {
-    dependsOn(":buildSceCodegen")
+    dependsOn(":verifySceCodegen")
     sceCodegen.set(rootProject.layout.projectDirectory.file(sceCodegenRelative))
     resourceDir.set(rootProject.layout.projectDirectory.dir("tests/forge/resources"))
     manifest.set(rootProject.layout.projectDirectory.file("tests/forge/conformance/fixtures.json"))
@@ -289,7 +291,7 @@ val cborPinDocuments: List<String> =
         ?: emptyList()
 
 val generateRoundTripFixtures by tasks.registering(GenerateFixtures::class) {
-    dependsOn(":buildSceCodegen")
+    dependsOn(":verifySceCodegen")
     sceCodegen.set(rootProject.layout.projectDirectory.file(sceCodegenRelative))
     resourceDir.set(rootProject.layout.projectDirectory.dir("tests/forge/resources"))
     fixtures.set(
@@ -309,7 +311,7 @@ val generateRoundTripFixtures by tasks.registering(GenerateFixtures::class) {
 // element comes first because the queues import its class. The intrusive
 // fixtures are absent: a collected backend refuses that storage mode by name.
 val generateQueueFixtures by tasks.registering(GenerateFixtures::class) {
-    dependsOn(":buildSceCodegen")
+    dependsOn(":verifySceCodegen")
     sceCodegen.set(rootProject.layout.projectDirectory.file(sceCodegenRelative))
     resourceDir.set(rootProject.layout.projectDirectory.dir("tests/forge/resources"))
     fixtures.set(
@@ -384,7 +386,7 @@ abstract class GenerateFixtureSet : DefaultTask() {
 // retention over a three-byte record of scalars, and one over a record whose
 // payload is at most eight bytes.
 val generateBroadcastLogFixtures by tasks.registering(GenerateFixtureSet::class) {
-    dependsOn(":buildSceCodegen")
+    dependsOn(":verifySceCodegen")
     sceCodegen.set(rootProject.layout.projectDirectory.file(sceCodegenRelative))
     resourceDir.set(rootProject.layout.projectDirectory.dir("tests/forge/resources"))
     fixtures.set(
@@ -408,7 +410,7 @@ val generateBroadcastLogFixtures by tasks.registering(GenerateFixtureSet::class)
 // are in packages of their own (com.sce.generated.<document>), so they sit beside
 // the other logs' without a clash.
 val generateBroadcastLogContextFixtures by tasks.registering(GenerateFixtureSet::class) {
-    dependsOn(":buildSceCodegen")
+    dependsOn(":verifySceCodegen")
     sceCodegen.set(rootProject.layout.projectDirectory.file(sceCodegenRelative))
     resourceDir.set(
         rootProject.layout.projectDirectory.dir("tests/forge/conformance/broadcast_log_context"),
@@ -459,7 +461,7 @@ kotlin {
 // GenerateCborPinFixtures above for why the compilation is its own).
 if (cborPinRequested) {
     val generateCborPinFixtures by tasks.registering(GenerateCborPinFixtures::class) {
-        dependsOn(":buildSceCodegen")
+        dependsOn(":verifySceCodegen")
         sceCodegen.set(rootProject.layout.projectDirectory.file(sceCodegenRelative))
         documents.set(cborPinDocuments)
         outputDir.set(layout.buildDirectory.dir("generated/cbor_pin/kotlin"))

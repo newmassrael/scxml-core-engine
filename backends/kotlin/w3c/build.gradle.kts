@@ -99,7 +99,7 @@ val generateScxml by tasks.registering(Exec::class) {
     // The committed machines are regenerated in place, so the generator must
     // be the one these sources build — never an older binary that happens to
     // be lying around (gradle/sce-codegen.gradle.kts states the measurement).
-    dependsOn(":buildSceCodegen")
+    dependsOn(":verifySceCodegen")
 
     workingDir = File(rootDir)
     commandLine(sceCodegenBinary ?: "sce-codegen", "generate-w3c", "-l", "kotlin")

@@ -516,6 +516,163 @@ fn the_shell_locator_refuses_when_the_rebuild_fails() {
     );
 }
 
+/// The Python locator hands back no generator that answers it was not built from
+/// the checkout it locates in, whether it found one a download left or one cargo
+/// just built, and hands back one that answers it was.
+///
+/// Driven against a sandbox: the planted binary answers `verify-generator` with
+/// 20, the CLI's "stale or unwitnessed", or 0, and records what it was asked; the
+/// stand-in for cargo succeeds and builds nothing, so the planted binary is what
+/// the locator finds. The question is the generator's own, asked of the root the
+/// locator was given; the locator holds no copy of the comparison.
+#[test]
+fn the_python_locator_refuses_a_generator_not_built_from_its_checkout() {
+    let root = repo_root();
+    let sandbox = std::env::temp_dir().join(format!("sce-codegen-python-{}", std::process::id()));
+
+    let run = |verify_exit: i32| -> (std::process::Output, String) {
+        let _ = std::fs::remove_dir_all(&sandbox);
+        let bin_dir = sandbox.join("target/debug");
+        let fake_path = sandbox.join("fakebin");
+        std::fs::create_dir_all(&bin_dir).expect("create sandbox profile dir");
+        std::fs::create_dir_all(&fake_path).expect("create fake PATH dir");
+        common::executable::install_executable(
+            &bin_dir.join("sce-codegen"),
+            &format!(
+                "#!/bin/sh\ncase \"$1\" in verify-generator)\n  \
+                 echo \"$@\" > {sandbox}/asked\n  \
+                 echo 'built from other sources than these' >&2\n  \
+                 exit {verify_exit};;\nesac\nexit 0\n",
+                sandbox = sandbox.display()
+            ),
+        )
+        .expect("install the planted generator");
+        common::executable::install_executable(&fake_path.join("cargo"), "#!/bin/sh\nexit 0\n")
+            .expect("install the stand-in for cargo");
+
+        let program = format!(
+            "import sys\nfrom pathlib import Path\nsys.path.insert(0, {tests:?})\n\
+             import _sce_codegen\nprint(_sce_codegen.require(Path({sandbox:?})))\n",
+            tests = root
+                .join("backends/python/forge-runtime/tests")
+                .display()
+                .to_string(),
+            sandbox = sandbox.display().to_string(),
+        );
+        let path = format!(
+            "{}:{}",
+            fake_path.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let out = std::process::Command::new("python3")
+            .arg("-B")
+            .arg("-c")
+            .arg(&program)
+            .env("PATH", path)
+            .output()
+            .expect("python3 runs the locator");
+        let asked = std::fs::read_to_string(sandbox.join("asked")).unwrap_or_default();
+        (out, asked)
+    };
+
+    let (stale, stale_asked) = run(20);
+    let (current, current_asked) = run(0);
+    let _ = std::fs::remove_dir_all(&sandbox);
+
+    let expected_question = format!("verify-generator --root {}", sandbox.display());
+    let stale_stdout = String::from_utf8_lossy(&stale.stdout);
+    let stale_stderr = String::from_utf8_lossy(&stale.stderr);
+    assert!(
+        !stale.status.success(),
+        "a generator that answered it was built from other sources was handed \
+         back: {stale_stdout:?}"
+    );
+    assert!(
+        !stale_stdout.contains("sce-codegen"),
+        "the refused generator was named: {stale_stdout:?}"
+    );
+    assert!(
+        stale_stderr.contains("is not the generator of")
+            && stale_stderr.contains("built from other sources than these")
+            && stale_stderr.contains("cargo build --bin sce-codegen --features cli -p sce-build"),
+        "the refusal must say what was refused, carry the generator's answer and \
+         the command that repairs it: {stale_stderr}"
+    );
+    assert_eq!(stale_asked.trim(), expected_question);
+
+    assert!(
+        current.status.success(),
+        "a generator that answered it was built from these sources was refused: {}",
+        String::from_utf8_lossy(&current.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&current.stdout)
+            .trim()
+            .ends_with("target/debug/sce-codegen"),
+        "a current generator must be handed back as found: {:?}",
+        String::from_utf8_lossy(&current.stdout)
+    );
+    assert_eq!(current_asked.trim(), expected_question);
+}
+
+/// Every Gradle task that generates with `sce-codegen` runs a binary the root
+/// build held to the checkout's sources: it depends on `:verifySceCodegen`,
+/// which asks the binary the modules run (`sceCodegenRelative`)
+/// `verify-generator --root <checkout>` after `:buildSceCodegen`, and so fails
+/// the build on any answer but yes. A task that depended on `:buildSceCodegen`
+/// alone would generate with a downloaded artifact of another revision
+/// unasked. Read rather than run: Gradle is not run by this suite.
+#[test]
+fn every_gradle_generation_runs_a_generator_held_to_the_checkout() {
+    let root = repo_root();
+    let read = |relative: &str| {
+        std::fs::read_to_string(root.join(relative))
+            .unwrap_or_else(|e| panic!("read {relative}: {e}"))
+    };
+
+    let root_build = read("build.gradle.kts");
+    let verify = root_build
+        .split_once("tasks.register<Exec>(\"verifySceCodegen\") {")
+        .and_then(|(_, after)| after.split_once("\n}"))
+        .expect("build.gradle.kts registers `verifySceCodegen`")
+        .0;
+    for needle in [
+        "dependsOn(\"buildSceCodegen\")",
+        "file(sceCodegenRelative)",
+        "\"verify-generator\", \"--root\", rootProject.projectDir.absolutePath",
+    ] {
+        assert!(
+            verify.contains(needle),
+            "`verifySceCodegen` no longer has {needle}:\n{verify}"
+        );
+    }
+    assert!(
+        !verify.contains("isIgnoreExitValue"),
+        "`verifySceCodegen` must fail on the generator's refusal"
+    );
+
+    let mut generating = 0;
+    for relative in tracked_files()
+        .into_iter()
+        .filter(|path| path.ends_with(".gradle.kts") && path != "build.gradle.kts")
+    {
+        let text = read(&relative);
+        let direct = text.matches("dependsOn(\":buildSceCodegen\")").count();
+        assert_eq!(
+            direct, 0,
+            "{relative} depends on `:buildSceCodegen` directly, so it would generate \
+             with a binary nobody held to the checkout; depend on `:verifySceCodegen`"
+        );
+        generating += text.matches("dependsOn(\":verifySceCodegen\")").count();
+    }
+    // The six generating tasks of forge-runtime, w3c's and lowered-ecma262's:
+    // a scan that found none would pass as loudly as a clean tree.
+    assert!(
+        generating >= 8,
+        "only {generating} Gradle tasks depend on `:verifySceCodegen`"
+    );
+}
+
 /// The scripts that write committed trees and must stay, named so that a scan
 /// whose selection matched nothing still fails. ADR 0097 retired the per-stem
 /// regen scripts (90 of them on 2026-11-16, 6 left after it) for the trees

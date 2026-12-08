@@ -197,6 +197,11 @@ on:
       # The locator the plan module resolves the generator through, and holds
       # one an includer named to the checkout's sources by.
       - 'cmake/SCEFindCodegen.cmake'
+      # The Python locator, which `codegen_binary_resolution` runs against a
+      # planted generator, and the Gradle builds it reads to hold every
+      # generating task to the root build's `verifySceCodegen`.
+      - 'backends/python/forge-runtime/tests/_sce_codegen.py'
+      - 'backends/kotlin/*/build.gradle.kts'
       # The record of upstream sources, the module that fetches what it names
       # and the copy it holds to its release (docs/adr/0176), which
       # `the_third_party_record_gives_what_its_module_reads` and
@@ -463,6 +468,11 @@ on:
       # The locator the plan module resolves the generator through, and holds
       # one an includer named to the checkout's sources by.
       - 'cmake/SCEFindCodegen.cmake'
+      # The Python locator, which `codegen_binary_resolution` runs against a
+      # planted generator, and the Gradle builds it reads to hold every
+      # generating task to the root build's `verifySceCodegen`.
+      - 'backends/python/forge-runtime/tests/_sce_codegen.py'
+      - 'backends/kotlin/*/build.gradle.kts'
       # The record of upstream sources, the module that fetches what it names
       # and the copy it holds to its release (docs/adr/0176), which
       # `the_third_party_record_gives_what_its_module_reads` and

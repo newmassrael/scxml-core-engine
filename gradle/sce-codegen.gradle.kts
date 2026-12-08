@@ -67,7 +67,8 @@ rootProject.extra["sceCodegenRelative"] =
 // this checkout has none and cannot build one — for builds that degrade
 // gracefully (the committed trees stand) rather than fail. The same
 // choice as `sceCodegenRelative`, so a task that depends on the root
-// build's `:buildSceCodegen` runs what that task just built.
+// build's `:verifySceCodegen` runs what `:buildSceCodegen` just built and
+// that task held to this checkout's sources.
 //
 // ⚠ Never a binary found on PATH. One there is of unknown age and
 // provenance, and what it emits is not what these sources emit: measured

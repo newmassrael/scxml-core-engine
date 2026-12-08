@@ -2,9 +2,9 @@
 // configured per-module via kotlin { compilerOptions { } } blocks.
 
 // The one task that builds `sce-codegen` from this checkout's sources, for
-// every module that generates with it. A module depends on `:buildSceCodegen`
-// rather than registering its own, so two modules in one build never race two
-// cargo builds of the same binary.
+// every module that generates with it. A module depends on `:verifySceCodegen`
+// below, which depends on this, rather than registering its own, so two modules
+// in one build never race two cargo builds of the same binary.
 //
 // It runs whenever cargo is on PATH (local dev and the build machine). Gradle's
 // up-to-date check short-circuits it when nothing changed, and cargo's own
@@ -24,6 +24,7 @@
 apply(from = rootProject.file("gradle/sce-codegen.gradle.kts"))
 val sceCodegenBuildArgs: List<String> by rootProject.extra
 val sceCodegenBuiltRelative: String by rootProject.extra
+val sceCodegenRelative: String by rootProject.extra
 
 tasks.register<Exec>("buildSceCodegen") {
     group = "code generation"
@@ -39,4 +40,30 @@ tasks.register<Exec>("buildSceCodegen") {
         val path = System.getenv("PATH") ?: return@onlyIf false
         path.split(File.pathSeparator).any { File(it, "cargo").let { c -> c.exists() && c.canExecute() } }
     }
+}
+
+// The one task that holds the binary a module generates with to this
+// checkout's sources, whether `:buildSceCodegen` just built it or a CI job
+// downloaded it: the binary answers `verify-generator --root <checkout>` with
+// the digest its own build stamped it with, so no build script holds a copy of
+// the comparison, and any answer but yes fails the build before a module
+// generates (docs/adr/0111, the amendment of 2026-12-09). An artifact of
+// another revision writes code the runtimes beside it were not written for. A
+// module's generating task depends on this task, never on `:buildSceCodegen`
+// alone.
+//
+// It asks the binary the modules run (`sceCodegenRelative`), and is skipped
+// only when there is none, where a module either degrades to the committed
+// trees or reports the missing binary itself. It declares no output, so it asks
+// on every run; the answer reads the sources, which Gradle does not track. The
+// binary's path is copied into a local first, as the cargo check above is
+// inlined, so `onlyIf` holds no reference to the script.
+tasks.register<Exec>("verifySceCodegen") {
+    group = "code generation"
+    description = "Refuse an sce-codegen that was not built from this checkout's sources"
+    dependsOn("buildSceCodegen")
+    val binary = rootProject.layout.projectDirectory.file(sceCodegenRelative).asFile
+    workingDir = rootProject.projectDir
+    commandLine(binary.absolutePath, "verify-generator", "--root", rootProject.projectDir.absolutePath)
+    onlyIf { binary.isFile }
 }
