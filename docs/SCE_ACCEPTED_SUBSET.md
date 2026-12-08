@@ -6901,9 +6901,11 @@ the position: a variable whose type is a composition no variable lowers (a list
 of texts, an optional list), a variable that names a record holding a
 composition at any depth, and a `<raise>` of the event of a schema whose field
 is composed, which carries no data. A read of `_event.data` on a transition
-taken on such an event, a `<send>` of it, and a list taken whole into a list
-variable, are refused by name by each backend that does not lower them, naming
-the backend, where that backend is generated. A host-run request or result and an algorithm that name such a
+taken on such an event, a host action's argument that reads it there (which
+Rust, C11 and the Interpreter lower, §2.15 "Host actions"), a `<send>` of it,
+and a list taken whole into a list variable, are refused by name by each
+backend that does not lower them, naming the backend, where that backend is
+generated. A host-run request or result and an algorithm that name such a
 record are refused where they are read. The paragraphs below name the attribute
 spelling where they were written with it; the bracket states the same bound.
 
@@ -9910,6 +9912,41 @@ reads `_event.data` there is refused as `validation/native-action-argument`,
 because no payload is in scope to type it. The host method's parameter types
 are the arguments' types, and every call site of one name must agree on them
 as it must under any data model.
+
+On a transition, `_event.data` in an argument is what it is in the
+transition's `cond` and content: the record of the schema the transition's
+event carries, whole (docs/adr/0124, amendment of 2026-12-08, "a host action's
+argument reads the record its event carries"). That is an EventSchema the
+document imports, whether it holds one entry per field or a list or a record
+beside them, and the record of a row of a link the document imports (§2.26),
+which holds the row's handle as `link` and the framer's view as `header`. An
+argument reads a number, a `bool`, a text, a byte string or an optional one of
+them at any depth of it: `_event.data.seq`, `_event.data.header.msg_id`. The
+record itself and a record it holds are no argument
+(`validation/native-action-argument`, naming `<expr>.<field>`), and neither is
+the handle whole: a handle is the record of a slot's index and its generation
+(docs/adr/0111, D4), and crosses as `_event.data.link.slot`, a `uint32`, and
+`_event.data.link.generation`, a `uint64`, of which the host makes its own
+index (`SlotIndex::new` on Rust, `sce_slot_index` on C11). An argument that
+reads `_event.data` on a transition whose event carries no schema is refused
+in words that name both sources of one.
+
+A text or a byte string of the event's data is lent to the host for the call
+and copied nowhere, so the machine needs no variable to hold it. On Rust the
+method takes `&str` and `&[u8]`, slices of the record the event's turn was
+lent (for a link's row under the drive, of the slot the pump decoded the frame
+in), and their lifetime is the call's. On C11 the member takes `const char *`
+and `const uint8_t *` with its `size_t`, pointers into the record the machine
+was lent for the event, the caller's until the member returns; the record of a
+link's row is made in the machine's own storage first, where the C11 coupling
+copies a text and a byte string into buffers of their bound (docs/adr/0111,
+amendment of 2026-12-08, "the receive coupling, in C11"). What a host keeps, it
+copies before it returns. Rust, C11 and the Interpreter lower an argument that
+reads a payload holding a composition; every other backend refuses it by name
+(`generate/unsupported-feature`, "a host action's argument that reads
+`_event.data` has no <backend> lowering of its <constructor> yet").
+`sce-build/tests/a_host_action_is_handed_what_a_link_s_row_carries.rs` holds
+this.
 
 An argument whose computation fails — a checked operation that overflows — is
 not passed: the host is not called, `error.execution` is raised in the call's
@@ -13257,6 +13294,19 @@ the entry's fields.
 - A row's event has no seam of the machine's own to raise it by: the link that
   receives the frame raises it, as a link's table posts its `opened` and
   `closed`. Its `_event.data.link` is held to the rules of a handle above.
+- A host action on a row's transition takes the row's fields as its arguments
+  (§2.15, "Host actions"): a field of the value, a field of the framer's view,
+  a text and a byte string lent for the call, and the handle as its two
+  values, `_event.data.link.slot` and `_event.data.link.generation`.
+
+  ```xml
+  <transition event="session.item">
+    <sce:action name="heard" effect="duty">
+      <sce:arg name="seq" expr="_event.data.seq"/>
+      <sce:arg name="msg_id" expr="_event.data.header.msg_id"/>
+    </sce:action>
+  </transition>
+  ```
 - **Validation** at the import: a row the link's own generation refuses (a
   codec that takes its variant's tag from its caller, a flag input the row
   binds no `<sce:input>` to or an `<sce:input>` that names none, an `each`
