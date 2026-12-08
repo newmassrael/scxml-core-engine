@@ -1054,7 +1054,8 @@
        as, which a properties document never names. So is
        `host-processors`, a space-separated list of the types of the Event
        I/O Processors the build's host is declared to serve
-       (docs/adr/0214, D2), as `generate --host-processor` names each. -->
+       (docs/adr/0214, D2), as the `host-processor` option of `generate`
+       names each. -->
   <xs:element name="machine">
     <xs:complexType>
       <xs:attribute name="src" type="xs:string"/>
