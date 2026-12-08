@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The stream link of link_events_carried.scxml, receiving into no pool
+  (docs/adr/0111, D2, amendment of 2026-12-09, "A copy holds the bytes it
+  has"): the same header of four numbers frames it, and the same four rows
+  are told apart by its payload type. Two carry the header alone; two read
+  the payload behind it by a codec of their own, each of which ends in a byte
+  string: link_events_carried_can.scxml, a short frame, and
+  link_events_carried_data.scxml, user data of at most 262140 bytes.
+
+  Pumped into a room its caller holds, the link leaves a post no slot to
+  view, so the record a machine's post queues copies each byte string, onto
+  the heap, at the length it has. link_events_copier.scxml imports the link.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_copied" version="1.0">
+  <sce:import as="link_events_carried_head" src="link_events_carried_head.scxml" kind="codec"/>
+  <sce:import as="link_events_carried_can" src="link_events_carried_can.scxml" kind="codec"/>
+  <sce:import as="link_events_carried_data" src="link_events_carried_data.scxml" kind="codec"/>
+  <sce:link-class>tcp</sce:link-class>
+  <sce:framer ref="link_events_carried_head" length-field="payload_length"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="4"/>
+  <sce:events>
+    <sce:inbound event="copied.alive" when="decoded.payload_type === 1"/>
+    <sce:inbound event="copied.asked" when="decoded.payload_type === 2"/>
+    <sce:inbound event="copied.can" when="decoded.payload_type === 3"
+                 decode="link_events_carried_can"/>
+    <sce:inbound event="copied.data" when="decoded.payload_type === 4"
+                 decode="link_events_carried_data"/>
+  </sce:events>
+</scxml>
