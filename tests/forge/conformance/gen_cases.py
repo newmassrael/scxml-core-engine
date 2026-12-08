@@ -215,6 +215,7 @@ from pathlib import Path
 
 import binary_model
 import content_line_model
+import graph_model
 import named_bound
 import view_model
 
@@ -6628,12 +6629,20 @@ def main(argv) -> int:
         if view_model.PAGE_CASES.exists()
         else ""
     )
+    # The cases of the graph statements (docs/adr/0165, step 4) are a file of
+    # their own: a graph's tables and the answers of every statement over them.
+    graph_text, graph_report = graph_model.regenerate(SplitMix64)
+    print(graph_report)
+    graph_original = (
+        graph_model.CASES.read_text(encoding="utf-8") if graph_model.CASES.exists() else ""
+    )
     stale = [
         (path, new)
         for path, new, old in (
             (REFERENCE, text, original),
             (view_model.CASES, view_text, view_original),
             (view_model.PAGE_CASES, page_text, page_original),
+            (graph_model.CASES, graph_text, graph_original),
         )
         if new != old
     ]
@@ -6641,6 +6650,7 @@ def main(argv) -> int:
         print("numerical_reference.json: unchanged")
         print("view_cases.json: unchanged")
         print("view_page_cases.json: unchanged")
+        print("graph_cases.json: unchanged")
         return 0
     if check:
         for path, _ in stale:
