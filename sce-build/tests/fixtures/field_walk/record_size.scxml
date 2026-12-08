@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  How many bytes record_write.scxml writes of a record, generic in the
+  record (docs/adr/0209): the sum over its fields, each counted by the arm
+  its type has.
+
+  The arm of a list of records imports this document at the element's
+  record (D8): the instance at a record holds the instance at each record
+  its lists hold, and a record that holds no list holds none, so the
+  instances of a record are as many as the records it reaches.
+
+  The document declares may-fail: every operation is checked where it runs.
+
+  Read by
+  sce-build/tests/a_generic_walks_the_fields_of_a_record_its_parameter_names.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="record_size" version="1.0">
+  <sce:type-param name="R" of="product"/>
+  <sce:signature>
+    <sce:param name="value" type="$R"/>
+    <sce:return type="uint64" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="total" type="uint64" init="0"/>
+    <sce:fields of="value" item="f" field-type="F">
+      <sce:shape of="$F">
+        <sce:when type="$W">
+          <sce:type-param name="W" of="unsigned"/>
+          <sce:assign target="total" expr="total + _x.types.$W.bits / 8"/>
+        </sce:when>
+        <sce:when type="bool">
+          <sce:assign target="total" expr="total + 1"/>
+        </sce:when>
+        <sce:when type="string">
+          <sce:var name="text_rest" type="uint64" init="len(f)"/>
+          <sce:while cond="text_rest &gt;= 128">
+            <sce:assign target="total" expr="total + 1"/>
+            <sce:assign target="text_rest" expr="text_rest &gt;&gt; 7"/>
+          </sce:while>
+          <sce:assign target="total" expr="total + 1"/>
+          <sce:assign target="total" expr="total + len(f)"/>
+        </sce:when>
+        <sce:when type="list&lt;$E&gt;">
+          <sce:type-param name="E" of="product"/>
+          <sce:import kind="algorithm" src="record_size.scxml" as="elementSize">
+            <sce:type-arg name="R" type="$E"/>
+          </sce:import>
+          <sce:var name="count_rest" type="uint64" init="len(f)"/>
+          <sce:while cond="count_rest &gt;= 128">
+            <sce:assign target="total" expr="total + 1"/>
+            <sce:assign target="count_rest" expr="count_rest &gt;&gt; 7"/>
+          </sce:while>
+          <sce:assign target="total" expr="total + 1"/>
+          <sce:foreach item="e" in="f">
+            <sce:var name="size" type="uint64" init="elementSize(e)"/>
+            <sce:assign target="total" expr="total + size"/>
+          </sce:foreach>
+        </sce:when>
+      </sce:shape>
+    </sce:fields>
+    <sce:return expr="total"/>
+  </sce:body>
+</scxml>

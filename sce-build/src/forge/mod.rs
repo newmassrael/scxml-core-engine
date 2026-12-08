@@ -58,6 +58,7 @@ pub mod expression_site;
 pub mod extern_emit;
 pub mod extern_unit;
 pub mod extern_validator;
+pub(crate) mod field_walk;
 pub mod generator;
 pub mod grammar;
 pub mod grammar_codec;

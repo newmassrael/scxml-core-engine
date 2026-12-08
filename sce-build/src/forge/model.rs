@@ -6509,6 +6509,94 @@ pub enum AlgorithmStmt {
         #[serde(skip)]
         cond_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
     },
+    /// A static statement of a generic over a `product` record
+    /// (docs/adr/0209): `<sce:fields>`, `<sce:shape>`, `<sce:build>` or
+    /// `<sce:give>`. An instance writes each as the statements its record
+    /// makes, so a written document holds none and no lane meets one.
+    Static(StaticStmt),
+}
+
+impl AlgorithmStmt {
+    /// The statement lists a static statement holds: the body of a walk or of
+    /// a build, and the statements of each arm of a shape. None for any other
+    /// statement, a `<sce:give>` among them.
+    pub fn static_bodies(&self) -> Vec<&[AlgorithmStmt]> {
+        match self {
+            AlgorithmStmt::Static(
+                StaticStmt::Fields { body, .. } | StaticStmt::Build { body, .. },
+            ) => vec![body.as_slice()],
+            AlgorithmStmt::Static(StaticStmt::Shape { arms, .. }) => {
+                arms.iter().map(|arm| arm.body.as_slice()).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// Why a reader of a written document meets no static statement: what a
+/// lowering that is handed one says (docs/adr/0209, D2 and D10).
+pub const NO_LANE_MEETS_A_STATIC_STATEMENT: &str =
+    "a static statement (<sce:fields>, <sce:shape>, <sce:build>, <sce:give>) stands only in a \
+     generic, which generates nothing of its own; an instance holds the statements its record \
+     makes in its place (docs/adr/0209, D2)";
+
+/// A statement an instance decides (docs/adr/0209, D2): it reads the fields of
+/// the record a `product` type parameter is given, which only an instance
+/// knows.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(tag = "static", rename_all = "snake_case")]
+pub enum StaticStmt {
+    /// `<sce:fields of item field-type>`: the body written once for each
+    /// field of the record the parameter `of` holds, in the schema's order.
+    /// `item` names the field's value and `field_type` its type, each read
+    /// only by a `<sce:shape>` of the body and inside its arms.
+    Fields {
+        of: String,
+        item: String,
+        field_type: String,
+        body: Vec<AlgorithmStmt>,
+    },
+    /// `<sce:shape of="$F">`: of its arms, the one whose pattern the field's
+    /// type has. `of` is the field type's name, without its sigil.
+    Shape { of: String, arms: Vec<ShapeArm> },
+    /// `<sce:build name type="$R" field-type>`: a record local made by
+    /// giving each field once, in the schema's order. The body is one
+    /// `<sce:shape>` whose every arm holds one `<sce:give>`.
+    Build {
+        name: String,
+        #[serde(rename = "type")]
+        ty: AlgorithmValueType,
+        field_type: String,
+        body: Vec<AlgorithmStmt>,
+    },
+    /// `<sce:give expr>`: the value of the field an arm of a build's shape
+    /// stands for.
+    Give {
+        expr: String,
+        #[serde(skip)]
+        expr_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
+    },
+}
+
+/// `<sce:when type>`, one arm of a `<sce:shape>` (docs/adr/0209, D3): the
+/// pattern a field's type has, the variables the pattern is written over, the
+/// imports an instance holds as its own at what the field makes of them, and
+/// the statements the field is written as.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ShapeArm {
+    #[serde(rename = "type")]
+    pub pattern: AlgorithmValueType,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<crate::forge::type_param::TypeParameter>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bounds: Vec<crate::forge::type_param::BoundParameter>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub imports: Vec<ForgeImport>,
+    pub body: Vec<AlgorithmStmt>,
+    #[serde(skip)]
+    pub line: Option<u32>,
 }
 
 /// One argument of `<sce:call args>`, as the call's argument grammar
@@ -6707,6 +6795,10 @@ pub(crate) fn collect_algorithm_bindings<'a>(
             | AlgorithmStmt::Return { .. }
             | AlgorithmStmt::Call { .. }
             | AlgorithmStmt::Require { .. } => {}
+            // docs/adr/0209, D5: the names a static statement holds are its
+            // forms', each arm a scope of its own, and an instance holds the
+            // statements in its place.
+            AlgorithmStmt::Static(_) => {}
         }
     }
 }
@@ -6735,7 +6827,47 @@ pub struct AlgorithmModel {
     pub source_location: Option<SourceLocation>,
 }
 
+/// Every import an arm of a `<sce:shape>` holds, at any depth of `stmts`, in
+/// the order the arms are written (docs/adr/0209, D3).
+fn collect_arm_imports<'a>(stmts: &'a [AlgorithmStmt], out: &mut Vec<&'a ForgeImport>) {
+    for stmt in stmts {
+        match stmt {
+            AlgorithmStmt::Static(StaticStmt::Shape { arms, .. }) => {
+                for arm in arms {
+                    out.extend(&arm.imports);
+                    collect_arm_imports(&arm.body, out);
+                }
+            }
+            AlgorithmStmt::Static(
+                StaticStmt::Fields { body, .. } | StaticStmt::Build { body, .. },
+            )
+            | AlgorithmStmt::While { body, .. }
+            | AlgorithmStmt::Foreach { body, .. } => collect_arm_imports(body, out),
+            AlgorithmStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                collect_arm_imports(then_body, out);
+                if let Some(else_body) = else_body {
+                    collect_arm_imports(else_body, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 impl AlgorithmModel {
+    /// Every import an arm of a `<sce:shape>` of the body holds, in the
+    /// order the arms are written (docs/adr/0209, D3): what a generic that
+    /// holds a static statement imports beside its document's own imports.
+    pub fn arm_imports(&self) -> Vec<&ForgeImport> {
+        let mut out = Vec::new();
+        collect_arm_imports(&self.body, &mut out);
+        out
+    }
+
     /// Every name the body introduces — `<sce:var>` locals and
     /// `<sce:foreach item>` loop variables — in source order.
     pub fn body_bindings(&self) -> Vec<AlgorithmBinding<'_>> {
@@ -7030,7 +7162,9 @@ fn collect_buffers_and_returns<'a>(
             | AlgorithmStmt::Clear { .. }
             | AlgorithmStmt::Return { expr: None, .. }
             | AlgorithmStmt::Call { .. }
-            | AlgorithmStmt::Require { .. } => {}
+            | AlgorithmStmt::Require { .. }
+            // docs/adr/0209, D5: a buffer an arm declares is its form's.
+            | AlgorithmStmt::Static(_) => {}
         }
     }
 }

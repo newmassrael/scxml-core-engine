@@ -2,6 +2,10 @@
 
 - Status: Accepted (2026-12-08), under the owner's standing order to decide: the most long-term correct, textbook
   structure, cost ignored, decided rather than asked.
+- Built: steps 1 to 3 of "Order of work" (the class, and the declaration: the grammar and the model of the static
+  statements, their rules of form, the forms and the check once over them, coherence, the page, and D7 of ADR 0166),
+  as "Decided while building" says. An instance of a generic that holds a static statement is refused by name
+  until step 4.
 - Requested by: a downstream consumer that moves a protocol stack's logic into SCE documents. Its serialisation
   format writes a record as its fields in declaration order with no framing, each field by the unit of its type
   (a number by its bytes, a text by its length and its bytes, a nested record by the same rule, a sequence by its
@@ -206,9 +210,11 @@ its forms, documents derived from it by blanking and never written to disk, each
 Each form keeps every node on its row, so a refusal of a form names the generic's line. A form is a part of a
 document: `type-param/parameter-unused` is judged of the whole generic, a parameter named by any form being
 used. Everything else is the form's own judgement: the classes of D4, the numeric members, the arguments its
-imports pass (`check_imports`), the base language's rules. What the base language refuses of a value of the
-pattern's type it refuses in the form: a text is lent to a `string` parameter and not indexed, a local of `$E`
-of `product` is not initialised whole, exactly as in a generic that names `$E` outright.
+imports pass (`check_imports`), the base language's rules. What the base language refuses of a parameter of the
+pattern's type where a document is read it refuses in the form: a local of `$E` of `product` is not initialised
+whole, exactly as in a generic that names `$E` outright. What a lane refuses of a record's field where it lowers
+one (a text field indexed or copied into a local, `SCE_FORGE.md` §4.12) is not a rule of the read: it is refused
+where the instance's unit is generated, by the name it has in a written document (D6, "Decided while building").
 
 ### D6. An instance is the statements its record makes
 
@@ -340,6 +346,60 @@ and lists.
 4. The instance: the expansion of a walk and of a build, totality (`type-param/field-shape-unmatched`), the
    recursion rules of D8 and the import graph by identity; a writer and a reader over a fixture record generated
    for Rust and run against a model of their bytes.
+
+## Decided while building
+
+Step 3, the declaration:
+
+1. **A shape stands in no arm.** D3 says a shape stands in the body of a walk; a shape inside an arm of another
+   shape of the same walk would branch twice on one field's type, which a narrower pattern says in one arm. It is
+   refused where it is written (`validation/attribute-rule-violated`), as a walk in an arm is.
+2. **Arms are scopes apart.** An arm's variables are held to that arm: a use of one in another arm, or outside
+   every arm, is `type-param/unknown-parameter`, the code a use of an undeclared parameter has. A variable's name
+   is new to the document all the same (D3), so no two arms declare one name and no refusal has to say which arm's
+   it means.
+3. **The names a walk and a build declare are the document's.** `item`, `field-type` and a build's `name` are
+   each declared once in the document: `item` and `name` among every name the document gives a value (a
+   parameter of the signature, a constant, an algorithm parameter, an alias, a local, a loop's item and key),
+   `field-type` among its type and bound parameters and its arms' variables. Two walks of one document name their
+   items apart.
+4. **An arm's import is its source, its kind, its alias, its member and its arguments.** Its arguments resolve
+   against the document's imports and the arm's own. An alias the document's own import has is refused
+   (`validation/duplicate-id`): an instance holds each of an arm's imports beside the document's. An arm's import
+   holds no `<sce:variant-dispatch>` and no `<sce:flag-bind>`, which bind the flags of a codec.
+5. **The forms are kept with the parse.** The parse of a generic that holds a static statement keeps the parse of
+   each form (`Parameters::forms`, written nowhere), and `check_imports` judges each form's imports where the
+   generic's are read. The generic's own residual is then empty: every operation is in some form. A document
+   whose static statements leave no form to read is checked as it is written, so none goes unchecked.
+6. **Where a hoisted declaration is reported.** A form writes an arm's declarations and imports after the
+   document's last declaration, on that declaration's row, and blanks them where the arm writes them. A refusal
+   of the declaration itself (a class no rule knows) is the arm's reader's, raised before any form is read, on the
+   arm's own row; a refusal the check once raises of a hoisted import names the row of the document's last
+   declaration.
+7. **The item of a list or an optional pattern is a view of any length.** A parameter states an outermost bound
+   of a text or a byte string only (`SCE_FORGE.md` §4.12). In the form of an arm whose pattern states the bound
+   of a list, or of what an optional value holds, the item is a parameter of the pattern with that bound left out:
+   the bound chooses the arm and names its variable (`_x.limits.$B`), and the item is read as a parameter reads
+   its argument.
+8. **A form is read under a mark of the parse, not of the document.** `type-param/parameter-unused` is judged of
+   the whole generic, so a form's read does not judge it; the mark is the reader's state while it reads a form
+   and no attribute of a document, since a mark a document may write is one an author may write (Considered and
+   rejected, 9). The cache of parses (ADR 0189) keys a form's parse apart from a document's.
+9. **The page.** A document's rendering holds each statement by a head and its body nested under it:
+   `fields <item> in <of> field-type <F>:`, `shape $<F>:`, `when <pattern>:` (the arm's variables as
+   `type-param` and `bound-param` lines, then its imports as `import <alias>: <kind> <src>` with `member`,
+   `type-arg`, `bound-arg` and `algorithm-arg` lines nested, then its statements),
+   `build <name>: <type> field-type <F>:` and `give <expr>`, and reads back as the same model.
+10. **The forge-AST.** A static statement is one more statement of an algorithm's body (`stmt: "static"`), told
+    apart by `static` (`fields`, `shape`, `build`, `give`); an arm carries its pattern, its variables, its
+    imports and its statements. No lane reads one: an analysis of a body passes over a static statement, whose
+    statements the forms judge, and a lowering that is handed one refuses in words, since a generic generates
+    nothing and an instance holds none.
+11. **What the check once does not hold.** The rules a lane holds of a record's field where it lowers one are
+    the instance's unit's (D5 as corrected above). On the day of this record: a record's text field is measured,
+    appended, compared and lent whole, and a record that holds a list is a parameter and no local, so a reader
+    that builds a record is instantiated at records of numbers and `bool`s, and the fixture writer walks a text
+    and a list of records it cannot yet read back. Both gain what the base language gains, with no change here.
 
 ## Open questions
 

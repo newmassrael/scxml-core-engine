@@ -495,6 +495,21 @@ impl Names<'_> {
                     cond,
                     cond_spelling,
                 } => self.expr(cond, cond_spelling.as_ref())?,
+                // docs/adr/0209, D2: a static statement names what the
+                // statements it holds name, and a give what its expression
+                // does.
+                AlgorithmStmt::Static(held) => {
+                    if let crate::forge::model::StaticStmt::Give {
+                        expr,
+                        expr_spelling,
+                    } = held
+                    {
+                        self.expr(expr, expr_spelling.as_ref())?;
+                    }
+                    for body in stmt.static_bodies() {
+                        self.stmts(body)?;
+                    }
+                }
             }
         }
         Ok(())

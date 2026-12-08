@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The byte at an index of the bytes of a record of unsigned numbers and
+  bools, generic in the record (docs/adr/0209): the fields are walked in the
+  order the record's schema declares them, each of the width
+  record_write.scxml writes it at, and the field the index falls in gives
+  the byte.
+
+  An index at or past the record's bytes fails precondition. A field that
+  is no unsigned number and no bool has no arm, so a record that holds a
+  text or a list is no argument of this document
+  (type-param/field-shape-unmatched, D3).
+
+  Read by
+  sce-build/tests/a_generic_walks_the_fields_of_a_record_its_parameter_names.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="record_byte" version="1.0">
+  <sce:type-param name="R" of="product"/>
+  <sce:signature>
+    <sce:param name="value" type="$R"/>
+    <sce:param name="index" type="uint64"/>
+    <sce:return type="uint8" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="at" type="uint64" init="0"/>
+    <sce:var name="found" type="uint8" init="0"/>
+    <sce:fields of="value" item="f" field-type="F">
+      <sce:shape of="$F">
+        <sce:when type="$W">
+          <sce:type-param name="W" of="unsigned"/>
+          <sce:var name="wide" type="uint64" init="f"/>
+          <sce:var name="width" type="uint64" init="_x.types.$W.bits / 8"/>
+          <sce:if cond="index &gt;= at &amp;&amp; index &lt; at + width">
+            <sce:assign target="found" expr="(wide &gt;&gt; (8 * (index - at))) &amp; 255"/>
+          </sce:if>
+          <sce:assign target="at" expr="at + width"/>
+        </sce:when>
+        <sce:when type="bool">
+          <sce:if cond="index === at">
+            <sce:assign target="found" expr="f ? 1 : 0"/>
+          </sce:if>
+          <sce:assign target="at" expr="at + 1"/>
+        </sce:when>
+      </sce:shape>
+    </sce:fields>
+    <sce:require cond="index &lt; at"/>
+    <sce:return expr="found"/>
+  </sce:body>
+</scxml>

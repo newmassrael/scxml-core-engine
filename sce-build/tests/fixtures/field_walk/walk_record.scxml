@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A record of five fields of four forms: two unsigned numbers of two widths,
+  a bool, a bounded text, and a list of at most four records of
+  walk_item.scxml, which is how a record holds another (SCE_FORGE.md
+  section 4.12, "A record that holds a list").
+
+  What record_write.scxml and record_size.scxml are instantiated at
+  (docs/adr/0209, D6): each field is written as the arm its type has, in the
+  order the fields are declared here.
+
+  Read by
+  sce-build/tests/a_generic_walks_the_fields_of_a_record_its_parameter_names.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="event-schema" name="walk_record" sce:event-name="walk.record">
+  <sce:import kind="event-schema" src="walk_item.scxml" as="Item"/>
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="flag" sce:type="bool" sce:direction="in"/>
+    <data id="level" sce:type="uint8" sce:direction="in"/>
+    <data id="name" sce:type="string[16]" sce:direction="in"/>
+    <data id="items" sce:type="list&lt;record:Item&gt;[4]" sce:direction="in"/>
+  </datamodel>
+</scxml>

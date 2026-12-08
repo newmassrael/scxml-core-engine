@@ -3442,6 +3442,72 @@
   </xs:element>
 
   <!--
+    docs/adr/0209: the static statements of an algorithm generic over a
+    `product` record. An instance writes each as the statements its record
+    makes, so no written document holds one and no lane meets one.
+
+    `<sce:fields of item field-type>` writes its body once for each field of
+    the record its parameter `of` holds, in the schema's order; `item` names
+    the field's value and `field-type` its type. `<sce:shape of>` chooses, of
+    its `<sce:when type>` arms, the one whose pattern the field's type has. An
+    arm holds its declarations (`<sce:type-param>`, `<sce:bound-param>`), then
+    its `<sce:import>`s, then its statements. `<sce:build name type field-type>`
+    makes a record by one shape whose every arm gives the field with
+    `<sce:give expr>`. A type, a pattern and an expression are `xs:string`:
+    the parser owns the rules of form (`validation/attribute-rule-violated`),
+    which a schema type would pre-empt.
+  -->
+  <xs:element name="fields">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:any namespace="##any" processContents="lax"
+                minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="of" type="xs:NCName" use="required"/>
+      <xs:attribute name="item" type="xs:NCName" use="required"/>
+      <xs:attribute name="field-type" type="xs:NCName" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="shape">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:any namespace="##any" processContents="lax"
+                minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="of" type="xs:string" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="when">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:any namespace="##any" processContents="lax"
+                minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="type" type="xs:string" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="build">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:any namespace="##any" processContents="lax"
+                minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="name" type="xs:NCName" use="required"/>
+      <xs:attribute name="type" type="xs:string" use="required"/>
+      <xs:attribute name="field-type" type="xs:NCName" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="give">
+    <xs:complexType>
+      <xs:attribute name="expr" type="xs:string" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!--
     A precondition of a `may-fail` algorithm (SCE_FORGE.md §3.4.1): the body
     goes on only where `cond` holds, and fails `precondition` where it does
     not — an input outside the algorithm's domain is refused, never answered

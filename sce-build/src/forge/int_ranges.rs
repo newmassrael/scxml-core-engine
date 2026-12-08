@@ -557,6 +557,9 @@ impl Analysis<'_, '_> {
 
     fn stmt(&mut self, stmt: &AlgorithmStmt, env: &mut Env) {
         match stmt {
+            // docs/adr/0209, D5: what a static statement holds is judged in
+            // the forms of its generic, each a document of its own.
+            AlgorithmStmt::Static(_) => {}
             // Past a precondition the body runs only where it held, which is
             // what an `if` gives its then-branch.
             AlgorithmStmt::Require {

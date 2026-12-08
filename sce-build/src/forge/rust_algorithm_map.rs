@@ -922,7 +922,9 @@ fn returned_names(stmts: &[AlgorithmStmt], into: &mut Vec<String>) {
             | AlgorithmStmt::Remove { .. }
             | AlgorithmStmt::Clear { .. }
             | AlgorithmStmt::Call { .. }
-            | AlgorithmStmt::Require { .. } => {}
+            | AlgorithmStmt::Require { .. }
+            // docs/adr/0209, D2: no lane meets a static statement.
+            | AlgorithmStmt::Static(_) => {}
         }
     }
 }

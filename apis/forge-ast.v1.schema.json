@@ -1060,6 +1060,136 @@
             "stmt"
           ],
           "type": "object"
+        },
+        {
+          "description": "A static statement of a generic over a `product` record (docs/adr/0209): `<sce:fields>`, `<sce:shape>`, `<sce:build>` or `<sce:give>`. An instance writes each as the statements its record makes, so a written document holds none and no lane meets one.",
+          "oneOf": [
+            {
+              "description": "`<sce:fields of item field-type>`: the body written once for each field of the record the parameter `of` holds, in the schema's order. `item` names the field's value and `field_type` its type, each read only by a `<sce:shape>` of the body and inside its arms.",
+              "properties": {
+                "body": {
+                  "items": {
+                    "$ref": "#/definitions/AlgorithmStmt"
+                  },
+                  "type": "array"
+                },
+                "field_type": {
+                  "type": "string"
+                },
+                "item": {
+                  "type": "string"
+                },
+                "of": {
+                  "type": "string"
+                },
+                "static": {
+                  "enum": [
+                    "fields"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "body",
+                "field_type",
+                "item",
+                "of",
+                "static"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "`<sce:shape of=\"$F\">`: of its arms, the one whose pattern the field's type has. `of` is the field type's name, without its sigil.",
+              "properties": {
+                "arms": {
+                  "items": {
+                    "$ref": "#/definitions/ShapeArm"
+                  },
+                  "type": "array"
+                },
+                "of": {
+                  "type": "string"
+                },
+                "static": {
+                  "enum": [
+                    "shape"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "arms",
+                "of",
+                "static"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "`<sce:build name type=\"$R\" field-type>`: a record local made by giving each field once, in the schema's order. The body is one `<sce:shape>` whose every arm holds one `<sce:give>`.",
+              "properties": {
+                "body": {
+                  "items": {
+                    "$ref": "#/definitions/AlgorithmStmt"
+                  },
+                  "type": "array"
+                },
+                "field_type": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "static": {
+                  "enum": [
+                    "build"
+                  ],
+                  "type": "string"
+                },
+                "type": {
+                  "$ref": "#/definitions/WrittenType"
+                }
+              },
+              "required": [
+                "body",
+                "field_type",
+                "name",
+                "static",
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "`<sce:give expr>`: the value of the field an arm of a build's shape stands for.",
+              "properties": {
+                "expr": {
+                  "type": "string"
+                },
+                "static": {
+                  "enum": [
+                    "give"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "expr",
+                "static"
+              ],
+              "type": "object"
+            }
+          ],
+          "properties": {
+            "stmt": {
+              "enum": [
+                "static"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "stmt"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -9778,6 +9908,43 @@
           "type": "string"
         }
       ]
+    },
+    "ShapeArm": {
+      "description": "`<sce:when type>`, one arm of a `<sce:shape>` (docs/adr/0209, D3): the pattern a field's type has, the variables the pattern is written over, the imports an instance holds as its own at what the field makes of them, and the statements the field is written as.",
+      "properties": {
+        "body": {
+          "items": {
+            "$ref": "#/definitions/AlgorithmStmt"
+          },
+          "type": "array"
+        },
+        "bounds": {
+          "items": {
+            "$ref": "#/definitions/BoundParameter"
+          },
+          "type": "array"
+        },
+        "imports": {
+          "items": {
+            "$ref": "#/definitions/ForgeImport"
+          },
+          "type": "array"
+        },
+        "type": {
+          "$ref": "#/definitions/WrittenType"
+        },
+        "types": {
+          "items": {
+            "$ref": "#/definitions/TypeParameter"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "body",
+        "type"
+      ],
+      "type": "object"
     },
     "ShapeFile": {
       "description": "A shape file a `<sce:migration>` names, as the document writes its path, and its text as the parse read it beside the document.",

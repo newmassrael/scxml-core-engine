@@ -2505,6 +2505,27 @@ pub enum ValidationError {
         refusal: String,
     },
 
+    /// docs/adr/0209, D3: two arms of one `<sce:shape>` whose patterns some
+    /// type has both of, so no rule would choose between them. Coherence is
+    /// decided where the shape is declared, by the patterns alone: a
+    /// variable stands for the forms its classes admit, and a bound overlaps
+    /// another unless both are numbers and differ. `first` and `second` are
+    /// the two patterns as written, `second` the later arm's (the record's
+    /// `actual`, the earlier arm its related site); `both` names a type
+    /// that has both.
+    ///
+    /// Wire code: `type-param/shape-arms-overlap`.
+    #[error(
+        "<sce:when type=\"{second}\"> overlaps <sce:when type=\"{first}\">, an arm of the same \
+         <sce:shape>: {both} has both patterns, and a shape chooses the one arm a field's type \
+         has; narrow one of the two so that no type has both (docs/adr/0209, D3)"
+    )]
+    ShapeArmsOverlap {
+        first: String,
+        second: String,
+        both: String,
+    },
+
     /// docs/adr/0192, D1: a bound written as an expression in a document that
     /// declares no bound parameter. An expression is of a generic's bound
     /// parameters, and a written document's bound is a number or `name=N`.

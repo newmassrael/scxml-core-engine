@@ -200,7 +200,7 @@ fn observed_attribute<'a, 'input>(
 /// sites are what a build WITHOUT the schema (a vendored crate, `wasm32`)
 /// has in its place — which is why they must speak the same closed set
 /// the schema does rather than a sentence about it.
-fn unexpected_child(
+pub(crate) fn unexpected_child(
     child: &roxmltree::Node,
     doc_name: &str,
     parent: String,
@@ -462,10 +462,14 @@ pub fn parse_forge_with_imports(
     // with its reads replayed, and made again when one of them changed. Each
     // walk of a statechart's imports parses every document it reaches, and
     // one generation runs many of them.
+    // A form of a generic (docs/adr/0209, D5) is read as a part of a
+    // document, so its parse is another fact than the parse of a document of
+    // the same text.
     let key = (
         label.identifier.to_string(),
         label.diagnostic_label.to_string(),
         content.to_string(),
+        crate::forge::field_walk::in_form(),
     );
     crate::query::get("parse", key, || {
         let started = crate::timings::is_recording().then(std::time::Instant::now);
@@ -716,8 +720,19 @@ pub fn parse_forge_with_imports_and_plugin(
     // the document again, with a ledger of its own. What it reached through a
     // place an import types is kept with the parameters, judged where the
     // imports are read.
-    let residual = crate::forge::check_once::check(&root, content, label, kind, &parameters)?;
-    parameters.residual = residual;
+    //
+    // docs/adr/0209, D5: a generic that holds a static statement is checked
+    // form by form, each form read and checked as a generic is, and what the
+    // forms read is kept for the same judgement of their imports.
+    // A document with no form to read is checked as it is written, so none
+    // goes unchecked.
+    if crate::forge::field_walk::holds(&root) {
+        parameters.forms = crate::forge::field_walk::check(&root, content, label)?;
+    }
+    if parameters.forms.is_empty() {
+        parameters.residual =
+            crate::forge::check_once::check(&root, content, label, kind, &parameters)?;
+    }
 
     Ok(Some(ParsedForge {
         document,
@@ -14065,7 +14080,10 @@ fn parse_algorithm(
         )
     })?;
     let body = parse_algorithm_body(&body_node, label.diagnostic_label)?;
-    if body.is_empty() {
+    // docs/adr/0209, D5: a form of a generic that holds a static statement is
+    // a part of it, and the part an arm with no statement leaves may hold
+    // none; the generic itself holds the statement the form was made from.
+    if body.is_empty() && !crate::forge::field_walk::in_form() {
         return Err(located(
             &body_node,
             label.diagnostic_label,
@@ -15023,7 +15041,7 @@ fn parse_scetype_with_aliases_or_err(
         })
 }
 
-fn parse_algorithm_body(
+pub(crate) fn parse_algorithm_body(
     node: &roxmltree::Node,
     doc_name: &str,
 ) -> Result<Vec<AlgorithmStmt>, Located<ForgeError>> {
@@ -15096,7 +15114,7 @@ pub(crate) fn read_view_bindings(
     Ok(bindings)
 }
 
-fn parse_algorithm_stmt(
+pub(crate) fn parse_algorithm_stmt(
     node: &roxmltree::Node,
     doc_name: &str,
 ) -> Result<AlgorithmStmt, Located<ForgeError>> {
@@ -15614,6 +15632,12 @@ fn parse_algorithm_stmt(
                 cond_spelling: AttributeSpelling::of(node, None, "cond"),
             })
         }
+        // docs/adr/0209, D2: the static statements of a generic over a
+        // `product` record, each read with its rules of form. An arm met
+        // here stands outside a shape, which its reader refuses.
+        "fields" | "shape" | "when" | "build" | "give" => {
+            crate::forge::field_walk::read(node, doc_name).map(AlgorithmStmt::Static)
+        }
         other => Err(located(
             node,
             doc_name,
@@ -15743,7 +15767,10 @@ fn collect_append_buffers<'a>(stmts: &'a [AlgorithmStmt], buffers: &mut Vec<Appe
             | AlgorithmStmt::Clear { .. }
             | AlgorithmStmt::Return { .. }
             | AlgorithmStmt::Call { .. }
-            | AlgorithmStmt::Require { .. } => {}
+            | AlgorithmStmt::Require { .. }
+            // docs/adr/0209, D5: what a static statement holds is judged in
+            // the forms of its generic.
+            | AlgorithmStmt::Static(_) => {}
         }
     }
 }
@@ -15968,7 +15995,10 @@ fn refuse_text_buffer_writes(
             | AlgorithmStmt::Clear { .. }
             | AlgorithmStmt::Return { .. }
             | AlgorithmStmt::Call { .. }
-            | AlgorithmStmt::Require { .. } => {}
+            | AlgorithmStmt::Require { .. }
+            // docs/adr/0209, D5: what a static statement holds is judged in
+            // the forms of its generic.
+            | AlgorithmStmt::Static(_) => {}
         }
     }
     Ok(())
@@ -16053,7 +16083,10 @@ fn refuse_returns_besides_the_output(
             | AlgorithmStmt::Clear { .. }
             | AlgorithmStmt::Return { expr: None, .. }
             | AlgorithmStmt::Call { .. }
-            | AlgorithmStmt::Require { .. } => {}
+            | AlgorithmStmt::Require { .. }
+            // docs/adr/0209, D5: what a static statement holds is judged in
+            // the forms of its generic.
+            | AlgorithmStmt::Static(_) => {}
         }
     }
     Ok(())
@@ -16156,7 +16189,10 @@ fn judge_buffer_uses(
             | AlgorithmStmt::Clear { .. }
             | AlgorithmStmt::Return { expr: None, .. }
             | AlgorithmStmt::Call { .. }
-            | AlgorithmStmt::Require { .. } => {}
+            | AlgorithmStmt::Require { .. }
+            // docs/adr/0209, D5: what a static statement holds is judged in
+            // the forms of its generic.
+            | AlgorithmStmt::Static(_) => {}
         }
     }
     Ok(())
@@ -16296,7 +16332,10 @@ fn reject_read_only_assignment(
             | AlgorithmStmt::UnionCopied { .. }
             | AlgorithmStmt::Return { .. }
             | AlgorithmStmt::Call { .. }
-            | AlgorithmStmt::Require { .. } => {}
+            | AlgorithmStmt::Require { .. }
+            // docs/adr/0209, D5: what a static statement holds is judged in
+            // the forms of its generic.
+            | AlgorithmStmt::Static(_) => {}
         }
     }
     Ok(())
@@ -16355,7 +16394,10 @@ fn reject_require_without_may_fail(
             | AlgorithmStmt::Remove { .. }
             | AlgorithmStmt::Clear { .. }
             | AlgorithmStmt::Return { .. }
-            | AlgorithmStmt::Call { .. } => {}
+            | AlgorithmStmt::Call { .. }
+            // docs/adr/0209, D5: a precondition an arm holds is judged in the
+            // arm's form.
+            | AlgorithmStmt::Static(_) => {}
         }
     }
     Ok(())
@@ -16626,7 +16668,10 @@ fn judge_map_statements(
             | AlgorithmStmt::Append { .. }
             | AlgorithmStmt::Return { .. }
             | AlgorithmStmt::Call { .. }
-            | AlgorithmStmt::Require { .. } => {}
+            | AlgorithmStmt::Require { .. }
+            // docs/adr/0209, D5: what a static statement holds is judged in
+            // the forms of its generic.
+            | AlgorithmStmt::Static(_) => {}
         }
     }
     Ok(())
@@ -19328,7 +19373,7 @@ fn read_contract_clause(
     })
 }
 
-fn require_attr(
+pub(crate) fn require_attr(
     node: &roxmltree::Node,
     attr: &str,
     element: &str,

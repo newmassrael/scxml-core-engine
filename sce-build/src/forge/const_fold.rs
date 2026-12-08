@@ -759,6 +759,9 @@ fn eval_stmt(
              (a precondition hands its failure to an algorithm's caller, and a \
              build-time fold has no caller to hand it to)"
         ))),
+        AlgorithmStmt::Static(_) => Err(ConstFoldKind::NotFoldable(
+            crate::forge::model::NO_LANE_MEETS_A_STATIC_STATEMENT.to_string(),
+        )),
     }
 }
 

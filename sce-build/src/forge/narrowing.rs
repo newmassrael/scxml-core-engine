@@ -485,7 +485,10 @@ impl Statement for AlgorithmStmt {
             | AlgorithmStmt::Foreach { .. }
             | AlgorithmStmt::Return { .. }
             | AlgorithmStmt::Call { .. }
-            | AlgorithmStmt::Require { .. } => {}
+            | AlgorithmStmt::Require { .. }
+            // docs/adr/0209, D2: a static statement writes what the
+            // statements it holds write ([`Self::blocks`]).
+            | AlgorithmStmt::Static(_) => {}
         }
     }
 
@@ -514,6 +517,7 @@ impl Statement for AlgorithmStmt {
             | AlgorithmStmt::Return { .. }
             | AlgorithmStmt::Call { .. }
             | AlgorithmStmt::Require { .. } => Vec::new(),
+            AlgorithmStmt::Static(_) => self.static_bodies(),
         }
     }
 }
@@ -1289,6 +1293,9 @@ impl AlgorithmWalk<'_, '_> {
                 Expected::Slot(InferredType::Bool),
                 proven,
             ),
+            // docs/adr/0209, D5: what a static statement holds is judged in
+            // the forms of its generic, each a document of its own.
+            AlgorithmStmt::Static(_) => Ok(()),
         }
     }
 

@@ -863,7 +863,9 @@ fn land_values(
             | AlgorithmStmt::Remove { .. }
             | AlgorithmStmt::Clear { .. }
             | AlgorithmStmt::Call { .. }
-            | AlgorithmStmt::Require { .. } => {}
+            | AlgorithmStmt::Require { .. }
+            // docs/adr/0209, D5: a form holds the statements in its place.
+            | AlgorithmStmt::Static(_) => {}
         }
     }
     Ok(())
@@ -2276,6 +2278,11 @@ pub fn check_imports(
     base_dir: &Path,
     doc_name: &str,
 ) -> Result<(), Located<ForgeError>> {
+    // docs/adr/0209, D5: what an arm's imports pass is judged in the arm's
+    // form, where they are the form's own imports.
+    for form in &importer.parameters.forms {
+        check_imports(form, base_dir, doc_name)?;
+    }
     let generic = Generic::new(&importer.parameters, doc_name);
     if importer
         .imports

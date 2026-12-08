@@ -2284,6 +2284,73 @@ fn parse_stmt(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<AlgorithmStmt, Pars
             args_spelling: None,
         });
     }
+    // docs/adr/0209: the static statements of a generic over a `product`
+    // record. Each head is told from an assignment to a local of its word's
+    // name by what no assignment writes: the clauses of a walk and of a
+    // build, a shape's `$`, and a give's expression, which begins with no
+    // `=`.
+    if let Some((item, of, field_type)) = t
+        .strip_prefix("fields ")
+        .and_then(|rest| rest.strip_suffix(':'))
+        .and_then(|rest| rest.split_once(" in "))
+        .and_then(|(item, rest)| {
+            let (of, field_type) = rest.split_once(" field-type ")?;
+            Some((item, of, field_type))
+        })
+    {
+        return Ok(AlgorithmStmt::Static(
+            crate::forge::model::StaticStmt::Fields {
+                of: undo(of, line.number)?,
+                item: undo(item, line.number)?,
+                field_type: undo(field_type, line.number)?,
+                body: body_of(kids)?,
+            },
+        ));
+    }
+    if let Some(of) = t
+        .strip_prefix("shape $")
+        .and_then(|rest| rest.strip_suffix(':'))
+    {
+        let mut arms = Vec::new();
+        for (head, under) in group(kids) {
+            arms.push(parse_arm(head, &under)?);
+        }
+        return Ok(AlgorithmStmt::Static(
+            crate::forge::model::StaticStmt::Shape {
+                of: undo(of, line.number)?,
+                arms,
+            },
+        ));
+    }
+    if let Some((name, ty, field_type)) = t
+        .strip_prefix("build ")
+        .and_then(|rest| rest.strip_suffix(':'))
+        .and_then(|rest| rest.split_once(": "))
+        .and_then(|(name, rest)| {
+            let (ty, field_type) = rest.split_once(" field-type ")?;
+            Some((name, ty, field_type))
+        })
+    {
+        return Ok(AlgorithmStmt::Static(
+            crate::forge::model::StaticStmt::Build {
+                name: undo(name, line.number)?,
+                ty: read_written_type(ty, line.number)?,
+                field_type: undo(field_type, line.number)?,
+                body: body_of(kids)?,
+            },
+        ));
+    }
+    if let Some(expr) = t
+        .strip_prefix("give ")
+        .filter(|expr| !expr.starts_with('='))
+    {
+        return Ok(AlgorithmStmt::Static(
+            crate::forge::model::StaticStmt::Give {
+                expr: undo(expr, line.number)?,
+                expr_spelling: None,
+            },
+        ));
+    }
     if let Some((target, expr)) = t.split_once(" = ") {
         return Ok(AlgorithmStmt::Assign {
             target: undo(target, line.number)?,
@@ -2296,6 +2363,169 @@ fn parse_stmt(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<AlgorithmStmt, Pars
         line: line.number,
         why: format!("`{t}` is not a statement"),
     })
+}
+
+/// A type as the page writes it ([`AlgorithmValueType::as_attr`]), read as a
+/// document's is: a pattern, the type of a build and a type argument state
+/// their bounds in their brackets.
+fn read_written_type(text: &str, line: usize) -> Result<AlgorithmValueType, ParseError> {
+    AlgorithmValueType::read(text).map_err(|refusal| ParseError {
+        line,
+        why: format!("`{text}` is not a type: {}", refusal.rule()),
+    })
+}
+
+/// `<name>: <value>`, the shape of a variable's and an argument's line.
+fn named<'a>(rest: &'a str, what: &str, line: usize) -> Result<(&'a str, &'a str), ParseError> {
+    rest.split_once(": ").ok_or_else(|| ParseError {
+        line,
+        why: format!("{what} needs `<name>: <value>`"),
+    })
+}
+
+/// One arm of a shape (docs/adr/0209, D3): `when <pattern>:` with, nested
+/// under it, its variables and its imports, which come first, and then its
+/// statements.
+fn parse_arm(
+    head: &Line<'_>,
+    kids: &[&Line<'_>],
+) -> Result<crate::forge::model::ShapeArm, ParseError> {
+    use crate::forge::type_param::{BoundParameter, TypeClass, TypeParameter};
+    let pattern = head
+        .text
+        .strip_prefix("when ")
+        .and_then(|rest| rest.strip_suffix(':'))
+        .ok_or_else(|| ParseError {
+            line: head.number,
+            why: format!("`{}` is not an arm of a shape", head.text),
+        })?;
+    let mut types = Vec::new();
+    let mut bounds = Vec::new();
+    let mut imports = Vec::new();
+    let mut statements: Vec<&Line<'_>> = Vec::new();
+    for (line, under) in group(kids) {
+        if statements.is_empty() {
+            if let Some(rest) = line.text.strip_prefix("type-param ") {
+                let (name, classes) = rest.split_once(": ").unwrap_or((rest, ""));
+                let classes = classes
+                    .split_whitespace()
+                    .map(|word| {
+                        TypeClass::from_attr(word).ok_or_else(|| ParseError {
+                            line: line.number,
+                            why: format!("`{word}` is not a class of types"),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                types.push(TypeParameter {
+                    name: undo(name, line.number)?,
+                    classes,
+                    line: None,
+                });
+                continue;
+            }
+            if let Some(rest) = line.text.strip_prefix("bound-param ") {
+                let (name, min) = rest.split_once(" min ").ok_or_else(|| ParseError {
+                    line: line.number,
+                    why: "a bound variable needs `<name> min <n>`".to_string(),
+                })?;
+                let min = min.parse().map_err(|_| ParseError {
+                    line: line.number,
+                    why: format!("`{min}` is not a lower bound"),
+                })?;
+                bounds.push(BoundParameter {
+                    name: undo(name, line.number)?,
+                    min,
+                    line: None,
+                });
+                continue;
+            }
+            if let Some(import) = parse_arm_import(line, &under)? {
+                imports.push(import);
+                continue;
+            }
+        }
+        statements.push(line);
+        statements.extend(under);
+    }
+    Ok(crate::forge::model::ShapeArm {
+        pattern: read_written_type(pattern, head.number)?,
+        types,
+        bounds,
+        imports,
+        body: parse_stmt_list(&statements)?,
+        line: None,
+    })
+}
+
+/// An import of an arm, `import <alias>: <kind> <src>` with the member it
+/// names and its arguments nested under it, or `None` for a line that is a
+/// statement: no statement begins with a name, a colon and a kind.
+fn parse_arm_import(
+    line: &Line<'_>,
+    kids: &[&Line<'_>],
+) -> Result<Option<crate::forge::model::ForgeImport>, ParseError> {
+    use crate::forge::type_param::{AlgorithmArgument, Arguments, BoundArgument, TypeArgument};
+    let Some((alias, kind, src)) = line
+        .text
+        .strip_prefix("import ")
+        .and_then(|rest| rest.split_once(": "))
+        .filter(|(alias, _)| !alias.contains(char::is_whitespace))
+        .and_then(|(alias, rest)| {
+            let (kind, src) = rest.split_once(' ')?;
+            Some((alias, crate::forge::model::ForgeKind::from_attr(kind)?, src))
+        })
+    else {
+        return Ok(None);
+    };
+    let mut member = None;
+    let mut arguments = Arguments::default();
+    for kid in kids {
+        let number = kid.number;
+        if let Some(name) = kid.text.strip_prefix("member ") {
+            member = Some(undo_word(name, number)?);
+        } else if let Some(rest) = kid.text.strip_prefix("type-arg ") {
+            let (name, ty) = named(rest, "a type argument", number)?;
+            arguments.types.push(TypeArgument {
+                name: undo(name, number)?,
+                ty: read_written_type(ty, number)?,
+                line: None,
+            });
+        } else if let Some(rest) = kid.text.strip_prefix("bound-arg ") {
+            let (name, bound) = named(rest, "a bound argument", number)?;
+            arguments.bounds.push(BoundArgument {
+                name: undo(name, number)?,
+                bound: Bound::read(bound).map_err(|refusal| ParseError {
+                    line: number,
+                    why: format!("`{bound}` is not a bound: {}", refusal.rule()),
+                })?,
+                line: None,
+            });
+        } else if let Some(rest) = kid.text.strip_prefix("algorithm-arg ") {
+            let (name, alias) = named(rest, "an algorithm argument", number)?;
+            arguments.algorithms.push(AlgorithmArgument {
+                name: undo(name, number)?,
+                alias: undo(alias, number)?,
+                line: None,
+            });
+        } else {
+            return Err(ParseError {
+                line: number,
+                why: format!("`{}` is not a line of an import", kid.text),
+            });
+        }
+    }
+    Ok(Some(crate::forge::model::ForgeImport {
+        src: undo_word(src, line.number)?,
+        kind,
+        alias: undo(alias, line.number)?,
+        member,
+        line: None,
+        embed_dispatch: None,
+        flag_binds: Vec::new(),
+        arguments,
+        presence: None,
+        requires: None,
+    }))
 }
 
 /// `procedure <name> initial <state>` with fields, helpers and states.

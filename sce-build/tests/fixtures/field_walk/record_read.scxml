@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The record a byte string stands for, generic in the record
+  (docs/adr/0209, D4): the fields in the order the record's schema declares
+  them, each given by the arm its type has, read as record_write.scxml
+  writes it.
+
+    * an unsigned number of W bits: W / 8 bytes, least significant first;
+    * a bool: one byte, 1 or 0.
+
+  A byte string that ends inside a field, that goes on past the last one,
+  or whose byte for a bool is neither 1 nor 0 fails precondition with no
+  record. A field of any other type has no arm, so a record that holds a
+  text or a list is no argument of this document
+  (type-param/field-shape-unmatched, D3).
+
+  Read by
+  sce-build/tests/a_generic_walks_the_fields_of_a_record_its_parameter_names.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="record_read" version="1.0">
+  <sce:type-param name="R" of="product"/>
+  <sce:signature>
+    <sce:param name="data" type="bytes"/>
+    <sce:return type="$R" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="at" type="uint32" init="0"/>
+    <sce:build name="made" type="$R" field-type="F">
+      <sce:shape of="$F">
+        <sce:when type="$W">
+          <sce:type-param name="W" of="unsigned"/>
+          <sce:var name="wide" type="uint64" init="0"/>
+          <sce:var name="shift" type="uint64" init="0"/>
+          <sce:while cond="shift &lt; _x.types.$W.bits">
+            <sce:require cond="at &lt; len(data)"/>
+            <sce:var name="part" type="uint64" init="data[at]"/>
+            <sce:assign target="wide" expr="wide | (part &lt;&lt; shift)"/>
+            <sce:assign target="at" expr="at + 1"/>
+            <sce:assign target="shift" expr="shift + 8"/>
+          </sce:while>
+          <sce:give expr="wide &amp; _x.types.$W.max"/>
+        </sce:when>
+        <sce:when type="bool">
+          <sce:require cond="at &lt; len(data)"/>
+          <sce:var name="bit" type="uint8" init="data[at]"/>
+          <sce:require cond="bit &lt; 2"/>
+          <sce:assign target="at" expr="at + 1"/>
+          <sce:give expr="bit === 1"/>
+        </sce:when>
+      </sce:shape>
+    </sce:build>
+    <sce:require cond="at === len(data)"/>
+    <sce:return expr="made"/>
+  </sce:body>
+</scxml>

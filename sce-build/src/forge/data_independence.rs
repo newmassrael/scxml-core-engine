@@ -22,7 +22,11 @@
 //! - through each import of another generic at an argument that holds it, the
 //!   operations that reach a value of the imported generic's parameter the
 //!   argument is given to, read from that generic's own tree, and so on
-//!   through its imports.
+//!   through its imports, an import an arm of a `<sce:shape>` holds among
+//!   them (docs/adr/0209, D3);
+//! - a walk over the fields of a value of the parameter and a build of one
+//!   by its fields (docs/adr/0209, D1), each of which reads or gives every
+//!   field as the form of its type.
 //!
 //! A parameter every such operation only moves meets Wolper's condition
 //! (Wolper 1986); one they only move and compare for equality meets its
@@ -43,7 +47,9 @@ use crate::forge::check_once::{
 };
 use crate::forge::error::{ForgeError, Located, SourceLocation, XmlError};
 use crate::forge::import_source::ImportSource;
-use crate::forge::model::{AlgorithmSignature, ForgeImport, ForgeKind, ParsedForge, SCE_NAMESPACE};
+use crate::forge::model::{
+    AlgorithmSignature, ForgeDocument, ForgeImport, ForgeKind, ParsedForge, SCE_NAMESPACE,
+};
 use crate::forge::type_param::{algorithms_called, line_of};
 use crate::forge::value_type::WrittenType;
 use crate::DocumentLabel;
@@ -306,6 +312,35 @@ impl Graph {
         for node in root.descendants().filter(roxmltree::Node::is_element) {
             let sce_element = node.tag_name().namespace() == Some(SCE_NAMESPACE);
             let local = node.tag_name().name();
+            // docs/adr/0209, D1: a walk reads each field of the record by
+            // the form of its type, and a build gives each so, which is more
+            // than moving the record and comparing it.
+            if sce_element && matches!(local, "fields" | "build") {
+                let viewed = match local {
+                    "fields" => node
+                        .attribute("of")
+                        .and_then(|of| viewed_by(&root, of.trim())),
+                    _ => node
+                        .attribute("type")
+                        .and_then(|written| written.trim().strip_prefix('$')),
+                };
+                if let Some(name) = viewed {
+                    if let Some(own) = summary.own.get_mut(name) {
+                        let sentence = if local == "fields" {
+                            format!(
+                                "a walk over the fields of a value of `${name}`, which reads \
+                                 each field by the form of its type, in <fields>"
+                            )
+                        } else {
+                            format!(
+                                "a build of a value of `${name}` by its fields, which gives \
+                                 each field by the form of its type, in <build>"
+                            )
+                        };
+                        own.exceeded(line_of(&node), sentence);
+                    }
+                }
+            }
             let slot = slot_of(kind, &node, sce_element);
             for attr in node.attributes() {
                 if let Some(slot) = slot {
@@ -380,6 +415,13 @@ impl Graph {
         }
         for import in &parsed.imports {
             self.hand_on(&mut summary, import, file, base_dir)?;
+        }
+        // docs/adr/0209, D3: an arm's import hands a parameter on as one of
+        // the document's own does.
+        if let ForgeDocument::Algorithm(algorithm) = &parsed.document {
+            for import in algorithm.arm_imports() {
+                self.hand_on(&mut summary, import, file, base_dir)?;
+            }
         }
         Ok(summary)
     }
@@ -525,6 +567,21 @@ fn typed(summary: &mut Summary, node: &roxmltree::Node, ty: &WrittenType, slot: 
             );
         }
     }
+}
+
+/// The type parameter the parameter `name` of the signature of `root` views,
+/// where it is declared `$R` at its top: what a `<sce:fields of>` walks
+/// (docs/adr/0209, D2).
+fn viewed_by<'a>(root: &roxmltree::Node<'a, '_>, name: &str) -> Option<&'a str> {
+    let sce = |node: &roxmltree::Node, local: &str| {
+        node.tag_name().namespace() == Some(SCE_NAMESPACE) && node.tag_name().name() == local
+    };
+    root.children()
+        .filter(|node| sce(node, "signature"))
+        .flat_map(|signature| signature.children())
+        .find(|param| sce(param, "param") && param.attribute("name").map(str::trim) == Some(name))
+        .and_then(|param| param.attribute("type"))
+        .and_then(|written| written.trim().strip_prefix('$'))
 }
 
 /// The type parameters `signature` names, in a parameter or its return, at

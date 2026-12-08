@@ -188,6 +188,8 @@ impl Walk<'_> {
                 cond,
                 cond_spelling,
             } => self.expression(cond, cond_spelling.as_ref(), None),
+            // docs/adr/0209, D2: no written document holds a static statement.
+            AlgorithmStmt::Static(_) => Ok(()),
         }
     }
 

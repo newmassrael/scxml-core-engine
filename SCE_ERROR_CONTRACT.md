@@ -1070,6 +1070,7 @@ references against a real document and drift silently.
 | `type-param/kind-not-parametric` | `validation` | no | ADR 0166 D1 |
 | `type-param/parameter-unused` | `validation` | no | ADR 0166 D1 |
 | `type-param/revision-changes-parameters` | `validation` | no | ADR 0166 D3 |
+| `type-param/shape-arms-overlap` | `validation` | no | ADR 0209 D3 |
 | `type-param/unknown-parameter` | `validation` | no | ADR 0166 D1 |
 | `validation/attribute-rule-violated` | `validation` | no |  |
 | `validation/audit-entry-schema` | `validation` | no | ADR 0109 D14 |

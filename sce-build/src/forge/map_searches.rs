@@ -450,7 +450,9 @@ fn own_expressions(statement: &AlgorithmStmt) -> Vec<&str> {
         AlgorithmStmt::Call { args, .. } => args.iter().map(|arg| arg.expr.as_str()).collect(),
         AlgorithmStmt::Foreach { .. }
         | AlgorithmStmt::Remove { .. }
-        | AlgorithmStmt::Clear { .. } => Vec::new(),
+        | AlgorithmStmt::Clear { .. }
+        // docs/adr/0209, D2: no written document holds a static statement.
+        | AlgorithmStmt::Static(_) => Vec::new(),
     }
 }
 

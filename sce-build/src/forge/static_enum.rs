@@ -863,6 +863,8 @@ impl AlgorithmWalk<'_, '_> {
                 cond,
                 cond_spelling,
             } => self.expect(cond, cond_spelling.as_ref(), &Slot::Scalar),
+            // docs/adr/0209, D2: no written document holds a static statement.
+            AlgorithmStmt::Static(_) => Ok(()),
         }
     }
 

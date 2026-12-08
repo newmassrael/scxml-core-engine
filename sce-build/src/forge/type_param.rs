@@ -30,7 +30,7 @@
 //! and the Interpreter lowers it as it lowers one.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -202,6 +202,13 @@ pub struct Parameters {
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     pub(crate) residual: Vec<crate::forge::check_once::Residual>,
+    /// The forms of a generic that holds a static statement, each as it was
+    /// read (docs/adr/0209, D5; `crate::forge::field_walk::check`): what each
+    /// form's imports pass is judged where the document's imports are read,
+    /// beside the document's own.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub(crate) forms: Vec<ParsedForge>,
 }
 
 impl Parameters {
@@ -416,7 +423,7 @@ fn required<'a>(
 
 /// A parameter's or an argument's `name`, held to the spelling a use writes
 /// after its sigil.
-fn read_name(
+pub(crate) fn read_name(
     node: &roxmltree::Node,
     element: &str,
     doc_name: &str,
@@ -507,27 +514,7 @@ pub(crate) fn read_parameters(
         let line = line_of(&node);
         match local {
             "type-param" => {
-                let mut classes = Vec::new();
-                for word in node.attribute("of").unwrap_or_default().split_whitespace() {
-                    let Some(class) = TypeClass::from_attr(word) else {
-                        return Err(located(
-                            &node,
-                            doc_name,
-                            ValidationError::InvalidAttribute {
-                                element: written,
-                                attr: "of".into(),
-                                value: word.to_string(),
-                                allowed: TypeClass::ALL
-                                    .iter()
-                                    .map(|class| class.as_attr().to_string())
-                                    .collect(),
-                            },
-                        ));
-                    };
-                    if !classes.contains(&class) {
-                        classes.push(class);
-                    }
-                }
+                let classes = read_classes(&node, &written, doc_name)?;
                 parameters.types.push(TypeParameter {
                     name,
                     classes,
@@ -535,26 +522,7 @@ pub(crate) fn read_parameters(
                 });
             }
             "bound-param" => {
-                let min = match node.attribute("min") {
-                    None => 1,
-                    Some(text) => match text.trim().parse::<u32>() {
-                        Ok(min) if min > 0 => min,
-                        _ => {
-                            return Err(located(
-                                &node,
-                                doc_name,
-                                ValidationError::AttributeRuleViolated {
-                                    element: written,
-                                    attr: "min".into(),
-                                    value: text.to_string(),
-                                    rule: "the fewest a bound parameter ranges over, a positive \
-                                           integer that fits in 32 bits (docs/adr/0166, D2)"
-                                        .into(),
-                                },
-                            ))
-                        }
-                    },
-                };
+                let min = read_min(&node, &written, doc_name)?;
                 parameters.bounds.push(BoundParameter { name, min, line });
             }
             _ => {
@@ -589,6 +557,103 @@ pub(crate) fn read_parameters(
         }
     }
     Ok(parameters)
+}
+
+/// The classes `node`, a `<sce:type-param>` a refusal names as `written`,
+/// declares by its `of` (D2), each once, in the order written. The one reader
+/// of a document's type parameters and of an arm's type variables
+/// (docs/adr/0209, D3).
+pub(crate) fn read_classes(
+    node: &roxmltree::Node,
+    written: &str,
+    doc_name: &str,
+) -> Result<Vec<TypeClass>, Located<ForgeError>> {
+    let mut classes = Vec::new();
+    for word in node.attribute("of").unwrap_or_default().split_whitespace() {
+        let Some(class) = TypeClass::from_attr(word) else {
+            return Err(located(
+                node,
+                doc_name,
+                ValidationError::InvalidAttribute {
+                    element: written.to_string(),
+                    attr: "of".into(),
+                    value: word.to_string(),
+                    allowed: TypeClass::ALL
+                        .iter()
+                        .map(|class| class.as_attr().to_string())
+                        .collect(),
+                },
+            ));
+        };
+        if !classes.contains(&class) {
+            classes.push(class);
+        }
+    }
+    Ok(classes)
+}
+
+/// The fewest `node`, a `<sce:bound-param>` a refusal names as `written`,
+/// ranges over (D2): its `min`, or 1. The one reader of a document's bound
+/// parameters and of an arm's bound variables (docs/adr/0209, D3).
+pub(crate) fn read_min(
+    node: &roxmltree::Node,
+    written: &str,
+    doc_name: &str,
+) -> Result<u32, Located<ForgeError>> {
+    match node.attribute("min") {
+        None => Ok(1),
+        Some(text) => match text.trim().parse::<u32>() {
+            Ok(min) if min > 0 => Ok(min),
+            _ => Err(located(
+                node,
+                doc_name,
+                ValidationError::AttributeRuleViolated {
+                    element: written.to_string(),
+                    attr: "min".into(),
+                    value: text.to_string(),
+                    rule: "the fewest a bound parameter ranges over, a positive integer that \
+                           fits in 32 bits (docs/adr/0166, D2)"
+                        .into(),
+                },
+            )),
+        },
+    }
+}
+
+/// Whether `node` is an arm of a `<sce:shape>`, a `<sce:when>`
+/// (docs/adr/0209, D3).
+pub(crate) fn is_arm(node: &roxmltree::Node) -> bool {
+    node.is_element()
+        && node.tag_name().namespace() == Some(SCE_NAMESPACE)
+        && node.tag_name().name() == "when"
+}
+
+/// What a use written in `arm` is held to (docs/adr/0209, D3): the
+/// document's `parameters` and the variables the arm declares, each by its
+/// name and its sort. Their classes and their `min` are the arm's reader's
+/// (`crate::forge::field_walk`), which also refuses a name declared twice.
+fn with_arm_variables(parameters: &Parameters, arm: &roxmltree::Node) -> Parameters {
+    let mut scope = parameters.clone();
+    for node in arm.children().filter(is_declaration) {
+        let Some(name) = node.attribute("name") else {
+            continue;
+        };
+        let line = line_of(&node);
+        match node.tag_name().name() {
+            "type-param" => scope.types.push(TypeParameter {
+                name: name.to_string(),
+                classes: Vec::new(),
+                line,
+            }),
+            "bound-param" => scope.bounds.push(BoundParameter {
+                name: name.to_string(),
+                min: 1,
+                line,
+            }),
+            _ => {}
+        }
+    }
+    scope
 }
 
 /// Whether `node` declares a parameter.
@@ -885,6 +950,11 @@ fn read_after<'t>(text: &'t str, prefix: &str) -> Vec<&'t str> {
 /// parameter has a use (`type-param/parameter-unused`), D1: a parameter no
 /// slot, type or call names would make an instance's identity hang on an
 /// argument that changes none of its values.
+///
+/// A use written in an arm of a `<sce:shape>` names a parameter of the
+/// document or a variable of that arm (docs/adr/0209, D3). A form of a generic
+/// that holds a static statement is a part of it, so a parameter another form
+/// names is not unused in it (D5 there): the whole generic is judged of that.
 pub(crate) fn hold_uses(
     root: &roxmltree::Node,
     parameters: &Parameters,
@@ -892,14 +962,21 @@ pub(crate) fn hold_uses(
     uses: Uses,
 ) -> Result<(), Located<ForgeError>> {
     let mut used: BTreeSet<String> = BTreeSet::new();
+    let mut arms: HashMap<roxmltree::NodeId, Parameters> = HashMap::new();
     for node in root.descendants().filter(roxmltree::Node::is_element) {
+        let scope: &Parameters = match node.ancestors().find(is_arm) {
+            Some(arm) => &*arms
+                .entry(arm.id())
+                .or_insert_with(|| with_arm_variables(parameters, &arm)),
+            None => parameters,
+        };
         let sce_element = node.tag_name().namespace() == Some(SCE_NAMESPACE);
         let local = node.tag_name().name();
         for attr in node.attributes() {
             let value = attr.value();
             let place = format!("<{local}> {}=\"{value}\"", attr.name());
             let mut met = |name: &str, sort: Sort| -> Result<(), Located<ForgeError>> {
-                match parameters.sort_of(name) {
+                match scope.sort_of(name) {
                     Some(declared) if declared == sort => {
                         used.insert(name.to_string());
                         Ok(())
@@ -928,7 +1005,7 @@ pub(crate) fn hold_uses(
             if holds_a_type && value.contains(['$', '+', '*', '/', '(']) {
                 if let Ok(ty) = WrittenType::read(value) {
                     for bound in ty.stated_bounds() {
-                        hold_expression(bound, parameters, &place)
+                        hold_expression(bound, scope, &place)
                             .map_err(|refused| located(&node, doc_name, refused))?;
                     }
                     for name in ty.type_params() {
@@ -944,7 +1021,7 @@ pub(crate) fn hold_uses(
             }
             if sce_element && local == "bound-arg" && attr.name() == "bound" {
                 if let Ok(bound) = Bound::read(value) {
-                    hold_expression(&bound, parameters, &place)
+                    hold_expression(&bound, scope, &place)
                         .map_err(|refused| located(&node, doc_name, refused))?;
                     for name in bound.parameters() {
                         met(name, Sort::Bound)?;
@@ -992,6 +1069,9 @@ pub(crate) fn hold_uses(
                 }
             }
         }
+    }
+    if crate::forge::field_walk::in_form() {
+        return Ok(());
     }
     if let Some((name, _, line)) = parameters
         .each()

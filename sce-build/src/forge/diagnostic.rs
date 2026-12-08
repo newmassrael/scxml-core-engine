@@ -3658,6 +3658,10 @@ pub enum DiagnosticCode {
     /// (docs/adr/0166, D6).
     #[serde(rename = "type-param/instance-name-collision")]
     TypeParamInstanceNameCollision,
+    /// Two arms of one `<sce:shape>` whose patterns some type has both of
+    /// (docs/adr/0209, D3).
+    #[serde(rename = "type-param/shape-arms-overlap")]
+    TypeParamShapeArmsOverlap,
     /// A bound written as an expression in a document that declares no
     /// bound parameter (docs/adr/0192, D1).
     #[serde(rename = "bound-expr/no-parameter")]
@@ -5283,6 +5287,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         // ADR 0166, D6: an instance's unit
         TypeParamUninstantiated,
         TypeParamInstanceNameCollision,
+        // ADR 0209: the static statements of a generic over a record
+        TypeParamShapeArmsOverlap,
         // ADR 0192: a bound written as an expression of bound parameters
         BoundExprNoParameter,
         BoundExprConstant,
@@ -5712,6 +5718,7 @@ impl DiagnosticCode {
             | TypeParamArgumentCycle => Some("ADR 0166 D3"),
             TypeParamInstanceBreaksItsGeneric => Some("ADR 0166 D5"),
             TypeParamUninstantiated | TypeParamInstanceNameCollision => Some("ADR 0166 D6"),
+            TypeParamShapeArmsOverlap => Some("ADR 0209 D3"),
             BoundExprNoParameter | BoundExprConstant => Some("ADR 0192 D1"),
             BoundExprNotComparable => Some("ADR 0192 D2"),
             BoundExprValueOutOfRange => Some("ADR 0192 D4"),
@@ -7271,6 +7278,7 @@ impl DiagnosticCode {
             | TypeParamInstanceBreaksItsGeneric
             | TypeParamUninstantiated
             | TypeParamInstanceNameCollision
+            | TypeParamShapeArmsOverlap
             | BoundExprNoParameter
             | BoundExprConstant
             | BoundExprNotComparable
@@ -8044,6 +8052,7 @@ impl DiagnosticCode {
             TypeParamInstanceBreaksItsGeneric => "type-param/instance-breaks-its-generic",
             TypeParamUninstantiated => "type-param/uninstantiated",
             TypeParamInstanceNameCollision => "type-param/instance-name-collision",
+            TypeParamShapeArmsOverlap => "type-param/shape-arms-overlap",
             BoundExprNoParameter => "bound-expr/no-parameter",
             BoundExprConstant => "bound-expr/constant",
             BoundExprNotComparable => "bound-expr/not-comparable",
@@ -10889,6 +10898,17 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: None,
             fix: None,
             key_fragments: vec![generic.clone(), arguments.clone(), rule.clone()],
+        },
+        // docs/adr/0209, D3: the later arm's pattern is `actual` and the
+        // earlier arm a related site; which of the two to narrow is the
+        // author's, so no fix.
+        ValidationError::ShapeArmsOverlap { first, second, .. } => DiagnosticPayload {
+            code: DiagnosticCode::TypeParamShapeArmsOverlap,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(second.clone()),
+            fix: None,
+            key_fragments: vec![first.clone(), second.clone()],
         },
         // docs/adr/0192, D1: `actual` is the expression in its normal form;
         // the repair (a number, or a parameter to declare) is the author's.
@@ -17127,6 +17147,18 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:238000a760fc14ef","code":"type-param/instance-name-collision","stage":"generate","spec":"ADR 0166 D6","message":"the instances /a/orset_union.scxml#T1_En6_uint64B13_merge_entries1024_ and /b/orset_union.scxml#T1_En6_uint64B13_merge_entries1024_ of one set both name their unit `orset_union_T1_En6_uint64B13_merge_entries1024_`, so one unit would stand for two documents: a unit is named by its generic's name and its arguments, so give one of the two generics another name (docs/adr/0166, D6)"}"#,
+            ),
+            (
+                // Two arms of one shape whose patterns some type has both of
+                // (docs/adr/0209, D3): the later arm's pattern is `actual`.
+                "type-param/shape-arms-overlap",
+                ValidationError::ShapeArmsOverlap {
+                    first: "$T".into(),
+                    second: "list<$E>[$N]".into(),
+                    both: "a list".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:81420ac9f757eae5","code":"type-param/shape-arms-overlap","stage":"validation","spec":"ADR 0209 D3","message":"<sce:when type=\"list<$E>[$N]\"> overlaps <sce:when type=\"$T\">, an arm of the same <sce:shape>: a list has both patterns, and a shape chooses the one arm a field's type has; narrow one of the two so that no type has both (docs/adr/0209, D3)","actual":"list<$E>[$N]"}"#,
             ),
             (
                 // A bound written as an expression in a document that declares
@@ -26209,6 +26241,9 @@ mod tests {
             | TypeParamInstanceBreaksItsGeneric
             | TypeParamUninstantiated
             | TypeParamInstanceNameCollision
+            // docs/adr/0209, D3: which of two arms to narrow is the author's:
+            // no candidate list.
+            | TypeParamShapeArmsOverlap
             // docs/adr/0192, D1 and D4: the repair is the author's (an expression
             // that names a parameter, a number, an argument in range): no
             // candidate list.
@@ -27235,6 +27270,7 @@ mod tests {
                 | TypeParamInstanceAsEvent | TypeParamArgumentCycle
                 | TypeParamInstanceBreaksItsGeneric
                 | TypeParamUninstantiated | TypeParamInstanceNameCollision
+                | TypeParamShapeArmsOverlap
                 | BoundExprNoParameter | BoundExprConstant
                 | BoundExprNotComparable | BoundExprValueOutOfRange
                 | MeshDeployRead | MeshDeployParse | MeshDeployUnsupportedVersion
@@ -27486,9 +27522,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            687,
+            688,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 687 distinct variants to match the DiagnosticCode \
+             expected 688 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -28517,6 +28553,9 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // statechart writes yet.
             | TypeParamUninstantiated
             | TypeParamInstanceNameCollision
+            // docs/adr/0209, D3: read on a generic algorithm, a forge
+            // document, which no anchored statechart writes.
+            | TypeParamShapeArmsOverlap
             // docs/adr/0192: read on forge documents and where a statechart's
             // imports are read, which no anchored statechart writes yet.
             | BoundExprNoParameter

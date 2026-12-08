@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  An item: a code and whether it is enabled. The element of the list
+  walk_record.scxml holds, and a record of fixed-width numbers and a bool
+  alone, so record_size.scxml and record_byte.scxml are each instantiated at
+  it (docs/adr/0209, D6).
+
+  Read by
+  sce-build/tests/a_generic_walks_the_fields_of_a_record_its_parameter_names.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="event-schema" name="walk_item" sce:event-name="walk.item">
+  <datamodel>
+    <data id="code" sce:type="uint16" sce:direction="in"/>
+    <data id="enabled" sce:type="bool" sce:direction="in"/>
+  </datamodel>
+</scxml>

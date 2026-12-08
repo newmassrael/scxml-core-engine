@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A record of fixed-width numbers and a bool alone, of every unsigned width:
+  what record_read.scxml is instantiated at (docs/adr/0209, D6), each field
+  given by the arm its type has, in the order the fields are declared here.
+
+  Read by
+  sce-build/tests/a_generic_walks_the_fields_of_a_record_its_parameter_names.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="event-schema" name="walk_flat" sce:event-name="walk.flat">
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="level" sce:type="uint8" sce:direction="in"/>
+    <data id="flag" sce:type="bool" sce:direction="in"/>
+    <data id="stamp" sce:type="uint64" sce:direction="in"/>
+    <data id="code" sce:type="uint16" sce:direction="in"/>
+  </datamodel>
+</scxml>

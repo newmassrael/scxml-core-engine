@@ -102,6 +102,16 @@ impl Reads {
                 args.iter().try_for_each(|arg| self.expr(&arg.expr))
             }
             AlgorithmStmt::Require { cond, .. } => self.expr(cond),
+            // docs/adr/0209, D2: a static statement reads what the statements
+            // it holds read, and a give its expression.
+            AlgorithmStmt::Static(held) => {
+                if let crate::forge::model::StaticStmt::Give { expr, .. } = held {
+                    self.expr(expr)?;
+                }
+                stmt.static_bodies()
+                    .into_iter()
+                    .try_for_each(|body| self.block(body))
+            }
         }
     }
 }

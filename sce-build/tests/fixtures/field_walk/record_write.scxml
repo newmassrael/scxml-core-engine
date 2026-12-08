@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The bytes of a record, generic in the record and in the most bytes it
+  writes (docs/adr/0209): the fields in the order the record's schema
+  declares them, each written by the arm its type has, with nothing between
+  them and nothing around them.
+
+    * an unsigned number of W bits: W / 8 bytes, least significant first;
+    * a bool: one byte, 1 or 0;
+    * a text: the count of its UTF-8 bytes, then the bytes;
+    * a list of records: the count of its elements, then each element by
+      these same rules, read a byte at a time through record_byte.scxml at
+      the element's record, record_size.scxml at it saying how many.
+
+  A count is written seven bits to a byte, least significant first, each
+  byte but the last with its high bit set.
+
+  A field of any other type has no arm, so a record that holds one is no
+  argument of this document (type-param/field-shape-unmatched, D3).
+
+  The document declares may-fail: record_byte.scxml does, and every
+  operation is checked where it runs.
+
+  Read by
+  sce-build/tests/a_generic_walks_the_fields_of_a_record_its_parameter_names.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="record_write" version="1.0">
+  <sce:type-param name="R" of="product"/>
+  <sce:bound-param name="N"/>
+  <sce:signature>
+    <sce:param name="value" type="$R"/>
+    <sce:return type="bytes[$N]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="bytes[$N]"/>
+    <sce:fields of="value" item="f" field-type="F">
+      <sce:shape of="$F">
+        <sce:when type="$W">
+          <sce:type-param name="W" of="unsigned"/>
+          <sce:var name="wide" type="uint64" init="f"/>
+          <sce:var name="shift" type="uint64" init="0"/>
+          <sce:while cond="shift &lt; _x.types.$W.bits">
+            <sce:var name="part" type="uint8" init="(wide &gt;&gt; shift) &amp; 255"/>
+            <sce:append target="out" expr="part"/>
+            <sce:assign target="shift" expr="shift + 8"/>
+          </sce:while>
+        </sce:when>
+        <sce:when type="bool">
+          <sce:var name="bit" type="uint8" init="f ? 1 : 0"/>
+          <sce:append target="out" expr="bit"/>
+        </sce:when>
+        <sce:when type="string">
+          <sce:var name="text_rest" type="uint64" init="len(f)"/>
+          <sce:while cond="text_rest &gt;= 128">
+            <sce:var name="text_low" type="uint8" init="(text_rest &amp; 127) | 128"/>
+            <sce:append target="out" expr="text_low"/>
+            <sce:assign target="text_rest" expr="text_rest &gt;&gt; 7"/>
+          </sce:while>
+          <sce:var name="text_last" type="uint8" init="text_rest &amp; 127"/>
+          <sce:append target="out" expr="text_last"/>
+          <sce:append target="out" expr="f"/>
+        </sce:when>
+        <sce:when type="list&lt;$E&gt;">
+          <sce:type-param name="E" of="product"/>
+          <sce:import kind="algorithm" src="record_size.scxml" as="elementSize">
+            <sce:type-arg name="R" type="$E"/>
+          </sce:import>
+          <sce:import kind="algorithm" src="record_byte.scxml" as="elementByte">
+            <sce:type-arg name="R" type="$E"/>
+          </sce:import>
+          <sce:var name="count_rest" type="uint64" init="len(f)"/>
+          <sce:while cond="count_rest &gt;= 128">
+            <sce:var name="count_low" type="uint8" init="(count_rest &amp; 127) | 128"/>
+            <sce:append target="out" expr="count_low"/>
+            <sce:assign target="count_rest" expr="count_rest &gt;&gt; 7"/>
+          </sce:while>
+          <sce:var name="count_last" type="uint8" init="count_rest &amp; 127"/>
+          <sce:append target="out" expr="count_last"/>
+          <sce:foreach item="e" in="f">
+            <sce:var name="size" type="uint64" init="elementSize(e)"/>
+            <sce:var name="j" type="uint64" init="0"/>
+            <sce:while cond="j &lt; size">
+              <sce:var name="element_part" type="uint8" init="elementByte(e, j)"/>
+              <sce:append target="out" expr="element_part"/>
+              <sce:assign target="j" expr="j + 1"/>
+            </sce:while>
+          </sce:foreach>
+        </sce:when>
+      </sce:shape>
+    </sce:fields>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>

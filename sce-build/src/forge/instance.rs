@@ -1235,6 +1235,28 @@ fn write(
         )
     })?;
     let root = document.root_element();
+    // docs/adr/0209, D6: an instance of a generic that holds a static
+    // statement is the statements its record makes. No instance writes
+    // them yet, so one is refused by name, at the generic's first static
+    // statement.
+    if crate::forge::field_walk::holds(&root) {
+        return Err(reached(
+            Located::<ForgeError>::new(
+                GenerateError::unsupported(format!(
+                    "`{}` holds a static statement (<sce:fields>, <sce:shape>, <sce:build>), \
+                     which an instance writes as the statements its record makes, and no \
+                     instance writes them yet ({})",
+                    generic.parsed.document.name(),
+                    crate::forge::field_walk::INSTANCE_LANDING
+                ))
+                .into(),
+                label.diagnostic_label,
+                crate::forge::field_walk::first_line(&root),
+                None,
+            ),
+            import,
+        ));
+    }
     let ns = root
         .lookup_prefix(SCE_NAMESPACE)
         .map_or_else(String::new, |prefix| format!("{prefix}:"));

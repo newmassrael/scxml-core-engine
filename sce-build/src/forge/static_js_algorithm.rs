@@ -1382,6 +1382,15 @@ impl Body<'_> {
                 self.read_descriptor(&element, &place)?;
                 format!("{map} = [];")
             }
+            // docs/adr/0209, D2: an instance holds the statements a static
+            // statement makes, so none reaches a lowering.
+            AlgorithmStmt::Static(_) => {
+                return Err(refusal(
+                    self.algorithm,
+                    "a static statement of a generic, which only an instance decides \
+                     (docs/adr/0209, D2),",
+                ))
+            }
             // The body goes on only where the condition holds, and fails
             // `precondition` where it does not (SCE_FORGE.md §3.4.1).
             AlgorithmStmt::Require { cond, .. } => format!(

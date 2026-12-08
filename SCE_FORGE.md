@@ -592,7 +592,50 @@ Each name is unique among the document's parameters, and each parameter is named
 
 Nothing else is granted: a value of a parameter's type is reached only through a class it holds, an algorithm parameter whose signature names its type, or a CBOR codec imported under `cbor`.
 
-**A record's fields** are decided by [ADR 0209](docs/adr/0209-a-generic-walks-the-fields-of-a-record-its-parameter-names-branches-on-each-fields-type-by-arms-judged-apart-and-each-instance-is-the-statements-its-record-makes.md). `product` is `record`'s predicate under a grant of another kind: a generic over `record` moves a record and cannot tell its fields, and one over `product` computes from them. Built so far: the class (step 2 of that record's order of work), which a parameter declares and an argument is held to, and which grants what `record` grants. `<sce:fields>` and `<sce:build>` are not elements of the grammar yet, and a body that writes one is refused where it is written (`validation/unsupported-kind`).
+**A record's fields** are decided by [ADR 0209](docs/adr/0209-a-generic-walks-the-fields-of-a-record-its-parameter-names-branches-on-each-fields-type-by-arms-judged-apart-and-each-instance-is-the-statements-its-record-makes.md). `product` is `record`'s predicate under a grant of another kind: a generic over `record` moves a record and cannot tell its fields, and one over `product` computes from them, by the static statements below. A static statement is one an instance decides and no lane meets. Built so far: the class (step 2 of that record's order of work), and the declaration (step 3): the statements, their rules of form, coherence, the check once of a generic that holds one, and the page such a document is rendered to. Until step 4 writes an instance as the statements its record makes, an import that names an instance of a generic that holds a static statement is refused by name (`generate/unsupported-feature`), at the generic's first static statement, reached from the import.
+
+```xml
+<sce:fields of="value" item="f" field-type="F">
+  <sce:shape of="$F">
+    <sce:when type="$W">
+      <sce:type-param name="W" of="unsigned"/>
+      <sce:assign target="total" expr="total + _x.types.$W.bits / 8"/>
+    </sce:when>
+    <sce:when type="bool">
+      <sce:assign target="total" expr="total + 1"/>
+    </sce:when>
+    <sce:when type="list&lt;$E&gt;">
+      <sce:type-param name="E" of="product"/>
+      <sce:import kind="algorithm" src="record_size.scxml" as="elementSize">
+        <sce:type-arg name="R" type="$E"/>
+      </sce:import>
+      <sce:foreach item="e" in="f">
+        <sce:var name="size" type="uint64" init="elementSize(e)"/>
+        <sce:assign target="total" expr="total + size"/>
+      </sce:foreach>
+    </sce:when>
+  </sce:shape>
+</sce:fields>
+```
+
+| Element | Stands | Holds |
+|---|---|---|
+| `<sce:fields of item field-type>`, a walk | in an algorithm's body at any depth of the ordinary statements, and in no other static statement | statements, and shapes over its field type; at least one statement |
+| `<sce:shape of="$F">` | in the body of a walk outside every arm, or as the one child of a build | `<sce:when>` arms and nothing else; at least one |
+| `<sce:when type="PATTERN">`, an arm | in a shape | its variables (`<sce:type-param>`, `<sce:bound-param>`), then its imports, then its statements |
+| `<sce:build name type="$R" field-type>` | in an algorithm's body, and in no other static statement | one shape and nothing else |
+| `<sce:give expr>` | at the top level of an arm of a build's shape | nothing |
+
+A rule of form broken is `validation/attribute-rule-violated` at the element that breaks it, with the rule; a child a shape does not take is `validation/unexpected-child-element`, and a walk or a shape that holds nothing `validation/empty-collection`.
+
+- **A walk reads a view.** `of` names a parameter of the signature declared `$R`, `R` a type parameter of the document that holds `product`; a local, a field and an expression are no subject. `item` names the field's value and `field-type` its type; each is declared once in the document, among its values and among its parameters. The item is read only inside an arm of a shape over the walk's field type, where its type is known, and the field type stands only as the `of` of such a shape.
+- **A shape chooses the arm whose pattern the field's type has.** `of` is the field type of the walk or the build the shape stands in. An arm's variables are its own: declared as its first children, each new to the document and each written in the arm's pattern, and named by the arm's statements and imports as a document names its parameters (a use in another arm is `type-param/unknown-parameter`). An arm declares no algorithm parameter.
+- **A pattern** is a type of the one grammar written over the arm's variables: `$W`, a scalar keyword, a decimal, `string`, `bytes`, `optional<P>`, `list<P>`. A bracket is absent, which takes any bound, or a number, or one bound variable of the arm alone (`[$B]`); it states no lower count and no expression. A pattern names no document (a record, a union or an enum is taken by a variable whose classes it holds), no parameter of the document, no map and no set.
+- **An arm's imports** follow its declarations and pass arguments written in the arm's variables and the document's parameters; this is how a field's type becomes a type argument, the same generic at `$E` for a nested record among them. An arm's alias is none of the document's (`validation/duplicate-id`), and an arm's import holds no `<sce:variant-dispatch>` and no `<sce:flag-bind>`.
+- **Coherence.** No type has the patterns of two arms of one shape (`type-param/shape-arms-overlap`, at the second arm, the first a related site). It is decided by the patterns alone: a variable stands for the forms its classes admit (`unsigned` the four unsigned widths, `product` a record, no class every form), two patterns of one constructor overlap where their parts do, and a bound overlaps another unless both are numbers and differ. There is no order among arms and no arm of last resort.
+- **A build makes a record by its fields.** `type` is `$R`, `R` of `product`, and `name` is declared once in the document. Each arm of its shape holds exactly one `<sce:give expr>`, at the arm's top level, so every field is given exactly once by the shape of the statement. Inside the build `name` is not read; after it `name` is a value of `$R`.
+
+**Checked form by form.** A generic that holds a static statement is checked once as its forms are: the skeleton, the document with every shape left out, and one form per arm, the arm's statements in place with its variables and imports among the document's, the walk's item a parameter of the pattern's type (one that states the bound of a list or an optional value read as of any length, as a parameter reads its argument, §4.12), a give a local of the pattern's type, and a build's record a parameter of `$R`. Each form is read and judged as a generic is and keeps every node on its row, so a refusal of a form is the generic's, on the generic's line: `type-param/class-not-held` for an operation no class of the arm's variable grants, `type-param/argument-outside-class` for an argument an arm's import passes, where the generic's imports are read. A parameter is used where any form names it (`type-param/parameter-unused` is judged of the whole document). A parameter a walk reads or a build gives meets neither condition of data independence (ADR 0166, D7).
 
 **An import passes the arguments.**
 

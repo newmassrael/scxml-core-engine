@@ -39346,7 +39346,9 @@ fn swift_algorithm_unlowered(m: &AlgorithmModel, imports: &[SwiftImport]) -> Opt
             // declaration has already held to a list Swift lowers.
             | AlgorithmStmt::Append { .. }
             // A precondition of a may-fail body, thrown as `AlgorithmError.precondition`.
-            | AlgorithmStmt::Require { .. } => None,
+            | AlgorithmStmt::Require { .. }
+            // docs/adr/0209, D2: no lane meets a static statement.
+            | AlgorithmStmt::Static(_) => None,
             // A statement of a map or a set, which no Swift algorithm holds
             // (docs/adr/0108, D10).
             AlgorithmStmt::Put { target, .. }
@@ -47634,7 +47636,9 @@ fn record_locals(
                 | AlgorithmStmt::Clear { .. }
                 | AlgorithmStmt::Return { .. }
                 | AlgorithmStmt::Call { .. }
-                | AlgorithmStmt::Require { .. } => {}
+                | AlgorithmStmt::Require { .. }
+                // docs/adr/0209, D2: no lane meets a static statement.
+                | AlgorithmStmt::Static(_) => {}
             }
         }
     }
@@ -47688,7 +47692,9 @@ fn optional_locals(body: &[AlgorithmStmt]) -> Vec<(&str, &AlgorithmValueType)> {
                 | AlgorithmStmt::Clear { .. }
                 | AlgorithmStmt::Return { .. }
                 | AlgorithmStmt::Call { .. }
-                | AlgorithmStmt::Require { .. } => {}
+                | AlgorithmStmt::Require { .. }
+                // docs/adr/0209, D2: no lane meets a static statement.
+                | AlgorithmStmt::Static(_) => {}
             }
         }
     }
@@ -47908,7 +47914,9 @@ fn collect_bc_foreach_member_types(
             | AlgorithmStmt::Clear { .. }
             | AlgorithmStmt::Return { .. }
             | AlgorithmStmt::Call { .. }
-            | AlgorithmStmt::Require { .. } => {}
+            | AlgorithmStmt::Require { .. }
+            // docs/adr/0209, D2: no lane meets a static statement.
+            | AlgorithmStmt::Static(_) => {}
         }
     }
 }
@@ -48057,7 +48065,9 @@ fn collect_append_buffers(
             | AlgorithmStmt::Clear { .. }
             | AlgorithmStmt::Return { .. }
             | AlgorithmStmt::Call { .. }
-            | AlgorithmStmt::Require { .. } => {}
+            | AlgorithmStmt::Require { .. }
+            // docs/adr/0209, D2: no lane meets a static statement.
+            | AlgorithmStmt::Static(_) => {}
         }
     }
 }
@@ -48619,7 +48629,9 @@ fn collect_algorithm_assigned_roots(
             | AlgorithmStmt::UnionCopied { .. }
             | AlgorithmStmt::Return { .. }
             | AlgorithmStmt::Call { .. }
-            | AlgorithmStmt::Require { .. } => {}
+            | AlgorithmStmt::Require { .. }
+            // docs/adr/0209, D2: no lane meets a static statement.
+            | AlgorithmStmt::Static(_) => {}
         }
     }
 }
@@ -49333,7 +49345,8 @@ fn c11_algorithm_map_write(
         | AlgorithmStmt::Foreach { .. }
         | AlgorithmStmt::Return { .. }
         | AlgorithmStmt::Call { .. }
-        | AlgorithmStmt::Require { .. } => {
+        | AlgorithmStmt::Require { .. }
+        | AlgorithmStmt::Static(_) => {
             return Err(GenerateError::InvalidConfig(
                 "a statement that writes no map reached the writer of a map".into(),
             )
@@ -49852,7 +49865,8 @@ fn lower_rust_map_stmt(
         | AlgorithmStmt::While { .. }
         | AlgorithmStmt::Return { .. }
         | AlgorithmStmt::Call { .. }
-        | AlgorithmStmt::Require { .. } => {
+        | AlgorithmStmt::Require { .. }
+        | AlgorithmStmt::Static(_) => {
             return Err(pipeline(
                 "a statement that is no put, remove, clear or walk of a map reached the \
                  lowering of one"
@@ -51302,6 +51316,14 @@ fn lower_algorithm_stmt(
                     out.push_str(&block_close);
                 }
             }
+        }
+        // docs/adr/0209, D2: an instance holds the statements a static
+        // statement makes, so none reaches a lowering.
+        AlgorithmStmt::Static(_) => {
+            return Err(GenerateError::InvalidConfig(
+                crate::forge::model::NO_LANE_MEETS_A_STATIC_STATEMENT.into(),
+            )
+            .into())
         }
         // SCE_FORGE.md §3.4.1: an `if` on the negated condition whose one
         // statement returns the `precondition` failure — the condition

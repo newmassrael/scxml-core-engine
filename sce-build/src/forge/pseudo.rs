@@ -206,6 +206,23 @@
 //!     call <target>
 //!     call <target>:
 //!       arg <expr>
+//!     fields <item> in <parameter> field-type <name>:
+//!       <stmt>...
+//!     shape $<name>:
+//!       when <pattern>:
+//!         type-param <name>[: <class>...]
+//!         bound-param <name> min <n>
+//!         import <alias>: <kind> <src>
+//!           member <name>
+//!           type-arg <name>: <type>
+//!           bound-arg <name>: <bound>
+//!           algorithm-arg <name>: <alias>
+//!         <stmt>...
+//!     build <name>: <type> field-type <name>:
+//!       shape $<name>:
+//!         when <pattern>:
+//!           <stmt>...
+//!           give <expr>
 //!     test <hex> -> (bool|uint|int) <literal> @line <n>
 //!
 //!   procedure <name> initial <state>
@@ -1535,6 +1552,7 @@ fn render_stmt(stmt: &AlgorithmStmt, out: &mut Out<'_>) {
             Part::Word(Word::Require),
             Part::Text(text(cond).into_owned()),
         ]),
+        AlgorithmStmt::Static(statement) => render_static(statement, out),
         AlgorithmStmt::Call { target, args, .. } => {
             // One argument per line. Joined with `, ` they were several
             // free-text values on one line, and an argument containing
@@ -1563,6 +1581,168 @@ fn render_stmt(stmt: &AlgorithmStmt, out: &mut Out<'_>) {
             }
         }
     }
+}
+
+/// A static statement of a generic over a `product` record (docs/adr/0209):
+/// a walk over a record's fields, a shape and its arms, a build and a give.
+/// The opener of each block names its word, so a shape that closes blocks
+/// can write the close.
+///
+/// A head is told from an assignment to a local of its word's name by what
+/// no assignment writes: the clauses of a walk and of a build, a shape's
+/// `$`, and a give's expression, which begins with no `=`.
+fn render_static(statement: &crate::forge::model::StaticStmt, out: &mut Out<'_>) {
+    use crate::forge::model::StaticStmt;
+    match statement {
+        StaticStmt::Fields {
+            of,
+            item,
+            field_type,
+            body,
+        } => {
+            out.line_of(vec![
+                Part::Word(Word::Fields),
+                Part::Text(text(item).into_owned()),
+                Part::Word(Word::In),
+                Part::Text(text(of).into_owned()),
+                Part::Word(Word::FieldType),
+                Part::Text(text(field_type).into_owned()),
+                Part::Glued(":".into()),
+            ]);
+            out.nested(|out| {
+                for s in body {
+                    render_stmt(s, out);
+                }
+            });
+        }
+        StaticStmt::Shape { of, arms } => {
+            out.line_of(vec![
+                Part::Word(Word::Shape),
+                Part::Text(format!("${}", text(of))),
+                Part::Glued(":".into()),
+            ]);
+            out.nested(|out| {
+                for arm in arms {
+                    render_arm(arm, out);
+                }
+            });
+        }
+        StaticStmt::Build {
+            name,
+            ty,
+            field_type,
+            body,
+        } => {
+            out.line_of(vec![
+                Part::Word(Word::Build),
+                Part::Text(format!("{}: {}", text(name), ty.as_attr())),
+                Part::Word(Word::FieldType),
+                Part::Text(text(field_type).into_owned()),
+                Part::Glued(":".into()),
+            ]);
+            out.nested(|out| {
+                for s in body {
+                    render_stmt(s, out);
+                }
+            });
+        }
+        StaticStmt::Give { expr, .. } => out.line_of(vec![
+            Part::Word(Word::Give),
+            Part::Text(text(expr).into_owned()),
+        ]),
+    }
+}
+
+/// One arm of a shape (docs/adr/0209, D3): its pattern, then, nested under
+/// it, the variables the pattern is written over, the arm's imports and its
+/// statements, in the order a document writes them.
+fn render_arm(arm: &crate::forge::model::ShapeArm, out: &mut Out<'_>) {
+    out.line_of(vec![
+        Part::Word(Word::When),
+        Part::Text(arm.pattern.as_attr()),
+        Part::Glued(":".into()),
+    ]);
+    out.nested(|out| {
+        for variable in &arm.types {
+            let classes: Vec<&str> = variable
+                .classes
+                .iter()
+                .map(|class| class.as_attr())
+                .collect();
+            let declared = if classes.is_empty() {
+                text(&variable.name).into_owned()
+            } else {
+                format!("{}: {}", text(&variable.name), classes.join(" "))
+            };
+            out.line_of(vec![Part::Word(Word::TypeParam), Part::Text(declared)]);
+        }
+        for variable in &arm.bounds {
+            out.line_of(vec![
+                Part::Word(Word::BoundParam),
+                Part::Text(format!("{} min {}", text(&variable.name), variable.min)),
+            ]);
+        }
+        for import in &arm.imports {
+            render_arm_import(import, out);
+        }
+        for s in &arm.body {
+            render_stmt(s, out);
+        }
+    });
+}
+
+/// An import an arm of a shape holds (docs/adr/0209, D3): its alias, its
+/// kind and its source, then the member it names and the arguments it
+/// passes. An arm's import carries nothing else
+/// (`crate::forge::field_walk`), so this is the whole of it.
+fn render_arm_import(import: &crate::forge::model::ForgeImport, out: &mut Out<'_>) {
+    out.line_of(vec![
+        Part::Word(Word::Import),
+        Part::Text(format!(
+            "{}: {} {}",
+            text(&import.alias),
+            import.kind.as_attr(),
+            word(&import.src)
+        )),
+    ]);
+    out.nested(|out| {
+        if let Some(member) = &import.member {
+            out.line_of(vec![Part::Word(Word::Member), Part::Text(word(member))]);
+        }
+        for argument in &import.arguments.types {
+            out.line_of(vec![
+                Part::Word(Word::TypeArg),
+                Part::Text(format!(
+                    "{}: {}",
+                    text(&argument.name),
+                    argument.ty.as_attr()
+                )),
+            ]);
+        }
+        for argument in &import.arguments.bounds {
+            // A bound written alone, as `<sce:bound-arg bound>` writes it:
+            // the bracket's text without the bracket.
+            let bracket = argument.bound.to_string();
+            let written = bracket
+                .strip_prefix('[')
+                .and_then(|rest| rest.strip_suffix(']'))
+                .unwrap_or(&bracket);
+            out.line_of(vec![
+                Part::Word(Word::BoundArg),
+                Part::Text(format!("{}: {written}", text(&argument.name))),
+            ]);
+        }
+        for argument in &import.arguments.algorithms {
+            out.line_of(vec![
+                Part::Word(Word::AlgorithmArg),
+                Part::Text(format!(
+                    "{}: {}",
+                    text(&argument.name),
+                    text(&argument.alias)
+                )),
+            ]);
+        }
+    });
 }
 
 fn render_test_vector(tv: &TestVector, out: &mut Out<'_>) {
