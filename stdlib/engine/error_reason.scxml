@@ -6,11 +6,14 @@
   `error.communication` (docs/adr/0106, #111). The declared name is the
   `reason` of the event's `_event.data` (SCE_MESH.md section 10.7.1), every
   engine reads it through the generated enum's declared-name accessor, and the
-  catalogue of section 16.7 is the communication half of this list: one
-  vocabulary, spelled one way, on every engine and in the Mesh.
+  catalogue of section 16.7 is rows of the communication half of this list:
+  one vocabulary, spelled one way, on every engine and in the Mesh.
 
   The numbers say which event a reason is raised as: 1 to 63 `error.execution`,
-  64 to 127 `error.communication`.
+  64 to 127 `error.communication`. Within the communication half, 66 onward
+  are the rows of the Mesh catalogue, in its order, and 112 onward what a
+  `<send type="sce:link">` failed by (docs/adr/0111, D3), so a row added to
+  either takes the next number of its own run.
 
   error.execution:
   - `expressionFailed`: an expression did not evaluate (an `expr`, a
@@ -55,7 +58,15 @@
   - `targetUnreachable`: a `<send>` names a session, an invocation or a parent
     this processor cannot reach, or no target at all;
   - `httpTargetInvalid`: a BasicHTTP `<send>` has no http(s) target to post to;
-  - the rest are SCE_MESH.md section 16.7, row by row.
+  - `transportUnavailable` to `outcomeUnknown` are SCE_MESH.md section 16.7,
+    row by row;
+  - `staleLink`, `poolExhausted`, `pastLimit` and `encodeRefused` are what a
+    `<send type="sce:link">` failed by, each named as the outcome of
+    `sce:std/link/tx_outcome.scxml` it is: the handle names no instance the
+    machine holds, the link's transmit pool had no free slot, the encoding
+    passes the frame the instance carries, and the codec cannot write the
+    value. A frame the link's driver did not send is `backpressureDrop` where
+    it dropped it under its policy and `sendFailed` where its send failed.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="enum" name="error_reason" sce:underlying-type="uint8">
@@ -101,6 +112,10 @@
       <sce:variant name="causalViewMismatch" value="83"/>
       <sce:variant name="responseUnauthenticated" value="84"/>
       <sce:variant name="outcomeUnknown" value="85"/>
+      <sce:variant name="staleLink" value="112"/>
+      <sce:variant name="poolExhausted" value="113"/>
+      <sce:variant name="pastLimit" value="114"/>
+      <sce:variant name="encodeRefused" value="115"/>
     </data>
   </datamodel>
 </scxml>

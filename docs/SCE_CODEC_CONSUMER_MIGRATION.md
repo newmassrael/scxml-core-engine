@@ -6318,3 +6318,17 @@ Landing: the commit that adds this section. A machine that imports no link whose
 - **A Rust machine holds the event's type and is never told it**, since the inbox its coupling posts into takes every
   event. A Rust crate that builds `sce_build`'s `LinkKind` field by field names one more field,
   `backpressure_event`, and `apis/forge-ast.v1.schema.json` has the property.
+
+## The engine vocabulary names what a send over a link failed by (ADR 0111, D3)
+
+Landing: the commit that adds this section. `stdlib/engine/error_reason.scxml` gains four communication codes, so
+every runtime tree generated from it is regenerated (`regen-runtime-rust`, `-cpp`, `-c`, `-go`, `-kotlin`, `-python`,
+`-swift`), and so is every committed tree whose source hash covers the standard library.
+
+- **The `ErrorReason` of every engine has four members more**: `staleLink` (112), `poolExhausted` (113), `pastLimit`
+  (114) and `encodeRefused` (115), each a communication code named as the outcome of `sce:std/link/tx_outcome.scxml`
+  it is. A `match` or `switch` over the vocabulary that must be exhaustive names them.
+- **The communication half is numbered in two runs.** 66 onward stay the rows of SCE_MESH.md section 16.7, in its
+  order, and 112 onward are what a `<send type="sce:link">` failed by, so a row added to either takes the next number
+  of its own run. The C++ `kReasonCodeTable` holds the Mesh rows alone, as before.
+- **No engine raises one of the four until a machine sends over a link**, which the sections below describe.
