@@ -5725,6 +5725,28 @@ pub struct ForgeImport {
     pub requires: Option<crate::presence_condition::CanonicalCondition>,
 }
 
+impl ForgeImport {
+    /// An import of the document `src` of the kind `kind` under `alias`, as
+    /// `<sce:import kind=".." src=".." as=".."/>` writes it and nothing more:
+    /// how the build names a document no document imports, a standard seam a
+    /// host feature is the call of among them
+    /// (`crate::forge::seam_call::read_standard`).
+    pub(crate) fn written(kind: ForgeKind, src: &str, alias: &str) -> Self {
+        Self {
+            src: src.to_string(),
+            kind,
+            alias: alias.to_string(),
+            member: None,
+            line: None,
+            embed_dispatch: None,
+            flag_binds: Vec::new(),
+            arguments: crate::forge::type_param::Arguments::default(),
+            presence: None,
+            requires: None,
+        }
+    }
+}
+
 /// RFC §synth-5-B variant-dispatch — parent-side declaration
 /// of which of its own flags drives an imported variant codec's arm
 /// dispatch. Attached to a `ForgeImport` via the `<sce:variant-dispatch>`

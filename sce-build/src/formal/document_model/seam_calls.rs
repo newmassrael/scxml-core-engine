@@ -21,13 +21,22 @@
 //! answers, and its breach is answered as the runtime answers it
 //! (`error.seam.contract`).
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use crate::filters::to_pascal_case;
 use crate::forge::error::ForgeError;
+use crate::forge::model::SceType;
 use crate::forge::seam::Enumeration;
-use crate::forge::seam_call::{SeamCallInvoke, CONTRACT_EVENT, RESULT_FIELD, TIMEOUT_EVENT};
-use crate::model::{Invoke, Param};
+use crate::forge::seam_call::{
+    read_standard, ImportedSeam, SeamCallInvoke, CONTRACT_EVENT, RESULT_FIELD, TIMEOUT_EVENT,
+};
+use crate::forge::standard_host::{
+    standard_seam, StandardSeam, ERROR_FIELD, OUTCOME_FIELD, REFUSAL_CODE,
+};
+use crate::forge::value_type::ValueType;
+use crate::host_processor_analyzer::HOST_INVOKE_DEADLINE_PARAM;
+use crate::model::{Invoke, Param, UnsupportedInvokeInfo};
 
 use super::super::seam_model::{CallClause, CallContract, CallPlaces, CallReader};
 use super::super::static_terms::{self, Computation, Printed, Printer};
@@ -53,13 +62,150 @@ const DONE: &str = "done";
 const BREACH: &str = "contract";
 const LATE: &str = "timeout";
 
+/// What the alias of the standard seam a host feature is the call of begins
+/// with, before the seam's name (`host_mac`): the field of `services` the
+/// seam's state is held in, shared by every invocation of a feature the seam
+/// states, so a function of its world answers them alike (docs/adr/0170, the
+/// amendment of 2026-12-09).
+const HOST_ALIAS_PREFIX: &str = "host_";
+
 /// A call of a seam the document makes: the state that makes it, its id, the
-/// `<param>`s it writes and what it calls.
+/// `<param>`s it writes and what it calls, and the host feature it stands
+/// for where it is a host-run invocation of one a standard seam states.
 struct Site<'m> {
     state: &'m str,
     id: &'m str,
     params: &'m [Param],
-    call: &'m SeamCallInvoke,
+    call: Cow<'m, SeamCallInvoke>,
+    host: Option<HostCall>,
+}
+
+/// A host-run invocation read as the call of the standard seam that states
+/// its feature (docs/adr/0170, the amendment of 2026-12-09): the feature, and
+/// the variants of the outcome the seam's record answers, in the order the
+/// enumeration declares them, once the seam is read.
+struct HostCall {
+    standard: &'static StandardSeam,
+    variants: Vec<String>,
+}
+
+/// The operation of a standard seam a host feature's invocation is the call
+/// of, as the call reads it: its parameters, each in the type a call carries
+/// it in, the fields of the record it answers, and the variants of that
+/// record's outcome, in the order the enumeration declares them.
+struct HostOperation {
+    params: Vec<(String, ValueType)>,
+    fields: Vec<(String, ValueType)>,
+    variants: Vec<String>,
+}
+
+/// The operation of the standard seam `seam` that `standard` names
+/// ([`HostOperation`]), or why the call cannot read it: the seam declares no
+/// such operation, a parameter is a handle, or the operation answers no record
+/// whose outcome is an enumeration of the seam.
+fn host_operation(seam: &ImportedSeam, standard: &StandardSeam) -> Result<HostOperation, String> {
+    let Some(op) = seam
+        .seam
+        .operations
+        .iter()
+        .find(|op| op.name == standard.operation)
+    else {
+        return Err(format!(
+            "the standard seam `{}` declares no operation `{}`",
+            standard.seam, standard.operation
+        ));
+    };
+    let mut params = Vec::with_capacity(op.params.len());
+    for param in &op.params {
+        let Some(ty) = param.sce_type.value() else {
+            return Err(format!(
+                "the parameter `{}` of `{}` of the standard seam `{}` is a handle, which \
+                 no host is given",
+                param.name, standard.operation, standard.seam
+            ));
+        };
+        params.push((param.name.clone(), ty.clone()));
+    }
+    let record = op
+        .result
+        .as_ref()
+        .and_then(|result| result.record_alias())
+        .and_then(|alias| seam.records.get(alias));
+    let variants = record.and_then(|record| {
+        record.fields.iter().find_map(|(name, ty)| match ty {
+            ValueType::Scalar(SceType::Enum(reference)) if name == OUTCOME_FIELD => {
+                seam.enums.get(&reference.alias).map(|held| {
+                    held.model
+                        .variants
+                        .iter()
+                        .map(|variant| variant.name.clone())
+                        .collect::<Vec<String>>()
+                })
+            }
+            _ => None,
+        })
+    });
+    let (Some(record), Some(variants)) = (record, variants) else {
+        return Err(format!(
+            "`{}` of the standard seam `{}` answers no record of an outcome `{OUTCOME_FIELD}` \
+             the seam enumerates",
+            standard.operation, standard.seam
+        ));
+    };
+    Ok(HostOperation {
+        params,
+        fields: record.fields.clone(),
+        variants,
+    })
+}
+
+/// The standard seam whose operation the host-run invocation `info` is the
+/// call of (docs/adr/0170, the amendment of 2026-12-09), or why the model reads
+/// it as the call of none: no standard seam states its feature, or it writes
+/// what the call does not carry. A host that verifies and decodes a payload
+/// into a record (`sce:payload`) answers a record the seam does not, since the
+/// seam answers the payload's bytes; a deadline (`_sce_deadline_ms`) is the
+/// engine's and ends a start with `error.invoke.<id>`, an end no call of a seam
+/// has; and the other attributes give the host what no parameter of the
+/// operation is.
+pub(super) fn host_seam(info: &UnsupportedInvokeInfo) -> Result<&'static StandardSeam, String> {
+    let Some(standard) = standard_seam(&info.invoke_type) else {
+        return Err("no standard seam states the feature".to_string());
+    };
+    if !info.payload_schema.is_empty() {
+        return Err(format!(
+            "it names sce:payload, the record the host decodes the verified payload into, and \
+             the seam `{}` answers the payload's bytes",
+            standard.seam
+        ));
+    }
+    if info
+        .base
+        .params
+        .iter()
+        .any(|param| param.name == HOST_INVOKE_DEADLINE_PARAM)
+    {
+        return Err(format!(
+            "it gives `{HOST_INVOKE_DEADLINE_PARAM}`, the engine's deadline, which ends a start \
+             as error.invoke.<id>, an end no call of a seam has"
+        ));
+    }
+    for (written, attribute) in [
+        (&info.src, "src"),
+        (&info.srcexpr, "srcexpr"),
+        (&info.namelist, "namelist"),
+        (&info.content, "<content>"),
+        (&info.contentexpr, "<content expr>"),
+        (&info.base.idlocation, "idlocation"),
+    ] {
+        if !written.trim().is_empty() {
+            return Err(format!(
+                "it writes {attribute}, which no parameter of `{}` of the seam `{}` is",
+                standard.operation, standard.seam
+            ));
+        }
+    }
+    Ok(standard)
 }
 
 /// A seam the document calls, as its calls read it: its reader, the prefix
@@ -106,11 +252,25 @@ struct CallText<'a> {
     breach: Option<String>,
     /// What a computation of an argument that fails raises.
     errors: String,
+    /// The outcome of a host feature's call that is its refusal, where the
+    /// call is one ([`HostRefusal`]).
+    refusal: Option<HostRefusal>,
+}
+
+/// The outcome of a host feature's call that is its refusal
+/// (docs/SCE_HOST_FEATURES.md, section 1): `test`, which holds of it, raises
+/// `raises` on the internal queue and puts no completion on the external one,
+/// as the engine raises error.execution where the host would not start the
+/// operation.
+struct HostRefusal {
+    test: String,
+    raises: String,
 }
 
 impl<'m> Writer<'m> {
     /// The calls of seams the document makes, in document order: each
-    /// `<invoke type="sce:seam">` of each state of the tables' order.
+    /// `<invoke type="sce:seam">` of each state of the tables' order, and each
+    /// host-run invocation of a feature a standard seam states ([`host_seam`]).
     fn seam_sites(&self) -> Vec<Site<'m>> {
         let model = self.model;
         let mut sites = Vec::new();
@@ -119,19 +279,145 @@ impl<'m> Writer<'m> {
                 continue;
             };
             for invoke in &held.invokes {
-                if let Invoke::Unsupported(info) = invoke {
-                    if let Some(call) = info.seam_call.as_deref() {
-                        sites.push(Site {
-                            state: state.as_str(),
-                            id: info.base.invoke_id.as_str(),
-                            params: &info.base.params,
-                            call,
-                        });
-                    }
-                }
+                let Invoke::Unsupported(info) = invoke else {
+                    continue;
+                };
+                let (call, host) = match info.seam_call.as_deref() {
+                    Some(call) => (Cow::Borrowed(call), None),
+                    // A host feature a standard seam states is the call of
+                    // the seam's operation, completed where the seam is read
+                    // (`Self::host_seams`); one that is not was refused
+                    // ([`Writer::whole_document`]).
+                    None => match host_seam(info) {
+                        Ok(standard) => (
+                            Cow::Owned(SeamCallInvoke {
+                                operation: standard.operation.to_string(),
+                                ..SeamCallInvoke::default()
+                            }),
+                            Some(HostCall {
+                                standard,
+                                variants: Vec::new(),
+                            }),
+                        ),
+                        Err(_) => continue,
+                    },
+                };
+                sites.push(Site {
+                    state: state.as_str(),
+                    id: info.base.invoke_id.as_str(),
+                    params: &info.base.params,
+                    call,
+                    host,
+                });
             }
         }
         sites
+    }
+
+    /// The standard seams the host-run invocations among `sites` are the
+    /// calls of, each read once and held under [`HOST_ALIAS_PREFIX`] and its
+    /// name, and each such site completed from the seam's operation: its
+    /// parameters, the fields of the record it answers and the variants of
+    /// that record's outcome. A site whose seam cannot be read, whose alias a
+    /// seam the document imports holds, or whose operation answers no record
+    /// of an outcome is refused and dropped.
+    fn host_seams(&mut self, sites: &mut Vec<Site<'m>>) -> BTreeMap<String, ImportedSeam> {
+        let model = self.model;
+        let mut read: BTreeMap<String, Option<ImportedSeam>> = BTreeMap::new();
+        let mut kept = Vec::with_capacity(sites.len());
+        for mut site in std::mem::take(sites) {
+            let Some(standard) = site.host.as_ref().map(|host| host.standard) else {
+                kept.push(site);
+                continue;
+            };
+            let name = standard
+                .seam
+                .rsplit('/')
+                .next()
+                .unwrap_or(standard.seam)
+                .trim_end_matches(".scxml");
+            let alias = format!("{HOST_ALIAS_PREFIX}{name}");
+            let place = format!("the <invoke> `{}` of state `{}`", site.id, site.state);
+            if model.imported_seams.contains_key(&alias) {
+                self.refuse(
+                    place,
+                    Construct::SeamCall(format!(
+                        "the document imports a seam as `{alias}`, the name the model holds \
+                         the standard seam `{}` under",
+                        standard.seam
+                    )),
+                );
+                continue;
+            }
+            let seam = read.entry(alias.clone()).or_insert_with(|| {
+                match read_standard(standard.seam, &alias, standard.seam) {
+                    Ok(seam) => Some(seam),
+                    Err(error) => {
+                        self.refuse(
+                            format!("the seam `{}`", standard.seam),
+                            Construct::SeamCall(error.to_string()),
+                        );
+                        None
+                    }
+                }
+            });
+            let Some(seam) = seam.as_ref() else {
+                // The seam's own refusal names it.
+                continue;
+            };
+            match host_operation(seam, standard) {
+                Ok(operation) => {
+                    let call = site.call.to_mut();
+                    call.alias = alias;
+                    call.seam = seam.seam.name.clone();
+                    call.params = operation.params;
+                    call.result_fields = operation.fields;
+                    site.host = Some(HostCall {
+                        standard,
+                        variants: operation.variants,
+                    });
+                    kept.push(site);
+                }
+                Err(why) => self.refuse(place, Construct::SeamCall(why)),
+            }
+        }
+        *sites = kept;
+        read.into_iter()
+            .filter_map(|(alias, seam)| seam.map(|seam| (alias, seam)))
+            .collect()
+    }
+
+    /// The data of the completion of the host feature's call `call`: the
+    /// host's result, whose `error` is the empty text where the outcome is
+    /// the feature's success and the outcome's name where it is any other
+    /// (docs/SCE_HOST_FEATURES.md, section 1), and whose every other field is
+    /// the record's.
+    fn host_completion(&mut self, call: &SeamCallInvoke, host: &HostCall) -> String {
+        let mut arms = Vec::with_capacity(host.variants.len());
+        for variant in &host.variants {
+            let code = if variant == host.standard.success {
+                ""
+            } else {
+                variant.as_str()
+            };
+            arms.push(format!(
+                "o.result.{OUTCOME_FIELD} = {} -> {}",
+                tla_string(variant),
+                static_terms::code_points(code)
+            ));
+            if !code.is_empty() {
+                self.texts.insert(code.to_string());
+            }
+        }
+        let mut fields = vec![format!("{ERROR_FIELD} |-> (CASE {})", arms.join(" [] "))];
+        fields.extend(
+            call.result_fields
+                .iter()
+                .map(|(name, _)| name)
+                .filter(|name| *name != OUTCOME_FIELD)
+                .map(|name| format!("{name} |-> o.result.{name}")),
+        );
+        format!("[{}]", fields.join(", "))
     }
 
     /// The tables `Invokers`, `ServicesStart` and `Services` and the
@@ -145,7 +431,7 @@ impl<'m> Writer<'m> {
     /// ([`Self::whole_document`]), give the forms of no call.
     pub(super) fn seam_calls(&mut self, prefix: &str) -> String {
         let typed = self.role == Role::Machine;
-        let sites = if typed { self.seam_sites() } else { Vec::new() };
+        let mut sites = if typed { self.seam_sites() } else { Vec::new() };
         if sites.is_empty() {
             let mut text = String::from("\\* The document calls no seam.\n");
             text.push_str(&definition(
@@ -183,11 +469,20 @@ impl<'m> Writer<'m> {
             return text;
         }
         let model = self.model;
+        // The seams a host feature's invocation is the call of, by the alias
+        // the model holds each under, beside those the document imports.
+        let hosted = self.host_seams(&mut sites);
+        let seam_of = |alias: &str| {
+            model
+                .imported_seams
+                .get(alias)
+                .or_else(|| hosted.get(alias))
+        };
         // The enumerations of each seam called, by the aliases the seam reads
         // them by, which its reader borrows.
-        let mut vocabularies: BTreeMap<&'m str, BTreeMap<String, Enumeration>> = BTreeMap::new();
+        let mut vocabularies: BTreeMap<&str, BTreeMap<String, Enumeration>> = BTreeMap::new();
         for site in &sites {
-            if let Some(imported) = model.imported_seams.get(&site.call.alias) {
+            if let Some(imported) = seam_of(site.call.alias.as_str()) {
                 vocabularies
                     .entry(imported.alias.as_str())
                     .or_insert_with(|| {
@@ -203,7 +498,7 @@ impl<'m> Writer<'m> {
         }
         let mut called: BTreeMap<&str, Called<'_>> = BTreeMap::new();
         for (alias, enums) in &vocabularies {
-            let Some(imported) = model.imported_seams.get(*alias) else {
+            let Some(imported) = seam_of(*alias) else {
                 continue;
             };
             let seam_prefix = format!("{prefix}Seam{}", to_pascal_case(alias.to_string()));
@@ -268,8 +563,15 @@ impl<'m> Writer<'m> {
         let mut starts = Vec::new();
         let mut every = Vec::new();
         for (alias, seam) in &mut called {
+            // A standard seam a host feature's invocation is the call of is no
+            // import of the document's (`Self::host_seams`).
+            let named = if model.imported_seams.contains_key(*alias) {
+                "imported"
+            } else {
+                "held for the host features it states"
+            };
             seams.push_str(&format!(
-                "\\* The seam `{}`, imported as `{alias}`: what its contract reads.\n",
+                "\\* The seam `{}`, {named} as `{alias}`: what its contract reads.\n",
                 seam.reader.name()
             ));
             // Its states and the states it starts in are read first: what
@@ -410,7 +712,7 @@ impl<'m> Writer<'m> {
     ) -> Option<String> {
         let model = self.model;
         let place = format!("the <invoke> `{}` of state `{}`", site.id, site.state);
-        let call = site.call;
+        let call: &SeamCallInvoke = &site.call;
         let Some(seam) = called.get_mut(call.alias.as_str()) else {
             // The seam's own refusal names it.
             return None;
@@ -469,10 +771,21 @@ impl<'m> Writer<'m> {
         }
         // A result is a value the model holds, or the record of the fields of
         // the record the operation answers, which the completion carries one
-        // by one (docs/adr/0170, the amendment of 2026-12-07).
-        let result_type = match &call.result_type {
-            Some(ty) => modelled(static_terms::held(ty, scope)).map(|held| held.snowcat()),
-            None if !call.result_fields.is_empty() => call
+        // by one (docs/adr/0170, the amendment of 2026-12-07). The record a
+        // host feature's seam answers is read in the seam's own scope, since
+        // the statechart imports none of its enumerations: the completion
+        // carries the record of the host's result, which the outcome is
+        // written into (`Self::host_completion`).
+        let result_type = match (&site.host, &call.result_type) {
+            (Some(_), _) => match seam.reader.result_type(&call.operation) {
+                Ok(ty) => Some(ty),
+                Err(why) => {
+                    self.refuse(place.as_str(), Construct::SeamCall(why.to_string()));
+                    return None;
+                }
+            },
+            (None, Some(ty)) => modelled(static_terms::held(ty, scope)).map(|held| held.snowcat()),
+            (None, None) if !call.result_fields.is_empty() => call
                 .result_fields
                 .iter()
                 .map(|(name, ty)| {
@@ -482,7 +795,7 @@ impl<'m> Writer<'m> {
                 })
                 .collect::<Option<Vec<_>>>()
                 .map(|fields| record_type(&fields)),
-            None => None,
+            (None, None) => None,
         };
         let Some(result_type) = result_type else {
             self.refuse(
@@ -493,10 +806,20 @@ impl<'m> Writer<'m> {
         };
         let done_event = format!("done.invoke.{}", site.id);
         // The fields the completion carries: `result`, or each field of the
-        // record the operation answers, which is then the completion's data.
-        let mut carries: Vec<&str> = match call.result_type {
-            Some(_) => vec![RESULT_FIELD],
-            None => call
+        // record the operation answers, which is then the completion's data;
+        // of a host feature's, the host's result, `error` in place of the
+        // outcome.
+        let mut carries: Vec<&str> = match (&site.host, &call.result_type) {
+            (Some(_), _) => std::iter::once(ERROR_FIELD)
+                .chain(
+                    call.result_fields
+                        .iter()
+                        .map(|(name, _)| name.as_str())
+                        .filter(|name| *name != OUTCOME_FIELD),
+                )
+                .collect(),
+            (None, Some(_)) => vec![RESULT_FIELD],
+            (None, None) => call
                 .result_fields
                 .iter()
                 .map(|(name, _)| name.as_str())
@@ -526,9 +849,10 @@ impl<'m> Writer<'m> {
                 return None;
             }
             self.named_event(&place, &done_event);
-            let data = match call.result_type {
-                Some(_) => format!("[{RESULT_FIELD} |-> o.result]"),
-                None => "o.result".to_string(),
+            let data = match (&site.host, &call.result_type) {
+                (Some(host), _) => self.host_completion(call, host),
+                (None, Some(_)) => format!("[{RESULT_FIELD} |-> o.result]"),
+                (None, None) => "o.result".to_string(),
             };
             // docs/adr/0214, the amendment of 2026-12-09, S14: an answer of
             // the platform's carries no origin.
@@ -540,7 +864,12 @@ impl<'m> Writer<'m> {
         } else {
             None
         };
-        let contract_event = self.declared_event(&place, CONTRACT_EVENT);
+        // A host runs the feature with no checked caller: no clause of the
+        // contract is checked at the call, and no breach is an outcome.
+        let contract_event = match site.host {
+            Some(_) => None,
+            None => self.declared_event(&place, CONTRACT_EVENT),
+        };
         if !whole {
             return None;
         }
@@ -570,13 +899,25 @@ impl<'m> Writer<'m> {
             result: "o.result",
             applied: "o.applied",
         };
-        let contract = match seam.reader.call(&call.operation, places) {
+        let mut contract = match seam.reader.call(&call.operation, places) {
             Ok(contract) => contract,
             Err(why) => {
                 self.refuse(place.as_str(), Construct::SeamCall(why.to_string()));
                 return None;
             }
         };
+        // A host feature's call is the seam's contract read as the host's
+        // promise: each precondition the chart's obligation and each
+        // postcondition the guarantee, none checked where the call is made.
+        if site.host.is_some() {
+            for clause in contract
+                .requires
+                .iter_mut()
+                .chain(contract.ensures.iter_mut())
+            {
+                clause.checked = false;
+            }
+        }
         let mut tags = vec![(DONE, done)];
         if contract.ensures.iter().any(|clause| clause.checked) {
             tags.push((BREACH, contract_event.clone()));
@@ -585,6 +926,30 @@ impl<'m> Writer<'m> {
             tags.push((LATE, self.declared_event(&place, TIMEOUT_EVENT)));
         }
         let errors = self.errors();
+        // The refusal of a host feature (docs/SCE_HOST_FEATURES.md, section
+        // 1) is the outcome of its name: the engine raises error.execution
+        // and the host delivers no completion.
+        let refusal = site
+            .host
+            .as_ref()
+            .filter(|host| host.variants.iter().any(|variant| variant == REFUSAL_CODE))
+            .map(|_| HostRefusal {
+                test: format!("o.result.{OUTCOME_FIELD} = {}", tla_string(REFUSAL_CODE)),
+                raises: errors.clone(),
+            });
+        let head = match &site.host {
+            Some(host) => format!(
+                "\\* The invocation `{}` of the host feature `{}` in the state `{}`, the call\n\
+                 \\* of `{}` of the standard seam `{}` (docs/adr/0170, the amendment of\n\
+                 \\* 2026-12-09): every outcome the seam's contract allows.\n",
+                site.id, host.standard.invoke_type, site.state, call.operation, host.standard.seam
+            ),
+            None => format!(
+                "\\* The call `{}` of `{}.{}` in the state `{}` (docs/adr/0170, the\n\
+                 \\* amendment in order step 8, items 2 and 3): every outcome of the operation.\n",
+                site.id, call.alias, call.operation, site.state
+            ),
+        };
         let stateful = seam.record.as_ref().map(|_| call.alias.as_str());
         // An outcome leaves the abstract state and the world state: the
         // seam's states where it holds no graph of a function, and otherwise
@@ -595,11 +960,7 @@ impl<'m> Writer<'m> {
         });
         Some(call_text(&CallText {
             base,
-            head: format!(
-                "\\* The call `{}` of `{}.{}` in the state `{}` (docs/adr/0170, the\n\
-                 \\* amendment in order step 8, items 2 and 3): every outcome of the operation.\n",
-                site.id, call.alias, call.operation, site.state
-            ),
+            head,
             stateful,
             parts: &seam.parts,
             after,
@@ -610,6 +971,7 @@ impl<'m> Writer<'m> {
             tags,
             breach: contract_event,
             errors,
+            refusal,
         }))
     }
 
@@ -886,12 +1248,19 @@ fn call_text(call: &CallText<'_>) -> String {
         "\\* The answer of an outcome: its event on the external queue, as the runtime\n\
          \\* delivers it, and the seam in the state the outcome leaves it in.\n",
     );
+    let (intq, extq) = match &call.refusal {
+        Some(refusal) => (
+            format!("IF {} THEN {} ELSE <<>>", refusal.test, refusal.raises),
+            format!("IF {} THEN <<>> ELSE {extq}", refusal.test),
+        ),
+        None => ("<<>>".to_string(), extq),
+    };
     text.push_str(&definition(
         true,
         &format!("($services{p_type}, {outcome}) => $fanswer"),
         &format!("{base}Answer(sv{p}, o)"),
         &format!(
-            "\n    [intq |-> <<>>,\n     extq |-> {extq},\n     services |-> {services},\n     \
+            "\n    [intq |-> {intq},\n     extq |-> {extq},\n     services |-> {services},\n     \
              kept |-> {base}Kept(sv{p}),\n     cut |-> FALSE]"
         ),
     ));
