@@ -7,12 +7,12 @@
 # bytes, at most the codec's largest frame (docs/adr/0205, D2 and "Decided
 # while building", 3): the number `codec_size::largest_encoded_bytes` answers
 # only where it is sure (docs/adr/0065, section 6, R9), which a judge that
-# proves an append of the call within its buffer's bound trusts. The figure a
-# buffer of the codec is sized by is another number, short of the frame of a
-# codec written field by field whose fixed fields share the bytes their
-# `sce:byte`s name, and a number even where the codec has no largest frame.
-# Each case below reads that figure for the bound and is killed by the tests
-# of `forge::codec_call`.
+# proves an append of the call within its buffer's bound trusts. It is the
+# frame as the language bounds it. The frame one node's encode writes
+# (`ImportContext::codec_largest_written_bytes`) is the same size read for a
+# deployment, and is measured even where the language's is refused. Each case
+# below states no bound, or reads that other reading for it, and is killed by
+# the tests of `forge::codec_call`.
 #
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
@@ -21,19 +21,25 @@ mutation_tests -p sce-build --lib forge::codec_call
 mutation_targets sce-build/src/forge/codec_call.rs
 mutation_oracles sce-build/src/forge/codec_call.rs
 
-mutation_case "an encode is bounded by the figure a buffer of its codec is sized by" <<'PY'
+mutation_case "an encode states no bound of what it answers" <<'PY'
 edit("sce-build/src/forge/codec_call.rs",
      r'''                ret_bound: most_encoded_bytes(codec),''',
-     r'''                ret_bound: codec.codec_max_bytes,''')
+     r'''                ret_bound: None,''')
 PY
 
-mutation_case "an encode of a codec with no largest frame is bounded by that figure" <<'PY'
+mutation_case "an encode is bounded by the frame one node's encode writes" <<'PY'
+edit("sce-build/src/forge/codec_call.rs",
+     r'''                ret_bound: most_encoded_bytes(codec),''',
+     r'''                ret_bound: codec.codec_largest_written_bytes.clone().and_then(Result::ok),''')
+PY
+
+mutation_case "an encode of a codec with no largest frame is bounded by that frame" <<'PY'
 edit("sce-build/src/forge/codec_call.rs",
      r'''        .and_then(|largest| largest.as_ref().ok())
         .copied()''',
      r'''        .and_then(|largest| largest.as_ref().ok())
         .copied()
-        .or(codec.codec_max_bytes)''')
+        .or(codec.codec_largest_written_bytes.clone().and_then(Result::ok))''')
 PY
 
 mutation_case "an encode of a codec whose largest frame is refused answers no bytes at all" <<'PY'

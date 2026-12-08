@@ -179,10 +179,10 @@ With ADR 0065 §6 R9, on 2026-12-08:
 
 3. **The most bytes of an encode is its codec's largest frame.** D2's "at most the codec's most encoded bytes" was
    typed from `ImportContext::codec_max_bytes`, the figure a buffer of the codec is sized by (a generated
-   `MAX_ENCODED_BYTES`). That figure is no bound of a frame. It takes a default where a field states no bound, and
-   it ends the fixed fields at the last byte a `sce:byte` and a width reach, where in a codec written field by field
-   `sce:byte` is the field's place in the order: a `vle` of a `uint32` before two `uint64` at `sce:byte` 1 and 2
-   counts 15 bytes and encodes to 21. A judge that proves an append of the call within its buffer's bound (D4) would
+   `MAX_ENCODED_BYTES`). That figure was no bound of a frame. It answered a number where a codec it holds has none,
+   and it ended the fixed fields at the last byte a `sce:byte` and a width reach, where in a codec written field by
+   field `sce:byte` is the field's place in the order: a `vle` of a `uint32` before two `uint64` at `sce:byte` 1
+   and 2 counted 15 bytes and encodes to 21. A judge that proves an append of the call within its buffer's bound (D4) would
    prove a buffer of 16 bytes for that frame. The bound of the call is `codec_size::largest_encoded_bytes`, read off
    `ImportContext::codec_largest_encoded_bytes` (`codec_call::most_encoded_bytes`): the number that is never below
    a frame and that refuses where it cannot be sure. A codec with no largest frame states no bound on its encode, so
@@ -190,12 +190,31 @@ With ADR 0065 §6 R9, on 2026-12-08:
    declares, as D4 says of every append. No codec a backend holds the value of is one today (D7: numbers of a fixed
    size, a `vle` or a `quic-varint`), so no algorithm the build took is refused.
 
-   The figure a buffer is sized by is left as it is, and that it can be below a frame is its own defect, open:
-   `MAX_ENCODED_BYTES` of every backend, C11's `<CODEC>_MAX_BYTES` and the capacity its `encode` is documented by,
-   the reserve of a Go and a Rust encode, and the slot a link's `<sce:tx-pool>` is held to all read it. It is not
-   derived from the bound here because it is not the bound's number where it is right either: it counts a byte
-   string and a list at what a form stores of it (ADR 0077 section 7) where the bound counts what the protocol lets
-   a frame say, it has a second reading for a frame a decode accepts (a `vle` at its nine bytes), and
-   it answers a number where the bound refuses. Counting the fixed fields of a codec written field by field in turn
-   moves the constant of each such codec whose fixed fields are not written from byte 0 on with no byte between
-   them, in every generated tree.
+   The figure a buffer was sized by is that number too, since the same day. It was a formula of its own
+   (`CodecModel::max_frame_bytes`, `frame_bytes_with`), and it was below a frame in a second way, the commoner
+   one: for a codec with a `<sce:variant>` it counted the fixed bytes and the widest arm, and left out every list and
+   every embedded body the codec holds beside them (`codec_quic_varint_positions` stated 132 bytes and writes 142).
+   No write went past a buffer on any backend, since every sink checks its room before it writes; a buffer of the
+   stated size refused a frame the encode writes. One size read three ways replaces the formula
+   (`codec_size::Measure`):
+
+   - the frame of the language, each byte string and list at the bound the protocol states: this bound, a broadcast
+     log's slot (ADR 0062) and the length that counts a body (ADR 0065 section 6, R9);
+   - the frame this node's encode writes, each at what a storing form holds of it (ADR 0077 section 7): a generated
+     `MAX_ENCODED_BYTES`, C11's `<CODEC>_MAX_BYTES`, the reserve of a Rust, a C++ and a Go encode, the buffer of a
+     link's send and the slot its `<sce:tx-pool>` is held to;
+   - the frame a decode here accepts, a `vle` at its nine bytes and a `quic-varint` at eight: the slot of an
+     `<sce:rx-pool>`.
+
+   Where both exist the first is never below the second. A codec with no largest frame under a reading states
+   nothing for it, no constant, no macro and no reservation, where the formula answered a number that left out what
+   it could not count (a codec the generation did not read, a cycle of imports) or the largest `u64`.
+   `ImportContext::codec_largest_written_bytes` and `codec_largest_received_bytes` carry the refusal
+   (`Result<u64, Unbounded>`), so no reader takes a number where there is none. A link whose send has no pool and
+   whose codec has no largest frame is refused, naming the field that bounds nothing; a pool is held to a framer with
+   none as to the largest `u64`, as it was (`link/pool-slot-smaller-than-framer-max`).
+
+   What moves in a generated tree: the constant of a codec with a variant beside a list or a body grows; the constant
+   of a codec written field by field whose fixed fields were counted up to the bytes their `sce:byte`s name shrinks to
+   the bytes written (`codec_fixed_after_lengthref`, 1508 to 1507); a codec that holds one with no largest frame loses
+   its constant; and a C11 tree counts a codec under an import at the deployment's capacity, as it counted the import.

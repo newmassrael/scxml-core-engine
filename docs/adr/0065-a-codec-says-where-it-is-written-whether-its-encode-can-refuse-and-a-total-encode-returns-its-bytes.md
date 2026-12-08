@@ -674,11 +674,12 @@ tree, and the declarations it makes untrue are removed in the same commit, as §
     would have left it a codec that refuses for its body alone, and the kind without a case that reaches it (Law 3).
     Its length is now one byte: the catalog holds a body of 255 bytes, the most the byte says, and refuses one of 257
     before a byte is written.
-  - The figure a profile sizes a frame's storage by (`ImportContext::codec_max_bytes`, a generated
-    `MAX_ENCODED_BYTES`) is another number and stays one. It takes a default where a field states no bound and it
-    saturates, so it is no bound of a frame, and the analysis does not read it. The one reader that needed a bound and
-    read that figure, the most bytes an algorithm's call of an encode answers, reads the one above (ADR 0205, "Decided
-    while building", 3).
+  - The figure a profile sized a frame's storage by (`ImportContext::codec_max_bytes`, a generated
+    `MAX_ENCODED_BYTES`) was another number, from a formula of its own that could be below a frame. It is this size
+    since the same day, read for the node (`codec_size::Measure::WRITTEN`: a byte string and a list at what a storing
+    form holds of it), so no frame is past a stated `MAX_ENCODED_BYTES`, and a codec with no largest frame states
+    none. The most bytes an algorithm's call of an encode answers reads the bound above (ADR 0205, "Decided while
+    building", 3, which records both).
 
 A source made of refined types cannot be refused, but the refinement leaves the trait shape alone. A consumer that
 implements `XSource` on its own type returns refined values from the same accessors.

@@ -20,7 +20,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-build --features cli --test forge_conformance
-mutation_targets sce-build/src/forge/model.rs sce-build/src/forge/generator.rs
+mutation_targets sce-build/src/forge/model.rs sce-build/src/forge/generator.rs sce-build/src/forge/codec_size.rs
 mutation_oracles sce-build/tests/forge_conformance.rs
 
 # A bound read off the document alone calls a text whose length a `u8` carries
@@ -64,9 +64,9 @@ PY
 # that embeds one below what it writes. Killed by the goldens' `MAX_ENCODED_BYTES`
 # and `_MAX_BYTES` of the embedding codecs.
 mutation_case "an embedded body is left out of the largest frame" <<'PY'
-edit("sce-build/src/forge/model.rs",
-     r'''                } else if f.is_embed() {
-                    return body_bytes(f.embed_body_alias.as_deref()?);''',
-     r'''                } else if f.is_embed() {
-                    return None;''')
+edit("sce-build/src/forge/codec_size.rs",
+     r'''                let alias = field.embed_body_alias.as_deref().unwrap_or_default();
+                held_bytes(&site, alias, held(alias))?''',
+     r'''                let alias = field.embed_body_alias.as_deref().unwrap_or_default();
+                held_bytes(&site, alias, held(alias))?.min(0)''')
 PY

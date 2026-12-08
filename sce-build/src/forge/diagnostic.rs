@@ -2555,8 +2555,8 @@ pub enum DiagnosticCode {
     /// whose `<sce:slot-size>` is smaller than the framer codec's
     /// recursive worst-case encoded byte count. Cross-resolution —
     /// fires from `compile_forge_with_imports` after enrichment
-    /// populates both `ImportContext::codec_max_bytes` (framer side)
-    /// and `ImportContext::buffer_pool_slot_size` (pool side). Skips
+    /// populates both the framer's largest frame on `ImportContext`
+    /// (framer side) and `ImportContext::buffer_pool_slot_size` (pool side). Skips
     /// silently when either axis fails to enrich (partial topology).
     /// No candidate set — repair is to raise `<sce:slot-size>` on the
     /// bound pool or shrink the codec body, both author choices, so

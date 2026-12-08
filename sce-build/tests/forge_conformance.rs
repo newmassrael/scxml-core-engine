@@ -2782,10 +2782,10 @@ fn forge_codec_tlv_chain_basic_rust() {
 // the body codec's uniform `<codec>::decode(cursor)` /
 // `<codec>_decode(cursor, *out)` signature; a variant codec emits
 // exactly that surface, so a TLV chain of variant entries works
-// transparently. The transitive `codec_max_bytes` enrichment fix
-// landed alongside this lift (lib.rs `compute_codec_recursive_max_bytes`)
-// is what closes the C11 silent-truncation gap when the variant entry's
-// worst-case arm body exceeds the prefix size.
+// transparently. The parent's largest frame counts each entry at the
+// entry codec's own largest frame, its widest arm included
+// (`forge::codec_size`), which is what keeps a C11 buffer of
+// `<CODEC>_MAX_BYTES` from refusing a chain of the widest entries.
 
 #[test]
 fn forge_codec_zenoh_ext_unit_rust() {

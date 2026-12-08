@@ -79,6 +79,18 @@ const BATCH: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
   </datamodel>
 </scxml>"##;
 
+/// A codec with no largest frame: a byte string to the end of the frame that
+/// states no bound (docs/adr/0077 §7).
+const OPEN: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="scout_open">
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="payload" sce:type="bytes" sce:byte="1" sce:bit-size="tail"/>
+  </datamodel>
+</scxml>"##;
+
 /// A link named `udp_scout` with `body` after its framer import, its class,
 /// its framer and its policy.
 fn link(body: &str) -> String {
@@ -143,6 +155,7 @@ fn generate_files(body: &str, lang: Language) -> Result<Vec<(String, String)>, F
     fs::write(dir.path().join("scout_greeting.scxml"), GREETING).expect("write greeting");
     fs::write(dir.path().join("scout_item.scxml"), ITEM).expect("write item");
     fs::write(dir.path().join("scout_batch.scxml"), BATCH).expect("write batch");
+    fs::write(dir.path().join("scout_open.scxml"), OPEN).expect("write open");
     compile(&link(body), lang, dir.path())
 }
 
@@ -424,6 +437,50 @@ fn rust_transmit_path_encodes_into_a_slot_of_the_transmit_pool() {
     assert_has(&body, "SliceSink::new(tx_pool.tx_room(&mut slot))");
     assert_has(&body, ".tx(&tx_pool.tx_bytes(&slot)[..length])");
     assert_has(&body, "tx_pool.tx_return(slot);");
+}
+
+/// A send with no transmit pool encodes into a buffer of its codec's largest
+/// frame, and a codec that has none leaves no size the buffer could be: a
+/// buffer of any other size refuses a frame the codec writes. The link is
+/// refused, naming the codec and why it has no largest frame. Through a pool
+/// the slot holds the frame, so the same row generates. Turns red where a
+/// codec with no largest frame is given a buffer of a number no frame states.
+#[test]
+fn a_send_with_no_pool_is_refused_for_a_codec_with_no_largest_frame() {
+    const IMPORT: &str = r##"  <sce:import as="scout_open" src="scout_open.scxml" kind="codec"/>"##;
+    const ROW: &str = r##"  <sce:events>
+    <sce:outbound event="scout.open.send" encode="scout_open"/>
+  </sce:events>"##;
+    let with_no_pool = format!("{IMPORT}\n{ROW}");
+    for lang in [Language::Rust, Language::C11] {
+        let text = generate_files(&with_no_pool, lang)
+            .expect_err("a buffer of no size is refused")
+            .to_string();
+        assert!(
+            text.contains("link 'udp_scout'")
+                && text.contains(
+                    "the codec 'scout_open' its outbound event 'scout.open.send' is encoded by \
+                     has no largest frame"
+                )
+                && text.contains("field 'payload'")
+                && text.contains("names no <sce:tx-pool>"),
+            "{lang:?}: expected the refusal to name the codec and its field; got {text}"
+        );
+    }
+    let through_pool = format!(
+        r##"{IMPORT}
+  <sce:import as="scout_tx_pool" src="scout_tx_pool.scxml" kind="buffer-pool"/>
+  <sce:tx-pool ref="scout_tx_pool"/>
+{ROW}"##
+    );
+    let files = generate_files(&through_pool, Language::Rust)
+        .expect("a slot of the pool holds the frame of a codec with no largest one");
+    let encodes = "UdpScoutOutbound::ScoutOpenSend(value) => value.encode(&mut sink),";
+    assert!(
+        files.iter().any(|(_, text)| text.contains(encodes)),
+        "the send encodes the event's value into the slot: {:?}",
+        files.iter().map(|(name, _)| name).collect::<Vec<_>>()
+    );
 }
 
 /// docs/adr/0111, D3 and D4: a link that declares its stages lends its

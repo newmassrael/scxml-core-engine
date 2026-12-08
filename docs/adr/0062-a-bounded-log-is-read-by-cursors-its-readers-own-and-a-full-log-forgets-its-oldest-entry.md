@@ -553,7 +553,8 @@ once on the build machine. Every recorded run was judged by `sce-codegen check-b
   file, another kind, or a cycle of imports, which is how a recursive codec or variant is caught), and a codec held by
   another whose own bound is missing. Each names the field or entry and the declaration. The default caps that
   `CodecModel::max_frame_bytes` falls back to size a buffer hint, and are not a declaration; a bound over them could be
-  smaller than a frame.
+  smaller than a frame. (That second figure is gone since 2026-12-08: every size a backend states of a codec's frame
+  is this one, docs/adr/0205, "Decided while building", 3.)
 - **Not run.** The change was written with nothing built: neither the new unit tests nor the broadcast-log integration
   tests have been run, and the committed C11 constants of the CBOR and content-line codecs have not been regenerated and
   compared, though no arithmetic was edited.

@@ -351,11 +351,10 @@ pub(crate) fn signatures(imports: &[ImportContext]) -> Vec<(String, FuncSig)> {
 /// enrichment answered it ([`ImportContext::codec_largest_encoded_bytes`],
 /// docs/adr/0065 §6 R9). A judge that proves an append of the call within its
 /// buffer's bound trusts the number, so it is the one that refuses where it
-/// cannot be sure, and never [`ImportContext::codec_max_bytes`]: that figure
-/// sizes a buffer, takes a default where a field states no bound, and counts a
-/// fixed field of a codec read field by field at the byte its `sce:byte`
-/// names, which is its place in the order there, so it can be short of a
-/// frame the encode writes.
+/// cannot be sure. It is the frame as the language bounds it, which the
+/// encode of every node stays within, and not the frame one deployment's
+/// capacities leave a node ([`ImportContext::codec_largest_written_bytes`]):
+/// an algorithm is a fact of the language, and the bound of a call in it is.
 ///
 /// `None` for a codec with no largest frame: the call then states no bound on
 /// what it answers, and an append of it is judged as one nothing bounds, which
@@ -1250,30 +1249,32 @@ mod tests {
     }
 
     /// D2: an encode answers at most the largest frame of its codec, the
-    /// number a judge that proves an append within its buffer's bound trusts,
-    /// and not the figure a buffer is sized by, which is short of the frame of
-    /// a codec written field by field. Turns red where `signatures` reads
-    /// `codec_max_bytes` for the bound.
+    /// number a judge that proves an append within its buffer's bound trusts:
+    /// each field of a codec written field by field at its own width, whatever
+    /// byte its `sce:byte` names. The frame this node's encode writes, which a
+    /// buffer of the codec is reserved at, is that one size and no figure of
+    /// its own. Turns red where `signatures` states no bound of the encode, and
+    /// where a field written in turn is counted up to the byte it names.
     #[test]
     fn an_encode_answers_at_most_the_largest_frame_of_its_codec() {
         let imports = imported(IN_TURN);
-        let sized = imports
+        let written = imports
             .iter()
             .find(|import| import.alias == "Frame")
-            .and_then(|codec| codec.codec_max_bytes)
-            .expect("the codec states the figure its buffers are sized by");
-        assert!(
-            sized < IN_TURN_LARGEST,
-            "the fixture no longer tells the two figures apart: a buffer is sized by {sized} bytes"
+            .and_then(|codec| codec.codec_largest_written_bytes.clone());
+        assert_eq!(
+            written,
+            Some(Ok(IN_TURN_LARGEST)),
+            "a buffer of the codec is sized by the frame its encode writes"
         );
         assert_eq!(encode_of(&imports).ret_bound, Some(IN_TURN_LARGEST));
     }
 
     /// D4: the encode of a codec with no largest frame states no bound on what
-    /// it answers, whatever a buffer of the codec is sized by, so an append of
-    /// it is proved within no bound. Turns red where `most_encoded_bytes`
-    /// answers a number for a codec whose largest frame is refused, or for one
-    /// nothing measured.
+    /// it answers, whatever this node's encode is measured to write, so an
+    /// append of it is proved within no bound. Turns red where
+    /// `most_encoded_bytes` answers a number for a codec whose largest frame
+    /// is refused, or for one nothing measured.
     #[test]
     fn an_encode_of_a_codec_with_no_largest_frame_states_no_bound() {
         let mut imports = imported(IN_TURN);
@@ -1286,9 +1287,10 @@ mod tests {
                 .iter_mut()
                 .find(|import| import.alias == "Frame")
                 .expect("the codec the writer imports");
-            assert!(
-                codec.codec_max_bytes.is_some(),
-                "a buffer is sized all the same"
+            assert_eq!(
+                codec.codec_largest_written_bytes,
+                Some(Ok(IN_TURN_LARGEST)),
+                "the frame this node writes is measured all the same"
             );
             codec.codec_largest_encoded_bytes = none;
             assert_eq!(encode_of(&imports).ret_bound, None);

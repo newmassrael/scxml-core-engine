@@ -77,13 +77,10 @@ PY
 # the document on every backend.
 mutation_case "an enriched import has no largest frame" <<'PY'
 edit("sce-build/src/lib.rs",
-     r'''                ctx.codec_largest_encoded_bytes = Some(forge::codec_size::largest_encoded_bytes(
-                    &sized_codec(cm, &parsed.imports, &inner_base, &mut sized_visited),
-                ));''',
-     r'''                ctx.codec_largest_encoded_bytes = Some(forge::codec_size::largest_encoded_bytes(
-                    &sized_codec(cm, &parsed.imports, &inner_base, &mut sized_visited),
-                ))
-                .filter(|_| false);''')
+     r'''                ctx.codec_largest_encoded_bytes =
+                    Some(forge::codec_size::largest_encoded_bytes(&sized));''',
+     r'''                ctx.codec_largest_encoded_bytes =
+                    Some(forge::codec_size::largest_encoded_bytes(&sized)).filter(|_| false);''')
 PY
 
 # The route that reads a held codec's own imports answers no frame, so a codec

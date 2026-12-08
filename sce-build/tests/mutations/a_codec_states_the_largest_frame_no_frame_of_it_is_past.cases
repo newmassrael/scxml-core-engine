@@ -1,0 +1,121 @@
+# Mutation cases for "a codec states the largest frame no frame of it is past".
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_codec_states_the_largest_frame_no_frame_of_it_is_past.cases`.
+#
+# Every size a backend states of a codec's frame is one size
+# (`sce-build/src/forge/codec_size.rs`), read three ways (`Measure`): the frame
+# of the language, the frame a node's encode writes and the frame its decode
+# accepts (docs/adr/0205, "Decided while building", 3). A generated
+# `MAX_ENCODED_BYTES`, C11's `<CODEC>_MAX_BYTES`, the reserve of an encode, the
+# buffer of a link's send and the slot a pool is held to read it, and a codec
+# with no largest frame states none. A defect here is a stated size some frame
+# of the codec is past, so a buffer of that size refuses a frame the encode
+# writes, or a size stated where there is none.
+#
+# The oracles are the size's own tests (`forge::codec_size`), the tests of
+# `sce-build/src/lib.rs` that read the size as a generation does, and
+# `sce-build/tests/link_event_paths.rs` for a link's send.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --lib --test link_event_paths
+mutation_targets sce-build/src/forge/codec_size.rs sce-build/src/forge/generator.rs sce-build/src/forge/generator/link_events.rs sce-build/src/lib.rs
+mutation_oracles sce-build/src/forge/codec_size.rs sce-build/src/lib.rs sce-build/tests/link_event_paths.rs
+
+# The defect this landing repays, in its commoner shape: the arm of a variant
+# ends the count, and the list and the body beside it are left out. Killed by
+# `a_variant_beside_a_list_and_an_embedded_body_counts_all_three`.
+mutation_case "a variant's arm is counted in place of the fields before it" <<'PY'
+edit("sce-build/src/forge/codec_size.rs",
+     r'''        total = total.saturating_add(widest);''',
+     r'''        total = widest;''')
+PY
+
+# Its other shape: a field written in turn is not counted at its own width.
+# Killed by `fields_written_in_turn_are_each_their_own_width`.
+mutation_case "a field written in turn is counted at one byte" <<'PY'
+edit("sce-build/src/forge/codec_size.rs",
+     r'''            BitSize::Fixed { bits } => u64::from(bits.div_ceil(8)),''',
+     r'''            BitSize::Fixed { bits } => u64::from(bits.div_ceil(8)).min(1),''')
+PY
+
+# A receive slot sized by the frame an encode writes is past by a frame a peer
+# pads. Killed by
+# `a_received_frame_counts_each_variable_integer_at_its_longest_encoding`.
+mutation_case "a received frame counts a variable integer as it is written" <<'PY'
+edit("sce-build/src/forge/codec_size.rs",
+     r'''            BitSize::Vle { width_bits } => u64::from(measure.side.vle_bytes(*width_bits)),''',
+     r'''            BitSize::Vle { width_bits } => u64::from(FrameBound::Written.vle_bytes(*width_bits)),''')
+PY
+
+# The frame of a node read at the protocol's bound: a C11 tree's constant is
+# past what its arrays hold, and a field only a capacity bounds has no frame.
+# Killed by `a_capacity_sizes_the_frame_of_its_node_and_not_the_frame_of_the_language`
+# and `a_capacity_gives_a_frame_to_a_node_where_the_language_has_none`.
+mutation_case "the frame a node writes is counted at the protocol's bound" <<'PY'
+edit("sce-build/src/forge/codec_size.rs",
+     r'''            Measured::Held => field.storage_held(fields).map(u64::from),''',
+     r'''            Measured::Held => field.bound(fields),''')
+PY
+
+# A body the generation holds no answer for counted for nothing is how a codec
+# generated with its imports unread stated a size below its frames. Killed by
+# `a_frame_read_off_measured_imports_refuses_what_they_do_not_answer`.
+mutation_case "a body with no answer is counted for nothing" <<'PY'
+edit("sce-build/src/forge/codec_size.rs",
+     r'''        None => Err(Unbounded::Unresolved {
+            site: site.to_string(),
+            alias: alias.to_string(),
+        }),''',
+     r'''        None => Ok(0),''')
+PY
+
+# A codec with no largest frame that states one states a size its frames are
+# past. Killed by `every_fixture_codec_states_the_largest_frame_its_one_size_answers`
+# (a codec the size refuses states a constant).
+mutation_case "a codec with no largest frame states a size" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''    let largest_frame = codec_largest_written_bytes(m, imports).ok();''',
+     r'''    let largest_frame = codec_largest_written_bytes(m, imports).ok().or(Some(0));''')
+PY
+
+# The codecs an import holds are sized by the deployment the import is sized
+# by. Killed by
+# `the_largest_frame_of_a_codec_under_an_import_counts_the_deployments_capacity`:
+# the first case leaves every held codec at its bound, the second the codecs
+# under a held one.
+mutation_case "a codec an import holds takes no capacity" <<'PY'
+edit("sce-build/src/lib.rs",
+     r'''                                Ok(()) => taken,''',
+     r'''                                Ok(()) => inner.model.clone(),''')
+PY
+
+mutation_case "a codec two below an import takes no capacity" <<'PY'
+edit("sce-build/src/lib.rs",
+     r'''                        inner.visited,
+                        capacities,
+                    ))))''',
+     r'''                        inner.visited,
+                        None,
+                    ))))''')
+PY
+
+# A framer with no largest frame held to nothing is one every pool holds.
+# Killed by `a_framer_with_no_largest_frame_is_held_by_no_slot`.
+mutation_case "a pool holds a framer with no largest frame" <<'PY'
+edit("sce-build/src/lib.rs",
+     r'''let framer_max_bytes = framer_bytes.as_ref().copied().unwrap_or(u64::MAX);''',
+     r'''let framer_max_bytes = framer_bytes.as_ref().copied().unwrap_or(0);''')
+PY
+
+# A send with no pool encodes into a buffer of its codec's largest frame, so a
+# codec with none is refused there and taken through a pool. Killed by
+# `a_send_with_no_pool_is_refused_for_a_codec_with_no_largest_frame`, both
+# ways.
+mutation_case "a send is refused through a pool and taken with none" <<'PY'
+edit("sce-build/src/forge/generator/link_events.rs",
+     r'''            Err(_) if m.tx_pool.is_some() => 0,''',
+     r'''            Err(_) if m.tx_pool.is_none() => 0,''')
+PY

@@ -601,24 +601,28 @@ pub struct ImportContext {
     #[serde(rename = "go_init_expr", skip_serializing_if = "String::is_empty")]
     pub go_init_expr: String,
 
-    /// For codec imports: the imported codec's `max_frame_bytes()` value,
-    /// computed at enrichment time from the parsed `CodecModel`.
-    /// Consumed by the variant primitive emit (RFC §synth-5-B item B1) so the
-    /// parent codec's encoded buffer can be sized to fit the worst-case
-    /// arm body. `None` for non-codec imports and for codec imports
-    /// whose model failed to parse during enrichment.
+    /// For codec imports: the largest frame this node's encode of the imported
+    /// codec writes, or why it has none
+    /// ([`crate::forge::codec_size::Measure::WRITTEN`]): the codec's one size,
+    /// each byte string and list at what the node's storing form holds
+    /// (docs/adr/0077 §7). What a codec that holds the import sizes its own
+    /// largest frame by, what a generated `MAX_ENCODED_BYTES` and a transmit
+    /// buffer state, and what a link's transmit pool is held to. A bound, never
+    /// a figure to start a buffer at: a codec with no largest frame answers the
+    /// refusal, and nothing is stated or reserved for it. `None` for non-codec
+    /// imports and for a codec import no enrichment read.
     #[serde(skip)]
-    pub codec_max_bytes: Option<u64>,
+    pub codec_largest_written_bytes: Option<Result<u64, crate::forge::codec_size::Unbounded>>,
 
-    /// For codec imports: the largest frame of the imported codec a decode
-    /// accepts, counted as [`Self::codec_max_bytes`] is but with each VLE at
-    /// the nine bytes of its longest ZInt
-    /// ([`crate::forge::model::FrameBound::Received`]): a peer may pad a
-    /// VLE past the minimal encoding the encode writes. Read where a received
-    /// frame is held before it is decoded (a link's receive pool). `None`
-    /// exactly where `codec_max_bytes` is.
+    /// For codec imports: the largest frame of the imported codec a decode on
+    /// this node accepts, counted as [`Self::codec_largest_written_bytes`] is
+    /// but with each VLE at the nine bytes of its longest ZInt and each QUIC
+    /// integer at eight ([`crate::forge::codec_size::Measure::RECEIVED`]): a
+    /// peer may pad one past the minimal encoding the encode writes. Read where
+    /// a received frame is held before it is decoded (a link's receive pool).
+    /// `None` exactly where `codec_largest_written_bytes` is.
     #[serde(skip)]
-    pub codec_max_received_bytes: Option<u64>,
+    pub codec_largest_received_bytes: Option<Result<u64, crate::forge::codec_size::Unbounded>>,
 
     /// For codec imports: the imported codec's FIRST `<sce:flags>`-
     /// bearing field at `byte_offset = 0` — captured as `(field_id,
@@ -852,11 +856,13 @@ pub struct ImportContext {
 
     /// docs/adr/0065 §6 R9: the most bytes any value of the imported codec
     /// encodes to, or why it has no such number
-    /// ([`crate::forge::codec_size::largest_encoded_bytes`], which refuses
-    /// where [`Self::codec_max_bytes`], a figure a buffer is sized by, takes a
-    /// default). What the encoded length of a body of this codec is bounded by
-    /// in a parent that counts it (`sce:length-from`). A fact about the imported
-    /// model and its own imports. `None` for non-codec imports.
+    /// ([`crate::forge::codec_size::largest_encoded_bytes`]): its largest frame
+    /// as the language bounds it, on every node, which
+    /// [`Self::codec_largest_written_bytes`] is at most. What the encoded length
+    /// of a body of this codec is bounded by in a parent that counts it
+    /// (`sce:length-from`), and the most bytes a call of its encode answers
+    /// (docs/adr/0205, D2). A fact about the imported model and its own imports.
+    /// `None` for non-codec imports.
     #[serde(skip)]
     pub codec_largest_encoded_bytes: Option<Result<u64, crate::forge::codec_size::Unbounded>>,
 
@@ -910,7 +916,9 @@ pub struct ImportContext {
     /// in `lib.rs::validate_link_pool_framer_resolution` so a link's
     /// `<sce:rx-pool>` / `<sce:tx-pool>` reference can confirm the bound
     /// pool's slot is large enough to hold the framer codec's recursive
-    /// worst-case encoded byte count (`ImportContext::codec_max_bytes`).
+    /// largest frame on the pool's side
+    /// (`ImportContext::codec_largest_written_bytes`,
+    /// `ImportContext::codec_largest_received_bytes`).
     /// `None` for non-buffer-pool imports and for buffer-pool imports
     /// whose model failed to parse during enrichment.
     ///
@@ -2204,8 +2212,8 @@ fn resolve_single_import(
         member_field_types: Vec::new(),
         member_method_sigs: Vec::new(),
         go_init_expr,
-        codec_max_bytes: None,
-        codec_max_received_bytes: None,
+        codec_largest_written_bytes: None,
+        codec_largest_received_bytes: None,
         codec_first_flags: None,
         codec_fields: Vec::new(),
         codec_variant: None,
@@ -12718,7 +12726,8 @@ fn render_condition(
 /// [`ImportContext::codec_is_borrowed`] flag; the transitive walk over
 /// the import file graph already ran in `validate_and_enrich_imports`
 /// (`codec_is_borrowed_recursive`). Mirrors how `render_codec` reads
-/// each import's `codec_max_bytes` instead of re-deriving the recursion.
+/// each import's `codec_largest_written_bytes` instead of re-deriving the
+/// recursion.
 /// Whether the Rust tree's `Inline` holds `m` and every codec it holds
 /// (`CodecModel::inline_holds_with`, docs/adr/0077 §7), the codecs it imports
 /// answered by their import's [`ImportContext::codec_inline_holds`]. Where it
@@ -12732,6 +12741,28 @@ pub(crate) fn codec_inline_holds(m: &CodecModel, imports: &[ImportContext]) -> b
             .find(|i| i.alias == alias)
             .is_some_and(|i| i.codec_inline_holds)
     })
+}
+
+/// The largest frame this node's encode of `m` writes, or why it has none
+/// ([`crate::forge::codec_size::Measure::WRITTEN`]), each codec `m` holds
+/// answered by its import's
+/// [`ImportContext::codec_largest_written_bytes`]. What a generated
+/// `MAX_ENCODED_BYTES` states of `m`: the same number an importer of `m` reads
+/// of it, by the one formula.
+pub(crate) fn codec_largest_written_bytes(
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Result<u64, crate::forge::codec_size::Unbounded> {
+    crate::forge::codec_size::largest_frame_bytes_with(
+        m,
+        crate::forge::codec_size::Measure::WRITTEN,
+        &mut |alias: &str| {
+            imports
+                .iter()
+                .find(|import| import.alias == alias)
+                .and_then(|import| import.codec_largest_written_bytes.clone())
+        },
+    )
 }
 
 /// Whether the C++ backend prints `m` from its encode plan (docs/adr/0081 step
@@ -13179,7 +13210,7 @@ fn refuse_lifetime_held_only_by_feature_arms(
 /// Combines the codec's own fields with the enrichment-populated
 /// per-import `codec_is_borrowed` flags — the same composition shape as
 /// the inline `max_bytes` rollup which reads each import's
-/// `codec_max_bytes`. The recursive file-graph walk lives in
+/// `codec_largest_written_bytes`. The recursive file-graph walk lives in
 /// `codec_is_borrowed_recursive` (lib.rs) and sets those per-import
 /// flags during enrichment. Inference is exact: an unused lifetime
 /// parameter is a hard compile error (E0392), so this must never
@@ -18650,28 +18681,25 @@ fn render_codec(
             entry_site.rust_take_array(m.min_frame_bytes()).into(),
         );
     }
-    // RFC §synth-5-B variant primitive (item B1): the parent codec's worst-case
-    // encoded size is `prefix + max(arm_body_max)` because exactly one
-    // arm fires per frame. Without this adjustment the C11 emit would
-    // size its `bytes[MAX]` array to fit only the prefix, silently
-    // truncating the body on encode; Rust/Cpp/Kotlin/Go would still be
-    // correct (vector growth) but their `with_capacity` / `make` hints
-    // would under-reserve and trigger a reallocation on the first body
-    // append. The body's max comes from each arm import's enrichment-
-    // populated `codec_max_bytes` (see `validate_and_enrich_imports`).
-    // A list contributes its entries times its body the same way (B2, B3).
-    let max_bytes = m.frame_bytes_with(|alias| {
-        imports
-            .iter()
-            .find(|i| i.alias == alias)
-            .and_then(|i| i.codec_max_bytes)
-    });
-    ctx.insert("max_bytes".into(), max_bytes.into());
-    // A frame past what every target's size type states has no constant and no
-    // reservation: a buffer grows to what is written (docs/adr/0077 §7).
+    // The largest frame this node's encode writes: the codec's one size
+    // (`codec_size::largest_frame_bytes_with`), each codec it holds read off
+    // its import's enrichment (`validate_and_enrich_imports`). It is a bound
+    // or it is nothing: a codec with no largest frame (a field no bound or
+    // capacity ends, an import this generation did not read, a cycle of
+    // imports) and one whose frame is past what every target's size type states
+    // (docs/adr/0077 §7) have no constant and no reservation, and a buffer
+    // grows to what is written. No figure stands in for a bound that is not
+    // there: a constant a caller sizes a buffer by is one no frame exceeds.
+    let largest_frame = codec_largest_written_bytes(m, imports).ok();
+    ctx.insert("max_bytes".into(), largest_frame.unwrap_or(0).into());
+    // C11 states the frame in a macro of the preprocessor's own width, so it
+    // states every largest frame there is.
+    ctx.insert("max_bytes_stated".into(), largest_frame.is_some().into());
     ctx.insert(
         "max_bytes_fit".into(),
-        crate::forge::model::frame_bytes_fit_every_target(max_bytes).into(),
+        largest_frame
+            .is_some_and(crate::forge::model::frame_bytes_fit_every_target)
+            .into(),
     );
     ctx.insert("has_variable_fields".into(), m.has_variable_fields().into());
     // Single SSOT flag the decode/encode templates branch on to choose the
@@ -59751,8 +59779,8 @@ mod tests {
             member_field_types: Vec::new(),
             member_method_sigs: Vec::new(),
             go_init_expr: String::new(),
-            codec_max_bytes: None,
-            codec_max_received_bytes: None,
+            codec_largest_written_bytes: None,
+            codec_largest_received_bytes: None,
             codec_first_flags: None,
             codec_fields: Vec::new(),
             codec_variant: None,
@@ -60717,8 +60745,8 @@ mod tests {
                 member_field_types: Vec::new(),
                 member_method_sigs: Vec::new(),
                 go_init_expr: String::new(),
-                codec_max_bytes: None,
-                codec_max_received_bytes: None,
+                codec_largest_written_bytes: None,
+                codec_largest_received_bytes: None,
                 codec_first_flags: None,
                 codec_fields: Vec::new(),
                 codec_variant: None,
@@ -60812,8 +60840,8 @@ mod tests {
                 member_field_types: Vec::new(),
                 member_method_sigs: Vec::new(),
                 go_init_expr: String::new(),
-                codec_max_bytes: None,
-                codec_max_received_bytes: None,
+                codec_largest_written_bytes: None,
+                codec_largest_received_bytes: None,
                 codec_first_flags: None,
                 codec_fields: Vec::new(),
                 codec_variant: None,

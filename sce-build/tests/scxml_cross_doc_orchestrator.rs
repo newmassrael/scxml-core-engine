@@ -1181,7 +1181,7 @@ fn codec_of_n_bytes(name: &str, field_count: u32) -> String {
 /// Forge `<sce:link>` importing both a codec and a buffer-pool by file,
 /// with the framer ref spelled by the caller. The import route is the
 /// one `validate_link_pool_framer_resolution` follows to reach
-/// `ImportContext::codec_max_bytes`, so it is the route a framer typo
+/// the framer's largest frame on its `ImportContext`, so it is the route a framer typo
 /// has to be caught on.
 fn link_importing_codec_and_pool(framer_ref: &str) -> String {
     format!(

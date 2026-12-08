@@ -3930,7 +3930,7 @@ pub enum ValidationError {
     /// [`compile_forge_with_imports`] post-enrichment, when both the
     /// `<sce:rx-pool>`/`<sce:tx-pool>` ref and the `<sce:framer>` ref
     /// resolve to imported documents whose [`ImportContext`] carries
-    /// `buffer_pool_slot_size` and `codec_max_bytes` respectively.
+    /// `buffer_pool_slot_size` and the framer's largest frame respectively.
     /// Skipped silently when either side fails to enrich (matches the
     /// other cross-file diagnostics' tolerance for partial topologies).
     /// No `candidates` axis — the repair is to raise `<sce:slot-size>`
@@ -3957,12 +3957,13 @@ pub enum ValidationError {
         /// Imported codec's alias / document name (matches the
         /// `<sce:framer ref>` value).
         framer_alias: String,
-        /// Recursive worst-case frame of the resolved codec on the pool's
-        /// side, which already folds variant arm bodies / repeat / TLV
-        /// chain per RFC §synth-5-B: for a tx pool the frame the encode
-        /// writes (`ImportContext::codec_max_bytes`), for an rx pool the
-        /// frame a decode accepts, each VLE at its longest ZInt
-        /// (`ImportContext::codec_max_received_bytes`).
+        /// The largest frame of the resolved codec on the pool's side
+        /// (`crate::forge::codec_size`), every body it holds counted: for a
+        /// tx pool the frame the encode writes
+        /// (`ImportContext::codec_largest_written_bytes`), for an rx pool
+        /// the frame a decode accepts, each VLE at its longest ZInt
+        /// (`ImportContext::codec_largest_received_bytes`). The largest
+        /// `u64` for a framer with no largest frame, which no slot holds.
         framer_max_bytes: u64,
     },
 

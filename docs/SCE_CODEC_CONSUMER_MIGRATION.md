@@ -6509,3 +6509,61 @@ added.
   declaration.
 - Of SCE's own documents none changes its declaration. The conformance fixture `codec_encoded_length_checked` holds
   its length in one byte where it held it in two, so that a body past the field is one a case reaches.
+
+## A codec's stated largest frame is the size no frame of it is past (ADR 0205, "Decided while building", 3)
+
+Landing: the commit that adds this section. No byte any codec writes or reads changes, and no diagnostic code is
+added. Regenerate every codec.
+
+- **What was wrong.** The number a generated codec stated as its largest frame, Rust's and C++'s
+  `MAX_ENCODED_BYTES`, C11's `<CODEC>_MAX_BYTES` and the reserve of a Go `EncodeToBytes`, came from a count of its
+  own, and that count was below a frame the encode writes for two shapes of document:
+  - a codec with a `<sce:variant>` that also holds a `<sce:embed>`, a `<sce:repeat>` or a `<sce:tlv-chain>`: the
+    count was the fixed bytes and the widest arm, with the list and the embedded body left out
+    (`codec_quic_varint_positions` stated 132 and writes up to 142);
+  - a codec written field by field (one with a `vle`, a `quic-varint`, a list, an embedded body, a gated field or a
+    field after its payload) whose fixed fields reach fewer bytes by their `sce:byte`s than they take when written
+    one after the other: a `vle` of a `uint32` at `sce:byte` 0 before two `uint64` at 1 and 2 stated 15 and writes
+    up to 21.
+
+  A buffer of the stated size refused such a frame: `CodecError::BufferOverflow` from a Rust `SliceSink`,
+  `SCE_FORGE_CODEC_BUFFER_OVERFLOW` from a C11 `<codec>_encode_to_buf`. No backend wrote past the buffer: every sink
+  checks its room before it writes.
+- **The stated number is now the codec's largest frame**, the one size the build bounds a codec by
+  (`codec_size`): each field at its full width, a gated one as if it were there, each byte string, text and list at
+  what the node's storing form holds of it (its bound, or in a C11 tree the deployment's capacity), each codec it
+  holds in turn, and the widest arm of a variant after all of them. No value encodes to more.
+- **A constant that grows.** A codec of the first shape, and a codec that holds one. A buffer declared
+  `[u8; Codec::MAX_ENCODED_BYTES]` or `uint8_t buf[CODEC_MAX_BYTES]` grows with it and needs no edit; a number
+  copied from the old constant is too small.
+- **A constant that shrinks.** A codec written field by field whose `sce:byte`s counted bytes it never writes: the
+  old count ended the fixed fields at the largest `sce:byte` plus its width, and the encode writes each field at its
+  own width (`codec_fixed_after_lengthref`: 1508 to 1507; `codec_ext_timestamp`: 27 to 26). The smaller number
+  holds every frame.
+- **A constant that is gone.** A codec with no largest frame states none. Rust, C++ and Go already stated none for a
+  codec whose own field nothing bounds; now a codec that holds such a codec states none either (the old count left
+  the body out and stated a number), and so does a codec generated with none of its imports read
+  (`compile_forge_from_string` and `compile_forge_with_deploy` read one document, so a document that holds another
+  has no size there). C11 defined `<CODEC>_MAX_BYTES` as
+  18446744073709551615 for a codec with no largest frame, and now defines no macro. A site that names a constant
+  that is gone stops compiling: size the buffer from the value (`{Codec}Wire::size_of`, ADR 0200) or from your
+  transport's frame size, or state the bound the document leaves out (`sce:max-size`, `max-count`, `max-depth`).
+- **A C11 tree counts a codec under an import at the deployment's capacity** (ADR 0077 §7), as it counted the
+  import itself: `<CODEC>_MAX_BYTES` of a codec that holds, through another, a byte string the deployment gives 8
+  bytes counts 8 for it where it counted the protocol's bound, and has a number where the protocol states no bound.
+- **A link.** A link with an `<sce:outbound>` row and no `<sce:tx-pool>` encodes into a buffer of its codec's
+  largest frame. That buffer grows or shrinks with the constant, and a link whose codec has no largest frame is
+  refused when it is generated (`generate/invalid-config`: "the codec '...' its outbound event '...' is encoded by
+  has no largest frame (...), and the link names no <sce:tx-pool>"); the old count gave it a buffer some frames did
+  not fit. Bound the codec, or name a transmit pool, whose slot holds the frame.
+  `link/pool-slot-smaller-than-framer-max` compares a pool's slot with the same size, so a framer of the first
+  shape needs the larger slot the message names, and a framer with no largest frame is refused where the old count
+  had left its bodies out.
+- **Kotlin, Python and Swift** state no such constant and are unchanged, as are the `<NAME>_MAX_BYTES` of a C11
+  CBOR or content-line codec, which were this size already.
+- **`sce-build` as a library.** `ImportContext::codec_max_bytes` and `codec_max_received_bytes` are
+  `codec_largest_written_bytes` and `codec_largest_received_bytes`, each an
+  `Option<Result<u64, codec_size::Unbounded>>` that carries why a codec has no largest frame.
+  `CodecModel::max_frame_bytes`, `max_frame_bytes_as`, `frame_bytes_with` and `frame_bytes_with_as` are removed:
+  `codec_size::largest_frame_bytes` answers the size for a reading (`codec_size::Measure::LANGUAGE`, `WRITTEN`,
+  `RECEIVED`), and `largest_frame_bytes_with` for a model whose imports are already measured.

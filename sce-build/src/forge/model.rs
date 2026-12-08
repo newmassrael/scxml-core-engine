@@ -2953,10 +2953,10 @@ impl BitSize {
 /// reused as the high data bit), so a W-bit value occupies at most
 /// `ceil((W - 1) / 7)` bytes — one fewer than naive base-128 when `W`
 /// is a multiple of 8. u64 -> 9 (not 10), u32 -> 5, u16 -> 3 (RFC
-/// §synth-5-B App. B). The single byte-count SSOT shared by
-/// [`CodecModel::max_frame_bytes`] (worst-case encode-buffer sizing)
-/// and the generator's VLE encode/`vle_max_bytes` emission, so worst-
-/// case sizing and the emitted continuation-loop bound never diverge.
+/// §synth-5-B App. B). The single byte-count SSOT shared by the size of a
+/// codec's largest frame ([`crate::forge::codec_size`]) and the generator's
+/// VLE encode/`vle_max_bytes` emission, so worst-case sizing and the emitted
+/// continuation-loop bound never diverge.
 ///
 /// An encode bound only: it is the longest *minimal* encoding of a W-bit
 /// value, which is what every encode writes. The wire of every width is a
@@ -3043,8 +3043,9 @@ impl FrameBound {
     }
 }
 
-/// Whether `bytes`, a codec's largest frame ([`CodecModel::max_frame_bytes`]),
-/// is a size every target the generated code builds for can state: one that
+/// Whether `bytes`, a codec's largest frame
+/// ([`crate::forge::codec_size::largest_frame_bytes`]), is a size every target
+/// the generated code builds for can state: one that
 /// fits `u32`, the narrowest `usize` and `size_t` among them. A larger frame has
 /// no buffer one could reserve for it, so a backend states no constant of it and
 /// reserves nothing for it, and a buffer grows to what is written.
@@ -4531,12 +4532,24 @@ impl ContentLineEntry {
     /// bound of something the entry holds a variable number of (docs/adr/0077
     /// §7): `sce:max-size` of a text, `sce:max-values` of a line cut at a
     /// separator, `sce:max-count` of a repeated property. `None` where every
-    /// such thing has its bound. The largest size a codec encodes to, and a
-    /// broadcast log's element, read this.
+    /// such thing has its bound.
     pub fn unbounded(&self) -> Option<&'static str> {
-        self.held()
-            .find(|held| self.bound(*held).is_none())
-            .map(LineHeld::declaration)
+        self.uncounted(Measured::Bound).map(LineHeld::declaration)
+    }
+
+    /// The first thing this entry holds a variable number of that `measured`
+    /// counts at nothing: one the protocol states no bound of, or one a storing
+    /// form holds no number of, the deployment giving it no capacity either
+    /// (docs/adr/0077 §7). `None` where each is counted. The largest frame of
+    /// a codec, and a broadcast log's element, read this.
+    pub fn uncounted(&self, measured: Measured) -> Option<LineHeld> {
+        self.held().find(|held| {
+            match measured {
+                Measured::Bound => self.bound(*held),
+                Measured::Held => self.storage(*held),
+            }
+            .is_none()
+        })
     }
 }
 
@@ -4803,112 +4816,6 @@ impl CodecModel {
             }
         }
         max_end
-    }
-
-    /// Maximum frame bytes for encode buffer sizing: fixed bytes plus the
-    /// resolved per-field cap of every variable-length field. Caps:
-    ///   - `tail` / `length-ref`: what a form that stores it holds
-    ///     ([`CodecField::storage_bytes`]); one held by no number of bytes
-    ///     leaves the frame with no largest size.
-    ///   - an embedded body: contributes 0 here, as a list does — its size
-    ///     is the imported codec's, which [`Self::frame_bytes_with`] adds.
-    ///   - `vle { width_bits }`: [`vle_cap_bytes`] (3 / 5 / 9 for
-    ///     u16 / u32 / u64) — canonical Zenoh ZInt cap from RFC
-    ///     §synth-5-B App. B (the u64 final byte carries 8 data bits).
-    ///   - `quic-varint { width_bits }`: [`quic_varint_cap_bytes`] (2 / 4 / 8
-    ///     / 8 for u8 / u16 / u32 / u64), the shortest encoding of the
-    ///     type's largest value (docs/adr/0198).
-    ///   - `repeat { count_ref }` (RFC §synth-5-B B2): contributes 0 here —
-    ///     the per-element body size lives on the imported codec and
-    ///     is only available after import enrichment, so the generator
-    ///     adds `max_count * imported_codec.max_frame_bytes()` itself
-    ///     (mirrors the variant arm body sizing at codegen time).
-    ///   - `tlv-chain { max_depth, .. }` (RFC §synth-5-B B3): contributes 0
-    ///     here for the same reason — generator adds `max_depth *
-    ///     imported_codec.max_frame_bytes()` post-enrichment.
-    ///
-    /// Counted in `u64` and saturating, as [`crate::forge::codec_size`] counts:
-    /// a field's bound is its protocol's and may be its length's whole width, a
-    /// `u32` (docs/adr/0077 §7), so a frame of such a field and anything beside it
-    /// passes `u32`. [`frame_bytes_fit_every_target`] says whether the figure is
-    /// one a generated constant can state.
-    pub fn max_frame_bytes(&self) -> u64 {
-        self.max_frame_bytes_as(FrameBound::Written)
-    }
-
-    /// [`Self::max_frame_bytes`] counted for `bound`: for
-    /// [`FrameBound::Received`] each VLE counts [`ZINT_MAX_BYTES`], the
-    /// longest encoding of its value a decode accepts, where the encode
-    /// writes at most [`vle_cap_bytes`].
-    pub fn max_frame_bytes_as(&self, bound: FrameBound) -> u64 {
-        self.fields
-            .iter()
-            .filter(|f| f.is_variable_length())
-            .map(|f| match &f.bit_size {
-                BitSize::Vle { width_bits } => u64::from(bound.vle_bytes(*width_bits)),
-                BitSize::QuicVarint { width_bits } => {
-                    u64::from(bound.quic_varint_bytes(*width_bits))
-                }
-                BitSize::Repeat { .. } | BitSize::TlvChain { .. } | BitSize::Embed => 0,
-                // A byte string held by no number of bytes has no largest frame.
-                BitSize::Tail | BitSize::LengthRef { .. } => {
-                    f.storage_bytes(&self.fields).map_or(u64::MAX, u64::from)
-                }
-                BitSize::Fixed { .. } => 0,
-            })
-            .fold(u64::from(self.min_frame_bytes()), u64::saturating_add)
-    }
-
-    /// The largest frame of this codec with what it holds of other codecs:
-    /// [`Self::max_frame_bytes`], and the widest arm's body for a variant, or for
-    /// each `<sce:embed>` its body and for each `<sce:repeat>` and
-    /// `<sce:tlv-chain>` the entries a form that stores it holds times its body.
-    /// `body_bytes` answers the largest frame of the codec an alias imports,
-    /// `None` where it cannot say, and such a body counts for nothing.
-    /// Saturating, as [`Self::max_frame_bytes`] is.
-    ///
-    /// The one formula for the figure: the generator reads it with the imports
-    /// it was handed and the import enrichment with the documents it reads.
-    pub fn frame_bytes_with(&self, body_bytes: impl FnMut(&str) -> Option<u64>) -> u64 {
-        self.frame_bytes_with_as(FrameBound::Written, body_bytes)
-    }
-
-    /// [`Self::frame_bytes_with`] counted for `bound`
-    /// ([`Self::max_frame_bytes_as`]); `body_bytes` answers a held codec's
-    /// largest frame counted for the same bound.
-    pub fn frame_bytes_with_as(
-        &self,
-        bound: FrameBound,
-        mut body_bytes: impl FnMut(&str) -> Option<u64>,
-    ) -> u64 {
-        let own = self.max_frame_bytes_as(bound);
-        if let Some(v) = &self.variant {
-            let widest = v
-                .arms
-                .iter()
-                .chain(v.default_arm.iter())
-                .filter_map(|arm| body_bytes(&arm.body_alias))
-                .max()
-                .unwrap_or(0);
-            return own.saturating_add(widest);
-        }
-        self.fields
-            .iter()
-            .filter_map(|f| {
-                let alias = if f.is_repeat() {
-                    f.repeat_body_alias.as_deref()?
-                } else if f.is_tlv_chain() {
-                    f.tlv_chain_body_alias.as_deref()?
-                } else if f.is_embed() {
-                    return body_bytes(f.embed_body_alias.as_deref()?);
-                } else {
-                    return None;
-                };
-                // A list held by no number of entries has no largest frame.
-                let entries = f.storage_entries(&self.fields).map_or(u64::MAX, u64::from);
-                Some(body_bytes(alias)?.saturating_mul(entries))
-            })
-            .fold(own, u64::saturating_add)
     }
 
     /// Whether the codec has any variable-length field. Drives the

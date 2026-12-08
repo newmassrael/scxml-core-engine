@@ -71,7 +71,9 @@
 {% endif %}
 
 #define {{ c_min_bytes_macro }} {{ min_bytes }}
+{% if max_bytes_stated %}
 #define {{ c_max_bytes_macro }} {{ max_bytes }}
+{% endif %}
 {% if has_dma_aligned_fields -%}
 /* RFC §synth-5-B B3 DMA alignment primitive: structural drift detection.
  * Build-time validation already guaranteed `byte_offset % burst_align
@@ -550,9 +552,15 @@ static inline sce_forge_codec_status_t {{ c_struct_snake }}_dispatch(sce_forge_c
 /* RFC §synth-5-B encode-side primary: write `*self` into the caller-
  * owned `*w` writer. Returns SCE_FORGE_CODEC_OK on success;
  * SCE_FORGE_CODEC_BUFFER_OVERFLOW when the writer ran out of capacity.
+{% if max_bytes_stated %}
  * Callers either pre-reserve {{ c_max_bytes_macro }} bytes and use
  * `{{ c_encode_to_buf_func }}` (below), or run the writer themselves
  * for coalesced-send paths. It takes the flag inputs the value does not
+{% else %}
+ * The codec has no largest frame, so no macro states one: a caller sizes
+ * the buffer of `{{ c_encode_to_buf_func }}` (below) from the value, or
+ * runs the writer itself. It takes the flag inputs the value does not
+{% endif %}
  * say: a codec printed from its plan reads the others off the value
  * (docs/adr/0065 §6 R4a), and any other takes every input. */
 static inline sce_forge_codec_status_t {{ c_encode_func }}(const {{ c_struct_typedef }} *self, sce_forge_writer_t *w{{ encode_params_after_first_arg }}) {
@@ -689,10 +697,16 @@ static inline sce_forge_codec_status_t {{ c_encode_func }}(const {{ c_struct_typ
 /* Heap-free convenience facade: wrap the caller-owned `buf` + `cap`
  * in a writer, run the primary encode, and report the resulting byte
  * count via `*out_len`. Returns SCE_FORGE_CODEC_OK on success;
+{% if max_bytes_stated %}
  * SCE_FORGE_CODEC_BUFFER_OVERFLOW when `cap < {{ c_max_bytes_macro }}`
  * was insufficient for this codec's wire bytes. Worst-case bound is
  * `{{ c_max_bytes_macro }}` — callers sizing `buf` accordingly never
  * see overflow. */
+{% else %}
+ * SCE_FORGE_CODEC_BUFFER_OVERFLOW when `cap` was insufficient for this
+ * value's wire bytes. The codec has no largest frame, so no size of `buf`
+ * holds every value. */
+{% endif %}
 static inline sce_forge_codec_status_t {{ c_encode_to_buf_func }}(const {{ c_struct_typedef }} *self, uint8_t *buf, size_t cap, size_t *out_len{{ encode_params_after_first_arg }}) {
     sce_forge_writer_t _w = sce_forge_writer_init_buf(buf, cap);
     sce_forge_codec_status_t _st = {{ c_encode_func }}(self, &_w{{ encode_args_with_comma }});

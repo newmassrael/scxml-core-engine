@@ -6817,7 +6817,7 @@ pub fn compile_forge_from_parsed(
     let document = expanded.as_ref().unwrap_or(&parsed.document);
 
     // RFC §synth-5-C link-side cross-resolution. Runs after enrichment
-    // populates `ImportContext::codec_max_bytes` (framer side) and
+    // populates the framer's largest frame on `ImportContext` (framer side) and
     // `ImportContext::buffer_pool_slot_size` (pool side); both axes
     // need to be present on the same `import_ctx` slice for the
     // comparison to fire. Cross-resolver is post-enrichment / pre-
@@ -8746,57 +8746,6 @@ fn first_declared_at(path: &str) -> forge::error::RelatedSite {
 /// the arms a test happens to reach would notice.
 use forge::codegen_matrix::language_wire_name;
 
-/// Recursively resolve a codec's full encode-buffer max bytes — RFC §synth-5-B.
-/// Mirrors the parent generator's `m.max_frame_bytes() + body_max`
-/// formula (see `forge::generator` `render_codec` max-bytes computation),
-/// but applies it transitively so a parent codec that imports a
-/// variant-bearing leaf gets a correctly-sized encode buffer.
-///
-/// Without this recursion, `validate_and_enrich_imports` populated
-/// `ImportContext::codec_max_bytes` from `cm.max_frame_bytes()` alone
-/// — the model-level value omits variant arm body / repeat body /
-/// tlv-chain body sizing because at parse time the imported codecs
-/// aren't enriched yet. For non-variant leaves that's correct (no
-/// arm body to add); for a variant-bearing import (the first
-/// reachable consumer: `codec_zenoh_ext_envelope` carrying a TLV
-/// chain of variant-bodied `codec_zenoh_ext_entry` entries) the
-/// parent's chain MAX_BYTES would silently truncate ZBuf-encoded
-/// entries on C11.
-///
-/// Cycle detection: tracks visited canonical paths via `visited`. A
-/// cycle (A imports B imports A) returns the model-level max for the
-/// cycle leaf — same shape as the pre-fix behaviour for that one
-/// frame, while every non-cyclic frame gets the correct recursive
-/// sum.
-///
-/// `bound` says which side the frame is counted for
-/// ([`forge::model::FrameBound`]): the encode buffer is sized from the
-/// frame an encode writes, a receive slot from the frame a decode accepts,
-/// which is longer by every VLE a peer pads past its minimal encoding.
-fn compute_codec_recursive_max_bytes(
-    cm: &forge::model::CodecModel,
-    imports: &[forge::model::ForgeImport],
-    base_dir: &Path,
-    visited: &mut HashSet<PathBuf>,
-    bound: forge::model::FrameBound,
-) -> u64 {
-    // The generator's formula (`CodecModel::frame_bytes_with_as`), each body
-    // resolved by reading its document and recursing. An import that cannot be
-    // read, is another kind or closes a cycle counts for nothing, as the
-    // generator's pass counts an import it holds no figure for.
-    cm.frame_bytes_with_as(bound, |alias| {
-        with_resolved_import_codec(alias, imports, base_dir, visited, |inner| {
-            Some(compute_codec_recursive_max_bytes(
-                inner.model,
-                inner.imports,
-                inner.base_dir,
-                inner.visited,
-                bound,
-            ))
-        })
-    })
-}
-
 /// Whether the Rust tree's `Inline` holds the codec `cm` and every codec it
 /// holds, read through the same file-graph resolver as
 /// [`codec_is_borrowed_recursive`] (`CodecModel::inline_holds_with`). A body
@@ -8882,9 +8831,9 @@ fn codec_may_exceed_capacity_recursive(
 /// itself transitively borrowed (the body's lifetime infects the
 /// parent through `Vec<Body<'a>>` / `Body<'a>` field types).
 ///
-/// Mirrors [`compute_codec_recursive_max_bytes`] in structure: resolves
-/// each referenced import alias to its parsed codec model and recurses,
-/// with the same `visited`-set cycle guard. A cycle leaf contributes
+/// Resolves each referenced import alias to its parsed codec model and
+/// recurses, under the `visited`-set cycle guard of
+/// [`with_resolved_import_codec`]. A cycle leaf contributes
 /// `false` (its own scalar fields are still inspected directly by the
 /// frame that opened the cycle). Borrowed-ness is exact, never an
 /// over-approximation: an unused lifetime parameter is a hard compile
@@ -9485,11 +9434,31 @@ fn with_resolved_import_codec<T>(
 /// guard are [`with_resolved_import_codec`]'s; an import that cannot be read, is
 /// another kind or closes a cycle is left out, and the bound refuses a codec that
 /// needs it.
+///
+/// Each codec is as its document states it, sized by no deployment: what the
+/// largest frame of the language reads ([`forge::codec_size::Measure::LANGUAGE`]).
 fn sized_codec(
     cm: &forge::model::CodecModel,
     imports: &[forge::model::ForgeImport],
     base_dir: &Path,
     visited: &mut HashSet<PathBuf>,
+) -> forge::codec_size::SizedCodec {
+    sized_codec_held(cm.clone(), imports, base_dir, visited, None)
+}
+
+/// [`sized_codec`] of `model`, each codec it holds having taken from
+/// `capacities` what the deployment says its storing forms hold
+/// (docs/adr/0077 §7): what the largest frame a node writes and accepts reads
+/// ([`forge::codec_size::Measure::WRITTEN`], `RECEIVED`). `model` is handed
+/// over as its caller holds it, its own capacities taken or not; `None` leaves
+/// every codec at its bounds, as a tree that serves every deployment is sized
+/// ([`generator::Language::tree_holds_capacities`]).
+fn sized_codec_held(
+    model: forge::model::CodecModel,
+    imports: &[forge::model::ForgeImport],
+    base_dir: &Path,
+    visited: &mut HashSet<PathBuf>,
+    capacities: Option<&forge::model::CodecCapacities>,
 ) -> forge::codec_size::SizedCodec {
     use forge::codec_size::{SizedCodec, SizedImport};
 
@@ -9498,11 +9467,25 @@ fn sized_codec(
         let entry = match import.kind {
             forge::model::ForgeKind::Codec => {
                 with_resolved_import_codec(&import.alias, imports, base_dir, visited, |inner| {
-                    Some(SizedImport::Codec(Box::new(sized_codec(
-                        inner.model,
+                    // A capacity the codec cannot take is refused where the
+                    // codec itself is generated; here the codec is then sized
+                    // at its bounds, which no capacity is past.
+                    let held = match capacities {
+                        Some(capacities) => {
+                            let mut taken = inner.model.clone();
+                            match taken.take_capacities(capacities) {
+                                Ok(()) => taken,
+                                Err(_) => inner.model.clone(),
+                            }
+                        }
+                        None => inner.model.clone(),
+                    };
+                    Some(SizedImport::Codec(Box::new(sized_codec_held(
+                        held,
                         inner.imports,
                         inner.base_dir,
                         inner.visited,
+                        capacities,
                     ))))
                 })
             }
@@ -9526,7 +9509,7 @@ fn sized_codec(
         }
     }
     SizedCodec {
-        model: cm.clone(),
+        model,
         imports: resolved,
         // The records a CBOR list holds, each in the scope of its own document.
         scope: forge::import_source::type_scope(imports, base_dir),
@@ -9781,40 +9764,47 @@ fn validate_and_enrich_imports(
                 ctx.include_stmt = guarded.include_stmt;
                 ctx.extern_check = guarded.extern_check;
             }
-            // RFC §synth-5-B variant primitive + recursive max-bytes enrichment:
-            // codec imports carry their *full recursive* max_frame_bytes
-            // forward so the parent codec's variant emit / TLV chain
-            // emit / repeat emit can size its encoded buffer to fit the
-            // worst-case body even when the imported codec is itself
-            // variant-bearing (carries its own arm bodies that
-            // model-level `max_frame_bytes()` ignores). Non-codec
-            // imports leave it `None`.
+            // The facts of a codec import that its own imports decide, each
+            // read through the file graph under it. Non-codec imports leave
+            // them unset.
             if let forge::model::ForgeDocument::Codec(cm) = &doc {
-                let mut visited: HashSet<PathBuf> = HashSet::new();
-                visited.insert(source.path.clone());
                 let inner_base = source
                     .path
                     .parent()
                     .map_or_else(|| base_dir.to_path_buf(), |p| p.to_path_buf());
-                ctx.codec_max_bytes = Some(compute_codec_recursive_max_bytes(
-                    cm,
+                // The import's largest frame, which is one size read three
+                // ways (`forge::codec_size::Measure`) off one reading of the
+                // documents under it: as the language bounds it (docs/adr/0065
+                // §6 R9: what a parent that counts a body of it holds the count
+                // to), as this node's encode writes it (what the codec that
+                // holds it sizes its own frame by, and a transmit slot holds),
+                // and as a decode here accepts it (what a receive slot holds:
+                // each VLE at the nine bytes of its longest ZInt, each QUIC
+                // integer at eight, docs/adr/0198). The two of this node count
+                // a byte string and a list at the deployment's capacity where
+                // the tree is one deployment's (docs/adr/0077 §7), in the
+                // import, whose own were taken above, and in every codec under
+                // it.
+                let mut sized_visited: HashSet<PathBuf> = HashSet::new();
+                sized_visited.insert(source.path.clone());
+                let sized = sized_codec_held(
+                    cm.clone(),
                     &parsed.imports,
                     &inner_base,
-                    &mut visited,
-                    forge::model::FrameBound::Written,
+                    &mut sized_visited,
+                    language
+                        .tree_holds_capacities()
+                        .then_some(&options.codec_capacities),
+                );
+                ctx.codec_largest_encoded_bytes =
+                    Some(forge::codec_size::largest_encoded_bytes(&sized));
+                ctx.codec_largest_written_bytes = Some(forge::codec_size::largest_frame_bytes(
+                    &sized,
+                    forge::codec_size::Measure::WRITTEN,
                 ));
-                // The same frame as a decode accepts it, which a receive
-                // slot holds: each VLE at the nine bytes of its longest
-                // ZInt, each QUIC integer at eight (docs/adr/0198). A fresh walk, so the cycle guard starts as the
-                // written walk's did.
-                let mut received_visited: HashSet<PathBuf> = HashSet::new();
-                received_visited.insert(source.path.clone());
-                ctx.codec_max_received_bytes = Some(compute_codec_recursive_max_bytes(
-                    cm,
-                    &parsed.imports,
-                    &inner_base,
-                    &mut received_visited,
-                    forge::model::FrameBound::Received,
+                ctx.codec_largest_received_bytes = Some(forge::codec_size::largest_frame_bytes(
+                    &sized,
+                    forge::codec_size::Measure::RECEIVED,
                 ));
                 // Borrowed zero-copy codec round: capture whether the
                 // imported codec's generated Rust struct carries a `<'a>`
@@ -10015,15 +10005,6 @@ fn validate_and_enrich_imports(
                     &inner_base,
                     &mut refuse_visited,
                 );
-                // docs/adr/0065 §6 R9: the largest frame of the import, which a
-                // parent that counts a body of it (`sce:length-from`) holds the
-                // count to. A fresh walk, so the cycle guard starts as the
-                // other walks' did.
-                let mut sized_visited: HashSet<PathBuf> = HashSet::new();
-                sized_visited.insert(source.path.clone());
-                ctx.codec_largest_encoded_bytes = Some(forge::codec_size::largest_encoded_bytes(
-                    &sized_codec(cm, &parsed.imports, &inner_base, &mut sized_visited),
-                ));
                 // ADR 0065 §6 R4a: the inputs the import's value says, which
                 // its encode takes no argument for.
                 let mut inputs_visited: HashSet<PathBuf> = HashSet::new();
@@ -10191,7 +10172,7 @@ fn validate_and_enrich_imports(
             // (`validate_link_pool_framer_resolution`) needs the
             // imported pool's slot capacity at resolve time. Captured
             // here under the same enrichment pass that already populated
-            // `codec_max_bytes` for the framer side, so the cross-
+            // the largest frame of the framer side, so the cross-
             // resolver finds both axes on the same `ImportContext`
             // slice without re-walking the imports.
             if let forge::model::ForgeDocument::BufferPool(pm) = &doc {
@@ -10622,8 +10603,9 @@ fn validate_and_enrich_imports(
 /// worst-case encoded byte count.
 ///
 /// Runs **after** [`validate_and_enrich_imports`] populates the
-/// `ImportContext` slice with the per-import `codec_max_bytes`
-/// (codec arm) and `buffer_pool_slot_size` (buffer-pool arm). Skips
+/// `ImportContext` slice with the per-import largest frame
+/// (`codec_largest_written_bytes`, `codec_largest_received_bytes`: codec
+/// arm) and `buffer_pool_slot_size` (buffer-pool arm). Skips
 /// silently when:
 ///   * the root document is not a `LinkModel` — other kinds carry no
 ///     pool/framer pair to cross-check;
@@ -10670,13 +10652,16 @@ fn validate_link_pool_framer_resolution(
     // with each VLE padded to its longest ZInt and each QUIC integer to
     // eight bytes, so it is held to that larger frame.
     for (side, pool_ref, framer_bytes) in [
-        ("rx", &link.rx_pool, framer.codec_max_received_bytes),
-        ("tx", &link.tx_pool, framer.codec_max_bytes),
+        ("rx", &link.rx_pool, &framer.codec_largest_received_bytes),
+        ("tx", &link.tx_pool, &framer.codec_largest_written_bytes),
     ] {
-        // Enrichment sets both figures of a codec import or neither.
-        let Some(framer_max_bytes) = framer_bytes else {
+        // Enrichment sets both sizes of a codec import or neither.
+        let Some(framer_bytes) = framer_bytes else {
             continue;
         };
+        // A framer with no largest frame is one no slot holds: it is held to
+        // the largest `u64`, which every slot size is below.
+        let framer_max_bytes = framer_bytes.as_ref().copied().unwrap_or(u64::MAX);
         let pool_alias = match pool_ref.as_deref() {
             Some(s) => s,
             None => continue,
@@ -21576,17 +21561,18 @@ int main(void) { (void)0; return 0; }
     /// a tempdir — link.scxml + scout_frame_codec.scxml + a buffer-pool —
     /// drive `compile_forge_with_imports` through enrichment so the
     /// link's `<sce:rx-pool>` / `<sce:tx-pool>` ref can be cross-checked
-    /// against the framer codec's `codec_max_bytes`.
+    /// against the framer codec's largest frame.
     fn write_link_pool_fixture_files(
         dir: &std::path::Path,
         framer_byte_count: u32,
         rx_slot_size: u32,
         tx_slot_size: u32,
     ) -> (std::path::PathBuf, &'static str) {
-        // Codec body: a single fixed-byte payload field whose width is
-        // controlled by `framer_byte_count`. `max_frame_bytes()` lowers
-        // to exactly that width — no variant/repeat/tlv-chain bodies in
-        // play, so `ImportContext::codec_max_bytes` matches `framer_byte_count`.
+        // Codec body: a single payload field whose bound is
+        // `framer_byte_count`. Its largest frame is exactly that many
+        // bytes — no variant/repeat/tlv-chain bodies in play, so
+        // `ImportContext::codec_largest_written_bytes` matches
+        // `framer_byte_count`.
         let codec_scxml = format!(
             r##"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
@@ -21603,7 +21589,7 @@ int main(void) { (void)0; return 0; }
         // slot-sizes — driver tests parameterise the side under test.
         //
         // Alignment 8 rather than 32: the subject here is a pool whose
-        // slots are smaller than the framer's `codec_max_bytes` (32) —
+        // slots are smaller than the framer's largest frame (32) —
         // the driver tests go down to 8 — and `<sce:slot-size>` must be
         // a whole multiple of `<sce:alignment>`, so a boundary larger
         // than the smallest slot under test is rejected at parse time
@@ -21831,6 +21817,270 @@ int main(void) { (void)0; return 0; }
         let (link_path, link_label) = write_vle_framer_link_fixture_files(tmp.path(), 16, 8);
         compile_link_fixture(tmp.path(), &link_path, link_label)
             .expect("an rx slot of the received frame and a tx slot of the written one pass");
+    }
+
+    /// A framer with no largest frame is one no slot holds, so a link that
+    /// names a pool for it is refused, and not passed for want of a number to
+    /// compare. Turns red where a framer whose size is a refusal is skipped.
+    #[test]
+    fn a_framer_with_no_largest_frame_is_held_by_no_slot() {
+        use crate::forge::error::{ForgeError, ValidationError};
+        use tempfile::TempDir;
+
+        let tmp = TempDir::new().expect("tempdir");
+        let (link_path, link_label) = write_link_pool_fixture_files(tmp.path(), 32, 64, 64);
+        // A byte string to the end of the frame that states no bound.
+        let codec_scxml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="scout_frame_codec">
+  <datamodel>
+    <sce:field id="payload" sce:type="bytes" sce:byte="0" sce:bit-size="tail"/>
+  </datamodel>
+</scxml>"##;
+        std::fs::write(tmp.path().join("scout_frame_codec.scxml"), codec_scxml).unwrap();
+        let err = match compile_link_fixture(tmp.path(), &link_path, link_label) {
+            Ok(_) => panic!("a pool that holds a framer with no largest frame must be refused"),
+            Err(e) => e,
+        };
+        match &err.error {
+            ForgeError::Validation(boxed) => match boxed.as_ref() {
+                ValidationError::LinkPoolSlotSmallerThanFramerMax {
+                    pool_side,
+                    framer_max_bytes,
+                    ..
+                } => {
+                    assert_eq!(*pool_side, "rx");
+                    assert_eq!(*framer_max_bytes, u64::MAX);
+                }
+                other => panic!("expected LinkPoolSlotSmallerThanFramerMax, got: {other:?}"),
+            },
+            other => panic!("expected LinkPoolSlotSmallerThanFramerMax, got: {other:?}"),
+        }
+    }
+
+    /// The `MAX_ENCODED_BYTES` a generated Rust codec states, each time it
+    /// states one.
+    fn stated_largest_frames(text: &str) -> Vec<u64> {
+        const STATED: &str = "pub const MAX_ENCODED_BYTES: usize = ";
+        text.lines()
+            .filter_map(|line| line.trim_start().strip_prefix(STATED))
+            .map(|rest| {
+                rest.trim_end_matches(';')
+                    .parse()
+                    .unwrap_or_else(|e| panic!("`{rest}` states no number: {e}"))
+            })
+            .collect()
+    }
+
+    /// One size answers how long a codec's frame is (`forge::codec_size`), and
+    /// the constant a generated codec states of it is that size: for every
+    /// codec document of the fixtures that generates, the Rust tree states
+    /// `MAX_ENCODED_BYTES` exactly where the codec has a largest frame a
+    /// target's size type holds, and states that number. A constant below it
+    /// sizes a buffer that refuses a frame the encode writes; one where there
+    /// is no largest frame is a number no document states. Turns red where the
+    /// generator sizes a codec by a count of its own, or counts a codec it
+    /// holds for nothing.
+    #[test]
+    fn every_fixture_codec_states_the_largest_frame_its_one_size_answers() {
+        // A unit test runs from the directory of its crate.
+        let base_dir = Path::new("../tests/forge/resources");
+        let mut documents: Vec<PathBuf> = std::fs::read_dir(base_dir)
+            .expect("the fixtures' directory")
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| path.extension().is_some_and(|ext| ext == "scxml"))
+            .collect();
+        documents.sort();
+        // The codecs that state their largest frame, those of them that hold
+        // another codec, and the codecs that have none to state.
+        let (mut stated, mut holding, mut silent) = (0usize, 0usize, 0usize);
+        for path in &documents {
+            let content = std::fs::read_to_string(path).expect("read the fixture");
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .expect("a fixture's name is UTF-8");
+            let label = DocumentLabel {
+                identifier: name.trim_end_matches(".scxml"),
+                diagnostic_label: name,
+            };
+            let Ok(Some(parsed)) = forge::parser::parse_forge_with_imports(&content, label) else {
+                continue;
+            };
+            let forge::model::ForgeDocument::Codec(model) = &parsed.document else {
+                continue;
+            };
+            if model.encoding != forge::model::CodecEncoding::Positional {
+                continue;
+            }
+            // A fixture of a refusal generates nothing to compare.
+            let Ok(out) = compile_forge_with_imports(
+                &content,
+                label,
+                generator::Language::Rust,
+                base_dir,
+                &ForgeCompileOptions::default(),
+            ) else {
+                continue;
+            };
+            let largest = forge::codec_size::largest_encoded_bytes(&sized_codec(
+                model,
+                &parsed.imports,
+                base_dir,
+                &mut HashSet::new(),
+            ));
+            let text: String = out.files.iter().map(|(_, text)| text.as_str()).collect();
+            let constants = stated_largest_frames(&text);
+            match largest {
+                Ok(bytes) if forge::model::frame_bytes_fit_every_target(bytes) => {
+                    assert!(
+                        !constants.is_empty()
+                            && constants.iter().all(|constant| *constant == bytes),
+                        "{name}: the codec's largest frame is {bytes} bytes, and its Rust tree \
+                         states {constants:?}"
+                    );
+                    stated += 1;
+                    if parsed
+                        .imports
+                        .iter()
+                        .any(|import| import.kind == forge::model::ForgeKind::Codec)
+                    {
+                        holding += 1;
+                    }
+                }
+                refused => {
+                    assert!(
+                        constants.is_empty(),
+                        "{name}: the codec has no largest frame a target states ({refused:?}), \
+                         and its Rust tree states {constants:?}"
+                    );
+                    silent += 1;
+                }
+            }
+        }
+        // So that a walk that compared nothing fails.
+        assert!(
+            stated >= 80 && holding >= 20 && silent >= 10,
+            "{stated} codecs state their largest frame, {holding} of them holding another, and \
+             {silent} state none"
+        );
+    }
+
+    /// A codec held under an import is sized by the same deployment as the
+    /// import (docs/adr/0077 §7): the frame a node writes counts a byte string
+    /// two codecs below the import at the capacity the deployment gives it, in
+    /// a tree that holds capacities, and at its bound in one that serves every
+    /// deployment. The frame of the language is the bound's in both. Turns red
+    /// where only the import's own fields, or only the codecs it holds itself,
+    /// take their capacities.
+    #[test]
+    fn the_largest_frame_of_a_codec_under_an_import_counts_the_deployments_capacity() {
+        use tempfile::TempDir;
+
+        const LEAF: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="sized_leaf">
+  <datamodel>
+    <sce:field id="len" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="payload" sce:type="bytes" sce:byte="1" sce:bit-size="length-ref"
+               sce:length-field="len" sce:max-size="32"/>
+  </datamodel>
+</scxml>"##;
+        const INNER: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="sized_inner">
+  <sce:import src="sized_leaf.scxml" kind="codec" as="sized_leaf"/>
+  <datamodel>
+    <sce:field id="tag" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:embed id="body" type="sized_leaf" sce:byte="1"/>
+  </datamodel>
+</scxml>"##;
+        const MIDDLE: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="sized_middle">
+  <sce:import src="sized_inner.scxml" kind="codec" as="sized_inner"/>
+  <datamodel>
+    <sce:field id="tag" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="seq" sce:type="uint16" sce:byte="1" sce:bit-size="vle"/>
+    <sce:embed id="body" type="sized_inner" sce:byte="2"/>
+  </datamodel>
+</scxml>"##;
+        const OUTER: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="sized_outer">
+  <sce:import src="sized_middle.scxml" kind="codec" as="sized_middle"/>
+  <datamodel>
+    <sce:field id="tag" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:embed id="body" type="sized_middle" sce:byte="1"/>
+  </datamodel>
+</scxml>"##;
+
+        let tmp = TempDir::new().expect("tempdir");
+        std::fs::write(tmp.path().join("sized_leaf.scxml"), LEAF).unwrap();
+        std::fs::write(tmp.path().join("sized_inner.scxml"), INNER).unwrap();
+        std::fs::write(tmp.path().join("sized_middle.scxml"), MIDDLE).unwrap();
+        let label = DocumentLabel {
+            identifier: "sized_outer",
+            diagnostic_label: "sized_outer.scxml",
+        };
+        let parsed = match forge::parser::parse_forge_with_imports(OUTER, label) {
+            Ok(Some(parsed)) => parsed,
+            Ok(None) => panic!("the outer codec is no forge document"),
+            Err(located) => panic!("the outer codec does not parse: {:?}", located.error),
+        };
+        let forge::model::ForgeDocument::Codec(outer) = &parsed.document else {
+            panic!("the outer document is a codec");
+        };
+        let options = ForgeCompileOptions {
+            codec_capacities: [(
+                "sized_leaf".to_string(),
+                [("payload".to_string(), 8)].into(),
+            )]
+            .into(),
+            ..ForgeCompileOptions::default()
+        };
+        // The frames of `sized_middle` as the outer codec's generation reads
+        // them, and the outer codec's own, in a tree of `language`.
+        let sized = |language: generator::Language| {
+            let mut imports =
+                match forge::generator::resolve_imports(&parsed.imports, &language, &options) {
+                    Ok(imports) => imports,
+                    Err(refused) => panic!("the outer codec's import has no identity: {refused:?}"),
+                };
+            if let Err(located) = validate_and_enrich_imports(
+                &mut imports,
+                &parsed.imports,
+                tmp.path(),
+                &language,
+                &options,
+                "sized_outer.scxml",
+            ) {
+                panic!("the outer codec's import is refused: {:?}", located.error);
+            }
+            let middle = imports
+                .iter()
+                .find(|import| import.alias == "sized_middle")
+                .expect("the import the outer codec makes");
+            (
+                middle.codec_largest_encoded_bytes.clone(),
+                middle.codec_largest_written_bytes.clone(),
+                middle.codec_largest_received_bytes.clone(),
+                forge::generator::codec_largest_written_bytes(outer, &imports),
+            )
+        };
+        // The middle codec: tag (1), seq (a VLE of 16 bits: 3 written, as
+        // many as 9 read), the inner codec's tag (1), and the leaf's len (1)
+        // and payload, 32 by the protocol and 8 on the node. The outer codec
+        // adds its tag.
+        assert_eq!(
+            sized(generator::Language::C11),
+            (Some(Ok(38)), Some(Ok(14)), Some(Ok(20)), Ok(15))
+        );
+        assert_eq!(
+            sized(generator::Language::Rust),
+            (Some(Ok(38)), Some(Ok(38)), Some(Ok(44)), Ok(39))
+        );
     }
 
     /// Smoke check that the prereq runtime header

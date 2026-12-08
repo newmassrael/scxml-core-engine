@@ -180,7 +180,8 @@ pub(super) struct LinkOutboundRow {
     /// The Rust value type carries a lifetime (`Pascal<'a>`).
     codec_borrowed: bool,
     /// The most bytes the codec encodes to, at least one: the C11 send
-    /// function's buffer, which C does not let be empty.
+    /// function's buffer, which C does not let be empty. Read by a link with
+    /// no transmit pool, each of whose codecs has a largest frame.
     max_bytes: u64,
 }
 
@@ -555,8 +556,27 @@ pub(super) fn resolve(
                 ),
             ));
         }
-        // `imported_codec` admits only an enriched import, which has its size.
-        let max_bytes = codec.codec_max_bytes.unwrap_or(0);
+        // The buffer a send with no transmit pool encodes into is one of the
+        // codec's largest frame, so the codec has to have one: a buffer of any
+        // other size refuses a frame the codec writes. A send into a pool is
+        // held by the slot it is lent.
+        let max_bytes = match largest_written_bytes(codec) {
+            Ok(bytes) => bytes,
+            Err(_) if m.tx_pool.is_some() => 0,
+            Err(why) => {
+                return Err(refused(
+                    m,
+                    format!(
+                        "the codec '{codec}' its outbound event '{event}' is encoded by has no \
+                         largest frame ({why}), and the link names no <sce:tx-pool>: a send \
+                         encodes into a buffer of the codec's largest frame, so bound the codec \
+                         or name a transmit pool, whose slot holds the frame",
+                        codec = row.encode,
+                        event = row.event
+                    ),
+                ));
+            }
+        };
         tx_bytes = tx_bytes.max(max_bytes);
         if codec.alias != framer.alias && !includes.contains(&codec.include_stmt) {
             includes.push(codec.include_stmt.clone());
@@ -735,7 +755,7 @@ fn imported_codec<'i>(
         .iter()
         .find(|imp| imp.alias == alias && imp.kind == "codec")
     {
-        Some(imp) if imp.codec_max_bytes.is_some() => Ok(imp),
+        Some(imp) if imp.codec_largest_written_bytes.is_some() => Ok(imp),
         _ => Err(refused(
             m,
             format!(
@@ -746,6 +766,23 @@ fn imported_codec<'i>(
             ),
         )),
     }
+}
+
+/// The largest frame an encode of `codec` writes on this node, or why it has
+/// none. `codec` is one [`imported_codec`] admits, which enrichment sized; an
+/// import it did not size answers as one that did not resolve.
+fn largest_written_bytes(
+    codec: &ImportContext,
+) -> Result<u64, crate::forge::codec_size::Unbounded> {
+    codec
+        .codec_largest_written_bytes
+        .clone()
+        .unwrap_or_else(|| {
+            Err(crate::forge::codec_size::Unbounded::Unresolved {
+                site: "the link".to_string(),
+                alias: codec.alias.clone(),
+            })
+        })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

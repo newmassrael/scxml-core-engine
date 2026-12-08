@@ -135,10 +135,9 @@ static void test_{{ f.name }}(void) {
 {% endif %}
 {% endfor %}
 {# The encode is handed a sink one byte larger than the largest frame a case
-   holds, not one of `<CODEC>_MAX_BYTES`: a codec that states no bound has a
-   MAX_BYTES no array can be sized by, and the one extra byte is where an
-   encode that writes past its frame is seen, as the source sinks below see
-   it. #}
+   holds, not one of `<CODEC>_MAX_BYTES`: a codec with no largest frame
+   states no such macro, and the one extra byte is where an encode that writes
+   past its frame is seen, as the source sinks below see it. #}
         uint8_t encoded_buf[sizeof cases[0].expected_bytes + 1u];
         size_t encoded_len = 0;
         if (!cases[i].decode_only) {
@@ -233,8 +232,8 @@ static void test_{{ f.name }}(void) {
    as a struct that holds a large array is too large for a stack. Independent of
    `oracle_eligible`, which speaks of the `cases`. The encode is handed a sink
    one byte larger than the case's frame, not one of `<CODEC>_MAX_BYTES`: a
-   codec that states no bound has a MAX_BYTES no array can be sized by, and the
-   one extra byte is where an encode that writes past its frame is seen. #}
+   codec with no largest frame states no such macro, and the one extra byte is
+   where an encode that writes past its frame is seen. #}
 {% for s in f.sources %}
 {% set source_index = loop.index0 %}
     {
