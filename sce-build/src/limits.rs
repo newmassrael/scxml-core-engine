@@ -266,6 +266,21 @@ pub fn unused() -> Vec<String> {
     })
 }
 
+/// The names the deployment gave a number that an element took, each with its
+/// number, in order: the bounds of what the thread built that are the
+/// deployment's and not the documents' own, which a report of what was built
+/// names them by.
+pub fn applied() -> Vec<(String, u32)> {
+    ACTIVE.with(|active| {
+        let active = active.borrow();
+        active
+            .applied
+            .iter()
+            .filter_map(|name| Some((name.clone(), *active.limits.values.get(name)?)))
+            .collect()
+    })
+}
+
 /// The names an element declared, whether or not the deployment gave them a number.
 pub fn declared() -> Vec<String> {
     ACTIVE.with(|active| active.borrow().declared.iter().cloned().collect())
@@ -310,6 +325,19 @@ mod tests {
         let _scope = scope(&limits);
         assert_eq!(resolve("room", 1), 9);
         assert_eq!(unused(), ["roomm"]);
+    }
+
+    /// The names an element took are reported with the number each was
+    /// given, and a name given that none read, or read that none gave, is
+    /// not among them.
+    #[test]
+    fn a_name_an_element_took_is_reported_with_its_number() {
+        let limits = Limits::parse(["room=9", "hall=4"]).unwrap();
+        let _scope = scope(&limits);
+        assert!(applied().is_empty());
+        assert_eq!(resolve("room", 1), 9);
+        assert_eq!(resolve("attic", 2), 2);
+        assert_eq!(applied(), [("room".to_string(), 9)]);
     }
 
     #[test]

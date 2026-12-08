@@ -723,6 +723,15 @@ pub(super) fn write_with_facts(
     }
     let (text, flat) = writer.module(module, document, options.w3c_verdict, options.slots);
     writer.unclaimed();
+    // A bound the build gives another number by its name (`--limit`,
+    // docs/adr/0050) is a cutoff of the model by that name (docs/adr/0156,
+    // D17): the model is of the document as built with it, so a verdict that
+    // holds holds within it.
+    for (name, number) in crate::limits::applied() {
+        writer.values.bounds.push(format!(
+            "the limit `{name}` the model is built with ({number})"
+        ));
+    }
     if !writer.problems.is_empty() {
         return Err(FormalError::Declaration {
             manifest: options.given.manifest.to_string(),
@@ -11392,6 +11401,41 @@ mod tests {
                 "{written}"
             );
         }
+    }
+
+    /// docs/adr/0156, D17 and docs/adr/0050: a bound the build gives another
+    /// number by its name is a cutoff of the model by that name: the model
+    /// holds the list, the map or the set within the number given, and a
+    /// verdict that holds names the limit as a bound it holds within. Turns
+    /// red if the model is written at the number the document wrote, the
+    /// limit is no bound of a verdict, or a document built as written names
+    /// one.
+    #[test]
+    fn a_limit_the_build_gives_is_a_cutoff_a_verdict_names() {
+        const SEATS: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                xmlns:sce="http://sce.dev/ext" version="1.0" datamodel="sce-static" initial="a">
+            <datamodel>
+                <data id="seats" sce:type="map&lt;uint32, bool&gt;[max_seats=64]"/>
+            </datamodel>
+            <state id="a"/>
+        </scxml>"#;
+        // The bounds a verdict names and the text of both modules, the
+        // document parsed and its model written under the limits.
+        let built = |limits: &crate::limits::Limits| {
+            let _scope = crate::limits::scope(limits);
+            let model = write(&model_of(SEATS), "doc.scxml", Options::default()).expect("a model");
+            (model.tables.bounds, format!("{}{}", model.text, model.flat))
+        };
+        let given = crate::limits::Limits::parse(["max_seats=2"]).expect("a limit");
+        let (bounds, text) = built(&given);
+        assert_eq!(
+            bounds,
+            ["the limit `max_seats` the model is built with (2)"]
+        );
+        assert!(text.contains("IsMap(d.seats, 2, "), "{text}");
+        let (bounds, text) = built(&crate::limits::Limits::none());
+        assert!(bounds.is_empty(), "{bounds:?}");
+        assert!(text.contains("IsMap(d.seats, 64, "), "{text}");
     }
 
     /// docs/adr/0156, D17: a binary floating number is refused where it is
