@@ -272,8 +272,13 @@ ordered map before any lane lowers one, as it judged a map before (ADR 0108, Ord
    twice names it by the first of its imports. The scenario `static_map_key_order_lent.json`: a map written in
    place, a map returned in another order than the one lent, and a set an algorithm builds for itself. A generated
    lane walks one in an algorithm in the landing that lists it in `ALGORITHM_MAP_ORDER_BACKENDS`, and until then
-   refuses the algorithm where it renders it and the statechart's call where it lowers it, by name. A generic's type
-   argument still refuses an ordered map by name.)
+   refuses the algorithm where it renders it and the statechart's call where it lowers it, by name. Rust is listed:
+   a Rust type names a comparison where it is declared, a machine's in the machine's file, so a function is generic
+   over the order of a map it is lent and of the destination it writes, held to an order of the key, and the build's
+   judgment at the crossing is what holds the caller's order to the slot's document; a map the body builds is walked
+   in a unit type the algorithm's unit declares, which it declares for every order its maps name, so a caller that
+   is no statechart has a type to lend a map in. A comparison that takes its caller's seed is refused by name, as in
+   a machine. A generic's type argument still refuses an ordered map by name.)
 8. C++, Kotlin, Go, Python, Swift, one landing each.
 
 ## Open questions

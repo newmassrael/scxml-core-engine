@@ -50,6 +50,20 @@
 //! function is generic over each map's storage apart, as it is over each
 //! bound: a caller may lend an inline map beside one that grows.
 //!
+//! A map or a set whose type names the order it is walked in (docs/adr/0207,
+//! D1 and D6) names it after its storage, as a machine's does. The order of a
+//! map a caller lends, or of the destination it hands, is the caller's: the
+//! function is generic over it as it is over the bound and the storage
+//! (`O0: MapOrder<K>`, [`RUST_ALGORITHM_OUTPUT_ORDER`] for the destination's),
+//! since the build held the caller's map to the slot's comparison document
+//! and a Rust type names a comparison where it is declared, a machine's in
+//! the machine's file. The order of a local the body builds is the unit's
+//! own, a unit type declared before the function whose comparison calls the
+//! algorithm the document imports under the alias
+//! ([`crate::forge::map_order::RustOrder`]). The unit declares that type for
+//! every order its maps name, a lent map's among them, so a caller that is no
+//! statechart has a type to build the map it lends in.
+//!
 //! `<sce:put>` and `<sce:remove>` are the map's own `put` and `remove`, whose
 //! answer the statement writes into its `outcome` as the variant of the same
 //! name of the standard enum; a put that names none fails `capacity-exceeded`
@@ -64,9 +78,11 @@ use std::collections::HashMap;
 
 use crate::forge::composed_lowering::RUST_STORAGE;
 use crate::forge::error::{ForgeError, GenerateError};
+use crate::forge::map_order::RustOrder;
 use crate::forge::model::{
     AlgorithmBinding, AlgorithmModel, AlgorithmStmt, AlgorithmValueType, SceType,
 };
+use crate::forge::value_type::MapOrder;
 
 /// How a key or a value of a map that is no text and no byte string is
 /// spelled as a Rust type, or `None` for a part no Rust algorithm's map holds
@@ -84,6 +100,22 @@ pub(crate) const RUST_ALGORITHM_MAP_READS: &str = "::sce_portable_bytes::map";
 /// The storage the destination of a map return is kept in, which the function
 /// is generic over ([`RustAlgorithmMaps::destination`]): the caller's.
 pub(crate) const RUST_ALGORITHM_OUTPUT_STORAGE: &str = "SR";
+
+/// The order the destination of a map return is walked in where its type
+/// names one, which the function is generic over
+/// ([`RustAlgorithmMaps::destination`]): the caller's.
+pub(crate) const RUST_ALGORITHM_OUTPUT_ORDER: &str = "OR";
+
+/// An algorithm the body's document imports, as an order that names it reads
+/// it (docs/adr/0207, D6): the alias it is imported under, the function a
+/// call of it calls, and whether it takes its caller's seed
+/// ([`AlgorithmModel::takes_map_seed`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OrderCallee<'a> {
+    pub(crate) alias: &'a str,
+    pub(crate) call: &'a str,
+    pub(crate) takes_seed: bool,
+}
 
 /// The parameter an algorithm that takes its caller's seed takes it in
 /// ([`RustAlgorithmMaps::seed_parameter`]). Under the generator's own prefix,
@@ -213,8 +245,14 @@ pub(crate) struct RustAlgorithmMaps {
     /// the map of the parameter at position `i`, `K<i>` and `V<i>` for its
     /// key's and its value's where they are texts or byte strings that state
     /// none, and the storage of each map it is lent, `S<i>: MapStorage`, and of
-    /// the destination it writes, [`RUST_ALGORITHM_OUTPUT_STORAGE`].
+    /// the destination it writes, [`RUST_ALGORITHM_OUTPUT_STORAGE`]; and, for a
+    /// map whose type names its order, the order of the caller's map,
+    /// `O<i>: MapOrder<K>`, and of the destination,
+    /// [`RUST_ALGORITHM_OUTPUT_ORDER`].
     bounds: Vec<String>,
+    /// What the unit declares for each order its maps name, by the unit type
+    /// that names it, in the order the maps are declared ([`Self::order_defs`]).
+    orders: Vec<(String, String)>,
     /// The local the body returns, by its declared name.
     output: Option<String>,
     /// What a working local's seed is drawn from: the first map parameter, or
@@ -240,16 +278,19 @@ impl RustAlgorithmMaps {
     /// Rust algorithm's map holds; `local` spells a name as the body does;
     /// `takes_seed` is whether the algorithm takes its caller's seed
     /// ([`AlgorithmModel::takes_map_seed`]), and `seeded` are the aliases of
-    /// the imported algorithms the body may call that take one. Refused by
-    /// name: a part `part` does not spell, a map local whose text or byte
-    /// string states no bound, and a map return that is not one local
-    /// returned by its name.
+    /// the imported algorithms the body may call that take one; `comparisons`
+    /// are the algorithms the document imports, which an order names one of.
+    /// Refused by name: a part `part` does not spell, a map local whose text
+    /// or byte string states no bound, a map return that is not one local
+    /// returned by its name, and an order whose comparison takes its caller's
+    /// seed.
     pub(crate) fn of(
         m: &AlgorithmModel,
         part: PartSpelling<'_>,
         local: &dyn Fn(&str) -> String,
         takes_seed: bool,
         seeded: &[&str],
+        comparisons: &[OrderCallee<'_>],
     ) -> Result<Self, ForgeError> {
         let mut maps = Self::default();
         let refused = |detail: String| -> ForgeError {
@@ -273,16 +314,32 @@ impl RustAlgorithmMaps {
                 }
             };
             let storage = format!("S{index}");
-            let spelled = MapSpelling::of(&param.sce_type, &bound, &storage, part, Some(index))?
-                .ok_or_else(|| {
-                    refused(format!(
-                        "holds `{}` of {}, a map whose key or value no algorithm's map holds",
-                        param.name,
-                        param.sce_type.as_attr()
-                    ))
-                })?;
+            // The order of a map the caller lends is the caller's.
+            let order = ordered(&param.sce_type).map(|_| format!("O{index}"));
+            let spelled = MapSpelling::of(
+                &param.sce_type,
+                (bound.as_str(), storage.as_str(), order.as_deref()),
+                part,
+                Some(index),
+            )?
+            .ok_or_else(|| {
+                refused(format!(
+                    "holds `{}` of {}, a map whose key or value no algorithm's map holds",
+                    param.name,
+                    param.sce_type.as_attr()
+                ))
+            })?;
             maps.bounds.extend(spelled.generics.iter().cloned());
             maps.bounds.push(storage_bound(&storage));
+            if let Some(order) = &order {
+                maps.bounds.push(order_bound(order, &spelled.key));
+                maps.declare_order(
+                    m,
+                    (param.name.as_str(), &param.sce_type),
+                    &spelled.key,
+                    comparisons,
+                )?;
+            }
             maps.insert(
                 &param.name,
                 &param.sce_type,
@@ -383,12 +440,21 @@ impl RustAlgorithmMaps {
                 ),
                 MapRole::Lent { .. } => None,
             };
+            // The order of the destination is the caller's, and the order of a
+            // map the body builds the unit's own.
+            let order = ordered(ty).map(|alias| match role {
+                MapRole::Output => RUST_ALGORITHM_OUTPUT_ORDER.to_string(),
+                MapRole::Working { .. } | MapRole::Lent { .. } => order_type(&m.name, alias),
+            });
             // A local holds its entries, so a text or a byte string in it states
             // its bound, which no caller gives it.
             let spelled = MapSpelling::of(
                 ty,
-                &bound.to_string(),
-                storage.as_deref().unwrap_or(RUST_ALGORITHM_OUTPUT_STORAGE),
+                (
+                    bound.to_string().as_str(),
+                    storage.as_deref().unwrap_or(RUST_ALGORITHM_OUTPUT_STORAGE),
+                    order.as_deref(),
+                ),
                 part,
                 None,
             )?
@@ -399,6 +465,12 @@ impl RustAlgorithmMaps {
                     ty.as_attr()
                 ))
             })?;
+            if let Some(order) = &order {
+                if role == MapRole::Output {
+                    maps.bounds.push(order_bound(order, &spelled.key));
+                }
+                maps.declare_order(m, (name, ty), &spelled.key, comparisons)?;
+            }
             maps.insert(name, ty, spelled, role);
         }
         if maps.seed_source.is_none() {
@@ -454,6 +526,79 @@ impl RustAlgorithmMaps {
                 role,
             },
         );
+    }
+
+    /// Declares the unit's own type of the order the map `name` of type `ty`
+    /// names, which holds its key in `key` (docs/adr/0207, D1 and D6): once
+    /// however many of the body's maps name the order, its comparison a call
+    /// of the algorithm the document imports under the order's alias, one of
+    /// `comparisons`. Refused by name for a comparison that takes more of its
+    /// caller than its two keys, the seed of a map it builds (docs/adr/0108,
+    /// D8), which a map, calling its comparison where it puts a key, has none
+    /// to hand: what a machine refuses of the same comparison.
+    fn declare_order(
+        &mut self,
+        m: &AlgorithmModel,
+        (name, ty): (&str, &AlgorithmValueType),
+        key: &str,
+        comparisons: &[OrderCallee<'_>],
+    ) -> Result<(), ForgeError> {
+        let (Some(alias), Some(key_type)) = (ordered(ty), ty.map_key()) else {
+            return Ok(());
+        };
+        let order = order_type(&m.name, alias);
+        if self.orders.iter().any(|(declared, _)| *declared == order) {
+            return Ok(());
+        }
+        let landing = crate::forge::value_type::MAP_ORDER_LANDING;
+        let unwalked = || -> ForgeError {
+            GenerateError::unsupported(format!(
+                "algorithm '{}' holds `{name}` of {}, whose order `{alias}` has no Rust \
+                 lowering in an algorithm ({landing})",
+                m.name,
+                ty.as_attr()
+            ))
+            .into()
+        };
+        let comparison = comparisons
+            .iter()
+            .find(|comparison| comparison.alias == alias)
+            .ok_or_else(&unwalked)?;
+        if comparison.takes_seed {
+            return Err(GenerateError::unsupported(format!(
+                "algorithm '{}' holds `{name}` of {}, whose order `{alias}` builds a map of \
+                 its own under the seed its caller hands it (docs/adr/0108, D8), and has no \
+                 Rust lowering as a comparison, which a map calls with its two keys alone \
+                 ({landing})",
+                m.name,
+                ty.as_attr()
+            ))
+            .into());
+        }
+        let (key, generics) = order_key(key_type, key);
+        let spelled = RustOrder {
+            runtime: RUST_ALGORITHM_MAP_CRATE,
+            name: &order,
+            alias,
+            call: comparison.call,
+            key: &key,
+            key_type,
+            generics: &generics,
+        };
+        let of_key = spelled.of_key().ok_or_else(unwalked)?;
+        let declared = format!("{}\n\n{of_key}\n\n", spelled.def());
+        self.orders.push((order, declared));
+        Ok(())
+    }
+
+    /// What the unit declares before its function for the orders its maps
+    /// name ([`Self::declare_order`]), each followed by a blank line; nothing
+    /// for a body whose maps name none.
+    pub(crate) fn order_defs(&self) -> String {
+        self.orders
+            .iter()
+            .map(|(_, declared)| declared.as_str())
+            .collect()
     }
 
     /// The seed numbered `ordinal` the body draws: from its caller's where it
@@ -586,6 +731,8 @@ impl RustAlgorithmMaps {
 /// parts.
 struct MapSpelling {
     ty: String,
+    /// The type the map holds its key in.
+    key: String,
     key_bound: Option<String>,
     value_bound: Option<String>,
     /// The bounds the function takes for those parts, a parameter's that states
@@ -596,18 +743,22 @@ struct MapSpelling {
 impl MapSpelling {
     /// The map or set `ty` of the bound `bound`, kept in the storage the
     /// function names `storage` (docs/adr/0086, section 16.3: no map's type
-    /// leaves its storage unnamed);
+    /// leaves its storage unnamed) and walked in the order it names `order`,
+    /// written after the storage, or in the order its keys were put where it
+    /// names none, the runtime's default (docs/adr/0207, D1);
     /// each part spelled by `part`, a text or a byte string by the bound it
     /// states or, for the parameter at `param`, the caller's; `Ok(None)` for a
     /// part spelled by neither.
     fn of(
         ty: &AlgorithmValueType,
-        bound: &str,
-        storage: &str,
+        (bound, storage, order): (&str, &str, Option<&str>),
         part: PartSpelling<'_>,
         param: Option<usize>,
     ) -> Result<Option<Self>, ForgeError> {
-        let stored = format!(", {storage}");
+        let stored = match order {
+            Some(order) => format!(", {storage}, {order}"),
+            None => format!(", {storage}"),
+        };
         let mut generics = Vec::new();
         let mut spell = |held: &AlgorithmValueType,
                          side: &str|
@@ -650,6 +801,7 @@ impl MapSpelling {
                         ty: format!(
                             "{RUST_ALGORITHM_MAP_CRATE}::BoundedMap<{key}, {value}, {bound}{stored}>"
                         ),
+                        key,
                         key_bound,
                         value_bound,
                         generics,
@@ -659,6 +811,7 @@ impl MapSpelling {
             }
             AlgorithmValueType::Set { key, .. } => spell(key, "K")?.map(|(key, key_bound)| Self {
                 ty: format!("{RUST_ALGORITHM_MAP_CRATE}::BoundedSet<{key}, {bound}{stored}>"),
+                key,
                 key_bound,
                 value_bound: None,
                 generics,
@@ -683,6 +836,49 @@ impl MapSpelling {
 /// `storage`: one of the runtime's (D4 "Storage").
 fn storage_bound(storage: &str) -> String {
     format!("{storage}: {RUST_ALGORITHM_MAP_CRATE}::MapStorage")
+}
+
+/// The alias of the comparison the type `ty` of a map or a set names as its
+/// order (docs/adr/0207, D1); `None` for one walked in the order its keys
+/// were put, and for a type that is neither.
+fn ordered(ty: &AlgorithmValueType) -> Option<&str> {
+    ty.map_order().and_then(MapOrder::comparison)
+}
+
+/// The unit type an algorithm named `algorithm` declares for the order its
+/// maps name by `alias` ([`RustAlgorithmMaps::declare_order`]): the
+/// algorithm's name before the alias's, as a machine names its own by the
+/// machine's, so no two units that meet in one scope declare one name.
+fn order_type(algorithm: &str, alias: &str) -> String {
+    format!(
+        "{}{}Order",
+        crate::filters::to_pascal_case(algorithm.to_string()),
+        crate::filters::to_pascal_case(alias.to_string())
+    )
+}
+
+/// The bound a function states on the order it is generic over, named
+/// `order`, of a map that holds its key in `key`: an order of that key
+/// (the runtime's `MapOrder`).
+fn order_bound(order: &str, key: &str) -> String {
+    format!("{order}: {RUST_ALGORITHM_MAP_CRATE}::MapOrder<{key}>")
+}
+
+/// The type of key the unit's own order of a map keyed by `key_type`, which
+/// it holds in `key`, is declared over, and what that declaration is generic
+/// over: a text or a byte string of any bound, in any storage, since the
+/// comparison is lent the text and no part of its holder; a key whose type
+/// names the storage of a collection in it, in any storage; any other key as
+/// it is held. The storage is the name every unit spells it by
+/// ([`RUST_STORAGE`]), which the function declares for itself and a
+/// declaration before it does not see.
+fn order_key(key_type: &AlgorithmValueType, key: &str) -> (String, String) {
+    let storage = format!("{RUST_STORAGE}: {RUST_ALGORITHM_MAP_CRATE}::ListStorage");
+    match BoundedPart::of(key_type) {
+        Some(bounded) => (bounded.ty("N"), format!("<const N: usize, {storage}>")),
+        None if key.contains(RUST_STORAGE) => (key.to_string(), format!("<{storage}>")),
+        None => (key.to_string(), String::new()),
+    }
 }
 
 /// The storage a map the function builds beside one kept in `storage` is kept
@@ -1032,8 +1228,7 @@ mod tests {
         let read = |text: &str| AlgorithmValueType::algorithm_from_attr(text).expect("a type");
         let stated = MapSpelling::of(
             &read("map<string[8], uint32>"),
-            "N0",
-            "S0",
+            ("N0", "S0", None),
             &scalar,
             Some(0),
         )
@@ -1045,9 +1240,14 @@ mod tests {
         );
         assert_eq!(stated.key_bound.as_deref(), Some("8"));
         assert!(stated.generics.is_empty());
-        let callers = MapSpelling::of(&read("map<uint32, bytes>"), "N2", "S2", &scalar, Some(2))
-            .expect("spelled")
-            .expect("held");
+        let callers = MapSpelling::of(
+            &read("map<uint32, bytes>"),
+            ("N2", "S2", None),
+            &scalar,
+            Some(2),
+        )
+        .expect("spelled")
+        .expect("held");
         assert_eq!(
             callers.ty,
             "::sce_portable_bytes::BoundedMap<u32, ::sce_portable_bytes::SceBytes<V2, SceStorage>, N2, S2>"
@@ -1055,8 +1255,7 @@ mod tests {
         assert_eq!(callers.generics, ["const V2: usize"]);
         let local = MapSpelling::of(
             &read("set<uint32>[4]"),
-            "4",
-            "::sce_portable_bytes::Inline",
+            ("4", "::sce_portable_bytes::Inline", None),
             &scalar,
             None,
         )
@@ -1068,8 +1267,7 @@ mod tests {
         );
         assert!(MapSpelling::of(
             &read("set<string>[4]"),
-            "4",
-            "::sce_portable_bytes::Inline",
+            ("4", "::sce_portable_bytes::Inline", None),
             &scalar,
             None
         )
@@ -1085,6 +1283,237 @@ mod tests {
         assert_eq!(
             literal_text("K0", "ab"),
             "::sce_portable_bytes::SceString::<K0, SceStorage>::proven::<{ \"ab\".len() }>(\"ab\")"
+        );
+    }
+
+    /// The algorithm of the fixture `file` of the static data model's
+    /// directory, as the parser reads it.
+    fn fixture(file: &str) -> AlgorithmModel {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/static_datamodel");
+        let text = std::fs::read_to_string(dir.join(file)).expect("read the algorithm");
+        let stem = file.trim_end_matches(".scxml");
+        let parsed = crate::forge::parser::parse_forge_with_imports(
+            &text,
+            crate::DocumentLabel::symmetric(stem),
+        )
+        .unwrap_or_else(|e| panic!("{file} does not parse: {e:?}"))
+        .expect("an algorithm document");
+        match parsed.document {
+            crate::forge::model::ForgeDocument::Algorithm(algorithm) => algorithm,
+            _ => panic!("{file} is not an algorithm"),
+        }
+    }
+
+    /// The maps of the fixture `file`, its numbers spelled as Rust spells
+    /// them and its comparisons the two the fixtures import.
+    fn fixture_maps(file: &str, seeded_order: bool) -> Result<RustAlgorithmMaps, ForgeError> {
+        let part = |part: &AlgorithmValueType| -> Result<Option<String>, ForgeError> {
+            Ok(match part.scalar() {
+                Some(SceType::Uint32) => Some("u32".to_string()),
+                Some(SceType::Int32) => Some("i32".to_string()),
+                _ => None,
+            })
+        };
+        let local = |name: &str| name.to_string();
+        let comparisons = [
+            OrderCallee {
+                alias: "After",
+                call: "id_after::id_after",
+                takes_seed: seeded_order,
+            },
+            OrderCallee {
+                alias: "Before",
+                call: "id_before::id_before",
+                takes_seed: false,
+            },
+        ];
+        RustAlgorithmMaps::of(&fixture(file), &part, &local, false, &[], &comparisons)
+    }
+
+    /// docs/adr/0207, D1: a map or a set whose type names its order names it
+    /// after its storage, and one that names none is spelled as it was.
+    #[test]
+    fn an_ordered_map_names_its_order_after_its_storage() {
+        let scalar = |_: &AlgorithmValueType| -> Result<Option<String>, ForgeError> {
+            Ok(Some("u32".to_string()))
+        };
+        let read = |text: &str| AlgorithmValueType::algorithm_from_attr(text).expect("a type");
+        let lent = MapSpelling::of(
+            &read("map<uint32, uint32, order:After>"),
+            ("N0", "S0", Some("O0")),
+            &scalar,
+            Some(0),
+        )
+        .expect("spelled")
+        .expect("held");
+        assert_eq!(
+            lent.ty,
+            "::sce_portable_bytes::BoundedMap<u32, u32, N0, S0, O0>"
+        );
+        assert_eq!(lent.key, "u32");
+        let built = MapSpelling::of(
+            &read("set<uint32, order:After>[4]"),
+            ("4", "::sce_portable_bytes::Inline", Some("TopAfterOrder")),
+            &scalar,
+            None,
+        )
+        .expect("spelled")
+        .expect("held");
+        assert_eq!(
+            built.ty,
+            "::sce_portable_bytes::BoundedSet<u32, 4, ::sce_portable_bytes::Inline, TopAfterOrder>"
+        );
+        assert_eq!(
+            order_bound("O0", "u32"),
+            "O0: ::sce_portable_bytes::MapOrder<u32>"
+        );
+        assert_eq!(order_type("rank_entry", "After"), "RankEntryAfterOrder");
+    }
+
+    /// docs/adr/0207, D6: the order of a map the caller lends is the
+    /// caller's, a type parameter held to an order of the map's key, and the
+    /// unit declares its own type of the order, whose comparison calls the
+    /// algorithm the document imports under the alias.
+    #[test]
+    fn a_lent_ordered_map_is_walked_in_its_callers_order() {
+        let maps = fixture_maps("algorithm_rank_entry.scxml", false).expect("held");
+        assert_eq!(
+            maps.generics(),
+            "<const N0: usize, S0: ::sce_portable_bytes::MapStorage, \
+             O0: ::sce_portable_bytes::MapOrder<u32>>"
+        );
+        assert_eq!(
+            maps.param_type("ranked").as_deref(),
+            Some("&mut ::sce_portable_bytes::BoundedMap<u32, i32, N0, S0, O0>")
+        );
+        assert_eq!(
+            maps.order_defs(),
+            "/// docs/adr/0207, D1: the order `After` a map's type names, the comparison \
+             `id_after::id_after`.\n\
+             #[allow(dead_code)]\n\
+             pub struct RankEntryAfterOrder;\n\n\
+             /// docs/adr/0207, D2: a key of `u32` is walked before another where `After` \
+             answers so, asked by a put of an absent key alone (D4).\n\
+             impl ::sce_portable_bytes::MapOrder<u32> for RankEntryAfterOrder {\n    \
+             #[inline]\n    \
+             fn before(a: &u32, b: &u32) -> bool {\n        \
+             id_after::id_after(*a, *b)\n    }\n}\n\n"
+        );
+    }
+
+    /// docs/adr/0207, D6: the destination of a map return is walked in the
+    /// caller's order too, a parameter of its own beside the lent map's, and
+    /// each order the body's maps name is declared once.
+    #[test]
+    fn a_returned_ordered_map_is_built_in_its_callers_order() {
+        let maps = fixture_maps("algorithm_ranked_above.scxml", false).expect("held");
+        assert_eq!(
+            maps.generics(),
+            "<const N0: usize, S0: ::sce_portable_bytes::MapStorage, \
+             O0: ::sce_portable_bytes::MapOrder<u32>, SR: ::sce_portable_bytes::MapStorage, \
+             OR: ::sce_portable_bytes::MapOrder<u32>>"
+        );
+        assert_eq!(
+            maps.param_type("ranked").as_deref(),
+            Some("&::sce_portable_bytes::BoundedMap<u32, i32, N0, S0, O0>")
+        );
+        let local = |name: &str| name.to_string();
+        assert_eq!(
+            maps.destination(&local).as_deref(),
+            Some("kept: &mut ::sce_portable_bytes::BoundedMap<u32, i32, 2, SR, OR>")
+        );
+        let declared = maps.order_defs();
+        for order in [
+            "pub struct RankedAboveAfterOrder;",
+            "impl ::sce_portable_bytes::MapOrder<u32> for RankedAboveAfterOrder {",
+            "id_after::id_after(*a, *b)",
+            "pub struct RankedAboveBeforeOrder;",
+            "impl ::sce_portable_bytes::MapOrder<u32> for RankedAboveBeforeOrder {",
+            "id_before::id_before(*a, *b)",
+        ] {
+            assert_eq!(
+                declared.matches(order).count(),
+                1,
+                "`{order}` in {declared}"
+            );
+        }
+    }
+
+    /// docs/adr/0207, D6: a map the body builds is walked in the unit's own
+    /// type of the order, and a map of the put order beside it is spelled as
+    /// it was, with no order among the function's parameters.
+    #[test]
+    fn a_working_ordered_map_is_walked_in_the_units_own_order() {
+        let maps = fixture_maps("algorithm_highest_id.scxml", false).expect("held");
+        assert_eq!(
+            maps.generics(),
+            "<const N0: usize, S0: ::sce_portable_bytes::MapStorage>"
+        );
+        assert_eq!(
+            maps.param_type("amounts").as_deref(),
+            Some("&::sce_portable_bytes::BoundedMap<u32, i32, N0, S0>")
+        );
+        assert_eq!(
+            maps.declare("    ", "ids", "ids", true).as_deref(),
+            Some(
+                "    let mut ids: ::sce_portable_bytes::BoundedSet<u32, 5, \
+                 <S0 as ::sce_portable_bytes::MapStorage>::Owned, HighestIdAfterOrder> = \
+                 ::sce_portable_bytes::FromSeed::from_seed(amounts.derived_seed(0));\n"
+            )
+        );
+        assert!(
+            maps.order_defs()
+                .contains("impl ::sce_portable_bytes::MapOrder<u32> for HighestIdAfterOrder {"),
+            "{}",
+            maps.order_defs()
+        );
+    }
+
+    /// docs/adr/0108, D8 and docs/adr/0207, D8: a comparison that takes its
+    /// caller's seed is no comparison a map calls with its two keys alone,
+    /// and the algorithm that names it as an order is refused by name.
+    #[test]
+    fn an_order_whose_comparison_takes_a_seed_is_refused_by_name() {
+        let refusal = fixture_maps("algorithm_highest_id.scxml", true)
+            .expect_err("a seeded comparison orders no map")
+            .to_string();
+        assert!(
+            refusal.contains("holds `ids` of set<uint32, order:After>[5]")
+                && refusal.contains("builds a map of its own under the seed its caller hands it")
+                && refusal.contains("(docs/adr/0207, D8)"),
+            "{refusal}"
+        );
+    }
+
+    /// The unit's own order of a text or a byte string is declared over every
+    /// bound and storage of it, since the comparison is lent the text alone;
+    /// a key that names a storage is declared over every storage, and any
+    /// other key as it is held.
+    #[test]
+    fn the_units_own_order_is_declared_over_what_its_key_leaves_open() {
+        let read = |text: &str| AlgorithmValueType::algorithm_from_attr(text).expect("a type");
+        let storage = "SceStorage: ::sce_portable_bytes::ListStorage";
+        assert_eq!(
+            order_key(
+                &read("string[8]"),
+                "::sce_portable_bytes::SceString<8, SceStorage>"
+            ),
+            (
+                "::sce_portable_bytes::SceString<N, SceStorage>".to_string(),
+                format!("<const N: usize, {storage}>")
+            )
+        );
+        assert_eq!(
+            order_key(&read("record:Entry"), "entry::Entry<SceStorage>"),
+            (
+                "entry::Entry<SceStorage>".to_string(),
+                format!("<{storage}>")
+            )
+        );
+        assert_eq!(
+            order_key(&read("uint32"), "u32"),
+            ("u32".to_string(), String::new())
         );
     }
 }

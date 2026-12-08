@@ -261,14 +261,10 @@ macro_rules! scenarios {
 /// texts (docs/adr/0086, section 7.3), the last that held `linkstate_interest`
 /// back, and again when Rust came to walk a map in the order of the comparison
 /// its type names (docs/adr/0207, "Order of work", step 4), which held
-/// `static_map_key_order` back while the Interpreter alone walked one. An
-/// algorithm lent such a map, or returning one, is called under the Interpreter
-/// first (step 7).
-pub const NOT_YET_LOWERED: &[(&str, &str)] = &[(
-    "static_map_key_order_lent",
-    "an algorithm that takes or returns a map walked in the order of the comparison its type \
-     names has no Rust lowering of the call yet (docs/adr/0207, Order of work, step 7)",
-)];
+/// `static_map_key_order` back while the Interpreter alone walked one, and
+/// once more when a Rust algorithm came to be lent such a map and to return
+/// one (step 7), which held `static_map_key_order_lent` back.
+pub const NOT_YET_LOWERED: &[(&str, &str)] = &[];
 
 scenarios! {
     "linkstate_interest" => linkstate_interest_sm::{LinkstateInterestPolicy, LinkstateInterestPersist};
@@ -335,6 +331,7 @@ scenarios! {
     "static_map_composite_key" => static_map_composite_key_sm::{StaticMapCompositeKeyPolicy, StaticMapCompositeKeyPersist};
     "static_map_full" => static_map_full_sm::{StaticMapFullPolicy, StaticMapFullPersist};
     "static_map_key_order" => static_map_key_order_sm::{StaticMapKeyOrderPolicy, StaticMapKeyOrderPersist};
+    "static_map_key_order_lent" => static_map_key_order_lent_sm::{StaticMapKeyOrderLentPolicy, StaticMapKeyOrderLentPersist};
     "static_map_list" => static_map_list_sm::{StaticMapListPolicy, StaticMapListPersist};
     "static_map_nested" => static_map_nested_sm::{StaticMapNestedPolicy, StaticMapNestedPersist};
     "static_map_order" => static_map_order_sm::{StaticMapOrderPolicy, StaticMapOrderPersist};

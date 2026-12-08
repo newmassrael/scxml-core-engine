@@ -6213,7 +6213,12 @@ fn rust_bound_local(
 /// its type is held in. A text or a byte string the slot states no bound of is
 /// held to the variable's, a bound the adapter takes as the map's
 /// (`K<index>` for the key's, `V<index>` for the value's), pushed onto
-/// `bounds`. `None` for a part no map holds.
+/// `bounds`. A map whose slot names the order it is walked in (docs/adr/0207,
+/// D6) is lent in whatever type the machine names that comparison by
+/// ([`StaticTarget::map_order`]), an order of the map's keys the adapter
+/// takes as the algorithm does (`O<index>`): the checker held the argument to
+/// the slot's comparison document, and the type says no more than that it is
+/// an order of the key. `None` for a part no map holds.
 fn rust_lent_map_type(
     target: &RustTarget,
     spec: &AdapterSpec<'_>,
@@ -6270,15 +6275,9 @@ fn rust_lent_map_type(
             }
         })
     };
-    match ty {
-        AlgorithmValueType::Map { key, value, .. } => {
-            let key = part(key, "K")?;
-            let value = part(value, "V")?;
-            Some(rust_map_type(&key, Some(&value), bound, None))
-        }
-        AlgorithmValueType::Set { key, .. } => {
-            Some(rust_map_type(&part(key, "K")?, None, bound, None))
-        }
+    let (key, value) = match ty {
+        AlgorithmValueType::Map { key, value, .. } => (part(key, "K")?, Some(part(value, "V")?)),
+        AlgorithmValueType::Set { key, .. } => (part(key, "K")?, None),
         AlgorithmValueType::Scalar(_)
         | AlgorithmValueType::Text { .. }
         | AlgorithmValueType::Bytes { .. }
@@ -6287,11 +6286,25 @@ fn rust_lent_map_type(
         | AlgorithmValueType::List { .. }
         | AlgorithmValueType::Optional { .. }
         | AlgorithmValueType::Decimal(_)
-        | AlgorithmValueType::Inductive { .. } => None,
+        | AlgorithmValueType::Inductive { .. } => return None,
         AlgorithmValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
-    }
+    };
+    let order = ty
+        .map_order()
+        .and_then(crate::forge::value_type::MapOrder::comparison)
+        .map(|_| {
+            let name = format!("O{index}");
+            bounds.push(format!("{name}: ::sce_rust_runtime::MapOrder<{key}>"));
+            name
+        });
+    Some(rust_map_type(
+        &key,
+        value.as_deref(),
+        bound,
+        order.as_deref(),
+    ))
 }
 
 /// How a Rust crossing of a record holds the record it reads
@@ -8823,56 +8836,28 @@ impl StaticTarget for RustTarget {
     // docs/adr/0207, "Order of work", step 4: a unit type of the machine's
     // file, which the runtime's map takes as its order (`MapOrder`), its
     // comparison the generated algorithm called with the two keys as its
-    // parameters take them: a number and a `bool` by value, a text and a
-    // byte string as the `&str` and `&[u8]` they lend, and a value of an
-    // enum and a record as a copy, in the type its own unit declares, which is
-    // the type the map holds it in (docs/adr/0108, D6 item 4) and the
-    // algorithm's slot takes.
+    // parameters take them, in the text an algorithm's unit declares its own
+    // by ([`crate::forge::map_order::RustOrder`]).
     fn map_order(&self, machine: &str, order: &MapOrderOf<'_>) -> Option<MapOrderDefs> {
-        use crate::forge::model::AlgorithmValueType;
         let call = self.callee(order.callee)?.call;
-        let argument = |key: &str| match order.key_type {
-            AlgorithmValueType::Text { .. } | AlgorithmValueType::Scalar(SceType::String) => {
-                Some(format!("{key}.as_str()"))
-            }
-            AlgorithmValueType::Bytes { .. } | AlgorithmValueType::Scalar(SceType::Bytes) => {
-                Some(format!("{key}.as_slice()"))
-            }
-            AlgorithmValueType::Scalar(SceType::Enum(_)) | AlgorithmValueType::Record { .. } => {
-                Some(format!("::core::clone::Clone::clone({key})"))
-            }
-            AlgorithmValueType::Scalar(_) => Some(format!("*{key}")),
-            AlgorithmValueType::Optional { .. }
-            | AlgorithmValueType::Union { .. }
-            | AlgorithmValueType::List { .. }
-            | AlgorithmValueType::Map { .. }
-            | AlgorithmValueType::Set { .. }
-            | AlgorithmValueType::Decimal(_)
-            | AlgorithmValueType::Param { .. }
-            | AlgorithmValueType::Inductive { .. } => None,
-        };
-        let (a, b) = (argument("a")?, argument("b")?);
         let name = format!(
             "{machine}{}Order",
             filters::to_pascal_case(order.alias.to_string())
         );
-        let (alias, key) = (order.alias, order.key);
+        let spelled = crate::forge::map_order::RustOrder {
+            runtime: "::sce_rust_runtime",
+            name: &name,
+            alias: order.alias,
+            call: &call,
+            key: order.key,
+            key_type: order.key_type,
+            generics: "",
+        };
+        let (def, of_key) = (spelled.def(), spelled.of_key()?);
         Some(MapOrderDefs {
-            def: Some(format!(
-                "/// docs/adr/0207, D1: the order `{alias}` a map's type names, the comparison \
-                 `{call}`.\n\
-                 #[allow(dead_code)]\n\
-                 pub struct {name};"
-            )),
-            of_key: format!(
-                "/// docs/adr/0207, D2: a key of `{key}` is walked before another where \
-                 `{alias}` answers so, asked by a put of an absent key alone (D4).\n\
-                 impl ::sce_rust_runtime::MapOrder<{key}> for {name} {{\n    \
-                 #[inline]\n    \
-                 fn before(a: &{key}, b: &{key}) -> bool {{\n        \
-                 {call}({a}, {b})\n    }}\n}}"
-            ),
             name,
+            def: Some(def),
+            of_key,
         })
     }
     // The runtime's `MapKey`: each field's atoms, in the order the schema

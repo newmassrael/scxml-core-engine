@@ -9,7 +9,10 @@
 //! variable, a map lent only to a slot whose order is the same comparison
 //! document (D1 and D6); refused by every lane until its own step lands it
 //! (`generate/unsupported-feature`, D8), and in an algorithm until the lane
-//! walks one there ("Order of work", step 7); lowered for the Interpreter,
+//! walks one there ("Order of work", step 7), as Rust does, its function
+//! generic over the order of a map it is lent and of the destination it
+//! writes, and a map it builds walked in the unit's own type of the order;
+//! lowered for the Interpreter,
 //! whose library puts an absent key at the place a binary search under the
 //! comparison finds (D5, "Order of work", step 3); generated for Rust, whose
 //! machine holds the map in the runtime's map of that order, a unit type
@@ -756,6 +759,95 @@ fn the_interpreter_hands_an_algorithms_put_the_comparison_its_import_names() {
             "an algorithm's put names the function of its comparison: no `{put}` \
              in\n{lowered}"
         );
+    }
+}
+
+/// `sce-codegen generate -l rust --with-imports` of `path` into a scratch
+/// directory: whether it passed, what it printed, and the text of every unit
+/// it wrote, one after another.
+fn rust_units(path: &Path) -> (bool, String, String) {
+    let out_dir = tempfile::tempdir().expect("an output directory");
+    let out = out_dir.path().to_str().expect("a utf-8 path").to_string();
+    let (ok, printed) = run(
+        &[
+            "generate",
+            "-l",
+            "rust",
+            "-o",
+            out.as_str(),
+            "--with-imports",
+        ],
+        path,
+    );
+    let mut files: Vec<PathBuf> = std::fs::read_dir(out_dir.path())
+        .expect("the output directory is read")
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|file| file.extension().is_some_and(|extension| extension == "rs"))
+        .collect();
+    files.sort();
+    let units = files
+        .iter()
+        .map(|file| std::fs::read_to_string(file).unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join("\n");
+    (ok, printed, units)
+}
+
+/// docs/adr/0207, D6 and "Order of work", step 7: a Rust algorithm holds a
+/// map whose type names its order in the runtime's map of an order. A map it
+/// is lent and the destination of the map it returns are the caller's, so the
+/// function is generic over their order, held to an order of the key; a map
+/// it builds is walked in the unit's own type of the order, declared before
+/// the function, whose comparison calls the algorithm the document imports
+/// under the alias. The machine's adapter lends its map in whatever order
+/// the machine names the comparison by, and builds the map an algorithm
+/// returns in the machine's own type of the order the return names.
+#[test]
+fn a_rust_algorithm_walks_a_map_in_the_order_its_type_names() {
+    assert!(
+        sce_build::forge::codegen_matrix::ALGORITHM_MAP_ORDER_BACKENDS.contains(&Language::Rust)
+    );
+    let (ok, printed, units) = rust_units(&fixtures().join(LENT));
+    assert!(
+        ok,
+        "static_map_key_order_lent is generated for Rust:\n{printed}"
+    );
+    for part in [
+        // The map lent to be written in place, in its lender's order.
+        "O0: ::sce_portable_bytes::MapOrder<u32>",
+        "&mut ::sce_portable_bytes::BoundedMap<u32, i32, N0, S0, O0>",
+        "pub struct RankEntryAfterOrder;",
+        "impl ::sce_portable_bytes::MapOrder<u32> for RankEntryAfterOrder {",
+        // The map returned, built in the caller's destination and its order.
+        "OR: ::sce_portable_bytes::MapOrder<u32>",
+        "&mut ::sce_portable_bytes::BoundedMap<u32, i32, 2, SR, OR>",
+        "pub struct RankedAboveBeforeOrder;",
+        // The set of the algorithm's own, in the unit's own order.
+        "::sce_portable_bytes::BoundedSet<u32, 5, <S0 as ::sce_portable_bytes::MapStorage>::Owned, \
+         HighestIdAfterOrder>",
+        "impl ::sce_portable_bytes::MapOrder<u32> for HighestIdAfterOrder {",
+        // A map of the put order beside it names none.
+        "&::sce_portable_bytes::BoundedMap<u32, i32, N0, S0>",
+        // The machine: its variables, the adapter's lent map and the
+        // destination of the map an algorithm returns.
+        "::sce_rust_runtime::BoundedMap<u32, i32, 4, SceStorage, StaticMapKeyOrderLentIdAfterOrder>",
+        "O0: ::sce_rust_runtime::MapOrder<u32>",
+        "::sce_rust_runtime::BoundedMap<u32, i32, N0, SceStorage, O0>",
+        "::sce_rust_runtime::BoundedMap<u32, i32, 2, SceStorage, StaticMapKeyOrderLentIdBeforeOrder>",
+    ] {
+        assert!(
+            units.contains(part),
+            "a Rust unit names the order: no `{part}` in\n{units}"
+        );
+    }
+    // Each unit's own order calls the comparison its document imports.
+    for order in [
+        "impl ::sce_portable_bytes::MapOrder<u32> for RankEntryAfterOrder {",
+        "impl ::sce_portable_bytes::MapOrder<u32> for RankedAboveAfterOrder {",
+        "impl ::sce_portable_bytes::MapOrder<u32> for RankedAboveBeforeOrder {",
+        "impl ::sce_portable_bytes::MapOrder<u32> for HighestIdAfterOrder {",
+    ] {
+        assert_eq!(units.matches(order).count(), 1, "`{order}` in\n{units}");
     }
 }
 

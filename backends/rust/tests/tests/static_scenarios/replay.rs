@@ -58,6 +58,9 @@ use tree::static_map_composite_key_sm::{
     StaticMapCompositeKeyPersist, StaticMapCompositeKeyPolicy,
 };
 use tree::static_map_full_sm::{StaticMapFullPersist, StaticMapFullPolicy};
+use tree::static_map_key_order_lent_sm::{
+    StaticMapKeyOrderLentPersist, StaticMapKeyOrderLentPolicy,
+};
 use tree::static_map_key_order_sm::{StaticMapKeyOrderPersist, StaticMapKeyOrderPolicy};
 use tree::static_map_list_sm::{StaticMapListPersist, StaticMapListPolicy};
 use tree::static_map_nested_sm::{StaticMapNestedPersist, StaticMapNestedPolicy};
@@ -836,6 +839,24 @@ fn static_map_key_order_walks_the_entries_in_the_order_their_types_name() {
             |engine| engine.save().expect("saves"),
             include_str!(
                 "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_key_order.json"
+            ),
+        );
+    });
+}
+
+// Maps walked in the order of a comparison, lent to the algorithms that take
+// them: one puts into the map it is lent in place, where the lender's
+// comparison places the key, one returns a map of another order, built in the
+// adapter's destination and taken whole, and one walks a set of its own in the
+// order its own import names (docs/adr/0207, D4 and D6).
+#[test]
+fn static_map_key_order_lent_lends_its_maps_in_the_order_their_types_name() {
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticMapKeyOrderLentPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_key_order_lent.json"
             ),
         );
     });

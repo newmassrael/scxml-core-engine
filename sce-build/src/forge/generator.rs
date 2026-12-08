@@ -55677,8 +55677,24 @@ fn render_algorithm(
         };
         let local = |name: &str| l.local_id(name);
         let aliases: Vec<&str> = seeded.iter().map(|imp| imp.alias.as_str()).collect();
+        // docs/adr/0207, D6: the algorithms the document imports, one of which
+        // each order its maps name is.
+        let comparisons: Vec<crate::forge::rust_algorithm_map::OrderCallee<'_>> = imports
+            .iter()
+            .filter(|imp| imp.is_callable_algorithm())
+            .map(|imp| crate::forge::rust_algorithm_map::OrderCallee {
+                alias: &imp.alias,
+                call: &imp.qualified_call,
+                takes_seed: imp.takes_map_seed,
+            })
+            .collect();
         let maps = crate::forge::rust_algorithm_map::RustAlgorithmMaps::of(
-            m, &part, &local, takes_seed, &aliases,
+            m,
+            &part,
+            &local,
+            takes_seed,
+            &aliases,
+            &comparisons,
         )?;
         type_ctx.algorithm_maps = Some(crate::forge::types::AlgorithmMapReads::Rust(
             crate::forge::rust_algorithm_map::RUST_ALGORITHM_MAP_READS,
@@ -56360,8 +56376,15 @@ fn render_algorithm(
             enum_conversions.push_str("\n\n");
         }
     }
+    // docs/adr/0207, D6: the unit's own type of each order a Rust algorithm's
+    // maps name, declared before the function that builds a map in it.
+    let map_orders = rust_maps
+        .as_ref()
+        .map(crate::forge::rust_algorithm_map::RustAlgorithmMaps::order_defs)
+        .unwrap_or_default();
     let consts_prelude = format!(
-        "{enum_conversions}{record_views}{map_texts}{buffer_build_preamble}{consts_prelude}"
+        "{enum_conversions}{record_views}{map_texts}{map_orders}{buffer_build_preamble}\
+         {consts_prelude}"
     );
 
     // RFC §synth-5-F: const names are emitted at SCREAMING_SNAKE_CASE in

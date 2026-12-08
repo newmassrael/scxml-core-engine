@@ -7352,10 +7352,19 @@ it. The Interpreter lowers an algorithm's put into such a map with the
 function the algorithm's own import is installed as, and
 `scenarios/static_map_key_order_lent.json` holds it to a map an algorithm
 writes in place, a map one returns in another order than the one it is lent,
-and a set one builds for itself. Rust and C11 refuse such an algorithm where
-they render it, and a statechart's call that lends such a map or takes one back
-where they lower it, as `generate/unsupported-feature` naming that step, until
-each walks one in an algorithm (`codegen_matrix::ALGORITHM_MAP_ORDER_BACKENDS`).
+and a set one builds for itself. Rust generates such an algorithm
+(`codegen_matrix::ALGORITHM_MAP_ORDER_BACKENDS`) and replays that scenario: its
+function is generic over the order of a map it is lent and of the destination
+it writes, each an order of the map's key, since the caller's map is of the
+type the caller names the comparison by; a map the body builds is walked in a
+unit type the algorithm's own unit declares, `<Algorithm><Alias>Order`, whose
+comparison calls the algorithm the document imports under the alias, and the
+unit declares that type for every order its maps name. An order whose
+comparison takes its caller's seed is refused there by name, as a machine
+refuses it. C11 refuses such an algorithm where it renders it, and a
+statechart's call that lends such a map or takes one back where it lowers it,
+as `generate/unsupported-feature` naming that step, until it walks one in an
+algorithm.
 The order is
 written `order:` and an alias and nothing else; any other text after a map's
 value or a set's key is refused where the type is read, as text of no type.

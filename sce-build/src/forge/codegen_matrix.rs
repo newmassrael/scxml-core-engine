@@ -610,7 +610,10 @@ pub const ALGORITHM_MAP_BACKENDS: &[Language] = &[Language::Rust, Language::C11]
 /// lowered (`static_lowering::lent_map_order_unlowered`), so that no lane
 /// walks one in the order each key was first put. The Interpreter's ECMAScript
 /// lowering lowers both and is no [`Language`]: its target answers for itself.
-pub const ALGORITHM_MAP_ORDER_BACKENDS: &[Language] = &[];
+/// Rust holds a lent map and the destination of a returned one in the caller's
+/// order, a type parameter of the function, and a map the body builds in a
+/// unit type its own unit declares (`crate::forge::rust_algorithm_map`).
+pub const ALGORITHM_MAP_ORDER_BACKENDS: &[Language] = &[Language::Rust];
 
 /// The backends on which a `sce-static` statechart calls an imported algorithm
 /// that returns a text or a byte string, `string[N]` or `bytes[N]`, or takes a

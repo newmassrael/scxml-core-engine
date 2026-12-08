@@ -19,6 +19,9 @@
 //! ([`check_algorithm`]), so the two cannot come to judge one comparison
 //! differently.
 //!
+//! What a Rust unit declares for an order, a machine's or an algorithm's, is
+//! one text too ([`RustOrder`]).
+//!
 //! Where a lane walks no algorithm's map in an order yet, the algorithm is
 //! refused by name where the lane renders it, and the call that lends or
 //! takes such a map where the statechart is lowered
@@ -218,5 +221,102 @@ fn scalar_takes_key(taken: &SceType, held: Option<&CalleeEnum>, key: &AlgorithmV
         }
         (taken, Some(of_key)) => taken == of_key,
         (_, None) => false,
+    }
+}
+
+/// How a Rust unit hands the key `key`, a reference the map's order is lent,
+/// to the algorithm that compares keys of the type `key_type` (docs/adr/0207,
+/// D2), as the algorithm's parameter takes it: a number and a `bool` by
+/// value, a text and a byte string as the `&str` and `&[u8]` they lend, and
+/// a value of an enum and a record as a copy, in the type its own unit
+/// declares, which is the type the map holds it in (docs/adr/0108, D6 item 4)
+/// and the algorithm's slot takes. `None` for a type no key of a map is of.
+pub(crate) fn rust_argument(key_type: &AlgorithmValueType, key: &str) -> Option<String> {
+    match key_type {
+        AlgorithmValueType::Text { .. } | AlgorithmValueType::Scalar(SceType::String) => {
+            Some(format!("{key}.as_str()"))
+        }
+        AlgorithmValueType::Bytes { .. } | AlgorithmValueType::Scalar(SceType::Bytes) => {
+            Some(format!("{key}.as_slice()"))
+        }
+        AlgorithmValueType::Scalar(SceType::Enum(_)) | AlgorithmValueType::Record { .. } => {
+            Some(format!("::core::clone::Clone::clone({key})"))
+        }
+        AlgorithmValueType::Scalar(_) => Some(format!("*{key}")),
+        AlgorithmValueType::Optional { .. }
+        | AlgorithmValueType::Union { .. }
+        | AlgorithmValueType::List { .. }
+        | AlgorithmValueType::Map { .. }
+        | AlgorithmValueType::Set { .. }
+        | AlgorithmValueType::Decimal(_)
+        | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::Inductive { .. } => None,
+    }
+}
+
+/// What a Rust unit declares for an order the types of its maps name
+/// (docs/adr/0207, D1): a unit type, which the runtime's map takes as its
+/// order (`MapOrder`), its comparison the generated algorithm called with the
+/// two keys ([`rust_argument`]). One text for a machine, which names the
+/// runtime through its own crate, and for an algorithm, which names it
+/// through the leaf crate its other bounded types are named by.
+pub(crate) struct RustOrder<'a> {
+    /// The crate the runtime's `MapOrder` is named through.
+    pub runtime: &'a str,
+    /// The unit type.
+    pub name: &'a str,
+    /// The alias the types write.
+    pub alias: &'a str,
+    /// The function a call of the comparison calls.
+    pub call: &'a str,
+    /// The type the maps hold their key in, as the unit spells it.
+    pub key: &'a str,
+    /// ... and as the document writes it.
+    pub key_type: &'a AlgorithmValueType,
+    /// What the declaration over [`Self::key`] is generic over, `<...>`, or
+    /// nothing where the key's type names nothing the unit does not declare.
+    pub generics: &'a str,
+}
+
+impl RustOrder<'_> {
+    /// The declaration of the unit type, made once however many maps name
+    /// the order.
+    pub(crate) fn def(&self) -> String {
+        let Self {
+            name, alias, call, ..
+        } = self;
+        format!(
+            "/// docs/adr/0207, D1: the order `{alias}` a map's type names, the comparison \
+             `{call}`.\n\
+             #[allow(dead_code)]\n\
+             pub struct {name};"
+        )
+    }
+
+    /// The declaration that makes the unit type the order of keys of
+    /// [`Self::key`]; `None` for a key no comparison is handed
+    /// ([`rust_argument`]).
+    pub(crate) fn of_key(&self) -> Option<String> {
+        let Self {
+            runtime,
+            name,
+            alias,
+            call,
+            key,
+            generics,
+            ..
+        } = self;
+        let (a, b) = (
+            rust_argument(self.key_type, "a")?,
+            rust_argument(self.key_type, "b")?,
+        );
+        Some(format!(
+            "/// docs/adr/0207, D2: a key of `{key}` is walked before another where \
+             `{alias}` answers so, asked by a put of an absent key alone (D4).\n\
+             impl{generics} {runtime}::MapOrder<{key}> for {name} {{\n    \
+             #[inline]\n    \
+             fn before(a: &{key}, b: &{key}) -> bool {{\n        \
+             {call}({a}, {b})\n    }}\n}}"
+        ))
     }
 }
