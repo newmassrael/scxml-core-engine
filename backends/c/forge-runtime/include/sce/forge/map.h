@@ -69,7 +69,8 @@
  *
  * A map's type may name the order it is walked in (docs/adr/0207, D1): a comparison of
  * two of its keys (`sce_map_before_fn`), which `SCE_MAP_ORDERED_DECLARE`,
- * `SCE_MAP_NESTED_ORDERED_DECLARE` and `SCE_SET_ORDERED_DECLARE` take. Such a map holds its
+ * `SCE_MAP_NESTED_ORDERED_DECLARE`, `SCE_MAP_HOLDING_ORDERED_DECLARE` and
+ * `SCE_SET_ORDERED_DECLARE` take. Such a map holds its
  * entries and finds a key as every map does, so which entries it holds never depends on the
  * comparison, and it keeps the sorted positions of D5 where a map of the put order keeps
  * its links to the entry before: read by position, from the first slot on, the `prev` of
@@ -1590,7 +1591,13 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
  * as `from` holds it. The lent map of the same type is made and put the same way
  * (`prefix##_init_over`, `prefix##_lent_put_entry`). */
 #define SCE_MAP_HOLDING_DECLARE(prefix, K, V, B, FEED, START)                                                          \
-    SCE_MAP_TYPE_(prefix, K, V, B, FEED)                                                                               \
+    SCE_MAP_HOLDING_ORDERED_DECLARE(prefix, K, V, B, FEED, START, NULL)
+
+/* `SCE_MAP_HOLDING_DECLARE` of a map walked in the order of the comparison `BEFORE` of its
+ * keys (docs/adr/0207, D1), as `SCE_MAP_ORDERED_DECLARE` declares a map of other values; the
+ * order of each map and set a record holds is its own type's. */
+#define SCE_MAP_HOLDING_ORDERED_DECLARE(prefix, K, V, B, FEED, START, BEFORE)                                          \
+    SCE_MAP_TYPE_(prefix, K, V, B, FEED, BEFORE)                                                                       \
     SCE_MAP_LENT_INIT_(prefix, START(&map->absent, sce_map_seed_of_inner(seed)))                                       \
     /* The empty map, each map of the record a read at an absent key gives started empty under                         \
      * a seed drawn from `seed`. */                                                                                    \

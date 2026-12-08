@@ -7139,9 +7139,10 @@ which is no map, and one function of the record's type (`<record>_start_maps`)
 starts each map it holds under a seed drawn by the field's place in the schema: a
 record variable is started by it where the machine is built, under the next seed
 the machine draws for its variables, and the outer map is declared over it
-(`SCE_MAP_HOLDING_DECLARE`), so the record of an entry the map makes is started
-there, under the seed the map draws for what it holds. A put of the record whole
-copies it with its maps, a write through the place reaches the map with
+(`SCE_MAP_HOLDING_DECLARE`, and `SCE_MAP_HOLDING_ORDERED_DECLARE` where the
+outer map's type names its order, docs/adr/0207, D1), so the record of an entry
+the map makes is started there, under the seed the map draws for what it
+holds. A put of the record whole copies it with its maps, a write through the place reaches the map with
 `sce_map_value_mut`, and a saved state is read into the record where it is kept,
 a judge reading it into the machine's scratch. Every other generated
 lane refuses a statechart that imports such a record by name
@@ -7321,8 +7322,10 @@ comparison that builds a map of its own takes the seed of that map from its
 caller (docs/adr/0108, D8), which a map has none to hand where it puts a key:
 Rust refuses it by name as an order. **C11 generates one** (step 5):
 `sce/forge/map.h` declares an ordered map by `SCE_MAP_ORDERED_DECLARE`,
-`SCE_MAP_NESTED_ORDERED_DECLARE` and `SCE_SET_ORDERED_DECLARE`, which take the
-comparison of two keys as the map holds them, and keeps the sorted positions
+`SCE_MAP_NESTED_ORDERED_DECLARE`, `SCE_MAP_HOLDING_ORDERED_DECLARE` (a map of
+records that hold maps, docs/adr/0108, D13 item 2) and
+`SCE_SET_ORDERED_DECLARE`, which take the comparison of two keys as the map
+holds them, and keeps the sorted positions
 where the slots' links to the entry before stood, in the map that holds its
 arrays and in the lent one alike. The machine's type is named by the
 comparison's own function after its bound

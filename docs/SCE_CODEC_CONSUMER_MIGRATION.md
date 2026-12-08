@@ -5956,6 +5956,10 @@ of its walks do not change.
   `SCE_MAP_NESTED_ORDERED_DECLARE(prefix, K, INNER, B, FEED, BEFORE)` and
   `SCE_SET_ORDERED_DECLARE(prefix, K, B, FEED, BEFORE)`. `SCE_MAP_DECLARE`, `SCE_MAP_NESTED_DECLARE` and
   `SCE_SET_DECLARE` keep their parameters and declare what they declared.
+- **A fourth declares an ordered map of records that hold maps** (docs/adr/0108, D13 item 2):
+  `SCE_MAP_HOLDING_ORDERED_DECLARE(prefix, K, V, B, FEED, START, BEFORE)`, the comparison after the function that
+  starts a record's maps. `SCE_MAP_HOLDING_DECLARE` keeps its parameters and declares what it declared. A C11 machine
+  whose ordered map holds such a record declares the map's type by it.
 - **A C11 machine holds an ordered variable in a type named by its comparison**,
   `sce_static_map_<key>_<value>_<bound>_by_<comparison>_t` and `sce_static_set_<key>_<bound>_by_<comparison>_t`,
   `<comparison>` the function the comparison's own header declares. The machine's header includes that header, which

@@ -23127,7 +23127,8 @@ pub(crate) fn c11_record_maps_start(ty: &str) -> String {
 /// each under the guard of its own name. What an algorithm's header declares
 /// for an ordered map of its own, in the two texts a machine's header declares
 /// a map of the same parts, bound and comparison by, so a program that holds
-/// both declares each once. `None` for a key no map of C11 holds.
+/// both declares each once. Its value is put whole, as [`c11_map_type_decl`]
+/// declares the map of the put order. `None` for a key no map of C11 holds.
 pub(crate) fn c11_ordered_map_type_decl(
     ty: &str,
     key: (&str, &crate::forge::model::AlgorithmValueType),
@@ -23136,7 +23137,8 @@ pub(crate) fn c11_ordered_map_type_decl(
     order: &str,
 ) -> Option<String> {
     let before = c11_map_order_def(order, key)?;
-    let declared = c11_map_type_decl_holding(ty, key, value, false, capacity, Some(order))?;
+    let declared =
+        c11_map_type_decl_holding(ty, key, value, C11MapValue::Whole, capacity, Some(order))?;
     Some(format!("{before}\n\n{declared}"))
 }
 
@@ -23150,7 +23152,9 @@ pub(crate) fn c11_ordered_map_type_decl(
 /// [`c11_map_type_decl`] declares it, and compiles none of the nested map's
 /// functions. A map walked in the order `order` names (docs/adr/0207, D1) is
 /// declared by the macro of its shape that takes a comparison
-/// (`SCE_MAP_ORDERED_DECLARE` and its kin), handed the function
+/// (`SCE_MAP_ORDERED_DECLARE`, `SCE_MAP_NESTED_ORDERED_DECLARE`,
+/// `SCE_MAP_HOLDING_ORDERED_DECLARE` and `SCE_SET_ORDERED_DECLARE`), whatever
+/// its value holds, handed the function
 /// [`c11_map_order_def`] declares for the order and the key; `None` is the
 /// order the keys were put.
 fn c11_map_type_decl_holding(
@@ -23183,8 +23187,8 @@ fn c11_map_type_decl_holding(
         ),
         (Some(value), C11MapValue::RecordOfMaps(start)) => (
             format!(
-                "SCE_MAP_HOLDING_DECLARE({prefix}, {held_key}, {value}, {capacity}u, \
-                 {prefix}_key_feed, {start})"
+                "SCE_MAP_HOLDING{ordered}_DECLARE({prefix}, {held_key}, {value}, {capacity}u, \
+                 {prefix}_key_feed, {start}{before})"
             ),
             "a `map` of",
         ),
@@ -35728,6 +35732,40 @@ mod tests {
             nested.contains("SCE_MAP_NESTED_DECLARE(")
                 && !nested.contains("SCE_MAP_HOLDING_DECLARE("),
             "{nested}"
+        );
+    }
+
+    /// docs/adr/0207, D1 with docs/adr/0108, D13 item 2 on C11: a map of
+    /// records that hold maps whose type names its order is declared by the
+    /// holding macro that takes a comparison, over the function that starts
+    /// the record's maps and then the function of the order and the key, so
+    /// the type its name says is walked in that order is.
+    #[test]
+    fn a_c11_ordered_map_of_records_that_hold_maps_is_declared_over_both() {
+        use crate::forge::model::AlgorithmValueType;
+        let target = CTarget::new("m", "m", &std::collections::BTreeMap::new());
+        let uint32 = AlgorithmValueType::read("uint32").expect("a type");
+        let hat = AlgorithmValueType::read("record:Hat").expect("a type");
+        let ty = c11_map_type("uint32_t", Some("m_record_hat_t"), 2, Some("id_after"));
+        let prefix = ty.trim_end_matches("_t");
+        let before = c11_map_order_before("id_after", "uint32_t");
+        let holding = target
+            .map_type_def(
+                &ty,
+                ("uint32_t", &uint32),
+                Some(("m_record_hat_t", &hat)),
+                Some("m_record_hat_start_maps"),
+                2,
+                Some("id_after"),
+            )
+            .expect("C11 declares an ordered map of records that hold maps");
+        let declared = format!(
+            "SCE_MAP_HOLDING_ORDERED_DECLARE({prefix}, uint32_t, m_record_hat_t, 2u, \
+             {prefix}_key_feed, m_record_hat_start_maps, {before})"
+        );
+        assert!(
+            holding.contains(&declared) && !holding.contains("SCE_MAP_HOLDING_DECLARE("),
+            "{holding}"
         );
     }
 

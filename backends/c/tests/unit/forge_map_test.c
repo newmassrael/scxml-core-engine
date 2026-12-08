@@ -129,6 +129,8 @@ SCE_MAP_ORDERED_DECLARE(unruly_map, uint16_t, uint32_t, 12u, sce_map_key_uint16,
 SCE_SET_ORDERED_DECLARE(sorted_tag_set, sce_static_string_8_t, 3u, sce_map_key_text, text_ascending)
 SCE_SET_ORDERED_DECLARE(sorted_peer_set, uint16_t, 4u, sce_map_key_uint16, uint16_descending)
 SCE_MAP_NESTED_ORDERED_DECLARE(sorted_peers_map, uint8_t, sorted_peer_set, 3u, sce_map_key_uint8, uint8_ascending)
+SCE_MAP_HOLDING_ORDERED_DECLARE(sorted_hat_map, uint16_t, hat_t, 3u, sce_map_key_uint16, hat_start_maps,
+                                uint16_descending)
 
 static int failures = 0;
 
@@ -1627,6 +1629,72 @@ static void a_lent_ordered_map_keeps_its_positions_past_a_retired_slot(void) {
     }
 }
 
+// docs/adr/0207, D1 with docs/adr/0108, D13 item 2: a map of records that hold maps whose type
+// names its order. Records put in place out of order are walked in the order of the
+// comparison, each holding started maps seeded from the outer map's, and what was written
+// into a record in place stays with its key when later keys take their places around it; the
+// map taken whole keeps the order and each record, and calls no comparison; and the lent map
+// of the same type orders and starts its records the same way.
+static void an_ordered_map_of_records_that_hold_maps_orders_and_starts_them(void) {
+    static sorted_hat_map_t hats;
+    static sorted_hat_map_t copy;
+    static sorted_hat_map_lent_t lent;
+    static sorted_hat_map_lent_slot_t lent_runs[3];
+    const sce_map_seed_t inner = sce_map_seed_of_inner(SEED);
+    sce_map_put_outcome_t outcome = SCE_MAP_PUT_FULL;
+    uint16_t keys[3];
+    sorted_hat_map_start(&hats, SEED);
+    expect(hats.absent.faces.core.layout == face_map_layout() && hats.absent.peers.core.layout == peer_set_layout(),
+           "each map of the absent record of an ordered map is started");
+    hat_t *one = sorted_hat_map_put_entry(&hats, 1u, &outcome);
+    expect(one != NULL && outcome == SCE_MAP_PUT_INSERTED, "hat 1 is inserted into the ordered map");
+    if (one == NULL) {
+        return;
+    }
+    expect(one->faces.core.layout == face_map_layout() &&
+               same_seed(one->faces.core.seed, sce_map_seed_derive(inner, 1u)),
+           "hat 1 holds started maps seeded from the outer");
+    expect(face_map_put(&one->faces, 10u, 100u) == SCE_MAP_PUT_INSERTED, "face 10 is put into hat 1 in place");
+    hat_t *three = sorted_hat_map_put_entry(&hats, 3u, &outcome);
+    expect(three != NULL && outcome == SCE_MAP_PUT_INSERTED, "hat 3 is inserted into the ordered map");
+    hat_t *two = sorted_hat_map_put_entry(&hats, 2u, &outcome);
+    expect(two != NULL && outcome == SCE_MAP_PUT_INSERTED, "hat 2 is inserted into the ordered map");
+    if (two == NULL || three == NULL) {
+        return;
+    }
+    expect(two->peers.core.layout == peer_set_layout() && sce_map_count(&two->faces) == 0u &&
+               sce_map_count(&three->faces) == 0u,
+           "hats 2 and 3 hold started empty maps");
+    expect(keys_walked(&hats, keys, 3u) == 3u && keys[0] == 3u && keys[1] == 2u && keys[2] == 1u,
+           "hats put out of order are walked in the order of the comparison");
+    expect(positions_follow_the_walk(&hats, hats.slots, sizeof(hats.slots[0])), "the positions name the walk");
+    const sce_map_found_t found = sce_map_lookup(&hats, SCE_MAP_KEY_UINT(1), sce_map_key_uint64);
+    expect(found.found && face_holds(&((const hat_t *)found.value)->faces, 10u, 100u),
+           "hat 1 keeps what was written into it");
+    // The map taken whole keeps the order and each record, and calls no comparison.
+    sorted_hat_map_start(&copy, OTHER_SEED);
+    before_calls = 0u;
+    sorted_hat_map_assign(&copy, &hats);
+    expect(before_calls == 0u, "an ordered map of records taken whole calls no comparison");
+    expect(keys_walked(&copy, keys, 3u) == 3u && keys[0] == 3u && keys[1] == 2u && keys[2] == 1u,
+           "the copy keeps the order");
+    const sce_map_found_t copied = sce_map_lookup(&copy, SCE_MAP_KEY_UINT(1), sce_map_key_uint64);
+    expect(copied.found && face_holds(&((const hat_t *)copied.value)->faces, 10u, 100u), "the copy holds hat 1 whole");
+    // The lent map of the same type.
+    expect(sorted_hat_map_init_over(&lent, SEED, lent_runs, 3u, 3u), "an ordered map of records lent slots is made");
+    expect(lent.absent.faces.core.layout == face_map_layout(), "the absent record of the lent ordered map is started");
+    hat_t *lent_one = sorted_hat_map_lent_put_entry(&lent, 1u, &outcome);
+    hat_t *lent_two = sorted_hat_map_lent_put_entry(&lent, 2u, &outcome);
+    expect(lent_one != NULL && lent_two != NULL && outcome == SCE_MAP_PUT_INSERTED, "hats 1 and 2 are lent slots");
+    if (lent_one == NULL || lent_two == NULL) {
+        return;
+    }
+    expect(lent_two->peers.core.layout == peer_set_layout() &&
+               same_seed(lent_two->faces.core.seed, sce_map_seed_derive(inner, 1u)),
+           "a record put into the lent ordered map holds started maps seeded from the outer");
+    expect(keys_walked(&lent, keys, 3u) == 2u && keys[0] == 2u && keys[1] == 1u, "the lent map walks 2, 1");
+}
+
 int main(void) {
     siphash_meets_the_reference_vectors();
     keys_are_equal_by_their_canonical_bytes();
@@ -1658,6 +1726,7 @@ int main(void) {
     an_ordered_set_is_walked_in_the_order_of_its_comparison();
     an_ordered_map_taken_whole_keeps_its_order_and_calls_no_comparison();
     an_ordered_map_of_ordered_sets_keeps_each_order();
+    an_ordered_map_of_records_that_hold_maps_orders_and_starts_them();
     a_lent_ordered_map_keeps_its_positions_past_a_retired_slot();
     if (failures != 0) {
         (void)fprintf(stderr, "%d failure(s)\n", failures);
