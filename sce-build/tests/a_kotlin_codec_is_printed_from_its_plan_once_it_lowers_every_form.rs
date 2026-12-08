@@ -1506,6 +1506,33 @@ fn a_codec_of_a_form_the_printer_does_not_lower_keeps_the_template_encode() {
     );
 }
 
+/// A value the document fixes, in a flag or in a whole field, is a form the
+/// printer lowers (docs/adr/0100 §3): each fixture of one is printed, the value
+/// of fixed elements alone and the one whose arms' bodies fix a flag among
+/// them.
+///
+/// Turns red where `unlowered_forms` stops admitting `Derive::Fixed`, or
+/// `derived_fields` stops naming a field fixed whole, which `unread_form` then
+/// answers for.
+#[test]
+fn a_codec_that_fixes_a_value_is_printed() {
+    for name in [
+        "codec_fixed",
+        "codec_fixed_other",
+        "codec_fixed_parent",
+        "codec_fixed_sync",
+        "codec_fixed_tagged",
+    ] {
+        let forms = unlowered(name);
+        assert!(forms.is_empty(), "{name}: the printer lowers {forms:?}");
+        holds(
+            name,
+            &resource_file(name),
+            &["        fun encodeSource(src: "],
+        );
+    }
+}
+
 /// The documents `stem` imports, by stem, as its `<sce:import src=...>` names
 /// them.
 fn imports_of(stem: &str) -> Vec<String> {

@@ -15457,6 +15457,34 @@ fn forge_go_codec_fixed_tagged() {
     assert_standalone_forge_go("codec_fixed_tagged", "codec_fixed_tagged.go");
 }
 
+// ADR 0100 §3 on Kotlin: the same five, each printed from its plan. The
+// value of fixed elements alone is a plain class, as Kotlin admits no data
+// class of no property.
+#[test]
+fn forge_kotlin_codec_fixed() {
+    assert_standalone_forge_kotlin("codec_fixed", "CodecFixed.kt");
+}
+
+#[test]
+fn forge_kotlin_codec_fixed_other() {
+    assert_standalone_forge_kotlin("codec_fixed_other", "CodecFixedOther.kt");
+}
+
+#[test]
+fn forge_kotlin_codec_fixed_parent() {
+    assert_standalone_forge_kotlin("codec_fixed_parent", "CodecFixedParent.kt");
+}
+
+#[test]
+fn forge_kotlin_codec_fixed_sync() {
+    assert_standalone_forge_kotlin("codec_fixed_sync", "CodecFixedSync.kt");
+}
+
+#[test]
+fn forge_kotlin_codec_fixed_tagged() {
+    assert_standalone_forge_kotlin("codec_fixed_tagged", "CodecFixedTagged.kt");
+}
+
 // ADR 0100 §1.1 and §1.2 on Go: a variant whose tag leaves flags out, an
 // import's dispatch at an arm and at the default arm, and the bodies the
 // fixtures hold.

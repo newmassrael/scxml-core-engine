@@ -24,6 +24,12 @@
 {%- else %}
             val {{ field.id }} = {{ field.decode_expr }}
 {%- endif %}
+{#- docs/adr/0100 §3: a field the document fixes, or a carrier of a flag it
+    fixes, is held to that value where it is read. #}
+{%- if field.fixed_check is defined %}
+
+            {{ field.fixed_check }}
+{%- endif %}
 {% endmacro %}
 {{ sce_map.source_marker(source_location, "kotlin", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
 
@@ -111,6 +117,18 @@ interface {{ struct_name }}Visitor<R> {
 // one primary-ctor parameter, so empty-body codecs (e.g. Zenoh
 // KeepAlive) emit as a plain class with a no-arg constructor.
 class {{ struct_name }}{% if kotlin_source %} : {{ struct_name }}Source{% endif %} {
+{% elif kotlin_source.no_properties %}
+// docs/adr/0100 §3: every field of the frame is one its document fixes, so
+// the value presents no element and holds no property. It is the plain class
+// a codec of no field is, and every instance of it is the one value of the
+// codec, as two values of a data class that hold the same are one.
+class {{ struct_name }} : {{ struct_name }}Source {
+    override fun equals(other: Any?): Boolean = other is {{ struct_name }}
+
+    override fun hashCode(): Int = 0
+
+    override fun toString(): String = "{{ struct_name }}()"
+
 {% else %}
 // Default-valued primary constructor: the generated procedure_l2 code
 // holds codec instances as owned members and initializes them with
@@ -406,6 +424,10 @@ data class {{ struct_name }}(
             {{ field.embed_decode_stmt }}
 {% else %}
             {{ field.present_if_decode_stmt }}
+{# docs/adr/0100 §3: held to what the document fixes of it, where it is read. #}
+{% if field.fixed_check is defined %}
+            {{ field.fixed_check }}
+{% endif %}
 {% endif %}
 {% endfor %}
 {% if variant.has_peek_byte %}
@@ -488,6 +510,10 @@ data class {{ struct_name }}(
             {{ field.embed_decode_stmt }}
 {% else %}
             {{ field.present_if_decode_stmt }}
+{# docs/adr/0100 §3: held to what the document fixes of it, where it is read. #}
+{% if field.fixed_check is defined %}
+            {{ field.fixed_check }}
+{% endif %}
 {% endif %}
 {% endfor %}
             return Decoded.Ok(

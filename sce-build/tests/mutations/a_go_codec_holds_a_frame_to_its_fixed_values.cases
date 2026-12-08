@@ -83,16 +83,16 @@ PY
 # the frame of codec_fixed whose magic is 0xB.
 mutation_case "a Go carrier is held to one of its fixed flags alone" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     r'''                format!("({local} & 0x{:X}) != 0x{:X}", bits.mask, bits.value)''',
-     r'''                format!("({local} & 0x1) != 0x{:X}", bits.value & 0x1)''')
+     r'''                format!("({read} {and} 0x{mask:X}{suffix}) != 0x{value:X}{suffix}")''',
+     r'''                format!("({read} {and} 0x{:X}{suffix}) != 0x{:X}{suffix}", mask & 0x1, value & 0x1)''')
 PY
 
 # Killed by the frames whose fixed field is one more than its value (version
 # 301, marker 0xCAFF, sync 0xA55B, epoch 301).
 mutation_case "a Go field fixed whole is held to its value less its lowest bit" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     r'''        Some(value) => format!("{local} != 0x{value:X}"),''',
-     r'''        Some(value) => format!("({local} | 0x1) != 0x{:X}", value | 0x1),''')
+     r'''        Some(value) => format!("{read} != 0x{value:X}{suffix}"),''',
+     r'''        Some(value) => format!("({read} | 0x1) != 0x{:X}{suffix}", value | 0x1),''')
 PY
 
 # Killed by the frames the driver compares: a carrier that holds every bit
@@ -166,7 +166,13 @@ PY
 mutation_case "a Go codec on the template's encode keeps its fixed value" <<'PY'
 edit("sce-build/src/forge/generator.rs",
      r'''        Language::Go => |m, imports| go_codec_unlowered(m, imports).into_iter().next(),
+        Language::Kotlin => {
+            |m, imports| kotlin_source::unlowered(&CodecPlan::of(m, imports), imports)
+        }
         // Rust and C++ lower a codec's plan whole; every other backend prints''',
      r'''        Language::Go => |_, _| None,
+        Language::Kotlin => {
+            |m, imports| kotlin_source::unlowered(&CodecPlan::of(m, imports), imports)
+        }
         // Rust and C++ lower a codec's plan whole; every other backend prints''')
 PY
