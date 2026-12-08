@@ -184,9 +184,17 @@ def _read_enrolled(repo_root: Path, configs: str):
 #     by the proofs gate and by no build;
 #   * what `sce-build`'s build script reads: the generator witness (its
 #     WITNESS_FILES, WITNESS_TREES and RUN_TIME_TREE, in
-#     sce-build/src/generator_witness.rs, which the script digests and embeds).
-#     The schemas it embeds beside the template tree (RUN_TIME_SCHEMAS) are
-#     read and select nothing: "What a build reads that does not select it";
+#     sce-build/src/generator_witness.rs, which the script digests and embeds)
+#     and the schemas it embeds beside the template tree (RUN_TIME_SCHEMAS of
+#     the same file, the forge schema and the extension schema it imports). A
+#     file compiled into the generator is an input of every build of it,
+#     however it gets there. The script copies a schema and the library
+#     compiles the copy in, so the module walk finds only a schema some source
+#     also names by path: the extension schema selected these gates and the
+#     forge schema was in no input at all, and `codegen-build`, run in a copy
+#     of its inputs, gave no verdict and ran again in the whole tree (measured
+#     2026-12-08 on the landing queue, bx 5122f731; the script has read the
+#     schemas since 2026-11-29);
 # `MAIN_TREE_CONFIGURE` is the CMake half: what the root CMakeLists.txt
 # configures for every tree. A subdirectory a gate turns on with an option of
 # its own (`tests/`, the examples, the Python bindings) stays in its `extra`.
@@ -265,10 +273,12 @@ def cargo_path_deps(repo_root: Path, crate: str) -> list[str]:
 
 
 def generator_witness_globs(repo_root: Path) -> list[str]:
-    """What `sce-build`'s build script reads: the generator witness.
+    """What `sce-build`'s build script reads: the generator witness and the
+    run-time files it embeds beside it.
 
     `WITNESS_FILES` as paths, `WITNESS_TREES` and `RUN_TIME_TREE` as trees,
-    read out of GENERATOR_WITNESS, the one place they are written.
+    and `RUN_TIME_SCHEMAS` as paths (`generator_run_time_schemas`), read out
+    of GENERATOR_WITNESS, the one place they are written.
     """
     try:
         text = (repo_root / GENERATOR_WITNESS).read_text(encoding="utf-8")
@@ -284,6 +294,7 @@ def generator_witness_globs(repo_root: Path) -> list[str]:
     found = re.search(r'pub const RUN_TIME_TREE: &str = "([^"]+)";', text)
     if found:
         globs.append(f"{found.group(1)}/**")
+    globs.extend(generator_run_time_schemas(repo_root))
     return globs
 
 
@@ -302,8 +313,8 @@ def generator_run_time_schemas(repo_root: Path) -> list[str]:
     """The schemas a run of the generator validates a document against, as
     paths: `RUN_TIME_SCHEMAS` of GENERATOR_WITNESS, the one place they are
     written. `sce-build`'s build script embeds each, and a run in this
-    checkout reads each from it (see "What a build reads that does not select
-    it").
+    checkout reads each from it, so each is an input of every build of the
+    generator (`generator_witness_globs`, "What a build reads").
 
     A member is written there as a path or as the name of a constant of the
     same file that holds one (`FORGE_SCHEMA`). A name no constant gives stays
@@ -611,28 +622,6 @@ def built_inputs(repo_root: Path, name: str) -> list[str]:
 # `forge-c11` and `forge-cpp` read every member's manifest and target roots,
 # their `tests/` and `examples/` listings, and every file of `sce-build`, of
 # which the triggers named only what the generator compiles.
-#
-# A build of the generator crate has one more such read, and it is the
-# generator's own and not cargo's: the schemas a run validates a document
-# against (`RUN_TIME_SCHEMAS` in sce-build/src/generator_witness.rs, read out
-# of it by `generator_run_time_schemas`). The crate's build script reads each
-# one twice, to copy it where the library compiles it in and to fold it into
-# the run-time digest, and has cargo watch it; and a run of the generator in
-# this checkout reads the files themselves, the forge schema and the
-# extension schema it imports (`forge::xsd_validator`). The witness leaves
-# them out for the reason it leaves the template tree out: a schema is an
-# input of each generation that is validated against it, never of the
-# generator, whose build passes whatever a schema says. So each joins the key
-# of a gate that names a build of the crate, and through that gate the key of
-# every unit that runs it to obtain the generator, and joins no trigger: what
-# a schema's edit selects stays what each gate's own trigger says. One a
-# source also compiles in by path is a trigger already (`rust_module_closure`)
-# and is left out here, as every read the trigger half gives is.
-# Measured 2026-12-08 on the landing queue (bx 5122f731): `codegen-build`
-# read `schemas/sce-forge.xsd`, which its inputs did not name, so its run in a
-# copy of them gave no verdict and it ran again in the whole tree. The build
-# script has read the schemas since 2026-11-29, after the reads above were
-# measured.
 _CARGO_ANY_DEP_TABLE = re.compile(
     r"^\[(?:target\.[^\]]+\.)?(?:dependencies|build-dependencies|dev-dependencies)"
     r"(?:\.[A-Za-z0-9_-]+)?\]\s*$")
@@ -710,12 +699,10 @@ _READS_CACHE: dict[tuple[str, str], list[str]] = {}
 def built_reads(repo_root: Path, name: str) -> list[str]:
     """What a gate that `builds` `name` reads for it beyond `built_inputs`:
     the workspace's load (`cargo_package_load_reads` of every package cargo
-    loads) for a build as members of this workspace, the whole of each crate
-    the build compiles that has a build script, and, for a build that compiles
-    the generator crate, the schemas a run of the generator reads
-    (`generator_run_time_schemas`). A pattern `built_inputs` or a wider one
-    here already gives is left out. Empty for a build cargo does not run. See
-    "What a build reads that does not select it"."""
+    loads) for a build as members of this workspace, and the whole of each
+    crate the build compiles that has a build script. A pattern `built_inputs`
+    or a wider one here already gives is left out. Empty for a build cargo does
+    not run. See "What a build reads that does not select it"."""
     key = (str(repo_root.resolve()), name)
     if key not in _READS_CACHE:
         _, crates, in_workspace = BUILT_INPUTS[name]
@@ -724,12 +711,9 @@ def built_reads(repo_root: Path, name: str) -> list[str]:
             if in_workspace:
                 for package in cargo_loaded_packages(repo_root):
                     reads.extend(cargo_package_load_reads(repo_root, package))
-            closure = cargo_build_closure(repo_root, crates)
-            for crate in closure:
+            for crate in cargo_build_closure(repo_root, crates):
                 if cargo_build_targets(repo_root, crate)[0] is not None:
                     reads.append(f"{crate}/**")
-            if "sce-build" in closure:
-                reads.extend(generator_run_time_schemas(repo_root))
         built = built_inputs(repo_root, name)
         trees = [g for g in built + reads if g.endswith("/**")]
         # A listing is given by a tree that holds the directory's entries,

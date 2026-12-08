@@ -50,9 +50,9 @@
     # the generator's build script (`gate_reads`, "What a build reads
     # that does not select it"). Read off `bx --checks prepush --learn`
     # of `forge-c11` and `forge-cpp` (2026-11-24), whose units run it.
-    # The schemas that script embeds are among those reads: it has read
-    # them since 2026-11-29, and a landing of 2026-12-08 found
-    # `schemas/sce-forge.xsd` outside this key.
+    # The schemas that script embeds are compiled in, and so among the
+    # triggers: it has read them since 2026-11-29, and a landing of
+    # 2026-12-08 found `schemas/sce-forge.xsd` outside this key.
     "inputs": INPUTS_ARE_TRIGGERS,
     "commits": [],
     "peak_gb": 5,

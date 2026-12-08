@@ -2430,7 +2430,7 @@ def generator_schema_failures(repo_root: Path, table=None, triggers=None,
     The build script of the generator crate embeds each schema, and a run of
     the generator in a checkout of its sources validates each document against
     the files themselves, so a unit that does either reads them: see "What a
-    build reads that does not select it" in trigger_globs.py.
+    build reads" in trigger_globs.py.
     """
     table = GATES if table is None else table
     schemas = generator_run_time_schemas(repo_root)
@@ -2452,7 +2452,7 @@ def generator_schema_failures(repo_root: Path, table=None, triggers=None,
                     f"for it: bx reads its run in a copy of them as no verdict "
                     f"and runs it again in the whole tree. A gate keyed on its "
                     f"triggers that names a build of the generator crate, or "
-                    f"depends on a gate that does, is given it (`built_reads`); "
+                    f"depends on a gate that does, is given it (`built_inputs`); "
                     f"a gate keyed on a list names it there")
     return failures
 
@@ -6163,8 +6163,8 @@ def self_test(repo_root: Path) -> int:
             not any("*" not in g for g in witness):
         failures.append(
             f"builds: the generator witness ({GENERATOR_WITNESS}) gave "
-            f"{witness}; its WITNESS_FILES, WITNESS_TREES and RUN_TIME_TREE "
-            f"are no longer read")
+            f"{witness}; its WITNESS_FILES, WITNESS_TREES, RUN_TIME_TREE and "
+            f"RUN_TIME_SCHEMAS are no longer read")
     covered = [glob_to_regex(g) for g in main_tree if "*" in g]
     for want in expected + list(MAIN_TREE_CONFIGURE) + witness:
         if want not in main_tree and not any(p.match(want) for p in covered):
@@ -6479,9 +6479,10 @@ def self_test(repo_root: Path) -> int:
     # schema by path, so no trigger held it, and `codegen-build` gave no
     # verdict in a copy of its inputs and ran again in the whole tree
     # (measured 2026-12-08 on the landing queue). Held here in four parts: the
-    # list is read and is closed over what its schemas import; every build of
-    # the crate reads it; every gate whose unit builds or runs the generator is
-    # planned with it; and the check that says so refuses a table that is not.
+    # list is read and is closed over what its schemas import; what every build
+    # of the crate compiles holds it; every gate whose unit builds or runs the
+    # generator is planned with it; and the check that says so refuses a table
+    # that is not.
     cases += 1
     run_time_schemas = generator_run_time_schemas(repo_root)
     if "schemas/sce-forge.xsd" not in run_time_schemas:
@@ -6517,15 +6518,14 @@ def self_test(repo_root: Path) -> int:
             f"read as {sorted(built_generator)}; `sce-codegen` is one and "
             f"`forge-runtime-rust` is not")
     for name in sorted(built_generator):
-        held = [glob_to_regex(g) for g in built_inputs(repo_root, name)
-                + built_reads(repo_root, name) if not g.endswith("/")]
+        held = [glob_to_regex(g) for g in built_inputs(repo_root, name)]
         for schema in run_time_schemas:
             if not any(p.match(schema) for p in held):
                 failures.append(
                     f"generator-schemas: `{name}` compiles the generator "
-                    f"crate, whose build script embeds {schema}, and neither "
-                    f"what the build reads to compile nor what it reads beside "
-                    f"that holds it")
+                    f"crate, whose build script embeds {schema}, and what the "
+                    f"build compiles (`built_inputs`) does not hold it, so its "
+                    f"edit selects no gate that builds the generator")
     generator_gates = [s for s in sorted(GATES)
                        if runs_the_generator(repo_root, s, built=built_generator)]
     if "codegen-build" not in generator_gates or len(generator_gates) < 10:
@@ -6579,6 +6579,49 @@ def self_test(repo_root: Path) -> int:
             failures.append(
                 f"generator-schemas: `{slug}` reads the whole tree or runs no "
                 f"generator, and the check refused it: {refused}")
+
+    # the-schemas-compiled-into-the-generator-select-alike. Each schema the
+    # build script embeds is an input of the generator in the one way the
+    # others are, so an edit of any one of them reaches the gates an edit of
+    # any other reaches, and leaves the same ones to no lane. The extension
+    # schema reached every gate that builds the generator while the forge
+    # schema reached none of them by their own trigger (until 2026-12-08),
+    # because a source happens to name the first by path as well. A gate that
+    # names a build of the generator crate is reached by each of them through
+    # its own trigger, which is what keeps "alike" from meaning "by no gate".
+    cases += 1
+    reached_by = {schema: matched(repo_root, [schema])[0]
+                  for schema in run_time_schemas}
+    unowed_by = {schema: ci_unowed(repo_root, [schema])
+                 for schema in run_time_schemas}
+    for schema in run_time_schemas[1:]:
+        first = run_time_schemas[0]
+        if reached_by[schema] != reached_by[first]:
+            failures.append(
+                f"generator-schemas-select-alike: an edit of {schema} reaches "
+                f"{sorted(reached_by[schema] - reached_by[first])} and an edit "
+                f"of {first} does not, which reaches "
+                f"{sorted(reached_by[first] - reached_by[schema])} alone; both "
+                f"are compiled into the generator")
+        if unowed_by[schema] != unowed_by[first]:
+            failures.append(
+                f"generator-schemas-select-alike: an edit of {schema} leaves "
+                f"{unowed_by[schema]} to neither a push nor a lane, and an "
+                f"edit of {first} leaves {unowed_by[first]}")
+    builders = [slug for slug, spec in sorted(GATES.items())
+                if any(b in built_generator for b in spec.get("builds") or [])]
+    if "codegen-build" not in builders:
+        failures.append(
+            f"generator-schemas-select-alike: the gates that name a build of "
+            f"the generator crate read as {builders}, without `codegen-build`")
+    for slug in builders:
+        own = [glob_to_regex(g) for g in triggers_of_inputs[slug]]
+        for schema in run_time_schemas:
+            if not any(p.match(schema) for p in own):
+                failures.append(
+                    f"generator-schemas-select-alike: {slug} builds the "
+                    f"generator, which {schema} is compiled into, and its "
+                    f"trigger does not hold the schema")
 
     # an-entry-is-data. An entry is read, never run: literals and the names of
     # `ENTRY_NAMES` are its values, and anything else is refused, so an

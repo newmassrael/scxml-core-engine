@@ -51,7 +51,7 @@
     # (pc2, 2026-11-24) found 124 reads and 4 listings, every one inside
     # the triggers and the runner's inputs. The schemas the judge validates
     # a document against are in its unit's key through `codegen-build`,
-    # which the unit runs (`gate_reads`).
+    # which the unit runs and whose trigger holds them.
     "inputs": INPUTS_ARE_TRIGGERS,
     "commits": [],
     "peak_gb": 8,
