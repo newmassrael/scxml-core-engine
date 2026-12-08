@@ -28,6 +28,19 @@
     # the snapshot against its recorded provenance. The `upstream` mode,
     # which fetches the published specification, is not what this runs.
     "cache": True,
+    # The whole tree, and it stays so until what it reads can be derived:
+    # its triggers are not its reads, and nothing it runs says them.
+    #   * `gen_verifies_catalog.py` asks, for every test `resources/` holds
+    #     metadata of, whether `tests/w3c/aot_tests/Test<id>.h` exists.
+    #     No trigger names those headers, so a copy of the triggers has
+    #     none of them and the catalog reads as stale there;
+    #   * the two catalog generators list directories no pattern gives
+    #     (`resources/`, and each tree `TEST_TREES` globs), and the
+    #     tooling suite walks every path a ledger enrols through git;
+    #   * the suite runs a pinned binary from outside the tree and skips a
+    #     case whose file is absent, so in a copy that lacks the file the
+    #     case passes unrun, and only bx's trace of the probe refuses it.
+    # `check learn` read 1734 paths and 101 listings of it (2026-11-24).
     "inputs": None,
     "commits": [],
     "peak_gb": 1,
