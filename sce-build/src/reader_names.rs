@@ -1666,6 +1666,49 @@ mod tests {
         assert!(reserved(Language::C11).covers("links_t", "m"));
     }
 
+    /// The helpers a C11 machine writes for the coupling of a link it imports
+    /// (docs/adr/0111, D2) are spelled under `link_`, as its tallies and its
+    /// latches are, so the fixed half of each takes the reader of no variable
+    /// named for something else. `lostArrived` and `postedBlank` are variables
+    /// of documents every lane reads back, and each lost its reader in every
+    /// backend while the helpers were spelled `_lost_<link>` and
+    /// `_posted_<link>_t`.
+    #[test]
+    fn a_c11_coupling_s_helpers_take_no_reader_of_a_plain_name() {
+        let m = "machine";
+        for id in ["lostArrived", "postedBlank"] {
+            for &language in Language::ALL {
+                let spelled = name(id, language)
+                    .unwrap_or_else(|| panic!("{language:?} spells a reader of {id}"));
+                assert!(
+                    !reader_is_taken(language, declared(&spelled), m),
+                    "{language:?}: the reader `{spelled}` of `{id}` is taken"
+                );
+            }
+        }
+        let c11 = reserved(Language::C11);
+        for free in [
+            "signalled_twice",
+            "signal_write_count",
+            "latched_refused_count",
+            "latched_write_refused_count",
+        ] {
+            assert!(!c11.covers(free, m), "`{free}` is no helper's name");
+        }
+        // Each helper is still held off a reader, by the half it is spelled with.
+        for helper in [
+            "link_lost_audited",
+            "link_posted_audited_t",
+            "link_posted_refused_audited_t",
+            "link_latched_refused_audited_t",
+            "link_latched_write_refused_audited",
+            "link_signalled_audited_t",
+            "link_signal_write_audited",
+        ] {
+            assert!(c11.covers(helper, m), "`{helper}` is a helper's name");
+        }
+    }
+
     /// `_` binds nothing where it is written as a name in Rust, Kotlin and Go,
     /// and Python reserves the whole `__x__` form: neither is in a keyword list,
     /// and each was a name the generator accepted and a compiler or an

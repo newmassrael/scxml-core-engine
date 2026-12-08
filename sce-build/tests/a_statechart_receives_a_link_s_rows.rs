@@ -826,7 +826,7 @@ fn the_c11_machine_posts_each_row_s_event_into_its_inbox() {
          const link_events_session_received_t *received, const link_events_frame_t *header);",
         "typedef struct {\n    sce_slot_index_t instance;\n    \
          const link_events_session_received_t *received;\n    \
-         const link_events_frame_t *header;\n} link_events_sessions_posted_session_t;",
+         const link_events_frame_t *header;\n} link_events_sessions_link_posted_session_t;",
         "SCE_SM_FN static void link_events_sessions_post_write_session(void *slot, const void *context) {",
         "    input->kind = LINK_EVENTS_SESSIONS_INBOX_EXTERNAL_EVENT;\n    \
          switch (posted->received->event) {\n",
@@ -846,7 +846,7 @@ fn the_c11_machine_posts_each_row_s_event_into_its_inbox() {
     }
     // The post is the inbox's: a machine built with no inbox has none.
     let posted = c11
-        .find("} link_events_sessions_posted_session_t;")
+        .find("} link_events_sessions_link_posted_session_t;")
         .expect("the post's context is declared");
     let inbox = c11[..posted]
         .rfind("\n#if SCE_MAX_INBOX > 0\n")

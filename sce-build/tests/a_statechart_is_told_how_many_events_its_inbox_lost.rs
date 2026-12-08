@@ -336,7 +336,7 @@ fn the_c11_post_counts_an_event_its_inbox_has_no_room_for_in_a_tally() {
     }
     let lost = c11_function(
         &c11,
-        "SCE_SM_FN static void link_events_signalled_lost_signalling(link_events_signalled_t *sm, \
+        "SCE_SM_FN static void link_events_signalled_link_lost_signalling(link_events_signalled_t *sm, \
          sce_slot_index_t instance) {",
     );
     in_order(
@@ -359,7 +359,7 @@ fn the_c11_post_counts_an_event_its_inbox_has_no_room_for_in_a_tally() {
         &[
             "sce_link_latch_holds(&sm->link_latches.signalling_latches[instance.slot], \
              instance.generation)) {",
-            "link_events_signalled_lost_signalling(sm, instance);",
+            "link_events_signalled_link_lost_signalling(sm, instance);",
             "return SCE_LINK_POST_FULL;",
             "sce_link_tally_follow(&sm->link_tallies.signalling_tallies[instance.slot], \
              instance.generation)) {",
@@ -368,7 +368,7 @@ fn the_c11_post_counts_an_event_its_inbox_has_no_room_for_in_a_tally() {
              sizeof(sm->inbox_slots[0]),",
             "link_events_signalled_post_write_signalling, &posted)) {",
             "return SCE_LINK_POST_TAKEN;",
-            "link_events_signalled_lost_signalling(sm, instance);",
+            "link_events_signalled_link_lost_signalling(sm, instance);",
             "return SCE_LINK_POST_FULL;",
         ],
     );
@@ -423,12 +423,12 @@ fn the_c11_drain_posts_the_signal_of_each_run_with_its_count() {
             "!sce_link_tally_pending(signalled.tally, signalled.instance.generation)) {\n            \
              continue;",
             "if (!sce_inbox_offer_with(",
-            "link_events_signalled_signal_write_signalling, &signalled)) {\n            return;",
+            "link_events_signalled_link_signal_write_signalling, &signalled)) {\n            return;",
         ],
     );
     let write = c11_function(
         &c11,
-        "SCE_SM_FN static void link_events_signalled_signal_write_signalling(void *slot, \
+        "SCE_SM_FN static void link_events_signalled_link_signal_write_signalling(void *slot, \
          const void *context) {",
     );
     in_order(
