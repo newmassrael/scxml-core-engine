@@ -10,12 +10,13 @@
 //! - The seam, its two records and its two enumerations are read and checked.
 //! - The seam generates its interface in Rust and in C11, and every other
 //!   backend refuses it by name (docs/adr/0170, D2).
-//! - The Rust unit declares the world's eleven calls and the two operations,
+//! - The Rust unit declares the world's twelve calls and the two operations,
 //!   each operation answering its record held inline, and documents the world
 //!   state the promises are stated over.
 //! - The checked caller checks the clauses that say an answer is whole or
-//!   empty, which read only the parameters and the record, and leaves every
-//!   clause over the world state to the body's proof.
+//!   empty and that a lifetime outside one second to an hour is refused,
+//!   which read only the parameters and the record, and leaves every clause
+//!   over the world state to the body's proof.
 //! - Both enumerations lead with a refusal and end with their success, so a
 //!   holder nothing was written into reads as no sign-in (docs/adr/0212, D5).
 //! - The Kani harness, the simulated world and the C11 harness are written
@@ -158,10 +159,11 @@ fn the_rust_unit_declares_the_world_and_the_two_operations() {
             "The world state its contracts read:",
             "/// - `flow_spends`, `uint32`, initially `0`.",
             "/// - `last_spent`, `string[64]`, initially empty.",
-            "fn may_begin(&mut self, provider: &IdentityText64, redirect: &IdentityText2048) \
-             -> identity_begin_outcome::IdentityBeginOutcome;",
-            "fn open(&mut self, provider: &IdentityText64, redirect: &IdentityText2048) \
-             -> IdentityText64;",
+            "/// - `spent_lifetime_s`, `uint32`, initially `0`.",
+            "fn may_begin(&mut self, provider: &IdentityText64, redirect: &IdentityText2048, \
+             lifetime_s: u32) -> identity_begin_outcome::IdentityBeginOutcome;",
+            "fn open(&mut self, provider: &IdentityText64, redirect: &IdentityText2048, \
+             lifetime_s: u32) -> IdentityText64;",
             "fn address(&mut self, flow_id: &IdentityText64) -> IdentityText8192;",
             "fn claim(&mut self, flow_id: &IdentityText64, callback: &IdentityTextIdentityCallback) \
              -> identity_finish_outcome::IdentityFinishOutcome;",
@@ -173,9 +175,10 @@ fn the_rust_unit_declares_the_world_and_the_two_operations() {
             "fn email_verified(&mut self, flow_id: &IdentityText64) -> bool;",
             "fn display_name(&mut self, flow_id: &IdentityText64) -> IdentityText256;",
             "fn issued_ms(&mut self, flow_id: &IdentityText64) -> i64;",
+            "fn multi_factor(&mut self, flow_id: &IdentityText64) -> bool;",
             "pub trait Identity<W: IdentityWorld>: Sized {",
             "fn begin(&mut self, world: &mut W, provider: &IdentityText64, \
-             redirect: &IdentityText2048) \
+             redirect: &IdentityText2048, lifetime_s: u32) \
              -> identity_begun::IdentityBegunPayload<::sce_forge_runtime::portable::Inline>;",
             "fn finish(&mut self, world: &mut W, flow_id: &IdentityText64, \
              callback: &IdentityTextIdentityCallback) \
@@ -192,12 +195,15 @@ fn the_rust_unit_declares_the_world_and_the_two_operations() {
 }
 
 /// The checked caller checks, at every call, that an answer is whole or
-/// empty and that an empty argument is refused, the clauses that read only
-/// the parameters and the record; a clause over the world state is the body's
-/// proof's, since the caller holds no world state. Red if the clause that
-/// empties the claims of a refusal is taken out of `finish` or the one that
-/// empties the address out of `begin`, or if `reads_a_field` in
-/// `seam_contract` lets a clause over `world.` reach the caller.
+/// empty, that an empty argument is refused and that a lifetime outside one
+/// second to an hour is, the clauses that read only the parameters and the
+/// record; a clause over the world state is the body's proof's, since the
+/// caller holds no world state. Red if the clause that empties the claims of
+/// a refusal is taken out of `finish` or the one that empties the address
+/// out of `begin`, if the ceiling of a flow's lifetime is moved or dropped
+/// from `begin`, if a refusal may answer `multi_factor`, or if
+/// `reads_a_field` in `seam_contract` lets a clause over `world.` reach the
+/// caller.
 #[test]
 fn the_checked_caller_holds_an_answer_whole_or_empty() {
     let rust = generate(SEAM, "identity", Language::Rust).expect("the Rust unit");
@@ -206,7 +212,10 @@ fn the_checked_caller_holds_an_answer_whole_or_empty() {
         &[
             "clause: \"ensures result.outcome === identity_begin_outcome.begun ? \
              len(result.flow_id) !== 0",
-            "clause: \"ensures (len(provider) !== 0",
+            "clause: \"ensures (len(provider) !== 0 && len(redirect) !== 0 && lifetime_s >= 1 \
+             && lifetime_s <= 3600) || \
+             result.outcome === identity_begin_outcome.invalid_argument\"",
+            "&& result.issued_ms === 0 && !result.multi_factor\"",
             "clause: \"ensures result.outcome === identity_finish_outcome.verified ? \
              len(result.issuer) !== 0",
             "clause: \"ensures len(flow_id) !== 0 || \
@@ -234,8 +243,10 @@ fn the_checked_caller_holds_an_answer_whole_or_empty() {
 /// Each enumeration leads with a refusal and ends with its success, in
 /// every language that generates one: a holder of the type nothing was
 /// written into reads as its first variant in Rust (`#[default]`), and a
-/// sign-in nobody finished is not `verified`. Red if `verified` or `begun` is
-/// moved to the head of its enumeration, or given the value zero.
+/// sign-in nobody finished is not `verified`. A person who declined and a
+/// provider that refused are two variants. Red if `verified` or `begun` is
+/// moved to the head of its enumeration, or given the value zero, or if
+/// `declined` is folded back into `provider_refused`.
 #[test]
 fn each_outcome_leads_with_a_refusal() {
     for (relative, name, first, success, numbered) in [
@@ -244,18 +255,23 @@ fn each_outcome_leads_with_a_refusal() {
             "identity_finish_outcome",
             "UnknownFlow",
             "Verified",
-            ["UnknownFlow = 0,", "Verified = 13,"],
+            &[
+                "UnknownFlow = 0,",
+                "Declined = 4,",
+                "ProviderRefused = 5,",
+                "Verified = 14,",
+            ] as &[&str],
         ),
         (
             "auth/identity_begin_outcome.scxml",
             "identity_begin_outcome",
             "InvalidArgument",
             "Begun",
-            ["InvalidArgument = 0,", "Begun = 4,"],
+            &["InvalidArgument = 0,", "Begun = 4,"] as &[&str],
         ),
     ] {
         let rust = generate(relative, name, Language::Rust).expect("the Rust enumeration");
-        holds(&rust, &numbered);
+        holds(&rust, numbered);
         let default = place(&rust, "#[default]");
         let leads = place(&rust[default..], first);
         let succeeds = place(&rust[default..], success);
@@ -311,7 +327,12 @@ fn the_harness_of_a_body_is_written_from_the_contract() {
     .expect("the document is a seam");
     holds(
         &harness,
-        &["#[kani::unwind(16385)]", "flow_spends", "token_expires_ms"],
+        &[
+            "#[kani::unwind(16385)]",
+            "flow_spends",
+            "spent_lifetime_s",
+            "token_expires_ms",
+        ],
     );
 }
 
@@ -326,7 +347,13 @@ fn the_simulated_world_is_written_from_the_contract() {
         .expect("the document is a seam");
     holds(
         &simulated,
-        &["chosen_flow_spends", "chosen_last_spent", "chosen_proved"],
+        &[
+            "chosen_flow_spends",
+            "chosen_last_lifetime_s",
+            "chosen_last_spent",
+            "chosen_proved",
+            "chosen_spent_lifetime_s",
+        ],
     );
 }
 
