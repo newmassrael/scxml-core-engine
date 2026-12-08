@@ -5920,8 +5920,8 @@ calls a codec, and a codec's unit is printed as before.
 
 ## A map's type may name the order its keys are walked in (ADR 0207, steps 4 and 5)
 
-Landing: the commits of ADR 0207's order of work, steps 4 and 5, and of step 7 for a Rust algorithm; the commit
-that adds this section is the C11 runtime's. A machine whose document names no order is as it was: its generated text, the bytes it saves and the order
+Landing: the commits of ADR 0207's order of work, steps 4 and 5, and of step 7 for a Rust and a C11 algorithm; the
+commit that adds this section is the C11 runtime's. A machine whose document names no order is as it was: its generated text, the bytes it saves and the order
 of its walks do not change.
 
 - **The Rust map takes its order as a type parameter with a default**: `BoundedMap<K, V, N, S, O = PutOrder>`,
@@ -5940,6 +5940,10 @@ of its walks do not change.
   inferred from its arguments names neither. The algorithm's unit declares `<Algorithm><Alias>Order` for each order
   its maps name, the type a hand-written caller builds the map it lends in. An algorithm that names no order is
   generated as it was.
+- **A C11 algorithm that builds an ordered map declares the map's type in its own header** (step 7): the type of
+  step 5, `sce_static_set_<key>_<bound>_by_<comparison>_t` or the map's, and `sce_static_order_<comparison>_<key>`,
+  each under the guard a machine's header declares it by, so a program that includes both declares each once. A map
+  lent and a destination stay `sce_map_core_t *`. An algorithm that names no order is generated as it was.
 - **The Rust saved-state functions of a map take one more type parameter**: `map_to_saved`, `map_from_saved`,
   `map_read_into`, `map_judge`, `set_to_saved`, `set_from_saved`, `set_read_into` and `set_judge` of
   `sce_rust_runtime::saved_state`. A call that lets the arguments be inferred compiles as before; one that names

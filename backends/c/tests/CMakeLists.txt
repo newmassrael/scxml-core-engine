@@ -2996,7 +2996,9 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # so its schemas are here too, those of its events beside them. So are the two
     # comparisons a map machine names as the orders of its map and its set
     # (`static_map_key_order`, docs/adr/0207), which the machine's own header includes:
-    # the type of an ordered map calls its comparison.
+    # the type of an ordered map calls its comparison. And so are the algorithms a
+    # machine lends its ordered maps to and the second comparison one of them returns
+    # a map in (`static_map_key_order_lent`).
     set(_STATE_ALGORITHM_HEADERS "")
     foreach(_STATE_HEADER schema_entry schema_total ledger_add ledger_total ledger_amount ledger_bump ledger_ids
                           ledger_larger ledger_line ledger_settles ledger_has ids_above
@@ -3006,6 +3008,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
                           schema_map_face schema_map_peer
                           enum_take_kind schema_take_duplicate union_take_result take_generation
                           amounts_above id_after protocol_before
+                          id_before rank_entry ranked_above highest_id
                           linkstate_zid linkstate_qinfo linkstate_register linkstate_withdraw)
         if(_STATE_HEADER MATCHES "^(schema|enum|union|linkstate)_")
             set(_STATE_SOURCE
@@ -3349,6 +3352,16 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         "${SCE_C_INTEGRATION_GENERATED_DIR}"
         SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_map_key_order.scxml"
         STAGE_ALSO schema_entry.scxml algorithm_id_after.scxml algorithm_protocol_before.scxml
+    )
+    # Ordered maps lent to algorithms (docs/adr/0207, D6): one writes the map it is lent
+    # in place, where the map's own comparison places the key, one returns a map of
+    # another order, built in the machine's storage for the call, and one holds a set of
+    # its own in the type its header declares over its import of the comparison.
+    sce_generate_static_integration_c_test(static_map_key_order_lent
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_map_key_order_lent.scxml"
+        STAGE_ALSO schema_entry.scxml algorithm_id_after.scxml algorithm_id_before.scxml
+                   algorithm_rank_entry.scxml algorithm_ranked_above.scxml algorithm_highest_id.scxml
     )
     # A map machine lends its table to an algorithm that writes it in place, by a
     # `<sce:call>` that takes the union the algorithm answers (docs/adr/0108, D6 item 2).
@@ -3712,6 +3725,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${INTEGRATION_C_TEST_static_map_record_SOURCES}
         ${INTEGRATION_C_TEST_static_map_order_SOURCES}
         ${INTEGRATION_C_TEST_static_map_key_order_SOURCES}
+        ${INTEGRATION_C_TEST_static_map_key_order_lent_SOURCES}
         ${INTEGRATION_C_TEST_static_map_take_SOURCES}
         ${INTEGRATION_C_TEST_static_map_returned_SOURCES}
         ${INTEGRATION_C_TEST_static_map_composite_key_SOURCES}

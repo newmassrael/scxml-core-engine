@@ -277,8 +277,12 @@ ordered map before any lane lowers one, as it judged a map before (ADR 0108, Ord
    over the order of a map it is lent and of the destination it writes, held to an order of the key, and the build's
    judgment at the crossing is what holds the caller's order to the slot's document; a map the body builds is walked
    in a unit type the algorithm's unit declares, which it declares for every order its maps name, so a caller that
-   is no statechart has a type to lend a map in. A comparison that takes its caller's seed is refused by name, as in
-   a machine. A generic's type argument still refuses an ordered map by name.)
+   is no statechart has a type to lend a map in. C11 is listed: a map lent and a destination are the address of the
+   caller's map, whose layout carries its comparison, so the signature names no order, and a map the body builds is
+   held in the type of step 5, named by the function the algorithm's own import of the comparison is called by and
+   declared in the algorithm's header under the guards a machine's header shares. On both, a comparison that takes
+   its caller's seed is refused by name, as in a machine. A generic's type argument still refuses an ordered map by
+   name.)
 8. C++, Kotlin, Go, Python, Swift, one landing each.
 
 ## Open questions

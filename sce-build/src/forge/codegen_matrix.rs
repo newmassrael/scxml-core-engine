@@ -612,8 +612,12 @@ pub const ALGORITHM_MAP_BACKENDS: &[Language] = &[Language::Rust, Language::C11]
 /// lowering lowers both and is no [`Language`]: its target answers for itself.
 /// Rust holds a lent map and the destination of a returned one in the caller's
 /// order, a type parameter of the function, and a map the body builds in a
-/// unit type its own unit declares (`crate::forge::rust_algorithm_map`).
-pub const ALGORITHM_MAP_ORDER_BACKENDS: &[Language] = &[Language::Rust];
+/// unit type its own unit declares (`crate::forge::rust_algorithm_map`). C11
+/// reaches a lent map and the destination through the address of the caller's
+/// map, whose layout carries its comparison, and holds a map the body builds
+/// in the type a machine names for one of the same parts, bound and
+/// comparison (`static_lowering::c11_ordered_map_type_decl`).
+pub const ALGORITHM_MAP_ORDER_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
 
 /// The backends on which a `sce-static` statechart calls an imported algorithm
 /// that returns a text or a byte string, `string[N]` or `bytes[N]`, or takes a

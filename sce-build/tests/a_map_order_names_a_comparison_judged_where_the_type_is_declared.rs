@@ -11,7 +11,9 @@
 //! (`generate/unsupported-feature`, D8), and in an algorithm until the lane
 //! walks one there ("Order of work", step 7), as Rust does, its function
 //! generic over the order of a map it is lent and of the destination it
-//! writes, and a map it builds walked in the unit's own type of the order;
+//! writes, and a map it builds walked in the unit's own type of the order,
+//! and as C11 does, a map it builds held in the type its header declares
+//! over its own import of the comparison;
 //! lowered for the Interpreter,
 //! whose library puts an absent key at the place a binary search under the
 //! comparison finds (D5, "Order of work", step 3); generated for Rust, whose
@@ -762,35 +764,28 @@ fn the_interpreter_hands_an_algorithms_put_the_comparison_its_import_names() {
     }
 }
 
-/// `sce-codegen generate -l rust --with-imports` of `path` into a scratch
+/// `sce-codegen generate -l <lane> --with-imports` of `path` into a scratch
 /// directory: whether it passed, what it printed, and the text of every unit
-/// it wrote, one after another.
-fn rust_units(path: &Path) -> (bool, String, String) {
+/// of the extension `extension` it wrote, one after another.
+fn units(lane: &str, extension: &str, path: &Path) -> (bool, String, String) {
     let out_dir = tempfile::tempdir().expect("an output directory");
     let out = out_dir.path().to_str().expect("a utf-8 path").to_string();
     let (ok, printed) = run(
-        &[
-            "generate",
-            "-l",
-            "rust",
-            "-o",
-            out.as_str(),
-            "--with-imports",
-        ],
+        &["generate", "-l", lane, "-o", out.as_str(), "--with-imports"],
         path,
     );
     let mut files: Vec<PathBuf> = std::fs::read_dir(out_dir.path())
         .expect("the output directory is read")
         .filter_map(|entry| Some(entry.ok()?.path()))
-        .filter(|file| file.extension().is_some_and(|extension| extension == "rs"))
+        .filter(|file| file.extension().is_some_and(|written| written == extension))
         .collect();
     files.sort();
-    let units = files
+    let text = files
         .iter()
         .map(|file| std::fs::read_to_string(file).unwrap_or_default())
         .collect::<Vec<_>>()
         .join("\n");
-    (ok, printed, units)
+    (ok, printed, text)
 }
 
 /// docs/adr/0207, D6 and "Order of work", step 7: a Rust algorithm holds a
@@ -807,7 +802,7 @@ fn a_rust_algorithm_walks_a_map_in_the_order_its_type_names() {
     assert!(
         sce_build::forge::codegen_matrix::ALGORITHM_MAP_ORDER_BACKENDS.contains(&Language::Rust)
     );
-    let (ok, printed, units) = rust_units(&fixtures().join(LENT));
+    let (ok, printed, units) = units("rust", "rs", &fixtures().join(LENT));
     assert!(
         ok,
         "static_map_key_order_lent is generated for Rust:\n{printed}"
@@ -848,6 +843,83 @@ fn a_rust_algorithm_walks_a_map_in_the_order_its_type_names() {
         "impl ::sce_portable_bytes::MapOrder<u32> for HighestIdAfterOrder {",
     ] {
         assert_eq!(units.matches(order).count(), 1, "`{order}` in\n{units}");
+    }
+}
+
+/// docs/adr/0207, D6 and "Order of work", step 7: a C11 algorithm reaches a
+/// map it is lent and the destination of the map it returns through the
+/// address of its caller's map, whose layout carries the comparison, so its
+/// put is placed by the caller's order with nothing of the order in its
+/// signature; a map it builds is held in the type a machine names for a map
+/// of the same parts, bound and comparison, declared in its own header over
+/// the function its import of the comparison is called by. The machine holds
+/// its variables, and the destination of the map an algorithm returns, in
+/// the types of their orders.
+#[test]
+fn a_c11_algorithm_walks_a_map_in_the_order_its_type_names() {
+    assert!(
+        sce_build::forge::codegen_matrix::ALGORITHM_MAP_ORDER_BACKENDS.contains(&Language::C11)
+    );
+    let (ok, printed, headers) = units("c11", "h", &fixtures().join(LENT));
+    assert!(
+        ok,
+        "static_map_key_order_lent is generated for C11:\n{printed}"
+    );
+    for part in [
+        // The set of the algorithm's own, in the type of its order.
+        "SCE_SET_ORDERED_DECLARE(sce_static_set_uint32_5_by_id_after, uint32_t, 5u, \
+         sce_static_set_uint32_5_by_id_after_key_feed, sce_static_order_id_after_uint32)",
+        "static inline bool sce_static_order_id_after_uint32(const void *a, const void *b) {",
+        "sce_static_set_uint32_5_by_id_after_t ",
+        // The machine's variables and the destination of the map returned.
+        "sce_static_map_uint32_int32_4_by_id_after_t",
+        "sce_static_map_uint32_int32_3_by_id_before_t",
+        "sce_static_map_uint32_int32_2_by_id_before_t",
+    ] {
+        assert!(
+            headers.contains(part),
+            "a C11 header names the order: no `{part}` in\n{headers}"
+        );
+    }
+}
+
+/// docs/adr/0207, D6 and D8, with docs/adr/0108, D8: an algorithm that builds
+/// a map in the order of a comparison that takes its caller's seed is refused
+/// by name by each lane that walks an ordered map in an algorithm, as a
+/// machine that names such an order is: a map calls its comparison with its
+/// two keys alone.
+#[test]
+fn an_algorithm_ordered_by_a_comparison_that_takes_a_seed_is_refused_by_name() {
+    let seen_before = algorithm(
+        "seen_before",
+        &[],
+        &["uint16", "uint16"],
+        "bool",
+        false,
+        r#"<sce:var name="seen" type="set&lt;uint16&gt;[2]"/>
+    <sce:return expr="len(seen) == 0 &amp;&amp; a &lt; b"/>"#,
+    );
+    let sorting = algorithm_of(
+        "sorting",
+        &[("algorithm", "seen_before.scxml", "SeenBefore")],
+        r#"<sce:return type="bool"/>"#,
+        r#"<sce:var name="sorted" type="set&lt;uint16, order:SeenBefore&gt;[4]"/>
+    <sce:return expr="len(sorted) == 0"/>"#,
+    );
+    let (_dir, path) = written(&sorting, &[("seen_before.scxml", seen_before)]);
+    for &language in sce_build::forge::codegen_matrix::ALGORITHM_MAP_ORDER_BACKENDS {
+        let lane = language.canonical_name();
+        let out_dir = tempfile::tempdir().expect("an output directory");
+        let out_dir = out_dir.path().to_str().expect("a utf-8 path").to_string();
+        let (ok, out) = run(&["generate", "-l", lane, "-o", out_dir.as_str()], &path);
+        assert!(!ok, "{lane} generates no such algorithm:\n{out}");
+        assert!(
+            out.contains("\"code\":\"generate/unsupported-feature\"")
+                && out.contains("`sorted` of set<uint16, order:SeenBefore>[4]")
+                && out.contains("builds a map of its own under the seed its caller hands it")
+                && out.contains("(docs/adr/0207, D8)"),
+            "{lane} names the order and why:\n{out}"
+        );
     }
 }
 

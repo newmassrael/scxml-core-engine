@@ -23120,6 +23120,26 @@ pub(crate) fn c11_record_maps_start(ty: &str) -> String {
     format!("{}_start_maps", ty.trim_end_matches("_t"))
 }
 
+/// [`c11_map_type_decl`] of a map walked in the order `order` names, the
+/// function the comparison's unit declares (docs/adr/0207, D1): the function
+/// the map calls with the addresses of two keys ([`c11_map_order_def`]) and,
+/// after it, the type's declaration by the macro that takes that function,
+/// each under the guard of its own name. What an algorithm's header declares
+/// for an ordered map of its own, in the two texts a machine's header declares
+/// a map of the same parts, bound and comparison by, so a program that holds
+/// both declares each once. `None` for a key no map of C11 holds.
+pub(crate) fn c11_ordered_map_type_decl(
+    ty: &str,
+    key: (&str, &crate::forge::model::AlgorithmValueType),
+    value: Option<&str>,
+    capacity: u32,
+    order: &str,
+) -> Option<String> {
+    let before = c11_map_order_def(order, key)?;
+    let declared = c11_map_type_decl_holding(ty, key, value, false, capacity, Some(order))?;
+    Some(format!("{before}\n\n{declared}"))
+}
+
 /// [`c11_map_type_decl`] of a map whose value, held in the C type `value`,
 /// holds a map or a set as `holds` says: a map or a set itself
 /// (docs/adr/0108, D12), declared by `SCE_MAP_NESTED_DECLARE` over the prefix
@@ -34971,6 +34991,52 @@ mod tests {
         );
         let real = AlgorithmValueType::read("float64").expect("a type");
         assert_eq!(c11_map_order_def("near", ("double", &real)), None);
+    }
+
+    /// docs/adr/0207, D6 on C11: an ordered map of an algorithm's own is
+    /// declared by the function its map calls and, after it, the type over
+    /// that function, each under the guard of its own name, so a program
+    /// whose machine holds a map of the same type declares each once; and a
+    /// key no map holds declares neither.
+    #[test]
+    fn a_c11_algorithm_declares_an_ordered_map_of_its_own_with_its_comparison() {
+        use crate::forge::model::AlgorithmValueType;
+        let uint32 = AlgorithmValueType::read("uint32").expect("a type");
+        let held = c11_map_type("uint32_t", None, 5, Some("id_after"));
+        assert_eq!(held, "sce_static_set_uint32_5_by_id_after_t");
+        let declared = c11_ordered_map_type_decl(&held, ("uint32_t", &uint32), None, 5, "id_after")
+            .expect("an ordered set of numbers");
+        let before = declared
+            .find("static inline bool sce_static_order_id_after_uint32(const void *a")
+            .unwrap_or_else(|| panic!("the function the set calls: {declared}"));
+        let set = declared
+            .find(
+                "SCE_SET_ORDERED_DECLARE(sce_static_set_uint32_5_by_id_after, uint32_t, 5u, \
+                 sce_static_set_uint32_5_by_id_after_key_feed, sce_static_order_id_after_uint32)",
+            )
+            .unwrap_or_else(|| panic!("the set over it: {declared}"));
+        assert!(before < set, "the function is declared first: {declared}");
+        for guard in [
+            "#ifndef SCE_STATIC_ORDER_ID_AFTER_UINT32\n",
+            "#ifndef SCE_STATIC_SET_UINT32_5_BY_ID_AFTER\n",
+        ] {
+            assert_eq!(
+                declared.matches(guard).count(),
+                1,
+                "`{guard}` in {declared}"
+            );
+        }
+        let real = AlgorithmValueType::read("float64").expect("a type");
+        assert_eq!(
+            c11_ordered_map_type_decl(
+                "sce_static_set_double_5_by_near_t",
+                ("double", &real),
+                None,
+                5,
+                "near"
+            ),
+            None
+        );
     }
 
     /// docs/adr/0108, D1: a C11 record key writes each field's canonical bytes

@@ -46518,10 +46518,12 @@ impl<'a> C11AlgorithmMaps<'a> {
 }
 
 /// A map local of a C11 algorithm's own ([`C11AlgorithmMaps`]): the type it is
-/// held in, the one a machine names for a map of the same parts and bound
-/// ([`crate::forge::static_lowering::c11_map_type`]), and that type's
-/// declaration with the key's ([`crate::forge::static_lowering::c11_map_type_decl`]),
-/// each under the guard every header that holds it shares.
+/// held in, the one a machine names for a map of the same parts, bound and
+/// order ([`crate::forge::static_lowering::c11_map_type`]), and that type's
+/// declaration with the key's ([`crate::forge::static_lowering::c11_map_type_decl`],
+/// and [`crate::forge::static_lowering::c11_ordered_map_type_decl`] where the
+/// type names its order), each under the guard every header that holds it
+/// shares.
 struct C11MapHeld {
     ty: String,
     declaration: String,
@@ -46533,7 +46535,9 @@ fn c11_algorithm_map_held(
     name: &str,
     ty: &AlgorithmValueType,
 ) -> Result<C11MapHeld, ForgeError> {
-    use crate::forge::static_lowering::{c11_map_type, c11_map_type_decl, c11_record_map_key_def};
+    use crate::forge::static_lowering::{
+        c11_map_type, c11_map_type_decl, c11_ordered_map_type_decl, c11_record_map_key_def,
+    };
     let unbounded = || -> ForgeError {
         GenerateError::InvalidConfig(format!(
             "the map local `{name}` of {} states no bound — the parser refuses this before \
@@ -46567,10 +46571,16 @@ fn c11_algorithm_map_held(
     };
     let key_held = part_of(key)?;
     let value_held = value.map(part_of).transpose()?;
-    // An algorithm holds no map walked in the order of a comparison yet
-    // (docs/adr/0207, "Order of work", step 7): its reader refuses one by
-    // name, so the map here is of the order its keys were put.
-    let held = c11_map_type(&key_held, value_held.as_deref(), capacity, None);
+    // docs/adr/0207, D1 and D6: a map whose type names its order is held in
+    // the type a machine names for a map of the same parts, bound and
+    // comparison, the comparison the function the algorithm's own import of
+    // it is called by.
+    let order = ty
+        .map_order()
+        .and_then(crate::forge::value_type::MapOrder::comparison)
+        .map(|alias| c11_map_comparison(imports, name, ty, alias))
+        .transpose()?;
+    let held = c11_map_type(&key_held, value_held.as_deref(), capacity, order.as_deref());
     let unspelled = || -> ForgeError {
         GenerateError::unsupported(format!(
             "the map local `{name}` of {}, whose key c11 writes the bytes of in no way ({})",
@@ -46594,14 +46604,66 @@ fn c11_algorithm_map_held(
         declaration.push_str(&c11_record_map_key_def(&key_held, &fields).ok_or_else(unspelled)?);
         declaration.push_str("\n\n");
     }
-    declaration.push_str(
-        &c11_map_type_decl(&held, (&key_held, key), value_held.as_deref(), capacity)
-            .ok_or_else(unspelled)?,
-    );
+    let declared = match order.as_deref() {
+        Some(order) => c11_ordered_map_type_decl(
+            &held,
+            (&key_held, key),
+            value_held.as_deref(),
+            capacity,
+            order,
+        ),
+        None => c11_map_type_decl(&held, (&key_held, key), value_held.as_deref(), capacity),
+    };
+    declaration.push_str(&declared.ok_or_else(unspelled)?);
     Ok(C11MapHeld {
         ty: held,
         declaration,
     })
+}
+
+/// The function a map local `name` of type `ty` of a C11 algorithm's own is
+/// ordered by (docs/adr/0207, D1 and D6): the one a call of the algorithm the
+/// document imports under `alias`, the order the type names, calls, which is
+/// the program's one name for that comparison and so the name a machine's
+/// type of the same order carries
+/// ([`crate::forge::static_lowering::c11_map_type`]). Refused by name for a
+/// comparison that takes more of its caller than its two keys, the seed of a
+/// map it builds (docs/adr/0108, D8), which a map, calling its comparison
+/// where it puts a key, has none to hand: what a machine refuses of the same
+/// comparison.
+fn c11_map_comparison(
+    imports: &[ImportContext],
+    name: &str,
+    ty: &AlgorithmValueType,
+    alias: &str,
+) -> Result<String, ForgeError> {
+    let landing = crate::forge::value_type::MAP_ORDER_LANDING;
+    let unwalked = || -> ForgeError {
+        GenerateError::unsupported(format!(
+            "the map local `{name}` of {}, whose order `{alias}` has no c11 lowering in an \
+             algorithm ({landing})",
+            ty.as_attr()
+        ))
+        .into()
+    };
+    let comparison = imports
+        .iter()
+        .find(|import| import.alias == alias && import.is_callable_algorithm())
+        .ok_or_else(&unwalked)?;
+    if comparison.takes_map_seed {
+        return Err(GenerateError::unsupported(format!(
+            "the map local `{name}` of {}, whose order `{alias}` builds a map of its own \
+             under the seed its caller hands it (docs/adr/0108, D8), and has no c11 lowering \
+             as a comparison, which a map calls with its two keys alone ({landing})",
+            ty.as_attr()
+        ))
+        .into());
+    }
+    let call = &comparison.qualified_call;
+    if !call.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(unwalked());
+    }
+    Ok(call.clone())
 }
 
 /// The C type a C11 algorithm names a key or a value of the type `part` of the

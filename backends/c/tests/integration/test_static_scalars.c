@@ -211,6 +211,8 @@
 #include "static_map_composite_key_sm.h"
 #include "static_map_full_saved.h"
 #include "static_map_full_sm.h"
+#include "static_map_key_order_lent_saved.h"
+#include "static_map_key_order_lent_sm.h"
 #include "static_map_key_order_saved.h"
 #include "static_map_key_order_sm.h"
 #include "static_map_list_saved.h"
@@ -3910,6 +3912,11 @@ static int a_payload_enum_field_is_written_as_the_name_its_enum_declares(void) {
 //     by the comparison, at the front, in the middle or at the end, a key put again keeps its place,
 //     one removed and put again takes its place by the comparison, a full map is as it was, and the
 //     saved state, which is what a step's map is read out of, writes the entries in that order.
+//   * `static_map_key_order_lent` (docs/adr/0207, D6): ordered maps lent to algorithms. One writes
+//     the map it is lent in place through the address of the machine's map, whose own comparison
+//     places the key; one returns a map of another order, built in the machine's storage for the
+//     call and taken whole; and one holds a set of its own in the type its header declares over its
+//     own import of the comparison, the type a machine names for a set of that order.
 //   * `static_map_composite_key`: a key of two 64-bit halves, looked up by the payload taken whole.
 //   * `static_set`: a set of texts, put, asked, walked and removed from, and full.
 //   * `static_map_take`: a table keyed by a peer's two 64-bit halves, lent by the address of the
@@ -4008,6 +4015,16 @@ static const variable_t map_key_order_variables[] = {
     {"lastAt", static_map_key_order_read_lastAt},
 };
 MAP_SCENARIO(static_map_key_order, map_key_order_states, map_key_order_variables, STATIC_MAP_KEY_ORDER_START_OK)
+
+VARIABLE_READER(static_map_key_order_lent, errors)
+static const name_value_t map_key_order_lent_states[] = {
+    {"ranking", STATIC_MAP_KEY_ORDER_LENT_STATE_RANKING},
+};
+static const variable_t map_key_order_lent_variables[] = {
+    {"errors", static_map_key_order_lent_read_errors},
+};
+MAP_SCENARIO(static_map_key_order_lent, map_key_order_lent_states, map_key_order_lent_variables,
+             STATIC_MAP_KEY_ORDER_LENT_START_OK)
 
 VARIABLE_READER(static_map_composite_key, hits)
 static const name_value_t map_composite_key_states[] = {
@@ -4130,6 +4147,7 @@ int main(void) {
     bad |= static_map_record_scenario("static_map_record", 10);
     bad |= static_map_order_scenario("static_map_order", 11);
     bad |= static_map_key_order_scenario("static_map_key_order", 24);
+    bad |= static_map_key_order_lent_scenario("static_map_key_order_lent", 14);
     bad |= static_map_composite_key_scenario("static_map_composite_key", 7);
     bad |= static_set_scenario("static_set", 14);
     bad |= static_map_take_scenario("static_map_take", 12);

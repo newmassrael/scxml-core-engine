@@ -7361,10 +7361,18 @@ unit type the algorithm's own unit declares, `<Algorithm><Alias>Order`, whose
 comparison calls the algorithm the document imports under the alias, and the
 unit declares that type for every order its maps name. An order whose
 comparison takes its caller's seed is refused there by name, as a machine
-refuses it. C11 refuses such an algorithm where it renders it, and a
-statechart's call that lends such a map or takes one back where it lowers it,
-as `generate/unsupported-feature` naming that step, until it walks one in an
-algorithm.
+refuses it. C11 generates one too and replays the scenario: a map it is lent
+and the destination of a map it returns are reached through the address of the
+caller's map, whose layout carries its comparison, so nothing of the order
+stands in the function's signature; a map the body builds is held in the type
+a machine names for a map of the same parts, bound and comparison,
+`sce_static_set_<key>_<bound>_by_<comparison>_t`, which the algorithm's header
+declares over the function its own import of the comparison is called by, under
+the guards a machine's header declares the same type by; and an order whose
+comparison takes its caller's seed is refused by name. A lane that lowers an
+algorithm's map and is not listed refuses such an algorithm where it renders
+it, and a statechart's call that lends such a map or takes one back where it
+lowers it, as `generate/unsupported-feature` naming that step.
 The order is
 written `order:` and an alias and nothing else; any other text after a map's
 value or a set's key is refused where the type is read, as text of no type.
