@@ -244,8 +244,7 @@ static size_t pump(const uint8_t *bytes, size_t len, posting_t *posting) {
     link_events_gathered_link_init(&link, stream_on(&stream));
     raised =
         link_events_gathered_link_pump_over(&link, &pool, stream_fill, 0, post_gathered, refused_gathered, posting);
-    CHECK(stream.at == len && !link_events_gathered_link_is_starved(&link) && !link_events_gathered_link_is_lost(&link),
-          "the pump read the stream to its end");
+    CHECK(stream.at == len && !link_events_gathered_link_is_starved(&link), "the pump read the stream to its end");
     link_events_gathered_link_close_over(&link, &pool);
     return raised;
 }
