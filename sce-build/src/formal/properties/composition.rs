@@ -64,7 +64,7 @@ use super::deployment::{
     call_of_no_machine, data_of_no_machine, is_fact, unjudged, value_constants, Channel, Documents,
     EVENT_OF_ONE_MACHINE,
 };
-use super::{write as write_alone, PropertiesModule};
+use super::{conditions, write as write_alone, PropertiesModule};
 
 /// One machine of a deployment judged by composition.
 #[derive(Debug, Clone)]
@@ -323,21 +323,6 @@ fn machines_read(expr: &Expr, names: &[&str], read: &mut BTreeSet<usize>) -> Res
     }
 }
 
-/// Each condition `form` holds, as the document writes it.
-fn conditions(form: &PropertyForm) -> Vec<&str> {
-    match form {
-        PropertyForm::Always { cond }
-        | PropertyForm::Step { cond }
-        | PropertyForm::Possible { cond } => vec![cond.as_str()],
-        PropertyForm::Recurs { cond, unless } => {
-            let mut written = vec![cond.as_str()];
-            written.extend(unless.as_deref());
-            written
-        }
-        PropertyForm::LeadsTo { from, to } => vec![from.as_str(), to.as_str()],
-    }
-}
-
 /// A send as an element of what a machine may send: where it goes, the
 /// processor it goes by, and its event by its name alone, which stands for
 /// the event with whatever data it carries.
@@ -386,7 +371,7 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
         }
         let mut read = BTreeSet::new();
         let mut whole = true;
-        for source in conditions(&property.form) {
+        for (source, _, _) in conditions(&property.form) {
             let trimmed = source.trim();
             let checked = match parse_expression(trimmed) {
                 Ok(expr) => machines_read(&expr, &names, &mut read),

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6 and D7: the product of the three machines of
+     guard_durable_deploy.yaml, the post built with `hasty`, where the gate's
+     binding for the post declares a durable receipt: the wire the gate
+     revokes the post over delivers the revocation. A wire holds three events
+     at most, which no run passes: the post complains three times at most. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="guard_durable_revocation_exploration">
+  <sce:deployment src="guard_durable_deploy.yaml"/>
+  <sce:member machine="post" exploration="guard_post_revocation_exploration.scxml"/>
+  <sce:member machine="gate" exploration="guard_gate_exploration.scxml"/>
+  <sce:member machine="bell" exploration="guard_bell_exploration.scxml"/>
+  <sce:wire most="3"/>
+</scxml>

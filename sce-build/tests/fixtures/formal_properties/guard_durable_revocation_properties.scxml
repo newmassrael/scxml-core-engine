@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6 and D8: what the yard of guard_durable_deploy.yaml promises
+     of a revocation, each guarantee in a form of its own, judged over the
+     product of its machines. Once the gate is closed the post comes to be shut
+     (GUARD-REVOKE-1): the gate revokes the post as it closes, and the
+     guarantee is of progress over the wire between them, so it holds where
+     that wire delivers what it holds and not where it may drop it.
+     The gate's binding for the post declares `receipt: durable` here, so the
+     revocation comes to be delivered and the guarantee holds.
+
+     The post stands again and again unless the gate stays closed
+     (GUARD-REVOKE-2): nothing but the gate's revocation shuts it. A gate
+     that was closed at its observation before is closed still
+     (GUARD-REVOKE-3). And from every state it stays possible that the post
+     stands or the gate is closed (GUARD-REVOKE-4): no post is shut whose
+     gate is open. These three hold whatever the wires promise. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="guard_durable_revocation_properties">
+  <sce:deployment src="guard_durable_deploy.yaml"/>
+  <sce:guarantee>
+    <sce:leads-to req="GUARD-REVOKE-1" from="gate.In('closed')" to="post.In('shut')"/>
+    <sce:recurs req="GUARD-REVOKE-2" cond="post.In('standing')" unless="gate.In('closed')"/>
+    <sce:step req="GUARD-REVOKE-3"
+              cond="!previous(gate.In('closed')) || gate.In('closed')"/>
+    <sce:possible req="GUARD-REVOKE-4" cond="post.In('standing') || gate.In('closed')"/>
+  </sce:guarantee>
+</scxml>

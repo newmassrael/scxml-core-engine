@@ -1,6 +1,11 @@
 //! The judge of a deployment's properties (docs/adr/0214, D6 to D8): each
-//! guarantee as an invariant of the product of the deployment's machines,
-//! searched by the pinned TLC up to the counts the explorations name.
+//! guarantee over the product of the deployment's machines, searched by the
+//! pinned TLC up to the counts the explorations name. A guarantee is judged
+//! as it is of one machine: an `<sce:always>` and an `<sce:step>` as an
+//! invariant of the product, an `<sce:recurs>` and an `<sce:leads-to>` as a
+//! property of the product with what its progress is judged with, which the
+//! judgement names, and an `<sce:possible>` as `AG EF` over the product's
+//! graph.
 //!
 //! What a run that holds is said to show is read as it is of one machine: a
 //! run for each count the search may reach (the most events that arrive at
@@ -13,26 +18,32 @@
 //!
 //! A violation is said with TLC's account of the run and no scenario: a
 //! scenario is the run of one machine every lane replays, and a run of a
-//! product is of several. That every macrostep of a member ends is that
+//! product is of several. A possibility that holds has no witness written
+//! for the same reason. That every macrostep of a member ends is that
 //! member's own judgement alone.
 
 use std::path::Path;
 
 use super::{
-    beyond_tlc, classify, not_answered, overflowed, stage_module, stage_modules, unheld, vacuous,
-    within_integer_range, within_named, PropertyVerdict, Verdict,
+    beyond_tlc, classify, not_answered, overflowed, possible_verdict, stage_module, stage_modules,
+    unheld, vacuous, within_integer_range, within_named, PropertyVerdict, Verdict,
 };
-use crate::formal::models::{semantics_extend_apalache, Report};
+use crate::formal::models::{possible_over, semantics_extend_apalache, Report};
 use crate::formal::properties::deployment::{self as product, Documents, Product};
-use crate::formal::properties::WITHIN_INTEGER_RANGE;
+use crate::formal::properties::{Check, Judged, WITHIN_INTEGER_RANGE};
 use crate::formal::{tlc, toolchain, FormalError, WorkDir};
 
 /// A judgement of a deployment's properties: each guarantee's verdict, in
-/// document order.
+/// document order, and what its progress guarantees were judged with, each
+/// named ([`Product::fair`]), where it has one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Judgement {
     pub verdicts: Vec<PropertyVerdict>,
+    pub fair: Vec<String>,
 }
+
+/// What the line that names what progress was judged with begins with.
+const PROGRESS_LINE: &str = "progress is judged with";
 
 impl Judgement {
     /// Why the judgement is not that every property holds, as the diagnostic
@@ -93,12 +104,21 @@ pub fn judge(
     };
 
     let holding = runner.holding()?;
+    // docs/adr/0214, D6: a progress guarantee holds of the behaviours that
+    // are fair as named here and no others, so the judgement says so before
+    // it says what holds.
+    if !written.fair.is_empty() {
+        (report_to.out)(&format!("{PROGRESS_LINE}: {}", written.fair.join("; ")));
+    }
     let mut verdicts = Vec::with_capacity(written.guarantees.len());
     for guarantee in &written.guarantees {
-        let mut verdict = runner.verdict(&guarantee.operator, &holding)?;
+        let mut verdict = runner.verdict(guarantee.judged, &guarantee.operator, &holding)?;
         if verdict.holds() {
             for stronger in &guarantee.strengthened {
-                if runner.verdict(&stronger.operator, &holding)?.holds() {
+                if runner
+                    .verdict(guarantee.judged, &stronger.operator, &holding)?
+                    .holds()
+                {
                     verdict = Verdict::Vacuous {
                         part: stronger.part.clone(),
                         by: stronger.by,
@@ -122,7 +142,10 @@ pub fn judge(
         }
         verdicts.push(judged);
     }
-    Ok(Judgement { verdicts })
+    Ok(Judgement {
+        verdicts,
+        fair: written.fair,
+    })
 }
 
 /// The runs of one judgement of a product, over the modules staged once.
@@ -134,9 +157,9 @@ struct Runner<'a> {
 }
 
 impl Runner<'_> {
-    /// One run of the product checking `invariant`, refused where it gave a
+    /// One run of the product checking `check`, refused where it gave a
     /// queue of a member more than its capacity ([`overflowed`]).
-    fn run(&self, invariant: &str) -> Result<tlc::Answer, FormalError> {
+    fn run(&self, check: Check<'_>) -> Result<tlc::Answer, FormalError> {
         let module = &self.product.module;
         let config_name = format!("{module}.cfg");
         let answer = tlc::run(&tlc::Run {
@@ -144,7 +167,7 @@ impl Runner<'_> {
             sources: self.sources,
             module,
             config_name: &config_name,
-            config_text: &self.product.config(invariant),
+            config_text: &self.product.config(check),
             extra: &[],
             resources: self.resources,
             write_graph: false,
@@ -163,7 +186,7 @@ impl Runner<'_> {
         let mut reached = Vec::new();
         let mut unanswered = None;
         for counted in &self.product.counted {
-            let answer = self.run(&counted.invariant)?;
+            let answer = self.run(Check::Invariant(&counted.invariant))?;
             match answer.status {
                 tlc::HOLDS => {}
                 tlc::SAFETY => reached.push(counted.bound.clone()),
@@ -199,7 +222,7 @@ impl Runner<'_> {
         if !self.product.cuts {
             return Ok(Ok(false));
         }
-        let answer = self.run(WITHIN_INTEGER_RANGE)?;
+        let answer = self.run(Check::Invariant(WITHIN_INTEGER_RANGE))?;
         Ok(match answer.status {
             tlc::HOLDS => Ok(false),
             tlc::SAFETY => Ok(true),
@@ -211,10 +234,44 @@ impl Runner<'_> {
         })
     }
 
-    /// What the run that checks the invariant `operator` says of it;
-    /// `holding` is what a run that holds is said to show.
-    fn verdict(&self, operator: &str, holding: &Verdict) -> Result<Verdict, FormalError> {
-        let answer = self.run(operator)?;
-        Ok(classify(&answer, tlc::SAFETY, holding))
+    /// What the run that judges `operator` as `judged` says of it;
+    /// `holding` is what a run that holds is said to show. An invariant is
+    /// a run of the product's specification, a progress guarantee one of the
+    /// specification with what progress is judged with, and a possibility
+    /// `AG EF` over the graph of the product whose states carry it, where a
+    /// violation is said only of a space explored whole.
+    fn verdict(
+        &self,
+        judged: Judged,
+        operator: &str,
+        holding: &Verdict,
+    ) -> Result<Verdict, FormalError> {
+        Ok(match judged {
+            Judged::Invariant => {
+                let answer = self.run(Check::Invariant(operator))?;
+                classify(&answer, tlc::SAFETY, holding)
+            }
+            Judged::Temporal => {
+                let answer = self.run(Check::Property(operator))?;
+                classify(&answer, tlc::LIVENESS, holding)
+            }
+            Judged::Possible => {
+                let (name, text) = self.product.possible_module(operator);
+                let possible = possible_over(
+                    self.tools,
+                    self.sources,
+                    (name.as_str(), text.as_str()),
+                    &[],
+                    &self.product.config(Check::Nothing),
+                    self.resources,
+                )?;
+                possible_verdict(possible, holding)
+            }
+            // The properties of a deployment hold no refinement: one is of
+            // one machine, and is refused where the product is written.
+            Judged::Refinement => Verdict::NotJudged {
+                why: "a refinement is of one machine, and is judged of no product".to_string(),
+            },
+        })
     }
 }

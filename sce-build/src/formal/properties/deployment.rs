@@ -1,5 +1,5 @@
 //! Properties of a deployment of machines (docs/adr/0214, D6 to D8): the
-//! product of its members' models, and each guarantee as an invariant of it.
+//! product of its members' models, and each guarantee stated over it.
 //!
 //! A properties document and an exploration document may be of a deployment
 //! (`<sce:deployment src>`). The exploration names the members of the product,
@@ -34,12 +34,25 @@
 //!   its own exploration's; the most a wire holds and the most entries a
 //!   journal holds are the product exploration's. A verdict that holds
 //!   where a count was reached names it.
+//! - **Progress.** Where a guarantee is of progress the module states what
+//!   one is judged with, which the judgement names: each member is owed
+//!   what it is owed alone, its interpreter not starved and its delayed
+//!   sends coming due; a wire whose binding declares `receipt: durable`
+//!   delivers what it holds, and one whose binding does not is owed
+//!   nothing, so it may hold or drop an event for ever; a member that
+//!   follows a journal goes on taking its entries. The environment is owed
+//!   nothing. A behaviour that ends at a count judges nothing of progress.
 //!
-//! `<sce:always>` is judged, a condition reading each member by its name
-//! (`first.In('holding')`, `first.count`, `first.sent('#ledger', 'ev')`) at
-//! its last observation. The other forms, `<sce:assume>`, observers and
-//! `<sce:refines>` are refused by name. That every macrostep of a member
-//! ends is its own judgement alone, and is not judged again over the product.
+//! A guarantee is written in any form one of a machine is, a condition
+//! reading each member by its name (`first.In('holding')`, `first.count`,
+//! `first.sent('#ledger', 'ev')`) at its last observation, and inside the
+//! `previous()` of an `<sce:step>` at the observation before that one.
+//! `<sce:always>` and `<sce:step>` are invariants of the product,
+//! `<sce:recurs>` and `<sce:leads-to>` properties of it under what progress
+//! is judged with, and `<sce:possible>` is `AG EF` over its graph.
+//! `<sce:assume>`, observers and `<sce:refines>` are refused by name. That
+//! every macrostep of a member ends is its own judgement alone, and is not
+//! judged again over the product.
 //!
 //! The product is one of two routes to a verdict (docs/adr/0214, D9). Where
 //! the exploration is composed, [`composition`](super::composition) judges
@@ -53,7 +66,7 @@ use std::path::{Path, PathBuf};
 
 use crate::ecmascript::parser::parse_expression;
 use crate::ecmascript::{Expr, ExprKind};
-use crate::forge::model::{ExplorationModel, ForgeDocument, PropertiesModel, PropertyForm};
+use crate::forge::model::{ExplorationModel, ForgeDocument, PropertiesModel};
 use crate::formal::document_flat::{DELAYED_CAPACITY, NO_OVERFLOW, QUEUE_CAPACITY};
 use crate::formal::document_model::{
     self, is_tla_identifier, tla_string, Scope, Sent, Tla, Ty, Typed, CUT_TO_TLC, PARTS, SEND_TAG,
@@ -66,10 +79,12 @@ use crate::mesh::deploy::{
 
 use super::refinement::ModuleFacts;
 use super::{
-    atoms, beside, built_as, named_words, outside_values, read_forge, read_machine,
-    read_statechart, same_file, sent_arguments, state_argument, strengthen, unselected_variant,
-    write_as, AsMember, Guarantee, Judged, Named, Observed, PropertiesModule, Read, Strengthened,
-    Unread, World, INTEGER_RANGE, ROOT, WITHIN_INTEGER_RANGE, WITHIN_MOST,
+    atoms, beside, built_as, conditions, formula, named_words, outside_values, read_forge,
+    read_machine, read_statechart, same_file, sent_arguments, state_argument, strengthen,
+    unselected_variant, write_as, AsMember, Check, Guarantee, Judged, Named, Observed, Over,
+    PropertiesModule, Read, Slot, Spec, Strengthened, Unread, World, INTEGER_RANGE,
+    PREVIOUS_INSIDE_PREVIOUS, PREVIOUS_OF_A_STEP, PREVIOUS_TAKES_ONE, ROOT, WITHIN_INTEGER_RANGE,
+    WITHIN_MOST,
 };
 
 /// What a sender's binding promises of the wire to its target
@@ -475,7 +490,7 @@ pub struct Product {
     /// and then of the one that follows: the journal numbered `n` from 1 is
     /// the instance `J<n>` over the variables `j<n>_...`.
     pub journals: Vec<Journal>,
-    /// Each guarantee, an invariant of the product.
+    /// Each guarantee, as it is judged over the product.
     pub guarantees: Vec<Guarantee>,
     /// The counts the search may reach, each judged by a run of its own.
     pub counted: Vec<Counted>,
@@ -487,10 +502,24 @@ pub struct Product {
     /// compute leaves TLC's integers: the module then states
     /// [`WITHIN_INTEGER_RANGE`].
     pub cuts: bool,
+    /// What a progress guarantee of the product is judged with, each as a
+    /// verdict names it (docs/adr/0214, D6): what every member is owed as
+    /// it is alone, and of each wire and each journal what its promise
+    /// gives it, or that it is owed nothing. Empty where no guarantee is of
+    /// progress, and the module then states no fairness.
+    pub fair: Vec<String>,
 }
 
 /// The name of the product's specification.
 const SPEC: &str = "ProductSpec";
+
+/// The name of the product's specification with what its progress
+/// guarantees are judged with.
+const LIVE_SPEC: &str = "ProductLiveSpec";
+
+/// The name of the formula a behaviour of the product that ends at a bound
+/// of the search satisfies.
+const BOUND_REACHED: &str = "ProductBoundReached";
 
 /// The name of the invariant that holds while no step was withheld because a
 /// wire would hold more than the most the exploration names.
@@ -501,17 +530,47 @@ const WITHIN_WIRES: &str = "WithinWires";
 const WITHIN_JOURNALS: &str = "WithinJournals";
 
 impl Product {
-    /// The configuration of a run of the product checking `invariant`. The
-    /// product extends the value modules, whose parts a run gives as the
-    /// members' own runs do; every other constant of a member is given
-    /// where the product instantiates it. Each run checks beside that no
-    /// queue of a member is given more than its capacity.
-    pub fn config(&self, invariant: &str) -> String {
+    /// The configuration of a run of the product checking `check`: an
+    /// invariant of its specification, a property of the specification with
+    /// what its progress guarantees are judged with, or nothing, of the
+    /// specification whose states carry a predicate
+    /// ([`Product::possible_module`]). The product extends the value
+    /// modules, whose parts a run gives as the members' own runs do; every
+    /// other constant of a member is given where the product instantiates
+    /// it. Each run checks beside that no queue of a member is given more
+    /// than its capacity.
+    pub fn config(&self, check: Check<'_>) -> String {
+        let (spec, checked) = match check {
+            Check::Invariant(name) => {
+                (SPEC, format!("INVARIANTS\n    {name}\n    {NO_OVERFLOW}\n"))
+            }
+            Check::Property(name) => (
+                LIVE_SPEC,
+                format!("INVARIANT\n    {NO_OVERFLOW}\nPROPERTY\n    {name}\n"),
+            ),
+            Check::Nothing => (
+                Spec::Possible.name(),
+                format!("INVARIANT\n    {NO_OVERFLOW}\n"),
+            ),
+        };
         format!(
-            "SPECIFICATION {SPEC}\n{}INVARIANTS\n    {invariant}\n    {NO_OVERFLOW}\n\
-             CHECK_DEADLOCK FALSE\n",
+            "SPECIFICATION {spec}\n{}{checked}CHECK_DEADLOCK FALSE\n",
             value_constants()
         )
+    }
+
+    /// The module whose states carry whether `predicate` holds, for the
+    /// graph `AG EF` is decided over (docs/adr/0115, D9): its name and its
+    /// text.
+    pub fn possible_module(&self, predicate: &str) -> (String, String) {
+        let name = format!("{}Possible", self.module);
+        let text = crate::formal::models::possible_module_of(
+            &name,
+            &self.module,
+            predicate,
+            ("ProductInit", "ProductNext", "productVars"),
+        );
+        (name, text)
     }
 
     /// The module the product instantiates beside its members' own, by its
@@ -862,6 +921,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         .map(|(at, member)| Reader {
             name: &member.name,
             record: format!("m{}_obs", at + 1),
+            before: format!("m{}_before.observation", at + 1),
             whose: format!("the machine `{}`", member.name),
             world: World {
                 facts: &member.written.facts,
@@ -873,74 +933,117 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             },
         })
         .collect();
+    // docs/adr/0115, D15: a behaviour that ends at a bound of the search is
+    // neither proof nor violation of a progress property, so one is written
+    // to hold of every such behaviour, and a verdict that holds names each
+    // bound the search reached.
+    let bounded = !wires.is_empty()
+        || !journals.is_empty()
+        || instances
+            .iter()
+            .any(|instance| instance.most > 0 || instance.cuts);
     let mut refused = Vec::new();
     let mut guarantees = Vec::new();
     let mut statements = String::new();
     for (at, property) in properties.guarantees.iter().enumerate() {
         let operator = format!("Guarantee{}", at + 1);
         let place = format!("`{}` (<sce:{}>)", property.req, property.form.element());
-        let PropertyForm::Always { cond } = &property.form else {
-            refusals.push(format!(
-                "{place}: a property of a deployment in this form, which has no translation: \
-                 <sce:always> is judged, as an invariant of the product (docs/adr/0214, D8)"
-            ));
-            continue;
-        };
-        let trimmed = cond.trim();
-        let expr = match parse_expression(trimmed) {
-            Ok(expr) => expr,
-            Err(refusal) => {
-                refusals.push(format!("{place}: `{trimmed}`: {refusal}"));
+        let judged = Judged::of(&property.form);
+        let mut stated = Vec::new();
+        let mut whole = true;
+        for (source, positive, previous) in conditions(&property.form) {
+            let trimmed = source.trim();
+            let expr = match parse_expression(trimmed) {
+                Ok(expr) => expr,
+                Err(refusal) => {
+                    refusals.push(format!("{place}: `{trimmed}`: {refusal}"));
+                    whole = false;
+                    continue;
+                }
+            };
+            let mut read = BTreeSet::new();
+            let Some(text) = condition(&readers, &place, &expr, previous, &mut read, &mut refusals)
+            else {
+                whole = false;
                 continue;
-            }
-        };
-        let mut read = BTreeSet::new();
-        let Some(text) = condition(&readers, &place, &expr, &mut read, &mut refusals) else {
+            };
+            let mut parts = Vec::new();
+            atoms(&expr, trimmed, positive, &mut parts);
+            stated.push(Stated {
+                slot: Slot {
+                    expr,
+                    text,
+                    positive,
+                    previous,
+                    atoms: parts,
+                },
+                read,
+            });
+        }
+        if !whole {
             continue;
-        };
-        let mut parts = Vec::new();
-        atoms(&expr, trimmed, true, &mut parts);
-        if parts.is_empty() || read.is_empty() {
+        }
+        if stated.iter().all(|one| one.slot.atoms.is_empty())
+            || stated.iter().all(|one| one.read.is_empty())
+        {
             refused.push(format!(
                 "{place}: its condition reads nothing of the machines, so it passes for nothing"
             ));
             continue;
         }
         // A condition is of the last observation of each machine it reads,
-        // and says nothing until each has made one.
-        let made = read
-            .iter()
-            .map(|member| format!("m{}_obs.made", member + 1))
-            .collect::<Vec<_>>()
-            .join(" /\\ ");
+        // and says nothing until each has made one. The condition of an
+        // <sce:step> reads the observation before of each machine besides,
+        // and says nothing until each has made that one too.
+        let observed: Vec<String> = stated.iter().map(|one| made(&one.read, "obs")).collect();
+        let before = made(&stated[0].read, "before.observation");
+        let over = Over {
+            made: &observed,
+            before: &before,
+            bound: (bounded && judged == Judged::Temporal).then_some(BOUND_REACHED),
+        };
+        let texts: Vec<String> = stated.iter().map(|one| one.slot.text.clone()).collect();
         statements.push_str(&format!(
-            "\\* {}\n{operator} ==\n    ({made}) => ({text})\n\n",
-            property.req
+            "\\* {}\n{operator} ==\n    {}\n\n",
+            property.req,
+            formula(&property.form, &texts, &over)
         ));
         let mut strengthened = Vec::new();
-        for (part_at, part) in parts.iter().enumerate() {
-            let stronger = strengthen(&expr, part_at, true);
-            let Some(text) = condition(
-                &readers,
-                &place,
-                &stronger,
-                &mut BTreeSet::new(),
-                &mut refusals,
-            ) else {
-                continue;
-            };
-            let name = format!("{operator}Stronger{}", part_at + 1);
-            statements.push_str(&format!("{name} ==\n    ({made}) => ({text})\n\n"));
-            strengthened.push(Strengthened {
-                part: part.part.clone(),
-                by: !part.positive,
-                operator: name,
-            });
+        let mut number = 0usize;
+        for (index, one) in stated.iter().enumerate() {
+            for (part_at, part) in one.slot.atoms.iter().enumerate() {
+                number += 1;
+                let stronger = strengthen(&one.slot.expr, part_at, one.slot.positive);
+                let Some(text) = condition(
+                    &readers,
+                    &place,
+                    &stronger,
+                    one.slot.previous,
+                    &mut BTreeSet::new(),
+                    &mut refusals,
+                ) else {
+                    continue;
+                };
+                let mut replaced = texts.clone();
+                replaced[index] = text;
+                let name = format!("{operator}Stronger{number}");
+                statements.push_str(&format!(
+                    "{name} ==\n    {}\n\n",
+                    formula(&property.form, &replaced, &over)
+                ));
+                strengthened.push(Strengthened {
+                    part: part.part.clone(),
+                    by: !part.positive,
+                    operator: name,
+                });
+            }
         }
+        // A possibility that holds of a product has no witness written: a
+        // witness is a scenario, the run of one machine every lane replays.
         guarantees.push(Guarantee {
             req: property.req.clone(),
             form: property.form.element(),
-            judged: Judged::Invariant,
+            judged,
             operator,
             strengthened,
             witness: None,
@@ -991,6 +1094,14 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     }
     let cuts = instances.iter().any(|instance| instance.cuts);
     let names: Vec<&str> = members.iter().map(|member| member.name.as_str()).collect();
+    let progress = guarantees
+        .iter()
+        .any(|guarantee| guarantee.judged == Judged::Temporal);
+    let fair = if progress {
+        owed(&names, &wires, &journals)
+    } else {
+        Vec::new()
+    };
     let text = module_text(&Parts {
         module: &module,
         properties: &properties_label,
@@ -1001,6 +1112,8 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         wire_most: wire_most.unwrap_or(0),
         journals: &journals,
         journal_most: journal_most.unwrap_or(0),
+        progress,
+        bounded,
         statements: &statements,
     });
     Ok(Product {
@@ -1013,7 +1126,37 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         counted,
         named,
         cuts,
+        fair,
     })
+}
+
+/// What a progress guarantee of a product is judged with, each as a verdict
+/// names it (docs/adr/0214, D6). Every member is owed what it is owed alone:
+/// its interpreter is not starved, and its delayed sends come due. A wire is
+/// owed what its sender's binding promises: one that declares `receipt:
+/// durable` delivers what it holds, and one that does not is owed nothing,
+/// so it may hold or drop an event for ever. A member that follows a journal
+/// goes on taking its entries, which is what a follower of one is.
+fn owed(names: &[&str], wires: &[Wire], journals: &[Journal]) -> Vec<String> {
+    let mut fair = vec![
+        "no member's interpreter is starved".to_string(),
+        "each delayed send of a member comes due".to_string(),
+    ];
+    for wire in wires {
+        let (from, to) = (names[wire.from], names[wire.to]);
+        fair.push(if wire.durable {
+            format!("the wire from `{from}` to `{to}` delivers what it holds (`receipt: durable`)")
+        } else {
+            format!("the wire from `{from}` to `{to}` is owed nothing (no `receipt: durable`)")
+        });
+    }
+    for journal in journals {
+        fair.push(format!(
+            "`{}` takes each entry of the journal of `{}`",
+            names[journal.followed_by], names[journal.kept_by]
+        ));
+    }
+    fair
 }
 
 /// One member as the product's module instantiates it.
@@ -1124,6 +1267,12 @@ struct Parts<'a> {
     wire_most: u32,
     journals: &'a [Journal],
     journal_most: u32,
+    /// Whether a guarantee is of progress: the module then states what one
+    /// is judged with.
+    progress: bool,
+    /// Whether the search has a bound a behaviour may end at, which a
+    /// progress guarantee is then written to hold of.
+    bounded: bool,
     /// The guarantees, each a definition.
     statements: &'a str,
 }
@@ -1548,8 +1697,132 @@ fn module_text(parts: &Parts<'_>) -> String {
                 .then(|| format!("M{}!{WITHIN_INTEGER_RANGE}", instance.number)))
         ));
     }
+    if parts.progress {
+        text.push_str(&progress_text(parts));
+    }
     text.push_str(parts.statements);
     text.push_str("====\n");
+    text
+}
+
+/// What the product's module states for its progress guarantees
+/// (docs/adr/0214, D6): the specification with what they are judged with
+/// ([`owed`]), and, where the search has a bound, the formula a behaviour
+/// that ends at one satisfies, of which a progress guarantee says nothing
+/// (docs/adr/0115, D15).
+fn progress_text(parts: &Parts<'_>) -> String {
+    let mut text = String::from(
+        "\\* What a progress guarantee of the product is judged with (docs/adr/0214, D6).\n\
+         \\* Each member is owed what it is owed alone: its interpreter is not starved,\n\
+         \\* and each delayed send of it comes due. A wire is owed what its binding\n\
+         \\* promises and no more: one that declares no `receipt: durable` may hold or\n\
+         \\* drop an event for ever.\n",
+    );
+    let mut fair = Vec::new();
+    for instance in parts.instances {
+        let number = instance.number;
+        fair.push(format!(
+            "([]<>(~M{number}!StepEnabled) \\/ []<><<M{number}!PStep>>_mvars{number})"
+        ));
+        fair.push(format!("M{number}!TimeGoesOn"));
+    }
+    for wire in parts.wires.iter().filter(|wire| wire.durable) {
+        let (from, to) = (wire.from + 1, wire.to + 1);
+        let name = wire_name(parts.names[wire.from], parts.names[wire.to]);
+        text.push_str(&format!(
+            "\\* The wire from `{}` to `{}` delivers the event it has held longest: its\n\
+             \\* binding declares `receipt: durable`, which promises that what is sent comes\n\
+             \\* to be kept (DurableReceipt.tla's Delivered, under its Fair). So each event\n\
+             \\* it holds is delivered, whatever order it delivers in.\n\
+             Oldest{from}to{to} == Deliver{from}to{to} /\\ wires'[{name}] = Tail(wires[{name}])\n\n",
+            parts.names[wire.from],
+            parts.names[wire.to]
+        ));
+        fair.push(format!("WF_productVars(Oldest{from}to{to})"));
+    }
+    for journal in parts.journals {
+        text.push_str(&format!(
+            "\\* `{}` goes on taking the entries of the journal of `{}`, as a follower\n\
+             \\* of a journal does (EventJournal.tla's Followed, under its Fair).\n",
+            parts.names[journal.followed_by], parts.names[journal.kept_by]
+        ));
+        fair.push(format!(
+            "WF_productVars(Take{}of{})",
+            journal.followed_by + 1,
+            journal.kept_by + 1
+        ));
+    }
+    text.push_str(&format!(
+        "{LIVE_SPEC} ==\n    /\\ {SPEC}\n{}\n\n",
+        fair.iter()
+            .map(|condition| format!("    /\\ {condition}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    ));
+    if !parts.bounded {
+        return text;
+    }
+    let mut ends = Vec::new();
+    for instance in parts.instances {
+        let number = instance.number;
+        if instance.most > 0 || instance.cuts {
+            ends.push(format!("M{number}!BoundReached"));
+        }
+        if instance.most == 0 {
+            continue;
+        }
+        // What a wire to the member or a journal it follows holds for it.
+        let mut held: Vec<String> = parts
+            .wires
+            .iter()
+            .filter(|wire| wire.to + 1 == number)
+            .map(|wire| {
+                format!(
+                    "wires[{}] # <<>>",
+                    wire_name(parts.names[wire.from], parts.names[wire.to])
+                )
+            })
+            .collect();
+        held.extend(
+            parts
+                .journals
+                .iter()
+                .enumerate()
+                .filter(|(_, journal)| journal.followed_by + 1 == number)
+                .map(|(at, _)| format!("j{}_carried # <<>>", at + 1)),
+        );
+        if held.is_empty() {
+            continue;
+        }
+        text.push_str(&format!(
+            "\\* The count of `{}` withholds an event a wire or a journal holds for it: the\n\
+             \\* most events have come to it while it runs.\n\
+             Withheld{number} ==\n    \
+             /\\ ~M{number}!{WITHIN_MOST}\n    \
+             /\\ m{number}_phase = \"loop\"\n    \
+             /\\ ({})\n\n",
+            instance.name,
+            held.join(" \\/ ")
+        ));
+        ends.push(format!("<>[]Withheld{number}"));
+    }
+    if !parts.wires.is_empty() {
+        ends.push("<>[]cut".to_string());
+    }
+    if !parts.journals.is_empty() {
+        ends.push("<>[]full".to_string());
+    }
+    text.push_str(&format!(
+        "\\* The behaviour ends at a bound of the search: a member's own, as where it is\n\
+         \\* judged alone; the count of a member that withholds what a wire or a journal\n\
+         \\* holds for it; a wire or a journal at its most. Of such a behaviour a\n\
+         \\* progress guarantee says nothing (docs/adr/0115, D15).\n\
+         {BOUND_REACHED} ==\n{}\n\n",
+        ends.iter()
+            .map(|end| format!("    \\/ {end}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    ));
     text
 }
 
@@ -1579,22 +1852,48 @@ pub(super) const EVENT_OF_ONE_MACHINE: &str =
      reads each machine's last observation, its states, its data and what it sent";
 
 /// One member as a condition reads it: its name, the record of the product
-/// that holds its last observation, the words a refusal names it by, and
-/// what it holds.
+/// that holds its last observation and the one that holds the observation
+/// before it, the words a refusal names it by, and what it holds.
 struct Reader<'a> {
     name: &'a str,
     record: String,
+    before: String,
     whose: String,
     world: World<'a>,
 }
 
+/// One condition of a guarantee of a deployment: the condition as a
+/// guarantee of one machine holds it, and the members it reads, by their
+/// places.
+struct Stated {
+    slot: Slot,
+    read: BTreeSet<usize>,
+}
+
+/// That each member of `read`, by its place, has made the observation its
+/// record `record` holds (`obs`, its last, or `before.observation`, the
+/// one before): what a condition that reads them says nothing before. TRUE
+/// of a condition that reads none.
+fn made(read: &BTreeSet<usize>, record: &str) -> String {
+    if read.is_empty() {
+        return "TRUE".to_string();
+    }
+    let each: Vec<String> = read
+        .iter()
+        .map(|member| format!("m{}_{record}.made", member + 1))
+        .collect();
+    format!("({})", each.join(" /\\ "))
+}
+
 /// `expr`, a condition of a guarantee of a deployment, over the members'
 /// last observations, or `None` with its refusal recorded; `read` is given
-/// each member it reads, by its place.
+/// each member it reads, by its place. `previous`: whether it may read the
+/// observation before a member's last (`<sce:step>`).
 fn condition(
     readers: &[Reader<'_>],
     place: &str,
     expr: &Expr,
+    previous: bool,
     read: &mut BTreeSet<usize>,
     refusals: &mut Vec<String>,
 ) -> Option<String> {
@@ -1602,6 +1901,8 @@ fn condition(
         readers,
         sends_read: 0,
         read: BTreeSet::new(),
+        previous_allowed: previous,
+        inside_previous: false,
     };
     let translated = document_model::translate(expr, &mut scope);
     read.extend(scope.read);
@@ -1628,11 +1929,16 @@ struct ProductScope<'a> {
     sends_read: usize,
     /// The members read, by their places.
     read: BTreeSet<usize>,
+    /// Whether the condition may read the observation before a member's
+    /// last (`<sce:step>`), and whether it reads inside `previous()` now.
+    previous_allowed: bool,
+    inside_previous: bool,
 }
 
 impl<'a> ProductScope<'a> {
-    /// The last observation of the member named `name`, which the
-    /// condition is then one that reads.
+    /// The observation of the member named `name` the condition reads now,
+    /// its last or, inside `previous()`, the one before it; the condition
+    /// is then one that reads the member.
     fn observed(&mut self, name: &str) -> Result<Observed<'a>, String> {
         let readers: &'a [Reader<'a>] = self.readers;
         let Some(at) = readers.iter().position(|reader| reader.name == name) else {
@@ -1649,7 +1955,11 @@ impl<'a> ProductScope<'a> {
         let reader = &readers[at];
         Ok(Observed {
             world: &reader.world,
-            record: &reader.record,
+            record: if self.inside_previous {
+                &reader.before
+            } else {
+                &reader.record
+            },
             whose: &reader.whose,
         })
     }
@@ -1687,14 +1997,26 @@ impl Scope for ProductScope<'_> {
             ExprKind::Ident(name) if name == "In" || name == "sent" => {
                 Err(call_of_no_machine(name))
             }
-            ExprKind::Ident(name) if name == "previous" => Err(
-                "previous(), which has no translation in a property of a deployment: the \
-                 product keeps the last observation of each machine (docs/adr/0214, D8)"
-                    .to_string(),
-            ),
+            // docs/adr/0214, D8: each machine read inside it is read at the
+            // observation before its own last.
+            ExprKind::Ident(name) if name == "previous" => {
+                if !self.previous_allowed {
+                    return Err(PREVIOUS_OF_A_STEP.to_string());
+                }
+                if self.inside_previous {
+                    return Err(PREVIOUS_INSIDE_PREVIOUS.to_string());
+                }
+                let [argument] = args else {
+                    return Err(PREVIOUS_TAKES_ONE.to_string());
+                };
+                self.inside_previous = true;
+                let translated = document_model::translate(argument, self);
+                self.inside_previous = false;
+                translated
+            }
             _ => Err(
-                "a call other than <machine>.In() and <machine>.sent(), which has no \
-                 translation in a property of a deployment"
+                "a call other than <machine>.In(), <machine>.sent() and previous(), which \
+                 has no translation in a property of a deployment"
                     .to_string(),
             ),
         }
@@ -1740,11 +2062,11 @@ mod tests {
             .join(name)
     }
 
-    /// The fixture's deployment of two desks and the ledger they ask, with
-    /// its properties, read with the exploration `exploration`.
-    fn holders(exploration: &str) -> Documents {
+    /// The documents of a deployment of the fixture: its properties
+    /// `properties`, read with the exploration `exploration`.
+    fn deployed(properties: &str, exploration: &str) -> Documents {
         match read_subject(
-            &fixture("holders_properties.scxml"),
+            &fixture(properties),
             &fixture(exploration),
             crate::formal::document_model::Reading::default(),
         ) {
@@ -1754,21 +2076,37 @@ mod tests {
         }
     }
 
+    /// The fixture's deployment of two desks and the ledger they ask, with
+    /// its properties, read with the exploration `exploration`.
+    fn holders(exploration: &str) -> Documents {
+        deployed("holders_properties.scxml", exploration)
+    }
+
     /// The fixture's deployment judged by the properties whose body is
     /// `body`, in place of its own.
     fn judged_by(body: &str) -> Documents {
-        let mut documents = holders("holders_exploration.scxml");
+        rewritten(
+            holders("holders_exploration.scxml"),
+            "holders_properties",
+            "holders_deploy.yaml",
+            body,
+        )
+    }
+
+    /// `documents` with their properties, named `name` and of the
+    /// deployment `deployment`, holding `body` in place of what they hold.
+    fn rewritten(mut documents: Documents, name: &str, deployment: &str, body: &str) -> Documents {
         let text = format!(
             r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
                 xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="properties"
-                name="holders_properties">
-            <sce:deployment src="holders_deploy.yaml"/>
+                name="{name}">
+            <sce:deployment src="{deployment}"/>
             {body}
             </scxml>"#
         );
         let parsed = crate::forge::parser::parse_forge_with_imports(
             &text,
-            crate::DocumentLabel::symmetric("holders_properties"),
+            crate::DocumentLabel::symmetric(name),
         )
         .expect("the document parses")
         .expect("a forge document")
@@ -1932,7 +2270,7 @@ mod tests {
             assert!(text.contains(&listed), "missing {listed:?} in\n{text}");
         }
         assert_eq!(
-            product.config("Guarantee1"),
+            product.config(Check::Invariant("Guarantee1")),
             "SPECIFICATION ProductSpec\nCONSTANTS\n    BoundInBytes = TRUE\n    AdditionChecked = \
              TRUE\n    TruncatedQuotient = TRUE\n    PutInPlace = TRUE\n    WalkInPutOrder = \
              TRUE\n    FailureEndsBlock = TRUE\n    CutToTLC = TRUE\nINVARIANTS\n    Guarantee1\n    \
@@ -2106,24 +2444,405 @@ mod tests {
         }
     }
 
+    /// docs/adr/0214, D8: a guarantee of a deployment is written in any form
+    /// one of a machine is. An `<sce:step>` is an invariant that reads each
+    /// machine inside `previous()` at the observation before its last, and
+    /// says nothing until each machine it reads has made two; an
+    /// `<sce:recurs>` and an `<sce:leads-to>` are properties that a
+    /// behaviour ending at a bound of the search satisfies whatever it does,
+    /// each condition saying nothing until the machines it reads have made
+    /// an observation; an `<sce:possible>` is a predicate of the state,
+    /// which a module of its own carries. Turns red if a form is refused or
+    /// judged as another, `previous()` reads the last observation, a step is
+    /// stated of a machine's first observation, a progress guarantee is
+    /// written without the bound's escape or a possibility with it, a
+    /// condition is guarded by a machine it does not read, the part of a
+    /// `from` is made stronger by `false`, or a run of a progress guarantee
+    /// checks the specification with no fairness.
+    #[test]
+    fn a_guarantee_of_a_deployment_is_written_in_any_form() {
+        let product = write(&judged_by(
+            r#"<sce:guarantee>
+                <sce:step req="HOLDERS-2"
+                          cond="previous(first.In('idle')) || second.In('idle')"/>
+                <sce:recurs req="HOLDERS-3" cond="first.In('idle')"/>
+                <sce:recurs req="HOLDERS-4" cond="first.In('idle')"
+                            unless="second.In('holding')"/>
+                <sce:leads-to req="HOLDERS-5" from="first.In('asking')" to="ledger.held"/>
+                <sce:possible req="HOLDERS-6" cond="first.In('idle')"/>
+            </sce:guarantee>"#,
+        ))
+        .expect("a product");
+        let text = &product.text;
+        let judged: Vec<(&str, &str, Judged)> = product
+            .guarantees
+            .iter()
+            .map(|guarantee| (guarantee.req.as_str(), guarantee.form, guarantee.judged))
+            .collect();
+        assert_eq!(
+            judged,
+            [
+                ("HOLDERS-2", "step", Judged::Invariant),
+                ("HOLDERS-3", "recurs", Judged::Temporal),
+                ("HOLDERS-4", "recurs", Judged::Temporal),
+                ("HOLDERS-5", "leads-to", Judged::Temporal),
+                ("HOLDERS-6", "possible", Judged::Possible),
+            ]
+        );
+        assert!(
+            product
+                .guarantees
+                .iter()
+                .all(|guarantee| guarantee.witness.is_none()),
+            "a product writes no witness"
+        );
+        for expected in [
+            "\\* HOLDERS-2\nGuarantee1 ==\n    ((m1_obs.made /\\ m2_obs.made) /\\ \
+             (m1_before.observation.made /\\ m2_before.observation.made)) => (",
+            "\"idle\" \\in m1_before.observation.conf",
+            "\"idle\" \\in m2_obs.conf",
+            "\\* HOLDERS-3\nGuarantee2 ==\n    ProductBoundReached \\/ ([]<>((m1_obs.made) /\\ \
+             (\"idle\" \\in m1_obs.conf)))\n\n",
+            "\\* HOLDERS-4\nGuarantee3 ==\n    ProductBoundReached \\/ (([]<>((m1_obs.made) /\\ \
+             (\"idle\" \\in m1_obs.conf))) \\/ (<>[]((m2_obs.made) /\\ (\"holding\" \\in \
+             m2_obs.conf))))\n\n",
+            "\\* HOLDERS-5\nGuarantee4 ==\n    ProductBoundReached \\/ (((m1_obs.made) /\\ \
+             (\"asking\" \\in m1_obs.conf)) ~> ((m3_obs.made) /\\ (m3_obs.data.held)))\n\n",
+            "Guarantee4Stronger1 ==\n    ProductBoundReached \\/ (((m1_obs.made) /\\ (TRUE)) ~> \
+             ((m3_obs.made) /\\ (m3_obs.data.held)))\n\n",
+            "Guarantee4Stronger2 ==\n    ProductBoundReached \\/ (((m1_obs.made) /\\ \
+             (\"asking\" \\in m1_obs.conf)) ~> ((m3_obs.made) /\\ (FALSE)))\n\n",
+            "\\* HOLDERS-6\nGuarantee5 ==\n    ((m1_obs.made) /\\ (\"idle\" \\in \
+             m1_obs.conf))\n\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        let stronger: Vec<(&str, bool, &str)> = product.guarantees[3]
+            .strengthened
+            .iter()
+            .map(|made| (made.part.as_str(), made.by, made.operator.as_str()))
+            .collect();
+        assert_eq!(
+            stronger,
+            [
+                ("first.In('asking')", true, "Guarantee4Stronger1"),
+                ("ledger.held", false, "Guarantee4Stronger2"),
+            ]
+        );
+        let live = product.config(Check::Property("Guarantee4"));
+        assert!(
+            live.starts_with("SPECIFICATION ProductLiveSpec\nCONSTANTS\n")
+                && live.ends_with(
+                    "INVARIANT\n    NoOverflow\nPROPERTY\n    Guarantee4\nCHECK_DEADLOCK FALSE\n"
+                ),
+            "{live}"
+        );
+        let graph = product.config(Check::Nothing);
+        assert!(
+            graph.starts_with("SPECIFICATION PossibleSpec\nCONSTANTS\n")
+                && graph.ends_with(
+                    "    CutToTLC = TRUE\nINVARIANT\n    NoOverflow\nCHECK_DEADLOCK FALSE\n"
+                ),
+            "{graph}"
+        );
+        assert_eq!(
+            product.possible_module("Guarantee5"),
+            (
+                "holders_propertiesProductPossible".to_string(),
+                "---- MODULE holders_propertiesProductPossible ----\nEXTENDS \
+                 holders_propertiesProduct\nVARIABLE sce_holds\nPossibleInit == ProductInit /\\ \
+                 sce_holds = (Guarantee5)\nPossibleNext == ProductNext /\\ sce_holds' = \
+                 (Guarantee5)'\nPossibleSpec == PossibleInit /\\ [][PossibleNext]_<<productVars, \
+                 sce_holds>>\n====\n"
+                    .to_string()
+            )
+        );
+    }
+
+    /// docs/adr/0214, D6: a progress guarantee of a product is judged with
+    /// what each member is owed alone and what each wire's binding promises,
+    /// and with no more. No binding of the fixture declares a durable
+    /// receipt, so no wire is owed a delivery and each is named as owed
+    /// nothing; a wire whose binding declares one delivers the event it has
+    /// held longest; a member that follows a journal goes on taking its
+    /// entries. A behaviour that ends at a bound of the search, a member's
+    /// own, a count that withholds what a wire or a journal holds, or a
+    /// wire or a journal at its most, satisfies the bound's formula. Turns
+    /// red if a member's interpreter or its delayed sends are owed nothing,
+    /// a wire that may drop is owed a delivery or a durable one is not, a
+    /// follower is not owed its entries, the environment is owed an
+    /// arrival, a bound of the product is left out of the formula, what is
+    /// owed is no longer named, or a product with no progress guarantee
+    /// states a fairness.
+    #[test]
+    fn progress_is_owed_what_each_binding_promises_and_no_more() {
+        let leads = r#"<sce:guarantee><sce:leads-to req="HOLDERS-2"
+            from="first.In('asking')" to="ledger.held"/></sce:guarantee>"#;
+        let members = "    /\\ ([]<>(~M1!StepEnabled) \\/ []<><<M1!PStep>>_mvars1)\n    /\\ \
+                       M1!TimeGoesOn\n    /\\ ([]<>(~M2!StepEnabled) \\/ \
+                       []<><<M2!PStep>>_mvars2)\n    /\\ M2!TimeGoesOn\n";
+        let third = "    /\\ ([]<>(~M3!StepEnabled) \\/ []<><<M3!PStep>>_mvars3)\n    /\\ \
+                     M3!TimeGoesOn\n";
+
+        let lossy = write(&judged_by(leads)).expect("a product");
+        assert_eq!(
+            lossy.fair,
+            [
+                "no member's interpreter is starved",
+                "each delayed send of a member comes due",
+                "the wire from `first` to `ledger` is owed nothing (no `receipt: durable`)",
+                "the wire from `second` to `ledger` is owed nothing (no `receipt: durable`)",
+                "the wire from `ledger` to `first` is owed nothing (no `receipt: durable`)",
+                "the wire from `ledger` to `second` is owed nothing (no `receipt: durable`)",
+            ]
+        );
+        let spec = format!("ProductLiveSpec ==\n    /\\ ProductSpec\n{members}{third}\n");
+        assert!(
+            lossy.text.contains(&spec),
+            "missing {spec:?} in\n{}",
+            lossy.text
+        );
+        for absent in ["WF_productVars", "Oldest", "Arrive1)", "SF_"] {
+            assert!(!lossy.text.contains(absent), "{absent} in\n{}", lossy.text);
+        }
+        for expected in [
+            "Withheld1 ==\n    /\\ ~M1!WithinMost\n    /\\ m1_phase = \"loop\"\n    /\\ \
+             (wires[\"ledger->first\"] # <<>>)\n\n",
+            "Withheld3 ==\n    /\\ ~M3!WithinMost\n    /\\ m3_phase = \"loop\"\n    /\\ \
+             (wires[\"first->ledger\"] # <<>> \\/ wires[\"second->ledger\"] # <<>>)\n\n",
+            "ProductBoundReached ==\n    \\/ M1!BoundReached\n    \\/ <>[]Withheld1\n    \\/ \
+             M2!BoundReached\n    \\/ <>[]Withheld2\n    \\/ M3!BoundReached\n    \\/ \
+             <>[]Withheld3\n    \\/ <>[]cut\n\n",
+            "m1_phase,",
+        ] {
+            assert!(
+                lossy.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                lossy.text
+            );
+        }
+
+        let mut bound = judged_by(leads);
+        bound.members[0].channels.insert(
+            "ledger".to_string(),
+            Channel::Wire(Promise {
+                ordered: true,
+                durable: true,
+            }),
+        );
+        let durable = write(&bound).expect("a product");
+        assert_eq!(
+            durable.fair[2],
+            "the wire from `first` to `ledger` delivers what it holds (`receipt: durable`)"
+        );
+        assert_eq!(
+            durable.fair[3],
+            "the wire from `second` to `ledger` is owed nothing (no `receipt: durable`)"
+        );
+        let spec = format!(
+            "ProductLiveSpec ==\n    /\\ ProductSpec\n{members}{third}    /\\ \
+             WF_productVars(Oldest1to3)\n\n"
+        );
+        for expected in [
+            "Oldest1to3 == Deliver1to3 /\\ wires'[\"first->ledger\"] = \
+             Tail(wires[\"first->ledger\"])\n\n",
+            spec.as_str(),
+        ] {
+            assert!(
+                durable.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                durable.text
+            );
+        }
+        assert!(!durable.text.contains("Oldest2to3"), "{}", durable.text);
+
+        let followed = write(&rewritten(
+            shelf("shelf_exploration.scxml"),
+            "shelf_properties",
+            "shelf_deploy.yaml",
+            r#"<sce:guarantee><sce:leads-to req="SHELF-2"
+                from="stock.In('full')" to="tally.In('stocked')"/></sce:guarantee>"#,
+        ))
+        .expect("a product");
+        assert_eq!(
+            followed.fair,
+            [
+                "no member's interpreter is starved",
+                "each delayed send of a member comes due",
+                "the wire from `tally` to `stock` is owed nothing (no `receipt: durable`)",
+                "`tally` takes each entry of the journal of `stock`",
+            ]
+        );
+        let spec = format!(
+            "\\* `tally` goes on taking the entries of the journal of `stock`, as a \
+             follower\n\\* of a journal does (EventJournal.tla's Followed, under its \
+             Fair).\nProductLiveSpec ==\n    /\\ ProductSpec\n{members}    /\\ \
+             WF_productVars(Take2of1)\n\n"
+        );
+        for expected in [
+            spec.as_str(),
+            "Withheld1 ==\n    /\\ ~M1!WithinMost\n    /\\ m1_phase = \"loop\"\n    /\\ \
+             (wires[\"tally->stock\"] # <<>>)\n\n",
+            "Withheld2 ==\n    /\\ ~M2!WithinMost\n    /\\ m2_phase = \"loop\"\n    /\\ \
+             (j1_carried # <<>>)\n\n",
+            "ProductBoundReached ==\n    \\/ M1!BoundReached\n    \\/ <>[]Withheld1\n    \\/ \
+             M2!BoundReached\n    \\/ <>[]Withheld2\n    \\/ <>[]cut\n    \\/ <>[]full\n\n",
+        ] {
+            assert!(
+                followed.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                followed.text
+            );
+        }
+
+        // The control: a product whose guarantees are all invariants states
+        // no fairness and no formula of a bound.
+        let safe = write(&holders("holders_exploration.scxml")).expect("a product");
+        assert!(safe.fair.is_empty(), "{:?}", safe.fair);
+        for absent in ["ProductLiveSpec", "ProductBoundReached", "Withheld"] {
+            assert!(!safe.text.contains(absent), "{absent} in\n{}", safe.text);
+        }
+    }
+
+    /// docs/adr/0214, D6: the fixture's yard, a post, the gate that revokes
+    /// it and a bell, is judged for the progress of a revocation over two
+    /// deployments that differ in one promise. Where the gate's binding for
+    /// the post declares a durable receipt the wire between them never
+    /// drops an event and delivers the one it has held longest; where it
+    /// declares none the wire may drop what it holds and is owed nothing.
+    /// Each of the four guarantees is in a form of its own. Turns red if a
+    /// deployment whose binding declares a durable receipt is no longer
+    /// read, the promise of one binding is read of another wire, a wire
+    /// with no promise is owed a delivery, or what the verdict names as
+    /// owed is no longer what the module states.
+    #[test]
+    fn a_revocation_is_owed_a_delivery_where_the_gates_binding_promises_one() {
+        let kept = write(&deployed(
+            "guard_durable_revocation_properties.scxml",
+            "guard_durable_revocation_exploration.scxml",
+        ))
+        .expect("a product");
+        let names: Vec<&str> = kept
+            .members
+            .iter()
+            .map(|member| member.name.as_str())
+            .collect();
+        assert_eq!(names, ["post", "gate", "bell"]);
+        let wire = |from: usize, to: usize, durable: bool| Wire {
+            from,
+            to,
+            ordered: false,
+            durable,
+        };
+        assert_eq!(
+            kept.wires,
+            [wire(0, 1, false), wire(1, 0, true), wire(2, 1, false)]
+        );
+        let judged: Vec<(&str, &str, Judged)> = kept
+            .guarantees
+            .iter()
+            .map(|guarantee| (guarantee.req.as_str(), guarantee.form, guarantee.judged))
+            .collect();
+        assert_eq!(
+            judged,
+            [
+                ("GUARD-REVOKE-1", "leads-to", Judged::Temporal),
+                ("GUARD-REVOKE-2", "recurs", Judged::Temporal),
+                ("GUARD-REVOKE-3", "step", Judged::Invariant),
+                ("GUARD-REVOKE-4", "possible", Judged::Possible),
+            ]
+        );
+        assert_eq!(
+            kept.fair,
+            [
+                "no member's interpreter is starved",
+                "each delayed send of a member comes due",
+                "the wire from `post` to `gate` is owed nothing (no `receipt: durable`)",
+                "the wire from `gate` to `post` delivers what it holds (`receipt: durable`)",
+                "the wire from `bell` to `gate` is owed nothing (no `receipt: durable`)",
+            ]
+        );
+        for expected in [
+            "Oldest2to1 == Deliver2to1 /\\ wires'[\"gate->post\"] = \
+             Tail(wires[\"gate->post\"])\n\n",
+            "    /\\ M3!TimeGoesOn\n    /\\ WF_productVars(Oldest2to1)\n\n",
+            "Lose1to2 ==",
+            "Lose3to2 ==",
+            "\\* GUARD-REVOKE-1\nGuarantee1 ==\n    ProductBoundReached \\/ (((m2_obs.made) /\\ \
+             (\"closed\" \\in m2_obs.conf)) ~> ((m1_obs.made) /\\ (\"shut\" \\in \
+             m1_obs.conf)))\n\n",
+            "\\* GUARD-REVOKE-3\nGuarantee3 ==\n    ((m2_obs.made) /\\ \
+             (m2_before.observation.made)) => ((~(\"closed\" \\in \
+             m2_before.observation.conf)) \\/ (\"closed\" \\in m2_obs.conf))\n\n",
+            "Withheld1 ==\n    /\\ ~M1!WithinMost\n    /\\ m1_phase = \"loop\"\n    /\\ \
+             (wires[\"gate->post\"] # <<>>)\n\n",
+            "Withheld2 ==\n    /\\ ~M2!WithinMost\n    /\\ m2_phase = \"loop\"\n    /\\ \
+             (wires[\"post->gate\"] # <<>> \\/ wires[\"bell->gate\"] # <<>>)\n\n",
+            "ProductBoundReached ==\n    \\/ M1!BoundReached\n    \\/ <>[]Withheld1\n    \\/ \
+             M2!BoundReached\n    \\/ <>[]Withheld2\n    \\/ M3!BoundReached\n    \\/ \
+             <>[]cut\n\n",
+        ] {
+            assert!(
+                kept.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                kept.text
+            );
+        }
+        for absent in ["Lose2to1 ==", "Withheld3"] {
+            assert!(!kept.text.contains(absent), "{absent} in\n{}", kept.text);
+        }
+
+        let dropped = write(&deployed(
+            "guard_revocation_properties.scxml",
+            "guard_revocation_exploration.scxml",
+        ))
+        .expect("a product");
+        assert_eq!(
+            dropped.wires,
+            [wire(0, 1, false), wire(1, 0, false), wire(2, 1, false)]
+        );
+        assert_eq!(
+            dropped.fair[3],
+            "the wire from `gate` to `post` is owed nothing (no `receipt: durable`)"
+        );
+        assert!(
+            dropped.text.contains("Lose2to1 =="),
+            "missing Lose2to1 in\n{}",
+            dropped.text
+        );
+        for absent in ["Oldest", "WF_productVars"] {
+            assert!(
+                !dropped.text.contains(absent),
+                "{absent} in\n{}",
+                dropped.text
+            );
+        }
+    }
+
     /// docs/adr/0214, D8: what a property of a deployment has no translation
-    /// for is refused by name, never left out. Turns red if a form but
-    /// `<sce:always>`, an assumption, a name read of no machine, a machine
-    /// the product has no member of, a state a machine has none of, `_event`
-    /// or `previous()` is taken, or a condition that reads no machine passes
-    /// for nothing.
+    /// for is refused by name, never left out. Turns red if an assumption, a
+    /// name read of no machine, a machine the product has no member of, a
+    /// state a machine has none of, `_event`, a `previous()` outside an
+    /// `<sce:step>` or inside another, or a call of anything else is taken,
+    /// or a condition that reads no machine passes for nothing.
     #[test]
     fn what_a_property_of_a_deployment_cannot_say_is_refused_by_name() {
         let place = "`HOLDERS-1` (<sce:always>)";
         for (body, refusal) in [
             (
-                r#"<sce:guarantee><sce:leads-to req="HOLDERS-2" from="first.In('asking')"
-                    to="first.In('holding')"/></sce:guarantee>"#
+                r#"<sce:guarantee><sce:step req="HOLDERS-2"
+                    cond="previous(previous(first.In('idle')))"/></sce:guarantee>"#
                     .to_string(),
-                "`HOLDERS-2` (<sce:leads-to>): a property of a deployment in this form, which \
-                 has no translation: <sce:always> is judged, as an invariant of the product \
-                 (docs/adr/0214, D8)"
+                "`HOLDERS-2` (<sce:step>): previous() inside previous(), which has no \
+                 translation: only the observation before the last one is kept"
                     .to_string(),
+            ),
+            (
+                always("prophecy('p')"),
+                format!(
+                    "{place}: a call other than <machine>.In(), <machine>.sent() and \
+                     previous(), which has no translation in a property of a deployment"
+                ),
             ),
             (
                 format!(
@@ -2174,9 +2893,8 @@ mod tests {
             (
                 always("previous(first.In('idle'))"),
                 format!(
-                    "{place}: previous(), which has no translation in a property of a \
-                     deployment: the product keeps the last observation of each machine \
-                     (docs/adr/0214, D8)"
+                    "{place}: previous() reads the observation before, which only an \
+                     <sce:step> condition reads"
                 ),
             ),
         ] {
@@ -2260,15 +2978,7 @@ mod tests {
     /// that follows it, with its properties, read with the exploration
     /// `exploration`.
     fn shelf(exploration: &str) -> Documents {
-        match read_subject(
-            &fixture("shelf_properties.scxml"),
-            &fixture(exploration),
-            crate::formal::document_model::Reading::default(),
-        ) {
-            Ok(Subject::Deployment(documents)) => *documents,
-            Ok(Subject::Machine(_)) => panic!("the documents of a deployment"),
-            Err(refused) => panic!("the documents are read: {refused:?}"),
-        }
+        deployed("shelf_properties.scxml", exploration)
     }
 
     /// docs/adr/0214, D5: a fact a member says into its journal comes to the
