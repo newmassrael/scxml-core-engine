@@ -1856,26 +1856,30 @@ rule (the most long-term correct structure, textbook in its foundations, cost ig
   receiver's own import of the event's schema, so a peer's event judged alone (ADR 0214, D3) and over a product (D6)
   carries one data. No translation is added: the fix landed after the census was taken, and
   `a_peer_s_event_is_read_by_the_schema_the_receiver_imports` holds it over a member's event of a product.
-- **A value that holds a list is compared as the value it is.** The language admits one comparison of a composed
-  value (a list, a record, a union, or an optional value of one): an optional value tested against `null`
-  (docs/adr/0086, section 6.1; docs/adr/0055). The model refused every comparison that had a value holding a list, a
-  map or a set on a side, reading ADR 0108 D2's "two maps are not compared, as two lists are not" of the model too,
-  and so refused `device_file === null` of an `optional<record:DeviceFile>` whose schema holds a
+- **A value that holds a list, a map or a set is compared as the value it is.** The language admits one comparison
+  of a composed value (a list, a record, a union, or an optional value of one): an optional value tested against
+  `null` (docs/adr/0086, section 6.1; docs/adr/0055). The model refused every comparison that had a value holding a
+  list, a map or a set on a side, reading ADR 0108 D2's "two maps are not compared, as two lists are not" of the model
+  too, and so refused `device_file === null` of an `optional<record:DeviceFile>` whose schema holds a
   `list<string[32]>[32]`. Decided:
   - A test against `null` asks whether the other side is present (`IsPresent`) and reads nothing of what it holds,
-    whatever that is, a map and a set included.
-  - Equality and inequality of two values that hold a list, and no map or set, are the equality of the two values as
-    the model holds them (`=`, `#`). A list is the sequence of its elements within its bound, and every kind it may
-    hold has one form, so two are equal exactly when they hold the same elements in the same order, which is what
-    the equality of a list is. No document writes such a comparison today, since the language refuses it; the model
-    translates it as it is, so that a later admission of one is not translated otherwise.
-  - A value that holds a map or a set, at any depth and inside a list too, is compared by nothing but a test against
-    `null`, and is refused by name as before. The model holds a map and a set as the sequence of their entries in the
-    order their keys were first put (D17's table of values), and that order is no part of whether two of them hold
-    the same entries: the equality of the sequences would tell apart two maps an equality of maps calls one.
+    whatever that is.
+  - Equality and inequality of two values that hold a list, a map or a set are the equality of the two values as the
+    model holds them (`=`, `#`), every kind they may hold having one form. A list is the sequence of its elements
+    within its bound. A map and a set are the sequence of their entries in the order their keys were first put (D17's
+    table of values), the order a walk, the saved form and a snapshot read on every lane (ADR 0108, D2): that order
+    is part of the value, so two are equal exactly when they hold equal entries in one order. No document writes such
+    a comparison today, since the language refuses it (ADR 0108, D11); the model translates it as it is, so that a
+    later admission of one is not translated otherwise.
+  - What the lanes mean by it, read from their code on 2026-12-09: the one equality of two maps a lane defines is the
+    Rust runtime's (`BoundedMap` and `BoundedSet`, `backends/rust/portable-bytes/src/map.rs`, what a host compares
+    two snapshots by): equal entries in one order, whatever their seeds and storage, which is the model's `=`. The
+    Interpreter (an array of entries) and C11 (`sce_map_t`) hold maps and define no equality of two, and the other
+    lanes hold none yet (ADR 0108, D10). No two lanes disagree. A map walked in the order of a comparison (ADR 0207)
+    has no form in the model and is refused where it is declared.
   - An order of a value that holds a list, a map or a set stays refused.
 - **Tests**: in `sce-build/src/formal/static_terms.rs`, `a_value_that_holds_a_list_is_compared_as_the_sequence_it_is`
-  and `a_value_that_holds_a_map_or_a_set_is_compared_only_with_null`, which replace
+  and `a_value_that_holds_a_map_or_a_set_is_compared_as_its_entries_in_order`, which replace
   `a_value_that_holds_a_list_a_map_or_a_set_is_not_compared`; in `sce-build/src/formal/document_model.rs`,
   `an_optional_record_that_holds_a_list_is_tested_against_null` and
   `a_peer_s_event_is_read_by_the_schema_the_receiver_imports`.
