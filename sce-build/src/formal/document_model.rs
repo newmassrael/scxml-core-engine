@@ -1872,7 +1872,8 @@ const UNHELD_DATA: &str =
 /// Why a `sce-static` document's `<send>` of one value (docs/adr/0214, D2)
 /// is refused where the event is also given in another form: its schema
 /// declares fields, the document raises it or sends it with no value or with
-/// a value of another kind, the environment gives it, or the platform does.
+/// a value of another kind, the environment gives it, or the platform does,
+/// as it does each answer of a seam's call.
 /// A variant carries one type, so every value of the event is of one kind.
 const ONE_VALUE_ELSEWHERE: &str =
     "one value of an event the document, its environment or the platform also gives in another \
@@ -8145,8 +8146,10 @@ impl<'m> Writer<'m> {
     /// environment or the platform also gives in another form
     /// (docs/adr/0214, D2): one the document raises or sends with no value,
     /// one the environment gives or a member of the product sends, and an
-    /// event of the platform's (`done.`, `error.`). A variant carries one
-    /// type, so every value of the event is of one kind.
+    /// event of the platform's (`done.`, `error.`), the answers of a seam's
+    /// call among them (`done.invoke.<id>`, `error.seam.contract`,
+    /// `error.seam.timeout`, [`crate::forge::seam_call`]). A variant carries
+    /// one type, so every value of the event is of one kind.
     fn one_values_alone(&mut self) {
         let given_otherwise: Vec<String> = self
             .values
@@ -12745,6 +12748,83 @@ topology:
                 "transition 0 of state `idle`: {}",
                 Construct::Send(ONE_VALUE_KIND)
             )]
+        );
+    }
+
+    /// docs/adr/0214, D2: an event a seam's call answers, its completion
+    /// `done.invoke.<id>` or a breach `error.seam.contract`, is the
+    /// platform's, so a send of one value of it is refused by name, whether
+    /// the completion's record is declared or the event has no schema. Turns
+    /// red if a document may forge a seam's answer as one value of another
+    /// form (`one_value_record`'s schema check, `one_values_alone`'s
+    /// platform check).
+    #[test]
+    fn one_value_of_an_event_a_seam_call_answers_is_refused() {
+        let elsewhere = format!(": {}", Construct::Send(ONE_VALUE_ELSEWHERE));
+        let completion = refused(
+            &fixture_text(
+                "formal_seam_call",
+                r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                        version="1.0" datamodel="sce-static" initial="a">
+                    <sce:import kind="seam" src="stamp.scxml" as="stamp"/>
+                    <datamodel>
+                        <data id="raw" sce:type="bytes[4]" expr="'ab'"/>
+                        <data id="label" sce:type="string[8]" expr="''"/>
+                    </datamodel>
+                    <state id="a">
+                        <onentry>
+                            <send target="#_internal" event="done.invoke.look">
+                                <content expr="label"/>
+                            </send>
+                        </onentry>
+                        <invoke type="sce:seam" id="look" sce:operation="stamp.mark">
+                            <param name="frame" expr="raw"/>
+                        </invoke>
+                        <transition event="done.invoke.look" target="b">
+                            <assign location="label" expr="_event.data.result"/>
+                        </transition>
+                    </state>
+                    <final id="b"/>
+                </scxml>"##,
+            ),
+            Options::default(),
+        );
+        assert!(
+            completion
+                .iter()
+                .any(|refusal| refusal.ends_with(&elsewhere)),
+            "missing {elsewhere:?} in {completion:#?}"
+        );
+        let breach = refused(
+            &fixture_text(
+                "formal_seam_call",
+                r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                        version="1.0" datamodel="sce-static" initial="a">
+                    <sce:import kind="seam" src="notary.scxml" as="notary"/>
+                    <datamodel>
+                        <data id="said" sce:type="string[8]" expr="'hi'"/>
+                        <data id="sealed" sce:type="bytes[2]" expr="''"/>
+                    </datamodel>
+                    <state id="a">
+                        <invoke type="sce:seam" id="first" sce:operation="notary.stamp">
+                            <param name="words" expr="said"/>
+                        </invoke>
+                        <transition event="done.invoke.first" target="b">
+                            <assign location="sealed" expr="_event.data.result"/>
+                            <send target="#_internal" event="error.seam.contract">
+                                <content expr="said"/>
+                            </send>
+                        </transition>
+                        <transition event="error.seam.contract" target="b"/>
+                    </state>
+                    <final id="b"/>
+                </scxml>"##,
+            ),
+            Options::default(),
+        );
+        assert!(
+            breach.iter().any(|refusal| refusal.ends_with(&elsewhere)),
+            "missing {elsewhere:?} in {breach:#?}"
         );
     }
 
