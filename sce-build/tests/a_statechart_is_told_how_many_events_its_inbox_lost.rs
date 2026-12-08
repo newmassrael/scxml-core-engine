@@ -269,7 +269,7 @@ fn a_link_that_signals_its_backpressure_brings_the_record_into_the_run() {
             .collect()
     };
     let signalled = reached("link_events_signalled.scxml");
-    for unit in ["link_events_signalling", "backpressure", "refusal"] {
+    for unit in ["link_events_signalling", "backpressure", "link_refusal"] {
         assert!(
             signalled.iter().any(|name| name == unit),
             "{unit} is reached: {signalled:?}"
