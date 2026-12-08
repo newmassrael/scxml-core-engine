@@ -19,14 +19,18 @@
 //! - A seam of no abstract state has no state type, no initial state and no
 //!   abstraction function, and keeps its representation invariant; a seam of
 //!   no init has no init.
-//! - The Rust unit's checked caller (docs/adr/0170, the amendment of order
-//!   step 6, items 5 and 7) checks the clauses that read only an operation's
-//!   parameters and result, and the time it returns within, and leaves the
-//!   clauses over the abstract state or the world to the body's proof. Every
-//!   operation is a call, since a handle stands in no operation.
+//! - The checked caller of each unit (docs/adr/0170, the amendment of order
+//!   step 6, items 5 and 7, and the amendment for a C11 machine that calls a
+//!   seam) checks the clauses that read only an operation's parameters and
+//!   result, and the time it returns within, and leaves the clauses over the
+//!   abstract state or the world to the body's proof. Every operation is a
+//!   call, since a handle stands in no operation. The two units check the same
+//!   clauses and name each alike in a breach; the C11 caller reads a clause
+//!   through the functions of `sce/seam_call.h`, which give every operation C
+//!   leaves undefined a value or a breach.
 //! - A seam above another (the fixture `transport`, over `link_tx`) holds
 //!   the checked caller of the seam below in its world, by the import's alias,
-//!   and C11, which has no checked call, refuses it by name.
+//!   and C11, whose world does not answer that caller, refuses it by name.
 //! - A record an operation answers (the fixture `answer`, docs/adr/0170, the
 //!   amendment in order step 5) is the payload of its event schema, brought
 //!   in by its import's line, and the caller reads it field by field.
@@ -467,6 +471,288 @@ fn a_clause_that_reads_a_field_inside_old_is_not_checked_at_the_call() {
     }
 }
 
+/// The clauses a unit's checked caller names in a breach, in the order it
+/// checks them, each as the unit spells it: the `clause` of a Rust
+/// `Fault::Contract`, and the last argument of a C11 `sce_seam_contract_fault`.
+fn breach_clauses(unit: &str) -> Vec<String> {
+    unit.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            line.strip_prefix("clause: ")
+                .and_then(|rest| rest.strip_suffix(','))
+                .or_else(|| {
+                    line.strip_prefix("return sce_seam_contract_fault(")
+                        .and_then(|rest| rest.strip_suffix(");"))
+                        .and_then(|rest| rest.splitn(4, ", ").nth(3))
+                })
+        })
+        .filter(|clause| clause.starts_with('"'))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The C11 unit's checked caller (docs/adr/0170, the amendment for a C11
+/// machine that calls a seam) is the Rust caller's in C11: it checks the
+/// preconditions over the parameters before the body runs, times the call by
+/// the deployment's clock against the operation's `<sce:returns within>`
+/// before it reads a postcondition, checks the postconditions over the
+/// parameters and the result, and hands the result back only when all held.
+/// Red if `c_caller_items` leaves a clause out, reads one in the harness's
+/// C11 (`__int128`, no flag), if the template judges the postconditions before
+/// the time, or if the function is named or typed otherwise.
+#[test]
+fn a_c11_call_checks_the_clauses_over_its_parameters_and_result() {
+    let operation = r#"  <sce:state>
+    <sce:field name="held" type="uint16" initial="0"/>
+  </sce:state>
+  <sce:operation name="reserve" result="uint16">
+    <sce:param name="wanted" type="uint16"/>
+    <sce:returns within="500us"/>
+    <sce:require cond="wanted &gt; 0"/>
+    <sce:modifies field="held"/>
+    <sce:ensure cond="result &lt;= wanted"/>
+    <sce:ensure cond="held === old(held) + result"/>
+  </sce:operation>"#;
+    let source = probe(operation, Language::C11).unwrap_or_else(|why| panic!("{why}"));
+    let lines = [
+        "#include \"sce/seam_call.h\"",
+        "#ifdef SCE_SEAM_CHECKED_CALLS",
+        "typedef struct probe_caller {",
+        "    probe_t *body;",
+        "    probe_world_t *world;",
+        "    sce_seam_clock_fn clock;",
+        "} probe_caller_t;",
+        "static inline bool probe_call_reserve(probe_caller_t *sce_seam_caller, uint16_t wanted, \
+         uint16_t *sce_seam_result, sce_seam_fault_t *sce_seam_fault) {",
+        "    bool sce_seam_defined = true;",
+        "    if (!(((sce_seam_int_t)(wanted)) > ((sce_seam_int_t)0ULL)) || !sce_seam_defined) {",
+        "        return sce_seam_contract_fault(sce_seam_fault, \"probe\", \"reserve\", \
+         \"requires wanted > 0\");",
+        "    const uint64_t sce_seam_started = sce_seam_caller->clock(sce_seam_caller->clock_data);",
+        "    const uint16_t result = probe_reserve(sce_seam_caller->body, sce_seam_caller->world, \
+         wanted);",
+        "    if (sce_seam_took > UINT64_C(500)) {",
+        "        return sce_seam_timeout_fault(sce_seam_fault, \"probe\", \"reserve\", \
+         UINT64_C(500), sce_seam_took);",
+        "    if (!(((sce_seam_int_t)(result)) <= ((sce_seam_int_t)(wanted))) || !sce_seam_defined) {",
+        "        return sce_seam_contract_fault(sce_seam_fault, \"probe\", \"reserve\", \
+         \"ensures result <= wanted\");",
+        "    *sce_seam_result = result;",
+        "#endif  /* SCE_SEAM_CHECKED_CALLS */",
+    ];
+    let mut from = 0;
+    for expected in lines {
+        let Some(at) = source[from..].find(expected) else {
+            panic!("the caller lacks `{expected}` after what precedes it:\n{source}");
+        };
+        from += at + expected.len();
+    }
+    assert!(
+        !source.contains("ensures held") && !source.contains("__int128"),
+        "a clause over the abstract state is checked at the call, or one is read as the \
+         harness reads it:\n{source}"
+    );
+}
+
+/// The two lanes check the same clauses of one document, in the same order,
+/// and name each alike in a breach, since both lower the clauses
+/// `checked_calls` answers. Red if either lane decides for itself which clause
+/// a call checks, or words a breach otherwise.
+#[test]
+fn the_two_lanes_check_the_same_clauses_and_name_them_alike() {
+    let operations = r#"  <sce:world>
+    <sce:world-state>
+      <sce:field name="sent" type="uint8" initial="0"/>
+    </sce:world-state>
+    <sce:call name="transmit" result="uint8">
+      <sce:modifies field="sent"/>
+      <sce:ensure cond="result === sent"/>
+    </sce:call>
+  </sce:world>
+  <sce:state>
+    <sce:field name="held" type="uint16" initial="0"/>
+  </sce:state>
+  <sce:operation name="span" result="uint16">
+    <sce:param name="low" type="uint16"/>
+    <sce:param name="high" type="uint16"/>
+    <sce:require cond="low &lt;= high"/>
+    <sce:require cond="held &lt;= high"/>
+    <sce:ensure cond="result === high - low"/>
+    <sce:ensure cond="result &gt;= old(world.sent)"/>
+    <sce:ensure cond="result &lt;= high"/>
+  </sce:operation>
+  <sce:operation name="mark">
+    <sce:param name="on" type="bool"/>
+    <sce:require cond="on"/>
+  </sce:operation>"#;
+    let rust = probe(operations, Language::Rust).unwrap_or_else(|why| panic!("{why}"));
+    let c11 = probe(operations, Language::C11).unwrap_or_else(|why| panic!("{why}"));
+    let named = breach_clauses(&rust);
+    assert_eq!(
+        named,
+        [
+            "\"requires low <= high\"",
+            "\"ensures result === high - low\"",
+            "\"ensures result <= high\"",
+            "\"requires on\"",
+        ],
+        "the Rust caller checks other clauses:\n{rust}"
+    );
+    assert_eq!(
+        breach_clauses(&c11),
+        named,
+        "the C11 caller checks other clauses than the Rust caller, or names one otherwise:\n{c11}"
+    );
+}
+
+/// A clause read at a call in C11 has a value where C gives its operations
+/// one, and is a breach where it does not: an integer is read in the 128 bits
+/// of `sce/seam_call.h`, and a sum, a difference, a product, a quotient, a
+/// remainder and a negation are each the function of that header that clears
+/// the flag where the operation overflows or divides by zero. Red if the
+/// caller writes C's own operator, whose overflow and whose division by zero
+/// are undefined behaviour in the machine that makes the call.
+#[test]
+fn a_c11_call_reads_arithmetic_through_the_functions_that_define_it() {
+    let operation = r#"  <sce:operation name="mix" result="int32">
+    <sce:param name="a" type="int32"/>
+    <sce:param name="b" type="int32"/>
+    <sce:ensure cond="result === a + b"/>
+    <sce:ensure cond="result === a - b"/>
+    <sce:ensure cond="result === a * b"/>
+    <sce:ensure cond="result === a / b"/>
+    <sce:ensure cond="result === a % b"/>
+    <sce:ensure cond="result === -a"/>
+  </sce:operation>"#;
+    let source = probe(operation, Language::C11).unwrap_or_else(|why| panic!("{why}"));
+    let a = "((sce_seam_int_t)(a))";
+    let b = "((sce_seam_int_t)(b))";
+    for (function, operands) in [
+        ("sce_seam_add", format!("{a}, {b}")),
+        ("sce_seam_sub", format!("{a}, {b}")),
+        ("sce_seam_mul", format!("{a}, {b}")),
+        ("sce_seam_div", format!("{a}, {b}")),
+        ("sce_seam_rem", format!("{a}, {b}")),
+        ("sce_seam_neg", a.to_string()),
+    ] {
+        let expected = format!(
+            "    if (!(((sce_seam_int_t)(result)) == {function}({operands}, &sce_seam_defined)) || \
+             !sce_seam_defined) {{"
+        );
+        assert!(
+            source.contains(&expected),
+            "the caller lacks `{expected}`:\n{source}"
+        );
+    }
+}
+
+/// A byte string and a text are passed to a C11 call by a pointer to the
+/// caller's, as the operation's own function takes them, and a clause reads
+/// each through the pointer as its bytes: a text as the bytes before its
+/// terminator and no further than its bound, a byte string no further than its
+/// buffer, a part of one through the function that refuses a part outside it,
+/// and two of them compared by their bytes. Red if a clause reads a parameter
+/// as a value where it is a pointer, reads a byte string's length unbounded,
+/// or compares two byte strings by `==`, which C does not define of a struct.
+#[test]
+fn a_c11_call_reads_a_text_and_a_byte_string_through_the_caller_s_pointer() {
+    let operation = r#"  <sce:operation name="title" result="string[16]">
+    <sce:param name="name" type="string[8]"/>
+    <sce:param name="code" type="bytes[4]"/>
+    <sce:require cond="len(name) &gt; 0"/>
+    <sce:require cond="slice(code, 0, 1) === slice(code, 0, 1)"/>
+    <sce:ensure cond="len(result) &gt;= len(name)"/>
+  </sce:operation>"#;
+    let source = probe(operation, Language::C11).unwrap_or_else(|why| panic!("{why}"));
+    let name = "sce_seam_text(((*name)).data, sizeof (((*name)).data) - 1u)";
+    let code = "sce_seam_bytes(((*code)).data, ((*code)).len, sizeof (((*code)).data))";
+    let part = format!(
+        "sce_seam_slice({code}, ((sce_seam_int_t)0ULL), ((sce_seam_int_t)1ULL), &sce_seam_defined)"
+    );
+    for expected in [
+        "static inline bool probe_call_title(probe_caller_t *sce_seam_caller, const \
+         sce_static_string_8_t *name, const sce_static_bytes_4_t *code, sce_static_string_16_t \
+         *sce_seam_result, sce_seam_fault_t *sce_seam_fault) {"
+            .to_string(),
+        format!("    if (!(((sce_seam_int_t)({name}).len) > ((sce_seam_int_t)0ULL)) || !sce_seam_defined) {{"),
+        format!("    if (!sce_seam_same_bytes({part}, {part}) || !sce_seam_defined) {{"),
+        "    const sce_static_string_16_t result = probe_title(sce_seam_caller->body, \
+         sce_seam_caller->world, name, code);"
+            .to_string(),
+        format!(
+            "    if (!(((sce_seam_int_t)(sce_seam_text((result).data, sizeof ((result).data) - \
+             1u)).len) >= ((sce_seam_int_t)({name}).len)) || !sce_seam_defined) {{"
+        ),
+    ] {
+        assert!(
+            source.contains(&expected),
+            "the caller lacks `{expected}`:\n{source}"
+        );
+    }
+}
+
+/// An operation that declares no clause a call checks and no time to return
+/// within is still a call, which never answers a breach: its function reads no
+/// flag and no clock, and says that it leaves the fault unread, so a compiler
+/// that reports an unused parameter reports none. An operation of no result
+/// has no place to answer one in. Red if the function declares a flag or reads
+/// the clock it has no use for, or leaves `sce_seam_fault` unused.
+#[test]
+fn a_c11_call_of_no_clause_and_no_time_never_answers_a_breach() {
+    let operation = r#"  <sce:state>
+    <sce:field name="open" type="bool" initial="true"/>
+  </sce:state>
+  <sce:operation name="close">
+    <sce:modifies field="open"/>
+    <sce:ensure cond="!open"/>
+  </sce:operation>"#;
+    let source = probe(operation, Language::C11).unwrap_or_else(|why| panic!("{why}"));
+    let function = "static inline bool probe_call_close(probe_caller_t *sce_seam_caller, \
+                    sce_seam_fault_t *sce_seam_fault) {\n    (void)sce_seam_fault;\n    \
+                    probe_close(sce_seam_caller->body, sce_seam_caller->world);\n    return \
+                    true;\n}";
+    assert!(
+        source.contains(function),
+        "the caller lacks `{function}`:\n{source}"
+    );
+}
+
+/// A parameter of the document that the checked call's function would spell
+/// as a name the function holds for itself is refused by name in C11, and
+/// taken in Rust, whose caller holds other names; and an operation whose own
+/// function is spelled as the checked call of another is refused where the
+/// two meet. Red if the function shadows its own caller, reads the document's
+/// parameter where it means its own local, or the header defines one name
+/// twice.
+#[test]
+fn a_name_the_c11_call_takes_is_refused_where_the_document_s_meets_it() {
+    let twins = r#"  <sce:operation name="call_tx"/>
+  <sce:operation name="tx"/>"#;
+    let why = refusal(twins, Language::C11);
+    assert!(
+        why.contains(
+            "the operation `call_tx` and the checked call of the operation `tx` are both \
+             `probe_call_tx` in C11"
+        ),
+        "{why}"
+    );
+    probe(twins, Language::Rust).unwrap_or_else(|why| panic!("Rust refuses them: {why}"));
+
+    let operation = r#"  <sce:operation name="aim">
+    <sce:param name="sce_seam_fault" type="uint8"/>
+  </sce:operation>"#;
+    let why = refusal(operation, Language::C11);
+    assert!(
+        why.contains("seam 'probe'")
+            && why.contains(
+                "the place a breach is answered in and the parameter `sce_seam_fault` of the \
+                 operation `aim` are both `sce_seam_fault` in C11"
+            ),
+        "{why}"
+    );
+    probe(operation, Language::Rust).unwrap_or_else(|why| panic!("Rust refuses it: {why}"));
+}
+
 /// Every operation is a call a machine makes, one of no result among them: an
 /// operation's parameters and result are values, since a handle stands only
 /// in a world call's, and an operation over one is refused where it is read.
@@ -561,11 +847,12 @@ fn a_seam_above_another_holds_the_checked_caller_of_the_seam_below() {
     );
 }
 
-/// C11 has no checked call yet, so a seam above another, whose world holds the
-/// checked caller of the seam below, is refused there by name.
+/// The world of a C11 seam does not answer the checked caller of a seam below
+/// it, so a seam above another, whose world holds that caller, is refused
+/// there by name.
 #[test]
 fn c11_refuses_a_seam_above_another_by_name() {
-    let why = transport_unit(Language::C11, "h").expect_err("C11 has no checked caller to hold");
+    let why = transport_unit(Language::C11, "h").expect_err("a C11 world answers no caller");
     assert!(
         why.contains("seam 'transport'")
             && why.contains("the seam below imported as `link`")

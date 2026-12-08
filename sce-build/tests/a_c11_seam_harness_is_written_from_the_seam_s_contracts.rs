@@ -26,7 +26,7 @@
 //! - The abstract state a state of the invariant stands for is assumed to be a
 //!   value of its type, and the one an operation leaves asserted to be.
 //! - A seam above another is refused, since its world holds the checked caller
-//!   of the seam below, which the C11 interface does not have.
+//!   of the seam below, which the world of a C11 seam does not answer.
 
 use std::path::{Path, PathBuf};
 

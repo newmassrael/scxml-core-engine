@@ -223,6 +223,9 @@
       "prefix": "monotonic_clock",
       "file": "backends/c/runtime/seams/monotonic_clock.c",
       "interface": "backends/c/runtime/seams/generated/monotonic_clock.h",
+      "include": [
+        "backends/c/runtime/include"
+      ],
       "mutants": [
         {
           "breaks": "a reading answers a sample it did not take",
@@ -293,6 +296,9 @@
       "prefix": "badge",
       "file": "backends/rust/seam-conformance/c11/badge.c",
       "interface": "backends/rust/seam-conformance/c11/generated/badge.h",
+      "include": [
+        "backends/c/runtime/include"
+      ],
       "mutants": [
         {
           "breaks": "the display is handed the name held before, not the one given",

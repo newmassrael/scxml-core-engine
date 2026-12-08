@@ -46,11 +46,10 @@
 //! text).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use super::seam_contract::{c_same, c_text_holds, quoted, Named, Reading, Shape, Translator};
-use super::seam_interface::{refused, snake, variant, CNames, Scope};
+use super::seam_interface::{by_pointer, c_string, refused, snake, variant, CNames, Scope};
 use super::seam_world::shapes;
 use super::*;
 use crate::forge::contract::{OLD, RESULT};
@@ -150,28 +149,6 @@ pub struct C11Harness {
     pub functions: Vec<C11HarnessFunction>,
 }
 
-/// A text as a C string literal: printable ASCII as it is, but the quote, the
-/// backslash and the question mark, which a trigraph begins, escaped, and
-/// every other byte by its octal escape.
-fn c_string(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for byte in text.bytes() {
-        match byte {
-            b'"' | b'\\' | b'?' => {
-                out.push('\\');
-                out.push(char::from(byte));
-            }
-            b' '..=b'~' => out.push(char::from(byte)),
-            other => {
-                let _ = write!(out, "\\{other:03o}");
-            }
-        }
-    }
-    out.push('"');
-    out
-}
-
 /// The line that includes the file at `path` by its absolute path: a quoted
 /// name, which holds no quote, backslash or line break.
 fn include_line(m: &SeamModel, path: &Path, what: &str) -> Result<String, ForgeError> {
@@ -192,16 +169,6 @@ fn include_line(m: &SeamModel, path: &Path, what: &str) -> Result<String, ForgeE
             ),
         )),
     }
-}
-
-/// Whether a value of `ty` is passed by a pointer to the caller's: a byte
-/// string, a text and a fixed array, as the seam's header passes them
-/// (`CNames::param`).
-fn by_pointer(ty: &SeamType) -> bool {
-    matches!(
-        ty.value(),
-        Some(TypeOf::Bytes { .. } | TypeOf::Text { .. } | TypeOf::List { .. })
-    )
 }
 
 /// The lengths of the buffers a value of `ty` holds in C11, each a loop of
@@ -462,14 +429,15 @@ pub(super) fn render_seam_harness_c11(
     target: &C11HarnessTarget,
 ) -> Result<C11Harness, ForgeError> {
     // A seam above another holds the checked caller of each seam below in its
-    // world, which the C11 interface does not have (`seam_interface`).
+    // world, which the world of a C11 seam does not answer and this harness
+    // does not describe (`seam_interface`).
     if let Some(below) = m.below.first() {
         return Err(refused(
             m,
             format!(
                 "the seam below imported as `{}` is a world call of this seam through its \
-                 checked caller, which the C11 interface does not have; a body of a seam above \
-                 another is proved in Rust",
+                 checked caller, which the world of a C11 seam does not answer and the harness \
+                 does not describe; a body of a seam above another is proved in Rust",
                 below.alias
             ),
         ));

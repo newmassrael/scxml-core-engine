@@ -18,7 +18,12 @@
 //! | the operations | the trait `<Seam><W>`, `init` among them | `<seam>_init` and `<seam>_<operation>` |
 //! | the abstract state | the struct `<Seam>State` | `<seam>_state_t` |
 //! | the abstraction | the trait `<Seam>Abstraction` | `<seam>_abstract` and `<seam>_invariant` |
-//! | the checked call | `<Seam>Calls`, `<Seam>Caller` and `<Seam>Fault` | none: the amendment of order step 4 of docs/adr/0170 records what remains |
+//! | the checked call | `<Seam>Calls`, `<Seam>Caller` and `<Seam>Fault` | `<seam>_caller_t` and `<seam>_call_<operation>`, a breach as `sce_seam_fault_t` (`sce/seam_call.h`) |
+//!
+//! The clauses a call checks are decided once, for both lanes
+//! ([`checked_calls`]), and each lane's caller is those clauses lowered into
+//! its language by the one translation of a contract
+//! ([`super::seam_contract::Translator`]).
 //!
 //! A handle is an abstract type (Mitchell and Plotkin, "Abstract types have
 //! existential type", 1988): the world chooses its representation, and a body,
@@ -119,6 +124,36 @@ impl<'m> Scope<'m> {
 /// in both lanes.
 pub(super) fn snake(name: &str) -> String {
     filters::to_snake_case(name.to_string())
+}
+
+/// A text as a C string literal: printable ASCII as it is, but the quote, the
+/// backslash and the question mark, which a trigraph begins, escaped, and
+/// every other byte by its octal escape.
+pub(super) fn c_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for byte in text.bytes() {
+        match byte {
+            b'"' | b'\\' | b'?' => {
+                out.push('\\');
+                out.push(char::from(byte));
+            }
+            b' '..=b'~' => out.push(char::from(byte)),
+            other => out.push_str(&format!("\\{other:03o}")),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Whether a value of `ty` is passed to a function of a seam's C11 header by
+/// a pointer to the caller's: a byte string, a text and a fixed array, each a
+/// `struct` of its buffer; every other value is passed as it is.
+pub(super) fn by_pointer(ty: &SeamType) -> bool {
+    matches!(
+        ty.value(),
+        Some(TypeOf::Bytes { .. } | TypeOf::Text { .. } | TypeOf::List { .. })
+    )
 }
 
 /// A contract's condition on one line, as the documentation of its item
@@ -1372,11 +1407,10 @@ impl CNames {
     /// A parameter of `ty` named `ident`: a byte string, a text and a fixed
     /// array by a pointer to the caller's, every other value as it is.
     fn param(&self, l: &LangCtx, ty: &SeamType, ident: &str) -> String {
-        match ty.value() {
-            Some(TypeOf::Bytes { .. } | TypeOf::Text { .. } | TypeOf::List { .. }) => {
-                format!("const {} *{ident}", self.slot(l, ty))
-            }
-            _ => format!("{} {ident}", self.slot(l, ty)),
+        if by_pointer(ty) {
+            format!("const {} *{ident}", self.slot(l, ty))
+        } else {
+            format!("{} {ident}", self.slot(l, ty))
         }
     }
 
@@ -1457,17 +1491,19 @@ pub(super) fn render_seam_c11(
     imports: &[ImportContext],
 ) -> Result<String, ForgeError> {
     // A seam above another holds the checked caller of each seam below in its
-    // world, which C11 has no interface for until the checked call reaches it
-    // (docs/adr/0170, order step 4, and the amendment for the first seam
-    // written above another, item 2).
+    // world. The C11 header of a seam has that caller, and the world of a seam
+    // above another does not answer it yet, nor does the CBMC harness of its
+    // body describe the seam below (docs/adr/0170, the amendment for a C11
+    // machine that calls a seam, which records what remains).
     if let Some(below) = m.below.first() {
         return Err(refused(
             m,
             format!(
                 "the seam below imported as `{}` is a world call of this seam through its \
-                 checked caller, which the C11 interface does not have (docs/adr/0170, the \
-                 amendment of order step 4, records what remains of it); a seam above another \
-                 is generated for Rust",
+                 checked caller, which the world of a C11 seam does not answer and the harness \
+                 of its body does not describe (docs/adr/0170, the amendment for a C11 machine \
+                 that calls a seam, records what remains of it); a seam above another is \
+                 generated for Rust",
                 below.alias
             ),
         ));
@@ -1654,6 +1690,10 @@ pub(super) fn render_seam_c11(
         ));
     }
 
+    let caller_type = format!("{p}_caller_t");
+    global.take(&caller_type, "the checked caller's type".to_string())?;
+    let call_items = c_caller_items(m, &l, &names, &mut global)?;
+
     // One buffer per number, which a named bound and a written one of the
     // same number share.
     let mut storages: Vec<u32> = byte_bounds(m).iter().map(|b| b.max).collect();
@@ -1705,5 +1745,169 @@ pub(super) fn render_seam_c11(
         "initial_state".into(),
         format!("{{ {} }}", initial.join(", ")).into(),
     );
+    ctx.insert("caller_type".into(), caller_type.into());
+    ctx.insert("seam_literal".into(), c_string(&m.name).into());
+    ctx.insert(
+        "defined".into(),
+        super::seam_contract::C_CALL_DEFINED.into(),
+    );
+    ctx.insert("call_items".into(), serde_json::json!(call_items));
     l.render(env, "seam", ctx)
+}
+
+/// The names the function of a checked call holds for itself, each with what
+/// it is: a parameter of the document that meets one is refused by name.
+/// `result` is the name a contract reads the call's result by, so the local
+/// that holds the body's answer has it, and the place the answer is handed
+/// back through has a name of the header's own.
+const C_CALL_LOCALS: &[(&str, &str)] = &[
+    ("sce_seam_caller", "the caller"),
+    (crate::forge::contract::RESULT, "the call's result"),
+    (
+        "sce_seam_result",
+        "the place the call's result is answered in",
+    ),
+    ("sce_seam_fault", "the place a breach is answered in"),
+    (
+        super::seam_contract::C_CALL_DEFINED,
+        "the flag of a clause that has no value",
+    ),
+    ("sce_seam_started", "the time the call began"),
+    ("sce_seam_took", "the time the call took"),
+];
+
+/// The checked calls of `m` ([`checked_calls`]) as the checked caller of its
+/// C11 header writes each (docs/adr/0170, the amendment for a C11 machine that
+/// calls a seam): the function `<seam>_call_<operation>`, taken in `global`,
+/// its parameters as the operation's own function takes them, its result's
+/// type, the clauses checked before and after the body runs, each in C11 as it
+/// runs ([`super::seam_contract::Dialect::C11Call`]), and the time it returns
+/// within. A breach names the seam, the operation and the clause as the Rust
+/// caller's does ([`breach_clause`]).
+fn c_caller_items(
+    m: &SeamModel,
+    l: &LangCtx,
+    names: &CNames,
+    global: &mut Scope<'_>,
+) -> Result<Vec<serde_json::Value>, ForgeError> {
+    use super::seam_contract::{Named, Reading, Shape, Translator};
+    let enum_aliases: std::collections::BTreeSet<String> =
+        m.enum_aliases().into_iter().map(str::to_string).collect();
+    let translator = Translator::c11_call(m, l, &enum_aliases);
+    let no_fields = BTreeMap::new();
+    let p = &names.prefix;
+    let mut items = Vec::new();
+    for call in checked_calls(m, &translator)? {
+        let op = call.operation;
+        let what = format!("the operation `{}`", op.name);
+        let function = format!("{p}_call_{}", snake(&op.name));
+        global.take(&function, format!("the checked call of {what}"))?;
+        let mut scope = Scope::new(m, Language::C11);
+        for (local, role) in C_CALL_LOCALS {
+            scope.hold(local, role.to_string());
+        }
+        let spelled = names.params(l, &op.params, &mut scope, &what)?;
+        // A clause reads a parameter passed by a pointer through the pointer.
+        let shapes: BTreeMap<String, Named> = op
+            .params
+            .iter()
+            .map(|param| {
+                let ident = snake(&param.name);
+                let place = if by_pointer(&param.sce_type) {
+                    format!("(*{ident})")
+                } else {
+                    ident
+                };
+                (
+                    param.name.clone(),
+                    Named::new(place, Shape::of(&param.sce_type)),
+                )
+            })
+            .collect();
+        let lowered = |clauses: &[&ContractClause], word: &str, result: Option<Shape>| {
+            let reading = Reading::at_the_call(shapes.clone(), result, &no_fields);
+            clauses
+                .iter()
+                .map(|clause| {
+                    Ok(serde_json::json!({
+                        "c": translator.condition(clause, &reading)?,
+                        "clause": c_string(&breach_clause(word, clause)),
+                    }))
+                })
+                .collect::<Result<Vec<_>, ForgeError>>()
+        };
+        let requires = lowered(&call.requires, REQUIRES, None)?;
+        let ensures = lowered(
+            &call.ensures,
+            ENSURES,
+            op.result
+                .as_ref()
+                .map(|ty| Shape::of_result(ty, &names.records, Language::C11)),
+        )?;
+        let within_us = call.within_us();
+        let checks = !requires.is_empty() || !ensures.is_empty();
+        let faults = checks || within_us.is_some();
+        let mut doc = vec![
+            format!("The operation `{}`, checked at the call.", op.name),
+            if op.result.is_some() {
+                "True when the call kept its contract, with `*sce_seam_result` its result."
+            } else {
+                "True when the call kept its contract."
+            }
+            .to_string(),
+        ];
+        if faults {
+            doc.push(
+                if op.result.is_some() {
+                    "False, with `*sce_seam_fault` the breach and `*sce_seam_result` as it was,"
+                } else {
+                    "False, with `*sce_seam_fault` the breach,"
+                }
+                .to_string(),
+            );
+            doc.push(
+                match (checks, within_us.is_some()) {
+                    (true, true) => {
+                        "when a clause that reads only its parameters and its result did not \
+                         hold, or it returned later than it is due."
+                    }
+                    (true, false) => {
+                        "when a clause that reads only its parameters and its result did not hold."
+                    }
+                    (false, _) => "when it returned later than it is due.",
+                }
+                .to_string(),
+            );
+        } else {
+            doc.push(
+                "It declares no clause a call checks and no time to return within, so it is \
+                 never false."
+                    .to_string(),
+            );
+        }
+        items.push(serde_json::json!({
+            "doc": c_doc(&[doc]),
+            "function": function,
+            "body": format!("{p}_{}", snake(&op.name)),
+            "operation": c_string(&op.name),
+            "params": spelled,
+            "arguments": op
+                .params
+                .iter()
+                .map(|param| format!(", {}", snake(&param.name)))
+                .collect::<String>(),
+            "returns": op.result.as_ref().map(|ty| names.slot(l, ty)),
+            "result_param": op
+                .result
+                .as_ref()
+                .map(|ty| format!(", {} *sce_seam_result", names.slot(l, ty)))
+                .unwrap_or_default(),
+            "requires": requires,
+            "ensures": ensures,
+            "within_us": within_us,
+            "checks": checks,
+            "faults": faults,
+        }));
+    }
+    Ok(items)
 }

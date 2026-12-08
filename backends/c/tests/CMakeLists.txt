@@ -6961,6 +6961,28 @@ set_tests_properties(c11_unit_delay_count PROPERTIES
     LABELS "unit;c11"
 )
 
+# ─── Seam call unit test ────────────────────────────────────────────
+#
+# docs/adr/0170, the amendment for a C11 machine that calls a seam: the fault a
+# checked call answers, the time it measures, and the operations a clause is
+# read with at a call (sce/seam_call.h), each pinned at the edge where C gives
+# it no result. Compiled as the strictest consumer compiles the header of a
+# seam, which includes it. Header-only code, so the test needs nothing a
+# configuration can leave out.
+add_executable(sce_c_seam_call_unit_test unit/seam_call_test.c)
+target_link_libraries(sce_c_seam_call_unit_test PRIVATE sce_c_runtime)
+target_compile_options(sce_c_seam_call_unit_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+set_target_properties(sce_c_seam_call_unit_test PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+)
+add_test(NAME c11_unit_seam_call COMMAND sce_c_seam_call_unit_test)
+set_tests_properties(c11_unit_seam_call PROPERTIES
+    TIMEOUT 10
+    LABELS "unit;c11"
+)
+
 # ─── Keyed pool unit test ───────────────────────────────────────────
 #
 # docs/adr/0113, D7 as amended on 2026-12-05: the pool of instances of one

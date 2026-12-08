@@ -24,6 +24,14 @@
 //! length, a text as a view of the bytes before its terminator, and two byte
 //! strings, two texts or two fixed arrays compared element by element, since C
 //! compares none of them by `==`.
+//!
+//! The checked caller of a seam's C11 header (`seam_interface`, docs/adr/0170,
+//! the amendment for a C11 machine that calls a seam) reads the clauses a call
+//! checks in C11 as it runs ([`Dialect::C11Call`]): the same walk, with every
+//! operation C leaves undefined (an overflow, a division by zero, a reading
+//! outside an array or a byte string) written through a function of
+//! `sce/seam_call.h` that clears a flag instead, so a clause holds where its
+//! condition is true and every operation it evaluated had a value.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -105,6 +113,50 @@ const C_TEXT: &str = "sce_seam_proof_text";
 #[cfg(not(target_arch = "wasm32"))]
 const C_TEXT_HOLDS: &str = "sce_seam_proof_text_holds";
 
+/// The flag a clause read at a call clears where an operation it evaluated has
+/// no value ([`Dialect::C11Call`]): a local of the checked caller's function,
+/// true before each clause is read.
+pub(super) const C_CALL_DEFINED: &str = "sce_seam_defined";
+
+/// Which C11 a contract is written in: the two read a byte string, a text and
+/// an integer through functions of their own, and are one walk otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum C {
+    /// As CBMC reads it, in the harness of a body ([`Dialect::C11`]), through
+    /// the functions the harness defines.
+    Proof,
+    /// As it runs, in the checked caller of the seam's header
+    /// ([`Dialect::C11Call`]), through the functions of `sce/seam_call.h`.
+    Call,
+}
+
+impl C {
+    /// The type an integer is read in.
+    fn int(self) -> &'static str {
+        match self {
+            C::Proof => "__int128",
+            C::Call => "sce_seam_int_t",
+        }
+    }
+
+    /// The function that answers the view of a text: the bytes of its buffer
+    /// before the first NUL, read no further than its bound.
+    fn text(self) -> &'static str {
+        match self {
+            C::Proof => C_TEXT,
+            C::Call => "sce_seam_text",
+        }
+    }
+
+    /// The function that answers whether two views hold the same bytes.
+    fn same_bytes(self) -> &'static str {
+        match self {
+            C::Proof => C_SAME_BYTES,
+            C::Call => "sce_seam_same_bytes",
+        }
+    }
+}
+
 /// The bound of the text a C11 buffer at `place` holds, the bytes of its
 /// buffer but the one its terminator takes: the buffer of a `string[N]` is
 /// `char data[N + 1]` (`static_lowering::c_string_storage_def`), so the C
@@ -116,8 +168,8 @@ fn c_text_bound(place: &str) -> String {
 /// The view of the text a C11 buffer at `place` holds (docs/adr/0170, the
 /// amendment for a C11 body that holds a text): its bytes before the first
 /// NUL, as a contract reads a text, a byte string of its bytes.
-fn c_text_view(place: &str) -> String {
-    format!("{C_TEXT}(({place}).data, {})", c_text_bound(place))
+fn c_text_view(place: &str, c: C) -> String {
+    format!("{}(({place}).data, {})", c.text(), c_text_bound(place))
 }
 
 /// The C11 condition that the buffer at `place` holds a text of its bound:
@@ -150,6 +202,25 @@ pub(super) enum Dialect {
     /// since C compares none of them by `==`.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     C11,
+    /// C11 as it runs, for the checked caller of a seam's header
+    /// (docs/adr/0170, the amendment for a C11 machine that calls a seam): an
+    /// integer read as `sce_seam_int_t`, the 128-bit integer of
+    /// `sce/seam_call.h`, and every operation C leaves undefined written
+    /// through a function of that header, which clears [`C_CALL_DEFINED`]
+    /// where the operation has no value. A byte string, a text and a fixed
+    /// array are compared as [`Dialect::C11`] compares them, by their bytes.
+    C11Call,
+}
+
+impl Dialect {
+    /// Which C11 the dialect writes; `None` for a dialect of Rust.
+    fn c(self) -> Option<C> {
+        match self {
+            Dialect::C11 => Some(C::Proof),
+            Dialect::C11Call => Some(C::Call),
+            Dialect::Rust | Dialect::Verus => None,
+        }
+    }
 }
 
 /// What a contract's value is in the harness, which decides how a name of it
@@ -238,7 +309,8 @@ impl Shape {
     /// translation of the shape.
     fn read(&self, place: String, dialect: Dialect) -> Option<String> {
         match (self, dialect) {
-            (_, Dialect::C11) => Some(self.read_c11(place)),
+            (_, Dialect::C11) => Some(self.read_c11(place, C::Proof)),
+            (_, Dialect::C11Call) => Some(self.read_c11(place, C::Call)),
             (Shape::Int, Dialect::Rust) => Some(format!("({place} as i128)")),
             (Shape::Int, Dialect::Verus) => Some(format!("({place} as int)")),
             (Shape::Bytes, Dialect::Rust) => Some(format!("{place}.as_slice()")),
@@ -251,49 +323,68 @@ impl Shape {
         }
     }
 
-    /// The place `place` read as a value of this shape in C11: a byte string
-    /// as the view of its bytes and its length, and a text, which C11 holds in
-    /// a buffer its text begins and a NUL ends, as the view of the bytes before
-    /// the NUL, so that no byte past its length is read.
-    fn read_c11(&self, place: String) -> String {
-        match self {
-            Shape::Int => format!("((__int128)({place}))"),
-            Shape::Bytes => format!("{C_VIEW}(({place}).data, ({place}).len)"),
-            Shape::Text => c_text_view(&place),
-            Shape::Bool | Shape::Enum | Shape::List(_) | Shape::Handle | Shape::Record(_) => place,
+    /// The place `place` read as a value of this shape in the C11 `c`: a byte
+    /// string as the view of its bytes and its length, and a text, which C11
+    /// holds in a buffer its text begins and a NUL ends, as the view of the
+    /// bytes before the NUL, so that no byte past its length is read. At a
+    /// call, where no proof holds a byte string to its bound, its length is
+    /// read no further than its buffer.
+    fn read_c11(&self, place: String, c: C) -> String {
+        match (self, c) {
+            (Shape::Int, _) => format!("(({})({place}))", c.int()),
+            (Shape::Bytes, C::Proof) => format!("{C_VIEW}(({place}).data, ({place}).len)"),
+            (Shape::Bytes, C::Call) => {
+                format!("sce_seam_bytes(({place}).data, ({place}).len, sizeof (({place}).data))")
+            }
+            (Shape::Text, _) => c_text_view(&place, c),
+            (Shape::Bool | Shape::Enum | Shape::List(_) | Shape::Handle | Shape::Record(_), _) => {
+                place
+            }
         }
     }
 }
 
 /// Whether the C11 values `a` and `b` of `shape`, each read as its shape is
-/// ([`Shape::read_c11`]), are equal: a byte string and a text by their
-/// lengths and the bytes within them, a fixed array element by element, by a
-/// loop of its length whose index is named for `depth`, every other value by
-/// `==`.
-fn c_equal(shape: &Shape, a: &str, b: &str, depth: usize) -> String {
-    match shape {
-        Shape::Bytes | Shape::Text => format!("{C_SAME_BYTES}({a}, {b})"),
-        Shape::List(element) => {
+/// ([`Shape::read_c11`]), are equal in the C11 `c`: a byte string and a text
+/// by their lengths and the bytes within them; a fixed array element by
+/// element, in a harness by a loop of its length whose index is named for
+/// `depth`, and at a call by its bytes, since the header of a seam is standard
+/// C11, which has no loop inside an expression, and a seam's fixed array holds
+/// truth values, integers or values of an enumeration, none of which has a byte
+/// of padding; every other value by `==`.
+fn c_equal(shape: &Shape, a: &str, b: &str, depth: usize, c: C) -> String {
+    match (shape, c) {
+        (Shape::Bytes | Shape::Text, _) => format!("{}({a}, {b})", c.same_bytes()),
+        (Shape::List(element), C::Proof) => {
             let index = format!("sce_seam_proof_i{depth}");
             let same = format!("sce_seam_proof_same{depth}");
-            let left = element.read_c11(format!("({a}).items[{index}]"));
-            let right = element.read_c11(format!("({b}).items[{index}]"));
+            let left = element.read_c11(format!("({a}).items[{index}]"), c);
+            let right = element.read_c11(format!("({b}).items[{index}]"), c);
             format!(
                 "({{ bool {same} = true; for (size_t {index} = 0; {index} < sizeof ({a}).items / \
                  sizeof ({a}).items[0]; ++{index}) {{ {same} = {same} && {}; }} {same}; }})",
-                c_equal(element, &left, &right, depth + 1)
+                c_equal(element, &left, &right, depth + 1, c)
             )
         }
-        Shape::Bool | Shape::Int | Shape::Enum | Shape::Handle => format!("({a} == {b})"),
+        (Shape::List(element), C::Call) => {
+            assert!(
+                matches!(**element, Shape::Bool | Shape::Int | Shape::Enum),
+                "a seam's fixed array holds truth values, integers or values of an enumeration \
+                 (forge::seam::admits)"
+            );
+            let items = |of: &str| format!("sce_seam_items(({of}).items, sizeof (({of}).items))");
+            format!("{}({}, {})", c.same_bytes(), items(a), items(b))
+        }
+        (Shape::Bool | Shape::Int | Shape::Enum | Shape::Handle, _) => format!("({a} == {b})"),
         // C compares no two structs by `==`: a record is equal where each
         // field is.
-        Shape::Record(fields) => {
+        (Shape::Record(fields), _) => {
             let each: Vec<String> = fields
                 .iter()
                 .map(|f| {
-                    let left = f.shape.read_c11(format!("({a}).{}", f.ident));
-                    let right = f.shape.read_c11(format!("({b}).{}", f.ident));
-                    c_equal(&f.shape, &left, &right, depth)
+                    let left = f.shape.read_c11(format!("({a}).{}", f.ident), c);
+                    let right = f.shape.read_c11(format!("({b}).{}", f.ident), c);
+                    c_equal(&f.shape, &left, &right, depth, c)
                 })
                 .collect();
             if each.is_empty() {
@@ -312,20 +403,23 @@ fn c_equal(shape: &Shape, a: &str, b: &str, depth: usize) -> String {
 pub(super) fn c_same(shape: &Shape, a: &str, b: &str) -> String {
     c_equal(
         shape,
-        &shape.read_c11(a.to_string()),
-        &shape.read_c11(b.to_string()),
+        &shape.read_c11(a.to_string(), C::Proof),
+        &shape.read_c11(b.to_string(), C::Proof),
         0,
+        C::Proof,
     )
 }
 
-/// An integer as a C11 constant of `__int128`, which no decimal constant of C
-/// writes beyond 64 bits: None for one whose magnitude does not fit them.
-fn c_wide(value: i128) -> Option<String> {
+/// An integer as a constant of the type the C11 `c` reads an integer in, 128
+/// bits wide, which no decimal constant of C writes beyond 64 bits: None for
+/// one whose magnitude does not fit them.
+fn c_wide(value: i128, c: C) -> Option<String> {
     let magnitude = u64::try_from(value.unsigned_abs()).ok()?;
+    let int = c.int();
     Some(if value < 0 {
-        format!("(-((__int128){magnitude}ULL))")
+        format!("(-(({int}){magnitude}ULL))")
     } else {
-        format!("((__int128){magnitude}ULL)")
+        format!("(({int}){magnitude}ULL)")
     })
 }
 
@@ -482,6 +576,20 @@ impl<'t> Translator<'t> {
         }
     }
 
+    /// The translation of the clauses a call of `m` checks into C11 as it
+    /// runs ([`Dialect::C11Call`]), its enumerations' variants named as `l`, a
+    /// C11 context, names them. Written on every target, as the Rust caller's
+    /// is, since the header of a seam is.
+    pub(super) fn c11_call(m: &'t SeamModel, l: &'t LangCtx, enums: &'t BTreeSet<String>) -> Self {
+        Self {
+            m,
+            l,
+            enums,
+            dialect: Dialect::C11Call,
+            functions: None,
+        }
+    }
+
     /// `clause` as one condition of the translator's language.
     pub(super) fn condition(
         &self,
@@ -542,7 +650,14 @@ impl<'t> Translator<'t> {
                     code: format!("({value} as int)"),
                     shape: Shape::Int,
                 }),
-                (Some(value), Dialect::C11) => match c_wide(value) {
+                (Some(value), Dialect::C11) => match c_wide(value, C::Proof) {
+                    Some(code) => Ok(Term {
+                        code,
+                        shape: Shape::Int,
+                    }),
+                    None => Err(self.untranslated(node, cond, "a number wider than 64 bits")),
+                },
+                (Some(value), Dialect::C11Call) => match c_wide(value, C::Call) {
                     Some(code) => Ok(Term {
                         code,
                         shape: Shape::Int,
@@ -656,6 +771,13 @@ impl<'t> Translator<'t> {
                         format!("{}[({}) as usize]", list.code, index.code)
                     }
                     Dialect::C11 => format!("({}).items[(size_t)({})]", list.code, index.code),
+                    // At a call no proof holds the index within the array.
+                    Dialect::C11Call => format!(
+                        "({list}).items[sce_seam_index({index}, sizeof (({list}).items) / sizeof \
+                         (({list}).items[0]), &{C_CALL_DEFINED})]",
+                        list = list.code,
+                        index = index.code
+                    ),
                 };
                 Ok(Term {
                     code: self.read(&element, place, node, cond)?,
@@ -682,6 +804,7 @@ impl<'t> Translator<'t> {
                                     format!("({value}.len() as i128)")
                                 }
                                 Dialect::C11 => format!("((__int128)({value}).len)"),
+                                Dialect::C11Call => format!("((sce_seam_int_t)({value}).len)"),
                             },
                             shape: Shape::Int,
                         })
@@ -696,6 +819,9 @@ impl<'t> Translator<'t> {
                                     format!("(&{bytes}[({from}) as usize..({to}) as usize])")
                                 }
                                 Dialect::C11 => format!("{C_SLICE}({bytes}, {from}, {to})"),
+                                Dialect::C11Call => format!(
+                                    "sce_seam_slice({bytes}, {from}, {to}, &{C_CALL_DEFINED})"
+                                ),
                             },
                             shape: Shape::Bytes,
                         })
@@ -707,6 +833,9 @@ impl<'t> Translator<'t> {
                 let inner = self.term(operand, reading, now, cond)?;
                 let code = match op {
                     UnaryOp::Pos => return Ok(inner),
+                    UnaryOp::Neg if dialect == Dialect::C11Call => {
+                        format!("sce_seam_neg({}, &{C_CALL_DEFINED})", inner.code)
+                    }
                     UnaryOp::Neg => format!("(-{})", inner.code),
                     UnaryOp::Not => format!("(!{})", inner.code),
                     UnaryOp::BitNot => return Err(self.untranslated(node, cond, "`~`")),
@@ -757,14 +886,29 @@ impl<'t> Translator<'t> {
                 // C11 compares no two byte strings, texts or fixed arrays by
                 // `==`, and orders none of them.
                 let whole = matches!(left.shape, Shape::Bytes | Shape::Text | Shape::List(_));
-                let code = match (dialect, op) {
-                    (Dialect::C11, BinOp::StrictEq) if whole => {
-                        c_equal(&left.shape, &left.code, &right.code, 0)
+                // At a call, C11 gives the arithmetic of two integers no value
+                // where it overflows or divides by zero: each is the function
+                // of `sce/seam_call.h` that says so through the flag.
+                let total = match op {
+                    BinOp::Add => Some("sce_seam_add"),
+                    BinOp::Sub => Some("sce_seam_sub"),
+                    BinOp::Mul => Some("sce_seam_mul"),
+                    BinOp::Div => Some("sce_seam_div"),
+                    BinOp::Mod => Some("sce_seam_rem"),
+                    _ => None,
+                };
+                let code = match (dialect.c(), op, total) {
+                    (Some(C::Call), _, Some(function)) => format!(
+                        "{function}({}, {}, &{C_CALL_DEFINED})",
+                        left.code, right.code
+                    ),
+                    (Some(c), BinOp::StrictEq, _) if whole => {
+                        c_equal(&left.shape, &left.code, &right.code, 0, c)
                     }
-                    (Dialect::C11, BinOp::StrictNeq) if whole => {
-                        format!("(!{})", c_equal(&left.shape, &left.code, &right.code, 0))
+                    (Some(c), BinOp::StrictNeq, _) if whole => {
+                        format!("(!{})", c_equal(&left.shape, &left.code, &right.code, 0, c))
                     }
-                    (Dialect::C11, BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq) if whole => {
+                    (Some(_), BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq, _) if whole => {
                         return Err(self.untranslated(
                             node,
                             cond,
@@ -789,7 +933,7 @@ impl<'t> Translator<'t> {
                             "(if {} {{ {} }} else {{ {} }})",
                             condition.code, consequent.code, alternate.code
                         ),
-                        Dialect::C11 => format!(
+                        Dialect::C11 | Dialect::C11Call => format!(
                             "(({}) ? ({}) : ({}))",
                             condition.code, consequent.code, alternate.code
                         ),
