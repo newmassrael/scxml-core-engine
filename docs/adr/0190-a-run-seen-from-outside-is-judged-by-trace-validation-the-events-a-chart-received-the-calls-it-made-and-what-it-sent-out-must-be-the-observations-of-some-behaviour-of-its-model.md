@@ -212,6 +212,19 @@ Next, each its own record or amendment of this one:
 - Events from outside that carry data (the manifest's `outside` names events by name alone, so every event from
   outside carries `UNIT` today), so a `receive` with data can be accepted.
 
+## Amended: an event's data is one value (2026-12-09)
+
+A `<send>` of a `sce-static` document whose `<content>` is no record carries one value as its event's data
+(docs/adr/0086, section 5.2), which docs/adr/0214 (order step 10) brings into the model. The form said data only as the
+fields of a record, so a run that saw such a send could not say what it carried, and a model that carries it would
+refuse every correct run of it. So `data`, of a `receive` and of a `send`, is one value: the object of a record's
+fields where the model's type of the event's data is a record, as before, and otherwise the value that type reads, by
+the rules of D4 (an integer, a boolean, a text, a byte string as an array of integers, the name of an enumeration's
+case). `null` is still no value: an event that carries none leaves `data` out. A call's `arguments` stay the fields
+of a record, since a call's arguments are named. The surface is `pre-release`, so its shape changes without a version
+step (SCE_WIRE_CONTRACTS.md, policy item 1); a run written before reads as it did, since every object it held is still
+a value.
+
 ## Alternatives rejected
 
 - **Version 2 of the run trace, steps made optional.** A run trace with steps left out is not a run seen from
