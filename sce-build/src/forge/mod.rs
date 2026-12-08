@@ -62,6 +62,7 @@ pub(crate) mod field_walk;
 pub mod generator;
 pub mod grammar;
 pub mod grammar_codec;
+pub mod grammar_walk;
 pub mod host_handle;
 pub mod host_invoker_interface;
 pub mod import_source;

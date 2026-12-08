@@ -159,6 +159,11 @@ pub struct TextPlan {
     pub sites: Vec<Site>,
     /// The places the printer refuses a value at (D4), each `notInLanguage`.
     pub refusals: Vec<Refusal>,
+    /// The text each literal is printed as, by its terminal: the text the
+    /// document writes it as, which every point it is expected at reads as
+    /// itself (D2, check 5). A token's terminal has none: its text is its
+    /// value's.
+    pub literals: BTreeMap<u32, String>,
     /// The states of the scanners of the tabulated points, summed.
     pub tabulated_states: usize,
     /// How many points walk with Reps's table.
@@ -2431,6 +2436,18 @@ impl<'g> Analysis<'g> {
             depth: depth[root],
             sites: tree.sites.clone(),
             refusals,
+            literals: self
+                .terminals
+                .iter()
+                .enumerate()
+                .filter(|(_, terminal)| terminal.token.is_none())
+                .map(|(number, terminal)| {
+                    (
+                        number as u32,
+                        String::from_utf8_lossy(&terminal.text).into_owned(),
+                    )
+                })
+                .collect(),
             tabulated_states,
             tabulated,
         })
