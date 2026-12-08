@@ -697,6 +697,15 @@ another follows, is one the receiver's exploration gives (`formal/declaration`),
 that a guarantee of the deployment reads one machine and is no `<sce:possible>`, an
 assumption discharged is an `<sce:always>`, and a guarantee that discharges one is an
 `<sce:always>` over `sent('<destination>', '<event>')` alone (`formal/no-translation`).
+An assumption may tie what comes to what its machine sent by counts of what crossed the
+interface (docs/adr/0214, D12): `cameCount('<event>')` and
+`sentCount('<destination>', '<event>')` in an `<sce:always>`, each compared with a count
+of the other side and nothing else; a guarantee may read them too, and one that
+discharges such an assumption bounds what its machine sent by what had come to it, each
+part a `sentCount()` at most or below a `cameCount()`, joined by `&&` and `||`. A
+count in another form, under `<sce:arrival when="settled"/>` or compared otherwise, a
+guarantee of another shape discharging counts, and an event a count reads that comes
+from two members are refused by name (`formal/no-translation`).
 
 `view` is a read model (docs/adr/0151, D1). Amended by: ADR 0151 (D1, D2, D3, D5, D6,
 D8 and D12, step 2 of its order of work): a view document holds at most one

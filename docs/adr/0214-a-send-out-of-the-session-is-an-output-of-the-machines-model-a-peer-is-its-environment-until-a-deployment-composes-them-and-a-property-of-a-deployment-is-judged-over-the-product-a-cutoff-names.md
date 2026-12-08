@@ -185,7 +185,8 @@ Two things keep this from being silently stronger than it reads.
   (an answer comes only to a question) is a condition over the interface, the outputs as well as the inputs (Abadi
   and Lamport 1995), and it needs the history of the outputs not yet answered, which the last observation alone
   does not hold. The judge of one machine still refuses an assumption that reads the machine, `sent()` included;
-  that form is built with the judge that discharges it (order step 5). A binding's promise (`ordering:`,
+  what crossed the interface is read by counts, which the judge that discharges the assumption reads too (D12, the
+  amendment of 2026-12-09). A binding's promise (`ordering:`,
   `receipt:`, ADR 0169 D3) is read where the channel is modelled, in the product (D6); a machine judged alone is
   not given it, because alone there is no channel.
 
@@ -464,9 +465,9 @@ its machine breaks it alone it is not judged either: the run is one the machine'
 may not, so it is no run the deployment is known to have, and route (b) is what finds a violation. A discharge
 that does not stand fails the judgement whether or not a guarantee rests on it.
 
-*Not built.* An assumption that reads what the machine sent (D3), which a reply to a question needs: the history
-of a wire as a variable of the contract. A guarantee over two machines by composition, which needs the same. The
-discharge as an obligation of the manifest of ADR 0169 D3 (`composition`), keyed by the two documents and the
+*Not built.* A guarantee over two machines by composition, which needs the history of a wire as a variable of
+the contract. (An assumption that reads what the machine sent, which a reply to a question needs, is built by counts
+of what crossed the interface: D12, the amendment of 2026-12-09.) The discharge as an obligation of the manifest of ADR 0169 D3 (`composition`), keyed by the two documents and the
 binding: the judgement is run and reported, and not yet listed there.
 
 **(b) The product at a named cutoff, the cross-check.** D6 to D8. It needs no contract, so it is the first thing to
@@ -585,8 +586,8 @@ of it, refused at that observation with why (ADR 0190, D4).
 5. D6 to D8, route (b): the product of a deployment's machines, its two documents and their judge, for
    `<sce:always>`. *(landed with it)* Then route (a)'s discharge: a judge that reads each machine's properties
    and the discharges the deployment's properties name, and checks that the sender's guarantee implies the
-   receiver's assumption of the event that comes. *(landed)* Left of it: an assumption that reads what the machine
-   sent (D3) and a guarantee over two machines, each of which needs a wire's history in the contract; an assumption
+   receiver's assumption of the event that comes. *(landed)* Left of it: a guarantee over two machines, which needs a
+   wire's history in the contract (an assumption that reads what the machine sent is D12, step 11); an assumption
    of the order events come in or that one comes (D9), which the product judges meanwhile; and the obligation as a
    kind of ADR 0169 D3 (`composition`), keyed by the two documents and the binding.
 6. Progress over a product: the fairness a binding's promise gives a wire, and every form of a guarantee of a
@@ -644,8 +645,9 @@ of it, refused at that observation with why (ADR 0190, D4).
      its end the parent's `done.invoke.<id>`. A document that invokes itself, at any depth, has no finite family and
      is refused by name. *(S20 to S28; landed)*
 12. Left, for a reason of its own:
-   - An assumption that reads what the machine sent (D3) and a guarantee over two machines (D9): a wire's history
-     in the contract.
+   - An assumption that reads what the machine sent (D3), by counts of what crossed the interface, and its discharge
+     (D12, the amendment of 2026-12-09). *(landed)* A guarantee over two machines (D9) is still left: a wire's
+     history in the contract.
 
 ## Amended: a family of sessions (2026-12-09)
 
@@ -985,3 +987,71 @@ said by TLC's account alone, which names actions and variables and no line of a 
   line its `<transition>` is written on in the member's document), a step of a link at the line of the
   `<sce:import>` that brings the link in, with the event it posted or why it posted none, and every other step by
   its member alone. The verdict says it before TLC's account, which it keeps.
+
+## Amendment, 2026-12-09: an assumption that reads what the machine sent (D12)
+
+- Requested by: order step 11. A machine that asks a peer and waits for the answer assumes the answer comes only to
+  a question, once each. D3 refused that assumption, since it reads the machine, and the discharge of D9 reads an
+  assumption of the one event that comes. The number D12 is this record's own, and no decision of ADR 0213.
+- **D12. An assumption ties what comes to what the machine sent by counts of what crossed the interface, and a
+  guarantee that discharges it bounds what its machine sent by what had come to it.** In the condition of an
+  `<sce:always>`:
+  - `cameCount('<event>')` is the number of events of that name that came to the machine: in an assumption, those
+    before the event now coming; in a guarantee, those that had come when the macrostep observed began, the event it
+    took among them;
+  - `sentCount('<destination>', '<event>')` is the number of sends of that event the machine made so far to that
+    destination, named as `sent()` names it (D4).
+
+  The properties module holds them in three history variables, `sentSoFar`, `cameSoFar` and `cameBefore`. Each step
+  of the interpreter counts the sends it tells and, where it begins a macrostep, keeps what had come by then; a send
+  coming due counts what it tells; an arrival is counted after the assumptions read what came before it. Like the
+  observations, they take every step and refuse none.
+- The form. A count is compared, by `<`, `<=`, `>`, `>=`, `===`, `!==`, `==` or `!=`, with a count of the other side
+  of the interface, each the whole of its side. Each other use is refused by what is wrong with it: a count
+  compared with anything else or with one of its own side; one in any form but `<sce:always>`; one under
+  `<sce:arrival when="settled"/>`, which counts no arrivals; one in a map or a constant of a refinement or inside
+  `previous()`; `sentCount()` of a send the machine never makes. `sent()` in an assumption is still refused (D3):
+  what the last observation says is the machine's, and the counts are the interface's.
+- Why the search stays finite. What came is at most the most events that come (`PropMaxOutside`), and a count of
+  what was sent is held at `PropMaxOutside + 1` once past it. Every comparison is with a count of what came, so it
+  reads as it would of the count unheld, and a machine that keeps sending while nothing comes has a finite search,
+  as it had.
+- The discharge, route (a) of D9. A guarantee that discharges an assumption over counts bounds what its machine
+  sent by what had come to it: each part a `sentCount()` at most or below a `cameCount()` (or the same turned
+  around), joined by `&&` and `||`. For each sender the module of the discharges states `Counted<n>x<k>`: for each
+  event the sender's sends bring the receiver, at every value of the counts it reads, where
+  - what came to the receiver of each event it counts, the event now coming with it, is at most what the one member
+    that sends it sent, by the destination those sends name;
+  - what came to the sender of each event its guarantee counts is at most what the one member that sends it sent;
+  - the guarantee holds of the sender's counts,
+
+  the assumption lets the event come. A sender no discharge names a guarantee of is held by the wires alone. Each
+  count ranges from 0 to the number of counts: every comparison is of two counts, or of a count and one past
+  another, so whether it holds depends on how the counts are ordered alone, and every such order is found among
+  those values. An event that two members send the receiver is refused: what came of it is no count of one
+  sender's.
+- Why it is sound: D10, with the interface's history the contract reads (Abadi and Lamport 1995, the composition
+  rule over a history variable). Take the first arrival at a member `R` that breaks an assumption over counts every
+  discharge of which stands, of an event a member `S` sent. Up to it every arrival met the discharged assumptions,
+  so the prefix of each member is a behaviour of it judged alone, and its counts are what crossed its interface.
+  The guarantee of `S` holds at each state of `S` once it has made an observation, since its counts take every
+  step and an `<sce:always>` guarantee is an invariant of the module; inside the first macrostep it holds by the
+  end of that macrostep, which is reached (D10), because what was sent only grows and what had come when the
+  macrostep began does not move inside it. A wire forges and repeats nothing (D6), and a journal gives each entry
+  to a follower once, so what came of an event to a member is at most what its one sender sent, the event now
+  coming with it; and what had come to `S` when its macrostep began is at most what came by then. The counts at
+  that moment meet the premise of `Counted<n>x<k>`, which says the assumption lets the event come: no first such
+  arrival exists. A wire that reorders or drops raises no count, so neither promise of D6 is read. Only a bound of
+  what was sent by what had come keeps holding from where the guarantee is read back to an arrival before it, which
+  is why no other form discharges: a negation, or a bound the other way, may hold at the end of a macrostep and not
+  inside it.
+- Left: a guarantee over two machines by composition, and an assumption of the order events come in or that one
+  comes (D9), which the product judges meanwhile.
+- Tests: `counts_of_what_crossed_the_interface_take_every_step` and
+  `a_count_is_read_compared_with_one_of_the_other_side_alone` (`formal/properties.rs`),
+  `an_assumption_over_counts_is_discharged_by_what_its_sender_sent_and_had_come`,
+  `only_a_bound_of_what_was_sent_by_what_had_come_discharges_counts` and
+  `what_came_of_an_event_is_bounded_by_its_one_sender` (`formal/properties/composition.rs`). The yard's contracts
+  over counts are written inline in the tests, so no fixture changes.
+- Migration: none. A properties document that reads no count is written as it was, and one that reads a count was
+  refused before.
