@@ -24,6 +24,16 @@
 //!   its call, and a send over that same instance within the call is answered
 //!   as backpressure (`forge_link_sends.rs`).
 //!
+//! The link receives into its receive pool, `link_events_rx_pool`
+//! (docs/adr/0111, D2 and D4, amendment of 2026-12-08, order step (d)): each
+//! instance the machine hears on is pumped over a pool of the pool's lending
+//! type, over storage the test holds, and its world writes each datagram where
+//! the pump tells it. Each event is handed on with the index of the slot its
+//! frame was read into, which the frame's delivery holds for the call: under
+//! the drive the machine processes the event within it, and off the drive a
+//! turn's record, a count, views nothing of the slot, so its post copies it
+//! and the slot is the pool's again when the pump returns.
+//!
 //! Each run writes every step the machine takes into the run trace
 //! (`set_trace_port`) and holds it, byte for byte, to the run recorded beside
 //! the document, `link_events_talker.<run>.rust.json`. The C11 machine of the
@@ -53,6 +63,10 @@ mod link_modules {
         include!(concat!(env!("OUT_DIR"), "/link_events_turn_frame.rs"));
     }
     #[allow(clippy::all, unused_imports, dead_code)]
+    pub mod link_events_rx_pool {
+        include!(concat!(env!("OUT_DIR"), "/link_events_rx_pool.rs"));
+    }
+    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
     pub mod link_events_talked {
         include!(concat!(env!("OUT_DIR"), "/link_events_talked.rs"));
     }
@@ -77,11 +91,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use link_modules::link_events_frame::LinkEventsFrame;
+use link_modules::link_events_rx_pool::LinkEventsRxPool;
 use link_modules::link_events_talked::{LinkEventsTalked, LinkEventsTalkedSendError};
 use machine_modules::link_events_talker_sm::{
     LinkEventsTalkerLinkTalked as Talked, LinkEventsTalkerPolicy as Policy, LinkEventsTalkerPost,
     LinkEventsTalkerReceive,
 };
+use sce_link_runtime::gather::LinkFill;
 use sce_link_runtime::link_tx_bodies::CopyingLinkTx;
 use sce_link_runtime::{
     Driver, Link, LinkError, LinkTxBytesFrameMax, LinkTxWorld, RxFrame, TxResult,
@@ -118,21 +134,32 @@ fn carried(wire: &Arc<Mutex<Wire>>) -> Vec<Vec<u8>> {
 struct World {
     hears: Arc<Mutex<Wire>>,
     speaks: Arc<Mutex<Wire>>,
-    current: Vec<u8>,
 }
 
 impl Link for World {
+    /// It hands out no piece of its own: the link is pumped over its receive
+    /// pool, which asks for each datagram by `fill`.
     fn rx(&mut self) -> Option<RxFrame<'_>> {
-        self.current = self
+        None
+    }
+
+    fn poll(&mut self, _deadline_us: u32) {}
+}
+
+impl LinkFill for World {
+    /// The next datagram waiting on the wire the instance reads from, written
+    /// whole where the pump tells it, and answered by its own length.
+    fn fill(&mut self, room: &mut [u8]) -> Option<usize> {
+        let datagram = self
             .hears
             .lock()
             .expect("the wire is not poisoned")
             .waiting
             .pop_front()?;
-        Some(RxFrame::new(&self.current))
+        let kept = datagram.len().min(room.len());
+        room[..kept].copy_from_slice(&datagram[..kept]);
+        Some(datagram.len())
     }
-
-    fn poll(&mut self, _deadline_us: u32) {}
 }
 
 impl LinkTxWorld for World {
@@ -158,11 +185,24 @@ fn instance(hears: &Arc<Mutex<Wire>>, speaks: &Arc<Mutex<Wire>>) -> TalkedLink {
     let driver: Driver<CopyingLinkTx, World> = Driver::new(World {
         hears: Arc::clone(hears),
         speaks: Arc::clone(speaks),
-        current: Vec::new(),
     })
     .expect("the copying body's init is never refused");
     Arc::new(Mutex::new(LinkEventsTalked::new(driver)))
 }
+
+/// Storage the test holds for the receive pool `link_events_rx_pool`: two
+/// slots of 64 bytes, on the pool's alignment of 32.
+#[repr(C, align(32))]
+struct Shelf([u8; 128]);
+
+impl Shelf {
+    fn new() -> Self {
+        Self([0; 128])
+    }
+}
+
+/// The slots of the receive pool over a `Shelf`.
+const SLOTS: usize = 2;
 
 /// The facts of an instance as its host opens it: a datagram link.
 const OPENED: Opened = Opened {
@@ -331,14 +371,21 @@ fn told(trace: &Arc<Mutex<RunTrace>>) -> RunTrace {
 /// docs/adr/0111, D2 and D3: off the drive, over one instance whose wire
 /// loops back, each frame the machine sends is read by the next pump, whose
 /// events are posted and taken at the next step, where the answer is sent.
-/// The conversation is four turns and ends by itself. Turns red if the frame
-/// a send encodes is not one the link's framer and the row's codec read back,
-/// if an answer is made of anything but the turn it answers, or if a posted
-/// row reaches the machine out of the order its pump raised it in.
+/// The conversation is four turns and ends by itself. The pump reads each
+/// frame into a slot of the receive pool and hands its events on with the
+/// slot's index (docs/adr/0111, D4, amendment of 2026-12-08); a turn's record
+/// views nothing of the slot, so its post copies it, and the slot is the
+/// pool's again when the pump returns. Turns red if the frame a send encodes
+/// is not one the link's framer and the row's codec read back, if an answer is
+/// made of anything but the turn it answers, if a posted row reaches the
+/// machine out of the order its pump raised it in, if an event is handed on
+/// with an index the pool does not hold lent, or if a post keeps a slot.
 #[test]
 fn a_machine_talks_to_itself_over_a_wire_that_loops_back_off_the_drive() {
     let looped = wire();
     let link = instance(&looped, &looped);
+    let mut arena = Shelf::new();
+    let pool = LinkEventsRxPool::over(&mut arena.0, SLOTS, 64).expect("two slots of 64 bytes");
     let (mut engine, trace) = started();
     serve(&mut engine, vec![Arc::clone(&link)]);
     let mouth = open(&mut engine);
@@ -347,20 +394,33 @@ fn a_machine_talks_to_itself_over_a_wire_that_loops_back_off_the_drive() {
 
     let inbox = engine.inbox();
     let mut rounds = 0;
+    let mut in_their_slots = 0;
     loop {
-        let raised = link.lock().expect("the instance is not poisoned").pump(
-            0,
-            |received, header: &LinkEventsFrame| {
-                inbox
-                    .post_talked(mouth, received, header)
-                    .expect("the engine is there to take the post");
-            },
-            |_| panic!("every frame holds a row"),
-        );
+        let raised = link
+            .lock()
+            .expect("the instance is not poisoned")
+            .pump_over(
+                &pool,
+                0,
+                |index, received, header: &LinkEventsFrame| {
+                    if pool.lent(index).is_some() {
+                        in_their_slots += 1;
+                    }
+                    inbox
+                        .post_talked(mouth, received, header)
+                        .expect("the engine is there to take the post");
+                },
+                |_| panic!("every frame holds a row"),
+            );
         if raised == 0 {
             break;
         }
         assert_eq!(raised, 2, "a turn and the frame it came in");
+        assert_eq!(
+            pool.free_count(),
+            SLOTS,
+            "a turn's record views nothing of the slot, so its post holds none"
+        );
         rounds += 1;
         engine.step();
     }
@@ -368,6 +428,11 @@ fn a_machine_talks_to_itself_over_a_wire_that_loops_back_off_the_drive() {
         rounds, 4,
         "the machine is quiet after the turn with none left"
     );
+    assert_eq!(
+        in_their_slots, 8,
+        "each event was handed on with the slot its frame's delivery holds"
+    );
+    assert_eq!(pool.ownership_violations(), 0);
     assert_eq!(carried(&looped), TURNS);
     assert_eq!(
         counted(&engine),
@@ -397,15 +462,21 @@ fn a_machine_talks_to_itself_over_a_wire_that_loops_back_off_the_drive() {
 /// event on to be processed within its call; the answer goes out over the
 /// instance the machine speaks over, and the pump reads it before it returns.
 /// The whole conversation runs within the one call, and its steps are those
-/// of the conversation off the drive. Turns red if a row's event under the
-/// drive is put off past the pump's call, if the send a lent row's event
-/// raises reads a field of another frame, or if the answer goes out over the
-/// instance the turn came in on.
+/// of the conversation off the drive. The pump reads each frame into a slot of
+/// the receive pool, and the machine processes each of its events within the
+/// delivery that holds the slot (docs/adr/0111, D4, amendment of 2026-12-08).
+/// Turns red if a row's event under the drive is put off past the pump's call,
+/// if the send a lent row's event raises reads a field of another frame, if
+/// the answer goes out over the instance the turn came in on, if an event is
+/// processed in a slot the pool does not hold lent, or if a slot is kept past
+/// the pump.
 #[test]
 fn a_machine_talks_to_itself_over_crossed_wires_under_the_drive() {
     let (out, back) = (wire(), wire());
     let near = instance(&back, &out);
     let far = instance(&out, &back);
+    let mut arena = Shelf::new();
+    let pool = LinkEventsRxPool::over(&mut arena.0, SLOTS, 64).expect("two slots of 64 bytes");
     let (mut engine, trace) = started();
     serve(&mut engine, vec![Arc::clone(&near), Arc::clone(&far)]);
     let mouth = open(&mut engine);
@@ -415,9 +486,14 @@ fn a_machine_talks_to_itself_over_crossed_wires_under_the_drive() {
     assert_eq!(carried(&out), [TURNS[0]], "the turn `begin` sends");
 
     let mut said_in_the_call = Vec::new();
-    let raised = far.lock().expect("the instance is not poisoned").pump(
+    let mut in_their_slots = 0;
+    let raised = far.lock().expect("the instance is not poisoned").pump_over(
+        &pool,
         0,
-        |received, header: &LinkEventsFrame| {
+        |index, received, header: &LinkEventsFrame| {
+            if pool.lent(index).is_some() {
+                in_their_slots += 1;
+            }
             engine.receive_talked(ear, received, header);
             said_in_the_call.push(counted(&engine).said);
         },
@@ -431,6 +507,15 @@ fn a_machine_talks_to_itself_over_crossed_wires_under_the_drive() {
         said_in_the_call,
         [2, 2, 3, 3, 4, 4, 4, 4],
         "each answer was sent before the pump handed on the next event"
+    );
+    assert_eq!(
+        in_their_slots, 8,
+        "each event was processed in the slot its frame's delivery holds"
+    );
+    assert_eq!(
+        (pool.free_count(), pool.ownership_violations()),
+        (SLOTS, 0),
+        "every slot is the pool's again when the pump returns, each released once"
     );
     assert_eq!(carried(&out), TURNS);
     assert!(
