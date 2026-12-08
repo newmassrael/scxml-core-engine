@@ -4713,7 +4713,9 @@ and PascalCase (what Go exports, and the name of a type). `countMax` and
 `count_max` are two variables to the document and one member,
 `v_count_max`, to a backend that writes snake_case: Python holds one
 variable where the document declared two and says nothing, and the rest
-declare a member twice. A variable `_` is no name at all in camelCase.
+declare a member twice. A host action `__` is no name at all in camelCase
+(a variable's id begins with a letter, §2.15, so each fold of one is a
+name).
 
 The rule is the document language's, and names no backend:
 
@@ -5759,8 +5761,18 @@ naming an enum the document imports — and is read with the same reader,
 so a misspelled type is refused as `validation/invalid-attribute` with
 the types the document could have written. A variable's `<data id>`
 names a field of generated code, so it is held to the code identifier
-grammar of §2.14, as a forge document's is, and two variables of one
-machine to the rule of §2.14.2: `countMax` beside `count_max` is
+grammar of §2.14, as a forge document's is, with one narrowing more: it
+does not begin with `_`. SCXML keeps every name of that shape for the
+system variables of a session (`_event`, `_sessionid`, `_name`,
+`_ioprocessors`, `_x`; W3C SCXML 5.10) and has a `<data>` declare none.
+An expression of the document reads `_event` and `_x` by those names on
+every backend, and the Interpreter's script engine binds them, and what
+it keeps beside them, in the scope a variable is held in. The id is
+refused where the document is read, with the same answer for `check`,
+for every `--language` and for `sce-codegen lower`, as
+`validation/malformed-code-identifier` whose `expected` is `variable
+identifier` (docs/adr/0213). Two variables of one machine are held to
+the rule of §2.14.2: `countMax` beside `count_max` is
 `validation/folded-code-identifier`. A `<data sce:kind>` declares
 a kind, not a variable, and keeps its own rules.
 
@@ -7436,7 +7448,8 @@ the body's own: they mean nothing after the `</foreach>`, and a body's
 expressions read them typed, so `total + v * (i + 1)` is a checked integer
 operation like any other. Each is a name nothing in scope already means (a
 variable, an enum, an imported algorithm, an enclosing loop's variable — a loop
-in a loop takes names of its own), a code identifier (§2.14) that no backend
+in a loop takes names of its own), a name a declared variable's id may be (a
+code identifier, §2.14, that does not begin with `_`) that no backend
 reserves as a keyword and that does not begin `sce_`, which the generated code
 keeps for its own; anything else is `scxml/static-datamodel-rule` on the
 attribute. An `array` that names no list is the same. Over a list of records the
@@ -7546,9 +7559,9 @@ type names (below): `item` is each
 value, `sce:key` (which may be left out) its key and `index`, which may be left
 out, its position from 0, a `uint32` (docs/adr/0108, D5). Over a set `item` is
 each key, and `sce:key` is refused, as it is over a list. The key is held to the
-rules the item and the index keep (a code identifier no backend reserves, not
-beginning `sce_`, meaning nothing in scope, apart from the item's and the
-index's names), and is read and never written; a record key or value is a
+rules the item and the index keep (a name a variable's id may be, which no
+backend reserves, not beginning `sce_`, meaning nothing in scope, apart from
+the item's and the index's names), and is read and never written; a record key or value is a
 closed record of its schema, read typed and handed whole as a loop's record item
 is. The walk is of the map as it was when the loop began, as a list's is, so a
 body that writes the map writes the machine's map and not the walk.
@@ -10403,10 +10416,13 @@ scope holds a `$`, which no id does (`$SceStatic`, `$SceTurn`, the bindings of
 the functions a lowered statement is written in), so no variable is refused or
 hidden for being named as one of them; the `<data>` that installs the library
 takes an id the document writes nowhere, `SceStaticInstalled` unless the
-document writes that (docs/adr/0213, D11). The names ECMAScript and the SCXML
-processor themselves put in the scope (`Math`, `String`, `In`, `_event`) are
-not yet apart from a variable's: a document that names a variable as one of
-them is lowered, and is not held to what the generated backends do with it. An
+document writes that (docs/adr/0213, D11). What the SCXML processor binds
+there for itself begins with `_` (`_event`, `_sessionid`, `_name`,
+`_ioprocessors`, `_x`), which no variable's id does (§2.15). The names
+ECMAScript puts in the scope (`Math`, `String`, the words it reserves) and
+`In` are not yet apart from a variable's: a document that names a variable as
+one of them is lowered, and is not held to what the generated backends do with
+it. An
 integer is an ECMAScript Number where a Number holds it
 exactly, up to ±2^53, and a BigInt where it does not, so one value is always one
 JavaScript value and `===` between two integers is the comparison the document

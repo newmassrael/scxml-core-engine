@@ -8207,8 +8207,14 @@ impl<'a> Judge<'a> {
             if name.is_empty() {
                 continue;
             }
-            let why = if !crate::scxml_identifier::is_code_identifier(name) {
-                Some("a name the generated code can spell: a letter or `_`, then letters, digits or `_`")
+            // A loop's variable is held to what a declared one is
+            // (`scxml_identifier::Grammar::VariableIdentifier`): a name that
+            // begins with `_` is SCXML's, for the system variables.
+            let why = if !crate::scxml_identifier::is_variable_identifier(name) {
+                Some(
+                    "a name a variable can take: a letter, then letters, digits or `_` (SCXML \
+                     keeps a name that begins with `_` for the system variables of a session)",
+                )
             } else if name.starts_with("sce_") {
                 Some(
                     "a name that does not begin `sce_`, which the generated code keeps for its own",

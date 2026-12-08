@@ -139,8 +139,17 @@ fn a_loop_variable_is_a_name_nothing_in_scope_already_means() {
 fn a_loop_variable_is_a_name_the_generated_code_can_declare() {
     refused(
         r#"<foreach array="picked" item="a-b"/>"#,
-        "a name the generated code can spell",
+        "a name a variable can take",
     );
+    // A loop's variable is held to what a declared one is: a name that begins
+    // with `_` is SCXML's, for the system variables of a session
+    // (docs/adr/0213, D11).
+    for written in [r#"item="_v""#, r#"item="v" index="_i""#] {
+        refused(
+            &format!(r#"<foreach array="picked" {written}/>"#),
+            "SCXML keeps a name that begins with `_` for the system variables",
+        );
+    }
     refused(
         r#"<foreach array="picked" item="sce_v"/>"#,
         "does not begin `sce_`",

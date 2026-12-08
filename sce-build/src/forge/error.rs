@@ -1124,10 +1124,13 @@ pub enum ValidationError {
     /// expression language. Raised by
     /// [`crate::scxml_identifier::reject_malformed`]; that module's header
     /// states which attributes are covered.
+    ///
+    /// A variable of a `datamodel="sce-static"` statechart is held to a
+    /// narrower production (`scxml_identifier::Grammar::VariableIdentifier`),
+    /// and the message states that one's rule.
     #[error(
-        "<{element} {attr}=\"{value}\">: '{token}' is not a valid {expected} \
-         — a name the generated code spells starts with an ASCII letter or \
-         '_' and continues with ASCII letters, digits or '_'"
+        "{}",
+        malformed_code_identifier_message(element, attr, value, token, expected)
     )]
     MalformedCodeIdentifier {
         element: String,
@@ -7338,6 +7341,29 @@ pub enum ValidationError {
         event: String,
         detail: String,
     },
+}
+
+/// [`ValidationError::MalformedCodeIdentifier`]'s message: the token, the
+/// production it is not, and that production's rule. A variable of a
+/// `datamodel="sce-static"` statechart has a rule of its own, a code
+/// identifier that does not begin with `_`, and an id refused only for its
+/// first character is told that, not the rule it kept.
+fn malformed_code_identifier_message(
+    element: &str,
+    attr: &str,
+    value: &str,
+    token: &str,
+    expected: &str,
+) -> String {
+    let rule = if expected == crate::scxml_identifier::VARIABLE_IDENTIFIER {
+        "a variable of a datamodel=\"sce-static\" document starts with an ASCII letter and \
+         continues with ASCII letters, digits or '_': SCXML keeps a name that starts with '_' \
+         for the system variables of a session"
+    } else {
+        "a name the generated code spells starts with an ASCII letter or '_' and continues \
+         with ASCII letters, digits or '_'"
+    };
+    format!("<{element} {attr}=\"{value}\">: '{token}' is not a valid {expected} — {rule}")
 }
 
 /// [`ValidationError::ReservedCodeIdentifier`]'s message. Names the spelling
