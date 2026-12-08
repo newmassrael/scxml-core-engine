@@ -2165,6 +2165,66 @@ pub enum DiagnosticCode {
     #[serde(rename = "view/assigned")]
     ViewAssigned,
 
+    // ── docs/adr/0165, D1, D3 and D6: a graph a statechart declares over two
+    //    of its tables, and the statements that read it. Each is decided where
+    //    the document is read, before anything is generated.
+    /// `nodes` or `edges` of a graph names no map or set variable of the
+    /// document. `actual` is what the attribute names.
+    #[serde(rename = "graph/table-not-map")]
+    GraphTableNotMap,
+    /// `tail` or `head` of a graph is no value of the key type of its
+    /// `nodes`. `expected` is that type and `actual` the expression.
+    #[serde(rename = "graph/endpoint-type-mismatch")]
+    GraphEndpointTypeMismatch,
+    /// The `weight` of a graph is of no unsigned integer type. `actual` is
+    /// the expression.
+    #[serde(rename = "graph/weight-not-unsigned-integer")]
+    GraphWeightNotUnsignedInteger,
+    /// An expression a statement over a graph reads, `tail`, `head`,
+    /// `weight` or its roots, is not one the build proves total
+    /// (docs/adr/0133, D1). `actual` is the expression.
+    #[serde(rename = "graph/expression-may-fail")]
+    GraphExpressionMayFail,
+    /// Two graphs of one document share an id. `actual` is the id.
+    #[serde(rename = "graph/duplicate-graph")]
+    GraphDuplicateGraph,
+    /// A statement names no graph of the document (D3). `actual` is the id
+    /// it names.
+    #[serde(rename = "graph/unknown-graph")]
+    GraphUnknownGraph,
+    /// The roots of a statement are neither a vertex nor a set of vertices
+    /// of its graph (D2). `expected` is the key type and `actual` the roots.
+    #[serde(rename = "graph/roots-type-mismatch")]
+    GraphRootsTypeMismatch,
+    /// A result is a variable of another type than its statement writes
+    /// (D3 and D6). `expected` is the type written and `actual` the variable.
+    #[serde(rename = "graph/result-type-mismatch")]
+    GraphResultTypeMismatch,
+    /// The bound of a result is below the bound of its graph's `nodes`
+    /// (D6). `expected` is the bound of the nodes and `actual` the result's.
+    #[serde(rename = "graph/result-bound-below-nodes")]
+    GraphResultBoundBelowNodes,
+    /// A result names no variable of the document that holds its bound
+    /// (D3). `actual` is what it names.
+    #[serde(rename = "graph/result-target")]
+    GraphResultTarget,
+    /// A result is a variable its own statement reads, or another result
+    /// of it (D3). `actual` is the variable.
+    #[serde(rename = "graph/result-aliases-input")]
+    GraphResultAliasesInput,
+    /// A search names no result (D3). `actual` is absent: nothing written
+    /// is wrong.
+    #[serde(rename = "graph/no-result")]
+    GraphNoResult,
+    /// `<sce:shortest-paths>` over a graph that declares no `weight` (D3).
+    /// `actual` is the graph's id.
+    #[serde(rename = "graph/unweighted")]
+    GraphUnweighted,
+    /// A label of a search may pass the type that holds it (D6). `actual`
+    /// is absent: the refusal is about two bounds together.
+    #[serde(rename = "graph/label-may-overflow")]
+    GraphLabelMayOverflow,
+
     // ── docs/adr/0164, D2 and D3: an inductive document and the uses of its
     //    members. Each is decided by the documents a build reads, before
     //    anything is generated.
@@ -5117,6 +5177,20 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ViewBackendUnsupported,
         ViewBindingMismatch,
         ViewAssigned,
+        GraphTableNotMap,
+        GraphEndpointTypeMismatch,
+        GraphWeightNotUnsignedInteger,
+        GraphExpressionMayFail,
+        GraphDuplicateGraph,
+        GraphUnknownGraph,
+        GraphRootsTypeMismatch,
+        GraphResultTypeMismatch,
+        GraphResultBoundBelowNodes,
+        GraphResultTarget,
+        GraphResultAliasesInput,
+        GraphNoResult,
+        GraphUnweighted,
+        GraphLabelMayOverflow,
         InductiveMemberNotRecursive,
         InductiveUninhabited,
         InductiveMemberNameTaken,
@@ -5732,6 +5806,20 @@ impl DiagnosticCode {
             ViewTableWithoutVisibility | ViewViewerMismatch => Some("ADR 0151 D6"),
             ViewBackendUnsupported => Some("ADR 0151 D11"),
             ViewBindingMismatch | ViewAssigned => Some("ADR 0151 D9"),
+            GraphTableNotMap
+            | GraphEndpointTypeMismatch
+            | GraphWeightNotUnsignedInteger
+            | GraphExpressionMayFail
+            | GraphDuplicateGraph => Some("ADR 0165 D1"),
+            GraphRootsTypeMismatch => Some("ADR 0165 D2"),
+            GraphUnknownGraph
+            | GraphResultTypeMismatch
+            | GraphResultTarget
+            | GraphResultAliasesInput
+            | GraphNoResult
+            | GraphUnweighted => Some("ADR 0165 D3"),
+            GraphResultBoundBelowNodes
+            | GraphLabelMayOverflow => Some("ADR 0165 D6"),
             ViewParameterUnused => Some("ADR 0194 D1"),
             ViewParameterNotKeyed | ViewParameterTypeMismatch => Some("ADR 0194 D2"),
             ViewPageMismatch => Some("ADR 0194 D4"),
@@ -7547,6 +7635,20 @@ impl DiagnosticCode {
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned
+            | GraphTableNotMap
+            | GraphEndpointTypeMismatch
+            | GraphWeightNotUnsignedInteger
+            | GraphExpressionMayFail
+            | GraphDuplicateGraph
+            | GraphUnknownGraph
+            | GraphRootsTypeMismatch
+            | GraphResultTypeMismatch
+            | GraphResultBoundBelowNodes
+            | GraphResultTarget
+            | GraphResultAliasesInput
+            | GraphNoResult
+            | GraphUnweighted
+            | GraphLabelMayOverflow
             | InductiveMemberNotRecursive
             | InductiveUninhabited
             | InductiveMemberNameTaken
@@ -8043,6 +8145,20 @@ impl DiagnosticCode {
             ViewBackendUnsupported => "view/backend-unsupported",
             ViewBindingMismatch => "view/binding-mismatch",
             ViewAssigned => "view/assigned",
+            GraphTableNotMap => "graph/table-not-map",
+            GraphEndpointTypeMismatch => "graph/endpoint-type-mismatch",
+            GraphWeightNotUnsignedInteger => "graph/weight-not-unsigned-integer",
+            GraphExpressionMayFail => "graph/expression-may-fail",
+            GraphDuplicateGraph => "graph/duplicate-graph",
+            GraphUnknownGraph => "graph/unknown-graph",
+            GraphRootsTypeMismatch => "graph/roots-type-mismatch",
+            GraphResultTypeMismatch => "graph/result-type-mismatch",
+            GraphResultBoundBelowNodes => "graph/result-bound-below-nodes",
+            GraphResultTarget => "graph/result-target",
+            GraphResultAliasesInput => "graph/result-aliases-input",
+            GraphNoResult => "graph/no-result",
+            GraphUnweighted => "graph/unweighted",
+            GraphLabelMayOverflow => "graph/label-may-overflow",
             InductiveMemberNotRecursive => "inductive/member-not-recursive",
             InductiveUninhabited => "inductive/uninhabited",
             InductiveMemberNameTaken => "inductive/member-name-taken",
@@ -10689,6 +10805,161 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 value.clone(),
                 site.clone(),
             ],
+        },
+        // ── docs/adr/0165: the refusals of a graph and of the statements over
+        //    it. Each repair is the author's (a table, a type, a bound, a
+        //    name), so none carries a `Fix`; the type or the bound a place must
+        //    have is `expected`, and what was written `actual`.
+        ValidationError::GraphTableNotMap { graph, attr, name, found: _ } => DiagnosticPayload {
+            code: DiagnosticCode::GraphTableNotMap,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(name.clone()),
+            fix: None,
+            key_fragments: vec![graph.clone(), attr.clone(), name.clone()],
+        },
+        ValidationError::GraphEndpointTypeMismatch {
+            graph,
+            attr,
+            expr,
+            expected,
+            found: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::GraphEndpointTypeMismatch,
+            stage: Stage::Validation,
+            expected: Some(vec![expected.clone()]),
+            actual: Some(expr.clone()),
+            fix: None,
+            key_fragments: vec![graph.clone(), attr.clone(), expr.clone()],
+        },
+        ValidationError::GraphWeightNotUnsignedInteger {
+            graph,
+            expr,
+            found: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::GraphWeightNotUnsignedInteger,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(expr.clone()),
+            fix: None,
+            key_fragments: vec![graph.clone(), expr.clone()],
+        },
+        ValidationError::GraphExpressionMayFail { at, expr, why: _ } => DiagnosticPayload {
+            code: DiagnosticCode::GraphExpressionMayFail,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(expr.clone()),
+            fix: None,
+            key_fragments: vec![at.clone(), expr.clone()],
+        },
+        ValidationError::GraphDuplicateGraph { graph } => DiagnosticPayload {
+            code: DiagnosticCode::GraphDuplicateGraph,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(graph.clone()),
+            fix: None,
+            key_fragments: vec![graph.clone()],
+        },
+        ValidationError::GraphUnknownGraph { statement, graph, declared: _ } => DiagnosticPayload {
+            code: DiagnosticCode::GraphUnknownGraph,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(graph.clone()),
+            fix: None,
+            key_fragments: vec![statement.clone(), graph.clone()],
+        },
+        ValidationError::GraphRootsTypeMismatch {
+            statement,
+            graph,
+            roots,
+            expected,
+            found: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::GraphRootsTypeMismatch,
+            stage: Stage::Validation,
+            expected: Some(vec![expected.clone()]),
+            actual: Some(roots.clone()),
+            fix: None,
+            key_fragments: vec![statement.clone(), graph.clone(), roots.clone()],
+        },
+        ValidationError::GraphResultTypeMismatch {
+            statement,
+            result,
+            variable,
+            expected,
+            found: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::GraphResultTypeMismatch,
+            stage: Stage::Validation,
+            expected: Some(vec![expected.clone()]),
+            actual: Some(variable.clone()),
+            fix: None,
+            key_fragments: vec![statement.clone(), result.clone(), variable.clone()],
+        },
+        ValidationError::GraphResultBoundBelowNodes {
+            statement,
+            result,
+            variable,
+            bound,
+            nodes: _,
+            nodes_bound,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::GraphResultBoundBelowNodes,
+            stage: Stage::Validation,
+            expected: Some(vec![nodes_bound.clone()]),
+            actual: Some(bound.clone()),
+            fix: None,
+            key_fragments: vec![statement.clone(), result.clone(), variable.clone()],
+        },
+        ValidationError::GraphResultTarget {
+            statement,
+            result,
+            variable,
+            why: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::GraphResultTarget,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(variable.clone()),
+            fix: None,
+            key_fragments: vec![statement.clone(), result.clone(), variable.clone()],
+        },
+        ValidationError::GraphResultAliasesInput {
+            statement,
+            result,
+            variable,
+            why: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::GraphResultAliasesInput,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(variable.clone()),
+            fix: None,
+            key_fragments: vec![statement.clone(), result.clone(), variable.clone()],
+        },
+        ValidationError::GraphNoResult { statement, graph, results: _ } => DiagnosticPayload {
+            code: DiagnosticCode::GraphNoResult,
+            stage: Stage::Validation,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![statement.clone(), graph.clone()],
+        },
+        ValidationError::GraphUnweighted { graph } => DiagnosticPayload {
+            code: DiagnosticCode::GraphUnweighted,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(graph.clone()),
+            fix: None,
+            key_fragments: vec![graph.clone()],
+        },
+        ValidationError::GraphLabelMayOverflow { graph, what, why: _ } => DiagnosticPayload {
+            code: DiagnosticCode::GraphLabelMayOverflow,
+            stage: Stage::Validation,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![graph.clone(), what.clone()],
         },
         // docs/adr/0108, D1: the type as written is `actual`; which key a
         // table is found by is the author's choice, so neither `expected` nor
@@ -21301,6 +21572,179 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:6006866522573204","code":"view/assigned","stage":"validation","spec":"ADR 0151 D9","message":"<assign> location=\"board.total\" in the <onentry> of state 's': writes 'board', a variable that holds a view, whose value is the query of the tables it binds wherever it is read (docs/adr/0151, D9): write the tables","actual":"board.total"}"#,
             ),
             (
+                // A table of a graph that is no map or set (docs/adr/0165, D1): what the
+                // attribute names is `actual`.
+                "forge/graph-table-not-map",
+                ValidationError::GraphTableNotMap {
+                    graph: "net".into(),
+                    attr: "nodes".into(),
+                    name: "origin".into(),
+                    found: "'origin' is a variable of `uint32`".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:772d7500322709f3","code":"graph/table-not-map","stage":"validation","spec":"ADR 0165 D1","message":"<sce:graph id=\"net\"> nodes=\"origin\": 'origin' is a variable of `uint32`; a graph reads two tables, each a map or a set variable of the document (docs/adr/0165, D1)","actual":"origin"}"#,
+            ),
+            (
+                // An end of an arc of another type than the vertices (docs/adr/0165,
+                // D1): the key type is `expected`, the expression `actual`.
+                "forge/graph-endpoint-type-mismatch",
+                ValidationError::GraphEndpointTypeMismatch {
+                    graph: "net".into(),
+                    attr: "tail".into(),
+                    expr: "row.name".into(),
+                    expected: "uint32".into(),
+                    found: "a value of `string[8]`".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:8bb082513d4bd503","code":"graph/endpoint-type-mismatch","stage":"validation","spec":"ADR 0165 D1","message":"<sce:graph id=\"net\"> tail=\"row.name\": it is a value of `string[8]`, and an end of an arc is a value of `uint32`, the key type of the graph's nodes (docs/adr/0165, D1)","expected":["uint32"],"actual":"row.name"}"#,
+            ),
+            (
+                // A weight of no unsigned integer type (docs/adr/0165, D1).
+                "forge/graph-weight-not-unsigned-integer",
+                ValidationError::GraphWeightNotUnsignedInteger {
+                    graph: "net".into(),
+                    expr: "row.delta".into(),
+                    found: "a value of `int32`".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:770be29168da7eb9","code":"graph/weight-not-unsigned-integer","stage":"validation","spec":"ADR 0165 D1","message":"<sce:graph id=\"net\"> weight=\"row.delta\": it is a value of `int32`, and a weight is a value of an unsigned integer type, so that no arc lowers a label (docs/adr/0165, D1 and D2)","actual":"row.delta"}"#,
+            ),
+            (
+                // An expression a statement over a graph reads that the build does
+                // not prove total (docs/adr/0165, D1).
+                "forge/graph-expression-may-fail",
+                ValidationError::GraphExpressionMayFail {
+                    at: "<sce:graph id=\"net\"> weight".into(),
+                    expr: "row.weight + 1".into(),
+                    why: "the integer operation `row.weight + 1` may leave its type".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:b9a8c596b023981a","code":"graph/expression-may-fail","stage":"validation","spec":"ADR 0165 D1","message":"<sce:graph id=\"net\"> weight=\"row.weight + 1\" may fail: the integer operation `row.weight + 1` may leave its type; a statement over a graph that failed halfway would leave a result half written, so each expression it reads is one the build proves total (docs/adr/0165, D1 and D3)","actual":"row.weight + 1"}"#,
+            ),
+            (
+                // Two graphs of one id (docs/adr/0165, D1).
+                "forge/graph-duplicate-graph",
+                ValidationError::GraphDuplicateGraph {
+                    graph: "net".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:3b446ba7e36e8aad","code":"graph/duplicate-graph","stage":"validation","spec":"ADR 0165 D1","message":"<sce:graph id=\"net\">: the document declares a graph of this id already, and a statement names its graph by an id only one has (docs/adr/0165, D1)","actual":"net"}"#,
+            ),
+            (
+                // A statement over a graph the document does not declare
+                // (docs/adr/0165, D3).
+                "forge/graph-unknown-graph",
+                ValidationError::GraphUnknownGraph {
+                    statement: "sce:reach".into(),
+                    graph: "mesh".into(),
+                    declared: "the graph 'net'".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:4e33b6b0f977466b","code":"graph/unknown-graph","stage":"validation","spec":"ADR 0165 D3","message":"<sce:reach graph=\"mesh\">: names no graph of the document, which declares the graph 'net' (docs/adr/0165, D3)","actual":"mesh"}"#,
+            ),
+            (
+                // Roots that are neither a vertex nor a set of vertices
+                // (docs/adr/0165, D2).
+                "forge/graph-roots-type-mismatch",
+                ValidationError::GraphRootsTypeMismatch {
+                    statement: "sce:reach".into(),
+                    graph: "net".into(),
+                    roots: "label".into(),
+                    expected: "uint32".into(),
+                    found: "a value of `string[8]`".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:414788c919cb2384","code":"graph/roots-type-mismatch","stage":"validation","spec":"ADR 0165 D2","message":"<sce:reach graph=\"net\" roots=\"label\">: the roots are a value of `string[8]`, and a statement's roots are a vertex of its graph, a value of `uint32`, or a set of it (docs/adr/0165, D2)","expected":["uint32"],"actual":"label"}"#,
+            ),
+            (
+                // A result of another type than its statement writes
+                // (docs/adr/0165, D3).
+                "forge/graph-result-type-mismatch",
+                ValidationError::GraphResultTypeMismatch {
+                    statement: "sce:reach".into(),
+                    result: "reached".into(),
+                    variable: "hops".into(),
+                    expected: "a `set<uint32>`".into(),
+                    found: "map<uint32, uint32>[8]".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:de4d16ccaf04a9b1","code":"graph/result-type-mismatch","stage":"validation","spec":"ADR 0165 D3","message":"<sce:reach reached=\"hops\">: 'hops' is a variable of `map<uint32, uint32>[8]`, and the statement writes a `set<uint32>` there (docs/adr/0165, D3)","expected":["a `set<uint32>`"],"actual":"hops"}"#,
+            ),
+            (
+                // A result that may not hold every vertex (docs/adr/0165, D6): the
+                // bound of the nodes is `expected`, the result's `actual`.
+                "forge/graph-result-bound-below-nodes",
+                ValidationError::GraphResultBoundBelowNodes {
+                    statement: "sce:reach".into(),
+                    result: "reached".into(),
+                    variable: "seen".into(),
+                    bound: "4".into(),
+                    nodes: "routers".into(),
+                    nodes_bound: "routers_max=8".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:a2c5e86cf3f92617","code":"graph/result-bound-below-nodes","stage":"validation","spec":"ADR 0165 D6","message":"<sce:reach reached=\"seen\">: 'seen' holds at most 4 and the graph's nodes 'routers' at most routers_max=8; a result holds an entry for every vertex, so its bound is at least that of the nodes (docs/adr/0165, D6)","expected":["routers_max=8"],"actual":"4"}"#,
+            ),
+            (
+                // A result that names no variable of the document (docs/adr/0165,
+                // D3).
+                "forge/graph-result-target",
+                ValidationError::GraphResultTarget {
+                    statement: "sce:reach".into(),
+                    result: "reached".into(),
+                    variable: "trees[origin]".into(),
+                    why: "`trees[origin]` is a place inside a variable".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:641b27098409134e","code":"graph/result-target","stage":"validation","spec":"ADR 0165 D3","message":"<sce:reach reached=\"trees[origin]\">: `trees[origin]` is a place inside a variable; a result is written whole to a variable of the document, which holds its bound (docs/adr/0165, D3)","actual":"trees[origin]"}"#,
+            ),
+            (
+                // A result its own statement reads (docs/adr/0165, D3).
+                "forge/graph-result-aliases-input",
+                ValidationError::GraphResultAliasesInput {
+                    statement: "sce:reach".into(),
+                    result: "reached".into(),
+                    variable: "routers".into(),
+                    why: "the nodes of the graph 'net'".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:b9ac95e090ef385b","code":"graph/result-aliases-input","stage":"validation","spec":"ADR 0165 D3","message":"<sce:reach reached=\"routers\">: 'routers' is the nodes of the graph 'net'; a result is emptied and written whole when its statement ends, so it is nothing the statement reads and no other result of it (docs/adr/0165, D3)","actual":"routers"}"#,
+            ),
+            (
+                // A search that names no result (docs/adr/0165, D3): `actual` is
+                // absent, since nothing written is wrong.
+                "forge/graph-no-result",
+                ValidationError::GraphNoResult {
+                    statement: "sce:breadth-first".into(),
+                    graph: "net".into(),
+                    results: "hops, parent, first or via".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:2d3e98421230ec4f","code":"graph/no-result","stage":"validation","spec":"ADR 0165 D3","message":"<sce:breadth-first graph=\"net\">: names no result, and a search writes what it names and nothing else: name hops, parent, first or via (docs/adr/0165, D3)"}"#,
+            ),
+            (
+                // A shortest-paths search over a graph of no weight (docs/adr/0165,
+                // D3).
+                "forge/graph-unweighted",
+                ValidationError::GraphUnweighted {
+                    graph: "net".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:577348f2cc959caf","code":"graph/unweighted","stage":"validation","spec":"ADR 0165 D3","message":"<sce:shortest-paths graph=\"net\">: the graph declares no weight, and <sce:breadth-first> is the one spelling of a search whose arcs weigh alike (docs/adr/0165, D3)","actual":"net"}"#,
+            ),
+            (
+                // A label that may pass its type (docs/adr/0165, D6): `actual` is
+                // absent, since the refusal is about two bounds together.
+                "forge/graph-label-may-overflow",
+                ValidationError::GraphLabelMayOverflow {
+                    graph: "net".into(),
+                    what: "a distance".into(),
+                    why: "a path of at most 4095 arcs, each of a weight of at most 18446744073709551615, may weigh more than a uint64 holds, and no backend holds a wider distance yet".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:08df1a80cb30490d","code":"graph/label-may-overflow","stage":"validation","spec":"ADR 0165 D6","message":"<sce:shortest-paths graph=\"net\">: a distance may pass its type: a path of at most 4095 arcs, each of a weight of at most 18446744073709551615, may weigh more than a uint64 holds, and no backend holds a wider distance yet (docs/adr/0165, D6)"}"#,
+            ),
+            (
                 "forge/view-backend-unsupported",
                 GenerateError::ViewBackendUnsupported {
                     view: "board".into(),
@@ -26957,6 +27401,20 @@ mod tests {
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned
+            | GraphTableNotMap
+            | GraphEndpointTypeMismatch
+            | GraphWeightNotUnsignedInteger
+            | GraphExpressionMayFail
+            | GraphDuplicateGraph
+            | GraphUnknownGraph
+            | GraphRootsTypeMismatch
+            | GraphResultTypeMismatch
+            | GraphResultBoundBelowNodes
+            | GraphResultTarget
+            | GraphResultAliasesInput
+            | GraphNoResult
+            | GraphUnweighted
+            | GraphLabelMayOverflow
             // docs/adr/0164, D2 and D3: each repair is the author's choice of a
             // field, a case, a name or a bound, and none is offered.
             | InductiveMemberNotRecursive
@@ -27794,6 +28252,20 @@ mod tests {
                 | ViewBackendUnsupported
                 | ViewBindingMismatch
                 | ViewAssigned
+                | GraphTableNotMap
+                | GraphEndpointTypeMismatch
+                | GraphWeightNotUnsignedInteger
+                | GraphExpressionMayFail
+                | GraphDuplicateGraph
+                | GraphUnknownGraph
+                | GraphRootsTypeMismatch
+                | GraphResultTypeMismatch
+                | GraphResultBoundBelowNodes
+                | GraphResultTarget
+                | GraphResultAliasesInput
+                | GraphNoResult
+                | GraphUnweighted
+                | GraphLabelMayOverflow
                 | InductiveMemberNotRecursive
                 | InductiveUninhabited
                 | InductiveMemberNameTaken
@@ -27818,9 +28290,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            695,
+            709,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 695 distinct variants to match the DiagnosticCode \
+             expected 709 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -29116,6 +29588,20 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned
+            | GraphTableNotMap
+            | GraphEndpointTypeMismatch
+            | GraphWeightNotUnsignedInteger
+            | GraphExpressionMayFail
+            | GraphDuplicateGraph
+            | GraphUnknownGraph
+            | GraphRootsTypeMismatch
+            | GraphResultTypeMismatch
+            | GraphResultBoundBelowNodes
+            | GraphResultTarget
+            | GraphResultAliasesInput
+            | GraphNoResult
+            | GraphUnweighted
+            | GraphLabelMayOverflow
             // docs/adr/0164: placed on the member or the use the refusal is
             // about, through `Located`; no scenario raises one yet.
             | InductiveMemberNotRecursive

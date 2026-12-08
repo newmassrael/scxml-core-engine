@@ -17,12 +17,28 @@
 //!   writes takes.
 //! - **The refusal of a lane that lowers none** ([`unlowered`]), by the
 //!   element's name (docs/adr/0165, D7).
+//! - **The names an entry is read by** ([`ENTRY_KEY`], [`ENTRY_ROW`]) and the
+//!   standard enum of an order's outcome ([`ORDER_OUTCOME_DOCUMENT`]).
 
 use crate::forge::error::GenerateError;
 use crate::model::{Action, GraphDecl, SCXMLModel};
 
 /// The local name of the element that declares a graph, `<sce:graph>`.
 pub const GRAPH_ELEMENT: &str = "graph";
+
+/// The name an expression of a graph, its `tail`, `head` or `weight`, reads
+/// the key of an entry of its `edges` by (docs/adr/0165, D1).
+pub const ENTRY_KEY: &str = "key";
+
+/// The name an expression of a graph reads the value of an entry of its
+/// `edges` by, where `edges` is a map; a set's entry has none.
+pub const ENTRY_ROW: &str = "row";
+
+/// The standard enum a `<sce:topological-order>` writes its `outcome` as
+/// (docs/adr/0165, D3): `acyclic` where the order took every vertex, `cyclic`
+/// where a cycle kept some from it. Imported as any enum is, as a map's
+/// outcomes are ([`crate::forge::static_datamodel::PUT_OUTCOME_DOCUMENT`]).
+pub const ORDER_OUTCOME_DOCUMENT: &str = "sce:std/graph/order_outcome.scxml";
 
 /// Whether `id` may name a graph (docs/adr/0165, D1): an ASCII letter or
 /// `_`, then ASCII letters, digits or `_`, the pattern the grammar gives the

@@ -13687,7 +13687,7 @@ and its decode refuses a frame whose gate selects the other.
   (`xml/schema-validation`), and by the parser where the grammar does not run
   (`validation/attribute-rule-violated`).
 
-## Appendix — `DiagnosticCode` index (695 codes)
+## Appendix — `DiagnosticCode` index (709 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -14050,6 +14050,20 @@ Codes that the author can avoid by writing a better SCXML /
 | `view/backend-unsupported` | Generate |
 | `view/binding-mismatch` | Validation |
 | `view/assigned` | Validation |
+| `graph/table-not-map` | Validation |
+| `graph/endpoint-type-mismatch` | Validation |
+| `graph/weight-not-unsigned-integer` | Validation |
+| `graph/expression-may-fail` | Validation |
+| `graph/duplicate-graph` | Validation |
+| `graph/unknown-graph` | Validation |
+| `graph/roots-type-mismatch` | Validation |
+| `graph/result-type-mismatch` | Validation |
+| `graph/result-bound-below-nodes` | Validation |
+| `graph/result-target` | Validation |
+| `graph/result-aliases-input` | Validation |
+| `graph/no-result` | Validation |
+| `graph/unweighted` | Validation |
+| `graph/label-may-overflow` | Validation |
 | `inductive/member-not-recursive` | Validation |
 | `inductive/uninhabited` | Validation |
 | `inductive/member-name-taken` | Validation |

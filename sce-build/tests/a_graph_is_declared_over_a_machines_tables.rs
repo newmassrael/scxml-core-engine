@@ -6,8 +6,11 @@
 //! root, and five statements read it and write named variables whole (D3). The
 //! declaration and each statement reach the model, the page and the page's
 //! reader as the document wrote them; what the grammar cannot state is refused
-//! where the element is read.
+//! where the element is read, and what the types and the bounds do not prove
+//! is refused where the document is judged, each by a code of its own
+//! (`graph/*`).
 
+use sce_build::forge::diagnostic::SingleDiagnostic;
 use sce_build::forge::error::{ForgeError, ValidationError, XmlError};
 use sce_build::forge::graph::{ResultRole, Search};
 use sce_build::forge::model::ForgeDocument;
@@ -572,4 +575,421 @@ fn a_statement_keeps_its_word_in_every_shape_and_lexicon() {
             );
         }
     }
+}
+
+/// Variables beside [`TABLES`] that the refusals below name: a text and a set
+/// of texts, which are no vertex of a graph over numbers; a signed number; a
+/// set too small to hold every router; a table of maps; and a map whose values
+/// are 64-bit weights.
+const MORE: &str = r#"<data id="label" sce:type="string[8]" expr="''"/>
+    <data id="names" sce:type="set&lt;string[8]&gt;[routers_max=8]"/>
+    <data id="delta" sce:type="int32" expr="0"/>
+    <data id="few" sce:type="set&lt;uint32&gt;[4]"/>
+    <data id="trees" sce:type="map&lt;uint32, map&lt;uint32, uint64&gt;[routers_max=8]&gt;[routers_max=8]"/>
+    <data id="heavy" sce:type="map&lt;uint32, uint64&gt;[links_max=16]"/>"#;
+
+/// The code the judge refuses the document of `graphs` and `statements`
+/// with, over [`TABLES`] and [`MORE`], and what the refusal says.
+fn refused_as(graphs: &str, statements: &str) -> (&'static str, String) {
+    let tables = format!("{TABLES}\n    {MORE}");
+    let error = refusal("sce-static", &tables, graphs, statements);
+    (error.diagnostic_payload().code.as_str(), error.to_string())
+}
+
+/// The document of `graphs` and `statements` over [`TABLES`] and [`MORE`] is
+/// judged and accepted.
+fn accepted(graphs: &str, statements: &str) {
+    let tables = format!("{TABLES}\n    {MORE}");
+    if let Err(refused) = SCXMLParser::new().parse_string(
+        &document("sce-static", &tables, graphs, statements),
+        "routes",
+    ) {
+        panic!(
+            "the document is accepted:\n{graphs}\n{statements}\n{:?}",
+            refused.error
+        );
+    }
+}
+
+/// Each of `cases`, graphs and statements, is refused with `code`, its
+/// message holding the words beside it.
+fn each_is_refused_as(code: &str, cases: &[(&str, &str, &str)]) {
+    for (graphs, statements, words) in cases {
+        let (refused, message) = refused_as(graphs, statements);
+        assert_eq!(refused, code, "{graphs}\n{statements}\n{message}");
+        assert!(
+            message.contains(words),
+            "the refusal of\n{graphs}\n{statements}\nsays `{words}`: {message}"
+        );
+    }
+}
+
+/// A graph over [`TABLES`]' routers and links with the attributes `rest`.
+fn graph_with(rest: &str) -> String {
+    format!(r#"<sce:graph id="odd" nodes="routers" edges="links" {rest}/>"#)
+}
+
+/// docs/adr/0165, D1: `nodes` and `edges` name maps or sets of the document.
+#[test]
+fn a_graph_over_what_is_no_map_or_set_is_refused() {
+    each_is_refused_as(
+        "graph/table-not-map",
+        &[
+            (
+                r#"<sce:graph id="odd" nodes="origin" edges="links" tail="key" head="row"/>"#,
+                "",
+                "'origin' is a variable of `uint32`",
+            ),
+            (
+                r#"<sce:graph id="odd" nodes="routers" edges="ring" tail="key" head="key"/>"#,
+                "",
+                "edges=\"ring\"",
+            ),
+            (
+                r#"<sce:graph id="odd" nodes="nowhere" edges="links" tail="key" head="row"/>"#,
+                "",
+                "'nowhere' names no variable of the document",
+            ),
+        ],
+    );
+}
+
+/// docs/adr/0165, D1: `tail` and `head` are of the key type of `nodes`.
+#[test]
+fn an_end_of_an_arc_that_is_no_vertex_is_refused() {
+    each_is_refused_as(
+        "graph/endpoint-type-mismatch",
+        &[
+            (
+                graph_with(r#"tail="key" head="row == 1""#).as_str(),
+                "",
+                "head=\"row == 1\"",
+            ),
+            (
+                graph_with(r#"tail="label" head="row""#).as_str(),
+                "",
+                "the key type of the graph's nodes",
+            ),
+            (
+                r#"<sce:graph id="odd" nodes="names" edges="links" tail="key" head="row"/>"#,
+                "",
+                "tail=\"key\"",
+            ),
+        ],
+    );
+}
+
+/// docs/adr/0165, D1 and D2: a weight is of an unsigned integer type.
+#[test]
+fn a_weight_that_is_no_unsigned_integer_is_refused() {
+    each_is_refused_as(
+        "graph/weight-not-unsigned-integer",
+        &[
+            (
+                graph_with(r#"tail="key" head="row" weight="delta""#).as_str(),
+                "",
+                "weight=\"delta\"",
+            ),
+            (
+                graph_with(r#"tail="key" head="row" weight="row == 1""#).as_str(),
+                "",
+                "a weight is a value of an unsigned integer type",
+            ),
+        ],
+    );
+}
+
+/// docs/adr/0165, D1 and D3; docs/adr/0133, D1: each expression a statement
+/// reads is one the build proves total, since a statement holds no error path.
+#[test]
+fn an_expression_of_a_graph_that_may_fail_is_refused() {
+    each_is_refused_as(
+        "graph/expression-may-fail",
+        &[
+            (
+                graph_with(r#"tail="key + 1" head="row""#).as_str(),
+                "",
+                "<sce:graph id=\"odd\"> tail=\"key + 1\" may fail",
+            ),
+            (
+                graph_with(r#"tail="key" head="row" weight="row / key""#).as_str(),
+                "",
+                "weight=\"row / key\" may fail",
+            ),
+            (
+                GRAPHS,
+                r#"<sce:reach graph="net" roots="origin + 1" reached="seen"/>"#,
+                "<sce:reach graph=\"net\"> roots=\"origin + 1\" may fail",
+            ),
+        ],
+    );
+}
+
+/// docs/adr/0165, D1: a graph's id is unique among the document's graphs.
+#[test]
+fn a_second_graph_of_one_id_is_refused() {
+    each_is_refused_as(
+        "graph/duplicate-graph",
+        &[(
+            r#"<sce:graph id="net" nodes="routers" edges="links" tail="key" head="row"/>
+  <sce:graph id="net" nodes="routers" edges="links" tail="row" head="key"/>"#,
+            "",
+            "<sce:graph id=\"net\">",
+        )],
+    );
+}
+
+/// docs/adr/0165, D3: a statement names a graph of the document.
+#[test]
+fn a_statement_over_no_graph_of_the_document_is_refused() {
+    each_is_refused_as(
+        "graph/unknown-graph",
+        &[
+            (
+                GRAPHS,
+                r#"<sce:reach graph="nowhere" roots="origin" reached="seen"/>"#,
+                "declares the graphs 'net', 'mesh'",
+            ),
+            (
+                "",
+                r#"<sce:prune graph="net" roots="origin"/>"#,
+                "declares no graph",
+            ),
+        ],
+    );
+}
+
+/// docs/adr/0165, D2: roots are a vertex or a set of vertices.
+#[test]
+fn roots_that_are_no_vertex_and_no_set_of_them_are_refused() {
+    each_is_refused_as(
+        "graph/roots-type-mismatch",
+        &[
+            (
+                GRAPHS,
+                r#"<sce:reach graph="net" roots="label" reached="seen"/>"#,
+                "roots=\"label\"",
+            ),
+            (
+                GRAPHS,
+                r#"<sce:reach graph="net" roots="names" reached="seen"/>"#,
+                "the roots are a variable of `set<string[8]>",
+            ),
+            (
+                GRAPHS,
+                r#"<sce:reach graph="net" roots="hops" reached="seen"/>"#,
+                "or a set of it",
+            ),
+            (
+                GRAPHS,
+                r#"<sce:reach graph="net" roots="ring" reached="seen"/>"#,
+                "the roots are a variable of `list<uint32>",
+            ),
+        ],
+    );
+    accepted(
+        GRAPHS,
+        r#"<sce:breadth-first graph="mesh" roots="seen" hops="hops"/>
+      <sce:breadth-first graph="mesh" roots="7" hops="hops"/>"#,
+    );
+}
+
+/// docs/adr/0165, D3 and D6: each result is a variable of the type its
+/// statement writes.
+#[test]
+fn a_result_of_another_type_than_its_statement_writes_is_refused() {
+    each_is_refused_as(
+        "graph/result-type-mismatch",
+        &[
+            (
+                GRAPHS,
+                r#"<sce:reach graph="net" roots="origin" reached="hops"/>"#,
+                "the statement writes a `set<uint32>` there",
+            ),
+            (
+                GRAPHS,
+                r#"<sce:shortest-paths graph="net" roots="origin" distance="hops"/>"#,
+                "the statement writes a `map<uint32, uint64>` there",
+            ),
+            (
+                GRAPHS,
+                r#"<sce:breadth-first graph="mesh" roots="origin" hops="cost"/>"#,
+                "the statement writes a `map<uint32, uint32>` there",
+            ),
+            (
+                GRAPHS,
+                r#"<sce:topological-order graph="net" cycle="seen"/>"#,
+                "the statement writes a `list<uint32>` there",
+            ),
+            (
+                GRAPHS,
+                r#"<sce:topological-order graph="net" outcome="dropped"/>"#,
+                "sce:std/graph/order_outcome.scxml",
+            ),
+            (
+                GRAPHS,
+                r#"<sce:prune graph="net" roots="origin" removed="delta"/>"#,
+                "the statement writes a `uint32` there",
+            ),
+        ],
+    );
+}
+
+/// docs/adr/0165, D6: a result holds an entry for every vertex, so its bound
+/// is at least the bound of the graph's nodes.
+#[test]
+fn a_result_whose_bound_is_below_its_graphs_nodes_is_refused() {
+    each_is_refused_as(
+        "graph/result-bound-below-nodes",
+        &[(
+            GRAPHS,
+            r#"<sce:reach graph="net" roots="origin" reached="few"/>"#,
+            "'few' holds at most 4 and the graph's nodes 'routers' at most routers_max=8",
+        )],
+    );
+    // A graph over the smaller set is held by it, and by a larger one.
+    accepted(
+        r#"<sce:graph id="small" nodes="few" edges="links" tail="key" head="row"/>"#,
+        r#"<sce:reach graph="small" roots="origin" reached="seen"/>"#,
+    );
+}
+
+/// docs/adr/0165, D3: a result is written whole to a variable of the
+/// document.
+#[test]
+fn a_result_that_names_no_variable_of_the_document_is_refused() {
+    each_is_refused_as(
+        "graph/result-target",
+        &[
+            (
+                GRAPHS,
+                r#"<sce:reach graph="net" roots="origin" reached="nowhere"/>"#,
+                "`nowhere` names no variable of the document",
+            ),
+            (
+                GRAPHS,
+                r#"<sce:shortest-paths graph="net" roots="origin" distance="trees[origin]"/>"#,
+                "`trees[origin]` is a place inside a variable",
+            ),
+            (
+                GRAPHS,
+                r#"<foreach array="routers" item="start">
+        <sce:reach graph="net" roots="start" reached="start"/>
+      </foreach>"#,
+                "`start` is bound by a <foreach>",
+            ),
+        ],
+    );
+}
+
+/// docs/adr/0165, D3: a result is nothing its statement reads, and no other
+/// result of it.
+#[test]
+fn a_result_its_own_statement_reads_is_refused() {
+    each_is_refused_as(
+        "graph/result-aliases-input",
+        &[
+            (
+                GRAPHS,
+                r#"<sce:reach graph="net" roots="origin" reached="routers"/>"#,
+                "'routers' is the nodes of the graph 'net'",
+            ),
+            (
+                r#"<sce:graph id="tree" nodes="up" edges="up" tail="row" head="key"/>"#,
+                r#"<sce:breadth-first graph="tree" roots="origin" parent="up"/>"#,
+                "'up' is the nodes of the graph 'tree'",
+            ),
+            (
+                GRAPHS,
+                r#"<sce:prune graph="net" roots="dropped" removed="dropped"/>"#,
+                "read by the roots of the statement, `dropped`",
+            ),
+            (
+                graph_with(r#"tail="origin" head="row""#).as_str(),
+                r#"<sce:prune graph="odd" roots="1" removed="origin"/>"#,
+                "read by the tail of the graph 'odd', `origin`",
+            ),
+            (
+                GRAPHS,
+                r#"<sce:breadth-first graph="mesh" roots="origin" parent="up" first="up"/>"#,
+                "the statement's `parent` too",
+            ),
+        ],
+    );
+}
+
+/// docs/adr/0165, D3: a search names a result; a prune, whose effect is on its
+/// graph's tables, need name none.
+#[test]
+fn a_search_that_names_no_result_is_refused() {
+    each_is_refused_as(
+        "graph/no-result",
+        &[
+            (
+                GRAPHS,
+                r#"<sce:breadth-first graph="mesh" roots="origin"/>"#,
+                "name hops, parent, first or via",
+            ),
+            (
+                GRAPHS,
+                r#"<sce:topological-order graph="net"/>"#,
+                "name rank, cycle or outcome",
+            ),
+        ],
+    );
+    accepted(GRAPHS, r#"<sce:prune graph="net" roots="origin"/>"#);
+}
+
+/// docs/adr/0165, D3: a shortest-paths search reads a weight.
+#[test]
+fn a_shortest_paths_search_over_a_graph_of_no_weight_is_refused() {
+    each_is_refused_as(
+        "graph/unweighted",
+        &[(
+            GRAPHS,
+            r#"<sce:shortest-paths graph="mesh" roots="origin" distance="cost"/>"#,
+            "<sce:shortest-paths graph=\"mesh\">",
+        )],
+    );
+}
+
+/// docs/adr/0165, D6: a distance is the sum of at most one arc fewer than the
+/// bound of the vertices, each of at most the largest weight the build proves,
+/// and is refused where that may pass its type. A weight of 32 bits over the
+/// same vertices always fits, and the tree of a search, which is written as
+/// keys, is asked nothing of the sum.
+#[test]
+fn a_distance_that_may_pass_its_type_is_refused() {
+    let far = r#"<sce:graph id="far" nodes="routers" edges="heavy" tail="key" head="key"
+             weight="row"/>"#;
+    each_is_refused_as(
+        "graph/label-may-overflow",
+        &[(
+            far,
+            r#"<sce:shortest-paths graph="far" roots="origin" distance="cost"/>"#,
+            "a path of at most 7 arcs, each of a weight of at most 18446744073709551615",
+        )],
+    );
+    accepted(
+        far,
+        r#"<sce:shortest-paths graph="far" roots="origin" parent="up" first="hop"/>"#,
+    );
+    accepted(
+        r#"<sce:graph id="near" nodes="routers" edges="links" tail="key" head="row"
+             weight="row"/>"#,
+        r#"<sce:shortest-paths graph="near" roots="origin" distance="cost" parent="up"/>"#,
+    );
+}
+
+/// The committed machine of the router's table names every construct at once,
+/// over records, and is judged and accepted whole.
+#[test]
+fn the_router_fixture_is_judged_and_accepted() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/graph_machine/router_table.scxml");
+    let model = SCXMLParser::new()
+        .parse_file(path.to_str().expect("a utf-8 path"))
+        .unwrap_or_else(|e| panic!("the router's table is accepted: {:?}", e.error));
+    let ids: Vec<&str> = model.graphs.iter().map(|graph| graph.id.as_str()).collect();
+    assert_eq!(ids, ["net", "mesh", "family"]);
 }

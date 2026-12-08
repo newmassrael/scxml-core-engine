@@ -2092,6 +2092,233 @@ pub enum ValidationError {
         site: String,
     },
 
+    /// docs/adr/0165, D1: `nodes` or `edges` of a graph names no map or set
+    /// variable of the document. `attr` is the attribute, `name` what it
+    /// names (the record's `actual`), and `found` what that is: no variable,
+    /// or a variable of another type. No fix: which tables a graph reads is the
+    /// author's.
+    ///
+    /// Wire code: `graph/table-not-map`.
+    #[error(
+        "<sce:graph id=\"{graph}\"> {attr}=\"{name}\": {found}; a graph reads two tables, each a \
+         map or a set variable of the document (docs/adr/0165, D1)"
+    )]
+    GraphTableNotMap {
+        graph: String,
+        attr: String,
+        name: String,
+        found: String,
+    },
+
+    /// docs/adr/0165, D1: `tail` or `head` of a graph is no value of the key
+    /// type of its `nodes`. `expr` is the expression as written (the record's
+    /// `actual`), `expected` the key type (its `expected`) and `found` what
+    /// the expression is.
+    ///
+    /// Wire code: `graph/endpoint-type-mismatch`.
+    #[error(
+        "<sce:graph id=\"{graph}\"> {attr}=\"{expr}\": it is {found}, and an end of an arc is a \
+         value of `{expected}`, the key type of the graph's nodes (docs/adr/0165, D1)"
+    )]
+    GraphEndpointTypeMismatch {
+        graph: String,
+        attr: String,
+        expr: String,
+        expected: String,
+        found: String,
+    },
+
+    /// docs/adr/0165, D1 and D2: the `weight` of a graph is of no unsigned
+    /// integer type. `expr` is the expression as written (the record's
+    /// `actual`) and `found` what it is.
+    ///
+    /// Wire code: `graph/weight-not-unsigned-integer`.
+    #[error(
+        "<sce:graph id=\"{graph}\"> weight=\"{expr}\": it is {found}, and a weight is a value of \
+         an unsigned integer type, so that no arc lowers a label (docs/adr/0165, D1 and D2)"
+    )]
+    GraphWeightNotUnsignedInteger {
+        graph: String,
+        expr: String,
+        found: String,
+    },
+
+    /// docs/adr/0165, D1; docs/adr/0133, D1: `tail`, `head` or `weight` of a
+    /// graph, or the roots of a statement over one, is not an expression the
+    /// build proves total. `at` is the element and the attribute it is written
+    /// in, `expr` the expression (the record's `actual`) and `why` what may
+    /// fail.
+    ///
+    /// Wire code: `graph/expression-may-fail`.
+    #[error(
+        "{at}=\"{expr}\" may fail: {why}; a statement over a graph that failed halfway would \
+         leave a result half written, so each expression it reads is one the build proves total \
+         (docs/adr/0165, D1 and D3)"
+    )]
+    GraphExpressionMayFail {
+        at: String,
+        expr: String,
+        why: String,
+    },
+
+    /// docs/adr/0165, D1: two graphs of one document share an `id`. `graph`
+    /// is the id (the record's `actual`).
+    ///
+    /// Wire code: `graph/duplicate-graph`.
+    #[error(
+        "<sce:graph id=\"{graph}\">: the document declares a graph of this id already, and a \
+         statement names its graph by an id only one has (docs/adr/0165, D1)"
+    )]
+    GraphDuplicateGraph { graph: String },
+
+    /// docs/adr/0165, D3: a statement names no graph of the document.
+    /// `statement` is the element (`sce:reach`), `graph` the id it names
+    /// (the record's `actual`) and `declared` the graphs there are.
+    ///
+    /// Wire code: `graph/unknown-graph`.
+    #[error(
+        "<{statement} graph=\"{graph}\">: names no graph of the document, which declares \
+         {declared} (docs/adr/0165, D3)"
+    )]
+    GraphUnknownGraph {
+        statement: String,
+        graph: String,
+        declared: String,
+    },
+
+    /// docs/adr/0165, D2 and D3: the roots of a statement are neither a vertex
+    /// nor a set of vertices of its graph. `roots` is the expression as
+    /// written (the record's `actual`), `expected` the key type of the
+    /// graph's `nodes` (its `expected`) and `found` what the roots are.
+    ///
+    /// Wire code: `graph/roots-type-mismatch`.
+    #[error(
+        "<{statement} graph=\"{graph}\" roots=\"{roots}\">: the roots are {found}, and a \
+         statement's roots are a vertex of its graph, a value of `{expected}`, or a set of it \
+         (docs/adr/0165, D2)"
+    )]
+    GraphRootsTypeMismatch {
+        statement: String,
+        graph: String,
+        roots: String,
+        expected: String,
+        found: String,
+    },
+
+    /// docs/adr/0165, D3 and D6: a result of a statement is a variable of
+    /// another type than its statement writes. `result` is the attribute,
+    /// `variable` the variable it names (the record's `actual`), `expected`
+    /// the type written (its `expected`) and `found` the variable's.
+    ///
+    /// Wire code: `graph/result-type-mismatch`.
+    #[error(
+        "<{statement} {result}=\"{variable}\">: '{variable}' is a variable of `{found}`, and \
+         the statement writes {expected} there (docs/adr/0165, D3)"
+    )]
+    GraphResultTypeMismatch {
+        statement: String,
+        result: String,
+        variable: String,
+        expected: String,
+        found: String,
+    },
+
+    /// docs/adr/0165, D6: the bound of a result is below the bound of its
+    /// graph's `nodes`, so a search may reach more vertices than the result
+    /// holds. `bound` is the result's bound as written (the record's
+    /// `actual`), `nodes` the table and `nodes_bound` its bound (the record's
+    /// `expected`).
+    ///
+    /// Wire code: `graph/result-bound-below-nodes`.
+    #[error(
+        "<{statement} {result}=\"{variable}\">: '{variable}' holds at most {bound} and the \
+         graph's nodes '{nodes}' at most {nodes_bound}; a result holds an entry for every vertex, \
+         so its bound is at least that of the nodes (docs/adr/0165, D6)"
+    )]
+    GraphResultBoundBelowNodes {
+        statement: String,
+        result: String,
+        variable: String,
+        bound: String,
+        nodes: String,
+        nodes_bound: String,
+    },
+
+    /// docs/adr/0165, D3: a result names no variable of the document that
+    /// holds its bound: a place inside a variable, a name a loop binds, or a
+    /// name the document does not declare. `variable` is what it names (the
+    /// record's `actual`) and `why` what that is.
+    ///
+    /// Wire code: `graph/result-target`.
+    #[error(
+        "<{statement} {result}=\"{variable}\">: {why}; a result is written whole to a variable \
+         of the document, which holds its bound (docs/adr/0165, D3)"
+    )]
+    GraphResultTarget {
+        statement: String,
+        result: String,
+        variable: String,
+        why: String,
+    },
+
+    /// docs/adr/0165, D3: a result is a variable its statement reads: a table
+    /// of its graph, a variable its roots or its graph's `tail`, `head` or
+    /// `weight` read, or the variable of another result of the statement.
+    /// `variable` is the variable (the record's `actual`) and `why` which of
+    /// them it is.
+    ///
+    /// Wire code: `graph/result-aliases-input`.
+    #[error(
+        "<{statement} {result}=\"{variable}\">: '{variable}' is {why}; a result is emptied and \
+         written whole when its statement ends, so it is nothing the statement reads and no \
+         other result of it (docs/adr/0165, D3)"
+    )]
+    GraphResultAliasesInput {
+        statement: String,
+        result: String,
+        variable: String,
+        why: String,
+    },
+
+    /// docs/adr/0165, D3: a search names no result, and so writes nothing.
+    /// `results` lists the results its statement may name.
+    ///
+    /// Wire code: `graph/no-result`.
+    #[error(
+        "<{statement} graph=\"{graph}\">: names no result, and a search writes what it names \
+         and nothing else: name {results} (docs/adr/0165, D3)"
+    )]
+    GraphNoResult {
+        statement: String,
+        graph: String,
+        results: String,
+    },
+
+    /// docs/adr/0165, D3: `<sce:shortest-paths>` over a graph that declares no
+    /// `weight`. `graph` is the graph's id (the record's `actual`).
+    ///
+    /// Wire code: `graph/unweighted`.
+    #[error(
+        "<sce:shortest-paths graph=\"{graph}\">: the graph declares no weight, and \
+         <sce:breadth-first> is the one spelling of a search whose arcs weigh alike \
+         (docs/adr/0165, D3)"
+    )]
+    GraphUnweighted { graph: String },
+
+    /// docs/adr/0165, D6: a label of a search over a graph may pass the type
+    /// that holds it. `what` names the label and `why` the bounds that let it.
+    ///
+    /// Wire code: `graph/label-may-overflow`.
+    #[error(
+        "<sce:shortest-paths graph=\"{graph}\">: {what} may pass its type: {why} \
+         (docs/adr/0165, D6)"
+    )]
+    GraphLabelMayOverflow {
+        graph: String,
+        what: String,
+        why: String,
+    },
+
     /// docs/adr/0108, D1: a map or a set whose key is no key — a float, an
     /// optional, a union, a list, a map or a set, or a record one of whose
     /// fields, through every record a field names, is none. `value` is the

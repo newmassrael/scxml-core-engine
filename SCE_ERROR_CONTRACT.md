@@ -909,6 +909,20 @@ references against a real document and drift silently.
 | `grammar/terminals-overlap` | `validation` | no | ADR 0163 D2 |
 | `grammar/tokens-merge` | `validation` | no | ADR 0163 D2 |
 | `grammar/unbound-token` | `validation` | no | ADR 0163 D2 |
+| `graph/duplicate-graph` | `validation` | no | ADR 0165 D1 |
+| `graph/endpoint-type-mismatch` | `validation` | no | ADR 0165 D1 |
+| `graph/expression-may-fail` | `validation` | no | ADR 0165 D1 |
+| `graph/label-may-overflow` | `validation` | no | ADR 0165 D6 |
+| `graph/no-result` | `validation` | no | ADR 0165 D3 |
+| `graph/result-aliases-input` | `validation` | no | ADR 0165 D3 |
+| `graph/result-bound-below-nodes` | `validation` | no | ADR 0165 D6 |
+| `graph/result-target` | `validation` | no | ADR 0165 D3 |
+| `graph/result-type-mismatch` | `validation` | no | ADR 0165 D3 |
+| `graph/roots-type-mismatch` | `validation` | no | ADR 0165 D2 |
+| `graph/table-not-map` | `validation` | no | ADR 0165 D1 |
+| `graph/unknown-graph` | `validation` | no | ADR 0165 D3 |
+| `graph/unweighted` | `validation` | no | ADR 0165 D3 |
+| `graph/weight-not-unsigned-integer` | `validation` | no | ADR 0165 D1 |
 | `import/file-not-found` | `import` | no |  |
 | `import/kind-mismatch` | `import` | `replace_with` |  |
 | `import/not-forge` | `import` | no |  |
