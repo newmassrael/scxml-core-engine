@@ -57,7 +57,7 @@ fn an_interpreter_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested
     let text = installed("algorithm_shape_extent.scxml");
     holds(
         &text,
-        "SceStatic.algorithms.algorithm_shape_extent = function (shape) { ",
+        "$SceStatic.algorithms.algorithm_shape_extent = function (shape) { ",
     );
     // The tag is the declared name of the case's variant, as a value of the
     // tag's enum is.
@@ -85,13 +85,13 @@ fn an_interpreter_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested
 #[test]
 fn an_interpreter_algorithm_reads_walks_and_builds_a_list_of_unions() {
     let at = installed("algorithm_shape_at.scxml");
-    holds(&at, "var picked = SceStatic.at(shapes, at);");
+    holds(&at, "var picked = $SceStatic.at(shapes, at);");
     holds(&at, "picked.radius");
     let widest = installed("algorithm_shapes_widest.scxml");
-    holds(&widest, "var shape = shapes[__i0];");
+    holds(&widest, "var shape = shapes[$i0];");
     holds(&widest, "if (shape.kind === 'rect')");
     let kept = installed("algorithm_shapes_kept.scxml");
-    holds(&kept, "kept = SceStatic.append(kept, 8, shape);");
+    holds(&kept, "kept = $SceStatic.append(kept, 8, shape);");
 }
 
 /// Pinned by the `UnionVar` arm of `Body::statement` and the union names
@@ -101,7 +101,7 @@ fn an_interpreter_algorithm_returns_a_union_it_was_given_or_built() {
     let text = installed("algorithm_shape_grown.scxml");
     holds(
         &text,
-        "SceStatic.algorithms.algorithm_shape_grown = function (shape, radius) { ",
+        "$SceStatic.algorithms.algorithm_shape_grown = function (shape, radius) { ",
     );
     holds(&text, "if (shape.kind !== 'dot') { return shape; }");
     // The case's object: the tag beside the fields of its record.
@@ -206,7 +206,7 @@ fn a_statechart_calls_an_algorithm_that_holds_a_union_of_its_own() {
         .unwrap_or_else(|| panic!("the library is installed:\n{out}"));
     holds(
         installer,
-        "SceStatic.algorithms.probe_shape = function (radius) { var built = {'kind': \
+        "$SceStatic.algorithms.probe_shape = function (radius) { var built = {'kind': \
          'circle', 'radius': radius}; if (built.kind === 'circle') { return built.radius; } \
          return 0; };",
     );

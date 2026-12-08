@@ -80,7 +80,7 @@ fn the_interpreter_lowers_a_list_of_records_that_hold_a_list() {
                 panic!("the Interpreter lowers a list of records that hold a list: {refusal:?}")
             });
     assert!(
-        lowered.contains("SceStatic.append(rows, 2, "),
+        lowered.contains("$SceStatic.append(rows, 2, "),
         "the append is no assignment of the list written again:\n{lowered}"
     );
     let document = roxmltree::Document::parse(&lowered).expect("the lowered document is XML");

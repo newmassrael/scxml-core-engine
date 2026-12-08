@@ -120,7 +120,7 @@ pub enum ExprTarget {
     /// backends" does not start to require it.
     ///
     /// Every integer is a JavaScript Number. A checked operation is the
-    /// runtime library's (`SceStatic.<type>.<helper>`), which computes exactly
+    /// runtime library's (`$SceStatic.<type>.<helper>`), which computes exactly
     /// and hands back a Number only when it is a safe integer.
     Js,
 }
@@ -173,7 +173,7 @@ impl ExprTarget {
         match self {
             // Go: `optional.Of[T]` of the Go forge runtime ([`go_optional`]).
             ExprTarget::Go => true,
-            // The Interpreter: `null`, and `SceStatic.otherwise` / `mapPresent`.
+            // The Interpreter: `null`, and `$SceStatic.otherwise` / `mapPresent`.
             ExprTarget::Js => true,
             // Python: `Optional[T]`, `None` absent ([`python_optional`]).
             ExprTarget::Python => true,
@@ -652,7 +652,7 @@ fn lower_at(
     }
     // SCE_FORGE.md §3.4.1, "The width of a shift": a shift whose count is not
     // known below its width is the total shift, or a checked one. The
-    // Interpreter's library settles every shift itself (`SceStatic.U8.shl`).
+    // Interpreter's library settles every shift itself (`$SceStatic.U8.shl`).
     if !matches!(target, ExprTarget::Js) {
         settle_shifts(&mut ast, ctx, expr);
     }
@@ -15922,7 +15922,7 @@ const PYTHON_COALESCE_IS_A_CALL: &str =
 //
 // * Every integer is a Number while a Number holds it exactly, and a BigInt
 //   past that. A checked operation is the runtime library's
-//   (`SceStatic.<I|U><bits>.<helper>`), which computes exactly and hands back a
+//   (`$SceStatic.<I|U><bits>.<helper>`), which computes exactly and hands back a
 //   Number where it is a safe integer, a BigInt where it is not, and throws
 //   where the type does not hold it — the failure the generated backends record
 //   (docs/SCE_ACCEPTED_SUBSET.md §2.15). One value has one form, so `===`
@@ -19248,7 +19248,7 @@ mod tests {
         // The Interpreter's library takes the width from the operation.
         let js = landed(source, ExprTarget::Js, u64t);
         assert!(
-            js.contains("SceStatic.U64.or(prev, SceStatic.U64.shl(1, m))"),
+            js.contains("$SceStatic.U64.or(prev, $SceStatic.U64.shl(1, m))"),
             "{js}"
         );
     }
@@ -21853,8 +21853,8 @@ mod tests {
             ),
             (
                 ExprTarget::Js,
-                "SceStatic.U32.max(now, last)",
-                "SceStatic.I32.min(delta, bias)",
+                "$SceStatic.U32.max(now, last)",
+                "$SceStatic.I32.min(delta, bias)",
             ),
             (
                 ExprTarget::Rust,
@@ -21909,8 +21909,8 @@ mod tests {
             ),
             (
                 ExprTarget::Js,
-                "SceStatic.U32.wrappingSub(now, last)",
-                "SceStatic.I32.saturatingNeg(delta)",
+                "$SceStatic.U32.wrappingSub(now, last)",
+                "$SceStatic.I32.saturatingNeg(delta)",
             ),
             (
                 ExprTarget::Rust,
@@ -22109,12 +22109,15 @@ mod tests {
     /// would pass 255 throws where a bare `+` would write 256.
     #[test]
     fn js_checks_an_integer_operation_at_its_own_width() {
-        assert_eq!(js("level + 3"), "SceStatic.U8.add(level, 3)");
-        assert_eq!(js("delta - 1"), "SceStatic.I32.sub(delta, 1)");
-        assert_eq!(js("wide * 2"), "SceStatic.out(SceStatic.U64.mul(wide, 2))");
-        assert_eq!(js("delta / 2"), "SceStatic.I32.div(delta, 2)");
-        assert_eq!(js("delta % 2"), "SceStatic.I32.rem(delta, 2)");
-        assert_eq!(js("-delta"), "SceStatic.I32.neg(delta)");
+        assert_eq!(js("level + 3"), "$SceStatic.U8.add(level, 3)");
+        assert_eq!(js("delta - 1"), "$SceStatic.I32.sub(delta, 1)");
+        assert_eq!(
+            js("wide * 2"),
+            "$SceStatic.out($SceStatic.U64.mul(wide, 2))"
+        );
+        assert_eq!(js("delta / 2"), "$SceStatic.I32.div(delta, 2)");
+        assert_eq!(js("delta % 2"), "$SceStatic.I32.rem(delta, 2)");
+        assert_eq!(js("-delta"), "$SceStatic.I32.neg(delta)");
     }
 
     /// A width the library does not implement is refused at build time; the
@@ -22142,7 +22145,7 @@ mod tests {
     fn js_checks_a_nested_operation_at_every_node() {
         assert_eq!(
             js("(level + 1) * 2"),
-            "SceStatic.U8.mul(SceStatic.U8.add(level, 1), 2)"
+            "$SceStatic.U8.mul($SceStatic.U8.add(level, 1), 2)"
         );
     }
 
@@ -22177,7 +22180,7 @@ mod tests {
         assert!(fails, "a divisor that can be 0: {text}");
         let (text, fails) = statechart("level + 3", ExprTarget::Js, int(false, 8));
         assert!(fails, "{text}");
-        assert_eq!(text, "SceStatic.U8.add(level, 3)");
+        assert_eq!(text, "$SceStatic.U8.add(level, 3)");
     }
 
     /// An operation the declared types prove has no failure in it: Rust prints
@@ -22196,7 +22199,7 @@ mod tests {
         let (text, fails) = statechart("level / 2 + 1", ExprTarget::Js, int(false, 8));
         assert!(!fails, "{text}");
         assert!(
-            text.contains("Math.trunc(level / 2)") && !text.contains("SceStatic.U8."),
+            text.contains("Math.trunc(level / 2)") && !text.contains("$SceStatic.U8."),
             "{text}"
         );
         let (text, fails) = statechart("level / 2 + 1", ExprTarget::C, int(false, 8));
@@ -22317,8 +22320,8 @@ mod tests {
     /// BigInt (`fromReal`).
     #[test]
     fn js_rounds_half_away_from_zero_through_the_library() {
-        assert_eq!(js("round(ratio)"), "SceStatic.round(ratio)");
-        assert_eq!(js("floor(ratio)"), "SceStatic.fromReal(Math.floor(ratio))");
+        assert_eq!(js("round(ratio)"), "$SceStatic.round(ratio)");
+        assert_eq!(js("floor(ratio)"), "$SceStatic.fromReal(Math.floor(ratio))");
     }
 
     /// The length of a list or a string is `.length`.
@@ -22400,7 +22403,7 @@ mod tests {
                 InferredType::Unknown,
             )
             .unwrap(),
-            "SceStatic.utf8Length(label)"
+            "$SceStatic.utf8Length(label)"
         );
         // A byte string keeps the member every backend measures it by.
         let mut bytes = TypeCtx::new();
@@ -22439,14 +22442,14 @@ mod tests {
     #[test]
     fn js_writes_the_bitwise_operators_as_the_librarys() {
         for (expr, written) in [
-            ("level & 3", "SceStatic.U8.and(level, 3)"),
-            ("level | 3", "SceStatic.U8.or(level, 3)"),
-            ("level ^ 3", "SceStatic.U8.xor(level, 3)"),
-            ("level << 1", "SceStatic.U8.shl(level, 1)"),
-            ("level >> 1", "SceStatic.U8.shr(level, 1)"),
-            ("level >>> 1", "SceStatic.U8.ushr(level, 1)"),
-            ("~level", "SceStatic.U8.not(level)"),
-            ("delta & 255", "SceStatic.I32.and(delta, 255)"),
+            ("level & 3", "$SceStatic.U8.and(level, 3)"),
+            ("level | 3", "$SceStatic.U8.or(level, 3)"),
+            ("level ^ 3", "$SceStatic.U8.xor(level, 3)"),
+            ("level << 1", "$SceStatic.U8.shl(level, 1)"),
+            ("level >> 1", "$SceStatic.U8.shr(level, 1)"),
+            ("level >>> 1", "$SceStatic.U8.ushr(level, 1)"),
+            ("~level", "$SceStatic.U8.not(level)"),
+            ("delta & 255", "$SceStatic.I32.and(delta, 255)"),
         ] {
             assert_eq!(js(expr), written, "{expr}");
         }
@@ -22457,8 +22460,11 @@ mod tests {
     /// narrower one is always a Number and does not.
     #[test]
     fn js_hands_a_64_bit_integer_to_the_machine_through_out() {
-        assert_eq!(js("wide * 2"), "SceStatic.out(SceStatic.U64.mul(wide, 2))");
-        assert_eq!(js("level + 3"), "SceStatic.U8.add(level, 3)");
+        assert_eq!(
+            js("wide * 2"),
+            "$SceStatic.out($SceStatic.U64.mul(wide, 2))"
+        );
+        assert_eq!(js("level + 3"), "$SceStatic.U8.add(level, 3)");
     }
 
     /// Two integers ordered where one may be a BigInt are ordered as BigInts
@@ -23082,19 +23088,19 @@ mod tests {
         };
         assert_eq!(
             lower("_event.data.dayOfMonth"),
-            "SceStatic.field(_event.data, 'dayOfMonth', 'uint8')"
+            "$SceStatic.field(_event.data, 'dayOfMonth', 'uint8')"
         );
         assert_eq!(
             lower("_event.data.late"),
-            "SceStatic.field(_event.data, 'late', 'bool')"
+            "$SceStatic.field(_event.data, 'late', 'bool')"
         );
         assert_eq!(
             lower("_event.data.title"),
-            "SceStatic.field(_event.data, 'title', 'string')"
+            "$SceStatic.field(_event.data, 'title', 'string')"
         );
         assert_eq!(
             lower("_event.data.dayOfMonth + 1"),
-            "SceStatic.U8.add(SceStatic.field(_event.data, 'dayOfMonth', 'uint8'), 1)"
+            "$SceStatic.U8.add($SceStatic.field(_event.data, 'dayOfMonth', 'uint8'), 1)"
         );
     }
 
@@ -23111,7 +23117,7 @@ mod tests {
             ("_event.data", "_event.data"),
             (
                 "_event.data.layout",
-                "SceStatic.field(_event.data, 'layout', ['month', 'week'])",
+                "$SceStatic.field(_event.data, 'layout', ['month', 'week'])",
             ),
         ]);
         let lower = |expr: &str| {
@@ -23119,12 +23125,12 @@ mod tests {
         };
         assert_eq!(
             lower("_event.data.layout"),
-            "SceStatic.field(_event.data, 'layout', ['month', 'week'])"
+            "$SceStatic.field(_event.data, 'layout', ['month', 'week'])"
         );
         // A sibling the rename does not name is read as it was.
         assert_eq!(
             lower("_event.data.zoom"),
-            "SceStatic.field(_event.data, 'zoom', 'uint8')"
+            "$SceStatic.field(_event.data, 'zoom', 'uint8')"
         );
     }
 
@@ -23163,7 +23169,7 @@ mod tests {
             InferredType::Unknown,
         )
         .unwrap();
-        assert_eq!(text, "SceStatic.field(_event.data, 'raw', 'bytes')");
+        assert_eq!(text, "$SceStatic.field(_event.data, 'raw', 'bytes')");
     }
 
     /// The context of the optional values the Interpreter's emitter is held to:
@@ -23184,7 +23190,7 @@ mod tests {
 
     /// The read of the payload's optional `due` the walk renames its path to
     /// (`JsTarget::payload_optional_read`).
-    const JS_OPTIONAL_DUE_READ: &str = "SceStatic.field(_event.data, 'due', {optional: 'int64'})";
+    const JS_OPTIONAL_DUE_READ: &str = "$SceStatic.field(_event.data, 'due', {optional: 'int64'})";
 
     /// `expr` lowered for the Interpreter in [`js_optional_ctx`], with the
     /// payload's `due` renamed to its read as the walk renames it.
@@ -23216,11 +23222,11 @@ mod tests {
         // A 64-bit integer leaves the expressions through `out`.
         assert_eq!(
             js_optional("due !== null ? due.value : 0"),
-            "SceStatic.out(due !== null ? due : 0)"
+            "$SceStatic.out(due !== null ? due : 0)"
         );
         assert_eq!(
             js_optional("due !== null ? due.value + 1 : 0"),
-            "SceStatic.out(due !== null ? SceStatic.I64.add(due, 1) : 0)"
+            "$SceStatic.out(due !== null ? $SceStatic.I64.add(due, 1) : 0)"
         );
         assert_eq!(
             js_optional("due !== null && due.value > 10"),
@@ -23239,12 +23245,12 @@ mod tests {
     fn js_reads_an_optional_value_with_a_default_through_the_library() {
         assert_eq!(
             js_optional("title ?? 'none'"),
-            "SceStatic.otherwise(title, function () { return 'none'; })"
+            "$SceStatic.otherwise(title, function () { return 'none'; })"
         );
         assert_eq!(
             js_optional("due ?? (huge * huge)"),
-            "SceStatic.out(SceStatic.otherwise(due, function () { return \
-             SceStatic.I64.mul(huge, huge); }))"
+            "$SceStatic.out($SceStatic.otherwise(due, function () { return \
+             $SceStatic.I64.mul(huge, huge); }))"
         );
     }
 
@@ -23257,11 +23263,11 @@ mod tests {
         let read = JS_OPTIONAL_DUE_READ;
         assert_eq!(
             js_optional("_event.data.due"),
-            format!("SceStatic.out({read})")
+            format!("$SceStatic.out({read})")
         );
         assert_eq!(
             js_optional("_event.data.due !== null ? _event.data.due.value : 0"),
-            format!("SceStatic.out({read} !== null ? {read} : 0)")
+            format!("$SceStatic.out({read} !== null ? {read} : 0)")
         );
         assert_eq!(js_optional("title"), "title");
     }
@@ -23272,7 +23278,7 @@ mod tests {
     #[test]
     fn js_is_the_only_target_outside_the_all_list() {
         let text = js("level + 3");
-        assert!(text.starts_with("SceStatic."), "{text}");
+        assert!(text.starts_with("$SceStatic."), "{text}");
         assert!(!ExprTarget::ALL.contains(&ExprTarget::Js));
     }
 }

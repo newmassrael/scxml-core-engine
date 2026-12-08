@@ -166,12 +166,12 @@ fn the_interpreter_appends_a_texts_utf8_bytes() {
         .filter(|c| !c.is_whitespace())
         .collect();
     assert!(
-        code.contains("out=SceStatic.extend(out,16,SceStatic.utf8Bytes('K-'));"),
+        code.contains("out=$SceStatic.extend(out,16,$SceStatic.utf8Bytes('K-'));"),
         "the literal is appended as its UTF-8 bytes:\n{}",
         lowered.install
     );
     assert!(
-        code.contains("out=SceStatic.extend(out,16,SceStatic.utf8Bytes(label));"),
+        code.contains("out=$SceStatic.extend(out,16,$SceStatic.utf8Bytes(label));"),
         "the parameter is appended as its UTF-8 bytes:\n{}",
         lowered.install
     );

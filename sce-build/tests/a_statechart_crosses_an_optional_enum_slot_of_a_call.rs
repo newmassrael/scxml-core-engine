@@ -244,7 +244,7 @@ fn the_interpreter_lowers_a_call_whose_slot_is_an_optional_enum() {
     let (ok, out, written) = run(&["lower"], STATUS_NEXT, MACHINE);
     assert!(ok, "the ecmascript lowering lowers the machine:\n{out}");
     assert!(
-        written.contains("SceStatic.algorithms.status_next("),
+        written.contains("$SceStatic.algorithms.status_next("),
         "the call is the algorithm's own:\n{written}"
     );
 }

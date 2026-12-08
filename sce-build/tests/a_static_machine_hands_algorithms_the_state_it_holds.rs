@@ -156,8 +156,8 @@ fn the_interpreter_runs_the_machine_that_hands_algorithms_its_state() {
     // The call hands the algorithm the variable itself, and the record the event
     // carries as the payload.
     assert!(
-        lowered.contains("SceStatic.algorithms.ledger_add(entries,")
-            && lowered.contains("SceStatic.algorithms.ledger_amount(_event.data)"),
+        lowered.contains("$SceStatic.algorithms.ledger_add(entries,")
+            && lowered.contains("$SceStatic.algorithms.ledger_amount(_event.data)"),
         "the algorithms are called with the state the machine holds:\n{lowered}"
     );
 }
@@ -520,15 +520,15 @@ fn the_interpreter_holds_the_text_an_algorithm_writes_to_its_bound() {
     // The call hands the algorithm the variable itself, and each text it writes into
     // a record is held to the field's bound where it is written.
     assert!(
-        lowered.contains("SceStatic.algorithms.text_slot_latest(held, incoming)"),
+        lowered.contains("$SceStatic.algorithms.text_slot_latest(held, incoming)"),
         "the algorithm is called with the record the machine holds:\n{lowered}"
     );
     assert!(
-        lowered.contains("SceStatic.bounded('untitled', 32)"),
+        lowered.contains("$SceStatic.bounded('untitled', 32)"),
         "the text an algorithm writes is held to the schema's bound:\n{lowered}"
     );
     assert!(
-        lowered.contains("SceStatic.bounded(s['text'], 32)"),
+        lowered.contains("$SceStatic.bounded(s['text'], 32)"),
         "the text an algorithm copies is held to the bound of the field it lands in:\n{lowered}"
     );
 }
@@ -717,7 +717,7 @@ fn the_interpreter_hands_an_algorithm_an_enum_as_its_declared_name() {
     // with, on both sides of the call: the statechart hands the algorithm the name,
     // and the algorithm starts its own value at one.
     assert!(
-        lowered.contains("SceStatic.algorithms.item_status_count(items, 'in_progress')"),
+        lowered.contains("$SceStatic.algorithms.item_status_count(items, 'in_progress')"),
         "the variant the statechart names crosses as its declared name:\n{lowered}"
     );
     assert!(

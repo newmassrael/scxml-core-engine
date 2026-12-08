@@ -505,7 +505,7 @@ fn the_interpreter_holds_an_optional_text_field_to_its_bound() {
     let (ok, out, written) = lowered(&fits);
     assert!(ok, "the Interpreter lowers a text that fits:\n{out}");
     assert!(
-        written.contains("SceStatic.bounded("),
+        written.contains("$SceStatic.bounded("),
         "a literal is held to the bound of its field:\n{written}"
     );
     let past = format!(

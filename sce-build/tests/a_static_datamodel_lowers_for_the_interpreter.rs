@@ -82,7 +82,7 @@ fn every_fixture_is_lowered_or_refused_by_name() {
                     );
                     // The library is installed before anything that reads it,
                     // and only when something does.
-                    let calls_the_library = document.contains("SceStatic.");
+                    let calls_the_library = document.contains("$SceStatic.");
                     let first_data = scxml_element(root, "datamodel")
                         .and_then(|datamodel| scxml_element(datamodel, "data"));
                     if calls_the_library {
@@ -351,14 +351,14 @@ fn a_record_is_built_whole_and_written_a_field_at_a_time() {
     assert!(
         has(
             "assign",
-            "SceStatic.set(shown, 'dayOfMonth', SceStatic.U8.add(shown.dayOfMonth, 1))"
+            "$SceStatic.set(shown, 'dayOfMonth', $SceStatic.U8.add(shown.dayOfMonth, 1))"
         ),
         "a field written from the record's own value: {expr:?}"
     );
     assert!(
         has(
             "assign",
-            "SceStatic.set(shown, 'year', SceStatic.field(_event.data, 'year', 'uint16'))"
+            "$SceStatic.set(shown, 'year', $SceStatic.field(_event.data, 'year', 'uint16'))"
         ),
         "a field replaced from the typed payload: {expr:?}"
     );
@@ -390,11 +390,11 @@ fn a_payload_text_and_byte_string_are_read_held_to_their_bound() {
     for (machine, read) in [
         (
             "static_record_string",
-            "SceStatic.field(_event.data, 'label', {string: 8})",
+            "$SceStatic.field(_event.data, 'label', {string: 8})",
         ),
         (
             "static_payload_bytes",
-            "SceStatic.field(_event.data, 'frame', {bytes: 8})",
+            "$SceStatic.field(_event.data, 'frame', {bytes: 8})",
         ),
     ] {
         let out = lowered_fixture(machine);
@@ -441,7 +441,7 @@ fn a_delivery_is_read_whole_at_the_interpreters_door() {
         .expect("the library is installed");
     assert!(
         library.contains(
-            "SceStatic.door(\"framed.taken\", {record: {'sensor': 'uint8', 'frame': {bytes: 8}}});"
+            "$SceStatic.door(\"framed.taken\", {record: {'sensor': 'uint8', 'frame': {bytes: 8}}});"
         ),
         "the door of the event is installed with its record: {library}"
     );
@@ -454,13 +454,13 @@ fn a_delivery_is_read_whole_at_the_interpreters_door() {
         "the document takes framed.taken:\n{out}"
     );
     assert!(
-        !out.contains("SceStatic.admitted"),
+        !out.contains("$SceStatic.admitted"),
         "no guard or content is held to the door:\n{out}"
     );
     // A document whose payload no expression reads has no door to install.
     let counter = lowered_fixture("static_counter");
     assert!(
-        !counter.contains("SceStatic.door("),
+        !counter.contains("$SceStatic.door("),
         "no door where no payload is read"
     );
 }
@@ -491,7 +491,7 @@ fn an_ecmascript_document_is_given_the_door_of_each_event_it_reads_through_a_sch
         .and_then(|n| n.attribute("expr"))
         .unwrap_or_else(|| panic!("the library is installed:\n{out}"));
     assert!(
-        library.contains("SceStatic.door(\"job.completed\", {record: {'elapsed_ms': 'uint32'}});"),
+        library.contains("$SceStatic.door(\"job.completed\", {record: {'elapsed_ms': 'uint32'}});"),
         "the door of the event is installed with its record: {library}"
     );
     let guard = document
@@ -503,10 +503,99 @@ fn an_ecmascript_document_is_given_the_door_of_each_event_it_reads_through_a_sch
         Some("_event.data.elapsed_ms === 0"),
         "the guard stands as written"
     );
+    // The lowered document holds its doors, and lowering it again installs
+    // none a second time: the `<data>` that installs them is told by what it
+    // installs, and no id is kept for it (docs/adr/0213, D11).
+    let mut held = std::collections::BTreeMap::new();
+    let schema = "schema_job_completed_minimal.scxml";
+    held.insert(
+        schema.to_string(),
+        std::fs::read_to_string(path.with_file_name(schema)).expect("the schema's fixture"),
+    );
+    held.insert("statechart_lifted.scxml".to_string(), out.clone());
+    let again = lower_documents("statechart_lifted.scxml", &held)
+        .unwrap_or_else(|e| panic!("the lowered document lowers again: {e:?}"));
+    assert_eq!(
+        again.first().map(|document| document.text.as_str()),
+        Some(out.as_str()),
+        "lowering what was lowered changes nothing"
+    );
+}
+
+/// The names `written`, a script or an expression, binds: each parameter of a
+/// function literal and each `var`.
+fn bound_names(written: &str) -> Vec<&str> {
+    let parameters = written
+        .split("function (")
+        .skip(1)
+        .filter_map(|rest| rest.split(')').next())
+        .flat_map(|list| list.split(','))
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    let declared = written.match_indices("var ").filter_map(|(at, word)| {
+        let begins = written[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|before| !(before.is_ascii_alphanumeric() || before == '_'));
+        if !begins {
+            return None;
+        }
+        written[at + word.len()..].split([' ', '=', ';']).next()
+    });
+    parameters.chain(declared).collect()
+}
+
+/// docs/adr/0213, D11: a variable is a global of the script's scope under its
+/// id, and nothing the lowering binds there is a name an id can be. Over every
+/// fixture that lowers, each name a lowered statement or expression binds
+/// outside the `<data>` that installs the library holds a `$`, which no XML
+/// name does. The fixtures are found by what they declare, so a construct one
+/// of them gains is asked the day it is added. Turns red where the lowering
+/// binds a name a variable could have.
+#[test]
+fn nothing_the_lowering_binds_beside_the_variables_is_a_name_a_document_can_give() {
+    let mut bound = std::collections::BTreeSet::new();
+    for path in static_statecharts() {
+        let Ok(documents) = lower_file_set(path.to_str().unwrap(), Vec::new()) else {
+            continue;
+        };
+        for LoweredDocument { file_name, text } in &documents {
+            let parsed = roxmltree::Document::parse(text)
+                .unwrap_or_else(|e| panic!("{file_name}: the lowered document is not XML: {e}"));
+            let elements = parsed.descendants().filter(|n| n.is_element()).filter(|n| {
+                !n.attribute("expr")
+                    .is_some_and(|installs| installs.contains("globalThis.$SceStatic = "))
+            });
+            for element in elements {
+                let script = if element.tag_name().name() == "script" {
+                    element.text()
+                } else {
+                    None
+                };
+                let written = element.attributes().map(|a| a.value()).chain(script);
+                for written in written {
+                    for name in bound_names(written) {
+                        assert!(
+                            name.starts_with('$'),
+                            "{file_name}: `{name}` is bound beside the variables in `{written}`"
+                        );
+                        bound.insert(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    for wanted in ["$sceWrote", "$sceOutcome"] {
+        assert!(
+            bound.contains(wanted),
+            "`{wanted}` is bound by a fixture's lowering: the scan is broken, not the \
+             lowering: {bound:?}"
+        );
+    }
 }
 
 /// An algorithm the document imports travels in it: installed by the library's
-/// `<data>` under `SceStatic.algorithms`, and called by that name from the
+/// `<data>` under `$SceStatic.algorithms`, and called by that name from the
 /// guard that calls it — the function a generated machine would have linked.
 #[test]
 fn an_imported_algorithm_travels_in_the_document_and_is_called_by_its_name() {
@@ -519,7 +608,7 @@ fn an_imported_algorithm_travels_in_the_document_and_is_called_by_its_name() {
         .expect("the library is installed");
     assert!(
         installer.contains(
-            "SceStatic.algorithms.month_length = function (year, month) { var days = 31;"
+            "$SceStatic.algorithms.month_length = function (year, month) { var days = 31;"
         ),
         "the algorithm is installed beside the library: {installer}"
     );
@@ -529,7 +618,7 @@ fn an_imported_algorithm_travels_in_the_document_and_is_called_by_its_name() {
         .find_map(|n| n.attribute("cond"))
         .expect("the guard that calls it");
     assert_eq!(
-        guard, "shown.dayOfMonth < SceStatic.algorithms.month_length(shown.year, shown.month)",
+        guard, "shown.dayOfMonth < $SceStatic.algorithms.month_length(shown.year, shown.month)",
         "the call reads the record's fields, and fails as an expression of the document does"
     );
 
@@ -537,7 +626,7 @@ fn an_imported_algorithm_travels_in_the_document_and_is_called_by_its_name() {
     // calls it says nothing of how a failure is passed on: it is a throw.
     let sync = lowered_fixture("sync_client");
     assert!(
-        sync.contains("SceStatic.require("),
+        sync.contains("$SceStatic.require("),
         "a precondition of sync_failure is checked: {sync}"
     );
 }
@@ -565,7 +654,7 @@ fn a_donedata_text_is_finished_to_the_string_it_spells() {
     // The pairs are expressions the walk lowers where each is written.
     let pairs = lowered_fixture("static_donedata");
     assert!(
-        pairs.contains(r#"<param name="total" expr="SceStatic.U32.mul(count, 2)"/>"#),
+        pairs.contains(r#"<param name="total" expr="$SceStatic.U32.mul(count, 2)"/>"#),
         "a pair's checked operation is a library call: {pairs}"
     );
 }
@@ -733,7 +822,7 @@ fn a_host_run_invoke_keeps_its_element_and_lowers_its_params() {
     );
     let far = param("far", "at_ms");
     assert!(
-        far.starts_with("String(") && far.contains("SceStatic.") && !far.contains("at_ms + 1"),
+        far.starts_with("String(") && far.contains("$SceStatic.") && !far.contains("at_ms + 1"),
         "the sum the model checks is the library's, carried as its digits: {far}"
     );
 }
@@ -823,7 +912,7 @@ fn an_inline_child_is_lowered_where_it_stands_and_its_bound_is_carried() {
         "each of the three children is an ecmascript document: {lowered}"
     );
     assert!(
-        lowered.contains(r#"<param name="title" expr="SceStatic.bounded(lengthy, 4)"/>"#),
+        lowered.contains(r#"<param name="title" expr="$SceStatic.bounded(lengthy, 4)"/>"#),
         "a string the child bounds is handed through the bound: {lowered}"
     );
 }
@@ -844,15 +933,15 @@ fn a_childs_optional_variable_is_handed_the_optional_value_and_its_bound() {
         "each of the six children is an ecmascript document: {lowered}"
     );
     assert!(
-        lowered.contains(r#"<param name="label" expr="SceStatic.bounded(lengthy, 4)"/>"#),
+        lowered.contains(r#"<param name="label" expr="$SceStatic.bounded(lengthy, 4)"/>"#),
         "a text of the parent's handed to a child's optional text is held to its bound: {lowered}"
     );
     assert!(
-        lowered.contains("SceStatic.mapPresent(label, "),
+        lowered.contains("$SceStatic.mapPresent(label, "),
         "an optional text is handed with its present value held to the child's bound: {lowered}"
     );
     assert!(
-        lowered.contains("SceStatic.otherwise(size, "),
+        lowered.contains("$SceStatic.otherwise(size, "),
         "`size ?? 0` is the library's call: {lowered}"
     );
 }
@@ -872,7 +961,7 @@ fn parent_starting(invokes: &str) -> String {
 }
 
 /// A `sce-static` child that adds to a counter it holds, so its lowering calls
-/// the library: `SceStatic.U8.add(k, 1)`.
+/// the library: `$SceStatic.U8.add(k, 1)`.
 fn counting_child() -> String {
     r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" datamodel="sce-static" initial="a">
   <datamodel><data id="k" sce:type="uint8" expr="0"/></datamodel>
@@ -952,7 +1041,7 @@ fn a_child_named_by_src_is_lowered_beside_its_parent() {
     );
     assert!(
         set[1].text.contains(r#"datamodel="ecmascript""#)
-            && set[1].text.contains("SceStatic.U8.add(k, 1)"),
+            && set[1].text.contains("$SceStatic.U8.add(k, 1)"),
         "the child is lowered as a document of its own: {}",
         set[1].text
     );
@@ -1153,7 +1242,7 @@ fn a_named_bound_is_held_by_the_expressions_and_the_lowered_document_reads_again
         .collect();
     assert_eq!(
         assigned,
-        ["SceStatic.bounded(long, 8)"],
+        ["$SceStatic.bounded(long, 8)"],
         "the bound is the number the build gave the name: {lowered}"
     );
     assert!(
@@ -1254,7 +1343,7 @@ fn a_hybrid_invoke_is_lowered_with_the_candidates_it_may_start() {
     assert_eq!(
         parent
             .matches(
-                r#"srcexpr="SceStatic.candidate(pick, [&quot;static_hybrid_first&quot;, &quot;static_hybrid_second&quot;])""#
+                r#"srcexpr="$SceStatic.candidate(pick, [&quot;static_hybrid_first&quot;, &quot;static_hybrid_second&quot;])""#
             )
             .count(),
         4,
@@ -1311,7 +1400,7 @@ fn an_argument_the_candidates_bound_differently_is_refused_by_name() {
     assert!(
         set[0]
             .text
-            .contains(r#"<param name="t" expr="SceStatic.bounded(text, 4)"/>"#),
+            .contains(r#"<param name="t" expr="$SceStatic.bounded(text, 4)"/>"#),
         "{}",
         set[0].text
     );
@@ -1483,12 +1572,12 @@ fn batch_payload_read(document: &roxmltree::Document<'_>) -> String {
 }
 
 /// The descriptor the door of `batch.sent` is installed with in `document`, a
-/// lowered statechart: the type between `SceStatic.door("batch.sent", ` and the
+/// lowered statechart: the type between `$SceStatic.door("batch.sent", ` and the
 /// `, true)` that marks it composed.
 fn batch_door(document: &roxmltree::Document<'_>) -> String {
     let library = attributes_of(document, "data", ("id", "SceStaticInstalled"), "expr");
     assert_eq!(library.len(), 1, "one <data> installs the library");
-    let open = "SceStatic.door(\"batch.sent\", ";
+    let open = "$SceStatic.door(\"batch.sent\", ";
     let at = library[0]
         .find(open)
         .unwrap_or_else(|| panic!("the door of batch.sent is installed: {}", library[0]));
@@ -1514,7 +1603,7 @@ fn a_composed_payload_is_read_whole_and_at_any_depth_through_the_library() {
     let out = lowered_fixture("static_composed_payload");
     let document = roxmltree::Document::parse(&out).expect("well-formed");
     let read = batch_payload_read(&document);
-    assert_eq!(read, "SceStatic.taken('batch.sent', _event.data)");
+    assert_eq!(read, "$SceStatic.taken('batch.sent', _event.data)");
     let door = batch_door(&document);
     assert!(
         door.starts_with(
@@ -1553,7 +1642,7 @@ fn a_composed_payload_is_read_whole_and_at_any_depth_through_the_library() {
         "the length of a list of the data: {measured:?}"
     );
     assert!(
-        !out.contains("SceStatic.field(_event.data"),
+        !out.contains("$SceStatic.field(_event.data"),
         "no field of a composed payload is read on its own: {out}"
     );
 }
@@ -1597,7 +1686,7 @@ fn a_composed_payload_is_read_whole_at_its_door_and_no_content_reads_it_again() 
             assert_ne!(name, "script", "{machine}: {out}");
         }
         assert!(
-            !out.contains("SceStatic.payload("),
+            !out.contains("$SceStatic.payload("),
             "{machine}: no expression reads the data whole again: {out}"
         );
     }
@@ -1705,10 +1794,11 @@ fn an_element_the_lowering_writes_takes_the_documents_scxml_prefix() {
 /// variable holds is named as it is, and a literal is left as written.
 #[test]
 fn a_composed_value_is_sent_by_its_name_as_the_value_its_param_carries() {
-    const ITEM_CROSSES: &str = ".items.map(function (sceElement) { return ({'id': sceElement.id, \
-         'amount': String(sceElement.amount), 'label': sceElement.label, 'level': \
-         sceElement.level, 'due': SceStatic.mapPresent(sceElement.due, function (sceElement) { \
-         return String(sceElement); }), 'blob': sceElement.blob, 'tags': sceElement.tags}); })";
+    const ITEM_CROSSES: &str =
+        ".items.map(function ($sceElement) { return ({'id': $sceElement.id, \
+         'amount': String($sceElement.amount), 'label': $sceElement.label, 'level': \
+         $sceElement.level, 'due': $SceStatic.mapPresent($sceElement.due, function ($sceElement) { \
+         return String($sceElement); }), 'blob': $sceElement.blob, 'tags': $sceElement.tags}); })";
     let out = lowered_fixture("static_composed_send");
     let document = roxmltree::Document::parse(&out).expect("well-formed");
     let read = batch_payload_read(&document);

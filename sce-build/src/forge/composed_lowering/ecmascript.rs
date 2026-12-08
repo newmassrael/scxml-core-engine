@@ -58,22 +58,22 @@ use crate::forge::static_js::RUNTIME_GLOBAL;
 /// carries.
 ///
 /// A writer and a copy are function literals of the value they are handed,
-/// bound to [`JS_ELEMENT_BINDING`] or [`JS_COPY_BINDING`]: what such a literal
-/// spells reads only its binding and the library, so no variable of the
-/// document it would shadow is read there, and a binding nested in another of
-/// the same name is its own, the holder read where the outer one is bound.
+/// bound to [`JS_ELEMENT_BINDING`] or [`JS_COPY_BINDING`]: each holds a `$`,
+/// which no variable's id does, so a binding hides no variable of the document
+/// (docs/adr/0213, D11), and a binding nested in another of the same name is
+/// its own, the holder read where the outer one is bound.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct JsComposed;
 
 /// The name a reader binds a part to. A reader is a descriptor, which binds
 /// nothing, so the name is never written.
-const JS_READ_BINDING: &str = "scePart";
+const JS_READ_BINDING: &str = "$scePart";
 
 /// The name a writer binds an element or a present value to.
-const JS_ELEMENT_BINDING: &str = "sceElement";
+const JS_ELEMENT_BINDING: &str = "$sceElement";
 
 /// The name a copy binds an element or a present value to.
-const JS_COPY_BINDING: &str = "sceCopied";
+const JS_COPY_BINDING: &str = "$sceCopied";
 
 /// What the writer of a union throws for a value whose tag names none of its
 /// cases, which nothing the data model holds of a union is: every one is read,
@@ -242,7 +242,7 @@ impl ComposedSpelling for JsComposed {
     // written: the comma reads them in that order.
     fn send_counted(&self, held: &Held, _field: &str, least: u32, sent: String) -> Option<String> {
         Some(format!(
-            "(SceStatic.holdsAtLeast({}, {least}), {sent})",
+            "($SceStatic.holdsAtLeast({}, {least}), {sent})",
             held.text
         ))
     }
@@ -659,22 +659,22 @@ mod tests {
         );
         assert_eq!(
             write("list<optional<int64>>[2]", Held::place("x.maybe")),
-            "x.maybe.map(function (sceElement) { return SceStatic.mapPresent(sceElement, \
-             function (sceElement) { return String(sceElement); }); })"
+            "x.maybe.map(function ($sceElement) { return $SceStatic.mapPresent($sceElement, \
+             function ($sceElement) { return String($sceElement); }); })"
         );
         assert_eq!(
             write("list<record:Item>[3]", Held::place("x.items")),
-            "x.items.map(function (sceElement) { return ({'id': sceElement.id, 'level': \
-             sceElement.level, 'due': SceStatic.mapPresent(sceElement.due, function \
-             (sceElement) { return String(sceElement); }), 'blob': sceElement.blob, 'tags': \
-             sceElement.tags}); })"
+            "x.items.map(function ($sceElement) { return ({'id': $sceElement.id, 'level': \
+             $sceElement.level, 'due': $SceStatic.mapPresent($sceElement.due, function \
+             ($sceElement) { return String($sceElement); }), 'blob': $sceElement.blob, 'tags': \
+             $sceElement.tags}); })"
         );
         assert_eq!(JsComposed.send_param("x".to_string()), "x");
         // A list sent where its field asks a lower count it does not prove is
         // held to the count before it is written (docs/adr/0086, section 15.6).
         assert_eq!(
             JsComposed.send_counted(&Held::place("taking"), "ops", 1, "W".to_string()),
-            Some("(SceStatic.holdsAtLeast(taking, 1), W)".to_string())
+            Some("($SceStatic.holdsAtLeast(taking, 1), W)".to_string())
         );
     }
 
@@ -743,7 +743,7 @@ mod tests {
         );
         assert_eq!(
             JsComposed.union_value("union:shape", "kind", "circle", Some("({'radius': 2})")),
-            "SceStatic.set(({'radius': 2}), 'kind', 'circle')"
+            "$SceStatic.set(({'radius': 2}), 'kind', 'circle')"
         );
         assert_eq!(
             writer(
@@ -788,15 +788,15 @@ mod tests {
                 variant: "stamp".to_string(),
                 fields: Some(vec![(
                     "at".to_string(),
-                    "String(sceElement.at)".to_string(),
+                    "String($sceElement.at)".to_string(),
                 )]),
             },
         ];
         assert_eq!(
             JsComposed.write_union(&at, "union:u", "kind", &arms),
-            "(function (sceElement) { switch (sceElement['kind']) { case 'dot': return \
+            "(function ($sceElement) { switch ($sceElement['kind']) { case 'dot': return \
              ({'kind': 'dot'}); case 'stamp': return ({'kind': 'stamp', 'at': \
-             String(sceElement.at)}); } throw new Error('a value of a union whose tag names \
+             String($sceElement.at)}); } throw new Error('a value of a union whose tag names \
              none of its cases'); })(x.s)"
         );
     }
@@ -827,7 +827,7 @@ mod tests {
         match JsComposed.union_member_write("built", union, &round, "radius") {
             Ok(UnionMemberWrite::Holder { holder, next }) => {
                 assert_eq!(holder, "built");
-                assert_eq!(next("7"), "SceStatic.set(built, 'radius', 7)");
+                assert_eq!(next("7"), "$SceStatic.set(built, 'radius', 7)");
             }
             Ok(UnionMemberWrite::Place(place)) => {
                 panic!("an Interpreter union has no place: {place}")

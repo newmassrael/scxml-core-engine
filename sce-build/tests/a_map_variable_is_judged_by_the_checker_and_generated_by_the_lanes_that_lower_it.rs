@@ -135,12 +135,12 @@ fn a_map_document_is_checked_and_refused_by_every_lane_by_name() {
             .unwrap_or_else(|refusal| panic!("the Interpreter lowers a map: {refusal:?}"));
     for held in [
         r#"<data id="faces" expr="[]"/>"#,
-        "SceStatic.mapPut(faces, {key: {record: [[&apos;low&apos;, &apos;integer&apos;], \
+        "$SceStatic.mapPut(faces, {key: {record: [[&apos;low&apos;, &apos;integer&apos;], \
          [&apos;high&apos;, &apos;integer&apos;]]}}, 4, peer, face)",
-        "SceStatic.mapHas(faces, ",
-        "SceStatic.mapGet(faces, ",
-        "SceStatic.mapRemove(faces, ",
-        "SceStatic.mapPutOrFail(byId, ",
+        "$SceStatic.mapHas(faces, ",
+        "$SceStatic.mapGet(faces, ",
+        "$SceStatic.mapRemove(faces, ",
+        "$SceStatic.mapPutOrFail(byId, ",
         "faces.length",
         "f[1].id",
         "f[0].low",
@@ -1942,32 +1942,32 @@ fn a_map_of_a_nested_value_is_lowered_by_the_interpreter_c11_and_rust() {
         (
             "static_map_nested",
             &[
-                "SceStatic.mapUpdate(slots, ",
-                "function (sceAt0) { return SceStatic.mapPutOrFail(sceAt0, ",
-                "})(SceStatic.mapPut(sceAt0, ",
-                "var sceOutcome;",
-                "SceStatic.mapHas(SceStatic.mapGet(slots, ",
-                "SceStatic.mapGet(SceStatic.mapGet(slots, ",
-                "array=\"SceStatic.mapGet(slots, ",
+                "$SceStatic.mapUpdate(slots, ",
+                "function ($sceAt0) { return $SceStatic.mapPutOrFail($sceAt0, ",
+                "})($SceStatic.mapPut($sceAt0, ",
+                "var $sceOutcome;",
+                "$SceStatic.mapHas($SceStatic.mapGet(slots, ",
+                "$SceStatic.mapGet($SceStatic.mapGet(slots, ",
+                "array=\"$SceStatic.mapGet(slots, ",
                 ", [])",
             ][..],
         ),
         (
             "static_map_list",
             &[
-                "SceStatic.mapUpdate(samples, ",
-                "function (sceAt0) { return SceStatic.append(sceAt0, 3, ",
-                "function (sceAt0) { return []; }",
-                "array=\"SceStatic.out(SceStatic.mapGet(samples, ",
+                "$SceStatic.mapUpdate(samples, ",
+                "function ($sceAt0) { return $SceStatic.append($sceAt0, 3, ",
+                "function ($sceAt0) { return []; }",
+                "array=\"$SceStatic.out($SceStatic.mapGet(samples, ",
             ][..],
         ),
         (
             "static_map_record_list",
             &[
-                "SceStatic.mapUpdate(rows, ",
-                "SceStatic.set(sceAt0, &apos;tags&apos;, SceStatic.append(sceAt0.tags, 2, ",
-                "SceStatic.set(sceAt0, &apos;tags&apos;, [])",
-                "array=\"SceStatic.out(SceStatic.mapGet(rows, ",
+                "$SceStatic.mapUpdate(rows, ",
+                "$SceStatic.set($sceAt0, &apos;tags&apos;, $SceStatic.append($sceAt0.tags, 2, ",
+                "$SceStatic.set($sceAt0, &apos;tags&apos;, [])",
+                "array=\"$SceStatic.out($SceStatic.mapGet(rows, ",
             ][..],
         ),
     ] {
@@ -2039,14 +2039,14 @@ fn a_record_that_holds_a_map_is_lowered_by_the_interpreter_rust_and_c11_and_refu
         sce_build::forge::static_js::lower_file(path.to_str().expect("a utf-8 path"), Vec::new())
             .unwrap_or_else(|refusal| panic!("{machine}: the Interpreter lowers it: {refusal:?}"));
     for part in [
-        "SceStatic.mapUpdate(hats, ",
-        "var sceOutcome;",
-        "})(SceStatic.mapPut(sceAt0.subs, ",
-        "SceStatic.set(sceAt0, &apos;subs&apos;, SceStatic.mapPutOrFail(sceAt0.subs, ",
-        "})(SceStatic.mapRemove(sceAt0.subs, ",
-        "SceStatic.set(sceAt0, &apos;subs&apos;, [])",
-        "SceStatic.mapHas(SceStatic.mapGet(hats, ",
-        "array=\"SceStatic.mapGet(hats, ",
+        "$SceStatic.mapUpdate(hats, ",
+        "var $sceOutcome;",
+        "})($SceStatic.mapPut($sceAt0.subs, ",
+        "$SceStatic.set($sceAt0, &apos;subs&apos;, $SceStatic.mapPutOrFail($sceAt0.subs, ",
+        "})($SceStatic.mapRemove($sceAt0.subs, ",
+        "$SceStatic.set($sceAt0, &apos;subs&apos;, [])",
+        "$SceStatic.mapHas($SceStatic.mapGet(hats, ",
+        "array=\"$SceStatic.mapGet(hats, ",
     ] {
         assert!(
             lowered.contains(part),
@@ -2546,7 +2546,7 @@ fn the_linkstate_interest_table_is_judged_lowered_and_generated() {
         sce_build::forge::static_js::lower_file(path.to_str().expect("a utf-8 path"), Vec::new())
             .unwrap_or_else(|refusal| panic!("the Interpreter lowers the table: {refusal:?}"));
     assert!(
-        lowered.contains("SceStatic.append(emptied, 4, SceStatic.bounded("),
+        lowered.contains("$SceStatic.append(emptied, 4, $SceStatic.bounded("),
         "a key appended to the list of texts is held to its element's bound:\n{lowered}"
     );
 
@@ -2669,12 +2669,12 @@ fn an_algorithm_holds_an_inout_map_the_interpreter_lowers_and_every_other_backen
             .unwrap_or_else(|e| panic!("the Interpreter lowers the algorithm: {e:?}"));
     assert_eq!(lowered.symbol, "take_generation");
     for part in [
-        "SceStatic.algorithms.take_generation = function (__lent0, peer, generation) { var \
-         resets = __lent0.map; try { ",
-        "SceStatic.mapHas(resets, ",
-        "SceStatic.mapPut(resets, ",
-        ", __lent0.capacity, peer, generation); resets = __wrote.map; stored = __wrote.outcome; }",
-        " } finally { __lent0.map = resets; } }",
+        "$SceStatic.algorithms.take_generation = function ($lent0, peer, generation) { var \
+         resets = $lent0.map; try { ",
+        "$SceStatic.mapHas(resets, ",
+        "$SceStatic.mapPut(resets, ",
+        ", $lent0.capacity, peer, generation); resets = $wrote.map; stored = $wrote.outcome; }",
+        " } finally { $lent0.map = resets; } }",
     ] {
         assert!(
             lowered.install.contains(part),

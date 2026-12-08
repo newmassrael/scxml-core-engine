@@ -6,7 +6,7 @@
 # byte string is the text of its bytes, one character to a byte. Every field of a
 # payload is read through the library's `field`, which refuses a value that is not what
 # its schema declares; for a byte string that is a text with no character past U+00FF.
-# The bound is held where the bytes are written, by `SceStatic.boundedBytes`, as a
+# The bound is held where the bytes are written, by `$SceStatic.boundedBytes`, as a
 # variable's and a record's field are. `static_payload_bytes` is replayed by
 # `static_datamodel_lowered`, which also asserts that it is replayed and not left to a
 # refusal; the mutants below each take one decision away:

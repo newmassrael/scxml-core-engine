@@ -5084,7 +5084,7 @@ the document it was. The expression costs no script engine,
 and a delayed send whose declared routes include a `#_` location other than
 `#_internal` is a send waiting on another session for the saved state's purposes.
 The Interpreter runs the document's own `<send>`, so its lowering rewrites the
-attribute to `SceStatic.route(<expression>, [<entries>])`: a value that is none of
+attribute to `$SceStatic.route(<expression>, [<entries>])`: a value that is none of
 the entries is the empty target, which its engine answers as it answers any address
 nobody is at (`scenarios/static_send_target.json`, `fire` declaring `#_internal` and
 `#_parent` and `narrow` declaring `#_parent` alone; every generated language lowers it
@@ -5136,7 +5136,7 @@ every engine already answers with `error.execution`
 engine therefore delivers by the arm it has for a written type, and a language that
 refuses a written one refuses a set that names it, and none refuses BasicHTTP. The
 Interpreter runs the document's own `<send>`, so its lowering rewrites
-the attribute to `SceStatic.processor(<expression>, [<entries>])`, which throws for a
+the attribute to `$SceStatic.processor(<expression>, [<entries>])`, which throws for a
 value outside the set, so the attribute cannot be evaluated and the engine raises
 `error.execution` with nothing sent
 (`scenarios/static_send_type.json`, on the six generated backends and the
@@ -6230,7 +6230,7 @@ enum value as its declared name, and hold the text to the variable's bound as a 
 assignment does; C11 renders into a buffer of `MAX_LEN + 1` bytes that lives as long as
 the statement's block and copies it into the variable, so a hole may read the variable it
 replaces. The Interpreter's lowering replaces the element with an `<assign>` of
-`SceStatic.render`, handed the template's parts. Rust (`sce_log_info`), C++
+`$SceStatic.render`, handed the template's parts. Rust (`sce_log_info`), C++
 (`SCE_LOG_INFO`) and C11 (standard error, as `<log>` writes) log each rendering by the
 template and the variable it wrote, never the text, and so do Go and Swift, through
 their machine runtime's helper (`sce.LogRender`, `SceRuntime.logRender`); Kotlin and
@@ -6449,8 +6449,8 @@ C++; `toUnderlying` / `fromUnderlying` on Kotlin; `ToUnderlying` / `<T>FromUnder
 on Go, whose `<T>FromUnderlying` answers the runtime's `optional.Of[<T>]`; `<doc>_number` and the `<doc>_from_number` family on C11), so a statechart and
 an algorithm lower the two calls alike, and a reading that answers no variant is
 turned into the failure by the runtime's `found`; the Interpreter reads the
-library's table of the enum's names and numbers (`SceStatic.number`,
-`SceStatic.variant`). `scenarios/static_enum_number.json` holds this on every engine
+library's table of the enum's names and numbers (`$SceStatic.number`,
+`$SceStatic.variant`). `scenarios/static_enum_number.json` holds this on every engine
 that runs the model, and `sce-build/tests/an_enum_is_read_as_its_number_and_back.rs`
 holds the rule and each backend's lowering. Measured 2026-10-21, before the two
 existed: no document could read the number, and a statechart that needed it had no
@@ -6603,7 +6603,7 @@ its bound in its type as on Rust, and
 **C11** as a buffer of the bound and the length it holds
 (`scenarios/static_bytes.json`), and the **Interpreter**'s data model, which holds no
 types, as the text of its bytes, one character to a byte, held to its bound by
-`SceStatic.boundedBytes`.
+`$SceStatic.boundedBytes`.
 
 A record's `bytes` field, bounded by the `sce:max-size` its schema declares and written
 a field at a time from a literal or from a `bytes` variable, is held by **Kotlin**,
@@ -7099,7 +7099,7 @@ are not. The refusal is the checked helpers' own (`capacity-exceeded`), so each
 backend reports it as it reports any checked failure. `len(s)` of a string is the
 same count, its UTF-8 bytes, on every backend: Rust's `len`, C++'s `size` and Go's
 `len` count them already, and Kotlin (`encodeToByteArray().size`), Python
-(`len(s.encode("utf-8"))`), C (`strlen`) and the Interpreter (`SceStatic.utf8Length`)
+(`len(s.encode("utf-8"))`), C (`strlen`) and the Interpreter (`$SceStatic.utf8Length`)
 measure the encoding, so a guard that compares a text to its bound reads what the
 bound counts; the same scenario's `measure` reads five for `hello` and for `é€`, and
 four for `éé`. Measured 2026-10-21, before this was held, Kotlin wrote `.size` of a
@@ -7508,7 +7508,7 @@ only by a put of an absent key into a map with room for it. **The Interpreter
 runs an ordered map** (D8, "Order of work", step 3): its library puts an absent
 key at the place a binary search under the comparison finds, the lowered put
 handing it the function the comparison is installed as
-(`SceStatic.mapPut(m, {key: K, order: SceStatic.algorithms.<name>}, ...)`), and
+(`$SceStatic.mapPut(m, {key: K, order: $SceStatic.algorithms.<name>}, ...)`), and
 `scenarios/static_map_key_order.json` holds it to a map walked highest key
 first and a set walked lowest first: puts out of order, a replace, a remove and
 a put again, a full map and the walk of each. **Rust generates one** (step 4):
@@ -8441,11 +8441,11 @@ Interpreter takes the sample as each turn opens, before anything of the turn run
 native action host answers each input the document declares, asked by name once
 (`INativeActionHost::inputValue`, an integer as `int64_t`, one past `INT64_MAX` as the
 text of its digits, a `bool` and an enum's variant by its name), and the engine writes
-the answers and the turn's instant into the script engine's global `SceTurn`. The
-lowering reads `_x.now_ms` as `SceTurn.now_ms` and an input through the library's
+the answers and the turn's instant into the script engine's global `$SceTurn`. The
+lowering reads `_x.now_ms` as `$SceTurn.now_ms` and an input through the library's
 `input`, which holds the host's answer to the input's type and fails, as an expression
 that cannot be evaluated, for an input the host answered no value of; the `<data>` that
-installs the library declares the document's inputs (`SceTurnInputs`, an empty list for a
+installs the library declares the document's inputs (`$SceTurnInputs`, an empty list for a
 document that reads the instant alone), and an input's own `<data>` is no variable of the
 lowered document. A turn is a call of the host into the machine (the start, an event, a
 posted input, an ending a host reports, a stop), and a call made inside a running turn
@@ -10207,11 +10207,21 @@ document's expressions change: each is replaced, at the place the document
 wrote it, with the ECMAScript the typed expression means, and every other byte
 — comments, extension elements, formatting — is the author's. Each integer
 operation is a call of a small library the document's first `<data>` installs
-(`SceStatic`), which computes exactly and throws for a result the operand's
+(`$SceStatic`), which computes exactly and throws for a result the operand's
 type does not hold; the Interpreter's ECMAScript data model turns a throwing
 statement into a skipped one and a throwing condition into a false one, each
 raising `error.execution`, which is the outcome the generated backends give
-the same operation. An integer is an ECMAScript Number where a Number holds it
+the same operation. A variable is a global of the script's scope under its id,
+and every other name the lowering, the library and the engine write into that
+scope holds a `$`, which no id does (`$SceStatic`, `$SceTurn`, the bindings of
+the functions a lowered statement is written in), so no variable is refused or
+hidden for being named as one of them; the `<data>` that installs the library
+takes an id the document writes nowhere, `SceStaticInstalled` unless the
+document writes that (docs/adr/0213, D11). The names ECMAScript and the SCXML
+processor themselves put in the scope (`Math`, `String`, `In`, `_event`) are
+not yet apart from a variable's: a document that names a variable as one of
+them is lowered, and is not held to what the generated backends do with it. An
+integer is an ECMAScript Number where a Number holds it
 exactly, up to ±2^53, and a BigInt where it does not, so one value is always one
 JavaScript value and `===` between two integers is the comparison the document
 wrote; an integer literal past 2^53 is a BigInt literal. A BigInt is a value only
@@ -10235,7 +10245,7 @@ a width of 32 or 64 whose top bit is set, so a result is masked instead.
 An event's data reaches the Interpreter as untyped JSON, which a generated
 machine reads through the event's schema. So the lowering installs, beside the
 library, a door for each event whose payload the document reads,
-`SceStatic.door(<event>, <record>)`, the record its schema declares with the
+`$SceStatic.door(<event>, <record>)`, the record its schema declares with the
 defaults of the fields a later revision added (docs/adr/0086, section 4.4). When
 the Interpreter takes the event, before it selects a transition, it asks the
 door, which reads every field of the record as the library's `field` reads one,
@@ -10253,7 +10263,7 @@ and `5` are one value there, where the generated lift refuses the first as not a
 whole number.
 
 The data of an event whose schema holds a composed value (docs/adr/0086) is
-read whole at the event's door, `SceStatic.door(<event>, <type>, true)`, by the
+read whole at the event's door, `$SceStatic.door(<event>, <type>, true)`, by the
 descriptor of the schema's record the composed walk spells, every bound and
 every lower count at every depth in it, each field as `field` reads it and a
 field a later revision added read as its default where the delivery lacks it.
@@ -10262,7 +10272,7 @@ a delivery outside its type is refused there whole, at the first place that is
 not one, `error.execution` is taken once in its place and none of any
 transition's content runs, as a generated machine, which lifts the payload when
 the event is dequeued, runs none of it (docs/adr/0086, section 4.2). The door
-keeps the value it read, which every expression reads through `SceStatic.taken`,
+keeps the value it read, which every expression reads through `$SceStatic.taken`,
 so a delivery is walked once. A read at any depth is that value and the fields,
 elements and lengths after it; a `<foreach>` walks a list it holds, a list
 taken whole into a list variable is the value itself, and a `<send>` that names
@@ -10286,7 +10296,7 @@ value (an empty array, an object built from its `<sce:set>`s). Those, and
 not keep as the author wrote them.
 
 An imported algorithm travels in the document: the `<data>` that installs the
-library installs each algorithm the document calls as `SceStatic.algorithms.<name>`,
+library installs each algorithm the document calls as `$SceStatic.algorithms.<name>`,
 and the guard or assignment that calls it calls that. Its body is lowered through
 the same expression lowerer and the same typing as the generated backends', so a
 name, an operand type and a checked integer operation are judged as they are for
@@ -10315,7 +10325,7 @@ finished to the string it spells (above, **Params**). A child session written
 inline in an `<invoke type="scxml">` is a `sce-static` document of its own and is
 lowered as one, where it stands in its parent's text: the values the `<invoke>`
 hands it are lowered `<param>` expressions, and a string the child bounds is
-handed through that bound (`SceStatic.bounded`), so that a value past it fails and
+handed through that bound (`$SceStatic.bounded`), so that a value past it fails and
 is left out as on the generated backends, with an `error.execution`. A child
 under another data model is left as it was written.
 
@@ -10343,7 +10353,7 @@ its stem, and the candidates of those in turn. `sce-codegen lower <document>
 --out-dir <dir>` writes the set and prints one JSON line naming the files, the
 document asked for first; without `--out-dir` a document of the kind is refused,
 naming the option, since there is no one document to print. The `srcexpr`
-becomes `SceStatic.candidate(<the value>, [<the stems>])`, which reduces the
+becomes `$SceStatic.candidate(<the value>, [<the stems>])`, which reduces the
 value to its stem by the one table every engine reads
 (`tests/document_stem/document_stem.json`) and answers `<stem>.scxml`, the file
 name the lowered candidate is written under; a value that names none of the

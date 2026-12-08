@@ -433,9 +433,9 @@ fn the_interpreter_lends_the_map_and_every_other_lane_refuses_the_call_by_name()
         "resets = $sceLent.__st0.map; took = $sceCalled; })({__st0: {map: resets, capacity: 2}});",
         // The algorithm: the table read out of the holder, a put held to the
         // holder's bound, and the table left in the holder however it returns.
-        "function (__lent0, peer, generation) { var resets = __lent0.map; try { ",
-        "__lent0.capacity, peer, generation); resets = __wrote.map; stored = __wrote.outcome; }",
-        " } finally { __lent0.map = resets; } }",
+        "function ($lent0, peer, generation) { var resets = $lent0.map; try { ",
+        "$lent0.capacity, peer, generation); resets = $wrote.map; stored = $wrote.outcome; }",
+        " } finally { $lent0.map = resets; } }",
     ] {
         assert!(
             lowered.contains(part),

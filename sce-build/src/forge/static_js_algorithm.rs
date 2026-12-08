@@ -9,7 +9,7 @@
 //! and a generated machine reaches it where the algorithm's own generation put
 //! it. The Interpreter has no generated unit to link, so the function travels
 //! in the lowered document, installed by the same `<data>` that installs the
-//! runtime library, and is called as `SceStatic.algorithms.<name>`.
+//! runtime library, and is called as `$SceStatic.algorithms.<name>`.
 //!
 //! ⚠ One rule for what a body means: its expressions go through the forge
 //! expression lowerer against the typing every backend uses
@@ -29,7 +29,7 @@
 //! text buffer the string it holds (docs/adr/0184, D3), a record a plain object
 //! of its schema's fields, and none is changed in place:
 //! an `<sce:append>` and a field assignment are an assignment of the whole
-//! value, written again (`SceStatic.append`, `SceStatic.set`), so a record or a
+//! value, written again (`$SceStatic.append`, `$SceStatic.set`), so a record or a
 //! list a caller handed in is never changed under it — a parameter is read-only
 //! on every backend, and a copy a body took of one is its own. A constant is a
 //! `var` of a function that closes over it, built once when the algorithm is
@@ -79,7 +79,7 @@
 //! imports: a record's fields come from its event-schema, and a call is typed
 //! by the signature of the algorithm it names. [`Imports`] reads them the way
 //! every backend does, and gives each callable algorithm its spelling here,
-//! `SceStatic.algorithms.<name>`; the callee itself is lowered and installed
+//! `$SceStatic.algorithms.<name>`; the callee itself is lowered and installed
 //! beside the function that calls it ([`crate::forge::static_js`]).
 //!
 //! # Failures
@@ -111,8 +111,10 @@ use crate::forge::types::{InferredType, OptionalElem, TypeCtx};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-/// Words a name may not be in ECMAScript, and the two this lowering itself
-/// reads from the scope a function body runs in.
+/// Words a name may not be in ECMAScript, and the object of the language this
+/// lowering itself reads from the scope a function body runs in. The library
+/// is read there too, under a name no parameter or local can take
+/// ([`RUNTIME_GLOBAL`], docs/adr/0213, D11).
 const RESERVED: &[&str] = &[
     "arguments",
     "await",
@@ -163,7 +165,6 @@ const RESERVED: &[&str] = &[
     "with",
     "yield",
     "Math",
-    RUNTIME_GLOBAL,
 ];
 
 /// The language the imports are read in. An import is read once, for every
@@ -322,7 +323,7 @@ impl Imports {
     /// wrote them — and read as every backend reads them.
     ///
     /// A callable algorithm is called here as the library installs it:
-    /// `SceStatic.algorithms.<symbol>`. A call of it that fails is a throw, so
+    /// `$SceStatic.algorithms.<symbol>`. A call of it that fails is a throw, so
     /// nothing wraps it ([`crate::forge::expr`]).
     pub(crate) fn resolve(
         algorithm: &str,
@@ -1251,8 +1252,8 @@ impl Body<'_> {
                 // changes (D6 item 3), so the array is held under a name of the
                 // loop's own and no copy is taken.
                 if let Some(held) = self.maps.get(source) {
-                    let walked = format!("__w{depth}");
-                    let counter = format!("__i{depth}");
+                    let walked = format!("$w{depth}");
+                    let counter = format!("$i{depth}");
                     let entry = format!("{walked}[{counter}]");
                     let mut bound = vec![if held.set {
                         format!("var {item} = {entry};")
@@ -1296,7 +1297,7 @@ impl Body<'_> {
                         format!("<sce:foreach item=\"{item}\" in=\"{source}\">, which is not a list or bytes parameter or a list buffer"),
                     ));
                 }
-                let counter = format!("__i{depth}");
+                let counter = format!("$i{depth}");
                 format!(
                     "for (var {counter} = 0; {counter} < {source}.length; {counter}++) \
                      {{ var {item} = {source}[{counter}]; {} }}",
@@ -1344,9 +1345,9 @@ impl Body<'_> {
                 };
                 match outcome.as_deref().map(str::trim) {
                     Some(outcome) => format!(
-                        "{{ var __wrote = {RUNTIME_GLOBAL}.mapPut({map}, {descriptor}, \
-                         {capacity}, {key}{value}); {map} = __wrote.map; {outcome} = \
-                         __wrote.outcome; }}"
+                        "{{ var $wrote = {RUNTIME_GLOBAL}.mapPut({map}, {descriptor}, \
+                         {capacity}, {key}{value}); {map} = $wrote.map; {outcome} = \
+                         $wrote.outcome; }}"
                     ),
                     None => format!(
                         "{map} = {RUNTIME_GLOBAL}.mapPutOrFail({map}, {descriptor}, {capacity}, \
@@ -1374,8 +1375,8 @@ impl Body<'_> {
                 let removed = format!("{RUNTIME_GLOBAL}.mapRemove({map}, {descriptor}, {key})");
                 match outcome.as_deref().map(str::trim) {
                     Some(outcome) => format!(
-                        "{{ var __wrote = {removed}; {map} = __wrote.map; {outcome} = \
-                         __wrote.outcome; }}"
+                        "{{ var $wrote = {removed}; {map} = $wrote.map; {outcome} = \
+                         $wrote.outcome; }}"
                     ),
                     None => format!("{map} = {removed}.map;"),
                 }
@@ -1589,7 +1590,7 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
         if param.sce_type.map_key().is_some() {
             let set = matches!(param.sce_type, AlgorithmValueType::Set { .. });
             if param.written_in_place() {
-                let holder = format!("__lent{index}");
+                let holder = format!("$lent{index}");
                 maps.insert(
                     param.name.as_str(),
                     MapHeld {
@@ -1848,6 +1849,34 @@ mod tests {
         assert!(!function.contains('\n'));
     }
 
+    /// docs/adr/0213, D11: a local may take the name the library had, which the
+    /// lowering refused before the library was given a `$`; a name the
+    /// language keeps is still refused by name.
+    #[test]
+    fn a_local_may_be_named_as_the_library_was_and_not_as_the_language_names() {
+        let named = |name: &str| {
+            lowered(
+                false,
+                KIND,
+                &format!(
+                    r#"<sce:var name="{name}" type="uint8" init="31"/>
+    <sce:if cond="kind === 2"><sce:assign target="{name}" expr="28"/></sce:if>
+    <sce:return expr="{name}"/>"#
+                ),
+            )
+        };
+        assert_eq!(
+            named("SceStatic").expect("lowers"),
+            "function (kind) { var SceStatic = 31; if (kind === 2) { SceStatic = 28; } return \
+             SceStatic; }"
+        );
+        let refused = named("Math").expect_err("a name the language keeps");
+        assert!(
+            refused.contains("`Math` is one ECMAScript keeps"),
+            "{refused}"
+        );
+    }
+
     /// A `may-fail` algorithm checks every integer operation, and a
     /// `<sce:require>` throws where its condition does not hold — the function
     /// fails, which the statechart that called it answers as it does an
@@ -1863,11 +1892,11 @@ mod tests {
         .expect("lowers");
         assert!(
             function
-                .contains("SceStatic.require(kind >= 1 && kind <= 9, 'kind >= 1 && kind <= 9');"),
+                .contains("$SceStatic.require(kind >= 1 && kind <= 9, 'kind >= 1 && kind <= 9');"),
             "{function}"
         );
         assert!(
-            function.contains("return SceStatic.U8.add(kind, 1);"),
+            function.contains("return $SceStatic.U8.add(kind, 1);"),
             "{function}"
         );
     }
@@ -1919,16 +1948,16 @@ mod tests {
         );
         for held in [
             "var out = '';",
-            "out = SceStatic.appendText(out, 8, 'K-');",
-            "out = SceStatic.appendCodePoint(out, 8, ",
-            "SceStatic.utf8Length(out) < 6",
-            "out = SceStatic.appendCodePoint(out, 8, 233);",
+            "out = $SceStatic.appendText(out, 8, 'K-');",
+            "out = $SceStatic.appendCodePoint(out, 8, ",
+            "$SceStatic.utf8Length(out) < 6",
+            "out = $SceStatic.appendCodePoint(out, 8, 233);",
             "return out;",
         ] {
             assert!(function.contains(held), "no `{held}` in {function}");
         }
         assert_eq!(
-            function.matches("SceStatic.utf8Length(out)").count(),
+            function.matches("$SceStatic.utf8Length(out)").count(),
             2,
             "each `len(out)` reads the bytes appended: {function}"
         );
@@ -1954,7 +1983,7 @@ mod tests {
     <sce:return expr="out"/>"#,
         );
         assert!(
-            function.contains("out = SceStatic.appendScalar(out, 8, cp);"),
+            function.contains("out = $SceStatic.appendScalar(out, 8, cp);"),
             "{function}"
         );
     }
@@ -1978,8 +2007,8 @@ mod tests {
         .expect("lowers");
         assert!(
             function.contains(
-                "for (var __i0 = 0; __i0 < xs.length; __i0++) { var x = xs[__i0]; \
-                 for (var __i1 = 0; __i1 < xs.length; __i1++) { var y = xs[__i1];"
+                "for (var $i0 = 0; $i0 < xs.length; $i0++) { var x = xs[$i0]; \
+                 for (var $i1 = 0; $i1 < xs.length; $i1++) { var y = xs[$i1];"
             ),
             "{function}"
         );
@@ -2012,7 +2041,7 @@ mod tests {
         let function = lower(&algorithm, &no_imports()).expect("lowers");
         assert_eq!(
             function,
-            "function (n) { var out = []; out = SceStatic.append(out, 4, n); return out; }"
+            "function (n) { var out = []; out = $SceStatic.append(out, 4, n); return out; }"
         );
     }
 
@@ -2054,7 +2083,7 @@ mod tests {
         .expect("lowers");
         assert_eq!(
             read,
-            "function (m, k) { return SceStatic.mapHas(m, {key: 'integer'}, k); }"
+            "function (m, k) { return $SceStatic.mapHas(m, {key: 'integer'}, k); }"
         );
 
         let written = lowered_document(
@@ -2079,13 +2108,13 @@ mod tests {
         )
         .expect("lowers");
         for part in [
-            "function (__lent0, k) { var m = __lent0.map; try { ",
+            "function ($lent0, k) { var m = $lent0.map; try { ",
             "var seen = [];",
-            "m = SceStatic.mapRemove(m, {key: 'integer'}, k).map;",
-            "var __w0 = m; for (var __i0 = 0; __i0 < __w0.length; __i0++) { var v = \
-             __w0[__i0][1]; var at = __w0[__i0][0];",
+            "m = $SceStatic.mapRemove(m, {key: 'integer'}, k).map;",
+            "var $w0 = m; for (var $i0 = 0; $i0 < $w0.length; $i0++) { var v = \
+             $w0[$i0][1]; var at = $w0[$i0][0];",
             "seen = [];",
-            " } finally { __lent0.map = m; } }",
+            " } finally { $lent0.map = m; } }",
         ] {
             assert!(written.contains(part), "`{part}` in {written}");
         }
@@ -2119,11 +2148,11 @@ mod tests {
         let function = lower(algorithm, &imports).unwrap_or_else(|e| panic!("lowers: {e}"));
         let key = "{key: {record: [['low', 'integer'], ['high', 'integer']]}}";
         for part in [
-            format!("SceStatic.mapHas(resets, {key}, peer)"),
-            format!("SceStatic.mapGet(resets, {key}, peer)"),
+            format!("$SceStatic.mapHas(resets, {key}, peer)"),
+            format!("$SceStatic.mapGet(resets, {key}, peer)"),
             format!(
-                "{{ var __wrote = SceStatic.mapPut(resets, {key}, __lent0.capacity, peer, \
-                 generation); resets = __wrote.map; stored = __wrote.outcome; }}"
+                "{{ var $wrote = $SceStatic.mapPut(resets, {key}, $lent0.capacity, peer, \
+                 generation); resets = $wrote.map; stored = $wrote.outcome; }}"
             ),
         ] {
             assert!(function.contains(&part), "`{part}` in {function}");
@@ -2161,28 +2190,28 @@ mod tests {
     #[test]
     fn a_put_into_an_ordered_map_is_handed_the_function_its_import_names() {
         let lent = lowered_fixture("algorithm_rank_entry.scxml");
-        let put = "{ var __wrote = SceStatic.mapPut(ranked, {key: 'integer', order: \
-                   SceStatic.algorithms.id_after}, __lent0.capacity, id, amount); ranked = \
-                   __wrote.map; stored = __wrote.outcome; }";
+        let put = "{ var $wrote = $SceStatic.mapPut(ranked, {key: 'integer', order: \
+                   $SceStatic.algorithms.id_after}, $lent0.capacity, id, amount); ranked = \
+                   $wrote.map; stored = $wrote.outcome; }";
         assert!(lent.contains(put), "`{put}` in {lent}");
 
         let returned = lowered_fixture("algorithm_ranked_above.scxml");
-        let put = "kept = SceStatic.mapPutOrFail(kept, {key: 'integer', order: \
-                   SceStatic.algorithms.id_before}, 2, id, amount);";
+        let put = "kept = $SceStatic.mapPutOrFail(kept, {key: 'integer', order: \
+                   $SceStatic.algorithms.id_before}, 2, id, amount);";
         assert!(returned.contains(put), "`{put}` in {returned}");
         assert!(
-            !returned.contains("SceStatic.algorithms.id_after"),
+            !returned.contains("$SceStatic.algorithms.id_after"),
             "a map that is only walked is handed no comparison: {returned}"
         );
 
         let built = lowered_fixture("algorithm_highest_id.scxml");
-        let put = "ids = SceStatic.mapPutOrFail(ids, {key: 'integer', set: true, order: \
-                   SceStatic.algorithms.id_after}, 5, id);";
+        let put = "ids = $SceStatic.mapPutOrFail(ids, {key: 'integer', set: true, order: \
+                   $SceStatic.algorithms.id_after}, 5, id);";
         assert!(built.contains(put), "`{put}` in {built}");
 
         let unordered = lowered_fixture("algorithm_amounts_above.scxml");
         assert!(
-            unordered.contains("SceStatic.mapPutOrFail(kept, {key: 'integer'}, 2, id, amount);"),
+            unordered.contains("$SceStatic.mapPutOrFail(kept, {key: 'integer'}, 2, id, amount);"),
             "a map of the put order names no comparison: {unordered}"
         );
     }

@@ -1,5 +1,5 @@
 (function () {
-  /* SceStatic: the checked arithmetic and the typed event data of a
+  /* $SceStatic: the checked arithmetic and the typed event data of a
      datamodel="sce-static" document, for the script engine the Interpreter
      runs it on (docs/SCE_ACCEPTED_SUBSET.md 2.15).
 
@@ -676,7 +676,7 @@
      selected for it, and an error.execution that carries the refusal is taken in
      its place. door() is handed, for each event whose payload the document reads,
      the record its schema declares ({record: {...}} with the defaults of the
-     fields a later revision added), and installs dequeued() as __sceDequeued,
+     fields a later revision added), and installs dequeued() as $sceDequeued,
      which the Interpreter calls with _event each time it binds one, before it
      selects a transition. dequeued() reads every field of the record as field()
      reads one, and answers the sentence of the first refusal, on which the
@@ -1367,7 +1367,7 @@
     input: input,
     door: function (name, type, composed) {
       doors[name] = { type: type, composed: composed === true };
-      globalThis.__sceDequeued = dequeued;
+      globalThis.$sceDequeued = dequeued;
     },
     taken: taken,
     lift: lift,

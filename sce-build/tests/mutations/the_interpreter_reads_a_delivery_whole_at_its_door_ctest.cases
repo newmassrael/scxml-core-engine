@@ -4,7 +4,7 @@
 # 2026-11-09).
 #
 # The lowering installs the record of each event whose payload the document reads
-# (`SceStatic.door`); the Interpreter asks the library's reader when it takes an event
+# (`$SceStatic.door`); the Interpreter asks the library's reader when it takes an event
 # (`StateMachine::processTakenEvent`), and on a refusal binds the `error.execution` that
 # carries it and answers that in the delivery's place: no transition is selected for the
 # refused delivery. `static_payload_bytes`, replayed by `static_datamodel_lowered`, sends
