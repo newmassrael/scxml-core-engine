@@ -4842,6 +4842,70 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0124, amendment of 2026-12-08, "a host action's argument reads
+    # the record its event carries": two machines that hand their host what a
+    # row of the link they import carries, a number, a field of the framer's
+    # view, a text and a byte string as pointers into the record the machine
+    # was lent, and the two values of the row's handle; under the drive and off
+    # it, so the deployment declares an inbox (SCE_MAX_INBOX), on the host's
+    # atomics. The documents are shared with the Rust arm
+    # (backends/rust/forge-conformance/tests/forge_link_events.rs). The links and
+    # their codecs are generated as one set into a directory of their own, as
+    # the links whose rows a machine receives are.
+    sce_generate_static_integration_c_test(link_events_relay "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${_ROW_LINKS_FIXTURES}/link_events_relay.scxml"
+        STAGE_ALSO link_events_session.scxml link_events_frame.scxml link_events_greeting.scxml
+                   link_events_batch.scxml link_events_item.scxml
+    )
+    sce_generate_static_integration_c_test(link_events_teller "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${_ROW_LINKS_FIXTURES}/link_events_teller.scxml"
+        STAGE_ALSO link_events_noted.scxml link_events_frame.scxml link_events_note.scxml
+    )
+    set(_HOST_ROW_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_host_row_links")
+    file(MAKE_DIRECTORY "${_HOST_ROW_LINKS_DIR}")
+    set(_HOST_ROW_LINKS_DOCUMENTS "")
+    foreach(_document link_events_frame link_events_item link_events_batch link_events_greeting
+                      link_events_session link_events_note link_events_noted)
+        list(APPEND _HOST_ROW_LINKS_DOCUMENTS "${_ROW_LINKS_FIXTURES}/${_document}.scxml")
+    endforeach()
+    sce_codegen_generation(_HOST_ROW_LINKS
+        DOCUMENTS ${_HOST_ROW_LINKS_DOCUMENTS}
+        OUTPUT_DIR "${_HOST_ROW_LINKS_DIR}"
+        LANGUAGE c11
+        COMMENT "Generating the C11 links whose rows a machine hands its host, with their codecs")
+    add_executable(sce_c_integration_a_host_is_handed_what_a_link_s_row_carries
+        integration/test_a_host_is_handed_what_a_link_s_row_carries.c
+        ${INTEGRATION_C_TEST_link_events_relay_SOURCES}
+        ${INTEGRATION_C_TEST_link_events_teller_SOURCES}
+        ${_HOST_ROW_LINKS_SOURCES}
+        ${_HOST_ROW_LINKS_HEADERS}
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/tests/conformance/sce_atomic_host.c"
+    )
+    # No script engine: the link excludes `lua` and `dom`, so the configure
+    # refuses the target the day the generator states either.
+    sce_c_link_runtime(sce_c_integration_a_host_is_handed_what_a_link_s_row_carries EXCLUDES lua dom)
+    target_include_directories(sce_c_integration_a_host_is_handed_what_a_link_s_row_carries PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${_HOST_ROW_LINKS_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    target_compile_definitions(sce_c_integration_a_host_is_handed_what_a_link_s_row_carries PRIVATE
+        SCE_MAX_INBOX=16
+        SCE_INBOX_ATOMIC_RMW_WIDTH=64
+    )
+    set_target_properties(sce_c_integration_a_host_is_handed_what_a_link_s_row_carries PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_host_is_handed_what_a_link_s_row_carries
+        COMMAND sce_c_integration_a_host_is_handed_what_a_link_s_row_carries
+    )
+    set_tests_properties(c11_integration_a_host_is_handed_what_a_link_s_row_carries PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # docs/adr/0111, D2, as amended 2026-12-08: a machine that is told what the
     # link it imports refused, under the drive (`_refused_<link>`) and off it
     # (`_post_refused_<link>`), so the deployment declares an inbox
