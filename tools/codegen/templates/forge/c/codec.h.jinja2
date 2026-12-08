@@ -28,6 +28,80 @@
     {{ field.fixed_check }}
 {%- endif %}
 {% endmacro %}
+{#- The body of the decode of a codec laid out by position whose last field
+    is a byte string: every field before it at its constant offset from the
+    frame's start, then the bytes that field says. `lent` is false for the
+    decode into the value that owns its bytes, which copies them into its
+    array, and true for the decode that borrows (docs/adr/0111, amendment of
+    2026-12-08, "a C11 decode lends the byte string it reads"), which aims the
+    member's view at them where the cursor read them. The view has no array,
+    so it holds no capacity a deployment gives one (docs/adr/0077 §7), and
+    what it refuses is the frame's own rules alone. #}
+{% macro decode_by_position(lent) %}
+    size_t _frame_len = sce_forge_cursor_remaining(cursor);
+{% if min_bytes > 0 %}
+    if (_frame_len < {{ c_min_bytes_macro }}) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+{% endif %}
+    const uint8_t *raw = sce_forge_cursor_peek(cursor, _frame_len);
+    if (raw == NULL) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+{% if has_tail_fields %}
+    size_t len = _frame_len;  /* alias for tail decode_expr */
+    (void)len;
+    size_t _consumed = _frame_len;
+{% else %}
+    size_t _consumed = {{ c_min_bytes_macro }};
+{% endif %}
+{% for field in fields %}
+{% if field.is_variable %}
+{% if field.bit_size_kind == "tail" %}
+    {
+        size_t _n = _frame_len - {{ field.byte_off }};
+{% if field.bound_guard is defined %}
+        {{ field.bound_guard }}
+{% endif %}
+{% if lent %}
+        out->{{ field.id }}.data = raw + {{ field.byte_off }};
+        out->{{ field.id }}.len = _n;
+{% elif field.c_hold is defined %}
+        {{ field.c_hold }}
+{% else %}
+        memcpy(out->{{ field.id }}, raw + {{ field.byte_off }}, _n);
+        out->{{ field.id }}_len = _n;
+{% endif %}
+    }
+{% else %}{# length-ref — RFC §synth-5-B: length_n_expr folds
+            in `sce:length-arith` (defaults to bare `(size_t)out->...`
+            when arith=0 to keep historical goldens byte-stable). #}
+    {
+{% if field.bound_guard is defined %}
+        {{ field.bound_guard }}
+{% endif %}
+        size_t _n = {{ field.length_n_expr }};
+        if ({{ field.byte_off }} + _n > _frame_len) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+{% if lent %}
+        out->{{ field.id }}.data = raw + {{ field.byte_off }};
+        out->{{ field.id }}.len = _n;
+{% elif field.c_hold is defined %}
+        {{ field.c_hold }}
+{% else %}
+        memcpy(out->{{ field.id }}, raw + {{ field.byte_off }}, _n);
+        out->{{ field.id }}_len = _n;
+{% endif %}
+{% if not has_tail_fields %}
+        if ({{ field.byte_off }} + _n > _consumed) _consumed = {{ field.byte_off }} + _n;
+{% endif %}
+    }
+{% endif %}
+{% else %}
+{{ decode_field(field) }}
+{% endif %}
+{% endfor %}
+{% if c11_over and not lent %}
+    if (_over) return SCE_FORGE_CODEC_CAPACITY_EXCEEDED;
+{% endif %}
+    if (!sce_forge_cursor_advance(cursor, _consumed)) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+    return SCE_FORGE_CODEC_OK;
+{%- endmacro %}
 {{ sce_map.source_marker(source_location, "c", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
 
 /* SCE Forge: Auto-generated from Extended SCXML (sce:kind="codec") */
@@ -52,6 +126,9 @@
 #include <sce/portability.h>
 {% endif %}
 #include "sce/forge/codec.h"
+{% if c_borrowed %}
+#include "sce/forge/bytes.h"  /* the view the decode that borrows lends a byte string as, docs/adr/0111 */
+{% endif %}
 {% if fields | selectattr('c_gated_optional') | list %}
 #include "sce/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
 {% elif c11_source %}
@@ -420,63 +497,7 @@ static inline sce_forge_codec_status_t {{ c_decode_func }}(sce_forge_cursor_t *c
      * multi-frame consumer" — the TLV chain is that consumer, so
      * length-ref entry codecs now decode-iterably from a shared
      * cursor without each entry eating the next entry's bytes. */
-    size_t _frame_len = sce_forge_cursor_remaining(cursor);
-{% if min_bytes > 0 %}
-    if (_frame_len < {{ c_min_bytes_macro }}) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
-{% endif %}
-    const uint8_t *raw = sce_forge_cursor_peek(cursor, _frame_len);
-    if (raw == NULL) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
-{% if has_tail_fields %}
-    size_t len = _frame_len;  /* alias for tail decode_expr */
-    (void)len;
-    size_t _consumed = _frame_len;
-{% else %}
-    size_t _consumed = {{ c_min_bytes_macro }};
-{% endif %}
-{% for field in fields %}
-{% if field.is_variable %}
-{% if field.bit_size_kind == "tail" %}
-    {
-        size_t _n = _frame_len - {{ field.byte_off }};
-{% if field.bound_guard is defined %}
-        {{ field.bound_guard }}
-{% endif %}
-{% if field.c_hold is defined %}
-        {{ field.c_hold }}
-{% else %}
-        memcpy(out->{{ field.id }}, raw + {{ field.byte_off }}, _n);
-        out->{{ field.id }}_len = _n;
-{% endif %}
-    }
-{% else %}{# length-ref — RFC §synth-5-B: length_n_expr folds
-            in `sce:length-arith` (defaults to bare `(size_t)out->...`
-            when arith=0 to keep historical goldens byte-stable). #}
-    {
-{% if field.bound_guard is defined %}
-        {{ field.bound_guard }}
-{% endif %}
-        size_t _n = {{ field.length_n_expr }};
-        if ({{ field.byte_off }} + _n > _frame_len) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
-{% if field.c_hold is defined %}
-        {{ field.c_hold }}
-{% else %}
-        memcpy(out->{{ field.id }}, raw + {{ field.byte_off }}, _n);
-        out->{{ field.id }}_len = _n;
-{% endif %}
-{% if not has_tail_fields %}
-        if ({{ field.byte_off }} + _n > _consumed) _consumed = {{ field.byte_off }} + _n;
-{% endif %}
-    }
-{% endif %}
-{% else %}
-{{ decode_field(field) }}
-{% endif %}
-{% endfor %}
-{% if c11_over %}
-    if (_over) return SCE_FORGE_CODEC_CAPACITY_EXCEEDED;
-{% endif %}
-    if (!sce_forge_cursor_advance(cursor, _consumed)) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
-    return SCE_FORGE_CODEC_OK;
+{{ decode_by_position(false) }}
 {% else %}
     const uint8_t *raw = sce_forge_cursor_peek(cursor, {{ c_min_bytes_macro }});
     if (raw == NULL) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
@@ -564,6 +585,36 @@ static inline sce_forge_codec_status_t {{ c_struct_snake }}_dispatch(sce_forge_c
 {% endif %}
         }
     }
+}
+
+{% endif %}
+{% if c_borrowed %}
+/* A value of the codec that owns no bytes (docs/adr/0111, amendment of
+ * 2026-12-08): the members of {{ c_struct_typedef }}, but the byte string is a view
+ * of the bytes it was decoded from, where they lie, and no array. It is good
+ * for as long as those bytes stand. It is read, and neither kept nor
+ * encoded: {{ c_struct_typedef }} is the value that owns its bytes. */
+typedef struct {
+{% for field in fields if not field.c_derived %}
+{% if field.is_variable %}
+    /* the bytes of the frame (sce:bit-size="{{ field.bit_size_kind }}"), where the cursor read them */
+    sce_forge_bytes_view_t {{ field.id }};
+{% else %}
+    {{ field.c_type }} {{ field.id }};
+{% endif %}
+{% endfor %}
+} {{ c_borrowed_typedef }};
+
+/* Decode the next frame from `cursor` as {{ c_decode_func }} does, lending the
+ * byte string and copying none of it. The same frames are refused, each with
+ * the same status, and the cursor is moved by the same bytes; the one
+ * refusal it has none of is the capacity a deployment gives the byte
+ * string's array (docs/adr/0077 §7), as this value has no array. */
+static inline sce_forge_codec_status_t {{ c_decode_borrowed_func }}(sce_forge_cursor_t *cursor, {{ c_borrowed_typedef }} *out{{ params_after_first_arg }}) {
+{% if has_flag_inputs %}
+{{ flag_input_unused_suppress }}
+{% endif %}
+{{ decode_by_position(true) }}
 }
 
 {% endif %}

@@ -4881,6 +4881,31 @@ impl CodecModel {
         fields_lay_out_by_byte(&self.fields)
     }
 
+    /// The byte string a C11 decode of this codec lends where it read it
+    /// (docs/adr/0111, amendment of 2026-12-08, "a C11 decode lends the byte
+    /// string it reads"): the last field of a codec laid out by position
+    /// ([`Self::positional_layout_is_valid`]) that dispatches to no variant, a
+    /// `tail` or a `length-ref` of bytes, which every field before it leaves at
+    /// a constant offset from the frame's start. Such a codec has a
+    /// `<codec>_decode_borrowed` into a `<codec>_borrowed_t` beside its decode;
+    /// `None` for every other, whose one value owns its bytes.
+    ///
+    /// It is the one rule the codec's own generation, a link that decodes a
+    /// row's value by the codec and a machine that receives the row read, so
+    /// the three agree on which value a row hands on.
+    pub fn c11_lent_bytes(&self) -> Option<&CodecField> {
+        if self.encoding != CodecEncoding::Positional
+            || self.variant.is_some()
+            || !self.positional_layout_is_valid()
+        {
+            return None;
+        }
+        self.fields.last().filter(|field| {
+            matches!(field.bit_size, BitSize::Tail | BitSize::LengthRef)
+                && matches!(field.sce_type, SceType::Bytes)
+        })
+    }
+
     /// Borrowed zero-copy round — SSOT for "does this codec's generated
     /// Rust struct need a `<'a>` lifetime parameter?". True iff it holds
     /// a scalar `Bytes` / `String` field (decoded as a zero-copy

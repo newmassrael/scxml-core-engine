@@ -16170,6 +16170,22 @@ pub(crate) fn c11_codec_prefix(name: &str) -> String {
     filters::to_snake_case(name.to_string())
 }
 
+/// The type of the value of the C11 codec whose symbols begin `prefix`
+/// ([`c11_codec_prefix`]) that borrows the byte string it was decoded from
+/// (docs/adr/0111, amendment of 2026-12-08, "a C11 decode lends the byte
+/// string it reads"). The codec declares it where it has a byte string to lend
+/// ([`CodecModel::c11_lent_bytes`]), and a link that decodes a row's value by
+/// the codec names it by this.
+pub(crate) fn c11_borrowed_type(prefix: &str) -> String {
+    format!("{prefix}_borrowed_t")
+}
+
+/// The decode into [`c11_borrowed_type`] of the C11 codec whose symbols begin
+/// `prefix`.
+pub(crate) fn c11_decode_borrowed(prefix: &str) -> String {
+    format!("{prefix}_decode_borrowed")
+}
+
 /// The import of the codec a codec holds as `alias`: a body, the entry of a
 /// list or a chain, or the body of an arm. Read where the alias has resolved to
 /// the held codec's type ([`resolve_repeat_body_type`],
@@ -16199,6 +16215,17 @@ pub(crate) fn insert_c_codec_symbols(
         format!("{snake}_encoded_t").into(),
     );
     ctx.insert("c_decode_func".into(), format!("{snake}_decode").into());
+    // docs/adr/0111, amendment of 2026-12-08: the value whose byte string is a
+    // view of the frame and the decode into it, which a codec declares where
+    // it has a byte string to lend ([`CodecModel::c11_lent_bytes`]).
+    ctx.insert(
+        "c_borrowed_typedef".into(),
+        c11_borrowed_type(&snake).into(),
+    );
+    ctx.insert(
+        "c_decode_borrowed_func".into(),
+        c11_decode_borrowed(&snake).into(),
+    );
     ctx.insert("c_encode_func".into(), format!("{snake}_encode").into());
     // RFC §synth-5-B item B1: heap-free convenience facade name —
     // `{snake}_encode_to_buf(self, buf, cap, *out_len)` initialises a
@@ -18973,6 +19000,13 @@ fn render_codec(
             .into(),
     );
     ctx.insert("has_variable_fields".into(), m.has_variable_fields().into());
+    // docs/adr/0111, amendment of 2026-12-08: a C11 codec that has a byte
+    // string to lend declares the value that borrows it and the decode into
+    // it beside its own.
+    ctx.insert(
+        "c_borrowed".into(),
+        (matches!(lang, crate::generator::Language::C11) && m.c11_lent_bytes().is_some()).into(),
+    );
     // Single SSOT flag the decode/encode templates branch on to choose the
     // streaming cursor body over the positional `raw[byte_off]` body. One
     // streaming branch consumes it (rather than a denylist of per-feature

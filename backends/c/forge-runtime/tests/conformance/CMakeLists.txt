@@ -248,6 +248,21 @@ target_include_directories(codec_encode_bound_test_c PRIVATE
 target_compile_options(codec_encode_bound_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME codec_encode_bound_c COMMAND codec_encode_bound_test_c)
 
+# The decode that borrows (docs/adr/0111, amendment of 2026-12-08): a codec laid
+# out by position whose last field is a byte string reads its frame into a value
+# whose byte string is a view of the frame, for both shapes of that decode
+# (codec_tail, codec_length_ref), each held to the owning decode of the same frame:
+# the same status, the same bytes consumed, the same numbers.
+add_executable(codec_borrowed_test_c "${CMAKE_CURRENT_SOURCE_DIR}/codec_borrowed_test.c")
+add_dependencies(codec_borrowed_test_c generate_forge_fixtures_c)
+target_include_directories(codec_borrowed_test_c PRIVATE
+    "${RUNTIME_INCLUDE_DIR}"
+    "${CORE_RUNTIME_INCLUDE_DIR}"
+    "${GENERATED_DIR}"
+)
+target_compile_options(codec_borrowed_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME codec_borrowed_c COMMAND codec_borrowed_test_c)
+
 # The runtime's CBOR items on their own (sce/forge/cbor.h), under the same
 # -Werror bar; what a generated CBOR codec does with them is judged by the
 # harness above (codec_cbor_map).

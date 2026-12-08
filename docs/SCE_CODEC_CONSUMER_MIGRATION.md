@@ -7113,3 +7113,25 @@ stays; an instance is pumped one way or the other for its whole life.
   raised inline; what `<link>_link_pump` refuses and how is unchanged.
 - **A pool that maintains a cache, and a pool the link does not import, give the link `pump` alone**, as before: the
   completion of such a slot invalidates what a call wrote, and a pool the link cannot read is not its to judge.
+
+## A C11 codec that ends in a byte string has a decode that borrows (ADR 0111, amendment of 2026-12-08)
+
+Landing: the commit that adds this section. It adds to a generated C11 codec header and takes nothing away:
+`{codec}_t`, `{codec}_decode` and every encode are as they were, byte for byte, and no other backend's codec moves.
+The C11 goldens of the codecs it adds to are regenerated (`tests/forge/expected/*.c.h`).
+
+- **Which codecs.** A codec laid out by position, with no variant, whose last field is a byte string
+  (`sce:bit-size="tail"`, or `length-ref` with the length a field before it states). A codec with a text, a field
+  gated by `sce:present-if`, a list, a chain, an embedded body, a variable-length integer, a field after its payload,
+  a variant, or a CBOR or content-line encoding has the one decode, as before.
+- **`{codec}_borrowed_t`** has the members of `{codec}_t`, but the byte string is a `sce_forge_bytes_view_t` (`data`,
+  `len`, `sce/forge/bytes.h`, which the header now includes) and has no array and no `{field}_len` beside it. The view
+  is of the bytes the cursor was made over: it is good for as long as they stand, and a program that keeps the value
+  past them copies the bytes out first, or decodes with `{codec}_decode`.
+- **`{codec}_decode_borrowed(cursor, out, …)`** takes what `{codec}_decode` takes, flag inputs among them, refuses
+  the frames it refuses with the same status, and moves the cursor by the same bytes. The one difference: where the
+  deployment gives the byte string a capacity below its bound (docs/adr/0077 §7), `{codec}_decode` answers
+  `SCE_FORGE_CODEC_CAPACITY_EXCEEDED` for a frame past it and this decode reads the frame, since its value has no
+  array for the capacity to be the size of. The bound (`sce:max-size`) is held by both.
+- **Nothing encodes a `{codec}_borrowed_t`.** To write one back, fill a `{codec}_t`, or present the view through the
+  codec's source table (`{codec}_encode_source`) where the codec is printed from its plan.
