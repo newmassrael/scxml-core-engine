@@ -10193,6 +10193,24 @@ pub fn parse_codec_field_from_node(
     // the field. Whether an enum declares the value is judged where the
     // codec's imports are known (`refuse_fixed_value_no_variant_declares`).
     let fixed_attr = sce_attr(node, "fixed");
+    // What says a gated field is in a frame is the member the value holds it
+    // in (docs/adr/0058 §1), and a fixed field has none: nothing would say
+    // whether the frame holds it.
+    if let (Some(raw), Some(_)) = (&fixed_attr, &present_if) {
+        return Err(located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: format!("Codec field '{id}'"),
+                attr: "sce:fixed".into(),
+                value: raw.clone(),
+                rule: "a fixed field is in every frame of its codec: the member a value holds \
+                       a gated field in says whether the frame holds it, and a fixed field \
+                       has no member; state sce:present-if or sce:fixed, not both"
+                    .into(),
+            },
+        ));
+    }
     let fixed = match &fixed_attr {
         None => None,
         Some(raw) => Some(read_field_fixed(

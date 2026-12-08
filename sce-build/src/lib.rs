@@ -6636,6 +6636,8 @@ pub fn compile_forge_from_parsed(
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         forge::generator::validate_cross_codec_chain_end_unfixed(m, &import_ctx)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+        forge::generator::validate_cross_codec_chain_entry_id_unfixed(m, &import_ctx)
+            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         forge::codec_totality::check(m, &import_ctx)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         // A text a grammar reads (docs/adr/0163), held to its checks above, is

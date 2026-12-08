@@ -832,9 +832,10 @@
        `<data>` or `<sce:field>` of an unsigned integer or enum type
        whose sce:bit-size is a number of bits or `vle`. sce-build refuses
        a value the field's bits do not hold, a value no variant of the
-       field's enum declares, the attribute on any other element or
-       beside sce:quantity (validation/attribute-rule-violated), and a
-       field another declaration derives
+       field's enum declares, the attribute on any other element, beside
+       sce:quantity or beside sce:present-if
+       (validation/attribute-rule-violated), and a field another
+       declaration derives or a chain tells its entries apart by
        (codec/constraint-on-derived-element). A flag of a `<sce:flags>`
        carrier is fixed by the unqualified `fixed` of its `<sce:flag>`. -->
   <xs:attribute name="fixed" type="xs:string"/>

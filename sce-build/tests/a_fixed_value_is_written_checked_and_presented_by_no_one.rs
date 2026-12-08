@@ -1060,3 +1060,112 @@ fn a_chain_does_not_end_on_a_flag_its_entry_fixes() {
     let error = refused(message, "message", Language::Swift, &docs.0);
     assert!(!is_derived_twice(&error), "{error:?}");
 }
+
+/// Turns red where `parse_codec_field_from_node` stops refusing `sce:fixed`
+/// beside `sce:present-if`.
+#[test]
+fn a_field_a_gate_decides_takes_no_fixed_value() {
+    let gated = r#"<sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="ext" bit="0"/>
+    </sce:flags>
+    <sce:field id="marker" sce:type="uint8" sce:byte="1" sce:bit-size="8" sce:present-if="header.ext" sce:fixed="0x7E"/>"#;
+    let (attr, value, rule) = rule_violated(&codec(gated));
+    assert_eq!(attr, "sce:fixed");
+    assert_eq!(value, "0x7E");
+    assert!(
+        rule.contains("state sce:present-if or sce:fixed, not both"),
+        "{rule}"
+    );
+}
+
+/// Turns red where `validate_cross_codec_chain_entry_id_unfixed` is not asked,
+/// or passes an identifier that is a field the entry fixes, a flag it fixes,
+/// or a carrier with a fixed flag the chain does not leave out of it.
+#[test]
+fn a_chain_tells_its_entries_apart_by_nothing_its_entry_fixes() {
+    // An entry whose header holds an identifier, two spare bits and the flag
+    // its chain ends on, then a kind and a value.
+    let entry = |id: &str, spare: &str, kind: &str| {
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="entry">
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="id" bit="0" width="4"{id}/>
+      <sce:flag name="spare" bit="4" width="2"{spare}/>
+      <sce:flag name="more" bit="7"/>
+    </sce:flags>
+    <sce:field id="kind" sce:type="uint8" sce:byte="1" sce:bit-size="8"{kind}/>
+    <sce:field id="v" sce:type="uint8" sce:byte="2" sce:bit-size="8"/>
+  </datamodel>
+</scxml>"#
+        )
+    };
+    let message = |identifier: &str| {
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="message">
+  <sce:import src="entry.scxml" kind="codec" as="entry"/>
+  <datamodel>
+    <sce:field id="tag" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="exts" type="entry" sce:byte="1"
+                   terminate-on="entry-flag" entry-flag-name="more" {identifier}/>
+  </datamodel>
+</scxml>"#
+        )
+    };
+
+    // The identifier is one flag, which the entry fixes.
+    let docs = Documents::new("id_flag", &[("entry", entry(r#" fixed="0x3""#, "", ""))]);
+    assert_eq!(
+        derived_twice(&message(r#"entry-id="header.id""#), "message", &docs.0),
+        (
+            "message".to_string(),
+            "the flag 'header.id' of 'entry'".to_string(),
+            "<sce:tlv-chain id='exts' entry-id=\"header.id\">".to_string(),
+            "fixed=\"0x3\" on <sce:flag name='id'> of 'entry'".to_string()
+        )
+    );
+
+    // The identifier is a field the entry fixes whole.
+    let docs = Documents::new(
+        "id_field",
+        &[("entry", entry("", "", r#" sce:fixed="0x7E""#))],
+    );
+    assert_eq!(
+        derived_twice(&message(r#"entry-id="kind""#), "message", &docs.0),
+        (
+            "message".to_string(),
+            "the field 'kind' of 'entry'".to_string(),
+            "<sce:tlv-chain id='exts' entry-id=\"kind\">".to_string(),
+            "sce:fixed=\"0x7E\" on field 'kind' of 'entry'".to_string()
+        )
+    );
+
+    // The identifier is the carrier, less the flag the chain ends on: the
+    // spare bits the entry fixes are among its bits.
+    let docs = Documents::new("id_carrier", &[("entry", entry("", r#" fixed="0x2""#, ""))]);
+    let whole = r#"entry-id="header" entry-id-except="header.more""#;
+    assert_eq!(
+        derived_twice(&message(whole), "message", &docs.0),
+        (
+            "message".to_string(),
+            "the flag 'header.spare' of 'entry'".to_string(),
+            "<sce:tlv-chain id='exts' entry-id=\"header\">".to_string(),
+            "fixed=\"0x2\" on <sce:flag name='spare'> of 'entry'".to_string()
+        )
+    );
+
+    // A flag the chain leaves out of the identifier is the entry's to fix, and
+    // so is a field or a flag the identifier is not.
+    let left_out = r#"entry-id="header" entry-id-except="header.more header.spare""#;
+    let error = refused(&message(left_out), "message", Language::Swift, &docs.0);
+    assert!(!is_derived_twice(&error), "{error:?}");
+    let error = refused(
+        &message(r#"entry-id="header.id""#),
+        "message",
+        Language::Swift,
+        &docs.0,
+    );
+    assert!(!is_derived_twice(&error), "{error:?}");
+}

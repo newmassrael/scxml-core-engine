@@ -16767,9 +16767,11 @@ fn render_codec(
     // docs/adr/0100 §1.1: a chain does not end on a flag its entry's tag covers.
     validate_cross_codec_chain_end_outside_entry_tag(m, imports)?;
     // docs/adr/0100 §3: an element the document fixes takes no other
-    // derivation, and a chain ends on no flag its entry fixes.
+    // derivation, and a chain neither ends on a flag its entry fixes nor tells
+    // its entries apart by what the entry fixes.
     validate_codec_fixed_values_underived(m, imports)?;
     validate_cross_codec_chain_end_unfixed(m, imports)?;
+    validate_cross_codec_chain_entry_id_unfixed(m, imports)?;
     let chain_masks = chain_identifier_masks(m, imports);
 
     // RFC flag inversion: parent-local cross-doc validator
@@ -21298,6 +21300,97 @@ pub(crate) fn validate_cross_codec_chain_end_unfixed(
                         "fixed=\"{}\" on <sce:flag name='{flag_name}'> of '{}'",
                         flag.fixed_text, entry.document_name
                     ),
+                },
+            ))
+            .at_line(chain.line));
+        }
+    }
+    Ok(())
+}
+
+/// docs/adr/0100 §3: a chain whose entries' identifier (`entry-id`) is, or
+/// holds, what the entry codec fixes is refused. The identifier tells one kind
+/// of entry from another, read off each entry's value where the chain is
+/// written and off its bytes where it is read; a fixed element holds one value
+/// in every frame and is a member of no value. So an identifier that is a
+/// fixed field or a fixed flag is a constant of the entry's document, and one
+/// that is a carrier with a fixed flag among its bits would be read off a
+/// value that does not hold those bits. A flag the chain leaves out of the
+/// identifier (`entry-id-except`) is no part of it, and the entry may fix it.
+/// The element is the entry document's, so it is judged here, where the import
+/// is resolved.
+pub(crate) fn validate_cross_codec_chain_entry_id_unfixed(
+    parent: &CodecModel,
+    imports: &[ImportContext],
+) -> Result<(), ForgeError> {
+    use crate::forge::error::ValidationError;
+
+    for chain in parent.fields.iter().filter(|f| f.is_tlv_chain()) {
+        let BitSize::TlvChain {
+            entry_id: Some(identifier),
+            ..
+        } = &chain.bit_size
+        else {
+            continue;
+        };
+        let Some(entry) = chain
+            .tlv_chain_body_alias
+            .as_deref()
+            .and_then(|alias| imports.iter().find(|i| i.alias == alias))
+        else {
+            continue;
+        };
+        let of = &entry.document_name;
+        // The fixed flag of `carrier` the identifier reads, as a refusal
+        // names it and its declaration.
+        let fixed_flag = |carrier: &CodecField, flag: &FlagDef| {
+            (
+                format!("the flag '{}.{}' of '{of}'", carrier.id, flag.name),
+                format!(
+                    "fixed=\"{}\" on <sce:flag name='{}'> of '{of}'",
+                    flag.fixed_text, flag.name
+                ),
+            )
+        };
+        let (spelled, field) = match &identifier.carrier {
+            Some(carrier) => (format!("{carrier}.{}", identifier.name), carrier),
+            None => (identifier.name.clone(), &identifier.name),
+        };
+        let Some(field) = entry.codec_fields.iter().find(|f| &f.id == field) else {
+            continue;
+        };
+        let fixed = match (&identifier.carrier, &field.fixed) {
+            // One flag of a carrier is the identifier.
+            (Some(_), _) => field
+                .flags
+                .iter()
+                .find(|flag| flag.name == identifier.name && flag.fixed.is_some())
+                .map(|flag| fixed_flag(field, flag)),
+            // A field fixed whole is the identifier.
+            (None, Some(_)) => Some((
+                format!("the field '{}' of '{of}'", field.id),
+                format!(
+                    "sce:fixed=\"{}\" on field '{}' of '{of}'",
+                    field.fixed_text, field.id
+                ),
+            )),
+            // A carrier is the identifier, less the flags the chain leaves out.
+            (None, None) => field
+                .flags
+                .iter()
+                .find(|flag| flag.fixed.is_some() && !identifier.except.contains(&flag.name))
+                .map(|flag| fixed_flag(field, flag)),
+        };
+        if let Some((element, derived_by)) = fixed {
+            return Err(ForgeError::Validation(Box::new(
+                ValidationError::CodecConstraintOnDerivedElement {
+                    codec: parent.name.clone(),
+                    element,
+                    declaration: format!(
+                        "<sce:tlv-chain id='{}' entry-id=\"{spelled}\">",
+                        chain.id
+                    ),
+                    derived_by,
                 },
             ))
             .at_line(chain.line));
