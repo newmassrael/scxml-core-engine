@@ -205,9 +205,10 @@ pub(super) fn unlowered(plan: &CodecPlan<'_>, imports: &[ImportContext]) -> Opti
 /// is a number measured off byte strings, texts, lists and bodies or read off
 /// what a body, the arm the value holds or a list's start says, in a field or
 /// in a flag of a carrier, a flag set where the elements it gates are there, a
-/// flag a group's arm sets, the tag of the arm the value holds, or the tag of
-/// the arm a body holds. A flag input the value does not say is a parameter of
-/// the encode, and one it says, off a field gated on it alone, a group, a
+/// flag a group's arm sets, the tag of the arm the value holds, the tag of
+/// the arm a body holds, or the one value the document fixes a field or a
+/// flag to (docs/adr/0100 §3). A flag input the value does not say is a
+/// parameter of the encode, and one it says, off a field gated on it alone, a group, a
 /// body, the arm the value holds or a list's start, is read off the source; a
 /// body, an arm and a list's entries are handed each input their import binds,
 /// and a chain's entries each input nothing binds as whether the entry before
@@ -674,6 +675,13 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
                     ));
                 }
             }
+            // docs/adr/0100 §3: the one value the document fixes, whole in a
+            // field the value holds no member of, or in a flag of a carrier the
+            // value always presents, whose other bits are the value's.
+            (ElementId::Field(_), Derive::Fixed { .. }) => {}
+            (ElementId::Flag { field, .. }, Derive::Fixed { .. }) => {
+                forms.extend(carrier_form(plan, &derived.element, field));
+            }
             (element, _) => forms.push(format!(
                 "element '{element}': an element the encode derives other than a number \
                  or a presence flag"
@@ -790,12 +798,18 @@ fn carrier_form(plan: &EncodePlan<'_>, element: &ElementId, carrier: &str) -> Op
     })
 }
 
-/// The fields of `plan` whose value the encode derives whole: a number, or the
-/// tag of the arm of the variant the value holds.
+/// The fields of `plan` whose value the encode derives whole: a number, the
+/// tag of the arm of the variant the value holds, or the one value the
+/// document fixes the field to (docs/adr/0100 §3).
 fn derived_whole(plan: &EncodePlan<'_>) -> BTreeSet<String> {
     plan.derivations
         .iter()
-        .filter(|derived| matches!(derived.by, Derive::Number(_) | Derive::VariantTag))
+        .filter(|derived| {
+            matches!(
+                derived.by,
+                Derive::Number(_) | Derive::VariantTag | Derive::Fixed { .. }
+            )
+        })
         .filter_map(|derived| match &derived.element {
             ElementId::Field(id) => Some(id.clone()),
             _ => None,
@@ -804,10 +818,11 @@ fn derived_whole(plan: &EncodePlan<'_>) -> BTreeSet<String> {
 }
 
 /// Whether the C11 value of `plan`, a plan [`unlowered`] answers `None` for,
-/// holds no member `id`: the encode derives it (docs/adr/0081 §3), a number or
-/// a variant's tag, the value never states it, and the decode reads it into a
-/// local of its own. A number the value states while its content is absent is
-/// a member, the optional value of its type.
+/// holds no member `id`: the encode derives it (docs/adr/0081 §3), a number, a
+/// variant's tag or a value the document fixes (docs/adr/0100 §3), the value
+/// never states it, and the decode reads it into a local of its own. A number
+/// the value states while its content is absent is a member, the optional
+/// value of its type.
 pub(super) fn derived_field(plan: &EncodePlan<'_>, id: &str) -> bool {
     read_apart(plan).contains(id) && element_of(plan, id).is_none()
 }
@@ -2208,9 +2223,37 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
             }
             // Set by the walk of the chain that holds the entry, not here.
             (ElementId::Flag { .. }, Derive::ChainContinuation) => {}
+            // docs/adr/0100 §3: the one value the document fixes, whatever the
+            // source presents. A field fixed whole is the number its frame
+            // holds, an enum's as its carrier ([`fixed_field_as_read`]), which
+            // the writes below read as they read a derived number.
+            (ElementId::Field(id), Derive::Fixed { value }) => {
+                let field = plan
+                    .model
+                    .fields
+                    .iter()
+                    .find(|f| f.id == *id)
+                    .expect("a fixed value is derived into a field of the codec");
+                let ty = l.type_name(&fixed_field_as_read(l, field).sce_type);
+                out.push_str(&format!(
+                    "    const {ty} {} = 0x{value:X};\n",
+                    derived_local(id)
+                ));
+            }
+            // A fixed flag is folded into its carrier over the bits the source
+            // presents there, as any derived flag is.
+            (ElementId::Flag { field, flag }, Derive::Fixed { value }) => {
+                folds.entry(field.as_str()).or_default().push(Fold {
+                    flag: flag.clone(),
+                    named: derived.element.to_string(),
+                    bits: format!("0x{value:X}ull"),
+                    count: None,
+                    present: None,
+                });
+            }
             _ => unreachable!(
                 "`unlowered` prints a derived number, a presence flag, a group's flag, a \
-                 variant's tag, a parent's tag or a chain's flag only"
+                 variant's tag, a parent's tag, a chain's flag or a fixed value only"
             ),
         }
     }
@@ -2390,21 +2433,34 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
         format!("    SCE_FORGE_TRY_WRITE(sce_forge_writer_write_bytes(w, {data}, {local}.len));\n")
     };
     let endian = plan.model.default_endian;
+    // docs/adr/0100 §3: a field the document fixes is written as the number
+    // its local holds, an enum's as its carrier ([`fixed_field_as_read`]):
+    // every other field is written as its own type.
     for step in &plan.program {
         match step {
             Write::Whole(field) => {
-                for byte in encode_whole_field_read_as(field, endian, &read(field), l) {
+                let written = fixed_field_as_read(l, field);
+                for byte in encode_whole_field_read_as(&written, endian, &read(field), l) {
                     out.push_str(&write(&byte));
                 }
             }
             Write::Byte { pieces, .. } => {
-                out.push_str(&write(&encode_byte_read_by(pieces, l, &read)));
+                let written: Vec<_> = pieces
+                    .iter()
+                    .map(|(field, piece)| (fixed_field_as_read(l, field), *piece))
+                    .collect();
+                let pieces: Vec<(&CodecField, Piece)> = written
+                    .iter()
+                    .map(|(field, piece)| (field.as_ref(), *piece))
+                    .collect();
+                out.push_str(&write(&encode_byte_read_by(&pieces, l, &read)));
             }
             Write::Streamed { field, guard, .. } => {
                 let mut body = String::new();
+                let written = fixed_field_as_read(l, field);
                 match &field.bit_size {
                     BitSize::Fixed { .. } => {
-                        for byte in encode_whole_field_read_as(field, endian, &read(field), l) {
+                        for byte in encode_whole_field_read_as(&written, endian, &read(field), l) {
                             body.push_str(&write(&byte));
                         }
                     }
@@ -2412,7 +2468,7 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
                     BitSize::Vle { .. } | BitSize::QuicVarint { .. } => {
                         let varint = Varint::of(&field.bit_size)
                             .expect("a VLE or a QUIC integer is a varint");
-                        let value = l.codec_carrier_expr(&field.sce_type, &read(field));
+                        let value = l.codec_carrier_expr(&written.sce_type, &read(field));
                         body.push_str(&varint_encode_block(&value, varint, l.lang));
                         body.push('\n');
                     }

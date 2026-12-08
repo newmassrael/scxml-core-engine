@@ -1,0 +1,140 @@
+# Mutation cases for "a C11 codec holds a frame to the values its document
+# fixes" (docs/adr/0100 §3).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_c11_codec_holds_a_frame_to_its_fixed_values.cases`.
+#
+# A codec states the one value every frame holds in a flag (`fixed`) or in a
+# whole field (`sce:fixed`). A C11 codec printed from its plan refuses a frame
+# that holds another with `SCE_FORGE_CODEC_FIXED_VALUE_MISMATCH`, where it
+# reads the element; its encode writes the value whatever its source presents;
+# and its value's struct holds no member of a field fixed whole. A codec whose
+# plan the printer does not lower is refused by name, since the template's
+# encode reads every field off a member.
+#
+# The oracle is
+# `sce-build/tests/a_fixed_value_is_written_checked_and_presented_by_no_one.rs`:
+# a C program compiled as C11 with `-Wall -Wextra -Werror` against the printed
+# headers of the `codec_fixed*` fixtures, which encodes values whose carriers
+# hold other bits than the fixed ones and decodes frames one bit off each fixed
+# value (`a_c11_program_reads_and_writes_frames_of_fixed_values`), beside the
+# tests that read the printed text. Each case takes the check off one shape of
+# the decode (fields at their declared bytes: `codec_fixed_other`,
+# `codec_fixed_sync`; a streamed layout: `codec_fixed`; the fields ahead of a
+# variant: `codec_fixed_tagged`), weakens it, or takes the value out of the
+# encode.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --test a_fixed_value_is_written_checked_and_presented_by_no_one
+mutation_targets tools/codegen/templates/forge/c/codec.h.jinja2
+mutation_targets sce-build/src/forge/generator.rs
+mutation_targets sce-build/src/forge/generator/c11_source.rs
+mutation_oracles sce-build/tests/a_fixed_value_is_written_checked_and_presented_by_no_one.rs
+
+# The positional decode reads a fixed field and a carrier and compares neither.
+# Killed by the frames of codec_fixed_other and codec_fixed_sync one bit off.
+mutation_case "a C11 decode of fields at their bytes holds none to its fixed value" <<'PY'
+edit("tools/codegen/templates/forge/c/codec.h.jinja2",
+     r'''{%- if field.fixed_check is defined %}
+
+    {{ field.fixed_check }}
+{%- endif %}
+{% endmacro %}''',
+     r'''{% endmacro %}''')
+PY
+
+# The streamed decode of a codec with no variant. Killed by the frames of
+# codec_fixed one bit off.
+mutation_case "a C11 streamed decode holds no field to its fixed value" <<'PY'
+edit("tools/codegen/templates/forge/c/codec.h.jinja2",
+     r'''{% if field.fixed_check is defined %}
+    {{ field.fixed_check }}
+{% endif %}
+{% endif %}
+{% endfor %}
+{# docs/adr/0058 §1: a number the value states while its content is absent,''',
+     r'''{% endif %}
+{% endfor %}
+{# docs/adr/0058 §1: a number the value states while its content is absent,''')
+PY
+
+# The fields a streamed decode reads ahead of a variant's tag. Killed by the
+# frames of codec_fixed_tagged whose epoch is another number.
+mutation_case "a C11 decode ahead of a variant holds no field to its fixed value" <<'PY'
+edit("tools/codegen/templates/forge/c/codec.h.jinja2",
+     r'''{% if field.fixed_check is defined %}
+    {{ field.fixed_check }}
+{% endif %}
+{% endif %}
+{% endfor %}
+{% if variant.has_peek_byte %}''',
+     r'''{% endif %}
+{% endfor %}
+{% if variant.has_peek_byte %}''')
+PY
+
+# A carrier of two fixed flags is compared on the lowest bit alone. Killed by
+# the frame of codec_fixed whose magic is 0xB.
+mutation_case "a C11 carrier is held to one of its fixed flags alone" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''                format!("({local} & 0x{:X}) != 0x{:X}", bits.mask, bits.value)''',
+     r'''                format!("({local} & 0x1) != 0x{:X}", bits.value & 0x1)''')
+PY
+
+# Killed by the frames whose fixed field is one more than its value (version
+# 301, marker 0xCAFF, sync 0xA55B, epoch 301).
+mutation_case "a C11 field fixed whole is held to its value less its lowest bit" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''        Some(value) => format!("{local} != 0x{value:X}"),''',
+     r'''        Some(value) => format!("({local} | 0x1) != 0x{:X}", value | 0x1),''')
+PY
+
+# Killed by the frames the driver compares: a carrier that holds every bit
+# clear is written with its fixed flags clear.
+mutation_case "the C11 encode writes zero in a carrier's fixed bits" <<'PY'
+edit("sce-build/src/forge/generator/c11_source.rs",
+     r'''                    bits: format!("0x{value:X}ull"),''',
+     r'''                    bits: format!("0x{:X}ull", value & 0),''')
+PY
+
+# Killed by the frames the driver compares: the fixed field holds the number
+# beside the one the document states.
+mutation_case "the C11 encode writes another number for a field fixed whole" <<'PY'
+edit("sce-build/src/forge/generator/c11_source.rs",
+     r'''                    "    const {ty} {} = 0x{value:X};\n",''',
+     r'''                    "    const {ty} {} = 0x{value:X} ^ 1;\n",''')
+PY
+
+# The struct of codec_fixed_sync declares no member, and its decode sets one.
+# Killed where the driver compiles.
+mutation_case "a C11 value of fixed elements alone is declared with no member" <<'PY'
+edit("tools/codegen/templates/forge/c/codec.h.jinja2",
+     r'''{% elif c11_no_members %}
+    /* Every field of the codec is one its document fixes, so the value''',
+     r'''{% elif false %}
+    /* Every field of the codec is one its document fixes, so the value''')
+PY
+
+# A fixed field of an enum is written through the enum's conversion, handed the
+# number its local holds. Killed by the text of codec_fixed_sync, which names
+# no conversion.
+mutation_case "the C11 encode writes a fixed field of an enum through its conversion" <<'PY'
+edit("sce-build/src/forge/generator/c11_source.rs",
+     r'''                let written = fixed_field_as_read(l, field);
+                for byte in encode_whole_field_read_as(&written, endian, &read(field), l) {
+                    out.push_str(&write(&byte));''',
+     r'''                for byte in encode_whole_field_read_as(field, endian, &read(field), l) {
+                    out.push_str(&write(&byte));''')
+PY
+
+# A codec whose plan the printer does not lower generates on the template's
+# encode, which writes a fixed flag as the value holds it. Killed by
+# `a_c11_codec_whose_plan_is_not_lowered_refuses_its_fixed_value_by_name`.
+mutation_case "a C11 codec on the template's encode keeps its fixed value" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''        .or_else(|| fixed_value_unprinted(lang, m, imports))
+''',
+     r'''''')
+PY

@@ -21,6 +21,12 @@
 {%- else %}
     out->{{ field.id }} = {{ field.decode_expr }};
 {%- endif %}
+{#- docs/adr/0100 §3: a field the document fixes, or a carrier of a flag it
+    fixes, is held to that value where it is read. #}
+{%- if field.fixed_check is defined %}
+
+    {{ field.fixed_check }}
+{%- endif %}
 {% endmacro %}
 {{ sce_map.source_marker(source_location, "c", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
 
@@ -148,6 +154,11 @@ typedef struct {
      * declare at least one member; this placeholder is never on the
      * wire (encoder writes 0 bytes regardless of its value). */
     char _reserved;
+{% elif c11_no_members %}
+    /* Every field of the codec is one its document fixes, so the value
+     * holds none (docs/adr/0100 §3). C11 §6.7.2.1 requires a struct to
+     * declare at least one member; this placeholder is never on the wire. */
+    char _reserved;
 {% else %}
 {# A number the encode derives is no member of a value printed from its plan
    (docs/adr/0081 §3): the decode reads it into a local. #}
@@ -261,6 +272,11 @@ static inline sce_forge_codec_status_t {{ c_decode_func }}(sce_forge_cursor_t *c
     bool _over = false;
     (void)_over;
 {% endif %}
+{% if c11_no_members %}
+    /* The value holds its placeholder alone (docs/adr/0100 §3): the read
+     * below holds the frame to what the document fixes and sets no member. */
+    out->_reserved = 0;
+{% endif %}
 {% if has_no_fields %}
     /* RFC §synth-5-B empty body — zero-byte payload, no cursor work.
      * The placeholder member is initialised to 0 to keep callers out
@@ -289,6 +305,10 @@ static inline sce_forge_codec_status_t {{ c_decode_func }}(sce_forge_cursor_t *c
     {{ field.embed_decode_stmt }}
 {% else %}
     {{ field.present_if_decode_stmt }}
+{# docs/adr/0100 §3: held to what the document fixes of it, where it is read. #}
+{% if field.fixed_check is defined %}
+    {{ field.fixed_check }}
+{% endif %}
 {% endif %}
 {% endfor %}
 {% if variant.has_peek_byte %}
@@ -375,6 +395,10 @@ static inline sce_forge_codec_status_t {{ c_decode_func }}(sce_forge_cursor_t *c
     {{ field.embed_decode_stmt }}
 {% else %}
     {{ field.present_if_decode_stmt }}
+{# docs/adr/0100 §3: held to what the document fixes of it, where it is read. #}
+{% if field.fixed_check is defined %}
+    {{ field.fixed_check }}
+{% endif %}
 {% endif %}
 {% endfor %}
 {# docs/adr/0058 §1: a number the value states while its content is absent,

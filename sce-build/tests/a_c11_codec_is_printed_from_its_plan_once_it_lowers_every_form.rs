@@ -1351,6 +1351,14 @@ fn the_c11_backend_prints_each_codec_of_the_resources_whose_forms_it_lowers() {
         "codec_present_if_length_from",
         "codec_repeat_flag_carrier",
         "codec_chain_handed",
+        // docs/adr/0100 §3: a fixed flag and a fixed field, in a streamed
+        // layout and at declared bytes, behind a peeked byte, alone in a
+        // codec, and ahead of a variant.
+        "codec_fixed",
+        "codec_fixed_other",
+        "codec_fixed_parent",
+        "codec_fixed_sync",
+        "codec_fixed_tagged",
     ] {
         assert!(
             printed.iter().any(|stem| stem == name),
