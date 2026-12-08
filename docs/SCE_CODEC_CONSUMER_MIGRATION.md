@@ -5859,10 +5859,14 @@ added. A `sce-static` statechart generated for Rust signs a person in through a 
   host configures less. A host maps each refusal of its provider by the tables of ADR 0212, D5, and reads
   `multi_factor` by the tables of D4. It holds no rule of what an authentication must be: a host that configured a
   required context class or a maximum age for a provider drops it, and the documents ask at `begin`.
-- **The claims in a log.** The record's schema marks `subject`, `email` and `name` personal, but the completion of
-  a call of a seam carries its fields without their marks today, so a log of `_event.data.subject` writes it in
-  clear and not as its keyed digest: keep the three out of logs by hand until the marks reach the completion (ADR
-  0212, D4 and order step 8).
+- **The claims in a log.** The record's schema marks `subject`, `email` and `name` personal, and the completion of
+  the call keeps the marks (ADR 0170, "Amended 2026-12-08: the completion of a call keeps the marks of the record it
+  carries"; ADR 0212, D4): `_event.data.subject`, `_event.data.email` and `_event.data.name` are personal values,
+  and a `<log>` of one, or of a value computed from one, writes `sce-personal` in its place. The mark is the
+  field's: a claim a document copies into a variable of no mark (`<assign location="who"
+  expr="_event.data.subject"/>`) is no longer marked there, and a log of that variable writes it in clear, so keep
+  a claim you copy out of logs, or hold it in a record whose schema marks the field. The outcome, the issuer, the
+  two times, `multi_factor` and `acr` carry no mark and are logged as they are.
 - **A worked example** is `tests/seam_consumer`: the statechart `documents/login.scxml`, the body
   `src/host_identity.rs`, which a host may take as it is, and a provider double with a test for each refusal,
   `tests/a_person_signs_in_through_the_standard_identity_seam.rs`. The double stands in for the signature and the
