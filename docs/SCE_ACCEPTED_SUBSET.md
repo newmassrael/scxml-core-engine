@@ -4220,6 +4220,23 @@ the message. A field named `tag` beside a variant with a tag of its own is
 no member of the variant's and is accepted, as `codec_origin_choice` writes
 it.
 
+A parameter of a host operation, an `<sce:arg name>` of a host's act, keeps
+the name the document gives it in every backend's interface, and the names
+the generator writes beside it are in a space of the generator's own: `sce`
+and every name whose first word is `sce` (the C11 act's first parameter
+`sce_user_data`, which the table's `user_data` is handed back in, the
+`sceArguments` a traced host builds, a recorder's `sce_tell` or
+`sceRecorded`). A parameter in that space, in any backend's spelling, is
+refused, and so is one spelled as a name of the runtime that a traced host or a
+recorder reads unqualified beside the parameters: `optional` in Go, `Call`,
+`Json`, `LinkedHashMap` and `SavedValues` in Kotlin, `SavedValues` and
+`writeJSON` in Swift. Each is refused as
+`validation/reserved-code-identifier`, naming the first such backend and its
+spelling, with the reason in the message (docs/adr/0213, amendment of
+2026-12-09). Every other name is taken, `user_data` among them. An argument of
+a call of a seam names the parameter its seam declares and is not held to
+this.
+
 Python has a second kind of refusal, for a name that is no keyword and
 still cannot be the author's. A generated Python decoder is one function
 that reads from `cursor`, calls `bytes(…)` and `range(…)`, builds its

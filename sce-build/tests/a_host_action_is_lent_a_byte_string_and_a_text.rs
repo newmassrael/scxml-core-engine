@@ -182,8 +182,8 @@ fn rust_lends_a_byte_string_and_a_text_as_the_slice_the_method_takes() {
 fn c11_hands_a_byte_string_as_the_pointer_and_length_of_its_view() {
     let c = generated("c11");
     for declared in [
-        "void (*tx_frame)(void *user_data, uint16_t can_id, const uint8_t *frame, size_t frame_len);",
-        "void (*show_label)(void *user_data, const char *label);",
+        "void (*tx_frame)(void *sce_user_data, uint16_t can_id, const uint8_t *frame, size_t frame_len);",
+        "void (*show_label)(void *sce_user_data, const char *label);",
     ] {
         assert!(c.contains(declared), "the table declares `{declared}`:\n{c}");
     }

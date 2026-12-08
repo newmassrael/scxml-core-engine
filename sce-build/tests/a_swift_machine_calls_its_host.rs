@@ -138,7 +138,7 @@ fn a_recorder_keeps_each_call_as_a_value() {
             "case showAttempts(UInt32, Bool)",
             "case showDue(Int32?, Bool?)",
             "public private(set) var calls: [Call] = []",
-            "calls.append(.showDue(day, urgent))",
+            "self.calls.append(.showDue(day, urgent))",
         ],
     );
     assert!(
@@ -196,7 +196,7 @@ fn a_parents_host_answers_the_host_of_the_child_it_starts() {
         &[
             "    func actionsForWorker() -> any StaticChildHostSceSynthInvokeWorkerActions\n",
             "public init(actionsForWorkerSource: @escaping () -> any StaticChildHostSceSynthInvokeWorkerActions) {",
-            "calls.append(.actionsForWorker)",
+            "self.calls.append(.actionsForWorker)",
             "StaticChildHostSceSynthInvokeWorkerPolicy(actions: self.actions.actionsForWorker())",
         ],
     );

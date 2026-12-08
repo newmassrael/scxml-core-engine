@@ -172,7 +172,7 @@ const NUMBER_METHODS: [(&str, &str); 6] = [
     ),
     (
         "c11",
-        "void (*show)(void *user_data, sce_optional_int32_t day, sce_optional_bool_t urgent);",
+        "void (*show)(void *sce_user_data, sce_optional_int32_t day, sce_optional_bool_t urgent);",
     ),
 ];
 
@@ -231,8 +231,8 @@ fn an_argument_that_is_never_absent_keeps_its_plain_parameter() {
         ),
         (
             "c11",
-            "void (*show)(void *user_data, sce_optional_int32_t day);",
-            "void (*show_plain)(void *user_data, int32_t day);",
+            "void (*show)(void *sce_user_data, sce_optional_int32_t day);",
+            "void (*show_plain)(void *sce_user_data, int32_t day);",
         ),
     ] {
         let (ok, out, written) = run(
@@ -390,8 +390,8 @@ fn a_payload_field_that_may_be_absent_is_an_argument_and_its_proven_value_is_a_p
         ),
         (
             "c11",
-            "void (*show)(void *user_data, sce_optional_int64_t day);",
-            "void (*show_present)(void *user_data, int64_t day);",
+            "void (*show)(void *sce_user_data, sce_optional_int64_t day);",
+            "void (*show_present)(void *sce_user_data, int64_t day);",
         ),
     ] {
         let (ok, out, written) = run(

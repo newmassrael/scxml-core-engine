@@ -669,6 +669,49 @@ fn positional_data_field(node: &roxmltree::Node) -> bool {
 const LINE_RECORD_MEMBER: &str = "a member the record of one line of a repeated property \
                                   declares for the line's value, beside the line's parameters";
 
+/// Why a parameter [`host_operation_parameter`] finds is refused, as the clause
+/// `validation/reserved-code-identifier` gives after the name.
+const HOST_OPERATION_PARAMETER: &str = "a name the generator gives, or a name of the runtime it \
+                                        reads, beside the parameters of a host operation";
+
+/// The first backend, in [`crate::generator::Language::ALL`] order, whose host
+/// operation could not take the parameter an `<sce:arg name>` of a host's act
+/// names, with the parameter's identifier there; `None` for any other
+/// attribute, and for an argument of a call of a seam, every action of a
+/// statechart that imports one ([`imports_a_seam`]), whose name is the
+/// parameter its seam declares.
+///
+/// A parameter of a host operation shares its scope with names the generator
+/// gives: the first parameter of a C11 act, which is handed the table's
+/// `user_data` back, the locals of the host a traced machine calls in place of
+/// its own, and the members a recorder writes. A parameter named as one of them
+/// declared it twice, or hid it from the body that reads it: an act of C11 that
+/// took a `user_data` was a prototype with two parameters of that name. The
+/// generator holds its own names in a space of its own
+/// ([`crate::forge::native_action::host_parameter_taken`]), so the parameter
+/// is refused only when it is in that space too, or is a name of the runtime a
+/// body reads, for every backend at once, as a reserved word is.
+fn host_operation_parameter(
+    node: &roxmltree::Node,
+    attr: &str,
+) -> Option<(crate::generator::Language, String)> {
+    use crate::forge::model::SCE_NAMESPACE;
+    if node.tag_name().namespace() != Some(SCE_NAMESPACE)
+        || node.tag_name().name() != "arg"
+        || attr != "name"
+    {
+        return None;
+    }
+    let action = node.parent_element()?;
+    if action.tag_name().namespace() != Some(SCE_NAMESPACE)
+        || action.tag_name().name() != "action"
+        || imports_a_seam(&action)
+    {
+        return None;
+    }
+    crate::forge::native_action::host_parameter_taken(node.attribute(attr)?)
+}
+
 /// How every backend spells a member of a codec's value or of a content-line
 /// line record, an author's and the generator's own alike
 /// (`LangCtx::codec_field_id`), in [`crate::generator::Language::ALL`] order:
@@ -1329,6 +1372,15 @@ pub fn reject_malformed(
                     .or_else(|| {
                         let (language, spelled, reason) = variant_member(&node, attribute.name())?;
                         Some((language.canonical_name(), spelled, Some(reason)))
+                    })
+                    .or_else(|| {
+                        let (language, spelled) =
+                            host_operation_parameter(&node, attribute.name())?;
+                        Some((
+                            language.canonical_name(),
+                            spelled,
+                            Some(HOST_OPERATION_PARAMETER),
+                        ))
                     });
                     if let Some((language, spelled, reason)) = reserved {
                         return Err(Located::new(
@@ -1928,6 +1980,71 @@ mod tests {
                 "{members} beside {variant:?} is no member of the variant's value"
             );
         }
+    }
+
+    /// A parameter of a host's act is refused where the generator could not hold
+    /// it apart from the names it gives beside it (`host_operation_parameter`):
+    /// a name in the generator's own space, in any backend's spelling, or a name
+    /// of the runtime one lane's body reads unqualified, each with its reason. A
+    /// name the generator gave there before it held its own apart, `user_data`
+    /// among them, is taken, and so is an argument of a call of a seam, which
+    /// names the parameter its seam declares.
+    #[test]
+    fn a_host_acts_parameter_is_no_name_the_generator_gives_beside_it() {
+        let check = |imports: &str, action: &str, arg: &str| -> Result<(), String> {
+            let text = format!(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                          xmlns:sce="http://sce.dev/ext"
+                          version="1.0" datamodel="sce-static" initial="s">
+                     {imports}
+                     <state id="s">
+                       <onentry>
+                         <sce:action name="{action}" effect="duty">
+                           <sce:arg name="{arg}" expr="1"/>
+                         </sce:action>
+                       </onentry>
+                     </state>
+                   </scxml>"#
+            );
+            let parsed = roxmltree::Document::parse(&text).expect("a well-formed document");
+            let root = parsed.root_element();
+            let dialect = Dialect::of(&root);
+            reject_malformed(&root, "t", dialect).map_err(|e| e.error.to_string())
+        };
+        for (arg, language) in [
+            ("sce_host", "rust"),
+            ("_sce_tell", "rust"),
+            ("sceArguments", "rust"),
+            ("optional", "go"),
+            ("Json", "kotlin"),
+            ("Call", "kotlin"),
+            ("writeJSON", "swift"),
+        ] {
+            let refused = check("", "forward", arg)
+                .err()
+                .unwrap_or_else(|| panic!("a parameter `{arg}` of a host's act"));
+            assert!(
+                refused.contains("beside the parameters of a host operation")
+                    && refused.contains(&format!("the generated {language} code")),
+                "the refusal of `{arg}` says why, and for {language}: {refused}"
+            );
+        }
+        for arg in ["user_data", "sm", "arguments", "tell", "calls", "scene"] {
+            assert_eq!(
+                check("", "forward", arg),
+                Ok(()),
+                "a parameter `{arg}` is no name the generator gives beside it"
+            );
+        }
+        assert_eq!(
+            check(
+                r#"<sce:import kind="seam" src="stock.scxml" as="stock"/>"#,
+                "stock.reserve",
+                "sce_host"
+            ),
+            Ok(()),
+            "an argument of a call of a seam names its seam's parameter"
+        );
     }
 
     #[test]

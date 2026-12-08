@@ -243,7 +243,7 @@ fn a_row_s_number_and_a_field_of_its_header_are_handed_to_the_host() {
     }
     let c11 = c11_of(relay());
     for written in [
-        "void (*heard)(void *user_data, uint16_t seq, uint8_t msg_id);",
+        "void (*heard)(void *sce_user_data, uint16_t seq, uint8_t msg_id);",
         "if (sm->event_data.tag == LINK_EVENTS_RELAY_PAYLOAD_SESSION_ITEM) {",
         "sm->actions.heard(sm->actions.user_data, (*sm->event_data.as.session_item).seq, \
          (*sm->event_data.as.session_item).header.msg_id);",
@@ -307,7 +307,7 @@ fn rust_lends_a_row_s_text_and_byte_string_for_the_call_and_copies_neither() {
 fn c11_hands_a_row_s_text_and_byte_string_as_pointers_into_the_lent_record() {
     let c11 = c11_of(teller());
     for written in [
-        "void (*told)(void *user_data, const char *name, const uint8_t *tag, size_t tag_len, \
+        "void (*told)(void *sce_user_data, const char *name, const uint8_t *tag, size_t tag_len, \
          uint32_t slot, uint64_t generation);",
         "if (sm->event_data.tag == LINK_EVENTS_TELLER_PAYLOAD_NOTED_NOTE) {",
     ] {
