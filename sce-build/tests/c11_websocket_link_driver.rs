@@ -84,7 +84,7 @@ fn websocket_tcp_driver_accepted_minimal() {
         .and_then(|d| d.machines.get("mcu_node"))
         .and_then(|m| m.links.get("ws_control"))
         .expect("ws_control link entry");
-    assert_eq!(link.bind, "0.0.0.0:8080");
+    assert_eq!(link.bind.as_deref(), Some("0.0.0.0:8080"));
     assert_eq!(link.driver, "websocket_tcp");
     assert_eq!(link.mtu_bytes, None);
     assert_eq!(link.expected_p99_bytes, None);

@@ -2,7 +2,8 @@
 //! schema + parse-time validators + cross-doc link-name resolution.
 //!
 //! Per SCE Protocol-Synthesis RFC §synth-5-K: per-machine `links:`
-//! HashMap with required `bind` + `driver` and optional `mtu_bytes`,
+//! HashMap with required `driver` and endpoint (`bind`, or `listeners` for
+//! a link that names its listeners: docs/adr/0111) and optional `mtu_bytes`,
 //! `expected_p99_bytes`, `burst_pps`, `rx_dispatch`, `domain_attrs`.
 //! Five intra-link parse-time validators (driver-unknown, mtu-below-
 //! driver-floor, expected-p99-exceeds-mtu, burst-pps-missing-on-isr-
@@ -81,7 +82,7 @@ fn minimal_links_block_parses_with_defaults() {
         .expect("mcu_node");
     assert_eq!(machine.links.len(), 1);
     let link = machine.links.get("udp_scout").expect("udp_scout entry");
-    assert_eq!(link.bind, "224.0.0.224:7446");
+    assert_eq!(link.bind.as_deref(), Some("224.0.0.224:7446"));
     assert_eq!(link.driver, "lwip_udp");
     assert_eq!(link.mtu_bytes, None);
     assert_eq!(link.expected_p99_bytes, None);

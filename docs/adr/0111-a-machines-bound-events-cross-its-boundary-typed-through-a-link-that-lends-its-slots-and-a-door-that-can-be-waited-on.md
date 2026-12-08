@@ -1836,6 +1836,23 @@ left the rest to the coupling. It is decided here.
   an endpoint, written as `bind` writes one. A link is bound at one endpoint (`bind`) or at one for each listener
   (`listeners`), not both. A name the link declares with no endpoint, and an endpoint for a name the link does not
   declare, are each refused where the deployment is held to its documents.
+  - An entry that writes both keys, or neither, is `deploy/link-endpoint-not-exactly-one`, judged where the
+    deployment is read, before any other rule of the entry: `bind` was a key every entry wrote, and an entry
+    without it was refused by the reading. A `listeners` that holds no name binds nothing and is the key not
+    written. The record's `expected` is the two keys, and its `actual` is `listeners` for an entry that writes
+    both, where it stands.
+  - A name the link declares with no endpoint is `deploy/link-listener-not-bound`. An entry that writes `bind`
+    for a link that names its listeners is refused by this, at the first name the link declares: no instance of
+    such a link is opened on no listener, so one endpoint binds none of them.
+  - An endpoint for a name the link does not declare is `deploy/link-listener-not-declared`, and offers the names
+    the link declares, in its order. It is judged before the unbound name: a misspelt name is both, and the record
+    that stands on what was written carries what to write. A link that names none offers no name, and the record
+    then carries no fix.
+  - The endpoint's text is the driver's to read, as `bind`'s is. SCE reads none, so it compares no two: two names
+    given one text are not refused here. Rejected: refusing equal texts, which would call two spellings of one
+    endpoint two endpoints and call the judgement made.
+  - Both cross-document rules pass over a deploy link no document declares, which
+    `deploy/link-not-declared-in-forge` already refuses.
 - **The model.** `LinkChannel.tla` holds the listener as part of the instance (`via`, 0 for none), given at the one
   step that enters it and by no step after. The model is of a machine's tables and knows no link, so it takes the
   listeners the machine's links name as `1..P` and the host's two ways in as two actions: `HostOpen`, the open of an
@@ -1866,6 +1883,8 @@ left the rest to the coupling. It is decided here.
   (`forge_link_dials`) and in C11 (`c11_integration_a_machine_reads_the_listener_an_instance_came_in_on`), over
   the one document `link_events_server.scxml`; and the listener in the model and in the run trace, with the
   recorded run `docs/formal/traces/LinkChannel.accepts.rust.json` of the same machine, which the Rust lane writes
-  and the model judges.
-- **What remains**: the deployment's `listeners`; then, as before, the send's lowering and the machine talking to
-  itself over a loopback link.
+  and the model judges; and the deployment's `listeners`, with its three refusals
+  (`a_deployment_binds_each_listener_of_a_link`).
+- **What remains**: as before, the send's lowering and the machine talking to itself over a loopback link. No host
+  reads a deployment's endpoints from SCE yet, of `bind` or of `listeners`: the deployment states them and the
+  build holds them to the link's document, and the host binds what it states.

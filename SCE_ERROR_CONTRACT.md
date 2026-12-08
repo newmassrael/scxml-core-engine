@@ -1303,7 +1303,10 @@ references against a real document and drift silently.
 | `deploy/link-burst-pps-missing-on-isr-dispatch` | `mesh-deploy` | no | SCE Protocol-Synthesis RFC §5.K |
 | `deploy/link-driver-class-mismatch` | `mesh-deploy` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.K |
 | `deploy/link-driver-unknown` | `mesh-deploy` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.K |
+| `deploy/link-endpoint-not-exactly-one` | `mesh-deploy` | no | ADR 0111 D1 |
 | `deploy/link-expected-p99-exceeds-mtu` | `mesh-deploy` | no | SCE Protocol-Synthesis RFC §5.K |
+| `deploy/link-listener-not-bound` | `mesh-deploy` | no | ADR 0111 D1 |
+| `deploy/link-listener-not-declared` | `mesh-deploy` | `replace_one_of` / no | ADR 0111 D1 |
 | `deploy/link-mtu-below-driver-floor` | `mesh-deploy` | no | SCE Protocol-Synthesis RFC §5.K |
 | `deploy/link-mtu-missing-on-fragmenting-link` | `mesh-deploy` | no | SCE Protocol-Synthesis RFC §5.K |
 | `deploy/link-not-declared-in-deploy` | `mesh-deploy` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.K |

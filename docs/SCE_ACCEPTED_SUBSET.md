@@ -13058,6 +13058,26 @@ amended 2026-12-08), and a deployment binds each name to its endpoint:
   no `name` is refused by the grammar. At the import, `<Alias>Listener` naming
   something the document already holds, and the event of the open typed by an
   imported event schema too, are `validation/duplicate-id`.
+- **The deployment** gives each name its endpoint under the link's entry,
+  `machines.<machine>.links.<link>.listeners`, where the entry of a link that
+  names no listener writes one `bind`:
+
+  ```yaml
+  links:
+    session_link:
+      driver: lwip_tcp
+      listeners:
+        current: "0.0.0.0:7447"
+        legacy: "0.0.0.0:7446"
+  ```
+
+  An entry that writes both `bind` and `listeners`, or neither, is
+  `deploy/link-endpoint-not-exactly-one`, where the deployment is read. Where
+  the deployment is held to its documents, a name the link declares with no
+  endpoint is `deploy/link-listener-not-bound`, and an endpoint for a name the
+  link does not declare is `deploy/link-listener-not-declared`, which offers
+  the names the link declares. An endpoint's text is its driver's to read, as
+  `bind`'s is: SCE reads none, and so compares no two of them.
 
 A link that declares rows may name the event its refusals are posted as,
 `<sce:refused event="session.refused"/>` (ADR 0111, D2): each frame, or value
@@ -13397,7 +13417,7 @@ and its decode refuses a frame whose gate selects the other.
   (`xml/schema-validation`), and by the parser where the grammar does not run
   (`validation/attribute-rule-violated`).
 
-## Appendix — `DiagnosticCode` index (691 codes)
+## Appendix — `DiagnosticCode` index (694 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -13972,6 +13992,9 @@ Codes that the author can avoid by writing a better SCXML /
 | `deploy/link-burst-pps-missing-on-isr-dispatch` | Mesh Deploy |
 | `deploy/link-not-declared-in-deploy` | Mesh Deploy |
 | `deploy/link-not-declared-in-forge` | Mesh Deploy |
+| `deploy/link-endpoint-not-exactly-one` | Mesh Deploy |
+| `deploy/link-listener-not-bound` | Mesh Deploy |
+| `deploy/link-listener-not-declared` | Mesh Deploy |
 | `deploy/link-burst-absorption-insufficient` | Mesh Deploy |
 | `deploy/link-rx-dispatch-worker-tick-on-high-burst` | Mesh Deploy |
 | `deploy/link-driver-class-mismatch` | Mesh Deploy |
