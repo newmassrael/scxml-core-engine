@@ -217,9 +217,11 @@
         trimmed = lua_expr.strip() if lua_expr else ""
         if trimmed.startswith(("[", "{")):
             try:
+                # Lua text, with `JSON` read where the Lua runtime holds
+                # it: a document's variable may be named `JSON`.
                 value = engine._script_engine.evaluate_expression(
                     self._session_id,
-                    f"JSON.parse([==[{trimmed}]==])",
+                    f"_sce_engine.JSON.parse([==[{trimmed}]==])",
                 )
                 engine._script_engine.declare_variable(
                     self._session_id, var_id, value

@@ -2062,7 +2062,9 @@ fn a_basic_http_send_builds_no_payload_and_a_host_served_send_does() {
     ];
     let (_, served) = generated(SCRIPTED, &[], &hosts);
     assert!(
-        served.contains("return JSON.stringify(_scxml_params(table.unpack(_sce_send_pairs)))")
+        served.contains(
+            "return _sce_engine.JSON.stringify(_scxml_params(_sce_engine.table.unpack(_sce_send_pairs)))"
+        )
             && served.contains("_host_req.event_data = _ed;"),
         "a send a host serves is handed the payload it builds:\n{served}"
     );
