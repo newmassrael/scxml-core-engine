@@ -883,6 +883,23 @@ fn main() {
         &rust_templates,
         &out_dir,
     );
+
+    // Step 21: the statements over a graph (docs/adr/0165, step 5 of its order
+    // of work), over generated machines. `graph_cases_integer` and
+    // `graph_cases_text` of `tests/forge/conformance/graph_machines/` are the
+    // machines `forge_graph.rs` replays the cases of `graph_cases.json`
+    // through, one for each kind of key a statechart builds the tables of, and
+    // `graph_acl` keeps the memberships `sce:std/acl/acl_membership` walks as
+    // a graph, which the same test holds the algorithm's answer to. Machines of
+    // the Rust lane alone, the lane that lowers a graph.
+    let graph_fixtures = Path::new(&manifest_dir)
+        .join("../../../tests/forge/conformance/graph_machines")
+        .canonicalize()
+        .expect("canonicalize tests/forge/conformance/graph_machines");
+    println!("cargo:rerun-if-changed={}", graph_fixtures.display());
+    for machine in ["graph_cases_integer", "graph_cases_text", "graph_acl"] {
+        generate_statechart_module(machine, &graph_fixtures, &rust_templates, &out_dir);
+    }
 }
 
 /// Generate the statechart `name` of `dir` to Rust into
