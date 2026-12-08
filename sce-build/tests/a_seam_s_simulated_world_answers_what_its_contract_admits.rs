@@ -310,7 +310,7 @@ fn a_text_is_answered_from_the_byte_strings_the_contract_module_explores() {
     holds(
         &simulated,
         &[
-            "impl<const N: usize> SimDomain for ::sce_forge_runtime::portable::SceString<N, ::sce_forge_runtime::portable::Inline> {",
+            "impl<const N: usize> SimDomain for ::sce_rust_runtime::portable::SceString<N, ::sce_rust_runtime::portable::Inline> {",
             ".filter_map(|bytes| core::str::from_utf8(bytes).ok())",
             "::sce_rust_runtime::json::push_escaped(out, self.as_str());",
             "Text8>(&[Some(name.clone())])",
