@@ -3,6 +3,9 @@
 - Status: Accepted (2026-12-08), under the owner's standing rule: the most long-term correct, textbook structure,
   cost ignored, decided and not asked. The claim it answers is owner-approved. "Order of work" lists the steps;
   steps 1 to 3 land with this record.
+- Amended before landing (2026-12-08), at three objections of the consumer that the main session accepted: a person
+  who declines is `declined`, apart from `provider_refused` (D5, with the codes of each); the lifetime of a flow is
+  the document's, given at `begin` (D2, D6); `finish` answers whether more than one factor was used (D4).
 - Requested by: sce-licensing claim 28 (a sign-in through an identity provider), which blocks the single sign-on an
   account may require of its staff. Its documents decide everything around the sign-in (which account requires it,
   which issuer an account trusts, which domains it admits, that a user is made on first sign-in or refused) and
@@ -83,7 +86,7 @@ needs no second form to migrate from.
 |---|---|---|
 | `sce:std/auth/identity.scxml` | seam `identity` | the operations `begin` and `finish`, their world and their contracts |
 | `sce:std/auth/identity_begun.scxml` | event schema | what `begin` answers: `outcome`, `address`, `flow_id` |
-| `sce:std/auth/identity_finished.scxml` | event schema | what `finish` answers: `outcome` and the six claims |
+| `sce:std/auth/identity_finished.scxml` | event schema | what `finish` answers: `outcome` and the seven claims |
 | `sce:std/auth/identity_begin_outcome.scxml` | enumeration | the outcome of `begin` |
 | `sce:std/auth/identity_finish_outcome.scxml` | enumeration | the outcome of `finish` |
 
@@ -93,13 +96,14 @@ A statechart imports the seam under an alias, `identity` in what follows, and ca
 one seam").
 
 Two enumerations and not one: an outcome a consumer matches over should hold only what its operation can answer, and
-of the five outcomes of `begin` and the fourteen of `finish` the two share one name, `provider_unreachable`.
+of the five outcomes of `begin` and the fifteen of `finish` the two share one name, `provider_unreachable`.
 `credential_outcome` serves two operations because they refuse alike; these do not.
 
-### D2. `begin(provider, redirect)` opens a flow the host holds
+### D2. `begin(provider, redirect, lifetime_s)` opens a flow the host holds for as long as the document says
 
 `provider` is the id a document names a provider's configuration by (D8), at most 64 bytes; `redirect` is the
-address the provider is to send the person back to, at most 2048. It answers `identity_begun`:
+address the provider is to send the person back to, at most 2048; `lifetime_s` is how long the flow may live, in
+seconds, from 1 to 3600. It answers `identity_begun`:
 
 | Field | Type | When the outcome is `begun` | Otherwise |
 |---|---|---|---|
@@ -116,15 +120,21 @@ address the provider is to send the person back to, at most 2048. It answers `id
   empty and of which a contract knows nothing more. It is a text and no `handle:`, since a handle never crosses to a
   statechart. It is not the `state`: the `state` travels through the browser and the flow id does not, so knowing one
   does not give the other.
-- **The world's calls.** `may_begin(provider, redirect)` says whether a flow may be opened and answers the refusals;
-  `open(provider, redirect)` opens one and answers its id; `address(flow_id)` answers where to send the person. `open`
-  requires room in the store, which `may_begin` grants with `begun`, so a body opens a flow only on `begun`.
+- **How long a flow lives is the document's rule.** How long a person may take at the provider is a decision about
+  the service (a sign-in on a kiosk and one that waits for an administrator's approval differ), so `begin` is given
+  it and the host keeps the flow no longer. It is a parameter every call writes, with no default: a default would be
+  a rule that lives in the host. The contract's ceiling is one hour (D6); `0` and anything above 3600 are
+  `invalid_argument`, and no flow is opened.
+- **The world's calls.** `may_begin(provider, redirect, lifetime_s)` says whether a flow may be opened and answers
+  the refusals; `open(provider, redirect, lifetime_s)` opens one and answers its id; `address(flow_id)` answers where
+  to send the person. `open` requires room in the store and a lifetime within the ceiling, both of which `may_begin`
+  grants with `begun`, so a body opens a flow only on `begun`.
 
 The refusals of `begin`:
 
 | Outcome | When |
 |---|---|
-| `invalid_argument` | the provider or the redirect is empty, or the redirect is not one the provider's configuration admits (RFC 9700: the redirect is matched exactly) |
+| `invalid_argument` | the provider or the redirect is empty, the redirect is not one the provider's configuration admits (RFC 9700: the redirect is matched exactly), or the lifetime is 0 or more than 3600 |
 | `unknown_provider` | the host's configuration holds no provider of that id |
 | `busy` | the flow store holds as many flows as it may (D6) |
 | `provider_unreachable` | the address could not be made, since what the provider publishes about itself (its discovery document, its metadata) could not be read |
@@ -145,7 +155,8 @@ each call holds it to the order:
    its time against the host's clock (D7), its nonce, and the authentication it records where the provider's
    configuration asks for one. It answers `verified` or one refusal, never one of the flow's.
 3. **The claims are read**, each by a call of its own (`issuer`, `subject`, `email`, `email_verified`,
-   `display_name`, `issued_ms`), each of which requires that `verify` answered `verified` for that flow. A body that
+   `display_name`, `issued_ms`, `multi_factor`), each of which requires that `verify` answered `verified` for that
+   flow. A body that
    reads a claim of a token that was refused breaks a precondition of the world, which its proof refuses (ADR 0170
    D4).
 
@@ -166,6 +177,7 @@ replay.
 | `email_verified` | `bool` | whether the provider says the person controls it | `false` |
 | `name` | `string[256]` | the name the provider shows the person by, or empty | empty |
 | `issued_ms` | `int64` | when the token was issued (D7) | 0 |
+| `multi_factor` | `bool` | whether the token records an authentication by more than one factor, by the tables below | `false` |
 
 - **Who signed in is the pair of issuer and subject.** An email is a claim about the person and no identifier (OpenID
   Connect Core 1.0, section 5.7): what a verified email is worth, and whether an account links a person by one, is a
@@ -180,20 +192,61 @@ replay.
   record field by field, and the fields of the record the build derives for it carry no mark today, so a statechart
   that writes `_event.data.subject` to a log writes it in clear; order step 8 carries the marks across. Until then
   the rule is the consumer's to keep: none of the three in a log.
-- **No token crosses the seam.** The identity token, an access token and a refresh token stay with the host; the six
-  claims are everything a document is given. A document that needs another claim asks for a field of this record in
-  a record of its own.
+- **No token crosses the seam.** The identity token, an access token and a refresh token stay with the host; the
+  seven claims are everything a document is given. A document that needs another claim asks for a field of this
+  record in a record of its own.
+
+**`multi_factor` is read by two tables, and is `false` wherever they do not decide it.** Whether an account requires
+a second factor is a document's rule, and a document can apply it only if the seam says what the provider recorded.
+What a provider records is a list of method names in one protocol and one class name in the other, so the seam fixes
+the reading here, as part of the contract; a host that reads them otherwise does not keep it.
+
+In OpenID Connect the token's `amr` claim holds the methods (RFC 8176, section 2). Each registered value is of one
+class of factor, or of none:
+
+| Class | `amr` values |
+|---|---|
+| knowledge, something the person knows | `pwd`, `pin`, `kba` |
+| possession, something the person has | `hwk`, `swk`, `otp`, `sms`, `tel`, `sc`, `pop` |
+| inherence, something the person is | `face`, `fpt`, `iris`, `retina`, `vbm` |
+| the provider's own statement that several factors were used | `mfa` |
+| none | `geo`, `rba`, `user`, `wia`, `mca`, and every value the registry does not hold |
+
+`multi_factor` is `true` when `amr` holds `mfa`, or holds values of at least two of the three classes; it is `false`
+otherwise, and when the token carries no `amr`. Two methods of one class are one factor (`pwd` and `kba`), several
+channels are not several factors (`mca`), and a value outside the registry counts for nothing, whatever a provider
+means by it.
+
+In SAML 2.0 the assertion's `AuthnContextClassRef` names one class (Authentication Context for SAML 2.0, section 3.4).
+`multi_factor` is `true` for these and `false` for every other URI:
+
+| `AuthnContextClassRef` | Why |
+|---|---|
+| `urn:oasis:names:tc:SAML:2.0:ac:classes:MobileTwoFactorContract` | two factors by its definition |
+| `urn:oasis:names:tc:SAML:2.0:ac:classes:MobileTwoFactorUnregistered` | two factors by its definition |
+| `urn:oasis:names:tc:SAML:2.0:ac:classes:SmartcardPKI` | a smartcard with a private key and a PIN, two factors by its definition |
+| `https://refeds.org/profile/mfa` | the REFEDS MFA Profile, the class federations name a second factor by |
+
+`Password`, `PasswordProtectedTransport`, `Kerberos`, `X509`, `Smartcard`, `SoftwarePKI`, `TimeSyncToken`, `TLSClient`,
+`unspecified` and the rest each record one factor or none, and a URI of a provider's own is not read. The reading
+fails closed: a provider that states a second factor in a vocabulary the tables do not hold is read as `false`, and
+an account that requires one of it is refused until its provider states it in a way the tables read.
 
 ### D5. The refusals are closed over both protocols
 
-`identity_finish_outcome` has one success and thirteen refusals. The claim named ten; three are added here, each
+`identity_finish_outcome` has one success and fourteen refusals. The claim named ten; four are added here, each
 because both protocols have the case and none of the ten says it:
 
-- **`provider_refused`.** The commonest unhappy path of the flow has no name among the ten: the person declines at
-  the provider and the callback carries `error=access_denied` (RFC 6749, section 4.1.2.1). The token endpoint's
-  refusals belong here too, among them the one PKCE exists to produce, a verifier that does not match the challenge
+- **`declined`.** The commonest unhappy path of the flow has no name among the ten: the person refuses at the
+  provider, gives the sign-in up, or cannot be signed in without an interaction the request did not allow, and the
+  callback carries `error=access_denied` (RFC 6749, section 4.1.2.1) or one of its kin. Nothing is wrong with the
+  deployment and nothing was forged. A document answers it quietly: it shows the person the sign-in again.
+- **`provider_refused`.** The provider refused what the host asked of it: the request, or the exchange of the code
+  at the token endpoint, among them the refusal PKCE exists to produce, a verifier that does not match the challenge
   (RFC 7636, section 4.6). The provider was reached, so it is not `provider_unreachable`, and no token exists to be
-  judged.
+  judged. Either the deployment is misconfigured or somebody redeemed a code that was not theirs, so a document
+  treats it as an alarm. The two are apart because the two answers are: a consumer that counted every person who
+  pressed "cancel" among its alarms would stop reading them.
 - **`malformed`.** An answer that cannot be read, or lacks a part every answer has, is none of the token's
   refusals: a host with no name for it would answer `signature_invalid` for a token that carries no signature to
   check, and a consumer would count forgeries that are parse errors.
@@ -211,8 +264,9 @@ now, against the validation steps of each protocol:
 | `flow_spent` | the flow was finished before | the same; a bearer assertion is taken once (Profiles 4.1.4.5), and its request is the flow |
 | `flow_expired` | the flow is older than the store keeps one | the same |
 | `state_mismatch` | `state` is not the flow's (RFC 6749, 10.12) | `RelayState` is not the flow's |
-| `provider_refused` | `error` in the response (RFC 6749, 4.1.2.1); an error of the token endpoint (5.2), `invalid_grant` for a code redeemed before or a verifier that does not match (RFC 7636, 4.6) | a `Status` whose top-level `StatusCode` is no `Success` (Core 3.2.2.2): `AuthnFailed`, `NoPassive`, `RequestDenied` |
-| `provider_unreachable` | the token endpoint or the key set could not be reached | the artifact resolution endpoint or the metadata that holds the keys could not be reached |
+| `declined` | an `error` of the response that says the person did not complete the sign-in (the first table below) | a `Status` that says so (the second table below) |
+| `provider_refused` | every other `error` of the response but the two the next row takes; every error of the token endpoint (RFC 6749, 5.2) | every other `Status` that is no `Success` but the one the next row takes |
+| `provider_unreachable` | the token endpoint or the key set could not be reached; `server_error` and `temporarily_unavailable` | the artifact resolution endpoint or the metadata that holds the keys could not be reached; a bare `Responder` |
 | `malformed` | no `code` and no `error`; no identity token in the token response; a token that is no JWT, cannot be decrypted (step 1), or lacks `iss`, `sub`, `aud`, `exp` or `iat` | XML that is not well-formed or not valid against the schema; no assertion, or more than one; no `NameID`; an `EncryptedAssertion` that cannot be decrypted |
 | `signature_invalid` | the JWS does not verify under a key of the provider's set, or its algorithm is `none` or one the configuration does not admit (steps 6 to 8) | the assertion that is read is not covered by a valid signature under the provider's key: unsigned, a digest or a signature value that fails, or a signature over another element than the one read (wrapping) |
 | `issuer_mismatch` | `iss` is not the provider's issuer (step 2), nor is the `iss` of the response where it carries one (RFC 9207) | `Issuer` of the response or of the assertion is not the provider's entity id |
@@ -222,7 +276,53 @@ now, against the validation steps of each protocol:
 | `authentication_unmet` | `acr` is not one the configuration asks for; `auth_time` is older than its maximum age (steps 12 and 13) | `AuthnContextClassRef` is not one the configuration asks for; `AuthnInstant` is older than it admits |
 
 Every check a SAML service provider makes of a response is in a row, and no row is empty for either protocol, so a
-second protocol adds no variant. Two decisions are read off the table:
+second protocol adds no variant.
+
+**Which refusal of the provider is which outcome** is part of the contract, code by code, since a document answers
+`declined` and `provider_refused` differently. Each table is closed by its last row: a code it does not name is
+`provider_refused`, the loud one, so that a code a provider adds tomorrow is looked at and not waved through.
+
+The `error` of an OpenID Connect authentication response, in the callback (the `state` matched, so the flow is spent):
+
+| `error` | Defined by | Outcome |
+|---|---|---|
+| `access_denied` | RFC 6749, 4.1.2.1 | `declined` |
+| `login_required`, `consent_required`, `interaction_required`, `account_selection_required` | OpenID Connect Core 1.0, 3.1.2.6 | `declined` |
+| `unmet_authentication_requirements` | OpenID Connect Core Error Code unmet_authentication_requirements | `authentication_unmet` |
+| `server_error`, `temporarily_unavailable` | RFC 6749, 4.1.2.1 | `provider_unreachable` |
+| `invalid_request`, `unauthorized_client`, `unsupported_response_type`, `invalid_scope` | RFC 6749, 4.1.2.1 | `provider_refused` |
+| `invalid_request_uri`, `invalid_request_object`, `request_not_supported`, `request_uri_not_supported`, `registration_not_supported` | OpenID Connect Core 1.0, 3.1.2.6 | `provider_refused` |
+| any other value | | `provider_refused` |
+
+The answer of the token endpoint to the exchange of the code:
+
+| Answer | Defined by | Outcome |
+|---|---|---|
+| `invalid_grant`: the code is unknown, expired, redeemed before, given to another client or for another redirect, or its verifier does not match the challenge | RFC 6749, 5.2; RFC 7636, 4.6 | `provider_refused` |
+| `invalid_client`, `unauthorized_client`, `invalid_request`, `unsupported_grant_type`, `invalid_scope` | RFC 6749, 5.2 | `provider_refused` |
+| any other `error`, and any status of the 4xx class with none | | `provider_refused` |
+| a status of the 5xx class, or no answer | | `provider_unreachable` |
+| a success that cannot be read, or that holds no identity token | | `malformed` |
+
+The `Status` of a SAML 2.0 response (Core, 3.2.2.2). A second-level `StatusCode` the table names decides; where there
+is none, or the table does not name it, the top-level code does:
+
+| `StatusCode` | Level | Outcome |
+|---|---|---|
+| `AuthnFailed`, `RequestDenied`, `NoPassive` | second | `declined` |
+| `NoAuthnContext` | second | `authentication_unmet` |
+| `Success` | top | none: the assertion is judged |
+| `Responder` | top | `provider_unreachable` |
+| `Requester`, `VersionMismatch` | top | `provider_refused` |
+| any other top-level value | top | `provider_refused` |
+
+So `Responder` with `AuthnFailed` is `declined`, `Requester` with `InvalidNameIDPolicy` or `UnsupportedBinding` is
+`provider_refused`, and `Responder` with `NoAvailableIDP` is `provider_unreachable`. `NoPassive` stands with
+`login_required`: the provider could not sign the person in without showing them something. `UnknownPrincipal` is
+not among the declined: the host's request names no subject, so a provider that answers it was asked something the
+host did not send.
+
+Two decisions are read off the table of outcomes:
 
 - **A response nobody asked for is `unknown_flow`.** The seam has no operation that takes an answer without a flow,
   so the IdP-initiated form of SAML is not served; a service that wants a person to arrive from the provider's portal
@@ -262,6 +362,7 @@ store; the state of the seam's specification that holds them is the world state,
 | `opened`, `spent` | `uint64` | how many flows were ever opened, and ever spent |
 | `held` | `uint32` | how many flows the store holds now: opened, not spent, not dropped for their age |
 | `last_opened`, `last_spent` | `string[64]` | the id of the flow opened last, and of the flow spent last |
+| `last_lifetime_s`, `spent_lifetime_s` | `uint32` | the lifetime the flow opened last, and the flow spent last, was opened with |
 | `spent_age_ms` | `uint32` | the age of the flow spent last, when it was spent |
 | `flow_begun` | `bool` | of the flow the last finish named: whether a begin ever answered its id |
 | `flow_spends` | `uint32` | of the flow the last finish named: how many times it was ever spent |
@@ -281,19 +382,25 @@ history holds for every flow and the world state shows for that one.
 | A refused finish gives no claim | the same clause; and each world call that reads a claim requires `proved` | the same; the body's proof for the world's precondition |
 | A flow id no begin answered is `unknown_flow` | `world.flow_begun` or the outcome is `unknown_flow`; an empty flow id is `unknown_flow` | the body's proof, from `claim`; the checked caller for the empty id |
 | A refusal of the flow spends nothing, and every other answer spends it | the four outcomes leave `world.spent` and `world.last_spent`; every other adds one and names the flow | the body's proof |
+| A flow is spent no older than the lifetime its begin gave | `world.spent_age_ms <= world.spent_lifetime_s * 1000`; and the flow opened last is spent under the lifetime its `begin` was given, `world.spent_lifetime_s === world.last_lifetime_s` | the body's proof, from `claim` and `open` |
 | Nothing awaits judgement after a finish | `!world.pending`, and `world.proved` exactly when the outcome is `verified` | the body's proof |
 
-and of `begin`: a flow id and an address exactly when the outcome is `begun` (the checked caller and the proof); the
-id answered is the id of the flow the store opened, and one flow more was opened, exactly when it is `begun`.
+and of `begin`: a flow id and an address exactly when the outcome is `begun`, and a lifetime outside 1 to 3600 is
+`invalid_argument` (the checked caller and the proof); the id answered is the id of the flow the store opened, one
+flow more was opened, and the store holds it under the lifetime given, exactly when it is `begun`.
 
-**A flow's lifetime is finite and the store is bounded**, and the contract states a ceiling for each, under which a
-host configures a number of its own:
+A contract names one flow at a time, so the lifetime is tied across the two operations where it can name the flow
+on both sides: for the flow opened last. For every other flow the clause says its age was within a lifetime of 1 to
+3600 seconds, the one its own `begin` gave, which the store keeps with the flow.
 
-| Bound | Ceiling of the contract | Clause | A usual configuration |
+**A flow's lifetime is finite and the store is bounded.** The lifetime is the document's, given at `begin` under a
+ceiling of the contract (D2); the other two are ceilings under which a host configures a number of its own:
+
+| Bound | Ceiling of the contract | Clause | Who sets it under the ceiling |
 |---|---|---|---|
-| The lifetime of a flow | 3 600 000 ms, one hour | a flow that is spent was at most that old (`world.spent_age_ms`) | ten minutes |
-| The flows the store holds | 65 536 | `open` requires room, and `begin` leaves at most that many | by the host's memory |
-| The clock skew of a token | 300 000 ms, five minutes | D7 | one to two minutes |
+| The lifetime of a flow | 3600 s, one hour | `begin` refuses more; a flow that is spent was no older than its own | the document, at each `begin`; ten minutes is usual |
+| The flows the store holds | 65 536 | `open` requires room, and `begin` leaves at most that many | the host, by its memory |
+| The clock skew of a token | 300 000 ms, five minutes | D7 | the host; one to two minutes is usual |
 
 A flow past its lifetime is dropped by the store as it is asked (`held` may fall at `may_begin` and at `claim`), and
 a full store answers `busy`: an attacker who begins flows without finishing them fills the store for at most one
@@ -378,7 +485,7 @@ template is edited.
   the subject and what else it wants. It holds a flow id between the two calls and nothing the host drew.
 - An account moves from OpenID Connect to SAML by a change of the host's configuration of its provider; no document
   changes, since neither the operations, nor the record, nor the enumeration do.
-- A host writes an adapter of eleven world calls over its store, its HTTP and JOSE libraries and its clock, and its
+- A host writes an adapter of twelve world calls over its store, its HTTP and JOSE libraries and its clock, and its
   body may be the example's, which decides nothing.
 - A consumer that proves its body with Kani proves it against the callback's bound; the bound is named so that a
   proof may run at a smaller number than a deployment serves.

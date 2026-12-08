@@ -7,8 +7,9 @@
   of the record the operation begin of the seam sce:std/auth/identity.scxml
   answers and the result of the world call that admits it:
 
-  - `invalid_argument`: the provider or the redirect was named by no name, or
-    the redirect is not one the provider's configuration admits;
+  - `invalid_argument`: the provider or the redirect was named by no name,
+    the redirect is not one the provider's configuration admits, or the
+    lifetime asked for the flow is no second or more than an hour;
   - `unknown_provider`: the host's configuration holds no provider of that
     id;
   - `busy`: the flow store holds as many flows as it may, so it opens none;

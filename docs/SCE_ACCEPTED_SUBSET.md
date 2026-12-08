@@ -3628,12 +3628,14 @@ the field's type (an enumeration's in the statechart's own), in place of
 
 Amended by: ADR 0212: a sign-in through an identity provider is the standard
 seam `sce:std/auth/identity.scxml`. A statechart imports it and the two
-enumerations of its outcomes and calls `begin` (`provider`, `redirect`) and
+enumerations of its outcomes and calls `begin` (`provider`, `redirect`,
+`lifetime_s`, the seconds the flow may live, from 1 to 3600) and
 `finish` (`flow_id`, `callback`, the callback bounded by the named bound
 `identity_callback`). `done.invoke.<id>` of `begin` holds `outcome`,
 `address` and `flow_id`; that of `finish` holds `outcome`, `issuer`,
-`subject`, `email`, `email_verified`, `name` and `issued_ms`, every claim
-empty, false or zero unless the outcome is `verified`. No grammar, diagnostic
+`subject`, `email`, `email_verified`, `name`, `issued_ms` and
+`multi_factor`, every claim empty, false or zero unless the outcome is
+`verified`. No grammar, diagnostic
 or lane is added: the call is a call of a seam as above.
 
 An `<invoke>` whose `type` names no processor this platform

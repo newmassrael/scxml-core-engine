@@ -15,9 +15,11 @@
   a nonce, a verifier, a code, a key or a token.
 
   The operation begin answers the record sce:std/auth/identity_begun.scxml.
-  The world call may_begin says whether a flow may be opened for the provider
-  and the redirect named; on `begun` the world call open draws the state, the
-  nonce and the verifier, keeps them under a flow id for a bounded time and
+  It is given the provider, the redirect and how long the flow may live, in
+  seconds, from one to 3600: the lifetime is the document's rule, and the
+  host keeps the flow no longer. The world call may_begin says whether a flow
+  may be opened for them; on `begun` the world call open draws the state, the
+  nonce and the verifier, keeps them under a flow id for that lifetime and
   answers the id, an opaque handle that is not empty and of which a contract
   knows nothing more, and the world call address answers where to send the
   person. A session holds the flow id and nothing the host drew.
@@ -36,7 +38,8 @@
   What the seam promises is stated over the world state, history variables
   (Abadi and Lamport, 1991) no deployment keeps: how many flows were opened
   and how many spent, how many the store holds, the ids of the flow opened
-  last and of the flow spent last and that flow's age when it was spent,
+  last and of the flow spent last, the lifetime each was opened with and the
+  age of the second when it was spent,
   of the flow the last finish named whether a begin ever answered it and
   how many times it was ever spent, whether a spent flow awaits its token's
   judgement and whether that judgement held, and the times the judgement
@@ -53,9 +56,12 @@
   - a flow id no begin answered is `unknown_flow`, as is an empty one;
   - a refusal of the flow spends nothing, and every other answer spends it:
     once the state matched, the code is the provider's to take once;
-  - a flow lives at most an hour, the store holds at most 65536 of them, and
-    a token is taken within five minutes of the time it is valid for: the
-    ceilings of the contract, under which a host configures less.
+  - a flow is spent no older than the lifetime its begin gave, which is at
+    most an hour, and a begin that asks for none or for more is
+    `invalid_argument`;
+  - the store holds at most 65536 flows, and a token is taken within five
+    minutes of the time it is valid for: the ceilings of the contract, under
+    which a host configures less.
 
   The callback's bound is the named bound identity_callback: what a provider
   sends back to the redirect, the query of an OpenID Connect response and the
@@ -74,6 +80,8 @@
       <sce:field name="held" type="uint32" initial="0"/>
       <sce:field name="last_opened" type="string[64]" initial=""/>
       <sce:field name="last_spent" type="string[64]" initial=""/>
+      <sce:field name="last_lifetime_s" type="uint32" initial="0"/>
+      <sce:field name="spent_lifetime_s" type="uint32" initial="0"/>
       <sce:field name="spent_age_ms" type="uint32" initial="0"/>
       <sce:field name="flow_begun" type="bool" initial="false"/>
       <sce:field name="flow_spends" type="uint32" initial="0"/>
@@ -86,20 +94,25 @@
     <sce:call name="may_begin" result="enum:identity_begin_outcome">
       <sce:param name="provider" type="string[64]"/>
       <sce:param name="redirect" type="string[2048]"/>
+      <sce:param name="lifetime_s" type="uint32"/>
       <sce:modifies field="held"/>
       <sce:ensure cond="held &lt;= old(held)"/>
       <sce:ensure cond="result !== identity_begin_outcome.begun || held &lt; 65536"/>
-      <sce:ensure cond="(len(provider) !== 0 &amp;&amp; len(redirect) !== 0) || result === identity_begin_outcome.invalid_argument"/>
+      <sce:ensure cond="(len(provider) !== 0 &amp;&amp; len(redirect) !== 0 &amp;&amp; lifetime_s &gt;= 1 &amp;&amp; lifetime_s &lt;= 3600) || result === identity_begin_outcome.invalid_argument"/>
     </sce:call>
     <sce:call name="open" result="string[64]">
       <sce:param name="provider" type="string[64]"/>
       <sce:param name="redirect" type="string[2048]"/>
+      <sce:param name="lifetime_s" type="uint32"/>
       <sce:require cond="held &lt; 65536"/>
+      <sce:require cond="lifetime_s &gt;= 1 &amp;&amp; lifetime_s &lt;= 3600"/>
       <sce:modifies field="opened"/>
       <sce:modifies field="held"/>
       <sce:modifies field="last_opened"/>
+      <sce:modifies field="last_lifetime_s"/>
       <sce:ensure cond="len(result) !== 0 &amp;&amp; last_opened === result"/>
       <sce:ensure cond="opened === old(opened) + 1 &amp;&amp; held === old(held) + 1"/>
+      <sce:ensure cond="last_lifetime_s === lifetime_s"/>
     </sce:call>
     <sce:call name="address" result="string[8192]">
       <sce:param name="flow_id" type="string[64]"/>
@@ -111,6 +124,7 @@
       <sce:modifies field="spent"/>
       <sce:modifies field="held"/>
       <sce:modifies field="last_spent"/>
+      <sce:modifies field="spent_lifetime_s"/>
       <sce:modifies field="spent_age_ms"/>
       <sce:modifies field="flow_begun"/>
       <sce:modifies field="flow_spends"/>
@@ -119,7 +133,9 @@
       <sce:ensure cond="result === identity_finish_outcome.verified || result === identity_finish_outcome.unknown_flow || result === identity_finish_outcome.flow_spent || result === identity_finish_outcome.flow_expired || result === identity_finish_outcome.state_mismatch"/>
       <sce:ensure cond="flow_begun || result === identity_finish_outcome.unknown_flow"/>
       <sce:ensure cond="flow_spends &lt;= 1 &amp;&amp; (result !== identity_finish_outcome.verified || flow_spends === 1)"/>
-      <sce:ensure cond="result === identity_finish_outcome.verified ? spent === old(spent) + 1 &amp;&amp; held &lt; old(held) &amp;&amp; last_spent === flow_id &amp;&amp; spent_age_ms &lt;= 3600000 : spent === old(spent) &amp;&amp; held &lt;= old(held) &amp;&amp; last_spent === old(last_spent) &amp;&amp; spent_age_ms === old(spent_age_ms)"/>
+      <sce:ensure cond="result === identity_finish_outcome.verified ? spent === old(spent) + 1 &amp;&amp; held &lt; old(held) &amp;&amp; last_spent === flow_id : spent === old(spent) &amp;&amp; held &lt;= old(held) &amp;&amp; last_spent === old(last_spent)"/>
+      <sce:ensure cond="result === identity_finish_outcome.verified ? spent_lifetime_s &gt;= 1 &amp;&amp; spent_lifetime_s &lt;= 3600 &amp;&amp; spent_age_ms &lt;= spent_lifetime_s * 1000 : spent_lifetime_s === old(spent_lifetime_s) &amp;&amp; spent_age_ms === old(spent_age_ms)"/>
+      <sce:ensure cond="result !== identity_finish_outcome.verified || flow_id !== last_opened || spent_lifetime_s === last_lifetime_s"/>
       <sce:ensure cond="pending === (result === identity_finish_outcome.verified) &amp;&amp; !proved"/>
       <sce:ensure cond="result !== identity_finish_outcome.verified || spent &lt;= opened"/>
       <sce:ensure cond="result !== identity_finish_outcome.verified || old(last_spent) !== flow_id"/>
@@ -165,16 +181,23 @@
       <sce:require cond="proved &amp;&amp; last_spent === flow_id"/>
       <sce:ensure cond="result === old(token_issued_ms)"/>
     </sce:call>
+    <sce:call name="multi_factor" result="bool">
+      <sce:param name="flow_id" type="string[64]"/>
+      <sce:require cond="proved &amp;&amp; last_spent === flow_id"/>
+    </sce:call>
   </sce:world>
   <sce:operation name="begin" result="record:identity_begun">
     <sce:param name="provider" type="string[64]"/>
     <sce:param name="redirect" type="string[2048]"/>
+    <sce:param name="lifetime_s" type="uint32"/>
     <sce:modifies field="world.opened"/>
     <sce:modifies field="world.held"/>
     <sce:modifies field="world.last_opened"/>
+    <sce:modifies field="world.last_lifetime_s"/>
     <sce:ensure cond="result.outcome === identity_begin_outcome.begun ? len(result.flow_id) !== 0 &amp;&amp; len(result.address) !== 0 : len(result.flow_id) === 0 &amp;&amp; len(result.address) === 0"/>
-    <sce:ensure cond="(len(provider) !== 0 &amp;&amp; len(redirect) !== 0) || result.outcome === identity_begin_outcome.invalid_argument"/>
+    <sce:ensure cond="(len(provider) !== 0 &amp;&amp; len(redirect) !== 0 &amp;&amp; lifetime_s &gt;= 1 &amp;&amp; lifetime_s &lt;= 3600) || result.outcome === identity_begin_outcome.invalid_argument"/>
     <sce:ensure cond="result.outcome === identity_begin_outcome.begun ? world.opened === old(world.opened) + 1 &amp;&amp; world.last_opened === result.flow_id &amp;&amp; world.held &lt;= 65536 : world.opened === old(world.opened) &amp;&amp; world.last_opened === old(world.last_opened) &amp;&amp; world.held &lt;= old(world.held)"/>
+    <sce:ensure cond="result.outcome === identity_begin_outcome.begun ? world.last_lifetime_s === lifetime_s : world.last_lifetime_s === old(world.last_lifetime_s)"/>
   </sce:operation>
   <sce:operation name="finish" result="record:identity_finished">
     <sce:param name="flow_id" type="string[64]"/>
@@ -182,6 +205,7 @@
     <sce:modifies field="world.spent"/>
     <sce:modifies field="world.held"/>
     <sce:modifies field="world.last_spent"/>
+    <sce:modifies field="world.spent_lifetime_s"/>
     <sce:modifies field="world.spent_age_ms"/>
     <sce:modifies field="world.flow_begun"/>
     <sce:modifies field="world.flow_spends"/>
@@ -190,10 +214,11 @@
     <sce:modifies field="world.read_ms"/>
     <sce:modifies field="world.token_issued_ms"/>
     <sce:modifies field="world.token_expires_ms"/>
-    <sce:ensure cond="result.outcome === identity_finish_outcome.verified ? len(result.issuer) !== 0 &amp;&amp; len(result.subject) !== 0 : len(result.issuer) === 0 &amp;&amp; len(result.subject) === 0 &amp;&amp; len(result.email) === 0 &amp;&amp; !result.email_verified &amp;&amp; len(result.name) === 0 &amp;&amp; result.issued_ms === 0"/>
+    <sce:ensure cond="result.outcome === identity_finish_outcome.verified ? len(result.issuer) !== 0 &amp;&amp; len(result.subject) !== 0 : len(result.issuer) === 0 &amp;&amp; len(result.subject) === 0 &amp;&amp; len(result.email) === 0 &amp;&amp; !result.email_verified &amp;&amp; len(result.name) === 0 &amp;&amp; result.issued_ms === 0 &amp;&amp; !result.multi_factor"/>
     <sce:ensure cond="len(flow_id) !== 0 || result.outcome === identity_finish_outcome.unknown_flow"/>
     <sce:ensure cond="(world.flow_begun &amp;&amp; world.opened !== 0) || result.outcome === identity_finish_outcome.unknown_flow"/>
-    <sce:ensure cond="(result.outcome === identity_finish_outcome.unknown_flow || result.outcome === identity_finish_outcome.flow_spent || result.outcome === identity_finish_outcome.flow_expired || result.outcome === identity_finish_outcome.state_mismatch) ? world.spent === old(world.spent) &amp;&amp; world.last_spent === old(world.last_spent) &amp;&amp; world.spent_age_ms === old(world.spent_age_ms) : world.spent === old(world.spent) + 1 &amp;&amp; world.last_spent === flow_id &amp;&amp; world.flow_spends === 1 &amp;&amp; world.spent_age_ms &lt;= 3600000"/>
+    <sce:ensure cond="(result.outcome === identity_finish_outcome.unknown_flow || result.outcome === identity_finish_outcome.flow_spent || result.outcome === identity_finish_outcome.flow_expired || result.outcome === identity_finish_outcome.state_mismatch) ? world.spent === old(world.spent) &amp;&amp; world.last_spent === old(world.last_spent) &amp;&amp; world.spent_lifetime_s === old(world.spent_lifetime_s) &amp;&amp; world.spent_age_ms === old(world.spent_age_ms) : world.spent === old(world.spent) + 1 &amp;&amp; world.last_spent === flow_id &amp;&amp; world.flow_spends === 1 &amp;&amp; world.spent_lifetime_s &lt;= 3600 &amp;&amp; world.spent_age_ms &lt;= world.spent_lifetime_s * 1000"/>
+    <sce:ensure cond="world.spent === old(world.spent) || flow_id !== world.last_opened || world.spent_lifetime_s === world.last_lifetime_s"/>
     <sce:ensure cond="world.flow_spends &lt;= 1"/>
     <sce:ensure cond="old(world.last_spent) !== flow_id || world.spent === old(world.spent)"/>
     <sce:ensure cond="old(world.held) !== 0 || world.spent === old(world.spent)"/>
