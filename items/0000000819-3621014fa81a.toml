@@ -1,9 +1,14 @@
 seq = 819
 id = "3621014fa81a"
-order = 810
 
 [submit]
 commit = "1605339a51027df70a8d725a0b2745445683563e"
 base = "21843283940e1821c23f95d418a2cf75e22d717d"
 machine = "mf977c53d872e"
 at = 1796694480
+
+[return]
+reason = "conflict"
+detail = "docs/SCE_CODEC_CONSUMER_MIGRATION.md"
+report = "mb2af4e1c456c:0000000819-3621014fa81a/attempt-1.log"
+at = 1796701623
