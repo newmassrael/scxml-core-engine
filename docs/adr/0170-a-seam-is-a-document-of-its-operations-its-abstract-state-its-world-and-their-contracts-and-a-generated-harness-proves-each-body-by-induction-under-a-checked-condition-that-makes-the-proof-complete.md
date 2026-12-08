@@ -41,6 +41,9 @@
   seams manifest that names no `limits` is judged at the limits of the run that reads the manifest, the ones a build
   writes once in its limits file, where item 4 of "Amended for the first seam written above another" read the seam
   as written; an entry that names `limits` is judged at those, as before.
+- Amended 2026-12-08: a seam takes a value that may be absent, `optional<T>`, and a list of a count, `list<T>[N]`, read
+  by a contract as a statechart reads them, for sce-licensing claim 28 (section "Amended 2026-12-08: a seam takes a
+  value that may be absent and a list of a count").
 - Amended by: ADR 0197 (2026-12-07): D5 clause 5's shared seam is declared, placed by the deployment and judged by
   linearizability to its contract module, by a monitor the generator writes or a body proved as ADR 0147 proves the
   door.
@@ -1844,3 +1847,154 @@ run are generated as C++ and run over the C11 lane's bodies, one that keeps the 
 clock and a body that answers a byte string past its bound, by `AStatechartCallsASeamTest`
 (`tests/integration/AStatechartCallsASeamTest.cpp`, with `tests/integration/seam_call/seam_bodies.c`), in
 `static_datamodel_generated_cpp_test`.
+
+## Amended 2026-12-08: a seam takes a value that may be absent and a list of a count
+
+sce-licensing claim 28 (ADR 0212) asks an operation for two things no seam could write: a parameter the caller may
+leave out (the greatest age of an authentication it accepts) and one that is any number of texts up to a bound (the
+classes of authentication it asks for). A signature is frozen where it lands, so neither is written by hand (a truth
+value beside a value, a text cut at its spaces): the types of a seam gain the two types the statechart's own type
+grammar already has for them, `optional<T>` (ADR 0055) and `list<T>[N]` (ADR 0086), and a contract reads them by the
+words and the meanings those records give them. Nothing here is the identity seam's: every seam writes them. Item 1 is
+the types and where they stand; items 2 and 3 are how a contract reads them; item 4 is what each generated unit holds
+them in; item 5 is what each check does with them; item 6 is D5 as its rule reads a body that holds one; item 7 is
+what a call from a statechart still owes; item 8 is the refusals. Code cites this section as "the amendment for a
+value that may be absent".
+
+1. **The types.** Beside the types of item 2 of the amendment in order step 2:
+
+   | Type | Its element |
+   |---|---|
+   | `optional<T>` | `bool`, a fixed-width integer, `enum:<alias>` |
+   | `list<T>[N]` | those, `bytes[M]` and `string[M]` |
+
+   Each stands where a value of a seam stands: a field of the abstract state and of the world state, a parameter of
+   the init, and a parameter and a result of a world call and of an operation. An optional value is a field of a
+   record an operation answers too.
+
+   `list<T>[N]` is zero to `N` values of `T`, as ADR 0086 writes it (`list<T>[0..N]` is the same type), and
+   `list<T>[N..N]`, whose count is fixed, stays the fixed array it was, of a scalar element. `N` is at least 1, and it
+   and the bound `M` of an element are written as numbers: a named bound moves a text or a byte string that stands
+   alone (item 4 of the amendment for the first seam written above another), and a list's unit names its count. A
+   least count between the two (`list<T>[2..8]`) is refused: a seam's units hold a list no tighter than its bound, and
+   a contract states a least count as a clause, `len(xs) >= 2`. Nothing nests further: no optional list, byte string
+   or text, and no list of lists or of optional values. A function of the world takes and answers neither, since its
+   arguments are the key its answers are remembered by (the amendment that makes the host features standard seams,
+   item 3), and the init's result stays an enumeration. A list is no field of a record an operation answers: a record
+   is an event schema, and what a statechart holds of a list in one is ADR 0086's to say when a seam needs it.
+2. **A contract reads a value that may be absent as a statechart does** (ADR 0055, sections 2 and 3), with no word of
+   its own:
+   - `null` is the absent value, and `x === null` and `x !== null` ask whether `x` is absent;
+   - `x === y` is total: two optional values are equal where both are absent or both are present and equal, and `x ===
+     5`, an optional value against a present one, holds where `x` is present and holds it;
+   - `x ?? d` is the value of a present `x` and `d` of an absent one;
+   - `x.value` is the value of a present `x`, read only where the clause proves it present by the narrowing of ADR
+     0055: on the right of `x !== null && ..`, on the right of `x === null || ..`, and in the branch of `c ? .. : ..`
+     its condition proves it in. Anywhere else it is `expression/optional-read-unproven`;
+   - an order, an arithmetic operation, `len` and a truth test of an optional value are type errors, as there.
+
+   A clause is one expression, so what one clause proves the next does not hold: a postcondition that reads `x.value`
+   proves `x` present itself, whatever the precondition said. The initial value of an optional field is `null` or a
+   literal of its element.
+3. **A contract reads a list as a statechart does** (ADR 0086): `len(xs)` is its count and `xs[i]` its element at `i`,
+   counted from 0. An element that is a byte string or a text is read as one that stands alone: measured, sliced and
+   compared, never one byte of it (item 3 of the amendment in order step 2). An index is read within the count, which
+   the clause that reads it keeps (`len(xs) > 2 && xs[2] === t`): one past the count is no value, and each check that
+   reads it fails there, as `slice` past its byte string does. The contract language has no quantifier, so a clause
+   over every element is written out to the bound.
+
+   `xs === ys` compares two lists whole: they are equal where their counts are and each element within them is, as two
+   byte strings are. A statechart's expression takes no whole list as an operand (ADR 0086, section 6.1), since no
+   machine's backend compares two in one expression; a contract is no machine's code, and each of its readers compares
+   two lists (item 5), so the comparison a frame's postcondition needs, `world.asked === wanted`, is written as it is
+   for a byte string. A fixed array and a list of a count are two types, and comparing one with the other is refused
+   by name.
+
+   The initial value of a list field is the empty `initial`, the empty list, or the literals of its first elements,
+   separated by commas, no more than its bound; an element that is a byte string or a text has the empty literal alone
+   (item 3 of the amendment in order step 2), so a list of them starts empty.
+4. **What holds them.**
+
+   | | Rust | C11 |
+   |---|---|---|
+   | `optional<T>` | `Option<T>` | `sce_optional_<elem>_t` |
+   | `list<T>[N]` | `::sce_forge_runtime::portable::BoundedList<T, N, Inline>` | `<seam>_<elem>_list_<N>_t` |
+
+   The Rust list is the bounded list held in place, which a byte string is one of, and it starts from its literals by
+   `proven`, which no run can fail. The C11 optional value is the struct of `present` and `value` that
+   `sce/forge/optional.h` declares, the one a statechart's variable of the type is held in; one of an enumeration is
+   declared in the seam's header by that header's `SCE_OPTIONAL_DECLARE`, under a guard of its name. The C11 list is a
+   struct of `items[N]` and the count `len`, declared once in the seam's header and named by its element and its bound
+   (`inquiry_string_8_list_2_t`).
+
+   An optional value is passed and returned as a value. A list is passed by reference in Rust and by a pointer to the
+   caller's in C11, as a byte string is, and returned as a value. An element that is a text or a byte string is the
+   alias or the buffer of its bound that the seam declares for one that stands alone.
+5. **What each check does with them.**
+   - **The contract's own typing** (`forge::seam`) is the expression language's, which held both types already; it
+     gains their admission and the element of a list a path names (`world.classes[0]`).
+   - **The Kani harness** chooses an optional value as absent or any value of its element, and a list as any count up
+     to its bound and any value of each element, through an `Any` written for each element type a list holds (one for
+     the lists of every element would overlap the byte strings', the lists of `u8`). An integer is read in `i128`
+     wherever it stands: two optional integers are compared by the values they hold so read, and `x.value` is a
+     `match` whose absent arm is `unreachable!`, which the narrowing proved and the harness proves again. A list is
+     read as the slice of the values it holds. The unwinding bound counts a list's elements as it counts a fixed
+     array's.
+   - **The CBMC harness** holds each to its type where C11 does not: a list it chooses is of a count within its bound,
+     each element within the count is a value of its type, and so is the value a present optional enumeration holds;
+     what a body answers or hands the world is asserted so. Two optional values are equal where both are absent or
+     both are present and hold one value, written out over `present` and `value` (the place of an absent one's value
+     holds anything), and two lists where their counts are and each element within them is. `x.value` and `xs[i]` are
+     read under an assertion that `x` is present and `i` within the count.
+   - **The contract module** (D4) explores an optional value as the sequence of nothing or of its one value, `<<>>`
+     and `<<v>>`: `null` is `<<>>`, `x.value` is `x[1]`, `x ?? d` is `IF x = <<>> THEN d ELSE x[1]`, and a present
+     value compared with an optional one is written as the sequence of it. A list is explored as the sequences over
+     its element's domain of each length up to its bound and to `MaxListLength`, a bound of the run beside
+     `MaxBytesLength` which the configuration binds to the module's `ExploredMaxListLength`, 2. A module of no list
+     declares neither, so each module written before is written as it was.
+   - **The simulated world** (ADR 0178 D6) tries an optional value at `null` and at each value of its element's
+     domain, and a list at the lists the contract module explores, of each length up to its bound and to
+     `SIM_MAX_LIST_LENGTH`, the module's `MaxListLength`; each beside the parameters and the fields before the call of
+     its type, and an optional integer at the value a postcondition equates it to.
+   - **The checked caller** checks a clause over them as it checks any clause that reads the parameters and the result
+     alone. What the translation writes for them carries no parenthesis a compiler warns of, since the caller's unit
+     is compiled under the consumer's lints.
+   - **Verus** holds the truth values and the fixed-width integers alone (the amendment in order step 7), and a pure
+     seam of an optional value or a list is refused by name, as one of a byte string is.
+
+   Two forms the typing admits have no translation, and each reader refuses the clause by name: `null` standing where
+   it is not compared (a default of `??`, an argument), which has no type of its own to be written in, and a
+   conditional one of whose branches alone may be absent (`c ? x : 3`), whose two branches are two types in every
+   reader. A contract writes the second as two comparisons, `c ? y === x : y === 3`.
+6. **D5 as the rule reads a body that holds one.** Clause 1 in Rust (item 8 of the amendment in order step 3) admits,
+   beside what it admitted, a field that is an `Option` of a scalar or of an enumeration of the seam, and a
+   `BoundedList` held in place (`Inline`) of those or of a byte string or a text of the seam; a list held on the heap
+   is refused, as every allocation is. The rule's version is 3, so each body is judged again. Clause 4 is as it was: a
+   body reads a list by `as_slice`, `len` and `clone`, and passes one on by reference. No body of the tree builds a
+   list, so no constructor of one and no `push` is among the calls clause 4 admits, and a body that needs one is
+   refused by clause 4 until it is. The C11 rule reads the goto program and is unchanged.
+7. **What a call from a statechart still owes.** A call carries `bool`, the fixed-width integers, an enumeration, a
+   byte string, a text and a record of them (the amendment that makes the host features standard seams, item 6). It
+   carries an optional value, a list and a fixed array once the call's request and completion records hold them, on
+   every lane a call is generated for: an optional parameter from an expression of the optional type (`null` among
+   them), a list from the list variable that holds it, and an optional field of a record an operation answers as an
+   optional field of the completion. Until then a call of an operation that takes or answers one is refused on the
+   call, by the refusal that names what a call carries, and the document model of such a call refuses it by name, as
+   it refuses every value it holds no domain of.
+8. **Refusals.** No code is added. A type a seam does not take is `validation/seam-type-unbounded`, which lists the
+   types it does, these two among them; an initial value that is no literal of its field's type is
+   `validation/attribute-rule-violated`, and a variant no enumeration declares `validation/invalid-attribute`;
+   `x.value` where the clause does not prove `x` present is `expression/optional-read-unproven`, and every other
+   misuse of an optional value the type error ADR 0055 gives it; a record field of a type a record does not take is
+   `validation/attribute-rule-violated`, as before. The forge AST export gains the literal `null` among a seam field's
+   initial values (`apis/forge-ast.v1.schema.json`, `pre-release` in SCE_WIRE_CONTRACTS.md, additive).
+
+**Progress (2026-12-08).** Items 1 to 6 and 8 are in the generator; item 7 is not, and no standard seam's call from a
+statechart carries either type yet. The fixture is `sce-build/tests/fixtures/seam/inquiry.scxml`, which writes each
+type at every place a seam takes it and a contract of every word that reads them. Each reader's test file under
+`sce-build/tests` holds what it makes of the fixture: `a_seam_is_read_as_its_operations_world_and_contracts.rs`,
+`a_seam_generates_its_interface_in_rust_and_c11.rs`, `a_seam_harness_is_written_from_the_seam_s_contracts.rs`,
+`a_c11_seam_harness_is_written_from_the_seam_s_contracts.rs`,
+`a_seam_s_simulated_world_answers_what_its_contract_admits.rs`, `a_seam_has_the_contract_module_tlc_explores.rs` and
+`a_pure_seam_s_specification_is_written_from_its_contracts.rs`. No body of a seam that holds either type is proved
+yet: the first is the identity seam's (ADR 0212).
