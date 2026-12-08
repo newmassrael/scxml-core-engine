@@ -3895,11 +3895,24 @@ const ID_PREFIX: &str = "_sce_";
 /// What every id the machine generates for a send of a document whose
 /// literal texts are `texts` begins with: [`ID_PREFIX`], with one `_` more
 /// for as long as a text of `texts` begins with it, so no generated id is a
-/// text the document writes (docs/adr/0156, D17).
-fn id_prefix(texts: &BTreeSet<String>) -> String {
+/// text the document writes (docs/adr/0156, D17). Where the document `joins`
+/// a text that is no literal, it writes texts no literal is, so the prefix
+/// holds a code point no literal holds: one of its own where one is in no
+/// literal, else after it the least code point from `!` up that is in no
+/// literal and is no digit and no minus sign, which no integer's text holds. No text
+/// joined of literals and integers' texts holds that code point, so none is
+/// an id (docs/adr/0156, D17, amended 2026-12-09).
+fn id_prefix(texts: &BTreeSet<String>, joins: bool) -> String {
     let mut prefix = ID_PREFIX.to_string();
     while texts.iter().any(|text| text.starts_with(&prefix)) {
         prefix.push('_');
+    }
+    let written = |c: char| texts.iter().any(|text| text.contains(c));
+    if joins && prefix.chars().all(written) {
+        let apart = ('!'..=char::MAX).find(|c| !c.is_ascii_digit() && *c != '-' && !written(*c));
+        if let Some(apart) = apart {
+            prefix.push(apart);
+        }
     }
     prefix
 }
@@ -4247,6 +4260,10 @@ struct Writer<'m> {
     /// expressions and the ids of its sends and cancels, which no id the
     /// machine generates may begin as ([`id_prefix`]).
     texts: BTreeSet<String>,
+    /// Whether an expression of the document or of an algorithm it calls
+    /// joins a text that is no literal ([`static_terms::Computation::joins`]),
+    /// which keeps a generated id apart by a code point ([`id_prefix`]).
+    joins: bool,
     /// Whether a send has the machine generate its id (`idlocation`).
     generates_ids: bool,
     /// The type of the state of the seams the document calls, `$services`
@@ -4344,6 +4361,7 @@ impl<'m> Writer<'m> {
             proven: narrowing::Facts::none(),
             before: Vec::new(),
             texts: BTreeSet::new(),
+            joins: false,
             generates_ids: false,
             services: seam_calls::NO_SERVICES.to_string(),
             given: Given::default(),
@@ -5602,7 +5620,7 @@ impl<'m> Writer<'m> {
                 &mut text,
                 "IdPrefix",
                 "Seq(Int)",
-                &static_terms::code_points(&id_prefix(&self.texts)),
+                &static_terms::code_points(&id_prefix(&self.texts, self.joins)),
             );
         }
         if self.blocks.is_empty() {
@@ -7797,6 +7815,7 @@ impl<'m> Writer<'m> {
             Ok(computed) => {
                 computed.value.literals_past_tlc(&mut self.values.past_tlc);
                 computed.value.text_literals(&mut self.texts);
+                self.joins |= computed.value.joins();
                 Ok(computed)
             }
             Err(untranslated) => Err(match untranslated {
@@ -7853,6 +7872,7 @@ impl<'m> Writer<'m> {
         self.algorithm_text = translated.text;
         self.values.past_tlc.extend(translated.past_tlc);
         self.texts.extend(translated.texts);
+        self.joins |= translated.joins;
     }
 
     /// A name no other definition of the module takes.
@@ -18202,11 +18222,10 @@ topology:
     }
 
     /// docs/adr/0156, D17: a binary floating number is refused where it is
-    /// declared, by name; a text, a list and a map are held, and what is
-    /// computed of texts that has no form yet, a concatenation assigned to
-    /// one, is refused by what it is. Turns red if one is let through,
-    /// refused as another kind, or a text, a list or a map is refused as a
-    /// kind.
+    /// declared, by name; a text, a list and a map are held, and a join of
+    /// texts assigned to one is computed (amended 2026-12-09). Turns red if
+    /// the number is let through or refused as another kind, or a text, a
+    /// list, a map or the join is refused.
     #[test]
     fn a_kind_without_a_form_is_refused_by_its_name() {
         let mut found = refusals(
@@ -18228,14 +18247,7 @@ topology:
             Options::default(),
         );
         found.sort();
-        let mut expected = [
-            format!("the <data> `r`: {}", Construct::Real),
-            "transition 0 of state `a`: `t + 'x'`: a concatenation of texts, whose form \
-             (docs/adr/0156, D17) no translation writes yet"
-                .to_string(),
-        ];
-        expected.sort();
-        assert_eq!(found, expected);
+        assert_eq!(found, [format!("the <data> `r`: {}", Construct::Real)]);
     }
 
     /// `text` with the number each fresh name the printer gives a computed
@@ -18879,10 +18891,19 @@ topology:
                 .map(|text| text.to_string())
                 .collect::<BTreeSet<_>>()
         };
-        assert_eq!(id_prefix(&texts(&[])), "_sce_");
-        assert_eq!(id_prefix(&texts(&["_sce", "a_sce_", ""])), "_sce_");
-        assert_eq!(id_prefix(&texts(&["_sce_1"])), "_sce__");
-        assert_eq!(id_prefix(&texts(&["_sce_1", "_sce__"])), "_sce___");
+        assert_eq!(id_prefix(&texts(&[]), false), "_sce_");
+        assert_eq!(id_prefix(&texts(&["_sce", "a_sce_", ""]), false), "_sce_");
+        assert_eq!(id_prefix(&texts(&["_sce_1"]), false), "_sce__");
+        assert_eq!(id_prefix(&texts(&["_sce_1", "_sce__"]), false), "_sce___");
+        // docs/adr/0156, D17, amended 2026-12-09: where the document joins a
+        // text that is no literal, the prefix holds a code point no literal
+        // holds, its own where one is, else the least from `!` up that is no
+        // digit and no minus sign.
+        assert_eq!(id_prefix(&texts(&["_sce_1", "x"]), false), "_sce__");
+        assert_eq!(id_prefix(&texts(&["_sce_1", "x"]), true), "_sce__!");
+        assert_eq!(id_prefix(&texts(&["a"]), true), "_sce_");
+        assert_eq!(id_prefix(&texts(&["_sce!"]), true), "_sce_\"");
+        assert_eq!(id_prefix(&texts(&["_sce!\"#$%&'()*+,"]), true), "_sce_.");
         let model = written(
             r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                     version="1.0" datamodel="sce-static" initial="a">
@@ -18901,6 +18922,64 @@ topology:
             model.contains("DocIdPrefix == <<95, 115, 99, 101, 95, 95>>"),
             "{model}"
         );
+    }
+
+    /// docs/adr/0156, D17, amended 2026-12-09: a join is computed as the
+    /// texts of its operands in order and held to the place it is stored in,
+    /// a join of literals is the literal it spells, two texts are ordered by
+    /// TextOrder, `matches` and `search` test a text by the automaton the
+    /// build compiles, and a machine that generates ids and joins a text that
+    /// is no literal keeps its ids apart by a code point no literal holds.
+    /// Turns red if any of them is refused, a join is printed otherwise, the
+    /// automaton is not the build's, or the id prefix holds no such code
+    /// point.
+    #[test]
+    fn texts_are_joined_ordered_and_tested_in_the_model() {
+        let text = written(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <datamodel>
+                    <data id="t" sce:type="string[8]" expr="''"/>
+                    <data id="u" sce:type="string[32]" expr="''"/>
+                    <data id="n" sce:type="int32" expr="0"/>
+                    <data id="kept" sce:type="string[32]" expr="'_sce_0'"/>
+                </datamodel>
+                <state id="a">
+                    <transition event="key" type="internal">
+                        <assign location="u" expr="'key:' + t + ':' + n"/>
+                    </transition>
+                    <transition event="fold" type="internal">
+                        <assign location="u" expr="'a' + 'b' + 1"/>
+                    </transition>
+                    <transition event="before" cond="t &lt; u" type="internal"/>
+                    <transition event="after" cond="t &gt;= u" type="internal"/>
+                    <transition event="shaped" cond="matches(t, 'a|b')" type="internal"/>
+                    <transition event="holds" cond="search(t, 'a|b')" type="internal"/>
+                    <transition event="go" type="internal">
+                        <send idlocation="kept" event="ping" delay="1s"/>
+                    </transition>
+                </state>
+            </scxml>"#,
+            Options::default(),
+        );
+        let automaton = static_terms::Automaton::of(
+            &crate::forge::regexp_literal::compiled("a|b")
+                .expect("an I-Regexp")
+                .expanded(),
+        )
+        .arguments();
+        for expected in [
+            "StoreText(32, (<<107, 101, 121, 58>> \\o data.t \\o <<58>> \\o IntegerText(data.n)))"
+                .to_string(),
+            "<<97, 98, 49>>".to_string(),
+            "(TextOrder(data.t, data.u) < 0)".to_string(),
+            "(TextOrder(data.t, data.u) >= 0)".to_string(),
+            format!("RegexpTest({automaton}, FALSE, data.t)"),
+            format!("RegexpTest({automaton}, TRUE, data.t)"),
+            "DocIdPrefix == <<95, 115, 99, 101, 95, 95, 33>>".to_string(),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
     }
 
     /// docs/adr/0156, D17: the texts a generated id is to differ from, every
