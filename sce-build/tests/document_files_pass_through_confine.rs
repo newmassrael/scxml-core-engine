@@ -278,11 +278,16 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     ),
     // The one copy of the operator's modules into a run's scratch, for TLC and Apalache alike,
     // and the look, before it, at each module of the operator's directory that bears the name of
-    // one of the semantics the judge carries.
+    // one of the semantics the judge carries, and at the head of each module there, for the
+    // semantics a module `sce-codegen model` wrote names (docs/adr/0211, D6).
     (
         "src/formal/mod.rs",
         Why::Operator,
-        &[("stage_modules", 1), ("semantics_problems", 1)],
+        &[
+            ("stage_modules", 1),
+            ("semantics_problems", 1),
+            ("written_against_problems", 2),
+        ],
     ),
     // The properties and exploration documents the operator names on the command line,
     // read whole before they are parsed as documents of their kinds.

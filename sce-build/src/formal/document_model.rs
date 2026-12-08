@@ -3367,6 +3367,7 @@ impl<'m> Writer<'m> {
             "\\* semantics reads beside the tables, instantiates it over them as the".to_string(),
             "\\* reference and as the promise, and checks that each step of the flat".to_string(),
             "\\* module is the reference's (Refines).".to_string(),
+            super::semantics_mark(),
         ] {
             line(&mut text, &comment);
         }
@@ -7441,6 +7442,7 @@ fn timed_text(module: &str, document: &str) -> String {
         "\\* steps, as AppendixDTimed.tla puts it beside Appendix D's, and checks that".to_string(),
         "\\* with the clock the module still refines Appendix D, its fairness to the".to_string(),
         "\\* interpreter and to each send earned from the clock's (TimedRefines).".to_string(),
+        super::semantics_mark(),
         format!("EXTENDS {module}"),
         String::new(),
     ];
@@ -7634,6 +7636,37 @@ mod tests {
         <final id="pass"/>
         <final id="fail"/>
     </scxml>"#;
+
+    /// Every module `sce-codegen model` writes of a document names in its
+    /// head the semantics it was written against, where the judge reads it
+    /// (docs/adr/0211, D6). Turns red if the model, its flat module, its
+    /// assumptions or its timed module is written without the line or with
+    /// another digest than the judge's, or if the head of one, the line taken
+    /// out, is no longer read as a module `sce-codegen model` wrote.
+    #[test]
+    fn every_module_of_a_document_names_the_semantics_it_was_written_against() {
+        let model = modelled(HISTORY);
+        let mark = crate::formal::semantics_mark();
+        for (name, text) in [
+            ("the model", &model.text),
+            ("the flat module", &model.flat),
+            ("the assumptions", &model.assumptions),
+            ("the timed module", &model.timed),
+        ] {
+            assert!(text.contains(&format!("\n{mark}\nEXTENDS ")), "{name}");
+            assert_eq!(
+                crate::formal::written_against_problem(name, text),
+                None,
+                "{name}"
+            );
+            let unmarked = text.replacen(&format!("{mark}\n"), "", 1);
+            assert!(
+                crate::formal::written_against_problem(name, &unmarked)
+                    .is_some_and(|problem| problem.contains("does not name the semantics")),
+                "{name}"
+            );
+        }
+    }
 
     /// Turns red if the rows leave the code's numbering
     /// (`DocumentTables::of`): the written transitions first, by state, then

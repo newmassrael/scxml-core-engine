@@ -1857,6 +1857,7 @@ impl<'a> Flat<'a> {
             ),
             "\\* checks each assumption at the constants it is given, and a theorem of".to_string(),
             "\\* the flat module rests on these and on no other (docs/adr/0179, D4).".to_string(),
+            super::semantics_mark(),
         ] {
             text.push_str(&comment);
             text.push('\n');
@@ -2224,6 +2225,7 @@ impl<'a> Flat<'a> {
                 head.machine
             ),
             "\\* that every step of this one is Appendix D's (Refines).".to_string(),
+            super::semantics_mark(),
         ] {
             line(&comment);
         }

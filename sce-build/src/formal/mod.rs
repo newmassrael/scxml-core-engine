@@ -212,14 +212,128 @@ impl WorkDir {
     }
 }
 
+/// What opens the line of a module `sce-codegen model` writes that names the
+/// modules of the semantics it was written against: after it, their digest
+/// ([`semantics_digest`]).
+pub(crate) const SEMANTICS_MARK: &str = "\\* sce-semantics-sha256: ";
+
+/// What the head of every module `sce-codegen model` writes says of who
+/// wrote it, whichever it is (a document's model, its flat module, its
+/// assumptions or its timed module), read with the head's lines joined: each
+/// head is wrapped its own way.
+const WRITTEN_BY_MODEL: &str = "`sce-codegen model";
+
+/// What the same head says of how the module is changed.
+const NEVER_EDITED: &str = "regenerate it, never edit it";
+
+/// The digest of the modules of the semantics this judge carries
+/// ([`document_model::SEMANTICS_MODULES`]): the lowercase hex SHA-256 of each
+/// one's name and text, in their order, each ended by a zero byte, which no
+/// module holds.
+static SEMANTICS_DIGEST: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let mut bytes = Vec::new();
+    for (module, text) in document_model::SEMANTICS_MODULES {
+        bytes.extend_from_slice(module.as_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(text.as_bytes());
+        bytes.push(0);
+    }
+    discharge::sha256_hex(&bytes)
+});
+
+/// The digest of the modules of the semantics this judge carries, which a
+/// module `sce-codegen model` writes names in its head ([`semantics_mark`])
+/// and the judge holds it to (docs/adr/0211, D6).
+pub fn semantics_digest() -> &'static str {
+    &SEMANTICS_DIGEST
+}
+
+/// The line of its head in which a module `sce-codegen model` writes names
+/// the semantics it was written against: a comment, so no tool reads it.
+pub(crate) fn semantics_mark() -> String {
+    format!("{SEMANTICS_MARK}{}", semantics_digest())
+}
+
+/// What is wrong with the module `name`, whose text is `text`, as one
+/// `sce-codegen model` wrote, or None (docs/adr/0211, D6): its head names
+/// other modules of the semantics than this judge carries, or says that
+/// `sce-codegen model` wrote it and names none. Such a module was written by
+/// another revision of the generator than the one that judges it: the judge
+/// stages its own semantics beside it, which the module may no longer fit,
+/// and what SANY or TLC would then say of it names no cause. A module a
+/// person wrote says neither and is held to nothing here.
+pub(crate) fn written_against_problem(name: &str, text: &str) -> Option<String> {
+    let head: Vec<&str> = text
+        .lines()
+        .skip_while(|line| !line.contains("MODULE"))
+        .skip(1)
+        .take_while(|line| line.starts_with("\\*"))
+        .collect();
+    let carried = semantics_digest();
+    let short = |digest: &str| digest.get(..12).unwrap_or(digest).to_string();
+    match head
+        .iter()
+        .find_map(|line| line.strip_prefix(SEMANTICS_MARK))
+        .map(str::trim)
+    {
+        Some(named) if named == carried => None,
+        Some(named) => Some(format!(
+            "{name} was written by sce-codegen model against other semantics modules than \
+             this judge carries (it names {}, and the judge's are {}): regenerate it at this \
+             revision",
+            short(named),
+            short(carried)
+        )),
+        None => {
+            let said = head
+                .iter()
+                .map(|line| line.trim_start_matches("\\*").trim())
+                .collect::<Vec<_>>()
+                .join(" ");
+            (said.contains(WRITTEN_BY_MODEL) && said.contains(NEVER_EDITED)).then(|| {
+                format!(
+                    "{name} was written by sce-codegen model and does not name the semantics \
+                     modules it was written against: regenerate it at this revision"
+                )
+            })
+        }
+    }
+}
+
+/// What is wrong with the modules of `sources` that `sce-codegen model`
+/// wrote ([`written_against_problem`]), each as one line, in the order of
+/// their names.
+fn written_against_problems(sources: &std::path::Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(sources) else {
+        return Vec::new();
+    };
+    let mut modules: Vec<std::path::PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "tla"))
+        .collect();
+    modules.sort();
+    modules
+        .iter()
+        .filter_map(|path| {
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(path).ok()?;
+            written_against_problem(&name, &text)
+        })
+        .collect()
+}
+
 /// What is wrong with the modules of the semantics in `sources`
 /// ([`document_model::SEMANTICS_MODULES`]), each as one line: a file there of
-/// the name of one whose text is not the judge's. The judge supplies its own
-/// copy of each to every run, so a directory needs none; one it holds must be
-/// the judge's, since a run reads the judge's and a reader of the directory
-/// would read the other.
+/// the name of one whose text is not the judge's, and a module there that
+/// `sce-codegen model` wrote against other modules of the semantics than the
+/// judge's ([`written_against_problem`]). The judge supplies its own copy of
+/// each to every run, so a directory needs none; one it holds must be the
+/// judge's, since a run reads the judge's and a reader of the directory would
+/// read the other, and a module written over the semantics must have been
+/// written over the judge's.
 pub(crate) fn semantics_problems(sources: &std::path::Path) -> Vec<String> {
-    document_model::SEMANTICS_MODULES
+    let mut problems: Vec<String> = document_model::SEMANTICS_MODULES
         .iter()
         .filter_map(|(module, text)| {
             let name = format!("{module}.tla");
@@ -233,7 +347,9 @@ pub(crate) fn semantics_problems(sources: &std::path::Path) -> Vec<String> {
                 Err(e) => Some(format!("{name} cannot be read: {e}")),
             }
         })
-        .collect()
+        .collect();
+    problems.extend(written_against_problems(sources));
+    problems
 }
 
 /// Copy every module of `sources` (each `.tla` there) into `into`, where a
@@ -242,7 +358,8 @@ pub(crate) fn semantics_problems(sources: &std::path::Path) -> Vec<String> {
 /// beside them. Both runners stage a run so: each reads the modules of one
 /// directory, the semantics the judge carries and the files the judge writes
 /// for that run. A module of the semantics in `sources` that is not the
-/// judge's is refused ([`semantics_problems`]), never staged over.
+/// judge's is refused ([`semantics_problems`]), never staged over, and so is
+/// a module there written over other semantics than the judge's.
 pub(crate) fn stage_modules(
     sources: &std::path::Path,
     into: &std::path::Path,
@@ -508,6 +625,76 @@ mod tests {
             kept.iter().all(|dir| dir.path().is_dir()),
             "a run's directory went with another's"
         );
+    }
+
+    /// A module `sce-codegen model` wrote names the semantics it was written
+    /// against, and the judge holds it to its own (docs/adr/0211, D6). Turns
+    /// red if a module that names the judge's digest is refused, one that
+    /// names another or says `sce-codegen model` wrote it and names none is
+    /// let through, a module a person wrote is held to a digest, a line past
+    /// the head is read as the head's, or a run is staged beside a stale
+    /// module.
+    #[test]
+    fn a_generated_module_is_held_to_the_semantics_it_names() {
+        let head = "---- MODULE M ----\n\\* The document m.scxml checked against AppendixD \
+                    (docs/adr/0115,\n\\* D7), written by `sce-codegen model`: regenerate it, \
+                    never edit it. The\n\\* module MFlat holds the tables.\n";
+        let current = format!("{head}{}\nEXTENDS MFlat\n====\n", semantics_mark());
+        assert_eq!(written_against_problem("M.tla", &current), None);
+        let other = "0".repeat(64);
+        let stale = format!("{head}{SEMANTICS_MARK}{other}\nEXTENDS MFlat\n====\n");
+        let refused = format!(
+            "M.tla was written by sce-codegen model against other semantics modules than this \
+             judge carries (it names 000000000000, and the judge's are {}): regenerate it at \
+             this revision",
+            &semantics_digest()[..12]
+        );
+        assert_eq!(
+            written_against_problem("M.tla", &stale).as_deref(),
+            Some(refused.as_str())
+        );
+        let unmarked = format!("{head}EXTENDS MFlat\n====\n");
+        assert_eq!(
+            written_against_problem("M.tla", &unmarked).as_deref(),
+            Some(
+                "M.tla was written by sce-codegen model and does not name the semantics modules \
+                 it was written against: regenerate it at this revision"
+            )
+        );
+        let wrapped = "---- MODULE MAssumptions ----\n\\* gives them (docs/adr/0156, D4), \
+                       written by `sce-codegen model\n\\* --assumptions`: regenerate it, never \
+                       edit it. The flat module\nEXTENDS Naturals\n====\n";
+        assert!(written_against_problem("MAssumptions.tla", wrapped).is_some());
+        let by_hand = format!(
+            "---- MODULE H ----\n\\* A model a person wrote.\nEXTENDS Naturals\n\\* \
+             regenerate it, never edit it: `sce-codegen model\n{SEMANTICS_MARK}{other}\n====\n"
+        );
+        assert_eq!(written_against_problem("H.tla", &by_hand), None);
+        let by_another = "---- MODULE P ----\n\\* written by `sce-codegen formal paths`: \
+                          regenerate it, never edit it.\nEXTENDS M\n====\n";
+        assert_eq!(written_against_problem("P.tla", by_another), None);
+
+        let digest = semantics_digest();
+        assert_eq!(digest.len(), 64);
+        assert!(digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+
+        let sources = WorkDir::new("test-stage-stale").expect("a working directory");
+        let into = WorkDir::new("test-stage-stale-into").expect("a working directory");
+        std::fs::write(sources.path().join("M.tla"), current.as_str()).expect("written");
+        assert_eq!(semantics_problems(sources.path()), Vec::<String>::new());
+        stage_modules(sources.path(), into.path(), &[]).expect("a current module is staged");
+        std::fs::write(sources.path().join("M.tla"), stale.as_str()).expect("written");
+        std::fs::write(sources.path().join("A.tla"), unmarked.as_str()).expect("written");
+        let found = semantics_problems(sources.path());
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found[0].starts_with("A.tla was written by sce-codegen model and does not"));
+        assert_eq!(found[1], refused);
+        match stage_modules(sources.path(), into.path(), &[]) {
+            Err(FormalError::Declaration { problems, .. }) => assert_eq!(problems, found),
+            other => panic!("a stale module is refused, got {other:?}"),
+        }
     }
 
     /// A directory may hold the semantics (this repository's `docs/formal`
