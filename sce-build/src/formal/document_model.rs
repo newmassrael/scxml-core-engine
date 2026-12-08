@@ -1564,6 +1564,32 @@ impl Held {
         )
     }
 
+    /// The map or the set a value of this kind is or holds, at any depth, a
+    /// list's elements included, in the words a refusal names it by; none for
+    /// a kind that holds none. The model holds a map and a set in the order
+    /// their keys were first put (docs/adr/0108, D2), which is no part of
+    /// whether two of them hold the same entries, so a value that holds one
+    /// is compared by nothing but a test against `null`.
+    pub fn keyed_collection(&self) -> Option<&'static str> {
+        match self {
+            Held::Map { .. } => Some("a map"),
+            Held::Set { .. } => Some("a set"),
+            Held::Integer(_)
+            | Held::Boolean
+            | Held::Enum { .. }
+            | Held::Text { .. }
+            | Held::Bytes { .. } => None,
+            Held::List { elem, .. } | Held::Optional(elem) => elem.keyed_collection(),
+            Held::Record { fields, .. } => {
+                fields.iter().find_map(|(_, held)| held.keyed_collection())
+            }
+            Held::Union { cases, .. } => cases
+                .iter()
+                .flat_map(|case| case.fields.iter().flatten())
+                .find_map(|(_, held)| held.keyed_collection()),
+        }
+    }
+
     /// The list, the map or the set a value of this kind is or holds, at any
     /// depth, in the words a refusal names it by; none for a kind that holds
     /// none.
@@ -20097,6 +20123,133 @@ topology:
                 }),
                 "the document imports {import:?}"
             );
+        }
+    }
+
+    /// docs/adr/0214, D6, and docs/adr/0156, D17: an event a peer sends, here
+    /// as a member of a product, carries the data the receiver reads by its
+    /// own import of the event's schema, at every depth the schema holds: a
+    /// list of records of a schema the receiver does not import, each with a
+    /// field of an enum the receiver does not import either, is held as the
+    /// schemas write them, and each field the receiver reads is read from the
+    /// event's record. Turns red if the fields of a schema are read in the
+    /// schema's own scope under the names the receiver gives its enums and
+    /// records, which leaves the event's data unheld and refuses every read
+    /// of it.
+    #[test]
+    fn a_peer_s_event_is_read_by_the_schema_the_receiver_imports() {
+        let document = static_fixture(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <sce:import kind="event-schema" src="event_batch.scxml" as="Batch"/>
+                <datamodel>
+                    <data id="note" sce:type="string[4]" expr="''"/>
+                    <data id="count" sce:type="uint32" expr="0"/>
+                </datamodel>
+                <state id="a">
+                    <transition event="batch.sent" cond="len(_event.data.items) &gt; 0"
+                                type="internal">
+                        <assign location="note" expr="_event.data.note"/>
+                        <assign location="count" expr="len(_event.data.levels)"/>
+                    </transition>
+                </state>
+            </scxml>"#,
+        );
+        assert_eq!(events_with_data(&document), vec!["batch.sent".to_string()]);
+        let level = Held::Enum {
+            alias: "SignalLevel".to_string(),
+            identity: crate::forge::stdlib::identity(
+                &std::path::Path::new(&fixture_path("static_datamodel"))
+                    .with_file_name("enum_signal_level.scxml"),
+            ),
+            variants: vec![
+                ("low".to_string(), 0),
+                ("high".to_string(), 1),
+                ("critical".to_string(), 2),
+            ],
+        };
+        let statics = StaticData::of(&document).expect("a document of the static data model");
+        let fields = statics
+            .payloads
+            .get("batch.sent")
+            .and_then(|fields| fields.as_ref())
+            .expect("the data of batch.sent is held");
+        let field = |id: &str| {
+            fields
+                .iter()
+                .find(|(name, _)| name == id)
+                .map(|(_, held)| held.clone())
+        };
+        assert_eq!(
+            field("levels"),
+            Some(Held::List {
+                elem: Box::new(level.clone()),
+                bound: 2,
+            })
+        );
+        let item_level = match field("items") {
+            Some(Held::List { elem, bound: 3 }) => match *elem {
+                Held::Record { fields, .. } => fields
+                    .into_iter()
+                    .find(|(name, _)| name == "level")
+                    .map(|(_, held)| held),
+                other => panic!("an item is held as {other:?}"),
+            },
+            other => panic!("the items are held as {other:?}"),
+        };
+        assert_eq!(item_level, Some(level));
+        let wired = ["batch.sent".to_string()];
+        let model = write(
+            &document,
+            "doc.scxml",
+            Options {
+                wired: &wired,
+                ..Options::default()
+            },
+        )
+        .expect("a model");
+        let text = format!("{}{}", model.text, model.flat);
+        for expected in [
+            "VariantGetOrElse(\"Ev_batch_2esent\", event, [",
+            "]).note",
+            "]).items",
+            "]).levels",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0156, the amendment of 2026-12-09: an optional record whose
+    /// schema holds a list is tested against `null` by whether it is
+    /// present, the test every lane's judge admits of it, and nothing of the
+    /// list is read. Turns red if a comparison with such a value on a side
+    /// is refused whatever the other side is.
+    #[test]
+    fn an_optional_record_that_holds_a_list_is_tested_against_null() {
+        let document = static_fixture(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <sce:import kind="event-schema" src="event_batch_item.scxml" as="Item"/>
+                <datamodel>
+                    <data id="kept" sce:type="optional&lt;record:Item&gt;" expr="null"/>
+                    <data id="cleared" sce:type="bool" expr="false"/>
+                </datamodel>
+                <state id="a">
+                    <transition event="check" type="internal">
+                        <if cond="kept === null">
+                            <assign location="cleared" expr="true"/>
+                        </if>
+                        <if cond="kept !== null">
+                            <assign location="cleared" expr="false"/>
+                        </if>
+                    </transition>
+                </state>
+            </scxml>"#,
+        );
+        let model = write(&document, "doc.scxml", Options::default()).expect("a model");
+        let text = format!("{}{}", model.text, model.flat);
+        for expected in ["(~IsPresent(data.kept))", "Ok(IsPresent(data.kept))"] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
     }
 

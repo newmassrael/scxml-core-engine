@@ -1956,13 +1956,28 @@ fn compare(
     r: Computation,
     reading: &Reading<'_>,
 ) -> Result<Computation, Untranslated> {
-    // docs/adr/0108, D2: two maps are never compared, and a list, a map or a
-    // set is no value an expression reads; a value that holds one is not
-    // compared either.
-    if let Some(kind) = [&l, &r]
-        .into_iter()
-        .find_map(|side| side.held(reading).and_then(|held| held.collection()))
-    {
+    // docs/adr/0108, D2, and docs/adr/0156, the amendment of 2026-12-09: a
+    // test against `null` asks whether the other side is present, and reads
+    // nothing of what it holds. A value that holds a list is otherwise
+    // compared by equality as the value it is, a list the sequence of its
+    // elements, which is the one form the model holds it in; no order is
+    // read of one. A value that holds a map or a set is compared by nothing
+    // else: the model holds one in the order its keys were first put, which
+    // is no part of whether two hold the same entries.
+    let holding = |kind: fn(&Held) -> Option<&'static str>| {
+        [&l, &r]
+            .into_iter()
+            .find_map(|side| side.held(reading).as_ref().and_then(kind))
+    };
+    let tests_null = matches!(l, Computation::Absent) || matches!(r, Computation::Absent);
+    let refused = if relation.orders() {
+        holding(Held::collection)
+    } else if tests_null {
+        None
+    } else {
+        holding(Held::keyed_collection)
+    };
+    if let Some(kind) = refused {
         return Err(why(format!(
             "compares a value that holds {kind}, which no expression reads as a value \
              (docs/adr/0108, D2)"
@@ -2637,55 +2652,132 @@ mod tests {
         );
     }
 
-    /// docs/adr/0108, D2: a list, a map or a set is no value an expression
-    /// compares, and a value that holds one is none either, so a comparison
-    /// with one on either side is named; a comparison of two values that
-    /// hold none is written. Turns red if such a comparison is written as
-    /// the equality of two sequences.
-    #[test]
-    fn a_value_that_holds_a_list_a_map_or_a_set_is_not_compared() {
-        let (variables, unheld, states) = (BTreeMap::new(), BTreeSet::new(), BTreeSet::new());
-        let (enums, algorithms) = (BTreeMap::new(), Callees::new());
-        let types = TypeScope::default();
-        let reading = Reading {
-            variables: &variables,
-            unheld: &unheld,
+    /// A reading of nothing but what a test hands `compare` as locals.
+    fn bare_reading<'r>(
+        variables: &'r BTreeMap<String, Held>,
+        unheld: &'r BTreeSet<String>,
+        states: &'r BTreeSet<String>,
+        enums: &'r BTreeMap<String, EnumModel>,
+        algorithms: &'r Callees,
+        types: &'r TypeScope,
+    ) -> Reading<'r> {
+        Reading {
+            variables,
+            unheld,
             inputs: &[],
             payload: None,
             origin: None,
-            states: &states,
-            enums: &enums,
-            types: &types,
-            algorithms: &algorithms,
+            states,
+            enums,
+            types,
+            algorithms,
             locals: &NO_LOCALS,
             state: NO_STATE_CALLS,
-        };
+        }
+    }
+
+    /// docs/adr/0108, D2, and docs/adr/0156, the amendment of 2026-12-09: a
+    /// value that holds a map or a set, at any depth and inside a list too,
+    /// is compared by nothing but a test against `null`, which asks whether
+    /// it is present; one that holds a list is ordered by nothing. Turns red
+    /// if a map's or a set's held order is read as its equality, a test
+    /// against `null` of an optional value that holds one is refused, or a
+    /// value that holds a list is ordered.
+    #[test]
+    fn a_value_that_holds_a_map_or_a_set_is_compared_only_with_null() {
+        let (variables, unheld, states) = (BTreeMap::new(), BTreeSet::new(), BTreeSet::new());
+        let (enums, algorithms) = (BTreeMap::new(), Callees::new());
+        let types = TypeScope::default();
+        let reading = bare_reading(&variables, &unheld, &states, &enums, &algorithms, &types);
         let set = Held::Set {
             key: Box::new(Held::Boolean),
             bound: 2,
         };
-        let holding = Computation::Local {
-            term: "item".to_string(),
-            held: Held::Record {
-                alias: "Seat".to_string(),
-                identity: "Seat".to_string(),
-                fields: vec![("codes".to_string(), set.clone())],
-            },
+        let seat = Held::Record {
+            alias: "Seat".to_string(),
+            identity: "Seat".to_string(),
+            fields: vec![("codes".to_string(), set.clone())],
+        };
+        let local = |term: &str, held: Held| Computation::Local {
+            term: term.to_string(),
+            held,
         };
         let one = || Computation::Integer(1);
+        let refused = |kind: &str| -> Result<Computation, Untranslated> {
+            Err(why(format!(
+                "compares a value that holds {kind}, which no expression reads as a value \
+                 (docs/adr/0108, D2)"
+            )))
+        };
         assert_eq!(
             compare(Relation::Equal, Computation::Empty(set), one(), &reading),
-            Err(why(
-                "compares a value that holds a set, which no expression reads as a value \
-                 (docs/adr/0108, D2)"
-            ))
+            refused("a set")
         );
         assert_eq!(
-            compare(Relation::NotEqual, one(), holding, &reading),
-            Err(why(
-                "compares a value that holds a set, which no expression reads as a value \
-                 (docs/adr/0108, D2)"
-            ))
+            compare(
+                Relation::NotEqual,
+                one(),
+                local("item", seat.clone()),
+                &reading
+            ),
+            refused("a set")
+        );
+        // A map held by the records a list holds is held by the list.
+        let rows = Held::List {
+            elem: Box::new(Held::Record {
+                alias: "Row".to_string(),
+                identity: "Row".to_string(),
+                fields: vec![(
+                    "seen".to_string(),
+                    Held::Map {
+                        key: Box::new(Held::Boolean),
+                        value: Box::new(Held::Boolean),
+                        bound: 2,
+                    },
+                )],
+            }),
+            bound: 3,
+        };
+        assert_eq!(
+            compare(
+                Relation::Equal,
+                local("a", rows.clone()),
+                local("b", rows),
+                &reading
+            ),
+            refused("a map")
+        );
+        let tags = Held::Record {
+            alias: "Tagged".to_string(),
+            identity: "Tagged".to_string(),
+            fields: vec![(
+                "tags".to_string(),
+                Held::List {
+                    elem: Box::new(Held::Boolean),
+                    bound: 2,
+                },
+            )],
+        };
+        assert_eq!(
+            compare(
+                Relation::Less,
+                local("a", tags.clone()),
+                local("b", tags),
+                &reading
+            ),
+            refused("a list")
+        );
+        // `kept === null` and `kept !== null` of an optional record that holds
+        // a set: whether it is present, nothing of the set read.
+        let kept = || local("kept", Held::Optional(Box::new(seat.clone())));
+        let present = || Computation::IsPresent(Box::new(kept()));
+        assert_eq!(
+            compare(Relation::Equal, kept(), Computation::Absent, &reading),
+            Ok(Computation::Not(Box::new(present())))
+        );
+        assert_eq!(
+            compare(Relation::NotEqual, kept(), Computation::Absent, &reading),
+            Ok(present())
         );
         assert_eq!(
             compare(Relation::Equal, one(), one(), &reading),
@@ -2693,6 +2785,106 @@ mod tests {
                 Relation::Equal,
                 Box::new(one()),
                 Box::new(one())
+            ))
+        );
+    }
+
+    /// docs/adr/0156, the amendment of 2026-12-09: a value that holds a list,
+    /// a record of an event schema that holds one among them, is compared by
+    /// equality as the value it is, the list the sequence of its elements, so
+    /// two are equal exactly when they hold the same elements in the same
+    /// order; an optional one is tested against `null` by whether it is
+    /// present, and two optional ones are equal where both are absent or
+    /// both present with equal values. Turns red if such a comparison is
+    /// refused, or written otherwise than the equality of the two values.
+    #[test]
+    fn a_value_that_holds_a_list_is_compared_as_the_sequence_it_is() {
+        let (variables, unheld, states) = (BTreeMap::new(), BTreeSet::new(), BTreeSet::new());
+        let (enums, algorithms) = (BTreeMap::new(), Callees::new());
+        let types = TypeScope::default();
+        let reading = bare_reading(&variables, &unheld, &states, &enums, &algorithms, &types);
+        let file = Held::Record {
+            alias: "DeviceFile".to_string(),
+            identity: "DeviceFile".to_string(),
+            fields: vec![
+                (
+                    "serial".to_string(),
+                    Held::Integer(Width {
+                        signed: false,
+                        bits: 32,
+                    }),
+                ),
+                (
+                    "features".to_string(),
+                    Held::List {
+                        elem: Box::new(Held::Text { bound: 32 }),
+                        bound: 32,
+                    },
+                ),
+            ],
+        };
+        let whole = |term: &str| Computation::Local {
+            term: term.to_string(),
+            held: file.clone(),
+        };
+        for relation in [Relation::Equal, Relation::NotEqual] {
+            assert_eq!(
+                compare(relation, whole("a"), whole("b"), &reading),
+                Ok(Computation::Compare(
+                    relation,
+                    Box::new(whole("a")),
+                    Box::new(whole("b"))
+                )),
+                "{relation:?}"
+            );
+        }
+        let optional = |term: &str| Computation::Local {
+            term: term.to_string(),
+            held: Held::Optional(Box::new(file.clone())),
+        };
+        let present = |term: &str| Box::new(Computation::IsPresent(Box::new(optional(term))));
+        // `device_file === null`, written either way round, and its negation.
+        assert_eq!(
+            compare(
+                Relation::Equal,
+                optional("kept"),
+                Computation::Absent,
+                &reading
+            ),
+            Ok(Computation::Not(present("kept")))
+        );
+        assert_eq!(
+            compare(
+                Relation::Equal,
+                Computation::Absent,
+                optional("kept"),
+                &reading
+            ),
+            Ok(Computation::Not(present("kept")))
+        );
+        assert_eq!(
+            compare(
+                Relation::NotEqual,
+                optional("kept"),
+                Computation::Absent,
+                &reading
+            ),
+            Ok(*present("kept"))
+        );
+        let value = |term: &str| Box::new(Computation::Value(Box::new(optional(term))));
+        assert_eq!(
+            compare(Relation::Equal, optional("a"), optional("b"), &reading),
+            Ok(Computation::Choose(
+                present("a"),
+                Box::new(Computation::And(
+                    present("b"),
+                    Box::new(Computation::Compare(
+                        Relation::Equal,
+                        value("a"),
+                        value("b")
+                    ))
+                )),
+                Box::new(Computation::Not(present("b")))
             ))
         );
     }
