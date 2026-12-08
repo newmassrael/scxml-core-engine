@@ -82,6 +82,7 @@ gate_table = _gate_table()
 trigger_globs = gate_table.sibling("trigger_globs")
 
 from gate_table import (  # noqa: E402  (loaded by path, above)
+    INPUTS_ARE_READS,
     INPUTS_ARE_TRIGGERS,
     glob_to_regex,
 )
@@ -98,7 +99,12 @@ from trigger_globs import (  # noqa: E402
     enrolled_globs,
     generator_run_time_schemas,
     generator_witness_globs,
+    named_files_in,
+    pathspec_pattern,
     schema_imports,
+    script_with_sources,
+    searched_pathspecs_in,
+    searched_reads,
     tracked_paths,
     workflow_paths,
 )
@@ -113,7 +119,9 @@ from trigger_globs import (  # noqa: E402
 # `builds` names what the gate builds that other gates build alike (the main
 # CMake tree, the generator); what each of those reads is derived once, in
 # `BUILT_INPUTS`, and joins the trigger of every gate that names it (see
-# "What a build reads" in trigger_globs.py).
+# "What a build reads" in trigger_globs.py). `searched_by` names the script
+# whose text says what the gate reads of the tracked tree ("What a gate's
+# own script reads" there); that joins the gate's key and never its trigger.
 #
 # `cost_s` is wall-clock seconds, MEASURED by `scripts/gate --measure --all`
 # on a warm tree, not estimated. Warm is the right basis: a push happens on
@@ -646,8 +654,12 @@ PACE_NORMALISED: dict[str, str] = {
 #     copy's index holds the inputs alone, and the trace does not see git read
 #     its objects, so the run in the copy searches a smaller tree and passes
 #     where the checkout would fail. Such a gate is narrowed only to patterns
-#     that cover every path its pathspec can name; one that searches the whole
-#     tree (`http-endpoint-ssot`) keeps `None`;
+#     that cover every path its pathspec can name, and they are derived from
+#     the script that writes the pathspec, not listed beside it
+#     (`searched_by` and `INPUTS_ARE_READS`, as `http-endpoint-ssot` is);
+#     one whose search names no pathspec reads the whole tree and keeps
+#     `None`. `a-narrowed-gate's-inputs-cover-what-its-script-searches` in
+#     the self-test asks git for the paths and holds each to the inputs;
 #   * a commit. The copy's one commit is not HEAD, so a gate that reads HEAD
 #     or the change set keeps `inputs: None` until it is split (ADR 0120 D2).
 #     `a-narrowed-gate-reads-no-commit` in the self-test holds that.
@@ -729,8 +741,9 @@ PEAK_MEASURED: dict[str, str] = {
 }
 
 # `parallelism` and `inputs` take their marks from `gate_table.py`, where
-# their reasons are written: `PARALLELISM_COMPILE`, `PARALLELISM_SCRIPT` and
-# `INPUTS_ARE_TRIGGERS` are the names an entry may use for a value.
+# their reasons are written: `PARALLELISM_COMPILE`, `PARALLELISM_SCRIPT`,
+# `INPUTS_ARE_TRIGGERS` and `INPUTS_ARE_READS` are the names an entry may
+# use for a value.
 
 # Every unit names this, so a machine runs one gate of a set at a time. The
 # gates were written for a runner that ran them one after another in one
@@ -1670,11 +1683,14 @@ def gate_triggers(repo_root: Path, slugs=None) -> dict[str, list[str]]:
             if slugs is None or slug in slugs}
 
 
-def gate_reads(repo_root: Path, slugs=None) -> dict[str, list[str]]:
+def gate_reads(repo_root: Path, slugs=None) -> dict[str, list[str] | None]:
     """What each gate's run reads that does not select it (`reads_of` in
     trigger_globs.py); those of `slugs` alone when it is given. A gate keyed
-    on its triggers is keyed on these too (`gate_inputs`); see "What a build
-    reads that does not select it" in trigger_globs.py."""
+    on its triggers is keyed on these too, and a gate keyed on its reads on
+    these without its triggers (`gate_inputs`); see "What a build reads that
+    does not select it" and "What a gate's own script reads" in
+    trigger_globs.py. `None` for a gate whose reads could not be derived,
+    which keys it on the whole tree."""
     return {slug: trigger_globs.reads_of(repo_root, spec)
             for slug, spec in GATES.items()
             if slugs is None or slug in slugs}
@@ -2461,6 +2477,105 @@ def generator_schema_failures(repo_root: Path, table=None, triggers=None,
                     f"triggers that names a build of the generator crate, or "
                     f"depends on a gate that does, is given it (`built_inputs`); "
                     f"a gate keyed on a list names it there")
+    return failures
+
+
+def searched_outside(repo_root: Path, inputs, text: str):
+    """The tracked paths the searches in a shell script's `text` can open
+    that the input patterns `inputs` leave out, sorted; `None` when a search
+    is there and cannot be read (`searched_pathspecs_in`).
+
+    Which paths a pathspec names is asked of git itself (`tracked_paths`),
+    as `tracked_matching` asks it for a sweep: no rule between git's pattern
+    dialect and an input pattern's stands between the search and the answer,
+    so this does not repeat the translation the key is derived by
+    (`pathspec_pattern`). A listing (`<dir>/`) gives no file.
+    """
+    searches = searched_pathspecs_in(text)
+    if searches is None:
+        return None
+    files = [glob_to_regex(p) for p in inputs if not p.endswith("/")]
+    return sorted({path for pathspecs in searches
+                   for path in tracked_paths(repo_root, *pathspecs)
+                   if not any(r.match(path) for r in files)})
+
+
+def script_read_failures(repo_root: Path, table=None, triggers=None,
+                         reads=None) -> list[str]:
+    """What `a-narrowed-gate's-inputs-cover-what-its-script-searches` refuses
+    of `table`, for each gate whose unit is planned with inputs
+    (`unit_inputs`, with `triggers` and `reads`):
+      * a search of the tracked tree in its script, in the script it names in
+        `searched_by`, or in a library either sources, that cannot be read or
+        that can open a tracked path the inputs leave out
+        (`searched_outside`). bx runs the unit in a repository of its inputs
+        alone, where the search would pass over a file the checkout holds;
+      * for a gate keyed on its reads (`INPUTS_ARE_READS`), a tracked file
+        its script names as a value (`script_read_paths`, the reader
+        `script-read-coverage` holds a trigger to) that the inputs leave out.
+    And of a gate keyed on its reads: an entry that names no script to derive
+    them from, and a derivation that could not be read, which keys the unit on
+    the whole tree while its entry says otherwise.
+
+    See "What a gate's own script reads" in trigger_globs.py.
+    """
+    table = GATES if table is None else table
+    tracked = set(tracked_paths(repo_root))
+    failures = []
+    for slug in sorted(table):
+        spec = table[slug]
+        on_reads = spec.get("inputs") == INPUTS_ARE_READS
+        named = spec.get("searched_by")
+        if on_reads and not named:
+            failures.append(
+                f"{slug} is keyed on its reads and names no script they are "
+                f"derived from (`searched_by`)")
+            continue
+        if gate_inputs(slug, table, triggers, reads) is None:
+            if named and spec.get("inputs") is not None:
+                failures.append(
+                    f"{slug} names {named} in `searched_by` and what a run of "
+                    f"it reads could not be derived: a search there cannot be "
+                    f"read, or it searches nothing, so the unit is keyed on the "
+                    f"whole tree while its entry says otherwise. Write each "
+                    f"pathspec of the search as a single-quoted word after "
+                    f"`--`, or declare `inputs: None`")
+            continue
+        inputs = unit_inputs({slug} | transitive_deps(slug, table), table,
+                             triggers, reads)
+        if inputs is None:
+            continue
+        files = [glob_to_regex(p) for p in inputs if not p.endswith("/")]
+        for script in dict.fromkeys(
+                [f"scripts/gates/{slug}.sh"] + ([named] if named else [])):
+            text = script_with_sources(repo_root, script, tracked)
+            if text is None:
+                if script == named:
+                    failures.append(f"{slug} names {named} in `searched_by` "
+                                    f"and it could not be read")
+                continue
+            outside = searched_outside(repo_root, inputs, text)
+            if outside is None:
+                failures.append(
+                    f"{slug} is planned with inputs and {script} searches the "
+                    f"tracked tree with pathspecs that cannot be read from "
+                    f"its text, so nothing says the inputs hold what the "
+                    f"search opens; declare `inputs: None`")
+            elif outside:
+                failures.append(
+                    f"{slug} is planned with inputs and the search in {script} "
+                    f"can open {outside[0]} ({len(outside)} such path(s)), "
+                    f"which no input pattern gives: in the copy bx runs the "
+                    f"unit in, the search passes over a file the checkout "
+                    f"holds")
+            if on_reads:
+                quoted, bare = script_read_paths(
+                    script_code(repo_root / script), tracked)
+                for path in sorted(quoted | bare):
+                    if not any(r.match(path) for r in files):
+                        failures.append(
+                            f"{slug} is keyed on its reads and {script} names "
+                            f"{path} as a value, which no input pattern gives")
     return failures
 
 
@@ -6128,27 +6243,30 @@ def self_test(repo_root: Path) -> int:
         if inputs is None:
             continue
         lists = spec.get("lists", [])
-        if lists and inputs != INPUTS_ARE_TRIGGERS:
+        derived = inputs in (INPUTS_ARE_TRIGGERS, INPUTS_ARE_READS)
+        if lists and not derived:
             failures.append(
-                f"verdict: {slug} declares lists and is not keyed on its "
-                f"triggers; a declared list of inputs names its listings itself")
+                f"verdict: {slug} declares lists and is keyed on neither its "
+                f"triggers nor its reads; a declared list of inputs names its "
+                f"listings itself")
         if not isinstance(lists, list) or any(
                 not isinstance(p, str) or not p.endswith("/") or p.startswith("/")
                 or ".." in p.split("/") for p in lists):
             failures.append(
                 f"verdict: {slug} declares lists={lists!r}; each is a directory "
                 f"under the root ending in `/`")
-        if inputs == INPUTS_ARE_TRIGGERS:
+        if derived:
             if spec.get("cache") is not True:
                 failures.append(
-                    f"verdict: {slug} is keyed on its triggers and its verdict "
+                    f"verdict: {slug} is keyed on its {inputs} and its verdict "
                     f"is not kept (cache={spec.get('cache')!r}); a key that "
                     f"keeps nothing is no narrowing")
             continue
         if not isinstance(inputs, list) or not inputs:
             failures.append(
                 f"verdict: {slug} declares inputs={inputs!r}; it is `None`, "
-                f"{INPUTS_ARE_TRIGGERS!r} or a non-empty list of patterns")
+                f"{INPUTS_ARE_TRIGGERS!r}, {INPUTS_ARE_READS!r} or a non-empty "
+                f"list of patterns")
             continue
         for pattern in inputs:
             if (not isinstance(pattern, str) or not pattern
@@ -6729,6 +6847,148 @@ def self_test(repo_root: Path) -> int:
             failures.append(
                 f"narrowed: {slug} is keyed on its triggers and {whole} names "
                 f"every path; declare `inputs: None`")
+
+    # a-narrowed-gate's-inputs-cover-what-its-script-searches. A gate that
+    # asks git which files to judge sees, in the copy bx runs a narrowed unit
+    # in, the inputs alone: a tracked path its pathspec names and its inputs
+    # leave out is a file the checkout's run reads and the copy's run passes
+    # over, and no trace shows git reading its index. `http-endpoint-ssot`
+    # kept the whole tree for that reason, so a change to a document or a
+    # fixture ended its kept pass, and ran it again, on every landing. Its key
+    # is derived from its script now (`searched_by`, `INPUTS_ARE_READS`),
+    # and what is held here is not that derivation read back: git is asked
+    # which tracked paths each pathspec names (`searched_outside`), and each
+    # is held to the inputs the plan gives the unit. Held of every gate
+    # planned with inputs, whatever its key is derived from, so a search added
+    # to a gate keyed on a list or on its triggers is refused the same way.
+    cases += 1
+    failures.extend(f"searched: {f}" for f in script_read_failures(
+        repo_root, None, triggers_of_inputs, reads_of_inputs))
+
+    # The readers that case rests on, each on a text of its own, so that one
+    # that stopped reading cannot pass the case above by finding no search.
+    cases += 1
+    search_probe = ("# git grep -l x -- '*.md'\n"
+                    "mapfile -t FOUND < <(git grep -lF \"$WHAT\" -- \\\n"
+                    "    '*.sh' 'CMakeLists.txt' \\\n"
+                    "    '**/CMakeLists.txt' 2>/dev/null || true)\n")
+    read = searched_pathspecs_in(search_probe)
+    if read != [["*.sh", "CMakeLists.txt", "**/CMakeLists.txt"]]:
+        failures.append(f"searched: the reader of a search answered {read} for "
+                        f"a search of three pathspecs over two lines")
+    if searched_pathspecs_in("grep -rn x scripts\ngit status --short\n") != []:
+        failures.append("searched: a script that searches nothing was not "
+                        "read as searching nothing")
+    for unread in ('git grep -l x -- "$DIR"\n',
+                   "git grep -l x -- backends\n",
+                   "git grep -l x\n",
+                   "git grep -l x -- '*.c' \"$MORE\"\n",
+                   "git grep --untracked -l x -- '*.c'\n",
+                   "git -C \"$WT\" grep -l x -- '*.c'\n"):
+        if searched_pathspecs_in(unread) is not None:
+            failures.append(
+                f"searched: {unread!r} was read as a search whose pathspecs "
+                f"are known; a key derived from it could leave out a file the "
+                f"search opens")
+    for pathspec, want in (
+            ("*.c", "**/*.c"),
+            ("**/CMakeLists.txt", "**/CMakeLists.txt"),
+            ("tools/git-hooks/gate_table.py", "tools/git-hooks/gate_table.py"),
+            ("tools/git-hooks", "tools/git-hooks/**"),
+            ("tools/git-hooks/", "tools/git-hooks/**"),
+            ("a/*.c", None), ("*", None), ("**", None), ("*.c*", None),
+            ("src*.c", None), ("?.c", None), ("[ab].c", None),
+            (":(glob)**/x", None), (":!docs", None), ("../x", None),
+            ("/etc", None), ("", None)):
+        got = pathspec_pattern(repo_root, pathspec)
+        if got != want:
+            failures.append(f"searched: the pathspec {pathspec!r} was read as "
+                            f"the input pattern {got!r}, not {want!r}")
+    named_probe = named_files_in(
+        '# docs/a.md\nsource "$ROOT/scripts/x.sh"\nOWNER="tests/o.h"\n'
+        'PAIRS=("src/m.kt|val p = \\"")\n'
+        'fail "see docs/b.md, not /usr/bin/awk or docs/"\n',
+        {"docs/a.md", "docs/b.md", "scripts/x.sh", "tests/o.h", "src/m.kt"})
+    if named_probe != ["scripts/x.sh", "tests/o.h", "src/m.kt", "docs/b.md"]:
+        failures.append(f"searched: the reader of the files a script names "
+                        f"answered {named_probe}")
+
+    # The same search held to three sets of inputs over this tree: the ones
+    # its pathspecs translate to leave nothing out, a set without a pattern
+    # for the scripts outside `scripts/` leaves those out and nothing else,
+    # and a listing gives no file. A search that cannot be read has no answer.
+    cases += 1
+    held = searched_outside(repo_root, ["**/*.sh", "**/CMakeLists.txt"],
+                            search_probe)
+    if held != []:
+        failures.append(f"searched: the inputs a search's own pathspecs "
+                        f"translate to leave out {held[:3]}")
+    left = searched_outside(
+        repo_root, ["scripts/**", "**/CMakeLists.txt", "tools/"], search_probe)
+    if not left or any(not p.endswith(".sh") or p.startswith("scripts/")
+                       for p in left):
+        failures.append(
+            f"searched: inputs that hold the shell scripts of `scripts/` "
+            f"alone were answered with {(left or [])[:3]}, not with the "
+            f"scripts outside it")
+    if searched_outside(repo_root, ["**"], 'git grep -l x -- "$DIR"\n') is not None:
+        failures.append("searched: a search with a variable for a pathspec "
+                        "was held to inputs as if it were read")
+
+    # A key on a gate's reads (`INPUTS_ARE_READS`): what is derived and its
+    # listings, without its triggers; the whole tree when the derivation is
+    # unreadable or empty, for a gate keyed on its triggers too; refused
+    # when no reads are given. And an entry that says so without a script to
+    # derive them from, or whose derivation failed, is refused by name.
+    cases += 1
+    keyed = {"r": {"inputs": INPUTS_ARE_READS, "lists": ["d/"]},
+             "t": {"inputs": INPUTS_ARE_TRIGGERS}}
+    wide = {"r": ["**"], "t": ["x"]}
+    for slug, given, want in (("r", {"r": ["b", "a"]}, ["a", "b", "d/"]),
+                              ("r", {"r": None}, None),
+                              ("r", {"r": []}, None),
+                              ("t", {"t": ["y"]}, ["x", "y"]),
+                              ("t", {"t": None}, None)):
+        got = gate_table.gate_inputs(slug, keyed, wide, given)
+        if got != want:
+            failures.append(f"keyed-on-reads: {slug} given the reads {given} "
+                            f"is keyed on {got}, not {want}")
+    for given in (None, {}):
+        try:
+            gate_table.gate_inputs("r", keyed, wide, given)
+            failures.append(f"keyed-on-reads: a gate keyed on its reads was "
+                            f"given {given} and keyed all the same")
+        except ValueError:
+            pass
+    for table, given, want in (
+            ({"r": {"inputs": INPUTS_ARE_READS}}, {"r": ["a"]},
+             "names no script"),
+            ({"r": {"inputs": INPUTS_ARE_READS, "searched_by": "no/such.sh"}},
+             {"r": None}, "could not be derived"),
+            ({"t": {"inputs": INPUTS_ARE_TRIGGERS, "searched_by": "no/such.sh"}},
+             {"t": None}, "could not be derived")):
+        said = script_read_failures(repo_root, table, wide, given)
+        if len(said) != 1 or want not in said[0]:
+            failures.append(f"keyed-on-reads: the entry {table} was answered "
+                            f"with {said}, not one refusal saying {want!r}")
+    # The live gates that name a script, each held to a key that lost every
+    # pattern but one: the refusal names a path the search opens. Skipped by
+    # a tree in which no gate names one, which the readers above still hold.
+    for slug in sorted(s for s, spec in GATES.items() if spec.get("searched_by")):
+        derived = searched_reads(repo_root, GATES[slug]["searched_by"])
+        if not derived or reads_of_inputs[slug] is None or not set(derived) <= set(
+                reads_of_inputs[slug]):
+            failures.append(f"keyed-on-reads: {slug} names a script whose "
+                            f"reads derive as {derived} and its reads are "
+                            f"{reads_of_inputs[slug]}")
+            continue
+        said = script_read_failures(
+            repo_root, {slug: GATES[slug]}, triggers_of_inputs,
+            {**reads_of_inputs, slug: derived[:1]})
+        if len(derived) > 1 and not any("can open" in f for f in said):
+            failures.append(f"keyed-on-reads: {slug} keyed on {derived[:1]} "
+                            f"alone of {len(derived)} patterns was refused "
+                            f"with {said}")
 
     # The trees and triggers the two checks below read, as they stand.
     tracked_now = tracked_paths(repo_root)

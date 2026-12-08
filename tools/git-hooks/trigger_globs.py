@@ -3,12 +3,15 @@
 #
 # What selects a gate, derived: a gate's trigger globs from its entry, the
 # workflows it mirrors, the builds it names (`builds`, "What a build reads"
-# below) and the ledgers it names (`enrolled_by`); and what its builds read
-# that does not select it ("What a build reads that does not select it").
+# below) and the ledgers it names (`enrolled_by`); and what its run reads
+# that does not select it: what its builds read beside their sources ("What a
+# build reads that does not select it"), and what the script it names
+# searches and names (`searched_by`, "What a gate's own script reads").
 #
 # Apart from `gate_table.py` because a gate's run never asks it. The
 # registry asks it for every gate, to choose what a change reaches and to key
-# a gate on its triggers (`INPUTS_ARE_TRIGGERS`). Kept out of
+# a gate on its triggers (`INPUTS_ARE_TRIGGERS`) or on what is derived for
+# it to read (`INPUTS_ARE_READS`). Kept out of
 # `gate_table.py`, which every unit reads, an edit to how a build's inputs
 # are derived moves a unit's key only where it moves the triggers that key
 # holds. Loaded by `gate_table.sibling`, never imported, for the
@@ -727,6 +730,194 @@ def built_reads(repo_root: Path, name: str) -> list[str]:
     return list(_READS_CACHE[key])
 
 
+# ── What a gate's own script reads: `searched_by` ─────────────────
+#
+# A gate that finds the files it judges by asking git (`git grep <what> --
+# <pathspecs>`) reads every tracked path those pathspecs can name: the search
+# opens each of them to answer, whichever hold a match today. Beside them it
+# reads the files its script names one by one (the owner of a fact, the mirrors
+# it compares). Both are written in one place, the script, so a gate names that
+# script in `searched_by` and what it reads is derived from the text
+# (`searched_reads`): each pathspec as an input pattern, and each tracked file
+# the script or a library it sources names. They join the gate's KEY
+# (`reads_of`), never its trigger: such a gate is started by every push on
+# purpose (rule 3 in gate_registry.py), and what its run cannot open cannot
+# move its verdict.
+#
+# Why a gate that asks git may be keyed on less than the tree: bx runs a unit
+# that names inputs in a repository of those files alone (bx RFC 0026), so the
+# search there sees what the patterns give and nothing else. With every path
+# the pathspecs can name among them it sees what it sees in the checkout. A
+# set that left one out would search a smaller tree and pass where the
+# checkout fails, and no trace shows that, since the trace does not see git
+# read its index. `a-narrowed-gate's-inputs-cover-what-its-script-searches` in
+# the registry's self-test therefore asks git itself which tracked paths each
+# pathspec names, and holds every one of them to the inputs of the gate. A
+# named file left out fails the other way: the copy lacks it and the run is
+# read as not measured.
+#
+# A file the script names without opening it (an entry of an allowlist) is
+# keyed too. That is the wide side, and the text cannot tell the two apart.
+_GIT_SEARCH = re.compile(
+    r"\bgit\b(?P<before>[^\n|;&()]*?)\bgrep\b(?P<rest>[^\n]*)")
+_PATHSPECS_FROM = re.compile(r"\s--(?=\s|$)")
+_QUOTED_PATHSPEC = re.compile(r"\s+'([^']*)'")
+_COMMAND_ENDS = re.compile(r"\s*(?:$|[)|;&<>]|[0-9]+[<>])")
+_PATHSPEC_WILD = frozenset("*?[\\")
+# The options that make a search read what no tracked file's content says:
+# files git does not track, or another repository's.
+_SEARCHES_PAST_THE_TREE = re.compile(
+    r"(?<![\w-])--(?:untracked|no-index|recurse-submodules)\b")
+_SHELL_VARIABLE = re.compile(r"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?")
+_SHELL_SOURCE = re.compile(r"^\s*(?:source|\.)\s")
+_PATH_WORD = re.compile(r"[A-Za-z0-9_./-]+")
+
+
+def pathspec_pattern(repo_root: Path, pathspec: str):
+    """One git pathspec as the input pattern that covers every path it can
+    name, or `None` for a shape this does not translate.
+
+    git reads a pathspec with no magic as a shell pattern whose `*` crosses
+    `/` (gitglossary, "pathspec"), where an input pattern's `*` stays inside
+    one component and `**` stands for whole components, none included (bx RFC
+    0003, section 6). Three shapes translate with no rule that could be wrong:
+      * a path with no wildcard is itself: a file, or a directory and what is
+        under it (`<dir>/**`);
+      * `*<tail>`, where the tail has no wildcard and no `/`, names every
+        path that ends in the tail, which is `**/*<tail>`;
+      * `**/<name>`, the same with a `/` before a name, is `**/<name>`,
+        which names `<name>` at the root as well: wider, never narrower.
+    Any other shape, and a pathspec with magic (`:(glob)`, `:!`), is
+    `None`, which a caller reads as the whole tree.
+    """
+    if not pathspec or pathspec.startswith(":"):
+        return None
+    if not _PATHSPEC_WILD.intersection(pathspec):
+        path = pathspec.rstrip("/")
+        if not path or path.startswith("/") or ".." in path.split("/"):
+            return None
+        return f"{path}/**" if (repo_root / path).is_dir() else path
+    for lead, as_pattern in (("**/", "**/"), ("*", "**/*")):
+        tail = pathspec[len(lead):]
+        if (pathspec.startswith(lead) and tail and "/" not in tail
+                and not _PATHSPEC_WILD.intersection(tail)):
+            return as_pattern + tail
+    return None
+
+
+def shell_code(text: str) -> str:
+    """A shell script's text as its commands: whole-line comments dropped, and
+    a line that ends in a backslash joined with the next."""
+    return "\n".join(line for line in text.splitlines()
+                     if not line.lstrip().startswith("#")).replace("\\\n", " ")
+
+
+def searched_pathspecs_in(text: str):
+    """The pathspecs a shell script's `text` hands `git grep`, as it spells
+    them, one list a search; empty when it searches nothing, and `None` when
+    a search is there and its pathspecs cannot be read.
+
+    A search is read when its pathspecs follow `--` as single-quoted words up
+    to the end of the command. A word of any other kind there (a variable,
+    whose value is not in the text) is not read, nor is a search with no
+    pathspec (it reads every tracked file), one that reads past the tracked
+    tree (`_SEARCHES_PAST_THE_TREE`), or one whose `git` is given anything
+    before `grep` (`-C <dir>` searches another tree). Whatever follows
+    `git` up to a `grep` in one command counts as a search, so a shape this
+    does not know is unread and never unseen.
+    """
+    searches: list[list[str]] = []
+    for found in _GIT_SEARCH.finditer(shell_code(text)):
+        rest = found.group("rest")
+        start = _PATHSPECS_FROM.search(rest)
+        if (found.group("before").strip() or start is None
+                or _SEARCHES_PAST_THE_TREE.search(rest[:start.start()])):
+            return None
+        at = start.end()
+        pathspecs: list[str] = []
+        while True:
+            word = _QUOTED_PATHSPEC.match(rest, at)
+            if word is None:
+                break
+            pathspecs.append(word.group(1))
+            at = word.end()
+        if not pathspecs or not _COMMAND_ENDS.match(rest, at):
+            return None
+        searches.append(pathspecs)
+    return searches
+
+
+def named_files_in(text: str, tracked) -> list[str]:
+    """The tracked files a shell script's `text` names, in its order: each
+    word of its commands (`shell_code`) that is a path in `tracked`, with a
+    variable before it left off (`"$ROOT/scripts/x.sh"` names
+    `scripts/x.sh`). Every word counts, one inside a sentence too: the text
+    does not say which of them a command opens."""
+    words = _PATH_WORD.findall(_SHELL_VARIABLE.sub(" ", shell_code(text)))
+    return list(dict.fromkeys(
+        path for path in (word.lstrip("/") for word in words) if path in tracked))
+
+
+def script_with_sources(repo_root: Path, script: str, tracked):
+    """The text of the script at `script` followed by the text of each
+    tracked file it sources by name, and of each those source: what runs when
+    it runs, as far as the text names it. `None` when `script` cannot be
+    read. The gate library, which a gate script sources beside itself by its
+    own directory, is named by no path and is not followed: what it reads is
+    every unit's (`RUNNER_INPUTS` in gate_registry.py)."""
+    texts: list[str] = []
+    seen: list[str] = []
+    pending = [script]
+    while pending:
+        path = pending.pop(0)
+        if path in seen:
+            continue
+        seen.append(path)
+        try:
+            text = (repo_root / path).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            if path == script:
+                return None
+            continue
+        texts.append(text)
+        for line in shell_code(text).splitlines():
+            if _SHELL_SOURCE.match(line):
+                pending.extend(named_files_in(line, tracked))
+    return "\n".join(texts)
+
+
+_SEARCHED_CACHE: dict[tuple[str, str], list[str] | None] = {}
+
+
+def searched_reads(repo_root: Path, script: str):
+    """What a run of the script at `script` reads of the tracked tree, as
+    input patterns: each pathspec it or a library it sources hands
+    `git grep` (`searched_pathspecs_in`) as a pattern (`pathspec_pattern`),
+    and each tracked file it names (`named_files_in`) that no such pattern
+    already gives. `None` when the script, a search or a pathspec cannot be
+    read, and when the script searches nothing (what it reads is then not
+    what this derives): a caller reads that as the whole tree, the safe
+    direction. See "What a gate's own script reads"."""
+    key = (str(repo_root.resolve()), script)
+    if key not in _SEARCHED_CACHE:
+        tracked = set(tracked_paths(repo_root))
+        text = script_with_sources(repo_root, script, tracked)
+        searches = None if text is None else searched_pathspecs_in(text)
+        patterns = None if searches is None else [
+            pathspec_pattern(repo_root, pathspec)
+            for pathspecs in searches for pathspec in pathspecs]
+        if not patterns or any(pattern is None for pattern in patterns):
+            _SEARCHED_CACHE[key] = None
+        else:
+            patterns = list(dict.fromkeys(patterns))
+            given = [glob_to_regex(pattern) for pattern in patterns]
+            named = [path for path in named_files_in(text, tracked)
+                     if not any(r.match(path) for r in given)]
+            _SEARCHED_CACHE[key] = patterns + named
+    found = _SEARCHED_CACHE[key]
+    return None if found is None else list(found)
+
+
 def image_context(containerfile: str) -> str:
     """The glob of the build context of the image `containerfile` builds:
     the directory that holds it. The image is built from every file of that
@@ -780,10 +971,22 @@ def triggers_of(repo_root: Path, spec: dict) -> list[str]:
     return list(dict.fromkeys(globs))
 
 
-def reads_of(repo_root: Path, spec: dict) -> list[str]:
+def reads_of(repo_root: Path, spec: dict):
     """What one gate's run reads that does not select it, from its entry
-    `spec`: `built_reads` of each shared build it names (`builds`), sorted.
-    A gate keyed on its triggers is keyed on these too (`gate_inputs` in
-    gate_table.py); see "What a build reads that does not select it"."""
-    return sorted({p for built in spec.get("builds", [])
-                   for p in built_reads(repo_root, built)})
+    `spec`, sorted: `built_reads` of each shared build it names (`builds`,
+    "What a build reads that does not select it"), and what a run of the
+    script it names in `searched_by` reads (`searched_reads`, "What a gate's
+    own script reads"). A gate keyed on its triggers is keyed on these too,
+    and a gate keyed on its reads is keyed on these and not on its triggers
+    (`gate_inputs` in gate_table.py).
+
+    `None` when the entry names a script whose reads cannot be derived: what
+    the gate reads is then not known, and its key is the whole tree."""
+    reads = {p for built in spec.get("builds", [])
+             for p in built_reads(repo_root, built)}
+    if spec.get("searched_by"):
+        searched = searched_reads(repo_root, spec["searched_by"])
+        if searched is None:
+            return None
+        reads.update(searched)
+    return sorted(reads)

@@ -42,11 +42,19 @@
     "cost_s": 8,
     "summary": "BasicHTTP fixture endpoint has one owner",
     "cache": True,
-    # The whole tree, and it stays so: the scan finds its candidates with
-    # `git grep` over every tracked source, and in a narrowed unit's copy
-    # that search would see only the inputs, so a re-spelling in a file
-    # left out would pass.
-    "inputs": None,
+    # The script whose text says what the gate reads: the pathspecs its
+    # `git grep` searches, and the owner and the mirrors it names.
+    "searched_by": "scripts/gates/http-endpoint-ssot.sh",
+    # Keyed on what that script reads and not on its trigger, the
+    # catch-all: every tracked path the search's pathspecs can name, with
+    # the files the script names ("What a gate's own script reads" in
+    # trigger_globs.py). In the copy bx makes of those the search sees
+    # every file it sees in the checkout, so a re-spelling passes in
+    # neither. A file of a kind the search does not name (a document, a
+    # fixture, a template) cannot change what it finds, and no longer
+    # ends a kept pass. Not yet read off a `bx --checks prepush --learn`
+    # of this gate, which shows whether its run opens anything beside.
+    "inputs": INPUTS_ARE_READS,
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,

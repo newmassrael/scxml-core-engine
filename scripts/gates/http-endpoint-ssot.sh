@@ -169,6 +169,12 @@ is_allowed() {
 # `git grep` names the handful of files that mention the number at all, and the
 # stripper then runs only on those, so the trigger can stay a catch-all: a
 # re-spelling anywhere is caught, cheaply.
+#
+# The pathspecs below are also what this gate's kept verdict is keyed on: the
+# registry reads them from this text (`searched_by` in the gate's entry,
+# "What a gate's own script reads" in tools/git-hooks/trigger_globs.py), so
+# each stays a single-quoted word after `--`. A shape it cannot read is
+# refused by the registry's self-test, not guessed at.
 PORT="$HISTORICAL_PORT"
 mapfile -t CANDIDATES < <(git grep -lF "$PORT" -- \
     '*.c' '*.h' '*.cpp' '*.hpp' '*.rs' '*.go' '*.py' '*.kt' '*.js' \

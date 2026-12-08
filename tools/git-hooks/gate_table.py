@@ -25,7 +25,7 @@
 # So the entries are data, apart from the code. A gate's entry is
 # `tools/git-hooks/gates/<slug>.py`: one Python literal, a dict, with the
 # reasons for its values as comments beside them. It is read by
-# `read_entry`, which evaluates literals and the three names in
+# `read_entry`, which evaluates literals and the names in
 # `ENTRY_NAMES` and refuses anything else, so an entry runs no code and
 # names nothing this file does not define. A unit's run reads the runner,
 # this file and the entries of the gates it runs;
@@ -140,12 +140,25 @@ PARALLELISM_SCRIPT = 1
 # nothing.
 INPUTS_ARE_TRIGGERS = "triggers"
 
+# A gate whose entry says `"inputs": INPUTS_ARE_READS` is keyed on what its
+# run reads as the registry derives it from the program the entry names
+# (`gate_reads`; "What a gate's own script reads" in trigger_globs.py), with
+# the listings in its `lists`, and not on its triggers. It is for a gate whose
+# trigger is wider than what it reads: one its workflow starts on every push,
+# whose catch-all as a key would be the whole tree. What is derived selects
+# nothing, as what a build reads beside its sources selects nothing. A
+# derivation that cannot be read, or that names nothing, is the whole tree: a
+# key narrower than what the unit reads would let a pass outlive a change to
+# the part left out, and bx would run the unit in a copy that lacks it.
+INPUTS_ARE_READS = "reads"
+
 # The names an entry may use for a value, and nothing else: each stands for
 # a figure or a mark whose reason is written once, above.
 ENTRY_NAMES = {
     "PARALLELISM_COMPILE": PARALLELISM_COMPILE,
     "PARALLELISM_SCRIPT": PARALLELISM_SCRIPT,
     "INPUTS_ARE_TRIGGERS": INPUTS_ARE_TRIGGERS,
+    "INPUTS_ARE_READS": INPUTS_ARE_READS,
 }
 
 
@@ -352,12 +365,22 @@ def gate_inputs(slug, table, triggers=None, reads=None):
     and what the builds it names read without selecting it, from `reads`
     (`gate_reads`). Neither a listing nor such a read is a trigger: a name
     new in such a directory is selected by the glob that matches it, or
-    reads nothing the verdict depends on.
+    reads nothing the verdict depends on. `INPUTS_ARE_READS` is what
+    `reads` derives for the gate and its `lists`, without its triggers.
 
     A gate keyed on its triggers that names a build and is given no `reads`
     is refused, as one given no `triggers` is: its key would miss what its
-    build reads."""
+    build reads. So is a gate keyed on its reads that is given none. What
+    `reads` could not derive for a gate (`None` there), or derived as
+    nothing for a gate keyed on it, is the whole tree."""
     own = table[slug].get("inputs")
+    lists = list(table[slug].get("lists", []))
+    if own == INPUTS_ARE_READS:
+        if reads is None or slug not in reads:
+            raise ValueError(f"{slug} is keyed on its reads and none were given")
+        if not reads[slug]:
+            return None
+        return sorted(dict.fromkeys(list(reads[slug]) + lists))
     if own != INPUTS_ARE_TRIGGERS:
         return own
     if triggers is None:
@@ -366,9 +389,10 @@ def gate_inputs(slug, table, triggers=None, reads=None):
         raise ValueError(f"{slug} is keyed on its triggers and builds "
                          f"{table[slug]['builds']}, and what those read was "
                          f"not given")
-    return sorted(dict.fromkeys(list(triggers[slug])
-                                + list(table[slug].get("lists", []))
-                                + list((reads or {}).get(slug, []))))
+    beside = (reads or {}).get(slug, [])
+    if beside is None:
+        return None
+    return sorted(dict.fromkeys(list(triggers[slug]) + lists + list(beside)))
 
 
 def glob_to_regex(glob: str) -> re.Pattern:
