@@ -10,8 +10,11 @@
 {#- The plan of the text codec `{{ codec_name }}` (docs/adr/0163, D6), as the
     runtime's `grammar::text` holds it: one scanner for each point a token is read
     at, the tree of nodes the walker reads the text by, and `PLAN` over both. The
-    numbers are the build's (`forge::grammar::plan`); nothing here spells a rule. #}
+    numbers are the build's (`forge::grammar::plan`); nothing here spells a rule.
+    Below the plan, the one binder of the codec's type and `read`, the entry point
+    a host and a statechart's lift alike read a text by (docs/adr/0208). #}
 {%- set rt = "::sce_forge_runtime::grammar::text" %}
+{%- set storage_param = "SceStorage: ::sce_portable_bytes::ListStorage" %}
 
 /// The terminal a scanner reads where the text ends, as the runtime numbers it.
 #[allow(dead_code)]
@@ -99,8 +102,8 @@ const NODES: [{{ rt }}::Node; {{ nodes | length }}] = [
 {%- endfor %}
 ];
 
-/// The plan of the text codec `{{ codec_name }}`: what a statement that reads a text
-/// by it walks, with the binder it prints for the codec's type.
+/// The plan of the text codec `{{ codec_name }}`: what `read` walks, with the
+/// binder below.
 #[allow(dead_code)]
 pub const PLAN: {{ rt }}::Plan<{{ state_type }}> = {{ rt }}::Plan {
     nodes: &NODES,
@@ -110,3 +113,77 @@ pub const PLAN: {{ rt }}::Plan<{{ state_type }}> = {{ rt }}::Plan {
     tabulated_states: {{ tabulated_states }},
     tabulated: {{ tabulated }},
 };
+
+/// The type a text of `{{ codec_name }}` is read into: the codec's `sce:type`, as
+/// the units of its imports declare it{% if generic %}, in the storage its holder chooses{% endif %}.
+#[allow(dead_code)]
+pub type Value{% if generic %}<SceStorage>{% endif %} = {{ value_type }};
+
+/// The bytes of tables a read of a text of at most `len` bytes takes: what the
+/// workspace of a caller that reads such a text holds at least, as
+/// `Workspace::<{ workspace_bytes(len) }>`.
+#[allow(dead_code)]
+pub const fn workspace_bytes(len: usize) -> usize {
+    {{ rt }}::workspace_bytes(len, PLAN.tabulated_states, PLAN.tabulated)
+}
+
+/// What a read takes of its caller beside the text (docs/adr/0208): `TABLES`
+/// bytes of tables and the steps of the place a refusal names, as deep as the
+/// plan. A text longer than the tables serve is refused as too long, at the
+/// longest they serve.
+#[allow(dead_code)]
+pub type Workspace<const TABLES: usize> = {{ rt }}::Workspace<TABLES, {{ depth }}>;
+
+/// The binder of `{{ codec_name }}` (docs/adr/0163, D6): each site of the plan
+/// written into the value where the site's steps lead.
+#[allow(dead_code)]
+struct Binder<'v{% if generic %}, {{ storage_param }}{% endif %}>(&'v mut Value{{ storage }});
+
+impl{% if generic %}<{{ storage_param }}>{% endif %} {{ rt }}::Bind for Binder<'_{% if generic %}, SceStorage{% endif %}> {
+{% if token_arms %}
+    fn token(&mut self, site: u32, lexeme: &str) -> ::core::result::Result<(), {{ rt }}::Fault> {
+        match site {
+{{ token_arms }}            _ => {{ rt }}::disagrees(),
+        }
+        ::core::result::Result::Ok(())
+    }
+{% else %}
+    fn token(&mut self, _site: u32, _lexeme: &str) -> ::core::result::Result<(), {{ rt }}::Fault> {
+        {{ rt }}::disagrees()
+    }
+{% endif %}
+
+{% if begin_arms %}
+    fn begin(&mut self, site: u32) -> ::core::result::Result<(), {{ rt }}::Fault> {
+        match site {
+{{ begin_arms }}            _ => {{ rt }}::disagrees(),
+        }
+        ::core::result::Result::Ok(())
+    }
+{% else %}
+    fn begin(&mut self, _site: u32) -> ::core::result::Result<(), {{ rt }}::Fault> {
+        {{ rt }}::disagrees()
+    }
+{% endif %}
+}
+
+/// Read `text` by the grammar of `{{ codec_name }}` into a value of its type, in
+/// `workspace`, which the caller holds, so the read takes no heap
+/// (docs/adr/0208). A text the grammar does not read, a token its place does not
+/// take, and a text longer than the workspace's tables serve are refused, the
+/// refusal naming the place in the value it is at through the workspace.
+#[allow(dead_code)]
+pub fn read<'w{% if generic %}, {{ storage_param }}{% endif %}, const TABLES: usize>(
+    text: &str,
+    workspace: &'w mut Workspace<TABLES>,
+) -> ::core::result::Result<Value{{ storage }}, {{ rt }}::Refusal<'w>> {
+    const {
+        assert!(
+            TABLES >= workspace_bytes(0),
+            "a workspace of {{ codec_name }} holds less than the tables of the empty text"
+        )
+    };
+    let mut value: Value{{ storage }} = {{ blank }};
+    {{ rt }}::read_in(&PLAN, text, workspace, &mut Binder(&mut value))?;
+    ::core::result::Result::Ok(value)
+}

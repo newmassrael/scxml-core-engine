@@ -5840,3 +5840,33 @@ where it looped over `ByteRun::slices` around `cold::put_slice`.
   - `FrameRun` is no longer `#[repr(C)]` and is three words, a walked run holding its walker and the length it
     keeps; it stays `Copy`, `Send` and `Sync`, and is no longer `UnwindSafe`. No generated type names its layout
     but through `Layout::new::<FrameRun>()`.
+
+## A host reads a text by the entry point its codec's unit prints (ADR 0208)
+
+Landing: the commits of ADR 0208. The Rust unit of a text codec (`sce:encoding="grammar"`) prints the binder of its
+type and `read`, where it printed its plan alone; a statechart's `<sce:lift codec>` reads by the same `read`. Every
+name is additive, and no text is read, written or refused otherwise than before.
+
+- **A codec's unit gains four names.** `Value`, the type a text is read into, the codec's `sce:type` as the units of
+  its imports declare it (`Value<SceStorage>` where the type holds a text, a byte string or a list, and a caller with
+  no allocator names `sce_portable_bytes::Inline`); `Workspace<TABLES>`, what a read takes of its caller beside the
+  text; `const fn workspace_bytes(len)`, the `TABLES` a text of at most `len` bytes takes; and `read(text, &mut
+  workspace) -> Result<Value, Refusal<'_>>`. A host reads a text of up to 64 bytes with `let mut workspace =
+  unit::Workspace::<{ unit::workspace_bytes(64) }>::new();` and `let value: unit::Value<Inline> = unit::read(text,
+  &mut workspace)?;`. The read takes no heap, and the unit compiles under `#![no_std]` without `alloc`; the crate asks
+  the runtime for `grammar-text` (Rust 1.87), as a machine that lifts by a codec does.
+- **A host that wrote its own binder replaces it with the call.** An `impl Bind` written by hand matches on site
+  numbers, which are the order the build met each site in: a grammar that gains or moves a field renumbers them, and
+  the binder still compiles and writes into other fields. Delete it, with the workspace and step arrays it was called
+  with, and call the unit's `read`; the unit's binder is printed from the grammar in the same generation. `PLAN`, the
+  `Bind` trait and `grammar::text::read` over slices keep their form, so the old code compiles until it is replaced.
+- **A text longer than the workspace serves is refused as `Code::TooLong`** before a byte is read: `bound()` and
+  `offset()` are the longest length the tables serve, at least the `len` they were sized for, and the pointer is
+  empty. A workspace whose tables hold less than the empty text's does not compile. A codec that tabulates no point
+  takes no tables, and `Workspace::<0>` serves every text.
+- **The runtime gains `grammar::text::Workspace<TABLES, DEPTH>`, `longest_text` and `read_in`**, which a unit's `read`
+  is written over. A host names the unit's alias and not these.
+- Regenerate: a machine that lifts by a codec calls the unit's `read` and no longer declares
+  `<Machine><Codec>TextBind`, so the codec's unit and the machine are regenerated together (`generate --with-imports`
+  writes both). A machine generated before, beside a unit generated after, still compiles: the unit's `PLAN` is
+  unchanged.

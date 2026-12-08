@@ -49,15 +49,13 @@ use super::plan::{
 use super::{TableRow, TableTyping, Typing};
 use crate::filters;
 use crate::forge::error::{ForgeError, GenerateError};
-use crate::forge::generator::{
-    event_schema_field_ident, forge_import_identity, rust_type, ImportContext, LangCtx,
-};
+use crate::forge::generator::{event_schema_field_ident, ImportContext, LangCtx};
 use crate::forge::model::{SceType, ViewJoinKind, ViewModel};
 use crate::forge::schema_unit_type::{
-    rust_holds_storage, rust_record_holds_storage, rust_storage_arguments, unit_type,
-    C11Declarations, UnitNames,
+    rust_enum_type, rust_holds_storage, rust_payload_path, rust_record_holds_storage,
+    rust_record_type, rust_scope_type, rust_unit_module,
 };
-use crate::forge::value_type::{ScopedEnum, ScopedRecord, TypeScope, ValueType};
+use crate::forge::value_type::{ScopedRecord, TypeScope, ValueType};
 use crate::generator::Language;
 use crate::rust_derive_policy::RustDeriveCategory;
 
@@ -137,89 +135,6 @@ fn query_of(plan: &ViewPlan) -> Result<&QueryPlan, String> {
             plan.view
         )),
     }
-}
-
-/// The module the unit of the document `name` is, as an import of it names it
-/// ([`forge_import_identity`]).
-fn module_of(name: &str, options: &crate::ForgeCompileOptions) -> String {
-    forge_import_identity(name, &Language::Rust, false, options).module
-}
-
-/// The payload struct of `record`, through its document's module, with no
-/// storage named.
-fn payload_path(record: &ScopedRecord, options: &crate::ForgeCompileOptions) -> String {
-    format!(
-        "{}::{}Payload",
-        module_of(&record.name, options),
-        filters::to_pascal_case(record.name.clone())
-    )
-}
-
-/// The type of `record`'s payload, in the storage of its holder where it holds
-/// a collection.
-fn record_type(record: &ScopedRecord, options: &crate::ForgeCompileOptions) -> String {
-    format!(
-        "{}{}",
-        payload_path(record, options),
-        rust_storage_arguments(rust_record_holds_storage(record))
-    )
-}
-
-/// The type of the enum `declared`, through its document's module.
-fn enum_type(declared: &ScopedEnum, options: &crate::ForgeCompileOptions) -> String {
-    format!(
-        "{}::{}",
-        module_of(&declared.name, options),
-        filters::to_pascal_case(declared.name.clone())
-    )
-}
-
-/// The Rust spelling of the types a scope names, through the modules of their
-/// documents ([`UnitNames`]).
-struct RustNames<'s> {
-    scope: &'s TypeScope,
-    options: &'s crate::ForgeCompileOptions,
-}
-
-impl UnitNames for RustNames<'_> {
-    fn scalar(&self, ty: &SceType) -> String {
-        match ty {
-            SceType::Enum(reference) => self
-                .scope
-                .enums
-                .get(&reference.alias)
-                .map_or_else(|| reference.alias.clone(), |e| enum_type(e, self.options)),
-            other => rust_type(other).to_string(),
-        }
-    }
-    fn record(&self, alias: &str) -> Option<String> {
-        self.scope
-            .records
-            .get(alias)
-            .map(|record| record_type(record, self.options))
-    }
-    // No atom of a view holds a union: [`Converters::atom_expr`] refuses one
-    // before its type is spelled.
-    fn union(&self, _alias: &str) -> Option<String> {
-        None
-    }
-    fn enum_mangle(&self, alias: &str) -> String {
-        alias.to_string()
-    }
-}
-
-/// The Rust type of a value of `ty`, its aliases read in `scope`.
-fn spelled(
-    ty: &ValueType,
-    scope: &TypeScope,
-    options: &crate::ForgeCompileOptions,
-) -> Result<String, String> {
-    unit_type(
-        Language::Rust,
-        ty,
-        &RustNames { scope, options },
-        &mut C11Declarations::default(),
-    )
 }
 
 /// Where a value a converter reads is: a place of its type, or a reference to
@@ -325,7 +240,7 @@ impl<'o> Converters<'o> {
                 record.name
             ),
             generic: rust_record_holds_storage(record),
-            param: format!("record: &{}", record_type(record, self.options)),
+            param: format!("record: &{}", rust_record_type(record, self.options)),
             ret: "Atom".to_string(),
             body: record_of(&fields),
         });
@@ -360,10 +275,10 @@ impl<'o> Converters<'o> {
             ),
             generic: rust_record_holds_storage(record),
             param: format!("{param}: &Atom"),
-            ret: record_type(record, self.options),
+            ret: rust_record_type(record, self.options),
             body: format!(
                 "{} {{ {} }}",
-                payload_path(record, self.options),
+                rust_payload_path(record, self.options),
                 fields.join(", ")
             ),
         });
@@ -447,7 +362,7 @@ impl<'o> Converters<'o> {
                 })?;
                 let read = format!(
                     "{}::from_underlying({atom}.as_integer())",
-                    enum_type(declared, self.options)
+                    rust_enum_type(declared, self.options)
                 );
                 if declared.strict {
                     format!("::sce_forge_runtime::optional::proven({read})")
@@ -1081,7 +996,7 @@ impl<'a> Circuit<'a> {
                 field: format!("read_{}", filters::to_snake_case(alias.clone())),
                 ty: format!(
                     "{}::{}",
-                    module_of(&read.plan.view, options),
+                    rust_unit_module(&read.plan.view, options),
                     filters::to_pascal_case(read.plan.view.clone())
                 ),
                 circuit,
@@ -1215,11 +1130,11 @@ impl<'a> Circuit<'a> {
             let mut generic = rust_holds_storage(key, types);
             let mut params = vec![(
                 "key".to_string(),
-                format!("&{}", spelled(key, types, self.options)?),
+                format!("&{}", rust_scope_type(key, types, self.options)?),
             )];
             match &typing.row {
                 Some(TableRow::Value(value)) => {
-                    let value_type = spelled(value, types, self.options)?;
+                    let value_type = rust_scope_type(value, types, self.options)?;
                     generic |= rust_holds_storage(value, types);
                     params.push(("old".to_string(), format!("Option<&{value_type}>")));
                     params.push(("new".to_string(), format!("Option<&{value_type}>")));
@@ -1345,7 +1260,7 @@ impl<'a> Circuit<'a> {
                         converters.atom_expr(key, types, Place::Ref("key".to_string()), 0)?;
                     let (old, new) = match &typing.row {
                         Some(TableRow::Value(value)) => {
-                            let value_type = spelled(value, types, self.options)?;
+                            let value_type = rust_scope_type(value, types, self.options)?;
                             let value_atom = converters.atom_expr(
                                 value,
                                 types,
@@ -1778,7 +1693,7 @@ impl<'a> Circuit<'a> {
             "rows_type".into(),
             format!(
                 "::sce_portable_bytes::BoundedList<{}, {}, SceStorage>",
-                record_type(result, self.options),
+                rust_record_type(result, self.options),
                 bound.max
             )
             .into(),
