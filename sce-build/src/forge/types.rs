@@ -181,7 +181,9 @@ pub enum InferredType {
 /// Which record type a [`InferredType::Record`] is: the event-schema
 /// document it is a value of, by that document's `stdlib::identity`. Two
 /// documents that import one schema by different `src` name one record; two
-/// schemas that share a `name` in different places do not.
+/// schemas that share a `name` in different places do not. The value of a
+/// codec an algorithm imports is a record too, of the codec's document
+/// (docs/adr/0205, D1; [`RecordId::intern_codec`]).
 ///
 /// Interned like `UnitTag` so the lattice stays `Copy`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -192,8 +194,22 @@ impl RecordId {
     /// document declares `name` — the name its payload struct is spelled
     /// from on every backend (`generator::event_schema_payload_type`).
     pub fn intern(identity: &str, name: &str) -> Self {
+        Self::intern_as(identity, name, RecordSource::EventSchema)
+    }
+
+    /// The id of the value of the codec whose document identity is
+    /// `identity` and whose document declares `name` (docs/adr/0205, D1): the
+    /// record an algorithm that imports the codec names as `record:<alias>`.
+    pub fn intern_codec(identity: &str, name: &str) -> Self {
+        Self::intern_as(identity, name, RecordSource::Codec)
+    }
+
+    fn intern_as(identity: &str, name: &str, source: RecordSource) -> Self {
         let mut guard = record_registry().lock().expect("record registry poisoned");
-        if let Some(idx) = guard.iter().position(|(existing, _)| *existing == identity) {
+        if let Some(idx) = guard
+            .iter()
+            .position(|(existing, _, _)| *existing == identity)
+        {
             return RecordId(idx as u16);
         }
         let idx = guard.len();
@@ -204,11 +220,12 @@ impl RecordId {
         guard.push((
             Box::leak(identity.to_owned().into_boxed_str()),
             Box::leak(name.to_owned().into_boxed_str()),
+            source,
         ));
         RecordId(idx as u16)
     }
 
-    fn entry(self) -> (&'static str, &'static str) {
+    fn entry(self) -> RecordEntry {
         record_registry()
             .lock()
             .expect("record registry poisoned")
@@ -228,18 +245,31 @@ impl RecordId {
     }
 
     /// The record as a refusal names it: the schema's `name` and the file
-    /// that declares it. The file tells apart two schemas that share a name;
-    /// only its last segment is written, since the identity of a document
-    /// outside the standard library is an absolute path of the machine that
-    /// read it.
+    /// that declares it, or the codec's for the value of a codec. The file
+    /// tells apart two schemas that share a name; only its last segment is
+    /// written, since the identity of a document outside the standard library
+    /// is an absolute path of the machine that read it.
     pub fn describe(self) -> String {
-        let (identity, name) = self.entry();
+        let (identity, name, source) = self.entry();
         let file = identity.rsplit(['/', '\\']).next().unwrap_or(identity);
-        format!("record of event-schema `{name}` ({file})")
+        match source {
+            RecordSource::EventSchema => format!("record of event-schema `{name}` ({file})"),
+            RecordSource::Codec => format!("value of codec `{name}` ({file})"),
+        }
     }
 }
 
-type RecordEntry = (&'static str, &'static str);
+/// The kind of document a record is a value of ([`RecordId`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RecordSource {
+    /// An event schema: its payload.
+    EventSchema,
+    /// A codec: its value, as an algorithm that imports it holds it
+    /// (docs/adr/0205, D1).
+    Codec,
+}
+
+type RecordEntry = (&'static str, &'static str, RecordSource);
 
 fn record_registry() -> &'static std::sync::Mutex<Vec<RecordEntry>> {
     static REG: std::sync::OnceLock<std::sync::Mutex<Vec<RecordEntry>>> =
@@ -2682,5 +2712,30 @@ mod tests {
         ctx.insert_func("temp_xform", FuncSig::new(vec![int(false, 16)], float(64)));
         assert!(ctx.lookup_func("temp_xform").is_some());
         assert!(ctx.lookup_func("missing").is_none());
+    }
+
+    /// docs/adr/0205, D1: the value of a codec is a record of the codec's
+    /// document, and a refusal names it as one, not as an event schema's
+    /// payload. Turns red where `RecordId::describe` reads no
+    /// `RecordSource`.
+    #[test]
+    fn a_record_is_named_by_the_kind_of_document_it_is_a_value_of() {
+        let schema = RecordId::intern("/records/kinds/probe_reading.scxml", "probe_reading");
+        let codec = RecordId::intern_codec("/records/kinds/probe_frame.scxml", "probe_frame");
+        assert_ne!(schema, codec);
+        assert_eq!(
+            schema.describe(),
+            "record of event-schema `probe_reading` (probe_reading.scxml)"
+        );
+        assert_eq!(
+            codec.describe(),
+            "value of codec `probe_frame` (probe_frame.scxml)"
+        );
+        assert_eq!(codec.schema_name(), "probe_frame");
+        // One document is one record, whichever name asks for it again.
+        assert_eq!(
+            RecordId::intern_codec("/records/kinds/probe_frame.scxml", "probe_frame"),
+            codec
+        );
     }
 }
