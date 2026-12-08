@@ -2969,7 +2969,9 @@
         "TokenCheck": "TRUE",
         "UnclaimedCloses": "TRUE",
         "RestoreCloses": "TRUE",
-        "DialNamesNone": "TRUE"
+        "DialNamesNone": "TRUE",
+        "DiscardStale": "TRUE",
+        "RefusalKeepsOpen": "TRUE"
       },
       "runs": [
         {
@@ -3047,6 +3049,22 @@
           "expect": "violates",
           "invariant": "DialHasNoListener",
           "without": "DialNamesNone"
+        },
+        {
+          "config": "LinkChannel_rows.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "LinkChannel_without_discard_stale.cfg",
+          "expect": "violates",
+          "invariant": "NoRowAfterClosed",
+          "without": "DiscardStale"
+        },
+        {
+          "config": "LinkChannel_without_refusal_keeps_open.cfg",
+          "expect": "violates",
+          "invariant": "NoCloseByRefusal",
+          "without": "RefusalKeepsOpen"
         }
       ],
       "progress": [
