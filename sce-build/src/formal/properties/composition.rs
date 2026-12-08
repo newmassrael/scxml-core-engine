@@ -1495,6 +1495,36 @@ mod tests {
         );
     }
 
+    /// docs/adr/0214, D9: the two machines a discharge names, the one that
+    /// assumes and the one whose guarantee discharges it, are each a member
+    /// the exploration names. Turns red if a discharge of or from a machine
+    /// the exploration does not name is passed over, which leaves what it
+    /// would discharge read by nothing and the composition judged without it.
+    #[test]
+    fn each_machine_a_discharge_names_is_a_member() {
+        let guarantee = r#"<sce:guarantee><sce:always req="GUARD-1" cond="!post.In('shut')"/>
+            </sce:guarantee>"#;
+        for (body, place) in [
+            (
+                r#"<sce:contract machine="tower" properties="guard_gate_properties.scxml"/>
+            <sce:discharge assume="POST-ENV-1" of="post" by="GATE-1" from="tower"/>"#,
+                "the discharge of `POST-ENV-1` of `post` by `GATE-1` of `tower`",
+            ),
+            (
+                r#"<sce:contract machine="tower" properties="guard_post_properties.scxml"/>
+            <sce:discharge assume="POST-ENV-1" of="tower" by="GATE-1" from="gate"/>"#,
+                "the discharge of `POST-ENV-1` of `tower` by `GATE-1` of `gate`",
+            ),
+        ] {
+            assert_eq!(
+                undeclared(&argued(&format!("{body}{guarantee}"))),
+                [format!(
+                    "{place}: each machine a discharge names is a member the exploration names"
+                )]
+            );
+        }
+    }
+
     /// docs/adr/0214, D9: judged alone, a machine is given what its peers
     /// send it by its own exploration, over the wire its sender's binding
     /// declares. Turns red if an event a member sends is passed over where
