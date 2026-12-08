@@ -126,7 +126,7 @@ the session, and every other refused by name.
 | `eventexpr` | where the expression is a text the document writes, or a choice among such texts (`c ? 'a' : 'b'`, nested as deep as it is written): the send of each name under the condition that chooses it, the condition a computation like any other. An empty name is the argument error (`error.execution`, nothing sent). Out of the session every name goes. To the session itself a name is delivered as the lanes resolve a computed name: where the document's events hold it or a token prefix of it, or a transition takes any event; else no transition could take it, every lane drops it, and the model puts it on no queue. An expression that reads its name from a text `<data>` is the send of each name the place can hold, chosen by the name it holds, where the document writes every one: its `expr` and each `<assign>` to it compute a text the document writes or a choice among such texts, and nothing else writes it (no input, value of the deployment, of the journal or of whoever opens the machine, no lift, generated id, `<foreach>` or other statement). The place holds one of them, so the last is chosen where it holds none of the others. An expression that reads any other place is refused, `an eventexpr that is no choice among names the document writes`: a model's events are the ones its document writes, the data model declares no set of names as it does of targets, and a text such a place holds may be any. An enum place is no name: an `eventexpr` is a text, which no enum is. A fact said into the journal names its event as written |
 | `<param>`, `namelist` | the fields of the record the event's schema declares, each the value of the pair of its name, as before |
 | `<content expr="P">`, `P` a place that holds a record (`_event.data`, a record `<data>`) | each field of the event's schema read from the field of `P` of its name: the value that came is the value that goes, field by field, so what is handed on is in the model as a flow of values and not as an opaque payload |
-| `<content>` of another form (a body, an expression that is no record place) | refused: `a <content> that is no record a place holds`. The data model makes such a content the one value the event carries (docs/adr/0086, section 5.2), and no record of a schema; the model could carry it as the event's data, but a run could not say it: an observed run states a send's data as the fields of a record (ADR 0190, D4), and a lane's run trace states the data of exactly the events whose schema the model gives a type (ADR 0156, D17). A model that says a value no run can say would refuse every correct run of the send, or accept a wrong one if the value were left out of it, so it waits for a form of one value in both formats (order step 10) |
+| `<content>` of another form (an expression that is no record place, a body) | the one value the event carries (docs/adr/0086, section 5.2): what the expression computes, or the text a body spells as every lane carries it, its whitespace normalised (`static_content_wire`). The event's data in the model is that value, of the kind it is (an integer, a boolean, a text, the name of an enumeration's case), and a run says it in the form of one value the observed run and the run trace take (order step 10). A variant carries one type (`$event`), so every send of the event carries one value of one kind; refused, `one value of an event the document, its environment or the platform also gives in another form`, where the event's schema declares fields, the document raises it or sends it with no value or a record, the environment gives it (an event from outside, an event a member of a product sends) or the platform does (`done.`, `error.`); refused, `one value of an event an eventexpr computes`, where the name is computed, since a lane says the data of the events its document names (`events_with_data`); refused, `a <content> that is an XML document`, for a body that opens as XML, whose DOM no model holds. A value of a kind the model holds none of is refused as such |
 | `delay`, `delayexpr` on a send that stays in the session | pending, and due, as before; `<cancel>` removes it |
 | `delay`, `delayexpr` on an output | pending among the session's delayed sends, in the one list a send to its own queues waits in, under its id or none, and, when it comes due, the output told by the step that brings it due (`Effects.tla`'s `CalledLater`, `AppendixD.tla`'s `Due`), which gives the machine nothing. A `<cancel>` of its id removes it as it removes any send pending. Every lane's scheduler holds such a send beside the session's own (the Rust runtime's `schedule_routed_at`, `schedule_host_send_at`), so it counts toward the capacity of the delayed sends as they do. A `targetexpr` of such a send is read when the send is made, where every lane resolves it |
 | `id` on an output | made at once: nothing, since an output made at once is never pending; one that waits is pending under it |
@@ -601,14 +601,28 @@ of it, refused at that observation with why (ADR 0190, D4).
    *(landed)*
 9. `targetexpr` over the destinations its `sce:targets` declare, and `eventexpr` over the names its expression
    writes or a text `<data>` the document writes only with such names can hold (D2). *(landed)*
-10. Left, each for a reason of its own:
+10. A `<content>` that is one value (D2), in three parts, each landed on its own:
+   - The observed run's `data`, of a `receive` and of a `send`, is one value (ADR 0190, the amendment of
+     2026-12-09): the object of a record's fields where the model's type of the event's data is a record, as before,
+     and otherwise the value that type reads, an integer, a boolean, a text, a byte string as an array of integers or
+     the name of an enumeration's case. `null` is still no value. The schema, the reader and the judge take it; a
+     value of another kind than the model's is no observation any behaviour makes, as before.
+   - The run trace's `data`, of an event step and of a scenario's input, is one value in the saved form the same way
+     (ADR 0156, D17, the amendment of 2026-12-09), and the format keeps version 3: a run written before reads as it
+     did. The judge of runs, the writer of scenarios and the readers of the form read and write it by the type of the
+     event's data.
+   - The model carries the value (D2), and the list of the events whose data a run trace says
+     (`events_with_data`) names each event the document sends as one value. Every lane's trace port says the data
+     of such an event as the JSON its delivery carried, which is the value as it is, and every lane's replay of a
+     scenario gives an input's data as the JSON it is, so no lane's writer or reader changes; the generated table of
+     the traced events moves in each document that sends one value, and the committed trees are regenerated with it.
+11. Left, each for a reason of its own:
    - A family of sessions in a product: a keyed pool, which is what a `targetexpr` over the instances of an open
      machine (`mesh://<machine>/{instance}`) addresses, and a target that names a session by its id
      (`#_scxml_<id>`, `sce://scxml/<id>`), which is a member of the family or the session itself, which only the
      product knows. Both need the product to hold sessions by id, which D6 does not.
    - An assumption that reads what the machine sent (D3) and a guarantee over two machines (D9): a wire's history
      in the contract.
-   - A `<content>` that is one value (D2): a form of one value in the observed run and run trace formats first.
 
 ## Sources
 
