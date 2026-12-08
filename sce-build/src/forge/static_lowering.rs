@@ -22,6 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::filters;
+use crate::forge::composed_lowering::rust_map_type;
 use crate::forge::delay_count::DelayUnit;
 use crate::forge::error::GenerateError;
 use crate::forge::expr::{
@@ -155,6 +156,12 @@ pub struct StaticFieldPart {
     /// where it lives writes there, as it does a list variable
     /// ([`StaticField::starts_empty`]).
     pub empty_list: bool,
+    /// The member starts as an empty map or set (docs/adr/0108, D13 item 2),
+    /// which [`Self::init`] spells as a value drawn under a seed of its own
+    /// and a backend that writes the record where it lives writes there under
+    /// that seed, as it does a map variable; where the variables are declared
+    /// again, it is emptied and keeps its seed (D8).
+    pub empty_map: bool,
 }
 
 /// The form a saved state writes the keys and the values of a map or a set
@@ -196,21 +203,29 @@ fn saved_map_parts(
     ty: &crate::forge::model::AlgorithmValueType,
     map_units: &crate::forge::types::MapUnits,
 ) -> SavedMapParts {
-    use crate::forge::model::AlgorithmValueType;
-    let bytes =
-        |part: Option<&AlgorithmValueType>| matches!(part, Some(AlgorithmValueType::Bytes { .. }));
-    let crossing =
-        |part: Option<&AlgorithmValueType>| part.and_then(|part| map_units.of_slot(part).cloned());
+    saved_keyed_parts(ty, &|part| map_units.of_slot(part).cloned())
+}
+
+/// [`saved_map_parts`] of a map or a set of the type `ty`, a part held in its
+/// unit's type where `crossing` answers the unit: what a map variable's parts
+/// are read by, and those of a map or a set a field of the machine's own
+/// record holds (docs/adr/0108, D13 item 2), none of which crosses.
+fn saved_keyed_parts<B>(
+    ty: &crate::forge::value_type::TypeOf<B>,
+    crossing: &dyn Fn(&crate::forge::value_type::TypeOf<B>) -> Option<crate::forge::types::MapUnit>,
+) -> SavedMapParts {
+    use crate::forge::value_type::TypeOf;
+    let bytes = |part: Option<&TypeOf<B>>| matches!(part, Some(TypeOf::Bytes { .. }));
     let value = ty.map_value();
     SavedMapParts {
-        of_set: matches!(ty, AlgorithmValueType::Set { .. }),
+        of_set: matches!(ty, TypeOf::Set { .. }),
         key_bytes: bytes(ty.map_key()),
         value_bytes: bytes(value),
-        key_crossing: crossing(ty.map_key()),
-        value_crossing: crossing(value),
+        key_crossing: ty.map_key().and_then(crossing),
+        value_crossing: value.and_then(crossing),
         value_parts: value
             .filter(|value| value.map_key().is_some())
-            .map(|value| Box::new(saved_map_parts(value, map_units))),
+            .map(|value| Box::new(saved_keyed_parts(value, crossing))),
     }
 }
 
@@ -769,6 +784,16 @@ pub struct StaticRecordField {
     /// which the restore holds as a delivery does (docs/adr/0086, section
     /// 15.6); `None` for a field its own type reads back whole.
     pub reader: Option<String>,
+    /// The form a saved state writes the keys and the values of the field in
+    /// where it is a map or a set (docs/adr/0108, D13 item 2,
+    /// [`SavedMapParts`]): each part held in the machine's own type, so none
+    /// crosses into a unit's. `None` for every other field.
+    pub saved_map: Option<SavedMapParts>,
+    /// The type the machine holds such a field in
+    /// ([`crate::forge::composed_lowering::ComposedSpelling::map_type`]), which
+    /// a judge of a saved state names where it reads the field and keeps
+    /// nothing of it. `None` for every other field.
+    pub held: Option<String>,
 }
 
 /// An enum type a `sce-static` machine declares, as a saved state writes it:
@@ -6062,24 +6087,6 @@ fn rust_bound_local(
     }
 }
 
-/// The runtime's map of `key` and `value`, or its set of `key` where `value` is
-/// `None`, of the bound `bound`, a number or the name of a bound a function
-/// takes (docs/adr/0108, D8): one spelling for a machine's variable
-/// ([`StaticTarget::map_type`]) and the map an adapter is lent
-/// ([`rust_lent_map_type`]).
-fn rust_map_type(key: &str, value: Option<&str>, bound: &str) -> String {
-    match value {
-        Some(value) => format!(
-            "::sce_rust_runtime::BoundedMap<{key}, {value}, {bound}, {}>",
-            crate::forge::composed_lowering::RUST_STORAGE
-        ),
-        None => format!(
-            "::sce_rust_runtime::BoundedSet<{key}, {bound}, {}>",
-            crate::forge::composed_lowering::RUST_STORAGE
-        ),
-    }
-}
-
 /// The type the adapter of a call is lent the map of the slot type `ty` in, of
 /// the bound `bound` (docs/adr/0108, D6 items 1 and 4): the type the machine
 /// holds a variable of the same parts in, a record and a value of an enum in
@@ -6303,17 +6310,11 @@ const RUST_RECEIVED_VALUE: &str = "sce_value";
 /// crate root.
 const RUST_TEST_RUNTIME: &str = "::sce_rust_runtime::test";
 
-/// The seeds a Rust machine builds its maps from (docs/adr/0108, D8): a
-/// `MapSeeds` the machine's constructor declares under this name before its
-/// variables, drawn from the operating system with `std` and handed by the host
-/// without it (`rust/state_machine.rs.jinja2`), and in which every map
-/// variable's initial value draws its own ([`StaticTarget::map_empty`]).
-const RUST_MAP_SEEDS: &str = "sce_map_seeds";
-
 /// The field a Rust machine keeps the seed it hands each call of an algorithm
 /// that builds a map local with no map to draw its seed from (docs/adr/0108,
-/// D8, [`StaticTarget::algorithm_seed`]): drawn from [`RUST_MAP_SEEDS`] where
-/// the machine is built, after its own maps' (`rust/state_machine.rs.jinja2`).
+/// D8, [`StaticTarget::algorithm_seed`]): drawn from the seeds its maps draw
+/// theirs from ([`crate::forge::composed_lowering::rust_empty_map`]) where the
+/// machine is built, after its own maps' (`rust/state_machine.rs.jinja2`).
 const RUST_ALGORITHM_SEED: &str = "sce_algorithm_seed";
 
 /// What a map's put or remove answers (docs/adr/0108, D3 and D4): each
@@ -8195,12 +8196,11 @@ impl StaticTarget for RustTarget {
         ))
     }
     // A map or a set starts empty under the next of the seeds its machine draws
-    // its maps' from where it is built ([`RUST_MAP_SEEDS`]): one spelling for
+    // its maps' from where it is built
+    // ([`crate::forge::composed_lowering::rust_empty_map`]): one spelling for
     // either, whose type is the variable's.
     fn map_empty(&self) -> Option<String> {
-        Some(format!(
-            "::sce_rust_runtime::FromSeed::from_seed({RUST_MAP_SEEDS}.draw())"
-        ))
+        Some(crate::forge::composed_lowering::rust_empty_map())
     }
     // The map's own copy where the two types are one, and otherwise its entries
     // copied into the variable's bound, a text of a smaller bound widened into
@@ -8362,7 +8362,7 @@ impl StaticTarget for RustTarget {
             };
             (Vec::new(), call)
         } else {
-            let (mut prelude, place, _) = Self::nested_place(map, write.path, true);
+            let (mut prelude, place, lent) = Self::nested_place(map, write.path, true);
             prelude.push(rust_bound_local(
                 "sce_key",
                 write.place.map_key().as_ref().map(|key| &key.ty),
@@ -8376,7 +8376,13 @@ impl StaticTarget for RustTarget {
                 }
                 MapOp::Put { value: None } | MapOp::Remove => None,
             };
-            prelude.push(format!("let sce_map = {place};"));
+            // A map a record held at a key holds in a field is borrowed where
+            // the record holds it (docs/adr/0108, D13 item 2); one held at a
+            // key is the reference the runtime lent.
+            prelude.push(format!(
+                "let sce_map = {}{place};",
+                if lent { "" } else { "&mut " }
+            ));
             let call = match (write.op, value) {
                 (MapOp::Put { .. }, Some(value)) => format!("sce_map.put(sce_key, {value})"),
                 (MapOp::Put { .. }, None) => "sce_map.put(sce_key)".to_string(),
@@ -9366,24 +9372,68 @@ fn held_in_unit_types(
     }
 }
 
-/// Every record and every enum a map or a set variable of `scope` holds as its
+/// The type of each map or set a field holds of the record a variable of the
+/// type `ty` holds, whole or as the value of its map at any depth of a map
+/// held at a key (docs/adr/0108, D13 item 2), as a variable of the statechart
+/// would write it ([`crate::forge::composed_lowering::statechart_type`]):
+/// the maps the machine holds beside its variables'. Empty for a type that
+/// holds no such record; a field whose type names a record the statechart
+/// does not hold is left out, and refused by name where the record is
+/// declared.
+fn record_field_maps(
+    ty: &crate::forge::model::AlgorithmValueType,
+    held: &crate::forge::composed_lowering::StatechartRecords,
+) -> Vec<crate::forge::model::AlgorithmValueType> {
+    use crate::forge::composed_lowering::{statechart_type, RecordEnv};
+    use crate::forge::model::AlgorithmValueType;
+    let mut at = ty;
+    while let AlgorithmValueType::Map { value, .. } = at {
+        at = value;
+    }
+    let AlgorithmValueType::Record { alias } = at else {
+        return Vec::new();
+    };
+    let Ok(record) = held.record(None, alias) else {
+        return Vec::new();
+    };
+    record
+        .schema
+        .fields
+        .iter()
+        .filter(|field| field.sce_type.map_key().is_some())
+        .filter_map(|field| statechart_type(&field.sce_type, record.alias, held).ok())
+        .map(|field| field.written())
+        .collect()
+}
+
+/// Every record and every enum a map or a set the machine holds holds as its
 /// key or its value, or as a field of a record it holds so, that `target`
 /// holds in the type the part's own unit declares (docs/adr/0108, D6 item 4),
 /// each with that type and the functions it crosses by, asked of
 /// [`StaticTarget::map_unit`] once for the machine `machine`: what its type
 /// declarations ([`TypeDeclarations::map_part`]), its statements and its
-/// expressions ([`crate::forge::types::TypeCtx::map_units`]) all read. Empty
-/// for a target whose map holds the machine's own types, and for a machine
-/// whose maps hold no record and no enum.
+/// expressions ([`crate::forge::types::TypeCtx::map_units`]) all read. The
+/// maps are those a variable of `scope` is, and those a field holds of a
+/// record a variable holds ([`record_field_maps`], D13 item 2), which `held`
+/// reads: one rule for every map of the machine. Empty for a target whose map
+/// holds the machine's own types, and for a machine whose maps hold no record
+/// and no enum.
 fn map_units_of(
     scope: &StaticScope,
     target: &dyn StaticTarget,
     machine: &str,
     schemas: &BTreeMap<String, EntrySchema>,
     enums: &BTreeMap<String, EnumModel>,
+    held: &crate::forge::composed_lowering::StatechartRecords,
 ) -> crate::forge::types::MapUnits {
     use crate::forge::model::AlgorithmValueType;
     let mut units = crate::forge::types::MapUnits::default();
+    let field_maps: Vec<AlgorithmValueType> = scope
+        .variables
+        .iter()
+        .filter_map(|v| v.value_type.as_ref())
+        .flat_map(|ty| record_field_maps(ty, held))
+        .collect();
     let hold_enum = |units: &mut crate::forge::types::MapUnits, alias: &str| {
         let Some(model) = enums.get(alias) else {
             return;
@@ -9392,7 +9442,12 @@ fn map_units_of(
             units.enums.insert(alias.to_string(), unit);
         }
     };
-    for ty in scope.variables.iter().filter_map(|v| v.value_type.as_ref()) {
+    for ty in scope
+        .variables
+        .iter()
+        .filter_map(|v| v.value_type.as_ref())
+        .chain(&field_maps)
+    {
         // The key and the value of the map, and of each map or set held at a
         // key of it, at any depth (docs/adr/0108, D12).
         let mut parts: Vec<&AlgorithmValueType> = Vec::new();
@@ -10499,13 +10554,14 @@ fn composed_record_start(
         composed::machine_type(ty, Some(record.alias), held, enums, spelling).map_err(refused)
     };
     let mut fields = Vec::with_capacity(record.schema.fields.len());
-    let mut empty_lists = Vec::with_capacity(record.schema.fields.len());
+    let mut empties = Vec::with_capacity(record.schema.fields.len());
     for field in &record.schema.fields {
         // A map and a set start empty as a list does, and are no list: a
         // backend that writes the record field by field empties each by its
         // own type.
         let keyed = field.sce_type.map_key().is_some();
-        empty_lists.push(!keyed && matches!(field.start(), FieldStart::Empty));
+        let empty = matches!(field.start(), FieldStart::Empty);
+        empties.push((!keyed && empty, keyed && empty));
         let value = match field.start() {
             FieldStart::Given => given
                 .next()
@@ -10559,12 +10615,13 @@ fn composed_record_start(
     // builds it whole.
     let parts = fields
         .into_iter()
-        .zip(empty_lists)
-        .map(|((id, init), empty_list)| {
+        .zip(empties)
+        .map(|((id, init), (empty_list, empty_map))| {
             spelling.record_member(&id).map(|name| StaticFieldPart {
                 name,
                 init,
                 empty_list,
+                empty_map,
             })
         })
         .collect::<Option<Vec<_>>>()
@@ -11777,7 +11834,14 @@ pub fn lower(
     // docs/adr/0108, D6 item 4: the records and the enums the machine's maps
     // hold in their units' types, asked of the target once, which every
     // declaration, statement and expression below reads.
-    let map_units = map_units_of(&scope, target, machine, &records, &held_enums);
+    let map_units = map_units_of(
+        &scope,
+        target,
+        machine,
+        &records,
+        &held_enums,
+        &crate::forge::composed_lowering::StatechartRecords::of(model),
+    );
     // docs/adr/0151, D9: each view the machine holds, kept by a circuit the
     // machine holds beside its variable, which a put or a remove of a table the
     // view reads gives the change of one entry and every other write of one
@@ -13626,8 +13690,10 @@ impl<'t> TypeDeclarations<'t> {
                         default: f
                             .since
                             .and_then(|_| crate::forge::schema_revision::default_wire(f)),
-                        // A record of entries holds no list.
+                        // A record of entries holds no list, and no map.
                         reader: None,
+                        saved_map: None,
+                        held: None,
                     })
                     .collect(),
             });
@@ -14382,8 +14448,15 @@ fn declare_composed(
             None => {
                 let ty = spelling.record_type(alias);
                 if declarations.declared.insert(ty.clone()) {
-                    let members = composed::record_members(alias, &records, &enums, &*spelling)
-                        .map_err(refused)?;
+                    let members = composed_record_members(
+                        declarations,
+                        model,
+                        alias,
+                        &records,
+                        &enums,
+                        &*spelling,
+                        refused,
+                    )?;
                     // A value a host makes is held to every bound where it is
                     // made (docs/adr/0086, section 5.4).
                     let checks =
@@ -14398,8 +14471,26 @@ fn declare_composed(
                             "the statechart holds no record of `record:{alias}`"
                         ))
                     })?;
+                    // A map or a set field is read back into the type the
+                    // machine holds it in, which the members name.
+                    let members = composed_record_members(
+                        declarations,
+                        model,
+                        alias,
+                        &records,
+                        &enums,
+                        &*spelling,
+                        refused,
+                    )?;
+                    let held = SavedRecordMaps {
+                        alias,
+                        members: &members,
+                        records: &records,
+                        map_units: declarations.map_units,
+                    };
                     declarations.records.push(
-                        saved_composed_record(ty, schema, target, &*spelling).map_err(refused)?,
+                        saved_composed_record(ty, schema, &held, target, &*spelling)
+                            .map_err(refused)?,
                     );
                     // A backend whose record type carries its saved form (Swift) writes
                     // it beside the type, and one that saves apart (C11) in its saved
@@ -14463,12 +14554,16 @@ fn declare_composed(
 /// section 6.1 item 7): each field by its type, as the machine holds it, a
 /// byte string and an optional one as their Latin-1 text, as a record of
 /// entries' are, and a field whose type states a lower count by the read
-/// `spelling` spells for it ([`StaticRecordField::reader`]). `Err` for a field
+/// `spelling` spells for it ([`StaticRecordField::reader`]), and a map or a set
+/// field as the array of its entries, by its parts (docs/adr/0108, D13 item 2,
+/// [`StaticRecordField::saved_map`]), read back into the type the machine
+/// holds it in, as `held` names both ([`SavedRecordMaps`]). `Err` for a field
 /// that holds a byte string inside a list, which a saved state would write as
 /// an array of numbers, not as its text.
 fn saved_composed_record(
     ty: String,
     schema: &crate::forge::model::EventSchemaModel,
+    held: &SavedRecordMaps<'_>,
     target: &dyn StaticTarget,
     spelling: &dyn crate::forge::composed_lowering::ComposedSpelling,
 ) -> Result<StaticRecord, String> {
@@ -14490,6 +14585,7 @@ fn saved_composed_record(
     }
     let mut fields = Vec::with_capacity(schema.fields.len());
     for field in &schema.fields {
+        let keyed = field.sce_type.map_key().is_some();
         let (present, optional) = match &field.sce_type {
             ValueType::Optional { elem } => (&**elem, true),
             other @ (ValueType::Scalar(_)
@@ -14534,9 +14630,90 @@ fn saved_composed_record(
             since: None,
             default: None,
             reader: spelling.saved_field_read(&field.sce_type, &field.id),
+            saved_map: if keyed {
+                Some(held.parts(&field.sce_type)?)
+            } else {
+                None
+            },
+            held: held
+                .members
+                .iter()
+                .find(|(id, _)| keyed && *id == field.id)
+                .map(|(_, held)| held.clone()),
         });
     }
     Ok(StaticRecord { ty, fields })
+}
+
+/// What a saved state reads of the maps and the sets the fields of one record
+/// hold (docs/adr/0108, D13 item 2, [`saved_composed_record`]): the record,
+/// by the name the statechart holds it under, each of its fields' ids with the
+/// type the machine holds the field in ([`composed_record_members`]), the
+/// records its document names, and the units the machine's maps hold a record
+/// or an enum in (D6 item 4), which a map a field holds holds them in too.
+struct SavedRecordMaps<'a> {
+    alias: &'a str,
+    members: &'a [(String, String)],
+    records: &'a crate::forge::composed_lowering::StatechartRecords,
+    map_units: &'a crate::forge::types::MapUnits,
+}
+
+impl SavedRecordMaps<'_> {
+    /// The form a saved state writes the keys and the values of the map or the
+    /// set a field of the type `ty` holds in ([`saved_keyed_parts`]), each
+    /// part crossing as a map variable's does.
+    fn parts(&self, ty: &crate::forge::value_type::ValueType) -> Result<SavedMapParts, String> {
+        let written =
+            crate::forge::composed_lowering::statechart_type(ty, self.alias, self.records)?;
+        Ok(saved_keyed_parts(&written, &|part| {
+            self.map_units.of_value(part).cloned()
+        }))
+    }
+}
+
+/// The members of the record the statechart holds as `alias`, each field's id
+/// with the type the machine holds it in
+/// ([`crate::forge::composed_lowering::record_members`]), a map or a set
+/// field in the type a map variable of the field's type is held in on a target
+/// that holds a map in a type of its own ([`StaticTarget::types_maps`],
+/// [`map_type_of`]): declared with its key's and its value's types as a
+/// variable's is, so one rule holds every map of the machine (docs/adr/0108,
+/// D13 item 2). A record or an enum the map holds is held in its unit's type
+/// (D6 item 4), and a key is a key by one declaration, whatever holds the map
+/// (D13 item 3). The field's type is read as a variable of the statechart
+/// would write it ([`crate::forge::composed_lowering::statechart_type`]).
+fn composed_record_members(
+    declarations: &mut TypeDeclarations<'_>,
+    model: &SCXMLModel,
+    alias: &str,
+    records: &crate::forge::composed_lowering::StatechartRecords,
+    enums: &BTreeMap<String, crate::forge::composed_lowering::MachineEnum>,
+    spelling: &dyn crate::forge::composed_lowering::ComposedSpelling,
+    refused: &dyn Fn(String) -> GenerateError,
+) -> Result<Vec<(String, String)>, GenerateError> {
+    use crate::forge::composed_lowering::{self as composed, RecordEnv};
+    use crate::forge::value_type::ValueType;
+    let mut members = composed::record_members(alias, records, enums, spelling).map_err(refused)?;
+    if !declarations.target.types_maps() {
+        return Ok(members);
+    }
+    let holder = records.record(None, alias).map_err(refused)?;
+    let mut entries = None;
+    for field in &holder.schema.fields {
+        let (ValueType::Map { max, .. } | ValueType::Set { max, .. }) = &field.sce_type else {
+            continue;
+        };
+        let written = composed::statechart_type(&field.sce_type, holder.alias, records)
+            .map_err(refused)?
+            .written();
+        let element = format!("{}: the field `{}`", holder.schema.name, field.id);
+        let entries = entries.get_or_insert_with(|| model.entry_records());
+        let held = map_type_of(&element, &written, max.max, model, entries, declarations)?;
+        if let Some(member) = members.iter_mut().find(|(id, _)| *id == field.id) {
+            member.1 = held;
+        }
+    }
+    Ok(members)
 }
 
 /// The records a variable of the shape type `shaped` holds, each by the alias

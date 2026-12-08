@@ -1014,6 +1014,10 @@ impl ::sce_rust_runtime::saved_state::SavedValue for {{ record.ty }} {
             ("{{ field.id }}".to_string(), ::sce_rust_runtime::saved_state::optional_to_saved(self.{{ field.name }}.as_deref(), ::sce_rust_runtime::saved_state::bytes_to_saved)),
 {% elif field.saved_type == "bytes" %}
             ("{{ field.id }}".to_string(), ::sce_rust_runtime::saved_state::bytes_to_saved(&self.{{ field.name }})),
+{% elif field.saved_map %}
+{# docs/adr/0108, D13 item 2: a map or a set a record holds, as the array of its
+   entries, each part in the form a map variable's has (`saved_keyed_writer`). #}
+            ("{{ field.id }}".to_string(), {{ saved_keyed_writer("&self." ~ field.name, field.saved_map) }}),
 {% else %}
             ("{{ field.id }}".to_string(), ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.{{ field.name }})),
 {% endif %}
@@ -1032,6 +1036,8 @@ impl ::sce_rust_runtime::saved_state::SavedValue for {{ record.ty }} {
    held to each count as a delivery is. #}
 {% if field.reader is not none %}
             {{ field.name }}: {{ field.reader }}?,
+{% elif field.saved_map %}
+            {{ field.name }}: {{ saved_keyed_reader('::sce_rust_runtime::saved_state::record_member(value, what, "' ~ field.id ~ '")?', '&format!("{what}.' ~ field.id ~ '")', field.saved_map) }}?,
 {% elif field.optional and field.bound is not none and field.saved_type == "bytes" %}
             {{ field.name }}: ::sce_rust_runtime::saved_state::optional(::sce_rust_runtime::saved_state::record_member(value, what, "{{ field.id }}")?, |present| ::sce_rust_runtime::saved_state::bounded_bytes(present, &format!("{what}.{{ field.id }}")))?,
 {% elif field.bound is not none and field.saved_type == "bytes" %}
@@ -1053,6 +1059,10 @@ impl ::sce_rust_runtime::saved_state::SavedValue for {{ record.ty }} {
 {% for field in record.fields %}
 {% if field.reader is not none %}
         self.{{ field.name }} = {{ field.reader }}?;
+{% elif field.saved_map %}
+{# The map read into the one that stands, which keeps the seed it was built
+   with (docs/adr/0108, D8). #}
+        {{ saved_keyed_reader('::sce_rust_runtime::saved_state::record_member(value, what, "' ~ field.id ~ '")?', '&format!("{what}.' ~ field.id ~ '")', field.saved_map, "&mut self." ~ field.name) }}?;
 {% elif field.optional and field.bound is not none and field.saved_type == "bytes" %}
         self.{{ field.name }} = ::sce_rust_runtime::saved_state::optional(::sce_rust_runtime::saved_state::record_member(value, what, "{{ field.id }}")?, |present| ::sce_rust_runtime::saved_state::bounded_bytes(present, &format!("{what}.{{ field.id }}")))?;
 {% elif field.bound is not none and field.saved_type == "bytes" %}
@@ -1075,6 +1085,8 @@ impl ::sce_rust_runtime::saved_state::SavedValue for {{ record.ty }} {
 {% for field in record.fields %}
 {% if field.reader is not none %}
         ::sce_rust_runtime::saved_state::record_field_read_judged(|sce_record: &Self| &sce_record.{{ field.name }}, || {{ field.reader }})?;
+{% elif field.saved_map %}
+        {{ saved_keyed_reader('::sce_rust_runtime::saved_state::record_member(value, what, "' ~ field.id ~ '")?', '&format!("{what}.' ~ field.id ~ '")', field.saved_map, none, field.held) }}?;
 {% elif field.optional and field.bound is not none and field.saved_type == "bytes" %}
         ::sce_rust_runtime::saved_state::record_field_read_judged(|sce_record: &Self| &sce_record.{{ field.name }}, || ::sce_rust_runtime::saved_state::optional(::sce_rust_runtime::saved_state::record_member(value, what, "{{ field.id }}")?, |present| ::sce_rust_runtime::saved_state::bounded_bytes(present, &format!("{what}.{{ field.id }}"))))?;
 {% elif field.bound is not none and field.saved_type == "bytes" %}
@@ -1822,10 +1834,11 @@ pub struct {{ machine_name }}Policy{{ policy_generics_decl }} {
 }
 
 {# docs/adr/0108, D8: whether the machine holds a map or a set, whose keys
-   hash under a seed drawn where the machine is built. #}
+   hash under a seed drawn where the machine is built: a variable that is
+   one, or a record variable a field of which is one (D13 item 2). #}
 {% set ns_maps = namespace(any=false) %}
 {% for field in static_fields %}
-{% if field.saved_kind in ["map", "set"] %}
+{% if field.saved_kind in ["map", "set"] or field.parts | selectattr("empty_map") | list %}
 {% set ns_maps.any = true %}
 {% endif %}
 {% endfor %}
@@ -1910,6 +1923,14 @@ Default::default()
         let {{ field.name }}: {{ field.ty }} = match {{ seed }}.{{ field.name }} { Some(value) => value, None => {{ field.init }} };
 {% elif seed and field.saved_kind in ["map", "set"] %}
         let {{ field.name }}: {{ field.ty }} = self.{{ field.name }}.empty_like();
+{% elif seed and field.parts | selectattr("empty_map") | list %}
+{# docs/adr/0108, D8 and D13 item 2: a record declared again keeps the seed of
+   each map and set it holds, as a map variable keeps its own. #}
+        let {{ field.name }}: {{ field.ty }} = {{ field.ty }} {
+{% for part in field.parts %}
+            {{ part.name }}: {% if part.empty_map %}self.{{ field.name }}.{{ part.name }}.empty_like(){% else %}{{ part.init }}{% endif %},
+{% endfor %}
+        };
 {% else %}
         let {{ field.name }}: {{ field.ty }} = {{ field.init }};
 {% endif %}
@@ -1971,7 +1992,8 @@ Default::default()
     a list, a map and a set that start empty are emptied where they stand, a
     map or a set keeping the seed `build` drew it (docs/adr/0108, D8), and a
     record that holds a composition is written a member at a time
-    (`StaticField::parts`), so no frame holds a collection's bound; every
+    (`StaticField::parts`), a map or a set it holds emptied under the seed it
+    keeps (D13 item 2), so no frame holds a collection's bound; every
     other is written over its field in a call of its own (`place::assign`),
     and a module parameter keeps what its component filled.
 #}
@@ -1988,7 +2010,7 @@ Default::default()
         self.{{ field.name }}.clear();
 {% elif field.parts %}
 {% for part in field.parts %}
-{% if part.empty_list %}
+{% if part.empty_list or part.empty_map %}
         self.{{ field.name }}.{{ part.name }}.clear();
 {% else %}
         ::sce_rust_runtime::place::assign(&mut self.{{ field.name }}.{{ part.name }}, || {{ part.init }});
@@ -2217,6 +2239,8 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% for part in field.parts %}
 {% if part.empty_list %}
             ::sce_rust_runtime::portable::BoundedList::write_empty(::core::ptr::addr_of_mut!((*sce_policy).{{ field.name }}.{{ part.name }}));
+{% elif part.empty_map %}
+            ::sce_rust_runtime::FromSeed::write_from_seed(::core::ptr::addr_of_mut!((*sce_policy).{{ field.name }}.{{ part.name }}), sce_map_seeds.draw());
 {% else %}
             ::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).{{ field.name }}.{{ part.name }}), || {{ part.init }});
 {% endif %}

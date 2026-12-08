@@ -62,6 +62,7 @@ use tree::static_map_list_sm::{StaticMapListPersist, StaticMapListPolicy};
 use tree::static_map_nested_sm::{StaticMapNestedPersist, StaticMapNestedPolicy};
 use tree::static_map_order_sm::{StaticMapOrderPersist, StaticMapOrderPolicy};
 use tree::static_map_record_list_sm::{StaticMapRecordListPersist, StaticMapRecordListPolicy};
+use tree::static_map_record_map_sm::{StaticMapRecordMapPersist, StaticMapRecordMapPolicy};
 use tree::static_map_record_sm::{StaticMapRecordPersist, StaticMapRecordPolicy};
 use tree::static_map_returned_sm::{StaticMapReturnedPersist, StaticMapReturnedPolicy};
 use tree::static_map_sm::{StaticMapPersist, StaticMapPolicy};
@@ -914,6 +915,23 @@ fn static_map_record_list_appends_to_the_list_a_held_record_holds() {
             |engine| engine.save().expect("saves"),
             include_str!(
                 "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_record_list.json"
+            ),
+        );
+    });
+}
+
+// A map whose value is a record that holds a map (docs/adr/0108, D13 item 2):
+// the record variable put at a key is a copy, its map written through
+// `hats[1].subs`, its own outcome when it is full, read, walked and emptied
+// where it stands, and saved as the array of its entries inside the record.
+#[test]
+fn static_map_record_map_writes_the_map_a_held_record_holds() {
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticMapRecordMapPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_record_map.json"
             ),
         );
     });

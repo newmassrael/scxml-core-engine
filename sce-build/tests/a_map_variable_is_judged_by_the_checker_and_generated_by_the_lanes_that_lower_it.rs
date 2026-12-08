@@ -2020,10 +2020,12 @@ fn a_map_of_a_nested_value_is_lowered_by_the_interpreter_c11_and_rust() {
 /// with its field changed (`set`), a put that names an outcome answering it
 /// beside the variable and one that names none failing a full map, a clear
 /// writing the empty array, and each read a call of the library on the field
-/// read through the key. Every generated lane refuses the machine by name,
-/// naming the section that lands it there.
+/// read through the key. Rust generates it
+/// ([`rust_holds_a_map_in_a_record_and_writes_it_where_its_map_holds_the_record`]),
+/// and every other generated lane refuses the machine by name, naming the
+/// section that lands it there.
 #[test]
-fn a_record_that_holds_a_map_is_lowered_by_the_interpreter_and_refused_by_each_generated_lane() {
+fn a_record_that_holds_a_map_is_lowered_by_the_interpreter_and_rust_and_refused_by_the_rest() {
     let machine = "static_map_record_map";
     let path = static_fixture(machine);
     let (ok, out) = run(&["check"], &path);
@@ -2067,6 +2069,10 @@ fn a_record_that_holds_a_map_is_lowered_by_the_interpreter_and_refused_by_each_g
             args.extend(["--go-module-prefix", "example.test/generated"]);
         }
         let (ok, out) = run(&args, &path);
+        if language == sce_build::generator::Language::Rust {
+            assert!(ok, "{machine}: Rust generates it:\n{out}");
+            continue;
+        }
         assert!(!ok, "{lane} holds no map in a record yet:\n{out}");
         assert!(
             out.contains("\"code\":\"generate/unsupported-feature\"")
@@ -2078,6 +2084,126 @@ fn a_record_that_holds_a_map_is_lowered_by_the_interpreter_and_refused_by_each_g
             "{lane}: {out}"
         );
     }
+}
+
+/// docs/adr/0108, D13 item 2, read off the generated Rust machine of
+/// `static_map_record_map`: the record's field is the runtime's map of its
+/// key, its value and its bound, as a map variable's is, and the outer map
+/// holds the machine's own record; the record variable's map is written empty
+/// where the machine is built, under a seed drawn there; a put, a remove and a
+/// clear through `hats[1].subs` borrow the map where the outer map lends the
+/// record (`value_mut`), and no statement copies the outer map; each read
+/// borrows it through `value`; and a saved state writes the field as the array
+/// of its entries, reads it into the map that stands, and judges it by the
+/// field's own type.
+#[test]
+fn rust_holds_a_map_in_a_record_and_writes_it_where_its_map_holds_the_record() {
+    let machine = "static_map_record_map";
+    let out_dir = tempfile::tempdir().expect("an output directory");
+    let out = out_dir.path().to_str().expect("a utf-8 path").to_string();
+    let (ok, printed) = run(
+        &["generate", "-l", "rust", "-o", out.as_str()],
+        &static_fixture(machine),
+    );
+    assert!(
+        ok,
+        "Rust generates a map of a record that holds a map:\n{printed}"
+    );
+    let files = rust_files_in(out_dir.path());
+    let (declared, _, text) = declared_machine(&files);
+    let inner = bounded_map_arguments(&declared.field("subs", &text))
+        .unwrap_or_else(|| panic!("the record's `subs` is no BoundedMap:\n{text}"));
+    assert_eq!(inner, ["u8", "u16", "2", "SceStorage"], "{text}");
+    let outer = bounded_map_arguments(&declared.field("hats", &text))
+        .unwrap_or_else(|| panic!("`hats` is no BoundedMap:\n{text}"));
+    assert_eq!(outer.first().map(String::as_str), Some("u32"), "{outer:?}");
+    assert!(
+        outer.get(1).is_some_and(|held| held.ends_with("HatRecord")),
+        "`hats` holds the machine's own record: {outer:?}"
+    );
+    for part in [
+        // The record variable's map starts empty under a seed of its own.
+        "::sce_rust_runtime::FromSeed::write_from_seed(::core::ptr::addr_of_mut!((*sce_policy).hat.subs), sce_map_seeds.draw());",
+        // A put and a remove write the map the record holds where it stands.
+        "let sce_map = &mut ",
+        "::value_mut(&mut self.hats, &sce_key_0))?.subs;",
+        "sce_map.put(sce_key, sce_value)",
+        "sce_map.remove(&sce_key)",
+        "::value_mut(&mut self.hats, &sce_key_0))?.subs.clear();",
+        // The saved form of the field: the array of its entries.
+        "(\"subs\".to_string(), ::sce_rust_runtime::saved_state::map_to_saved(&self.subs, ",
+        "subs: ::sce_rust_runtime::saved_state::map_from_saved(::sce_rust_runtime::saved_state::record_member(value, what, \"subs\")?, &format!(\"{what}.subs\"), ",
+        "::sce_rust_runtime::saved_state::map_read_into(&mut self.subs, ::sce_rust_runtime::saved_state::record_member(value, what, \"subs\")?, ",
+        "::sce_rust_runtime::saved_state::map_judge(::core::marker::PhantomData::<::sce_rust_runtime::BoundedMap<u8, u16, 2, SceStorage>>, ::sce_rust_runtime::saved_state::record_member(value, what, \"subs\")?, ",
+    ] {
+        assert!(text.contains(part), "no `{part}` in:\n{text}");
+    }
+
+    let tree = syn::parse_file(&text).expect("the generated machine parses as Rust");
+    let mut methods = MethodCalls::default();
+    syn::visit::Visit::visit_file(&mut methods, &tree);
+    assert!(
+        !methods.cloned().contains(&"self . hats"),
+        "a statement copies the outer map `hats`:\n{text}"
+    );
+    // `len`, `has` and the read at a key each borrow the record's map where
+    // the outer map lends the record.
+    let mut calls = FirstArguments::default();
+    syn::visit::Visit::visit_file(&mut calls, &tree);
+    for read in ["map :: count", "map :: holds", "map :: value_cloned"] {
+        assert!(
+            calls.0.iter().any(|(path, first)| {
+                let first: String = first.split_whitespace().collect();
+                path.ends_with(read) && first.starts_with('&') && first.contains("?.subs")
+            }),
+            "no `{read}` borrows the map the record holds:\n{text}"
+        );
+    }
+}
+
+/// docs/adr/0108, D13 item 2: the record of `schema_hat` has no wire form, and
+/// the machine holds it in a type of its own, so a run that generates the
+/// machine with every document it imports (`--with-imports`, as the build of
+/// the Rust machines runs it) writes the machine and the units of the enums
+/// it names, and no unit of the schema, which no unit declares
+/// (`sce_build::import_closure::walk`).
+#[test]
+fn a_run_with_imports_writes_no_unit_of_a_schema_whose_record_holds_a_map() {
+    let out_dir = tempfile::tempdir().expect("an output directory");
+    let out = out_dir.path().to_str().expect("a utf-8 path").to_string();
+    let (ok, printed) = run(
+        &[
+            "generate",
+            "--with-imports",
+            "-l",
+            "rust",
+            "-o",
+            out.as_str(),
+        ],
+        &static_fixture("static_map_record_map"),
+    );
+    assert!(
+        ok,
+        "the machine is generated with what it imports:\n{printed}"
+    );
+    let written: Vec<String> = rust_files_in(out_dir.path())
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    for unit in [
+        "static_map_record_map_sm.rs",
+        "put_outcome.rs",
+        "remove_outcome.rs",
+    ] {
+        assert!(
+            written.iter().any(|name| name == unit),
+            "no `{unit}` among {written:?}"
+        );
+    }
+    assert!(
+        !written.iter().any(|name| name.contains("schema_hat")),
+        "a unit of the schema was written: {written:?}"
+    );
 }
 
 /// The C11 lowering of the static fixture `name`, beside the documents it

@@ -331,6 +331,7 @@ scenarios! {
     "static_map_order" => static_map_order_sm::{StaticMapOrderPolicy, StaticMapOrderPersist};
     "static_map_record" => static_map_record_sm::{StaticMapRecordPolicy, StaticMapRecordPersist};
     "static_map_record_list" => static_map_record_list_sm::{StaticMapRecordListPolicy, StaticMapRecordListPersist};
+    "static_map_record_map" => static_map_record_map_sm::{StaticMapRecordMapPolicy, StaticMapRecordMapPersist};
     "static_map_returned" => static_map_returned_sm::{StaticMapReturnedPolicy, StaticMapReturnedPersist};
     "static_map_take" => static_map_take_sm::{StaticMapTakePolicy, StaticMapTakePersist};
     "static_list" => static_list_sm::{StaticListPolicy, StaticListPersist};

@@ -9232,8 +9232,12 @@ fn rust_keyed_value(node: &mut TypedExpr, ctx: &TypeCtx<'_>, function: &str) -> 
     lower_keyed_reads_for_rust(&mut key, ctx);
     rust_typed_key_literal(&mut key, &held);
     let (map_ty, key_ty) = (map.ty, key.ty);
-    // A map held at a key of another is the reference its map lends.
+    // A map held at a key of another is the reference its map lends; one a
+    // record held at a key holds in a field (docs/adr/0108, D13 item 2) is
+    // borrowed where the record holds it, the read of the record lowered
+    // first.
     if !rust_keyed_value(&mut map, ctx, "value") {
+        lower_keyed_reads_for_rust(&mut map, ctx);
         wrap_in_call(&mut map, "&", map_ty);
     }
     let (through, key) = match searched {

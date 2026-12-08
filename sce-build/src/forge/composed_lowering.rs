@@ -91,8 +91,9 @@ pub(crate) use python::{
 };
 pub(crate) use rust::{
     rust_bounded_list, rust_bytes_type, rust_case_ident, rust_case_view, rust_decimal_type,
-    rust_machine_keeps_inline, rust_machine_storage, rust_text_type, rust_union_member,
-    rust_union_tag_method, rust_unit_union_read, RUST_EMPTY_LIST, RUST_PORTABLE, RUST_STORAGE,
+    rust_empty_map, rust_machine_keeps_inline, rust_machine_storage, rust_map_type, rust_text_type,
+    rust_union_member, rust_union_tag_method, rust_unit_union_read, RUST_EMPTY_LIST, RUST_PORTABLE,
+    RUST_STORAGE,
 };
 pub(crate) use swift::{
     swift_case_ident, swift_case_read, swift_raise_checks, swift_union_member,
@@ -380,6 +381,48 @@ pub fn held_type(
         reference.alias = records.enum_name(within, &reference.alias)?;
     }
     Ok(held)
+}
+
+/// `ty`, written in the document of the record the statechart holds as
+/// `within`, with each record it names at any depth under the name the
+/// statechart holds it by ([`RecordEnv::record`]): the type a variable of the
+/// statechart would write. What a lowering reads that holds the map or the set
+/// of a record's field as it holds a map variable (docs/adr/0108, D13 item 2),
+/// whose key and value a statement names in the statechart's own scope. An
+/// enum is named as every walk names one, and a union by the alias of
+/// `within`'s document, which no map holds.
+pub fn statechart_type(
+    ty: &ValueType,
+    within: &str,
+    records: &dyn RecordEnv,
+) -> Result<ValueType, String> {
+    let part = |part: &ValueType| statechart_type(part, within, records).map(Box::new);
+    Ok(match ty {
+        ValueType::Record { alias } => ValueType::Record {
+            alias: records.record(Some(within), alias)?.alias.to_string(),
+        },
+        ValueType::Optional { elem } => ValueType::Optional { elem: part(elem)? },
+        ValueType::List { elem, max } => ValueType::List {
+            elem: part(elem)?,
+            max: max.clone(),
+        },
+        ValueType::Map { key, value, max } => ValueType::Map {
+            key: part(key)?,
+            value: part(value)?,
+            max: max.clone(),
+        },
+        ValueType::Set { key, max } => ValueType::Set {
+            key: part(key)?,
+            max: max.clone(),
+        },
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Union { .. }
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => ty.clone(),
+    })
 }
 
 /// The record or union whose document the aliases of a place's type are
@@ -799,7 +842,11 @@ pub trait ComposedSpelling {
     /// map of at most `max` entries from `key` to `value`, each the type the
     /// machine holds it in, or a set of `key` where `value` is `None`
     /// (docs/adr/0108, D13 item 2). `None` for a backend whose records hold
-    /// no map yet, which the walk refuses by name ([`machine_type`]).
+    /// no map yet, which the walk refuses by name ([`machine_type`]). A
+    /// backend that holds a map in a type of its own declares the field's as
+    /// it declares a map variable's, where its machine's types are declared,
+    /// so a record or an enum the map holds is held in its unit's type there
+    /// too (D6 item 4).
     fn map_type(&self, _key: &str, _value: Option<&str>, _max: u32) -> Option<String> {
         None
     }

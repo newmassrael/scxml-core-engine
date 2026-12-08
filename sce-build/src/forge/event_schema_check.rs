@@ -421,7 +421,10 @@ impl ComposedLowering {
             // each written in place where its map holds it (D12); a list of
             // texts in `BoundedList<SceString<N>, M>` (docs/adr/0086, section
             // 7.3); a list of records that hold a list in the `BoundedList` of
-            // the machine's own record (D13 item 1).
+            // the machine's own record (D13 item 1); a record that holds a map
+            // in the machine's own record, the field a `BoundedMap` declared
+            // as a map variable's is and seeded where the machine is built
+            // (D13 item 2).
             Language::Rust => Self {
                 unions: true,
                 records: true,
@@ -429,6 +432,7 @@ impl ComposedLowering {
                 map_values: true,
                 text_lists: true,
                 record_lists: true,
+                record_maps: true,
                 ..walks
             },
 
@@ -3207,25 +3211,36 @@ mod tests {
 
     /// docs/adr/0108, D13 item 2: a record that holds a map stands in a
     /// `record:R` variable and as the value of a map at any depth of a map held
-    /// at a key. Both pass the gate every route asks and the Interpreter's
-    /// lowering, and each generated lowering whose row holds none refuses
-    /// them by name, naming the section, as it refuses the import alone.
+    /// at a key. Both pass the gate every route asks, the Interpreter's
+    /// lowering and each generated lowering whose row holds one, and each
+    /// whose row holds none refuses them by name, naming the section, as it
+    /// refuses the import alone.
     #[test]
     fn a_record_that_holds_a_map_stands_in_two_places_where_the_row_holds_one() {
         use crate::generator::Language;
-        let unheld = || {
+        let rows = |holds: bool| {
             Language::ALL
                 .iter()
                 .map(|language| ComposedLowering::of(*language))
-                .filter(|lowering| !lowering.record_maps)
+                .filter(move |lowering| lowering.record_maps == holds)
         };
+        let unheld = || rows(false);
+        let holding = || {
+            [ComposedLowering::ANY_BACKEND, ComposedLowering::ECMASCRIPT]
+                .into_iter()
+                .chain(rows(true))
+        };
+        assert!(
+            rows(true).any(|lowering| lowering.name == "rust"),
+            "the Rust row holds a record that holds a map"
+        );
         for held in [
             "record:Hat",
             "map<uint32, record:Hat>[2]",
             "map<uint8, map<uint32, record:Hat>[2]>[2]",
         ] {
             let model = holding_hats(&[held]);
-            for lowering in [ComposedLowering::ANY_BACKEND, ComposedLowering::ECMASCRIPT] {
+            for lowering in holding() {
                 assert!(
                     first_unlowered_composed_use(&model, lowering).is_none(),
                     "{held} on {}",
@@ -3252,7 +3267,7 @@ mod tests {
         }
         // The import alone, which no variable names.
         let model = holding_hats(&[]);
-        for lowering in [ComposedLowering::ANY_BACKEND, ComposedLowering::ECMASCRIPT] {
+        for lowering in holding() {
             assert!(
                 first_unlowered_composed_use(&model, lowering).is_none(),
                 "{}",

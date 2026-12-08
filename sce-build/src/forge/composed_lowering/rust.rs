@@ -369,6 +369,36 @@ pub(crate) fn rust_bounded_list(elem: &str, max: u32) -> String {
     format!("{RUST_PORTABLE}::BoundedList<{elem}, {max}, {RUST_STORAGE}>")
 }
 
+/// The runtime's map of `key` and `value`, or its set of `key` where `value` is
+/// `None`, of the bound `bound`, a number or the name of a bound a function
+/// takes (docs/adr/0108, D8): one spelling for a machine's variable
+/// (`StaticTarget::map_type`), the map an adapter is lent, and a map or a set
+/// a field of the machine's own record holds (D13 item 2).
+pub(crate) fn rust_map_type(key: &str, value: Option<&str>, bound: &str) -> String {
+    match value {
+        Some(value) => {
+            format!("::sce_rust_runtime::BoundedMap<{key}, {value}, {bound}, {RUST_STORAGE}>")
+        }
+        None => format!("::sce_rust_runtime::BoundedSet<{key}, {bound}, {RUST_STORAGE}>"),
+    }
+}
+
+/// The seeds a Rust machine builds its maps from (docs/adr/0108, D8): a
+/// `MapSeeds` the machine's constructor declares under this name before its
+/// variables, drawn from the operating system with `std` and handed by the host
+/// without it (`rust/state_machine.rs.jinja2`), and from which every map a
+/// variable is, or a record variable holds, draws its own where it starts
+/// ([`rust_empty_map`]).
+const RUST_MAP_SEEDS: &str = "sce_map_seeds";
+
+/// The empty map or set a Rust machine starts one at, under the next of the
+/// seeds it draws where it is built ([`RUST_MAP_SEEDS`]): one spelling for a
+/// map variable and for a map or a set a field of a record variable holds
+/// (docs/adr/0108, D13 item 2), its type the place's.
+pub(crate) fn rust_empty_map() -> String {
+    format!("::sce_rust_runtime::FromSeed::from_seed({RUST_MAP_SEEDS}.draw())")
+}
+
 /// The type a Rust machine holds a text of at most `max` bytes in, every place
 /// alike (docs/adr/0086, section 7.4).
 pub(crate) fn rust_text_type(max: u32) -> String {
@@ -445,9 +475,10 @@ pub(crate) fn rust_saved_read(
                 max.max, max.min
             ))
         }
-        // No machine holds a map yet (docs/adr/0108, D10): the type the
-        // machine holds a value in refuses one by name before any read of it
-        // is written ([`machine_type`]), and its saved form lands with it.
+        // A map or a set a record's field holds (docs/adr/0108, D13 item 2)
+        // is written and read by the form its parts have in a saved state
+        // (`StaticRecordField::saved_map`), as a map variable is, and by no
+        // read spelled here.
         ValueType::Map { .. } | ValueType::Set { .. } => None,
         // A decimal is a value of one type the machine holds whole, read by
         // its own `SavedValue` as a number is (docs/adr/0162, D9).
@@ -881,6 +912,17 @@ impl ComposedSpelling for RustComposed<'_> {
     fn empty_list(&self, _ty: &str) -> Option<String> {
         Some(RUST_EMPTY_LIST.to_string())
     }
+    // The runtime's own map and set, their bound in their type, as a map
+    // variable's is ([`rust_map_type`]): a field of the machine's record that
+    // holds one is the type a variable of the same parts is.
+    fn map_type(&self, key: &str, value: Option<&str>, max: u32) -> Option<String> {
+        Some(rust_map_type(key, value, &max.to_string()))
+    }
+    // Empty under a seed of its own, drawn where the machine draws its
+    // variables' (docs/adr/0108, D8 and D13 item 2, [`rust_empty_map`]).
+    fn empty_map(&self, _ty: &str) -> Option<String> {
+        Some(rust_empty_map())
+    }
     // Each field named by its id, as the declaration and `record_of` name it.
     fn record_member(&self, id: &str) -> Option<String> {
         Some(id.to_string())
@@ -1104,7 +1146,8 @@ mod tests {
     /// composed value: a payload read at any depth, a list taken whole, a
     /// composed value sent (docs/adr/0086, sections 5 and 6), a union held
     /// (docs/adr/0092, section 7), a map or a set variable (docs/adr/0108,
-    /// "Order of work", step 5), and a map of a nested value (D12).
+    /// "Order of work", step 5), a map of a nested value (D12), and a record
+    /// that holds a map (D13 item 2).
     #[test]
     fn the_rust_row_lowers_every_composed_position_and_holds_a_union() {
         use crate::forge::event_schema_check::ComposedLowering;
@@ -1122,8 +1165,29 @@ mod tests {
                 map_orders: false,
                 text_lists: true,
                 record_lists: true,
-                record_maps: false,
+                record_maps: true,
             }
+        );
+    }
+
+    /// docs/adr/0108, D13 item 2: a map or a set a record's field holds is the
+    /// runtime's own, its bound in its type and its slots in the machine's
+    /// storage, as a map variable's is, and starts empty under the next seed
+    /// the machine draws where it is built.
+    #[test]
+    fn a_map_field_is_the_runtimes_map_and_starts_empty_under_a_drawn_seed() {
+        assert_eq!(
+            RUST.map_type("u8", Some("u16"), 2).as_deref(),
+            Some("::sce_rust_runtime::BoundedMap<u8, u16, 2, SceStorage>")
+        );
+        assert_eq!(
+            RUST.map_type("u8", None, 4).as_deref(),
+            Some("::sce_rust_runtime::BoundedSet<u8, 4, SceStorage>")
+        );
+        assert_eq!(
+            RUST.empty_map("::sce_rust_runtime::BoundedSet<u8, 4, SceStorage>")
+                .as_deref(),
+            Some("::sce_rust_runtime::FromSeed::from_seed(sce_map_seeds.draw())")
         );
     }
 
