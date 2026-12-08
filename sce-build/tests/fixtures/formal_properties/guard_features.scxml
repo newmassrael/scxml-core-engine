@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9 and ADR 0057: the features guard_post.scxml is written
+     against. `hasty` builds the post with a defect, a complaint to the gate
+     whenever it is kicked, so the properties of the deployment are judged of
+     the one that has it as well as of the one that does not, each way. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="feature-model" name="guard_features">
+  <sce:feature name="hasty"/>
+</scxml>

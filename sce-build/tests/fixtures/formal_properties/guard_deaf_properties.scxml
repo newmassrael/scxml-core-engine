@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9: what guard_deaf_deploy.yaml promises of its post, which
+     a judgement by composition refuses to judge: the post sends its gate an
+     event the gate takes by no transition. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="guard_deaf_properties">
+  <sce:deployment src="guard_deaf_deploy.yaml"/>
+  <sce:guarantee>
+    <sce:always req="DEAF-1" cond="!post.In('shut')"/>
+  </sce:guarantee>
+</scxml>

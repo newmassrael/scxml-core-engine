@@ -1,0 +1,1462 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! Properties of a deployment by composition (docs/adr/0214, D9): each
+//! machine judged alone by its own properties, and what one assumes of the
+//! events its peers send it discharged by what they guarantee of the events
+//! they send.
+//!
+//! An exploration of a deployment that writes `<sce:composed/>` searches no
+//! product. The properties of the deployment then name, for each machine, the
+//! properties it is judged alone by (`<sce:contract>`), and which guarantee
+//! of one machine discharges which assumption of another
+//! (`<sce:discharge>`); nothing is discharged that the document does not
+//! name. [`write`] writes:
+//!
+//! - **Each machine alone.** Its contract's properties, with each guarantee
+//!   of the deployment's properties that reads it after its own, over the
+//!   exploration it is judged alone with. A guarantee of the deployment
+//!   reads one machine, by its name; one that reads two is refused by name,
+//!   and is the product's to judge at a cutoff.
+//! - **Each discharge.** An assumption that is discharged is a condition
+//!   each event that comes meets (`<sce:always>`); a guarantee that
+//!   discharges it is a condition every observation of the sender meets
+//!   (`<sce:always>`) over what the sender sent alone. The module of the
+//!   discharges states, for each sender, that every set of sends the
+//!   guarantee admits holds no event the assumption excludes. An event is
+//!   read by its name, so the implication holds whatever data it carries,
+//!   and over any wire that forges nothing: one that reorders, drops or
+//!   repeats what it holds brings no event that was not sent.
+//! - **Each sender.** An assumption a discharge names is discharged for
+//!   every machine that sends its machine events: by the guarantee the
+//!   document names for the sender, or by the sender's document where it
+//!   makes no send the assumption excludes. A machine of the deployment
+//!   that binds the receiver and is no member is read by nothing, and the
+//!   assumption then stands discharged for no one.
+//!
+//! A circle of discharges is sound because each assumption is a safety
+//! property of the events that come and each guarantee holds until the
+//! assumption it stands under breaks (Abadi and Lamport 1995): an arrival
+//! changes no observation, so the first event that breaks an assumption was
+//! sent in a macrostep whose observation its sender's guarantee admits. The
+//! judgement holds each machine to ending every macrostep for that reason,
+//! and an assumption of progress (`<sce:recurs>`) is discharged by nothing.
+
+use std::collections::BTreeSet;
+
+use crate::ecmascript::parser::parse_expression;
+use crate::ecmascript::{Expr, ExprKind, UnaryOp};
+use crate::forge::model::{Property, PropertyForm};
+use crate::formal::document_model::{
+    event_value, is_tla_identifier, tla_string, Sent, TAKEN_MODULE_NAMES,
+};
+use crate::formal::FormalError;
+
+use super::deployment::{
+    call_of_no_machine, data_of_no_machine, unjudged, value_constants, Channel, Documents,
+    EVENT_OF_ONE_MACHINE,
+};
+use super::{write as write_alone, PropertiesModule};
+
+/// One machine of a deployment judged by composition.
+#[derive(Debug, Clone)]
+pub struct Composed {
+    /// The machine's name in the deployment.
+    pub name: String,
+    /// The documents it is judged alone with: its contract's, with each
+    /// guarantee of the deployment's properties that reads it after its own.
+    pub documents: super::Documents,
+    /// The module of those properties.
+    pub written: PropertiesModule,
+    /// The `sce:req` of each guarantee of the deployment's properties the
+    /// machine keeps, in document order.
+    pub placed: Vec<String>,
+}
+
+/// What holds the events one machine sends to an assumption of their
+/// receiver.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum By {
+    /// The guarantee `by` of the sender, as a discharge names it: the
+    /// invariant `obligation` of the module states that every set of sends
+    /// the guarantee admits holds no event the assumption excludes.
+    Guarantee { by: String, obligation: String },
+    /// The sender's document, which no discharge names a guarantee of: the
+    /// invariant `obligation` states that it makes no send the assumption
+    /// excludes.
+    Document { obligation: String },
+    /// Nothing, for the reason `why`.
+    Nothing { why: String },
+}
+
+/// One machine that sends the receiver of an assumption events.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sender {
+    /// The machine's name in the deployment.
+    pub name: String,
+    /// Its place among the members; none for a machine of the deployment
+    /// the exploration names no member for.
+    pub member: Option<usize>,
+    pub by: By,
+}
+
+/// One assumption a discharge names, and what holds each sender to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Discharged {
+    /// The `sce:req` token the assumption states.
+    pub req: String,
+    /// The place of the member that assumes it.
+    pub of: usize,
+    /// Each machine that sends that member events, the members in their
+    /// order and then the machines that are no member.
+    pub senders: Vec<Sender>,
+    /// The invariant that states the assumption excludes no event the
+    /// member's exploration gives that no member sends it: where it fails,
+    /// the assumption is still one of what is outside the deployment.
+    pub outside: String,
+}
+
+/// One guarantee of the deployment's properties and the member that keeps
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    /// The `sce:req` token it states.
+    pub req: String,
+    /// The form it is written in.
+    pub form: &'static str,
+    /// The place of the member it reads.
+    pub member: usize,
+}
+
+/// The properties of a deployment as its machines' own, and the module of
+/// the discharges between them.
+#[derive(Debug, Clone)]
+pub struct Composition {
+    /// Each member, in the order the exploration names them.
+    pub members: Vec<Composed>,
+    /// Each assumption a discharge names, in the order first named.
+    pub assumptions: Vec<Discharged>,
+    /// Each guarantee of the deployment's properties, in document order.
+    pub guarantees: Vec<Placed>,
+    /// The name of the module of the discharges, and its text.
+    pub module: String,
+    pub text: String,
+}
+
+/// The name of the specification the module of the discharges is run with:
+/// one state, of which each discharge is an invariant.
+const SPEC: &str = "DischargeSpec";
+
+impl Composition {
+    /// The configuration of a run of the module of the discharges checking
+    /// `invariant`. The module extends the value modules, whose parts a run
+    /// gives as every run of a machine's module does.
+    pub fn config(&self, invariant: &str) -> String {
+        format!(
+            "SPECIFICATION {SPEC}\n{}INVARIANT\n    {invariant}\nCHECK_DEADLOCK FALSE\n",
+            value_constants()
+        )
+    }
+}
+
+/// Why a guarantee that reads more than what its machine sent discharges
+/// nothing.
+const MORE_THAN_SENT: &str =
+    "it reads more than what the machine sent, and a guarantee that discharges an assumption \
+     is a condition over sent('<destination>', '<event>') alone: an assumption is of the \
+     events that come, and nothing else of the sender reaches its receiver";
+
+/// Why a guarantee that holds a send to the data its event carries
+/// discharges nothing.
+const SENT_WITH_DATA: &str =
+    "it holds a send to the data its event carries, and an assumption reads the event that \
+     comes by its name alone: a guarantee that discharges one is a condition over \
+     sent('<destination>', '<event>')";
+
+/// The sends a guarantee that discharges an assumption reads, each by where
+/// it goes and its event, into `read`; or why `expr`, its condition,
+/// discharges nothing. `machine` is the name the deployment gives the
+/// machine, which the condition may read it by.
+fn sends_alone(
+    expr: &Expr,
+    machine: &str,
+    read: &mut BTreeSet<(String, String)>,
+) -> Result<(), String> {
+    match &expr.kind {
+        ExprKind::Unary {
+            op: UnaryOp::Not,
+            operand,
+        } => sends_alone(operand, machine, read),
+        ExprKind::Logical { left, right, .. } => {
+            sends_alone(left, machine, read)?;
+            sends_alone(right, machine, read)
+        }
+        ExprKind::Bool(_) => Ok(()),
+        ExprKind::Call { callee, args } => {
+            let sent = match &callee.kind {
+                ExprKind::Ident(name) => name == "sent",
+                ExprKind::Member { object, property } => {
+                    property.text == "sent"
+                        && matches!(&object.kind, ExprKind::Ident(name) if name == machine)
+                }
+                _ => false,
+            };
+            match (sent, args.as_slice()) {
+                (
+                    true,
+                    [Expr {
+                        kind: ExprKind::Str(destination),
+                        ..
+                    }, Expr {
+                        kind: ExprKind::Str(event),
+                        ..
+                    }],
+                ) => {
+                    read.insert((destination.clone(), event.clone()));
+                    Ok(())
+                }
+                (true, _) => Err(SENT_WITH_DATA.to_string()),
+                (false, _) => Err(MORE_THAN_SENT.to_string()),
+            }
+        }
+        _ => Err(MORE_THAN_SENT.to_string()),
+    }
+}
+
+/// The member named `name` among `names`, by its place, into `read`; or
+/// that the exploration names no such member.
+fn member_read(name: &str, names: &[&str], read: &mut BTreeSet<usize>) -> Result<(), String> {
+    match names.iter().position(|known| *known == name) {
+        Some(at) => {
+            read.insert(at);
+            Ok(())
+        }
+        None => {
+            let known: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+            Err(format!(
+                "`{name}` is no member the exploration names, whose members are {}",
+                known.join(", ")
+            ))
+        }
+    }
+}
+
+/// The members a condition of a guarantee of the deployment reads, each by
+/// its place among `names`, into `read`; or why the condition reads what
+/// is of no machine. What else has no translation is the member's own
+/// translation's to refuse.
+fn machines_read(expr: &Expr, names: &[&str], read: &mut BTreeSet<usize>) -> Result<(), String> {
+    match &expr.kind {
+        ExprKind::Ident(name) => Err(data_of_no_machine(name)),
+        ExprKind::Member { object, .. } => match &object.kind {
+            ExprKind::Ident(name) if name == "_event" => Err(EVENT_OF_ONE_MACHINE.to_string()),
+            ExprKind::Ident(name) => member_read(name, names, read),
+            _ => Err(
+                "a member of what is no machine of the deployment, which has no translation"
+                    .to_string(),
+            ),
+        },
+        ExprKind::Call { callee, args } => {
+            match &callee.kind {
+                ExprKind::Ident(name) if name == "In" || name == "sent" => {
+                    return Err(call_of_no_machine(name));
+                }
+                ExprKind::Ident(name) if name == "previous" => {}
+                ExprKind::Member { object, property }
+                    if property.text == "In" || property.text == "sent" =>
+                {
+                    let ExprKind::Ident(name) = &object.kind else {
+                        return Err(format!(
+                            "a call of {}() on what is no machine of the deployment",
+                            property.text
+                        ));
+                    };
+                    member_read(name, names, read)?;
+                }
+                _ => {
+                    return Err(
+                        "a call other than <machine>.In(), <machine>.sent() and previous(), \
+                         which has no translation in a property of a deployment"
+                            .to_string(),
+                    );
+                }
+            }
+            // A state, where a send goes and its event are written as text
+            // and read nothing; the fields a send's data must have are
+            // conditions of their own.
+            for argument in args {
+                match &argument.kind {
+                    ExprKind::Str(_) => {}
+                    ExprKind::Object(fields) => {
+                        for (_, value) in fields {
+                            machines_read(value, names, read)?;
+                        }
+                    }
+                    _ => machines_read(argument, names, read)?,
+                }
+            }
+            Ok(())
+        }
+        ExprKind::Unary { operand, .. } => machines_read(operand, names, read),
+        ExprKind::Logical { left, right, .. } | ExprKind::Binary { left, right, .. } => {
+            machines_read(left, names, read)?;
+            machines_read(right, names, read)
+        }
+        ExprKind::Conditional {
+            condition,
+            consequent,
+            alternate,
+        } => {
+            machines_read(condition, names, read)?;
+            machines_read(consequent, names, read)?;
+            machines_read(alternate, names, read)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Each condition `form` holds, as the document writes it.
+fn conditions(form: &PropertyForm) -> Vec<&str> {
+    match form {
+        PropertyForm::Always { cond }
+        | PropertyForm::Step { cond }
+        | PropertyForm::Possible { cond } => vec![cond.as_str()],
+        PropertyForm::Recurs { cond, unless } => {
+            let mut written = vec![cond.as_str()];
+            written.extend(unless.as_deref());
+            written
+        }
+        PropertyForm::LeadsTo { from, to } => vec![from.as_str(), to.as_str()],
+    }
+}
+
+/// A send as an element of what a machine may send: where it goes, the
+/// processor it goes by, and its event by its name alone, which stands for
+/// the event with whatever data it carries.
+fn sent_value(sent: &Sent) -> String {
+    format!(
+        "[to |-> {}, via |-> {}, event |-> {}]",
+        tla_string(&sent.to),
+        tla_string(&sent.via),
+        event_value(&sent.event)
+    )
+}
+
+/// The set of `sends`, each as [`sent_value`] writes it.
+fn alphabet<'a>(sends: impl Iterator<Item = &'a Sent>) -> String {
+    let values: Vec<String> = sends.map(sent_value).collect();
+    format!("{{{}}}", values.join(", "))
+}
+
+/// Write `documents`' deployment as its machines judged alone and the
+/// discharges between them: each member's module, the member each guarantee
+/// of the deployment's properties is kept by, and the module that states
+/// each discharge the properties name.
+pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
+    let properties = &documents.properties.model;
+    let properties_label = documents.properties.path.display().to_string();
+    let members = &documents.members;
+    let names: Vec<&str> = members.iter().map(|member| member.name.as_str()).collect();
+    let mut refusals = unjudged(properties);
+    let mut refused = Vec::new();
+    let mut problems = Vec::new();
+
+    // The member each guarantee of the deployment reads: the one that keeps
+    // it alone.
+    let mut kept_by: Vec<Vec<&Property>> = vec![Vec::new(); members.len()];
+    let mut guarantees = Vec::with_capacity(properties.guarantees.len());
+    for property in &properties.guarantees {
+        let place = format!("`{}` (<sce:{}>)", property.req, property.form.element());
+        if matches!(property.form, PropertyForm::Possible { .. }) {
+            refusals.push(format!(
+                "{place}: a state that stays reachable, which has no translation by \
+                 composition: a machine judged alone is given every event its peers may send \
+                 it, so a state it reaches alone it may not reach among them; the product \
+                 judges it at a cutoff (docs/adr/0214, D9)"
+            ));
+            continue;
+        }
+        let mut read = BTreeSet::new();
+        let mut whole = true;
+        for source in conditions(&property.form) {
+            let trimmed = source.trim();
+            let checked = match parse_expression(trimmed) {
+                Ok(expr) => machines_read(&expr, &names, &mut read),
+                Err(refusal) => Err(format!("`{trimmed}`: {refusal}")),
+            };
+            if let Err(why) = checked {
+                refusals.push(format!("{place}: {why}"));
+                whole = false;
+            }
+        }
+        if !whole {
+            continue;
+        }
+        let read: Vec<usize> = read.into_iter().collect();
+        match read.as_slice() {
+            [] => refused.push(format!(
+                "{place}: its condition reads no machine of the deployment, so it passes for \
+                 nothing"
+            )),
+            [member] => {
+                kept_by[*member].push(property);
+                guarantees.push(Placed {
+                    req: property.req.clone(),
+                    form: property.form.element(),
+                    member: *member,
+                });
+            }
+            several => {
+                let named: Vec<String> = several
+                    .iter()
+                    .map(|at| format!("`{}`", names[*at]))
+                    .collect();
+                refusals.push(format!(
+                    "{place}: it reads the machines {}, and a property of what two machines \
+                     hold together has no translation by composition, which composes what each \
+                     machine keeps alone: the product judges it at a cutoff (docs/adr/0214, D9)",
+                    named.join(" and ")
+                ));
+            }
+        }
+    }
+
+    // Each member's own documents: its contract's where the properties name
+    // one, and properties that state nothing where they name none.
+    let mut alone = Vec::with_capacity(members.len());
+    for (at, member) in members.iter().enumerate() {
+        let mut own = match &member.contract {
+            Some(contract) => contract.clone(),
+            None => {
+                let mut own = member.documents.clone();
+                own.deployed_as = Some(member.name.clone());
+                own
+            }
+        };
+        for property in &kept_by[at] {
+            let stated = &own.properties.model;
+            let taken = stated
+                .assumptions
+                .iter()
+                .chain(&stated.guarantees)
+                .any(|known| known.req == property.req)
+                || stated
+                    .refinement
+                    .as_ref()
+                    .is_some_and(|refinement| refinement.req == property.req);
+            if taken {
+                problems.push(format!(
+                    "the guarantee `{}` reads the machine `{}`, whose own properties {} \
+                     state a property of that name",
+                    property.req,
+                    member.name,
+                    own.properties.path.display()
+                ));
+                continue;
+            }
+            own.properties.model.guarantees.push((*property).clone());
+        }
+        alone.push(own);
+    }
+    let module = format!("{}Discharge", properties.name);
+    if !is_tla_identifier(&module) || TAKEN_MODULE_NAMES.contains(&module.as_str()) {
+        problems.push(format!(
+            "the module of the discharges would be named `{module}`, after the properties \
+             document, which is no name a TLA+ module of the judge may have"
+        ));
+    }
+    if !problems.is_empty() {
+        return Err(FormalError::Declaration {
+            manifest: properties_label,
+            problems,
+        });
+    }
+    if !refusals.is_empty() {
+        return Err(FormalError::NoTranslation {
+            document: properties_label,
+            refusals,
+        });
+    }
+    if !refused.is_empty() {
+        return Err(FormalError::PropertyRefused {
+            document: properties_label,
+            refusals: refused,
+        });
+    }
+    let mut composed = Vec::with_capacity(members.len());
+    for (at, own) in alone.into_iter().enumerate() {
+        let written = write_alone(&own)?;
+        composed.push(Composed {
+            name: members[at].name.clone(),
+            documents: own,
+            written,
+            placed: kept_by[at]
+                .iter()
+                .map(|property| property.req.clone())
+                .collect(),
+        });
+    }
+
+    // What each member sends each other by the SCXML Event I/O Processor,
+    // which is what comes to the other off a wire. Judged alone, a machine is
+    // given what its peers send it by its own exploration, so that names
+    // each such event.
+    let sent_to = |from: usize, to: usize| -> Vec<&Sent> {
+        let target = format!("#{}", names[to]);
+        composed[from]
+            .written
+            .machine
+            .tables
+            .sends
+            .iter()
+            .filter(|sent| sent.via.is_empty() && sent.to == target)
+            .collect()
+    };
+    let mut problems = Vec::new();
+    let mut refusals = Vec::new();
+    for (from, sender) in members.iter().enumerate() {
+        for (to, receiver) in composed.iter().enumerate() {
+            let sends = sent_to(from, to);
+            if sends.is_empty() {
+                continue;
+            }
+            match sender.channels.get(&receiver.name) {
+                Some(Channel::Wire(_)) => {}
+                Some(Channel::Causal) => refusals.push(format!(
+                    "the member `{}` sends `#{}` by a binding that declares `delivery: \
+                     causal`, which has no translation until the causal group's model is \
+                     read (docs/adr/0214, D6)",
+                    names[from], names[to]
+                )),
+                None => problems.push(format!(
+                    "the member `{}` sends to `#{}`, and the deployment {} binds no \
+                     `#{}` for it: what the wire promises is its binding's",
+                    names[from],
+                    names[to],
+                    documents.deployment.display(),
+                    names[to]
+                )),
+            }
+            let statechart = &receiver.documents.machine.model;
+            let explored = &receiver.documents.exploration;
+            for sent in sends {
+                let taken = statechart.states.values().any(|state| {
+                    state.transitions.iter().any(|transition| {
+                        crate::event_descriptor::attribute_matches(&transition.event, &sent.event)
+                    })
+                });
+                if !taken {
+                    refusals.push(format!(
+                        "the member `{}` sends `{}` the event `{}`, which `{}` takes by \
+                         no transition: judged alone a machine is given the events of its \
+                         alphabet, so this one has no translation by composition \
+                         (docs/adr/0214, D9)",
+                        names[from], names[to], sent.event, names[to]
+                    ));
+                } else if !explored.model.outside.contains(&sent.event) {
+                    problems.push(format!(
+                        "the member `{}` sends `{}` the event `{}`, and the exploration \
+                         {} of `{}` gives none of it: judged alone, a machine is given what \
+                         its peers send it by its own exploration",
+                        names[from],
+                        names[to],
+                        sent.event,
+                        explored.path.display(),
+                        names[to]
+                    ));
+                }
+            }
+        }
+    }
+
+    // Each assumption a discharge names, and what holds each sender to it.
+    let mut assumptions: Vec<Discharged> = Vec::new();
+    let mut statements = String::new();
+    let position = |name: &str| names.iter().position(|known| *known == name);
+    for named in &properties.discharges {
+        let place = format!(
+            "the discharge of `{}` of `{}` by `{}` of `{}`",
+            named.assume, named.of, named.by, named.from
+        );
+        let (Some(of), Some(from)) = (position(&named.of), position(&named.from)) else {
+            problems.push(format!(
+                "{place}: each machine a discharge names is a member the exploration names"
+            ));
+            continue;
+        };
+        if assumptions
+            .iter()
+            .any(|known| known.of == of && known.req == named.assume)
+        {
+            continue;
+        }
+        let receiver = &composed[of];
+        let contract = &receiver.written.contract;
+        let Some((_, assumed)) = contract
+            .assumed
+            .iter()
+            .find(|(req, _)| *req == named.assume)
+        else {
+            if contract.recurring.contains(&named.assume) {
+                refusals.push(format!(
+                    "{place}: `{}` is an event that keeps coming (<sce:recurs>), which no \
+                     guarantee discharges: progress is discharged in no circle of assumptions, \
+                     and over a wire needs the wire's fairness named (docs/adr/0214, D9)",
+                    named.assume
+                ));
+            } else {
+                problems.push(format!(
+                    "{place}: the properties {} of `{}` assume no `{}`",
+                    receiver.documents.properties.path.display(),
+                    named.of,
+                    named.assume
+                ));
+            }
+            continue;
+        };
+        let number = assumptions.len() + 1;
+        let target = format!("#{}", names[of]);
+        statements.push_str(&format!(
+            "\\* `{}` of `{}`: the condition each event that comes to it meets.\n\
+             Assumed{number}(e) == {assumed}\n\n",
+            named.assume, names[of]
+        ));
+        let mut wired: BTreeSet<&str> = BTreeSet::new();
+        let mut senders = Vec::new();
+        for (sender, peer) in composed.iter().enumerate() {
+            let sends = sent_to(sender, of);
+            let stated = properties.discharges.iter().find(|other| {
+                other.assume == named.assume && other.of == named.of && other.from == peer.name
+            });
+            if sends.is_empty() {
+                if let Some(other) = stated {
+                    problems.push(format!(
+                        "the discharge of `{}` of `{}` by `{}` of `{}`: `{}` sends \
+                         `{}` no event by the SCXML Event I/O Processor, so the guarantee \
+                         discharges nothing",
+                        other.assume, other.of, other.by, other.from, other.from, other.of
+                    ));
+                }
+                continue;
+            }
+            wired.extend(sends.iter().map(|sent| sent.event.as_str()));
+            let suffix = format!("{number}x{}", sender + 1);
+            let by = match stated {
+                Some(other) => match discharging(peer, &other.by, &target, &suffix, number) {
+                    Ok(text) => {
+                        statements.push_str(&text);
+                        By::Guarantee {
+                            by: other.by.clone(),
+                            obligation: format!("Discharge{suffix}"),
+                        }
+                    }
+                    Err(Undischarged::Untranslated(why)) => {
+                        refusals.push(format!(
+                            "the discharge of `{}` of `{}` by `{}` of `{}`: {why}",
+                            other.assume, other.of, other.by, other.from
+                        ));
+                        continue;
+                    }
+                    Err(Undischarged::Undeclared(why)) => {
+                        problems.push(format!(
+                            "the discharge of `{}` of `{}` by `{}` of `{}`: {why}",
+                            other.assume, other.of, other.by, other.from
+                        ));
+                        continue;
+                    }
+                },
+                None => {
+                    statements.push_str(&format!(
+                        "\\* What `{}` sends `{}`, which no discharge names a guarantee \
+                         for:\n\\* its document makes no send the assumption excludes.\n\
+                         Alphabet{suffix} == {}\n\n\
+                         Silent{suffix} == \\A p_c \\in Alphabet{suffix} : \
+                         Assumed{number}(p_c.event)\n\n",
+                        names[sender],
+                        names[of],
+                        alphabet(sends.iter().copied())
+                    ));
+                    By::Document {
+                        obligation: format!("Silent{suffix}"),
+                    }
+                }
+            };
+            senders.push(Sender {
+                name: peer.name.clone(),
+                member: Some(sender),
+                by,
+            });
+        }
+        for binder in &members[of].bound_by {
+            if position(binder).is_none() {
+                senders.push(Sender {
+                    name: binder.clone(),
+                    member: None,
+                    by: By::Nothing {
+                        why: format!(
+                            "the machine `{binder}` of the deployment binds `{}` and is no \
+                             member the exploration names, so what it sends `{}` is read by \
+                             nothing",
+                            names[of], names[of]
+                        ),
+                    },
+                });
+            }
+        }
+        let outside: Vec<String> = receiver
+            .documents
+            .exploration
+            .model
+            .outside
+            .iter()
+            .filter(|event| !wired.contains(event.as_str()))
+            .map(|event| event_value(event))
+            .collect();
+        statements.push_str(&format!(
+            "\\* The events the exploration of `{}` gives that no member sends it: where\n\
+             \\* the assumption excludes one, it is still one of what is outside the\n\
+             \\* deployment.\n\
+             Outside{number} == \\A p_e \\in {{{}}} : Assumed{number}(p_e)\n\n",
+            names[of],
+            outside.join(", ")
+        ));
+        assumptions.push(Discharged {
+            req: named.assume.clone(),
+            of,
+            senders,
+            outside: format!("Outside{number}"),
+        });
+    }
+    if !problems.is_empty() {
+        return Err(FormalError::Declaration {
+            manifest: properties_label,
+            problems,
+        });
+    }
+    if !refusals.is_empty() {
+        return Err(FormalError::NoTranslation {
+            document: properties_label,
+            refusals,
+        });
+    }
+
+    let mut text = format!("---- MODULE {module} ----\n");
+    for comment in [
+        format!(
+            "\\* The discharges of the properties {properties_label} of the deployment {}",
+            documents.deployment.display()
+        ),
+        "\\* (docs/adr/0214, D9), written by `sce-codegen formal properties`:".to_string(),
+        "\\* regenerate it, never edit it.".to_string(),
+        "\\* Each discharge states that every set of sends a guarantee of the sender".to_string(),
+        "\\* admits holds no event the assumption of the receiver excludes. An event is"
+            .to_string(),
+        "\\* read by its name, so a send stands for its event with whatever data it".to_string(),
+        "\\* carries. The module has one state, of which each discharge is an invariant."
+            .to_string(),
+    ] {
+        text.push_str(&comment);
+        text.push('\n');
+    }
+    text.push_str(&format!(
+        "EXTENDS Effects\n\n\
+         VARIABLE sce_checked\n\n\
+         DischargeInit == sce_checked = TRUE\n\n\
+         DischargeNext == UNCHANGED sce_checked\n\n\
+         {SPEC} == DischargeInit /\\ [][DischargeNext]_sce_checked\n\n"
+    ));
+    text.push_str(&statements);
+    text.push_str("====\n");
+    Ok(Composition {
+        members: composed,
+        assumptions,
+        guarantees,
+        module,
+        text,
+    })
+}
+
+/// Why a discharge the properties name is not written.
+enum Undischarged {
+    /// What it names has no translation.
+    Untranslated(String),
+    /// What it names is not as the documents declare.
+    Undeclared(String),
+}
+
+/// The statements of the discharge numbered `suffix` of the assumption
+/// numbered `number`: what `sender` may send, its guarantee `by` over a
+/// set of sends, and that every set the guarantee admits holds no event to
+/// `target` the assumption excludes.
+fn discharging(
+    sender: &Composed,
+    by: &str,
+    target: &str,
+    suffix: &str,
+    number: usize,
+) -> Result<String, Undischarged> {
+    let stated = &sender.documents.properties.model;
+    let Some((_, kept)) = sender
+        .written
+        .contract
+        .kept
+        .iter()
+        .find(|(req, _)| req == by)
+    else {
+        return Err(
+            match stated.guarantees.iter().find(|known| known.req == by) {
+                Some(other) => Undischarged::Untranslated(format!(
+                    "`{by}` is written as <sce:{}>, and a guarantee that discharges an \
+                     assumption is an <sce:always>, which every observation meets, the first \
+                     too",
+                    other.form.element()
+                )),
+                None => Undischarged::Undeclared(format!(
+                    "the properties {} of `{}` guarantee no `{by}`",
+                    sender.documents.properties.path.display(),
+                    sender.name
+                )),
+            },
+        );
+    };
+    let cond = stated
+        .guarantees
+        .iter()
+        .find_map(|known| match &known.form {
+            PropertyForm::Always { cond } if known.req == by => Some(cond.as_str()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let mut read = BTreeSet::new();
+    let checked = match parse_expression(cond.trim()) {
+        Ok(expr) => sends_alone(&expr, &sender.name, &mut read),
+        Err(refusal) => Err(refusal.to_string()),
+    };
+    if let Err(why) = checked {
+        return Err(Undischarged::Untranslated(format!("`{by}`: {why}")));
+    }
+    // What the guarantee is judged over: each send it reads, and each send
+    // to the receiver, which the assumption is held to.
+    let sends = sender.written.machine.tables.sends.iter().filter(|sent| {
+        sent.destination() == target
+            || read.iter().any(|(destination, event)| {
+                sent.destination() == destination && sent.event == *event
+            })
+    });
+    Ok(format!(
+        "\\* What `{}` sends that `{by}` reads or that goes to `{target}`, and `{by}`\n\
+         \\* over a set of sends: whatever it admits holds no event the assumption\n\
+         \\* excludes.\n\
+         Alphabet{suffix} == {}\n\n\
+         Kept{suffix}(obs) == {kept}\n\n\
+         Discharge{suffix} ==\n    \
+         \\A p_sent \\in SUBSET Alphabet{suffix} :\n        \
+         Kept{suffix}([sent |-> p_sent]) =>\n            \
+         (\\A p_c \\in p_sent :\n                \
+         (p_c.to = {} /\\ p_c.via = \"\") => Assumed{number}(p_c.event))\n\n",
+        sender.name,
+        alphabet(sends),
+        tla_string(target)
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::*;
+    use crate::forge::model::{ForgeDocument, PropertiesModel};
+    use crate::formal::document_model::Reading;
+    use crate::formal::properties::{read_subject, Subject};
+
+    /// A document of the fixture the properties judge is run on.
+    fn fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/formal_properties")
+            .join(name)
+    }
+
+    /// The documents of the deployment `properties` are of, read with
+    /// `exploration`.
+    fn read(properties: &str, exploration: &str) -> Documents {
+        match read_subject(
+            &fixture(properties),
+            &fixture(exploration),
+            Reading::default(),
+        ) {
+            Ok(Subject::Deployment(documents)) => *documents,
+            other => panic!(
+                "the documents of a deployment, and not {:?}",
+                other.map(|_| "those of one machine")
+            ),
+        }
+    }
+
+    /// The yard's properties, read with `exploration`.
+    fn yard(exploration: &str) -> Documents {
+        read("guard_properties.scxml", exploration)
+    }
+
+    /// A properties document named `name` whose body is `body`.
+    fn properties(name: &str, body: &str) -> (String, PropertiesModel) {
+        let text = format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="properties"
+                name="{name}">
+            {body}
+            </scxml>"#
+        );
+        let parsed = crate::forge::parser::parse_forge_with_imports(
+            &text,
+            crate::DocumentLabel::symmetric(name),
+        )
+        .expect("the document parses")
+        .expect("a forge document")
+        .document;
+        let ForgeDocument::Properties(model) = parsed else {
+            panic!("a properties document");
+        };
+        (text, model)
+    }
+
+    const CONTRACTS: &str = r#"<sce:deployment src="guard_deploy.yaml"/>
+        <sce:contract machine="post" properties="guard_post_properties.scxml"/>
+        <sce:contract machine="gate" properties="guard_gate_properties.scxml"/>"#;
+
+    const DISCHARGES: &str = r#"<sce:discharge assume="POST-ENV-1" of="post" by="GATE-1" from="gate"/>
+        <sce:discharge assume="GATE-ENV-1" of="gate" by="POST-1" from="post"/>"#;
+
+    /// The yard judged by composition, its properties stating `body` after
+    /// the two contracts.
+    fn argued(body: &str) -> Documents {
+        let mut documents = yard("guard_composed_exploration.scxml");
+        let (text, model) = properties("guard_properties", &format!("{CONTRACTS}{body}"));
+        documents.properties.model = model;
+        documents.properties.text = text;
+        documents
+    }
+
+    /// The yard judged by composition with the two discharges, its
+    /// properties guaranteeing `guarantees`.
+    fn guaranteeing(guarantees: &str) -> Documents {
+        argued(&format!(
+            "{DISCHARGES}<sce:guarantee>{guarantees}</sce:guarantee>"
+        ))
+    }
+
+    /// The yard judged by composition, the member at `member` judged alone
+    /// by a contract of the machine `machine` that states `body`.
+    fn contracted(member: usize, machine: &str, body: &str) -> Documents {
+        let mut documents = yard("guard_composed_exploration.scxml");
+        let (text, model) = properties(
+            "guard_contract",
+            &format!(r#"<sce:machine src="{machine}"/>{body}"#),
+        );
+        let contract = documents.members[member]
+            .contract
+            .as_mut()
+            .expect("the member's contract");
+        contract.properties.model = model;
+        contract.properties.text = text;
+        documents
+    }
+
+    fn untranslated(documents: &Documents) -> Vec<String> {
+        match write(documents) {
+            Err(FormalError::NoTranslation { refusals, .. }) => refusals,
+            other => panic!(
+                "no translation, and not {:?}",
+                other.map(|_| "a composition")
+            ),
+        }
+    }
+
+    fn undeclared(documents: &Documents) -> Vec<String> {
+        match write(documents) {
+            Err(FormalError::Declaration { problems, .. }) => problems,
+            other => panic!(
+                "a declaration's problems, and not {:?}",
+                other.map(|_| "a composition")
+            ),
+        }
+    }
+
+    /// docs/adr/0214, D9: composed, each member is written as the module it
+    /// is judged alone by, its contract's properties with each guarantee of
+    /// the deployment that reads it after them, read by the name the
+    /// deployment gives it; a member the properties name no contract for is
+    /// written with what reads it alone. Turns red if a guarantee of the
+    /// deployment is placed on another machine than the one it reads, or on
+    /// none, a contract's own properties are dropped or follow the
+    /// deployment's, or a machine is no longer read by its name.
+    #[test]
+    fn each_guarantee_of_a_deployment_is_kept_by_the_machine_it_reads() {
+        let written = write(&yard("guard_composed_exploration.scxml")).expect("a composition");
+        let members: Vec<(&str, Vec<&str>, Vec<&str>, Vec<&str>)> = written
+            .members
+            .iter()
+            .map(|member| {
+                (
+                    member.name.as_str(),
+                    member
+                        .written
+                        .assumptions
+                        .iter()
+                        .map(String::as_str)
+                        .collect(),
+                    member
+                        .written
+                        .guarantees
+                        .iter()
+                        .map(|guarantee| guarantee.req.as_str())
+                        .collect(),
+                    member.placed.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            members,
+            [
+                (
+                    "post",
+                    vec!["POST-ENV-1"],
+                    vec!["POST-1", "GUARD-1"],
+                    vec!["GUARD-1"]
+                ),
+                (
+                    "gate",
+                    vec!["GATE-ENV-1"],
+                    vec!["GATE-1", "GUARD-2"],
+                    vec!["GUARD-2"]
+                ),
+                ("bell", vec![], vec![], vec![]),
+            ]
+        );
+        assert_eq!(
+            written.guarantees,
+            [
+                Placed {
+                    req: "GUARD-1".to_string(),
+                    form: "always",
+                    member: 0
+                },
+                Placed {
+                    req: "GUARD-2".to_string(),
+                    form: "always",
+                    member: 1
+                },
+            ]
+        );
+        // The post's module states the deployment's guarantee of the post's
+        // own observation.
+        let post = &written.members[0].written.text;
+        let stated = post
+            .split("\\* GUARD-1\nGuarantee2 ==\n")
+            .nth(1)
+            .and_then(|after| after.lines().next())
+            .unwrap_or_else(|| panic!("no GUARD-1 as the second guarantee in\n{post}"));
+        assert!(
+            stated.contains("\"shut\" \\in obs.conf") && !stated.contains("post"),
+            "{stated}"
+        );
+    }
+
+    /// docs/adr/0214, D9: the module of the discharges states, for each
+    /// assumption a discharge names, the condition each event that comes
+    /// meets; for each sender a discharge names a guarantee of, what it may
+    /// send, the guarantee over a set of sends, and that every set the
+    /// guarantee admits holds no event to the receiver the assumption
+    /// excludes; for a sender no discharge names a guarantee of, that its
+    /// document makes no such send; and that the assumption excludes no
+    /// event its machine's exploration gives that no member sends. Turns
+    /// red if a discharge is stated of another sender or another
+    /// assumption, the guarantee is read of more than a set of sends, the
+    /// bell is left out of what holds the gate's assumption, or an event a
+    /// member sends is still counted as one from outside the deployment.
+    #[test]
+    fn each_discharge_is_an_implication_over_what_the_sender_may_send() {
+        let written = write(&yard("guard_composed_exploration.scxml")).expect("a composition");
+        let guarantee = |by: &str, obligation: &str| By::Guarantee {
+            by: by.to_string(),
+            obligation: obligation.to_string(),
+        };
+        assert_eq!(
+            written.assumptions,
+            [
+                Discharged {
+                    req: "POST-ENV-1".to_string(),
+                    of: 0,
+                    senders: vec![Sender {
+                        name: "gate".to_string(),
+                        member: Some(1),
+                        by: guarantee("GATE-1", "Discharge1x2"),
+                    }],
+                    outside: "Outside1".to_string(),
+                },
+                Discharged {
+                    req: "GATE-ENV-1".to_string(),
+                    of: 1,
+                    senders: vec![
+                        Sender {
+                            name: "post".to_string(),
+                            member: Some(0),
+                            by: guarantee("POST-1", "Discharge2x1"),
+                        },
+                        Sender {
+                            name: "bell".to_string(),
+                            member: Some(2),
+                            by: By::Document {
+                                obligation: "Silent2x3".to_string(),
+                            },
+                        },
+                    ],
+                    outside: "Outside2".to_string(),
+                },
+            ]
+        );
+        assert_eq!(written.module, "guard_propertiesDischarge");
+        let text = &written.text;
+        assert!(
+            text.starts_with("---- MODULE guard_propertiesDischarge ----\n")
+                && text.ends_with("====\n"),
+            "{text}"
+        );
+        for expected in [
+            "EXTENDS Effects\n\nVARIABLE sce_checked\n\nDischargeInit == sce_checked = TRUE\n\n\
+             DischargeNext == UNCHANGED sce_checked\n\n\
+             DischargeSpec == DischargeInit /\\ [][DischargeNext]_sce_checked\n\n",
+            "Alphabet1x2 == {[to |-> \"#post\", via |-> \"\", event |-> \
+             Variant(\"Ev_post_2erevoke\", UNIT)]}\n",
+            "Discharge1x2 ==\n    \\A p_sent \\in SUBSET Alphabet1x2 :\n        \
+             Kept1x2([sent |-> p_sent]) =>\n            (\\A p_c \\in p_sent :\n                \
+             (p_c.to = \"#post\" /\\ p_c.via = \"\") => Assumed1(p_c.event))\n",
+            "Alphabet2x1 == {[to |-> \"#gate\", via |-> \"\", event |-> \
+             Variant(\"Ev_gate_2ecomplaint\", UNIT)]}\n",
+            "Discharge2x1 ==\n    \\A p_sent \\in SUBSET Alphabet2x1 :\n        \
+             Kept2x1([sent |-> p_sent]) =>\n            (\\A p_c \\in p_sent :\n                \
+             (p_c.to = \"#gate\" /\\ p_c.via = \"\") => Assumed2(p_c.event))\n",
+            "Alphabet2x3 == {[to |-> \"#gate\", via |-> \"\", event |-> \
+             Variant(\"Ev_gate_2echecked\", UNIT)]}\n",
+            "Silent2x3 == \\A p_c \\in Alphabet2x3 : Assumed2(p_c.event)\n",
+            "Outside1 == \\A p_e \\in {Variant(\"Ev_post_2ekicked\", UNIT)} : Assumed1(p_e)\n",
+            "Outside2 == \\A p_e \\in {} : Assumed2(p_e)\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        let line = |starts: &str| {
+            text.lines()
+                .find(|line| line.starts_with(starts))
+                .unwrap_or_else(|| panic!("no line that starts {starts:?} in\n{text}"))
+        };
+        // The assumption reads the event that comes by its name, and the
+        // guarantee what a set of sends holds, by the tag of each event.
+        let assumed = line("Assumed1(e) == ");
+        assert!(
+            assumed.contains("Variant(VariantTag(e), UNIT) # Variant(\"Ev_post_2erevoke\", UNIT)"),
+            "{assumed}"
+        );
+        let kept = line("Kept2x1(obs) == ");
+        assert!(
+            kept.contains(" \\in obs.sent : ")
+                && kept.contains("VariantTag(")
+                && kept.contains("\"Ev_gate_2ecomplaint\"")
+                && !kept.contains("obs.conf")
+                && !kept.contains("obs.data"),
+            "{kept}"
+        );
+        let config = written.config("Discharge2x1");
+        assert!(
+            config.starts_with("SPECIFICATION DischargeSpec\n")
+                && config.ends_with("INVARIANT\n    Discharge2x1\nCHECK_DEADLOCK FALSE\n"),
+            "{config}"
+        );
+    }
+
+    /// docs/adr/0214, D9: an assumption a discharge names is held to every
+    /// machine of the deployment that binds its machine, a member or not: a
+    /// machine the exploration names no member for is read by nothing, and
+    /// the assumption stands discharged for no one. Turns red if a machine
+    /// that binds the receiver and is no member is passed over.
+    #[test]
+    fn a_machine_that_is_no_member_discharges_nothing() {
+        let written = write(&yard("guard_composed_pair_exploration.scxml")).expect("a composition");
+        let gate = &written.assumptions[1];
+        assert_eq!(gate.req, "GATE-ENV-1");
+        let senders: Vec<(&str, Option<usize>)> = gate
+            .senders
+            .iter()
+            .map(|sender| (sender.name.as_str(), sender.member))
+            .collect();
+        assert_eq!(senders, [("post", Some(0)), ("bell", None)]);
+        assert_eq!(
+            gate.senders[1].by,
+            By::Nothing {
+                why: "the machine `bell` of the deployment binds `gate` and is no member the \
+                      exploration names, so what it sends `gate` is read by nothing"
+                    .to_string()
+            }
+        );
+        // Nothing binds the post but the gate.
+        assert_eq!(written.assumptions[0].senders.len(), 1);
+    }
+
+    /// docs/adr/0214, D9: what a guarantee of a deployment cannot say by
+    /// composition is refused by name. Turns red if a guarantee that reads
+    /// two machines is placed on one of them, a state that stays reachable
+    /// is judged of a machine alone, a name is read of no machine or of a
+    /// machine that is no member, an assumption is taken on the
+    /// deployment's own properties, a condition that reads no machine
+    /// passes for nothing, or a guarantee takes the name of one its machine
+    /// states.
+    #[test]
+    fn what_composition_cannot_say_of_a_deployment_is_refused_by_name() {
+        let always = |cond: &str| format!(r#"<sce:always req="GUARD-1" cond="{cond}"/>"#);
+        let place = "`GUARD-1` (<sce:always>)";
+        for (guarantees, refusal) in [
+            (
+                always("!(post.In('shut') &amp;&amp; gate.In('closed'))"),
+                format!(
+                    "{place}: it reads the machines `post` and `gate`, and a property of what \
+                     two machines hold together has no translation by composition, which \
+                     composes what each machine keeps alone: the product judges it at a cutoff \
+                     (docs/adr/0214, D9)"
+                ),
+            ),
+            (
+                r#"<sce:possible req="GUARD-3" cond="post.In('standing')"/>"#.to_string(),
+                "`GUARD-3` (<sce:possible>): a state that stays reachable, which has no \
+                 translation by composition: a machine judged alone is given every event its \
+                 peers may send it, so a state it reaches alone it may not reach among them; the \
+                 product judges it at a cutoff (docs/adr/0214, D9)"
+                    .to_string(),
+            ),
+            (
+                always("!In('shut')"),
+                format!("{place}: {}", call_of_no_machine("In")),
+            ),
+            (
+                always("reason &lt; 2"),
+                format!("{place}: {}", data_of_no_machine("reason")),
+            ),
+            (
+                always("!tower.In('shut')"),
+                format!(
+                    "{place}: `tower` is no member the exploration names, whose members are \
+                     `post`, `gate`, `bell`"
+                ),
+            ),
+            (
+                always("_event.name != 'post.revoke'"),
+                format!("{place}: {EVENT_OF_ONE_MACHINE}"),
+            ),
+        ] {
+            let refusals = untranslated(&guaranteeing(&guarantees));
+            assert!(
+                refusals.contains(&refusal),
+                "missing {refusal:?} in {refusals:?}"
+            );
+        }
+        let assumed = untranslated(&argued(&format!(
+            r#"{DISCHARGES}<sce:assume><sce:always req="GUARD-ENV-1"
+                cond="_event.name != 'post.revoke'"/></sce:assume>
+            <sce:guarantee>{}</sce:guarantee>"#,
+            always("!post.In('shut')")
+        )));
+        assert!(
+            assumed.iter().any(
+                |refusal| refusal.starts_with("<sce:assume> on the properties of a deployment")
+            ),
+            "{assumed:?}"
+        );
+        match write(&guaranteeing(&always("1 &lt; 2"))) {
+            Err(FormalError::PropertyRefused { refusals, .. }) => assert_eq!(
+                refusals,
+                [format!(
+                    "{place}: its condition reads no machine of the deployment, so it passes \
+                     for nothing"
+                )]
+            ),
+            other => panic!(
+                "a property refused, and not {:?}",
+                other.map(|_| "a composition")
+            ),
+        }
+        let taken = undeclared(&guaranteeing(
+            r#"<sce:always req="POST-1" cond="!post.In('shut')"/>"#,
+        ));
+        assert_eq!(taken.len(), 1, "{taken:?}");
+        assert!(
+            taken[0].starts_with(
+                "the guarantee `POST-1` reads the machine `post`, whose own properties "
+            ) && taken[0].ends_with("guard_post_properties.scxml state a property of that name"),
+            "{taken:?}"
+        );
+        let mut unnamed = yard("guard_composed_exploration.scxml");
+        unnamed.properties.model.name = "guard-properties".to_string();
+        assert_eq!(
+            undeclared(&unnamed),
+            [
+                "the module of the discharges would be named `guard-propertiesDischarge`, after \
+              the properties document, which is no name a TLA+ module of the judge may have"
+            ]
+        );
+    }
+
+    /// docs/adr/0214, D9: a discharge names an assumption of the event that
+    /// comes and a guarantee over what its machine sent alone, each as the
+    /// two contracts state them. Turns red if an event that keeps coming is
+    /// discharged, a guarantee that reads a state or the data a send
+    /// carries, or one of another form, is taken to discharge, a name
+    /// neither contract states is passed over, or a machine that sends the
+    /// receiver nothing is said to discharge.
+    #[test]
+    fn a_discharge_is_of_an_assumption_and_a_guarantee_that_can_be_composed() {
+        let of_post = "the discharge of `POST-ENV-1` of `post` by `GATE-1` of `gate`";
+        let stated = |body: &str| {
+            format!(
+                r#"<sce:assume><sce:always req="GATE-ENV-1"
+                    cond="_event.name != 'gate.complaint'"/></sce:assume>
+                <sce:guarantee>{body}</sce:guarantee>"#
+            )
+        };
+        for (guarantee, why) in [
+            (
+                r#"<sce:always req="GATE-1" cond="!sent('#post', 'post.revoke') || In('open')"/>"#,
+                format!("`GATE-1`: {MORE_THAN_SENT}"),
+            ),
+            (
+                r#"<sce:always req="GATE-1" cond="!sent('#post', 'post.revoke', {reason: 1})"/>"#,
+                format!("`GATE-1`: {SENT_WITH_DATA}"),
+            ),
+            (
+                r#"<sce:step req="GATE-1" cond="complaints &gt;= previous(complaints)"/>"#,
+                "`GATE-1` is written as <sce:step>, and a guarantee that discharges an \
+                 assumption is an <sce:always>, which every observation meets, the first too"
+                    .to_string(),
+            ),
+        ] {
+            let refusals = untranslated(&contracted(1, "guard_gate.scxml", &stated(guarantee)));
+            assert_eq!(refusals, [format!("{of_post}: {why}")]);
+        }
+        let recurring = contracted(
+            0,
+            "guard_post.scxml",
+            r#"<sce:assume><sce:recurs req="POST-ENV-1" cond="_event.name == 'post.kicked'"/>
+            </sce:assume>
+            <sce:guarantee>
+                <sce:always req="POST-1" cond="!sent('#gate', 'gate.complaint')"/>
+            </sce:guarantee>"#,
+        );
+        assert_eq!(
+            untranslated(&recurring),
+            [format!(
+                "{of_post}: `POST-ENV-1` is an event that keeps coming (<sce:recurs>), which no \
+                 guarantee discharges: progress is discharged in no circle of assumptions, and \
+                 over a wire needs the wire's fairness named (docs/adr/0214, D9)"
+            )]
+        );
+
+        let guarantee = r#"<sce:guarantee><sce:always req="GUARD-1" cond="!post.In('shut')"/>
+            </sce:guarantee>"#;
+        let unknown = undeclared(&argued(&format!(
+            r#"<sce:discharge assume="POST-ENV-9" of="post" by="GATE-1" from="gate"/>
+            <sce:discharge assume="GATE-ENV-1" of="gate" by="POST-9" from="post"/>{guarantee}"#
+        )));
+        assert_eq!(unknown.len(), 2, "{unknown:?}");
+        assert!(
+            unknown[0].starts_with(
+                "the discharge of `POST-ENV-9` of `post` by `GATE-1` of `gate`: the properties "
+            ) && unknown[0]
+                .ends_with("guard_post_properties.scxml of `post` assume no `POST-ENV-9`"),
+            "{unknown:?}"
+        );
+        assert!(
+            unknown[1].starts_with(
+                "the discharge of `GATE-ENV-1` of `gate` by `POST-9` of `post`: the properties "
+            ) && unknown[1]
+                .ends_with("guard_post_properties.scxml of `post` guarantee no `POST-9`"),
+            "{unknown:?}"
+        );
+        // The bell sends the post nothing: a guarantee of it discharges
+        // nothing of the post's.
+        let silent = undeclared(&argued(&format!(
+            r#"<sce:contract machine="bell" properties="guard_gate_properties.scxml"/>
+            <sce:discharge assume="POST-ENV-1" of="post" by="GATE-1" from="gate"/>
+            <sce:discharge assume="POST-ENV-1" of="post" by="BELL-1" from="bell"/>{guarantee}"#
+        )));
+        assert_eq!(
+            silent,
+            [
+                "the discharge of `POST-ENV-1` of `post` by `BELL-1` of `bell`: `bell` sends \
+              `post` no event by the SCXML Event I/O Processor, so the guarantee discharges \
+              nothing"
+            ]
+        );
+    }
+
+    /// docs/adr/0214, D9: judged alone, a machine is given what its peers
+    /// send it by its own exploration, over the wire its sender's binding
+    /// declares. Turns red if an event a member sends is passed over where
+    /// its receiver's exploration gives none of it or its receiver takes it
+    /// by no transition, a send with no binding is given a wire, or a
+    /// binding of a causal group is read as one.
+    #[test]
+    fn an_event_a_member_sends_is_one_its_receiver_is_judged_alone_with() {
+        let mut ungiven = yard("guard_composed_exploration.scxml");
+        ungiven.members[1]
+            .contract
+            .as_mut()
+            .expect("the gate's contract")
+            .exploration
+            .model
+            .outside
+            .retain(|event| event != "gate.checked");
+        let problems = undeclared(&ungiven);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].starts_with(
+                "the member `bell` sends `gate` the event `gate.checked`, and the exploration "
+            ) && problems[0].ends_with(
+                "guard_gate_exploration.scxml of `gate` gives none of it: judged alone, a \
+                 machine is given what its peers send it by its own exploration"
+            ),
+            "{problems:?}"
+        );
+
+        assert_eq!(
+            untranslated(&read(
+                "guard_deaf_properties.scxml",
+                "guard_deaf_exploration.scxml"
+            )),
+            [
+                "the member `post` sends `gate` the event `gate.complaint`, which `gate` takes by \
+              no transition: judged alone a machine is given the events of its alphabet, so \
+              this one has no translation by composition (docs/adr/0214, D9)"
+            ]
+        );
+
+        let mut unbound = yard("guard_composed_exploration.scxml");
+        unbound.members[0].channels.clear();
+        let problems = undeclared(&unbound);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].starts_with("the member `post` sends to `#gate`, and the deployment ")
+                && problems[0]
+                    .ends_with(" binds no `#gate` for it: what the wire promises is its binding's"),
+            "{problems:?}"
+        );
+
+        let mut causal = yard("guard_composed_exploration.scxml");
+        causal.members[2]
+            .channels
+            .insert("gate".to_string(), Channel::Causal);
+        assert_eq!(
+            untranslated(&causal),
+            [
+                "the member `bell` sends `#gate` by a binding that declares `delivery: causal`, \
+              which has no translation until the causal group's model is read (docs/adr/0214, \
+              D6)"
+            ]
+        );
+    }
+}

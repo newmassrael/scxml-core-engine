@@ -71,6 +71,7 @@ use super::document_model::{
 };
 use super::FormalError;
 
+pub mod composition;
 pub mod deployment;
 mod refinement;
 
@@ -107,6 +108,11 @@ pub struct Documents {
     /// The promise of `<sce:refines>`, where the properties declare one.
     pub promise: Option<ReadPromise>,
     pub exploration: Read<ExplorationModel>,
+    /// The name the machine has in a deployment whose properties are judged
+    /// of it by composition (docs/adr/0214, D9): a condition may then read
+    /// the machine by it, as the deployment's own properties do
+    /// (`post.In('shut')`). None for a machine judged for itself.
+    pub deployed_as: Option<String>,
 }
 
 /// Why the documents of a judgement were not read.
@@ -299,6 +305,7 @@ fn read_machine(
         observers,
         promise,
         exploration,
+        deployed_as: None,
     })
 }
 
@@ -538,6 +545,26 @@ pub struct PropertiesModule {
     /// machine is a member of reads it by them too (docs/adr/0214, D8).
     pub(super) facts: Facts,
     pub(super) readable: BTreeSet<String>,
+    /// What the module states that a judgement by composition reads of it
+    /// (docs/adr/0214, D9).
+    pub(super) contract: Contract,
+}
+
+/// What a machine's properties state that a judgement of its deployment by
+/// composition reads (docs/adr/0214, D9): what the machine assumes of the
+/// events that come, which a peer's guarantee may discharge, and what it
+/// guarantees of every observation, which may discharge a peer's.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Contract {
+    /// Each `<sce:always>` assumption, by its `sce:req`, with the condition
+    /// each event that comes meets, over the event `e`.
+    pub(super) assumed: Vec<(String, String)>,
+    /// The `sce:req` of each `<sce:recurs>` assumption: an event that keeps
+    /// coming, which no guarantee of a peer discharges.
+    pub(super) recurring: Vec<String>,
+    /// Each `<sce:always>` guarantee, by its `sce:req`, with its condition
+    /// over the observation `obs`.
+    pub(super) kept: Vec<(String, String)>,
 }
 
 /// The name of the invariant that holds while fewer than the most events
@@ -923,20 +950,26 @@ fn write_as(
         observers: &observers,
         sends: &machine.tables.sends,
         payloads: &machine.tables.payloads,
+        named: documents.deployed_as.as_deref(),
     };
 
     let mut assumed = Vec::new();
     let mut recurring = Vec::new();
+    let mut contract = Contract::default();
     for assumption in &properties.assumptions {
         let place = format!("`{}` (<sce:{}>)", assumption.req, assumption.form.element());
         match &assumption.form {
             PropertyForm::Always { cond } => {
                 if let Some(text) = writer.arrival(&world, &place, cond) {
+                    contract
+                        .assumed
+                        .push((assumption.req.clone(), text.clone()));
                     assumed.push(text);
                 }
             }
             PropertyForm::Recurs { cond, unless: None } => {
                 if let Some(text) = writer.arrival(&world, &place, cond) {
+                    contract.recurring.push(assumption.req.clone());
                     recurring.push(text);
                 }
             }
@@ -994,6 +1027,9 @@ fn write_as(
         let bounded = exploration.most.is_some_and(|most| most > 0) || cuts;
         let escape = bounded && judged == Judged::Temporal;
         let texts: Vec<String> = slots.iter().map(|slot| slot.text.clone()).collect();
+        if matches!(property.form, PropertyForm::Always { .. }) {
+            contract.kept.push((property.req.clone(), texts[0].clone()));
+        }
         statements.push_str(&format!(
             "\\* {}\n{operator} ==\n    {}\n\n",
             property.req,
@@ -1158,6 +1194,7 @@ fn write_as(
         refinement: refined.map(|written| written.refinement),
         facts,
         readable,
+        contract,
     })
 }
 
@@ -1939,6 +1976,10 @@ struct World<'a> {
     observers: &'a [(String, Facts)],
     sends: &'a BTreeSet<Sent>,
     payloads: &'a BTreeMap<String, Vec<(String, Held)>>,
+    /// The name the machine has in a deployment whose properties are judged
+    /// of it by composition (docs/adr/0214, D9), by which a condition may
+    /// read it too: `post.In('s')` is then `In('s')`.
+    named: Option<&'a str>,
 }
 
 /// A machine's observation as a condition reads it: what the machine holds
@@ -2352,6 +2393,21 @@ impl<'a> PropertyScope<'a> {
         }
     }
 
+    /// `In('<state>')`: whether the observation read holds the state.
+    fn in_state(&mut self, args: &[Expr]) -> Result<Typed<Tla>, String> {
+        let state = state_argument(args)?;
+        if self.of_the_machine(format!("In('{state}')")) {
+            return Err(OF_THE_MACHINE.to_string());
+        }
+        self.observed().state(state)
+    }
+
+    /// Whether `object` is the machine itself, by the name a deployment
+    /// gives it (docs/adr/0214, D9).
+    fn is_the_machine(&self, object: &Expr) -> bool {
+        matches!(&object.kind, ExprKind::Ident(id) if self.world.named == Some(id.as_str()))
+    }
+
     /// `sent('<destination>', '<event>')`, with the fields the event's data
     /// must have after them where the condition names any (docs/adr/0214,
     /// D4): whether the macrostep the observation ends told such a send out
@@ -2387,12 +2443,18 @@ impl Scope for PropertyScope<'_> {
 
     fn call(&mut self, callee: &Expr, args: &[Expr]) -> Result<Typed<Tla>, String> {
         match &callee.kind {
-            ExprKind::Ident(name) if name == "In" => {
-                let state = state_argument(args)?;
-                if self.of_the_machine(format!("In('{state}')")) {
-                    return Err(OF_THE_MACHINE.to_string());
+            ExprKind::Ident(name) if name == "In" => self.in_state(args),
+            // docs/adr/0214, D9: the machine read by the name a deployment
+            // gives it.
+            ExprKind::Member { object, property }
+                if self.is_the_machine(object)
+                    && (property.text == "In" || property.text == "sent") =>
+            {
+                if property.text == "In" {
+                    self.in_state(args)
+                } else {
+                    self.sent(args)
                 }
-                self.observed().state(state)
             }
             ExprKind::Ident(name) if name == "previous" => {
                 let (previous_allowed, inside_previous) = match self.reading {
@@ -2521,6 +2583,9 @@ impl Scope for PropertyScope<'_> {
                 "a member of _event other than its name, which the observation does not hold"
                     .to_string(),
             ),
+            // docs/adr/0214, D9: a `<data>` of the machine, read by the name
+            // a deployment gives it.
+            (_, Some(field)) if self.is_the_machine(object) => self.ident(field),
             (id, Some(field)) => {
                 if self.of_the_machine(format!("{id}.{field}")) {
                     return Err(OF_THE_MACHINE.to_string());
@@ -2649,6 +2714,7 @@ mod tests {
                 text: exploration.to_string(),
                 model: explored,
             },
+            deployed_as: None,
         }
     }
 
@@ -3271,6 +3337,256 @@ mod tests {
                 crate::DocumentLabel::symmetric(label),
             );
             assert!(parsed.is_err(), "{what} must be refused");
+        }
+    }
+
+    /// docs/adr/0214, D9: the properties of a deployment name each machine's
+    /// own properties and each discharge between two of them, and an
+    /// exploration of a deployment may be composed where a wire's most would
+    /// stand. Turns red if a contract, a discharge or the composition is
+    /// read otherwise than written, or if a contract or a discharge in the
+    /// properties of one machine, a machine of two contracts, a contract of
+    /// no properties, a discharge of a machine no contract names, by the
+    /// machine that assumes or written twice, a composition of one machine,
+    /// a second one, or one beside a wire's most is taken.
+    #[test]
+    fn a_deployment_names_its_contracts_and_its_discharges() {
+        const ARGUED: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="properties"
+                name="yard_properties">
+            <sce:deployment src="yard.yaml"/>
+            <sce:contract machine="post" properties="post_properties.scxml"/>
+            <sce:contract machine="gate" properties="gate_properties.scxml"/>
+            <sce:discharge assume="POST-ENV-1" of="post" by="GATE-1" from="gate"/>
+            <sce:guarantee><sce:always req="YARD-1" cond="!post.In('shut')"/></sce:guarantee>
+            </scxml>"#;
+        let ForgeDocument::Properties(argued) = forge(ARGUED, "yard_properties") else {
+            panic!("a properties document");
+        };
+        let contracts: Vec<(&str, &str)> = argued
+            .contracts
+            .iter()
+            .map(|contract| (contract.machine.as_str(), contract.properties.as_str()))
+            .collect();
+        assert_eq!(
+            contracts,
+            [
+                ("post", "post_properties.scxml"),
+                ("gate", "gate_properties.scxml")
+            ]
+        );
+        let discharges: Vec<[&str; 4]> = argued
+            .discharges
+            .iter()
+            .map(|discharge| {
+                [
+                    discharge.assume.as_str(),
+                    discharge.of.as_str(),
+                    discharge.by.as_str(),
+                    discharge.from.as_str(),
+                ]
+            })
+            .collect();
+        assert_eq!(discharges, [["POST-ENV-1", "post", "GATE-1", "gate"]]);
+
+        const COMPOSED: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="exploration"
+                name="yard_exploration">
+            <sce:deployment src="yard.yaml"/>
+            <sce:member machine="post" exploration="post_exploration.scxml"/>
+            <sce:member machine="gate" exploration="gate_exploration.scxml"/>
+            <sce:composed/>
+            </scxml>"#;
+        let composed = "<sce:composed/>";
+        let wire = r#"<sce:wire most="1"/>"#;
+        let ForgeDocument::Exploration(explored) = forge(COMPOSED, "yard_exploration") else {
+            panic!("an exploration document");
+        };
+        assert!(explored.composed);
+        assert_eq!(explored.wire, None);
+        assert_eq!(explored.members.len(), 2);
+        // The controls: a product at a cutoff is not composed, and the
+        // properties of one machine hold no contract and no discharge.
+        let ForgeDocument::Exploration(product) =
+            forge(&COMPOSED.replace(composed, wire), "yard_exploration")
+        else {
+            panic!("an exploration document");
+        };
+        assert!(!product.composed);
+        assert_eq!(product.wire, Some(1));
+        let ForgeDocument::Properties(alone) = forge(
+            &properties_text(
+                r#"<sce:guarantee><sce:always req="T-1" cond="In('locked')"/></sce:guarantee>"#,
+            ),
+            "turnstile_properties",
+        ) else {
+            panic!("a properties document");
+        };
+        assert!(alone.contracts.is_empty() && alone.discharges.is_empty());
+
+        let deployment = r#"<sce:deployment src="yard.yaml"/>"#;
+        let post = r#"<sce:contract machine="post" properties="post_properties.scxml"/>"#;
+        let gate = r#"<sce:contract machine="gate" properties="gate_properties.scxml"/>"#;
+        let discharge = r#"<sce:discharge assume="POST-ENV-1" of="post" by="GATE-1" from="gate"/>"#;
+        let machine = r#"<sce:machine src="turnstile.scxml"/>"#;
+        for (text, label, what, named) in [
+            (
+                ARGUED.replace(deployment, machine).replace(discharge, ""),
+                "yard_properties",
+                "a contract in the properties of one machine",
+                "written in the properties of a deployment",
+            ),
+            (
+                ARGUED
+                    .replace(deployment, machine)
+                    .replace(post, "")
+                    .replace(gate, ""),
+                "yard_properties",
+                "a discharge in the properties of one machine",
+                "written in the properties of a deployment",
+            ),
+            (
+                ARGUED.replace(gate, &format!("{gate}{post}")),
+                "yard_properties",
+                "a machine of two contracts",
+                "DuplicateId",
+            ),
+            (
+                ARGUED.replace(post, r#"<sce:contract machine="post"/>"#),
+                "yard_properties",
+                "a contract of no properties",
+                "<sce:contract>",
+            ),
+            (
+                ARGUED.replace(gate, ""),
+                "yard_properties",
+                "a discharge by a machine no contract names",
+                "a machine a <sce:contract> of the document names",
+            ),
+            (
+                ARGUED.replace(r#"from="gate""#, r#"from="post""#),
+                "yard_properties",
+                "an assumption discharged by the machine that assumes it",
+                "another machine than the one that assumes",
+            ),
+            (
+                ARGUED.replace(
+                    discharge,
+                    &format!("{discharge}{}", discharge.replace("GATE-1", "GATE-2")),
+                ),
+                "yard_properties",
+                "an assumption discharged twice by one machine",
+                "one discharge of an assumption by one machine",
+            ),
+            (
+                ARGUED.replace(
+                    discharge,
+                    r#"<sce:discharge assume="POST-ENV-1" of="post"/>"#,
+                ),
+                "yard_properties",
+                "a discharge that names no guarantee",
+                "<sce:discharge>",
+            ),
+            (
+                EXPLORATION.replace(machine, &format!("{machine}{composed}")),
+                "turnstile_exploration",
+                "a composition in an exploration of one machine",
+                "written in an exploration of a deployment",
+            ),
+            (
+                COMPOSED.replace(composed, &format!("{composed}{composed}")),
+                "yard_exploration",
+                "a second composition",
+                "at most one <sce:composed> per exploration document",
+            ),
+            (
+                COMPOSED.replace(composed, &format!("{wire}{composed}")),
+                "yard_exploration",
+                "a composition beside a wire's most",
+                "written with no <sce:wire>",
+            ),
+        ] {
+            match crate::forge::parser::parse_forge_with_imports(
+                &text,
+                crate::DocumentLabel::symmetric(label),
+            ) {
+                Err(refused) => {
+                    let refused = format!("{refused:?}");
+                    assert!(
+                        refused.contains(named),
+                        "{what} is refused for another reason: {refused}"
+                    );
+                }
+                Ok(_) => panic!("{what} must be refused"),
+            }
+        }
+    }
+
+    /// docs/adr/0214, D9: judged alone as a machine of a deployment, a
+    /// machine is read by the name the deployment gives it as it is read by
+    /// none: its states, its `<data>` and what it sent. Turns red if a
+    /// condition that names the machine is written otherwise than the one
+    /// that does not, or if a machine judged under no such name, or under
+    /// another, is read by one.
+    #[test]
+    fn a_machine_is_read_by_the_name_its_deployment_gives_it() {
+        let always = |cond: &str| {
+            format!(r#"<sce:guarantee><sce:always req="S-1" cond="{cond}"/></sce:guarantee>"#)
+        };
+        let stated = |written: &PropertiesModule| -> String {
+            written
+                .text
+                .split("\\* S-1\nGuarantee1 ==\n")
+                .nth(1)
+                .and_then(|after| after.split("\n\n").next())
+                .unwrap_or_else(|| panic!("no S-1 in\n{}", written.text))
+                .to_string()
+        };
+        let bare = write(&desk_with(&always(
+            "!In('idle') || !sent('#clerk', 'desk.answer', {granted: true}) || seat &lt;= 1",
+        )))
+        .expect("a module");
+        let named = always(
+            "!desk.In('idle') || !desk.sent('#clerk', 'desk.answer', {granted: true}) || \
+             desk.seat &lt;= 1",
+        );
+        let mut deployed = desk_with(&named);
+        deployed.deployed_as = Some("desk".to_string());
+        let read = write(&deployed).expect("a module");
+        assert_eq!(stated(&read), stated(&bare));
+        assert_eq!(read.contract.kept, bare.contract.kept);
+        assert_eq!(
+            bare.contract
+                .kept
+                .iter()
+                .map(|(req, _)| req.as_str())
+                .collect::<Vec<_>>(),
+            ["S-1"]
+        );
+        // Each part is still made stronger, named as the document writes it.
+        let parts = |written: &PropertiesModule| -> Vec<String> {
+            written.guarantees[0]
+                .strengthened
+                .iter()
+                .map(|made| made.part.clone())
+                .collect()
+        };
+        assert_eq!(parts(&read).len(), parts(&bare).len());
+        assert_eq!(parts(&bare)[0], "In('idle')");
+        assert_eq!(parts(&read)[0], "desk.In('idle')");
+
+        for name in [None, Some("clerk")] {
+            let mut other = desk_with(&named);
+            other.deployed_as = name.map(str::to_string);
+            let (kind, refusals) = refusals_of(write(&other));
+            assert_eq!(kind, "no-translation");
+            assert!(
+                !refusals.is_empty()
+                    && refusals
+                        .iter()
+                        .all(|refusal| refusal.starts_with("`S-1` (<sce:always>): ")),
+                "{refusals:?}"
+            );
         }
     }
 

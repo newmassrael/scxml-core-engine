@@ -1068,6 +1068,11 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  the machines the exploration names, and a condition reads each by its name in \
                  the deployment, as first.In('s'), first.x or first.sent('#to', 'event') \
                  (docs/adr/0214, D8)",
+                "of a deployment it may also hold the argument by which its guarantees follow \
+                 from each machine's own: one <sce:contract machine properties> per machine, the \
+                 properties it is judged alone by, and one <sce:discharge assume of by from> per \
+                 assumption of one machine that a guarantee of another discharges; an \
+                 exploration that writes <sce:composed/> judges by it (docs/adr/0214, D9)",
             ],
             example: Example::Document(include_str!("../../kind-examples/properties.scxml")),
         },
@@ -1102,6 +1107,10 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  deployment and the exploration it is judged alone with, and one <sce:wire \
                  most>, the most events a wire holds at once, where a member sends another; no \
                  <sce:outside>, <sce:deployed> or <sce:sampled> (docs/adr/0214, D7)",
+                "of a deployment, one <sce:composed/> may stand where <sce:wire most> would: no \
+                 product is searched, each member is judged alone by the contract the \
+                 properties name for it, and the discharges written there compose the verdicts \
+                 (docs/adr/0214, D9)",
                 "a declaration: it emits nothing, and a build never reads it",
             ],
             example: Example::Document(include_str!("../../kind-examples/exploration.scxml")),

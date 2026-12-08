@@ -2513,8 +2513,9 @@ fn subject_text(name: &str, subject: Option<JudgedSubject<'_>>) -> String {
 }
 
 /// A properties document (docs/adr/0115, D15): the machine it is of, or the
-/// deployment (docs/adr/0214, D8), each observer, then the assumptions and
-/// the guarantees, one property per line with its form and its name. A
+/// deployment (docs/adr/0214, D8) with each contract and each discharge it
+/// names (D9), each observer, then the assumptions and the guarantees, one
+/// property per line with its form and its name. A
 /// condition is free text, so each is the last value of a line of its own: a
 /// form with one condition writes it after the name, and a form with two
 /// writes each under it.
@@ -2525,6 +2526,22 @@ fn render_properties(m: &PropertiesModel) -> Vec<Node> {
         Part::Text(subject_text(&m.name, m.subject())),
     ]);
     out.nested(|out| {
+        for contract in &m.contracts {
+            out.line(&format!(
+                "contract {} {}",
+                text(&contract.machine),
+                text(&contract.properties)
+            ));
+        }
+        for discharge in &m.discharges {
+            out.line(&format!(
+                "discharge {} of {} by {} of {}",
+                text(&discharge.assume),
+                text(&discharge.of),
+                text(&discharge.by),
+                text(&discharge.from)
+            ));
+        }
         for observer in &m.observers {
             out.line(&format!(
                 "observer {} {}",
@@ -2658,7 +2675,7 @@ fn render_property(out: &mut Out<'_>, property: &Property) {
 /// deployment supplies or the host samples may hold. An exploration of a
 /// deployment (docs/adr/0214, D7) says in their place each member with the
 /// exploration it is judged alone with, and the most events a wire holds
-/// where it names it.
+/// where it names it, or that it is composed (D9).
 fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
     let mut out = Out::new();
     out.line_of(vec![
@@ -2676,6 +2693,9 @@ fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
             }
             if let Some(most) = m.wire {
                 out.line(&format!("wire most {most}"));
+            }
+            if m.composed {
+                out.line("composed");
             }
         });
         return out.nodes;

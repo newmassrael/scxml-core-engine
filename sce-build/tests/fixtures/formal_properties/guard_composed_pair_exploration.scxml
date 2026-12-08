@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9: the post and the gate of guard_deploy.yaml judged by
+     composition with the bell left out. The bell binds the gate, so what it
+     sends the gate is read by nothing, and the gate's assumption, which a
+     discharge names, stands discharged for no one: neither guarantee of
+     the deployment is judged. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="guard_composed_pair_exploration">
+  <sce:deployment src="guard_deploy.yaml"/>
+  <sce:member machine="post" exploration="guard_post_exploration.scxml"/>
+  <sce:member machine="gate" exploration="guard_gate_exploration.scxml"/>
+  <sce:composed/>
+</scxml>

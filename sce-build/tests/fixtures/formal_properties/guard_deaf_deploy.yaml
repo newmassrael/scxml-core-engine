@@ -1,0 +1,16 @@
+# docs/adr/0214, D9: the post of guard_post.scxml bound to a gate that is no
+# gate: the turnstile of the judge's first fixture, which takes a complaint by
+# no transition. Judged alone a machine is given the events of its own
+# alphabet, so what the post sends this gate is an event no exploration of the
+# gate can give it, and a judgement by composition refuses it by name.
+version: "1.0"
+topology:
+  yard:
+    machines:
+      post:
+        source: guard_post.scxml
+        bindings:
+          "#gate":
+            transport: local
+      gate:
+        source: turnstile.scxml

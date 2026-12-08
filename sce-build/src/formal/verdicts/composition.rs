@@ -1,0 +1,1116 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! The judge of a deployment's properties by composition (docs/adr/0214,
+//! D9): each machine judged alone by its own properties, each discharge the
+//! deployment's properties name checked, and each guarantee of the
+//! deployment said of the machine that keeps it with the discharges it
+//! rests on.
+//!
+//! No product is searched, so no count of sessions and no most of a wire
+//! bounds what is said: a guarantee that holds holds of the deployment at
+//! every size of it, within the bounds each machine it rests on was judged
+//! alone within, each named with its machine. What it rests on is the
+//! machine that keeps it and, for each assumption of that machine a
+//! discharge names, the machine whose guarantee discharges it, and so on
+//! around a circle where the discharges make one.
+//!
+//! A discharge stands where the guarantee implies the assumption of every
+//! event its machine sends, the guarantee holds as its machine was judged
+//! alone, and every macrostep of that machine ends. Where one a guarantee
+//! rests on does not stand, the guarantee is not judged, the discharge
+//! named. A guarantee its machine breaks alone is not judged either: alone,
+//! a machine is given every event its exploration names, and its peers may
+//! give it fewer, so the run is none the deployment is known to have; the
+//! product at a cutoff judges it.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use super::{
+    judge_written, not_answered, stage_module, unheld, vacuous, Asked, PropertyVerdict, Verdict,
+    MACROSTEPS_LINE,
+};
+use crate::formal::models::{semantics_extend_apalache, Report};
+use crate::formal::properties::composition::{self, By, Composition, Discharged, Placed};
+use crate::formal::properties::deployment::Documents;
+use crate::formal::{tlc, toolchain, FormalError, WorkDir};
+
+/// One machine of the deployment as it was judged alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Alone {
+    /// The machine's name in the deployment.
+    pub name: String,
+    /// The `sce:req` of each guarantee of the deployment's properties it
+    /// keeps: its judgement holds their verdicts after its own.
+    pub placed: Vec<String>,
+    pub judgement: super::Judgement,
+}
+
+impl Alone {
+    /// The verdicts of the guarantees the machine's own properties state.
+    fn own(&self) -> Vec<PropertyVerdict> {
+        self.judgement
+            .verdicts
+            .iter()
+            .filter(|verdict| !self.placed.contains(&verdict.req))
+            .cloned()
+            .collect()
+    }
+
+    /// Each line of the machine's judgement that is not that it holds, the
+    /// machine named: whether every macrostep ends, what the environment
+    /// that waits brings, and each guarantee of its own.
+    fn unheld(&self) -> Vec<String> {
+        let judgement = &self.judgement;
+        let mut lines = Vec::new();
+        if !judgement.macrosteps.holds() {
+            lines.push(format!("{MACROSTEPS_LINE}: {}", judgement.macrosteps));
+        }
+        for (line, verdict) in judgement.machine_verdicts() {
+            if !verdict.holds() {
+                lines.push(format!("{line}: {verdict}"));
+            }
+        }
+        lines.extend(unheld(&self.own()));
+        lines
+            .into_iter()
+            .map(|line| format!("`{}`: {line}", self.name))
+            .collect()
+    }
+
+    /// Write the machine's judgement alone, the machine named on each line.
+    fn report(&self, report: &mut Report<'_>) {
+        let judgement = &self.judgement;
+        (report.out)(&format!(
+            "`{}`: {MACROSTEPS_LINE}: {}",
+            self.name, judgement.macrosteps
+        ));
+        for (line, verdict) in judgement.machine_verdicts() {
+            (report.out)(&format!("`{}`: {line}: {verdict}", self.name));
+            if let Verdict::Violated { run, .. } = verdict {
+                (report.detail)(run);
+            }
+        }
+        for verdict in self.own() {
+            (report.out)(&format!("`{}`: {verdict}", self.name));
+            if let Verdict::Violated { run, .. } = &verdict.verdict {
+                (report.detail)(run);
+            }
+        }
+    }
+}
+
+/// What became of an assumption a discharge names, for one machine that
+/// sends its machine events.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Discharge {
+    /// The `sce:req` of the assumption, and the machine that assumes it by
+    /// its name and its place among the members.
+    pub assume: String,
+    pub of: String,
+    pub at: usize,
+    /// The machine that sends, by its name, and its place among the members
+    /// where it is one.
+    pub from: String,
+    pub member: Option<usize>,
+    /// The `sce:req` of the guarantee of the sender a discharge names; none
+    /// where the document names none for it.
+    pub by: Option<String>,
+    /// Why the assumption does not stand discharged for the sender; none
+    /// where it does.
+    pub fails: Option<String>,
+}
+
+impl std::fmt::Display for Discharge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let named = match &self.by {
+            Some(by) => format!(
+                "`{}` of `{}` by `{by}` of `{}`",
+                self.assume, self.of, self.from
+            ),
+            None => format!("`{}` of `{}` for `{}`", self.assume, self.of, self.from),
+        };
+        match (&self.fails, &self.by) {
+            (Some(why), _) => write!(f, "not discharged: {named}: {why}"),
+            (None, Some(_)) => write!(f, "discharged: {named}"),
+            (None, None) => write!(
+                f,
+                "discharged: {named}, whose document sends it no event the assumption excludes"
+            ),
+        }
+    }
+}
+
+/// A judgement of a deployment's properties by composition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Judgement {
+    /// Each member as it was judged alone, in the order the exploration
+    /// names them.
+    pub members: Vec<Alone>,
+    /// Each assumption a discharge names, for each machine that sends its
+    /// machine events.
+    pub discharges: Vec<Discharge>,
+    /// Each guarantee of the deployment's properties, in document order.
+    pub verdicts: Vec<PropertyVerdict>,
+}
+
+impl Judgement {
+    /// Why the judgement is not that every property holds, as the diagnostic
+    /// the judge leaves through, or `None` where each holds: a line of a
+    /// machine's own judgement that does not hold, a discharge that does not
+    /// stand, and a guarantee of the deployment violated or not judged are
+    /// `formal/verdict`; where there is none, a vacuous property is
+    /// `formal/property-refused`. `document` names the properties document.
+    pub fn failure(&self, document: &str) -> Option<FormalError> {
+        let mut failures: Vec<String> = self.members.iter().flat_map(Alone::unheld).collect();
+        failures.extend(
+            self.discharges
+                .iter()
+                .filter(|discharge| discharge.fails.is_some())
+                .map(Discharge::to_string),
+        );
+        failures.extend(unheld(&self.verdicts));
+        if !failures.is_empty() {
+            let alone: usize = self
+                .members
+                .iter()
+                .map(|member| member.judgement.verdicts.len() + 1)
+                .sum();
+            return Some(FormalError::Verdict {
+                manifest: document.to_string(),
+                runs: alone + self.discharges.len(),
+                failures,
+            });
+        }
+        let mut refused: Vec<String> = self
+            .members
+            .iter()
+            .flat_map(|member| {
+                vacuous(&member.own())
+                    .into_iter()
+                    .map(move |line| format!("`{}`: {line}", member.name))
+            })
+            .collect();
+        refused.extend(vacuous(&self.verdicts));
+        (!refused.is_empty()).then(|| FormalError::PropertyRefused {
+            document: document.to_string(),
+            refusals: refused,
+        })
+    }
+}
+
+/// Why a guarantee its machine breaks alone is not judged of the deployment.
+const BROKEN_ALONE: &str =
+    "breaks it judged alone, where it is given every event its exploration names: its peers \
+     may give it fewer, so the run is none the deployment is known to have, and the product \
+     at a cutoff (<sce:wire most>) judges it";
+
+/// Judge every guarantee of `documents`, the properties of a deployment, by
+/// composition with the pinned TLC, `resources` the processors and memory
+/// each run is given, and write what each is said to be.
+pub fn judge(
+    documents: &Documents,
+    resources: tlc::Resources,
+    report_to: &mut Report<'_>,
+) -> Result<Judgement, FormalError> {
+    let written = composition::write(documents)?;
+    let mut members = Vec::with_capacity(written.members.len());
+    for member in &written.members {
+        // The machine's own lines are written with its name once it is
+        // judged.
+        let mut quiet = |_: &str| {};
+        let mut silent = |_: &str| {};
+        let judgement = judge_written(
+            &member.documents,
+            &member.written,
+            resources,
+            Asked::default(),
+            &mut Report {
+                out: &mut quiet,
+                detail: &mut silent,
+            },
+        )?;
+        let alone = Alone {
+            name: member.name.clone(),
+            placed: member.placed.clone(),
+            judgement,
+        };
+        alone.report(report_to);
+        members.push(alone);
+    }
+
+    let mut discharges = Vec::new();
+    // For each member, the assumptions a discharge names that still exclude
+    // an event of what is outside the deployment.
+    let mut outside: Vec<Vec<String>> = vec![Vec::new(); members.len()];
+    if !written.assumptions.is_empty() {
+        // The module extends the value modules, whose values are the pinned
+        // Apalache's (docs/adr/0156, D17), so TLC is given its standard
+        // modules.
+        let admitted = tlc::Admitted::pinned(&toolchain::pinned(), semantics_extend_apalache())?;
+        let stage = WorkDir::new("properties")?;
+        stage_module(stage.path(), &written.module, &written.text)?;
+        let runner = Runner {
+            tools: admitted.tools(),
+            sources: stage.path(),
+            written: &written,
+            resources,
+        };
+        for assumption in &written.assumptions {
+            let of = &members[assumption.of].name;
+            for sender in &assumption.senders {
+                let (by, fails) = match &sender.by {
+                    By::Guarantee { by, obligation } => {
+                        let implied = runner.holds(
+                            obligation,
+                            &format!(
+                                "whether `{by}` of `{}` implies `{}` of `{of}`",
+                                sender.name, assumption.req
+                            ),
+                        )?;
+                        let fails = match implied {
+                            Err(why) => Some(why),
+                            Ok(false) => Some(format!(
+                                "`{by}` admits a send of an event `{}` excludes",
+                                assumption.req
+                            )),
+                            Ok(true) => sender
+                                .member
+                                .and_then(|member| unkept(&members[member], by)),
+                        };
+                        (Some(by.clone()), fails)
+                    }
+                    By::Document { obligation } => {
+                        let silent = runner.holds(
+                            obligation,
+                            &format!(
+                                "whether `{}` sends `{of}` an event `{}` excludes",
+                                sender.name, assumption.req
+                            ),
+                        )?;
+                        let fails = match silent {
+                            Err(why) => Some(why),
+                            Ok(false) => Some(format!(
+                                "`{}` sends `{of}` an event the assumption excludes, and no \
+                                 discharge names a guarantee of `{}`",
+                                sender.name, sender.name
+                            )),
+                            Ok(true) => None,
+                        };
+                        (None, fails)
+                    }
+                    By::Nothing { why } => (None, Some(why.clone())),
+                };
+                let discharge = Discharge {
+                    assume: assumption.req.clone(),
+                    of: of.clone(),
+                    at: assumption.of,
+                    from: sender.name.clone(),
+                    member: sender.member,
+                    by,
+                    fails,
+                };
+                (report_to.out)(&discharge.to_string());
+                discharges.push(discharge);
+            }
+            let excluded = runner.holds(
+                &assumption.outside,
+                &format!(
+                    "whether `{}` of `{of}` excludes an event no member sends",
+                    assumption.req
+                ),
+            )?;
+            match excluded {
+                Ok(true) => {}
+                Ok(false) => outside[assumption.of].push(assumption.req.clone()),
+                // Not answered, it is still listed as assumed.
+                Err(why) => {
+                    (report_to.detail)(&why);
+                    outside[assumption.of].push(assumption.req.clone());
+                }
+            }
+        }
+    }
+
+    // What each member still assumes: what no discharge names, and what one
+    // names that excludes an event of what is outside the deployment.
+    let residual: Vec<Vec<String>> = written
+        .members
+        .iter()
+        .enumerate()
+        .map(|(at, member)| {
+            member
+                .written
+                .assumptions
+                .iter()
+                .filter(|req| {
+                    let named = written
+                        .assumptions
+                        .iter()
+                        .any(|assumption| assumption.of == at && assumption.req == **req);
+                    !named || outside[at].contains(req)
+                })
+                .cloned()
+                .collect()
+        })
+        .collect();
+    for (alone, assumed) in members.iter().zip(&residual) {
+        if !assumed.is_empty() {
+            (report_to.out)(&format!(
+                "`{}`: assumed and not discharged: {}",
+                alone.name,
+                assumed.join(", ")
+            ));
+        }
+    }
+
+    let mut verdicts = Vec::with_capacity(written.guarantees.len());
+    for placed in &written.guarantees {
+        let reach = reach(&written.assumptions, placed.member);
+        let (verdict, rests_on) = said(placed, &members, &discharges, &residual, &reach);
+        let judged = PropertyVerdict {
+            req: placed.req.clone(),
+            form: placed.form.to_string(),
+            verdict,
+            witness: None,
+        };
+        (report_to.out)(&judged.to_string());
+        if let Some(rests_on) = rests_on {
+            (report_to.out)(&rests_on);
+        }
+        if let Some(Verdict::Violated { run, .. }) = kept(&members[placed.member], &placed.req) {
+            (report_to.detail)(run);
+        }
+        verdicts.push(judged);
+    }
+    Ok(Judgement {
+        members,
+        discharges,
+        verdicts,
+    })
+}
+
+/// The verdict of the guarantee `req` as the machine `alone` was judged of
+/// it, or none where it was not.
+fn kept<'a>(alone: &'a Alone, req: &str) -> Option<&'a Verdict> {
+    alone
+        .judgement
+        .verdicts
+        .iter()
+        .find(|verdict| verdict.req == req)
+        .map(|verdict| &verdict.verdict)
+}
+
+/// What a guarantee of the deployment is said to be, and the line that says
+/// what it rests on where it holds: as its machine keeps it alone where
+/// every discharge of an assumption of a member it rests on (`reach`)
+/// stands, not judged where one does not or where its machine breaks it
+/// alone, and as its machine was judged of it otherwise.
+fn said(
+    placed: &Placed,
+    members: &[Alone],
+    discharges: &[Discharge],
+    residual: &[Vec<String>],
+    reach: &BTreeSet<usize>,
+) -> (Verdict, Option<String>) {
+    let alone = &members[placed.member];
+    match kept(alone, &placed.req) {
+        None => (
+            Verdict::NotJudged {
+                why: format!("`{}` was not judged of it", alone.name),
+            },
+            None,
+        ),
+        Some(held) if held.holds() => {
+            let failed: Vec<String> = discharges
+                .iter()
+                .filter(|discharge| reach.contains(&discharge.at) && discharge.fails.is_some())
+                .map(Discharge::to_string)
+                .collect();
+            if !failed.is_empty() {
+                return (
+                    Verdict::NotJudged {
+                        why: format!(
+                            "`{}` keeps it under what it assumes of its peers, and what it rests \
+                             on does not stand: {}",
+                            alone.name,
+                            failed.join("; ")
+                        ),
+                    },
+                    None,
+                );
+            }
+            let bounds = bounds(placed, members, discharges, reach);
+            let verdict = if bounds.is_empty() {
+                Verdict::HoldsOfTheWholeSpace
+            } else {
+                Verdict::HoldsWithin { bounds }
+            };
+            (
+                verdict,
+                Some(resting(placed, members, discharges, residual, reach)),
+            )
+        }
+        Some(Verdict::Violated { .. }) => (
+            Verdict::NotJudged {
+                why: format!("`{}` {BROKEN_ALONE}", alone.name),
+            },
+            None,
+        ),
+        Some(other) => (other.clone(), None),
+    }
+}
+
+/// Why the guarantee `by` of the machine `alone` discharges nothing as the
+/// machine was judged, or none where it does: the guarantee holds of every
+/// observation, and every send the machine tells stands in one, since every
+/// macrostep ends.
+fn unkept(alone: &Alone, by: &str) -> Option<String> {
+    let judgement = &alone.judgement;
+    if !judgement.macrosteps.holds() {
+        return Some(format!(
+            "`{}`: {MACROSTEPS_LINE}: {}, and a send told in a macrostep that does not end \
+             stands in no observation",
+            alone.name, judgement.macrosteps
+        ));
+    }
+    match judgement.verdicts.iter().find(|verdict| verdict.req == by) {
+        Some(verdict) if verdict.verdict.holds() => None,
+        Some(verdict) => Some(format!("`{}`: {verdict}", alone.name)),
+        None => Some(format!("`{by}` was not judged of `{}`", alone.name)),
+    }
+}
+
+/// The members a guarantee the member at `start` keeps rests on, by their
+/// places: that member, and for each of `assumptions`, those a discharge
+/// names, that is of a member among them, each member whose guarantee
+/// discharges it.
+fn reach(assumptions: &[Discharged], start: usize) -> BTreeSet<usize> {
+    let mut reached = BTreeSet::from([start]);
+    let mut frontier = vec![start];
+    while let Some(at) = frontier.pop() {
+        for assumption in assumptions.iter().filter(|known| known.of == at) {
+            for sender in &assumption.senders {
+                if let (Some(member), By::Guarantee { .. }) = (sender.member, &sender.by) {
+                    if reached.insert(member) {
+                        frontier.push(member);
+                    }
+                }
+            }
+        }
+    }
+    reached
+}
+
+/// The bounds a guarantee that holds by composition holds within: for each
+/// member it rests on (`reach`), the bounds its own judgement reached where
+/// it judged that every macrostep ends, the guarantee itself where the
+/// member keeps it, and each guarantee of the member that discharges an
+/// assumption the guarantee rests on; each named with its member, once.
+fn bounds(
+    placed: &Placed,
+    members: &[Alone],
+    discharges: &[Discharge],
+    reach: &BTreeSet<usize>,
+) -> Vec<String> {
+    let mut bounds = Vec::new();
+    for at in reach {
+        let alone = &members[*at];
+        let mut read = vec![&alone.judgement.macrosteps];
+        for verdict in &alone.judgement.verdicts {
+            let discharging = discharges.iter().any(|discharge| {
+                discharge.member == Some(*at)
+                    && reach.contains(&discharge.at)
+                    && discharge.by.as_deref() == Some(verdict.req.as_str())
+            });
+            if discharging || (*at == placed.member && verdict.req == placed.req) {
+                read.push(&verdict.verdict);
+            }
+        }
+        for verdict in read {
+            if let Verdict::HoldsWithin { bounds: reached } = verdict {
+                for bound in reached {
+                    let said = format!("`{}`: {bound}", alone.name);
+                    if !bounds.contains(&said) {
+                        bounds.push(said);
+                    }
+                }
+            }
+        }
+    }
+    bounds
+}
+
+/// The line that says what a guarantee that holds by composition rests on:
+/// the member that keeps it, each discharge of an assumption of a member it
+/// rests on (`reach`), and what those members still assume (`residual`).
+fn resting(
+    placed: &Placed,
+    members: &[Alone],
+    discharges: &[Discharge],
+    residual: &[Vec<String>],
+    reach: &BTreeSet<usize>,
+) -> String {
+    let mut parts = vec![format!(
+        "`{}` keeps it judged alone",
+        members[placed.member].name
+    )];
+    for discharge in discharges
+        .iter()
+        .filter(|discharge| reach.contains(&discharge.at))
+    {
+        parts.push(discharge.to_string());
+    }
+    for at in reach {
+        if !residual[*at].is_empty() {
+            parts.push(format!(
+                "`{}` assumes and nothing discharges {}",
+                members[*at].name,
+                residual[*at].join(", ")
+            ));
+        }
+    }
+    format!(
+        "{}: holds of the deployment at every size of it, by composition: {}",
+        placed.req,
+        parts.join("; ")
+    )
+}
+
+/// The runs of the module of the discharges, staged once.
+struct Runner<'a> {
+    tools: tlc::Tools<'a>,
+    sources: &'a Path,
+    written: &'a Composition,
+    resources: tlc::Resources,
+}
+
+impl Runner<'_> {
+    /// Whether `invariant` of the module of the discharges holds, or why
+    /// the run did not answer `what` it was to decide.
+    fn holds(&self, invariant: &str, what: &str) -> Result<Result<bool, String>, FormalError> {
+        let module = &self.written.module;
+        let config_name = format!("{module}.cfg");
+        let answer = tlc::run(&tlc::Run {
+            tools: self.tools,
+            sources: self.sources,
+            module,
+            config_name: &config_name,
+            config_text: &self.written.config(invariant),
+            extra: &[],
+            resources: self.resources,
+            write_graph: false,
+        })?;
+        Ok(match answer.status {
+            tlc::HOLDS => Ok(true),
+            tlc::SAFETY => Ok(false),
+            status => Err(not_answered(what, status, &answer.output)),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::formal::properties::composition::Sender;
+    use crate::formal::verdicts::{Digests, RECORD, VERSION};
+
+    const MOST: &str = "the most events from outside (2)";
+    const DATA: &str = "the data of the event `post.revoke` the exploration names (1)";
+
+    fn within(bounds: &[&str]) -> Verdict {
+        Verdict::HoldsWithin {
+            bounds: bounds.iter().map(|bound| (*bound).to_string()).collect(),
+        }
+    }
+
+    fn violated() -> Verdict {
+        Verdict::Violated {
+            run: "Error: Invariant Guarantee1 is violated.".to_string(),
+            scenario: None,
+        }
+    }
+
+    /// The machine `name` as it was judged alone: whether every macrostep
+    /// ends, and each guarantee in `verdicts`, those in `placed` being the
+    /// deployment's.
+    fn alone(
+        name: &str,
+        placed: &[&str],
+        macrosteps: Verdict,
+        verdicts: Vec<(&str, Verdict)>,
+    ) -> Alone {
+        Alone {
+            name: name.to_string(),
+            placed: placed.iter().map(|req| (*req).to_string()).collect(),
+            judgement: crate::formal::verdicts::Judgement {
+                record: RECORD.to_string(),
+                v: VERSION,
+                generator: crate::GENERATOR_SOURCE_DIGEST.to_string(),
+                digests: Digests {
+                    machine: "a".repeat(64),
+                    properties: "b".repeat(64),
+                    exploration: "c".repeat(64),
+                    tool: "d".repeat(64),
+                },
+                macrosteps,
+                settles: None,
+                capacities: None,
+                not_discharged: Vec::new(),
+                verdicts: verdicts
+                    .into_iter()
+                    .map(|(req, verdict)| PropertyVerdict {
+                        req: req.to_string(),
+                        form: "always".to_string(),
+                        verdict,
+                        witness: None,
+                    })
+                    .collect(),
+                coverage: None,
+            },
+        }
+    }
+
+    /// The post, the gate and the bell of the yard, each as it holds alone.
+    fn yard() -> Vec<Alone> {
+        vec![
+            alone(
+                "post",
+                &["GUARD-1"],
+                within(&[MOST, DATA]),
+                vec![
+                    ("POST-1", within(&[MOST, DATA])),
+                    ("GUARD-1", within(&[MOST, DATA])),
+                ],
+            ),
+            alone(
+                "gate",
+                &["GUARD-2"],
+                within(&[MOST]),
+                vec![("GATE-1", within(&[MOST])), ("GUARD-2", within(&[MOST]))],
+            ),
+            alone(
+                "bell",
+                &["GUARD-3"],
+                within(&["the most events from outside (1)"]),
+                vec![("GUARD-3", Verdict::HoldsOfTheWholeSpace)],
+            ),
+        ]
+    }
+
+    fn sender(name: &str, member: usize, by: Option<&str>) -> Sender {
+        Sender {
+            name: name.to_string(),
+            member: Some(member),
+            by: match by {
+                Some(by) => By::Guarantee {
+                    by: by.to_string(),
+                    obligation: "Discharge".to_string(),
+                },
+                None => By::Document {
+                    obligation: "Silent".to_string(),
+                },
+            },
+        }
+    }
+
+    /// The assumptions the yard's discharges name: the post's of the gate,
+    /// and the gate's of the post and of the bell.
+    fn assumed() -> Vec<Discharged> {
+        vec![
+            Discharged {
+                req: "POST-ENV-1".to_string(),
+                of: 0,
+                senders: vec![sender("gate", 1, Some("GATE-1"))],
+                outside: "Outside1".to_string(),
+            },
+            Discharged {
+                req: "GATE-ENV-1".to_string(),
+                of: 1,
+                senders: vec![sender("post", 0, Some("POST-1")), sender("bell", 2, None)],
+                outside: "Outside2".to_string(),
+            },
+        ]
+    }
+
+    fn discharge(
+        assume: &str,
+        of: (&str, usize),
+        from: (&str, usize),
+        by: Option<&str>,
+    ) -> Discharge {
+        Discharge {
+            assume: assume.to_string(),
+            of: of.0.to_string(),
+            at: of.1,
+            from: from.0.to_string(),
+            member: Some(from.1),
+            by: by.map(str::to_string),
+            fails: None,
+        }
+    }
+
+    /// The yard's discharges, each standing.
+    fn discharged() -> Vec<Discharge> {
+        vec![
+            discharge("POST-ENV-1", ("post", 0), ("gate", 1), Some("GATE-1")),
+            discharge("GATE-ENV-1", ("gate", 1), ("post", 0), Some("POST-1")),
+            discharge("GATE-ENV-1", ("gate", 1), ("bell", 2), None),
+        ]
+    }
+
+    fn placed(req: &str, member: usize) -> Placed {
+        Placed {
+            req: req.to_string(),
+            form: "always",
+            member,
+        }
+    }
+
+    const POST_DISCHARGED: &str = "discharged: `POST-ENV-1` of `post` by `GATE-1` of `gate`";
+    const GATE_DISCHARGED: &str = "discharged: `GATE-ENV-1` of `gate` by `POST-1` of `post`";
+    const BELL_DISCHARGED: &str = "discharged: `GATE-ENV-1` of `gate` for `bell`, whose document \
+                                   sends it no event the assumption excludes";
+
+    /// docs/adr/0214, D9: a discharge is said as discharged by the guarantee
+    /// named for its sender, or for a sender no discharge names a guarantee
+    /// of, and as not discharged with the reason. Turns red if a discharge
+    /// that fails is said to stand, or the machines of one are said the
+    /// other way round.
+    #[test]
+    fn a_discharge_is_said_with_what_discharges_it() {
+        let said: Vec<String> = discharged().iter().map(Discharge::to_string).collect();
+        assert_eq!(said, [POST_DISCHARGED, GATE_DISCHARGED, BELL_DISCHARGED]);
+        let mut failing = discharged();
+        failing[1].fails =
+            Some("`POST-1` admits a send of an event `GATE-ENV-1` excludes".to_string());
+        failing[2].fails = Some("`bell` sends `gate` an event the assumption excludes".to_string());
+        assert_eq!(
+            failing[1].to_string(),
+            "not discharged: `GATE-ENV-1` of `gate` by `POST-1` of `post`: `POST-1` admits a \
+             send of an event `GATE-ENV-1` excludes"
+        );
+        assert_eq!(
+            failing[2].to_string(),
+            "not discharged: `GATE-ENV-1` of `gate` for `bell`: `bell` sends `gate` an event the \
+             assumption excludes"
+        );
+    }
+
+    /// docs/adr/0214, D9: a guarantee rests on the machine that keeps it
+    /// and, around each discharge of an assumption of a machine it rests
+    /// on, the machine whose guarantee discharges it; a machine held to an
+    /// assumption by its document alone is no machine the guarantee rests
+    /// on. Turns red if the circle between the post and the gate is not
+    /// closed, the bell is drawn into it, or a machine that assumes nothing
+    /// rests on another.
+    #[test]
+    fn a_guarantee_rests_on_each_machine_around_its_discharges() {
+        let assumptions = assumed();
+        assert_eq!(reach(&assumptions, 0), BTreeSet::from([0, 1]));
+        assert_eq!(reach(&assumptions, 1), BTreeSet::from([0, 1]));
+        assert_eq!(reach(&assumptions, 2), BTreeSet::from([2]));
+        assert_eq!(reach(&assumptions[..1], 1), BTreeSet::from([1]));
+    }
+
+    /// docs/adr/0214, D9: a guarantee its machine keeps alone, every
+    /// discharge it rests on standing, holds within the bounds each machine
+    /// it rests on was judged alone within, each named with its machine and
+    /// once, and a line names the discharges and what those machines still
+    /// assume. Turns red if a bound of a machine it rests on is dropped, one
+    /// of a machine it does not rest on is named, a bound is said with no
+    /// machine, or the line leaves out a discharge or an assumption nothing
+    /// discharges.
+    #[test]
+    fn a_guarantee_kept_alone_holds_within_the_bounds_of_what_it_rests_on() {
+        let members = yard();
+        let discharges = discharged();
+        let assumptions = assumed();
+        let none: Vec<Vec<String>> = vec![Vec::new(); 3];
+        let rests = format!("{POST_DISCHARGED}; {GATE_DISCHARGED}; {BELL_DISCHARGED}");
+        for (req, member, keeper) in [("GUARD-1", 0, "post"), ("GUARD-2", 1, "gate")] {
+            let guarantee = placed(req, member);
+            let reach = reach(&assumptions, member);
+            assert_eq!(
+                said(&guarantee, &members, &discharges, &none, &reach),
+                (
+                    Verdict::HoldsWithin {
+                        bounds: vec![
+                            format!("`post`: {MOST}"),
+                            format!("`post`: {DATA}"),
+                            format!("`gate`: {MOST}"),
+                        ]
+                    },
+                    Some(format!(
+                        "{req}: holds of the deployment at every size of it, by composition: \
+                         `{keeper}` keeps it judged alone; {rests}"
+                    ))
+                )
+            );
+        }
+        // What the gate still assumes is named with what rests on the gate.
+        let mut residual = none.clone();
+        residual[1] = vec!["GATE-ENV-2".to_string()];
+        residual[2] = vec!["BELL-ENV-1".to_string()];
+        let guarantee = placed("GUARD-1", 0);
+        let (_, line) = said(
+            &guarantee,
+            &members,
+            &discharges,
+            &residual,
+            &reach(&assumptions, 0),
+        );
+        assert_eq!(
+            line,
+            Some(format!(
+                "GUARD-1: holds of the deployment at every size of it, by composition: `post` \
+                 keeps it judged alone; {rests}; `gate` assumes and nothing discharges GATE-ENV-2"
+            ))
+        );
+        // The bell rests on no one, and was judged of the whole space but
+        // for where every macrostep ends.
+        let guarantee = placed("GUARD-3", 2);
+        assert_eq!(
+            said(
+                &guarantee,
+                &members,
+                &discharges,
+                &residual,
+                &reach(&assumptions, 2)
+            ),
+            (
+                within(&["`bell`: the most events from outside (1)"]),
+                Some(
+                    "GUARD-3: holds of the deployment at every size of it, by composition: `bell` \
+                     keeps it judged alone; `bell` assumes and nothing discharges BELL-ENV-1"
+                        .to_string()
+                )
+            )
+        );
+        // No bound reached anywhere is the whole space.
+        let whole = vec![alone(
+            "post",
+            &["GUARD-1"],
+            Verdict::HoldsOfTheWholeSpace,
+            vec![("GUARD-1", Verdict::HoldsOfTheWholeSpace)],
+        )];
+        let (verdict, _) = said(
+            &placed("GUARD-1", 0),
+            &whole,
+            &[],
+            &none[..1],
+            &BTreeSet::from([0]),
+        );
+        assert_eq!(verdict, Verdict::HoldsOfTheWholeSpace);
+    }
+
+    /// docs/adr/0214, D9: a guarantee that rests on a discharge that does
+    /// not stand is not judged, the discharge named; one its machine breaks
+    /// alone is not judged either, since the run may be none of the
+    /// deployment's; a vacuous one stays vacuous. Turns red if a guarantee
+    /// is said to hold over a discharge that fails, a discharge it does not
+    /// rest on stops it, a violation alone is told as one of the
+    /// deployment, or a vacuous guarantee is told as holding.
+    #[test]
+    fn a_guarantee_is_not_judged_where_what_it_rests_on_does_not_stand() {
+        let members = yard();
+        let assumptions = assumed();
+        let none: Vec<Vec<String>> = vec![Vec::new(); 3];
+        let mut discharges = discharged();
+        discharges[1].fails = Some("`post`: POST-1 (<sce:always>): violated".to_string());
+        let fails = "not discharged: `GATE-ENV-1` of `gate` by `POST-1` of `post`: `post`: \
+                     POST-1 (<sce:always>): violated";
+        for (req, member, keeper) in [("GUARD-1", 0, "post"), ("GUARD-2", 1, "gate")] {
+            assert_eq!(
+                said(
+                    &placed(req, member),
+                    &members,
+                    &discharges,
+                    &none,
+                    &reach(&assumptions, member)
+                ),
+                (
+                    Verdict::NotJudged {
+                        why: format!(
+                            "`{keeper}` keeps it under what it assumes of its peers, and what it \
+                             rests on does not stand: {fails}"
+                        )
+                    },
+                    None
+                )
+            );
+        }
+        // The bell's guarantee rests on neither.
+        let (verdict, line) = said(
+            &placed("GUARD-3", 2),
+            &members,
+            &discharges,
+            &none,
+            &reach(&assumptions, 2),
+        );
+        assert!(verdict.holds(), "{verdict}");
+        assert!(line.is_some());
+
+        let mut broken = yard();
+        broken[0].judgement.verdicts[1].verdict = violated();
+        broken[1].judgement.verdicts[1].verdict = Verdict::Vacuous {
+            part: "gate.In('closed')".to_string(),
+            by: true,
+        };
+        broken[2].judgement.verdicts.clear();
+        let standing = discharged();
+        let of = |req: &str, member: usize| {
+            said(
+                &placed(req, member),
+                &broken,
+                &standing,
+                &none,
+                &reach(&assumptions, member),
+            )
+        };
+        assert_eq!(
+            of("GUARD-1", 0),
+            (
+                Verdict::NotJudged {
+                    why: format!("`post` {BROKEN_ALONE}")
+                },
+                None
+            )
+        );
+        assert_eq!(
+            of("GUARD-2", 1),
+            (
+                Verdict::Vacuous {
+                    part: "gate.In('closed')".to_string(),
+                    by: true
+                },
+                None
+            )
+        );
+        assert_eq!(
+            of("GUARD-3", 2),
+            (
+                Verdict::NotJudged {
+                    why: "`bell` was not judged of it".to_string()
+                },
+                None
+            )
+        );
+    }
+
+    /// docs/adr/0214, D9: a guarantee discharges an assumption only as its
+    /// machine was judged of it, and only where every macrostep of that
+    /// machine ends, since a send told in a macrostep that does not end
+    /// stands in no observation. Turns red if a guarantee that is violated
+    /// or was not judged, or one of a machine with a macrostep that does
+    /// not end, is taken to discharge.
+    #[test]
+    fn a_guarantee_discharges_only_as_its_machine_keeps_it() {
+        let members = yard();
+        assert_eq!(unkept(&members[0], "POST-1"), None);
+        assert_eq!(
+            unkept(&members[0], "POST-9"),
+            Some("`POST-9` was not judged of `post`".to_string())
+        );
+        let mut broken = yard();
+        broken[0].judgement.verdicts[0].verdict = violated();
+        assert_eq!(
+            unkept(&broken[0], "POST-1"),
+            Some("`post`: POST-1 (<sce:always>): violated".to_string())
+        );
+        let mut endless = yard();
+        endless[0].judgement.macrosteps = violated();
+        assert_eq!(
+            unkept(&endless[0], "POST-1"),
+            Some(
+                "`post`: every macrostep ends: violated, and a send told in a macrostep that \
+                 does not end stands in no observation"
+                    .to_string()
+            )
+        );
+    }
+
+    /// docs/adr/0214, D9: the judgement fails where a machine's own line
+    /// does not hold, a discharge does not stand or a guarantee of the
+    /// deployment is violated or not judged, each named; with none of
+    /// those, a vacuous property is refused by name; and it passes where
+    /// each holds. Turns red if a discharge that fails with no guarantee
+    /// resting on it is let through, a guarantee of the deployment is told
+    /// twice, as its machine's own line too, or a machine's vacuous
+    /// guarantee is told with no machine.
+    #[test]
+    fn a_judgement_fails_by_each_line_that_does_not_hold() {
+        let verdict = |req: &str, verdict: Verdict| PropertyVerdict {
+            req: req.to_string(),
+            form: "always".to_string(),
+            verdict,
+            witness: None,
+        };
+        let holding = Judgement {
+            members: yard(),
+            discharges: discharged(),
+            verdicts: vec![
+                verdict("GUARD-1", within(&[MOST])),
+                verdict("GUARD-2", within(&[MOST])),
+            ],
+        };
+        assert!(holding.failure("p.scxml").is_none());
+
+        let mut failing = holding.clone();
+        failing.members[0].judgement.verdicts[0].verdict = violated();
+        // The deployment's guarantee the post was judged of is said once,
+        // as the deployment's.
+        failing.members[0].judgement.verdicts[1].verdict = violated();
+        failing.discharges[1].fails = Some("`post`: POST-1 (<sce:always>): violated".to_string());
+        failing.verdicts[0].verdict = Verdict::NotJudged {
+            why: "it rests on what does not stand".to_string(),
+        };
+        match failing.failure("p.scxml") {
+            Some(FormalError::Verdict {
+                manifest,
+                runs,
+                failures,
+            }) => {
+                assert_eq!(manifest, "p.scxml");
+                // Each machine's macrosteps and guarantees, and each
+                // discharge.
+                assert_eq!(runs, 3 + 3 + 2 + 3);
+                assert_eq!(
+                    failures,
+                    [
+                        "`post`: POST-1 (<sce:always>): violated",
+                        "not discharged: `GATE-ENV-1` of `gate` by `POST-1` of `post`: `post`: \
+                         POST-1 (<sce:always>): violated",
+                        "GUARD-1 (<sce:always>): not judged: it rests on what does not stand",
+                    ]
+                );
+            }
+            other => panic!("expected formal/verdict, got {other:?}"),
+        }
+
+        let mut endless = holding.clone();
+        endless.members[2].judgement.macrosteps = violated();
+        assert!(matches!(
+            endless.failure("p.scxml"),
+            Some(FormalError::Verdict { failures, .. })
+                if failures == ["`bell`: every macrostep ends: violated"]
+        ));
+
+        let mut vacuous = holding.clone();
+        vacuous.members[1].judgement.verdicts[0].verdict = Verdict::Vacuous {
+            part: "sent('#post', 'post.revoke')".to_string(),
+            by: true,
+        };
+        match vacuous.failure("p.scxml") {
+            Some(FormalError::PropertyRefused { refusals, .. }) => assert_eq!(
+                refusals,
+                [
+                    "`gate`: `GATE-1` (<sce:always>): vacuous: it holds though `sent('#post', \
+                  'post.revoke')` is replaced by true, so it passes for nothing in that part"
+                ]
+            ),
+            other => panic!("expected formal/property-refused, got {other:?}"),
+        }
+    }
+}

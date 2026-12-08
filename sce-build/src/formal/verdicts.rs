@@ -71,6 +71,7 @@ use super::properties::{
 use super::{behaviour, coverage, tlc, toolchain, FormalError, WorkDir};
 use crate::run_trace::{Fired, RunTrace};
 
+pub mod composition;
 pub mod deployment;
 
 /// The surface's stability (`SCE_WIRE_CONTRACTS.md`), which the header of
@@ -604,16 +605,28 @@ pub fn judge(
     report_to: &mut Report<'_>,
 ) -> Result<Judgement, FormalError> {
     let written = super::properties::write(documents)?;
+    judge_written(documents, &written, resources, asked, report_to)
+}
+
+/// [`judge`] over the module `written` of `documents`' properties, which a
+/// judgement that read the module first gives.
+fn judge_written(
+    documents: &Documents,
+    written: &PropertiesModule,
+    resources: tlc::Resources,
+    asked: Asked,
+    report_to: &mut Report<'_>,
+) -> Result<Judgement, FormalError> {
     // A document's model reads Appendix D, whose values are the pinned
     // Apalache's (docs/adr/0156, D17), so TLC is given its standard modules.
     let admitted = tlc::Admitted::pinned(&toolchain::pinned(), semantics_extend_apalache())?;
     let tools = admitted.tools();
     let stage = WorkDir::new("properties")?;
-    stage_modules(stage.path(), &written)?;
+    stage_modules(stage.path(), written)?;
     let runner = Runner {
         tools,
         sources: stage.path(),
-        written: &written,
+        written,
         resources,
     };
 
@@ -683,7 +696,7 @@ pub fn judge(
     }
 
     let coverage = if asked.coverage {
-        let coverage = judge_coverage(documents, &written, &verdicts, tools, resources)?;
+        let coverage = judge_coverage(documents, written, &verdicts, tools, resources)?;
         report_coverage(&coverage, report_to);
         Some(coverage)
     } else {
@@ -735,6 +748,7 @@ fn judge_coverage(
             observers: documents.observers.clone(),
             promise: documents.promise.clone(),
             exploration: documents.exploration.clone(),
+            deployed_as: documents.deployed_as.clone(),
         };
         let altered = match super::properties::write(&altered_documents) {
             Ok(altered) => altered,

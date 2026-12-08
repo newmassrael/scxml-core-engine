@@ -5337,12 +5337,26 @@
               },
               "type": "array"
             },
+            "contracts": {
+              "description": "The `<sce:contract>` elements of the properties of a deployment, in document order (docs/adr/0214, D9): for a machine of it, the properties that machine is judged alone by.",
+              "items": {
+                "$ref": "#/definitions/PropertyContract"
+              },
+              "type": "array"
+            },
             "deployment": {
               "description": "The `src` of `<sce:deployment>`, as written: the deployment the properties are of, relative to this one (docs/adr/0214, D8). None where they are of one machine.",
               "type": [
                 "string",
                 "null"
               ]
+            },
+            "discharges": {
+              "description": "The `<sce:discharge>` elements of the properties of a deployment, in document order (docs/adr/0214, D9): each names an assumption of one machine and the guarantee of another that discharges it.",
+              "items": {
+                "$ref": "#/definitions/PropertyDischarge"
+              },
+              "type": "array"
             },
             "guarantees": {
               "description": "The properties of `<sce:guarantee>` in document order: what the machine guarantees while its assumptions hold. Empty only where the document declares a refinement, which is then all it guarantees.",
@@ -5407,6 +5421,10 @@
         {
           "description": "The finite values a search of one machine is made over. See [`ExplorationModel`].",
           "properties": {
+            "composed": {
+              "description": "`<sce:composed/>` in an exploration of a deployment (docs/adr/0214, D9): no product is searched, each member is judged alone within its own exploration, and the contracts and the discharges its properties name compose the verdicts.",
+              "type": "boolean"
+            },
             "deployed": {
               "description": "The values each `<data sce:from=\"deployment\">` of the machine may hold, by its id, in document order: one is chosen when the session starts and held throughout.",
               "items": {
@@ -9008,6 +9026,68 @@
       },
       "required": [
         "req"
+      ],
+      "type": "object"
+    },
+    "PropertyContract": {
+      "description": "One `<sce:contract machine properties>` of the properties of a deployment (docs/adr/0214, D9): the properties one machine of it is judged alone by, what it assumes of its peers and what it guarantees them.",
+      "properties": {
+        "line": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "machine": {
+          "description": "The machine's name in the deployment.",
+          "type": "string"
+        },
+        "properties": {
+          "description": "The machine's own properties document, relative to this one.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine",
+        "properties"
+      ],
+      "type": "object"
+    },
+    "PropertyDischarge": {
+      "description": "One `<sce:discharge assume of by from>` of the properties of a deployment (docs/adr/0214, D9): the assumption `assume` of the machine `of` is discharged by the guarantee `by` of the machine `from`, over the wire from the one to the other. Whether the guarantee implies the assumption, and whether it holds, are judged where the machines are in hand (`crate::formal::properties::composition`).",
+      "properties": {
+        "assume": {
+          "description": "The `sce:req` token of the assumption discharged.",
+          "type": "string"
+        },
+        "by": {
+          "description": "The `sce:req` token of the guarantee that discharges it.",
+          "type": "string"
+        },
+        "from": {
+          "description": "The machine that keeps the guarantee, by its name in the deployment.",
+          "type": "string"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "of": {
+          "description": "The machine that assumes it, by its name in the deployment.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "assume",
+        "by",
+        "from",
+        "of"
       ],
       "type": "object"
     },

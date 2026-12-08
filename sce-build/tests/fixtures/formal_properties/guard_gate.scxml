@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9: the gate the post of guard_post.scxml guards. A check,
+     which the bell of guard_bell.scxml sends, moves it nowhere.
+     `gate.complaint`, which the post alone sends, closes the gate, counts
+     the complaint (`complaints`, which the gate publishes) and revokes the
+     post: `post.revoke` to `#post`, with the reason. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="guard_gate" initial="open">
+  <sce:import kind="event-schema" src="guard_revoke.scxml" as="Revoke"/>
+  <datamodel>
+    <data id="complaints" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <transition event="gate.checked">
+      <assign location="complaints" expr="0"/>
+    </transition>
+    <transition event="gate.complaint" target="closed">
+      <assign location="complaints" expr="1"/>
+      <send target="#post" event="post.revoke">
+        <param name="reason" expr="1"/>
+      </send>
+    </transition>
+  </state>
+  <state id="closed"/>
+</scxml>

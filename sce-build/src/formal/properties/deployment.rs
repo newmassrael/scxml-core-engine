@@ -32,6 +32,13 @@
 //! its last observation. The other forms, `<sce:assume>`, observers and
 //! `<sce:refines>` are refused by name. That every macrostep of a member
 //! ends is its own judgement alone, and is not judged again over the product.
+//!
+//! The product is one of two routes to a verdict (docs/adr/0214, D9). Where
+//! the exploration is composed, [`composition`](super::composition) judges
+//! each member alone by its contract, which [`read`] reads with the member,
+//! and searches no product; this module then gives it what the two routes
+//! read alike: the members, their bindings and what the properties of a
+//! deployment may not hold on either route.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -49,10 +56,10 @@ use crate::mesh::deploy::{parse_deploy, DeliveryMode, OrderingRequirement, Recei
 
 use super::refinement::ModuleFacts;
 use super::{
-    atoms, beside, built_as, named_words, outside_values, read_forge, read_statechart, same_file,
-    sent_arguments, state_argument, strengthen, unselected_variant, write_as, AsMember, Guarantee,
-    Judged, Named, Observed, PropertiesModule, Read, Strengthened, Unread, World, INTEGER_RANGE,
-    ROOT, WITHIN_INTEGER_RANGE, WITHIN_MOST,
+    atoms, beside, built_as, named_words, outside_values, read_forge, read_machine,
+    read_statechart, same_file, sent_arguments, state_argument, strengthen, unselected_variant,
+    write_as, AsMember, Guarantee, Judged, Named, Observed, PropertiesModule, Read, Strengthened,
+    Unread, World, INTEGER_RANGE, ROOT, WITHIN_INTEGER_RANGE, WITHIN_MOST,
 };
 
 /// What a sender's binding promises of the wire to its target
@@ -69,7 +76,7 @@ pub struct Promise {
 /// it: a wire and what it promises, or a causal group, whose model the
 /// product does not instantiate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Channel {
+pub(super) enum Channel {
     Wire(Promise),
     Causal,
 }
@@ -89,7 +96,15 @@ pub struct Member {
     /// the words a verdict names the bound by.
     pub one_of: Option<&'static str>,
     /// The member's binding for each machine it binds, by the machine's name.
-    channels: BTreeMap<String, Channel>,
+    pub(super) channels: BTreeMap<String, Channel>,
+    /// The documents the member is judged alone with by its own properties,
+    /// where the deployment's properties name them its contract
+    /// (docs/adr/0214, D9): what it assumes of its peers and what it
+    /// guarantees them. The product reads none of it.
+    pub contract: Option<super::Documents>,
+    /// Every machine of the deployment that binds this one, by its name in
+    /// order of name, a member or not: the machines that may send it events.
+    pub(super) bound_by: Vec<String>,
 }
 
 /// The documents of a judgement of a deployment (docs/adr/0214, D7 and D8):
@@ -211,6 +226,64 @@ pub(super) fn read(
         } else {
             None
         };
+        let bound_by: BTreeSet<String> = config
+            .topology
+            .values()
+            .flat_map(|device| device.machines.iter())
+            .filter(|(_, other)| {
+                other
+                    .bindings
+                    .keys()
+                    .any(|target| target.name() == written.machine)
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        let explored = Read {
+            path: alone,
+            text,
+            model,
+        };
+        // docs/adr/0214, D9: the properties the machine is judged alone by,
+        // read with the exploration it is judged alone with, where the
+        // deployment's properties name them.
+        let named = properties
+            .model
+            .contracts
+            .iter()
+            .find(|contract| contract.machine == written.machine);
+        let contract = match named {
+            Some(named) => {
+                let path = beside(&properties.path, &named.properties);
+                let (text, model) = read_forge(&path, |document| match document {
+                    ForgeDocument::Properties(model) => Ok(model),
+                    other => Err(other.kind().as_attr()),
+                })?;
+                match Named::by(&path, model.subject()) {
+                    Some(Named::Machine(of)) if same_file(&of, &machine_path) => {}
+                    other => {
+                        problems.push(format!(
+                            "the member `{}` is the machine {}, and the properties {} its \
+                             contract names are of {}",
+                            written.machine,
+                            machine_path.display(),
+                            path.display(),
+                            named_words(other.as_ref())
+                        ));
+                        continue;
+                    }
+                }
+                let mut own = read_machine(
+                    Read { path, text, model },
+                    explored.clone(),
+                    &machine_path,
+                    &machine_path,
+                    reading,
+                )?;
+                own.deployed_as = Some(written.machine.clone());
+                Some(own)
+            }
+            None => None,
+        };
         members.push(Member {
             name: written.machine.clone(),
             documents: super::Documents {
@@ -222,6 +295,8 @@ pub(super) fn read(
                         name: properties.model.name.clone(),
                         machine: None,
                         deployment: properties.model.deployment.clone(),
+                        contracts: Vec::new(),
+                        discharges: Vec::new(),
                         observers: Vec::new(),
                         assumptions: Vec::new(),
                         arrives_settled: false,
@@ -232,15 +307,29 @@ pub(super) fn read(
                 },
                 observers: Vec::new(),
                 promise: None,
-                exploration: Read {
-                    path: alone,
-                    text,
-                    model,
-                },
+                exploration: explored,
+                deployed_as: None,
             },
             one_of,
             channels,
+            contract,
+            bound_by: bound_by.into_iter().collect(),
         });
+    }
+    for contract in &properties.model.contracts {
+        let member = exploration
+            .model
+            .members
+            .iter()
+            .any(|written| written.machine == contract.machine);
+        if !member {
+            problems.push(format!(
+                "names no member `{}`, and the properties {} name its contract: a contract is \
+                 of a machine the exploration names",
+                contract.machine,
+                properties.path.display()
+            ));
+        }
     }
     if !problems.is_empty() {
         return Err(Unread::Formal(FormalError::Declaration {
@@ -325,15 +414,11 @@ impl Product {
     /// where the product instantiates it. Each run checks beside that no
     /// queue of a member is given more than its capacity.
     pub fn config(&self, invariant: &str) -> String {
-        let mut text = format!("SPECIFICATION {SPEC}\nCONSTANTS\n");
-        for part in VALUE_PARTS {
-            text.push_str(&format!("    {part} = TRUE\n"));
-        }
-        text.push_str(&format!("    {CUT_TO_TLC} = TRUE\n"));
-        text.push_str(&format!(
-            "INVARIANTS\n    {invariant}\n    {NO_OVERFLOW}\nCHECK_DEADLOCK FALSE\n"
-        ));
-        text
+        format!(
+            "SPECIFICATION {SPEC}\n{}INVARIANTS\n    {invariant}\n    {NO_OVERFLOW}\n\
+             CHECK_DEADLOCK FALSE\n",
+            value_constants()
+        )
     }
 
     /// The members by the numbers the module's variables name them with,
@@ -349,10 +434,53 @@ impl Product {
     }
 }
 
+/// The constants a run gives a module that extends the value modules: each
+/// of their parts as what they formalise, and the cut at TLC's integers.
+pub(super) fn value_constants() -> String {
+    let mut text = String::from("CONSTANTS\n");
+    for part in VALUE_PARTS {
+        text.push_str(&format!("    {part} = TRUE\n"));
+    }
+    text.push_str(&format!("    {CUT_TO_TLC} = TRUE\n"));
+    text
+}
+
+/// What the properties of a deployment hold that neither route to a verdict
+/// reads (docs/adr/0214, D8), each refused by name: an assumption of the
+/// deployment itself, an observer and a refinement, each of one machine and
+/// written in that machine's own properties.
+pub(super) fn unjudged(properties: &PropertiesModel) -> Vec<String> {
+    let mut refusals = Vec::new();
+    if !properties.assumptions.is_empty() || properties.arrives_settled {
+        refusals.push(
+            "<sce:assume> on the properties of a deployment, which has no translation: what a \
+             machine assumes of its peers is written in that machine's own properties, its \
+             contract, and discharged there against what they guarantee (docs/adr/0214, D8 \
+             and D9)"
+                .to_string(),
+        );
+    }
+    for observer in &properties.observers {
+        refusals.push(format!(
+            "the observer `{}` on the properties of a deployment, which has no translation: \
+             an observer takes the observations of one machine (docs/adr/0214, D8)",
+            observer.id
+        ));
+    }
+    if let Some(refinement) = &properties.refinement {
+        refusals.push(format!(
+            "`{}` (<sce:refines>) on the properties of a deployment, which has no \
+             translation: a refinement is of one machine (docs/adr/0214, D8)",
+            refinement.req
+        ));
+    }
+    refusals
+}
+
 /// What `member` sends out of its session, read from its model written
 /// with no event given: the sends are the document's, whatever its
 /// environment gives it.
-fn sends_of(member: &Member) -> Result<BTreeSet<Sent>, FormalError> {
+pub(super) fn sends_of(member: &Member) -> Result<BTreeSet<Sent>, FormalError> {
     let documents = &member.documents;
     let exploration = &documents.exploration.model;
     let machine_label = documents.machine.path.display().to_string();
@@ -388,29 +516,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     let properties_label = documents.properties.path.display().to_string();
     let exploration_label = documents.exploration.path.display().to_string();
     let members = &documents.members;
-    let mut refusals = Vec::new();
-    if !properties.assumptions.is_empty() || properties.arrives_settled {
-        refusals.push(
-            "<sce:assume> on the properties of a deployment, which has no translation: what a \
-             machine assumes of its peers is discharged against what they guarantee, which is \
-             not judged yet (docs/adr/0214, D8 and D9)"
-                .to_string(),
-        );
-    }
-    for observer in &properties.observers {
-        refusals.push(format!(
-            "the observer `{}` on the properties of a deployment, which has no translation: \
-             an observer takes the observations of one machine (docs/adr/0214, D8)",
-            observer.id
-        ));
-    }
-    if let Some(refinement) = &properties.refinement {
-        refusals.push(format!(
-            "`{}` (<sce:refines>) on the properties of a deployment, which has no \
-             translation: a refinement is of one machine (docs/adr/0214, D8)",
-            refinement.req
-        ));
-    }
+    let mut refusals = unjudged(properties);
 
     // What each member sends, and so the wires: a send to `#R` by the SCXML
     // Event I/O Processor, where `R` is a member.
@@ -590,6 +696,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 observers: &[],
                 sends: &member.written.machine.tables.sends,
                 payloads: &member.written.machine.tables.payloads,
+                named: None,
             },
         })
         .collect();
@@ -1093,6 +1200,31 @@ fn module_text(parts: &Parts<'_>) -> String {
     text
 }
 
+/// Why a condition of a deployment's properties that reads the `<data>`
+/// `name` of no machine is refused: whichever way the properties are judged,
+/// a condition reads each machine by its name.
+pub(super) fn data_of_no_machine(name: &str) -> String {
+    format!(
+        "`{name}` is read of no machine: a condition of a deployment's properties reads a \
+         <data> of a machine by the machine's name, as `<machine>.{name}`"
+    )
+}
+
+/// Why a condition of a deployment's properties that calls `name` (`In`,
+/// `sent`) of no machine is refused.
+pub(super) fn call_of_no_machine(name: &str) -> String {
+    format!(
+        "{name}() of no machine: a condition of a deployment's properties reads a machine by \
+         its name, as `<machine>.{name}(...)`"
+    )
+}
+
+/// Why a condition of a deployment's properties that reads `_event` is
+/// refused.
+pub(super) const EVENT_OF_ONE_MACHINE: &str =
+    "_event, which is of one machine's macrostep: a condition of a deployment's properties \
+     reads each machine's last observation, its states, its data and what it sent";
+
 /// One member as a condition reads it: its name, the record of the product
 /// that holds its last observation, the words a refusal names it by, and
 /// what it holds.
@@ -1174,10 +1306,7 @@ impl Scope for ProductScope<'_> {
     type Var = Tla;
 
     fn ident(&mut self, name: &str) -> Result<Typed<Tla>, String> {
-        Err(format!(
-            "`{name}` is read of no machine: a condition of a deployment's properties reads \
-             a <data> of a machine by the machine's name, as `<machine>.{name}`"
-        ))
+        Err(data_of_no_machine(name))
     }
 
     fn call(&mut self, callee: &Expr, args: &[Expr]) -> Result<Typed<Tla>, String> {
@@ -1202,10 +1331,9 @@ impl Scope for ProductScope<'_> {
                     observed.sent(arguments, &bound, self)
                 }
             }
-            ExprKind::Ident(name) if name == "In" || name == "sent" => Err(format!(
-                "{name}() of no machine: a condition of a deployment's properties reads a \
-                 machine by its name, as `<machine>.{name}(...)`"
-            )),
+            ExprKind::Ident(name) if name == "In" || name == "sent" => {
+                Err(call_of_no_machine(name))
+            }
             ExprKind::Ident(name) if name == "previous" => Err(
                 "previous(), which has no translation in a property of a deployment: the \
                  product keeps the last observation of each machine (docs/adr/0214, D8)"
@@ -1227,12 +1355,7 @@ impl Scope for ProductScope<'_> {
             );
         };
         if name == "_event" {
-            return Err(
-                "_event, which is of one machine's macrostep: a condition of a deployment's \
-                 properties reads each machine's last observation, its states, its data and \
-                 what it sent"
-                    .to_string(),
-            );
+            return Err(EVENT_OF_ONE_MACHINE.to_string());
         }
         let Some(field) = property else {
             return Err("a computed member, which has no translation".to_string());
@@ -1656,8 +1779,9 @@ mod tests {
                     always("!first.In('holding')")
                 ),
                 "<sce:assume> on the properties of a deployment, which has no translation: what \
-                 a machine assumes of its peers is discharged against what they guarantee, \
-                 which is not judged yet (docs/adr/0214, D8 and D9)"
+                 a machine assumes of its peers is written in that machine's own properties, \
+                 its contract, and discharged there against what they guarantee \
+                 (docs/adr/0214, D8 and D9)"
                     .to_string(),
             ),
             (

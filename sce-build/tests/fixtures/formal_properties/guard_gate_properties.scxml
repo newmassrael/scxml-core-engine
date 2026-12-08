@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9: the gate's contract. It assumes no complaint comes
+     (GATE-ENV-1), which is the post's to keep, and under that it guarantees
+     it never revokes the post (GATE-1), read of what each macrostep sent. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="guard_gate_properties">
+  <sce:machine src="guard_gate.scxml"/>
+  <sce:assume>
+    <sce:always req="GATE-ENV-1" cond="_event.name != 'gate.complaint'"/>
+  </sce:assume>
+  <sce:guarantee>
+    <sce:always req="GATE-1" cond="!sent('#post', 'post.revoke')"/>
+  </sce:guarantee>
+</scxml>
