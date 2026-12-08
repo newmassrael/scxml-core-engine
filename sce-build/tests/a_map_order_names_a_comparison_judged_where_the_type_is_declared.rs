@@ -1323,7 +1323,7 @@ fn rust_refuses_by_name_an_order_whose_comparison_takes_its_callers_seed() {
         "the Interpreter installs the comparison:\n{lowered}"
     );
     assert!(
-        lowered.contains("set: true, order: SceStatic.algorithms.seen_before}, 4, 7)"),
+        lowered.contains("set: true, order: $SceStatic.algorithms.seen_before}, 4, 7)"),
         "the put is handed the comparison:\n{lowered}"
     );
     let (ok, printed, machine) = rust_machine(&path, false);
