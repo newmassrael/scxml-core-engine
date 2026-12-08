@@ -360,7 +360,8 @@ build time (item 1); an import under another data model is refused (`scxml/stati
 unit is the machine's sibling, `super::<seam>`: a deployment whose seam unit lives in another crate brings it in beside
 the machine under that name (`use <crate>::<path>::<seam>;`), as the index of
 `tools/codegen/trees/rust-integration.toml` does with `pub use sce_seam_conformance::generated::stock;`. A `no_std`
-Rust machine refuses the import.
+Rust machine refuses the import. A C11 machine's header includes the seam's, `#include "<seam>.h"`, so the seam's
+header is generated beside the machine's or onto its include path (section 4.2).
 
 ### 3.2 An operation that answers: `<invoke type="sce:seam">`
 
@@ -482,6 +483,50 @@ let mut engine = sce_rust_runtime::Engine::new(ShopPolicy::new(host));
 
 The policy holds the host, so an invocation and an action of one seam reach one body.
 
+The host of a C11 machine is its table of function pointers, `<machine>_actions_t`. For a machine that imports seams
+the table has a member per import, named by the import's alias, which answers that seam's checked caller
+(section 4.2): `<seam>_caller_t *(*<alias>)(void *user_data)`, asked with the table's `user_data` at each call. The
+machine has the table whether or not it writes an `<sce:action>`, and is started with
+`<machine>_init_with_actions`, which refuses a table whose member is NULL as it refuses a NULL action. The caller a
+member answers is not NULL, and the host keeps it, the body and the world while the machine runs. No request record
+and no completion function are declared for the invocation: the machine hands the operation its arguments typed and
+queues the outcome itself (ADR 0170, "Amended for a C11 machine that calls a seam", items 4 to 6). The host of
+`shop.scxml` in `backends/c/tests/integration/test_a_statechart_calls_a_seam.c`, comments left out:
+
+```c
+typedef struct {
+    stock_t body;
+    stock_world_t shelf;
+    stepping_clock_t clock;
+    stock_caller_t caller;
+} stock_deployment_t;
+
+static stock_caller_t *shop_host_stock(void *user_data) {
+    return &((stock_deployment_t *)user_data)->caller;
+}
+```
+
+and the machine started over it, the caller filled with the body, the world and a clock in microseconds:
+
+```c
+deployment.caller.body = &deployment.body;
+deployment.caller.world = &deployment.shelf;
+deployment.caller.clock = read_clock;
+deployment.caller.clock_data = &deployment.clock;
+
+shop_actions_t host;
+memset(&host, 0, sizeof(host));
+host.stock = shop_host_stock;
+host.user_data = &deployment;
+
+static shop_t sm;
+if (shop_init_with_actions(&sm, &host) != SHOP_START_OK) {
+```
+
+A C11 body is the functions the seam's header declares, so a program links one body of each seam. The call is made
+on the stack of the machine's step, which holds the arguments and the answer at the bounds the seam declares for the
+length of the call; nothing is allocated, and nothing the body was lent is held once it returns.
+
 ### 3.6 Host invocations and what no seam covers
 
 A host-run `<invoke>` of any type other than `sce:seam`, and an `<sce:action>` of a statechart that imports no seam,
@@ -494,8 +539,8 @@ features are standard seams"): `sce-host-random-bytes` (`sce:std/crypto/random_s
 `verify`), and `sce-host-credential-issue` and `sce-host-credential-revoke` (`sce:std/auth/credential.scxml`,
 `issue` and `revoke`). The host gives each body over its own key store, random source and issuer, and the move from
 the host feature is in docs/SCE_CODEC_CONSUMER_MIGRATION.md. A statechart that imports a seam is
-generated for Rust alone; C11, C++ over a C11 body, Kotlin, Swift, Go, Python and the Interpreter refuse it by name at
-the import (item 11; "Amended in order step 4", item 13).
+generated for Rust and for C11; C++ over a C11 body, Kotlin, Swift, Go, Python and the Interpreter refuse it by name
+at the import (item 11; "Amended for a C11 machine that calls a seam", item 10).
 
 ## 4. What is generated
 
@@ -596,7 +641,34 @@ bool badge_invariant(const badge_t *self);
 - A seam that holds a byte string includes the C forge runtime's `sce/forge/bytes.h`, whose view
   `sce_forge_bytes_view_t` the fill functions read; a seam of texts and integers alone includes nothing of SCE's. The
   build entry links that runtime (section 4.3).
-- The header has no checked caller, and no C11 machine calls a seam yet (section 9).
+- The header ends with the seam's checked caller, under `#ifdef SCE_SEAM_CHECKED_CALLS`: `<seam>_caller_t`, which
+  holds a body, its world, the deployment's clock in microseconds (`sce_seam_clock_fn`) and what the clock is handed,
+  and a function per operation, `<seam>_call_<op>(caller, ..., result, fault)`, which takes the operation's
+  parameters as its own function takes them, the place of the result where the operation answers one, and the place
+  of the fault (`sce_seam_fault_t`), and answers whether the call kept its contract. For the badge:
+
+  ```c
+  typedef struct badge_caller {
+      badge_t *body;
+      badge_world_t *world;
+      sce_seam_clock_fn clock;
+      void *clock_data;
+  } badge_caller_t;
+
+  static inline bool badge_call_issue(badge_caller_t *sce_seam_caller, const sce_static_string_8_t *name,
+                                      sce_seam_fault_t *sce_seam_fault);
+
+  static inline bool badge_call_read(badge_caller_t *sce_seam_caller, sce_static_string_8_t *sce_seam_result,
+                                     sce_seam_fault_t *sce_seam_fault);
+  ```
+
+  The functions are defined in the header (their bodies are left out above, and their lines wrapped). They check what section 3.4 says a
+  caller checks, in the order the Rust caller does, and read each clause in 128 bits through `sce/seam_call.h` of the
+  C seam runtime: an operation C leaves undefined (an overflow, a division by zero, a reading outside an array) has no
+  value, and a clause with no value is a breach, where the Rust caller panics. The caller is compiled where the
+  compiler has a 128-bit integer (`__SIZEOF_INT128__`); elsewhere the header declares the world, the operations and
+  the abstraction alone, and a machine that calls the seam stops its compilation with an `#error`. A body and its
+  world need none of it ("Amended for a C11 machine that calls a seam", items 2 and 3).
 
 ### 4.3 Where they land, and the build entries
 
@@ -662,8 +734,9 @@ calls, against the headers with warnings as errors. The second seam, `documents/
 `SCE::seam_runtime_c`), which an install ships as exported targets of their own, each under an include root of its
 own below `include/sce-c`: the C forge runtime's headers have the names of the C++ runtime's under `include/sce/forge`,
 so the two are never on one include path, and a target that links both is refused when its build is generated (ADR 0111,
-the amendment of 2026-12-07 on a deployment's limits). No C11 machine calls a seam yet (section 9), so that program calls
-the bodies itself and checks what a checked caller checks. `scripts/gate install-consumer` builds and runs both. `tests/codegen_build_consumer` and the
+the amendment of 2026-12-07 on a deployment's limits). That program runs no machine: it calls
+the bodies itself and checks what a checked caller checks; a C11 machine that calls a seam through the header's
+checked caller is in section 3.5. `scripts/gate install-consumer` builds and runs both. `tests/codegen_build_consumer` and the
 probe `forge` generate standard algorithms through the same entries.
 
 The generated unit's `source-hash` folds the document, every document it imports and the limits, and the judge of seams
@@ -1173,9 +1246,11 @@ lists the premises it can see (section 6.4), and the records name the rest.
   `link_lend` and no receive seam; `Link::poll` and `rx` stay hand-written until a receive seam declares them (ADR 0170,
   "Amended in order step 3", item 12). The receive coupling, the typed carriage inside the C11 core, and the drive and
   the ask of the door are ADR 0111 order steps 5 to 7.
-- **A C11 or C++ caller.** CBMC proves a C11 body, but no C11 machine calls a seam: the checked caller, the call site in
-  the generated machine and the delivery of its completion are not written for C11, and C++ over a C11 body waits for
-  them ("Amended in order step 4", item 13). A seam above another is generated for Rust alone.
+- **A C++ caller, and a C11 seam above another.** A C11 machine calls a seam through the checked caller of the
+  seam's header (section 3.5). A C++ machine does not yet: it would call that header and a C11 body, and no site that
+  starts a call or delivery of its completion is generated for it. A seam above another is generated for Rust alone:
+  the world of a C11 seam does not answer the checked caller of a seam below, and the CBMC harness does not describe
+  one ("Amended for a C11 machine that calls a seam", item 11).
 - **What the model refuses.** The cases of section 7's last paragraph, an `<sce:action>` of a statechart that imports a
   seam among them, have no model yet; so does a call of an operation that answers a record, a byte string or a text,
   which the standard seams of the host features all are, and a function of the world (ADR 0170, "Amended 2026-12-07:

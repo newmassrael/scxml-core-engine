@@ -3304,7 +3304,10 @@ Amended by: ADR 0170 (the amendment of order step 6, items 8 and 9): a
 `<sce:arg name>` a parameter of it; the signature is the seam's, not one
 inferred from the call sites, `<Machine>Actions` is bound by
 `<Machine>Seams`, and a breach of the operation's contract at the call raises
-`error.seam.contract` or `error.seam.timeout` and ends the block. Rust only;
+`error.seam.contract` or `error.seam.timeout` and ends the block. Rust and
+C11 (ADR 0170, the amendment for a C11 machine that calls a seam, items 4
+and 8: the table `<machine>_actions_t` of a C11 machine has a member per
+imported seam, named by its alias, which answers the seam's checked caller);
 every other lane refuses such a statechart by name.
 
 A `<sce:action>` is a W3C SCXML §G.7 Custom Action Element that
@@ -3528,6 +3531,13 @@ invocation starts, its arguments and `_event.data.result` typed by the
 operation, and its outcome is `done.invoke.<id>`, `error.seam.contract` or
 `error.seam.timeout` with `_event.invokeid` set. A call the operation does
 not admit is refused as `validation/seam-call`.
+
+Amended by: ADR 0170 (the amendment for a C11 machine that calls a seam,
+items 5 to 7): a C11 machine makes the call too, through the checked caller
+its host's table answers. It hands the operation each `<param>` typed, with
+no request record and no completion function for the host, and queues the
+outcome itself; a text or a byte string a C body answers is read within the
+bound the operation declares.
 
 Amended by: ADR 0170 (the amendment for the first seam written above
 another, item 1): a call carries an enumeration as a parameter and as the

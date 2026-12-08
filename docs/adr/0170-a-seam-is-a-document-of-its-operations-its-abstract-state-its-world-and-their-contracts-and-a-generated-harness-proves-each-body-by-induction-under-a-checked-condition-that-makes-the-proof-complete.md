@@ -28,6 +28,9 @@
 - Amended 2026-12-07: the host features a statechart invokes are standard seams, for sce-licensing claim 26, item 7:
   a function of the world, a record of a byte string or a text, and a call that carries a record field by field
   (section "Amended 2026-12-07: the host features are standard seams").
+- Amended 2026-12-08: eleven decisions a C11 machine that calls a seam needed: the checked caller in the seam's C11
+  header, the start site, the delivery of its outcome and an action's call (section "Amended for a C11 machine that
+  calls a seam").
 - Amended by: ADR 0197 (2026-12-07): D5 clause 5's shared seam is declared, placed by the deployment and judged by
   linearizability to its contract module, by a monitor the generator writes or a body proved as ADR 0147 proves the
   door.
@@ -408,7 +411,8 @@ own manifest at the revision it pins, through the runners `formal::kani` and `fo
 4. The C11 harness, `formal::cbmc` and the C11 condition on the goto program; the C11 clock seam.
 5. `sce:std/link/lend`, after ADR 0111 order steps 3 and 3a, with the loopback lending driver; the consumer's cases 1
    to 4. Written (section "Amended in order step 5").
-6. A statechart's host operations through imported seams; host invocations; the unjudged-premise list.
+6. A statechart's host operations through imported seams; host invocations; the unjudged-premise list. Written for
+   Rust (section "Amended in order step 6") and for C11 (section "Amended for a C11 machine that calls a seam").
 7. A pure seam's Verus specification.
 8. ADR 0156 D8: a machine's model composed with its seams' contract modules.
 9. The frame stated by `<sce:modifies>`, its refusals and the migration of every seam document, with a mutant per
@@ -1575,3 +1579,103 @@ its world, in a postcondition and in a precondition, and `tape.scxml`, whose sta
 `a_precondition_that_applies_a_function_of_the_world_is_refused_by_its_name` and
 `a_call_that_answers_a_record_and_applies_a_function_is_modelled` (the standard seam `sce:std/crypto/mac.scxml`), in
 `sce-build/src/formal/document_model.rs`.
+
+## Amended for a C11 machine that calls a seam (2026-12-08)
+
+Item 13 of the amendment of order step 4 named what kept the C11 lane's refusal of a statechart that imports a seam:
+the checked caller, the site in the generated machine that starts a call, and the delivery of its completion. This
+amendment writes the three, for a downstream consumer whose statecharts of device drivers are C11 daemons. Its
+decisions are taken by the standing rule of the amendments before it, each with what it rests on. Item 10 amends item
+11 of the amendment of order step 6 and ends item 13 of the amendment of order step 4 for C11; item 11 says what
+stays. No diagnostic code is added: what a C11 machine cannot call is refused by the codes a Rust one is.
+
+1. **The clauses a call checks are chosen once, and each lane lowers them.** Item 5 of the amendment of order step 6
+   says which clauses a call checks. That choice, the order of the checks, the time an operation returns within and
+   the words a breach names its clause by are made for no language (`forge::generator::seam_interface::checked_calls`,
+   `breach_clause`), and each lane lowers what they answer: the Rust caller (`caller_items`) and the C11 caller
+   (`c_caller_items`). A clause is translated by the one translator of a contract, in a dialect of its own
+   (`seam_contract::Dialect::C11Call`) beside the dialect CBMC reads, so the proof and the call read one clause.
+2. **A clause is read totally.** A contract's integers are read in 128 bits, wide enough for every bounded integer a
+   seam declares; the Rust caller reads them in `i128`. C defines no result for an overflow, a division by zero or a
+   reading outside an array, so the C11 caller writes each such operation through a function of `sce/seam_call.h`
+   that clears a flag where the operation has no value: a clause holds when its condition is true and every operation
+   it evaluated had a value, and a clause that does not hold is a breach. The Rust caller panics where the C11 caller
+   answers a breach; a C11 daemon has nothing to unwind into, and a breach is an outcome its statechart already takes.
+   The reading needs a 128-bit integer, which a compiler says it has by `__SIZEOF_INT128__`: the header defines
+   `SCE_SEAM_CHECKED_CALLS` there. Where it is not defined, the header of a seam declares its world, its operations
+   and its abstraction and no checked caller, and a machine that calls a seam stops its compilation by `#error`. No
+   clause is read in a narrower integer, where it would hold or break differently from the contract module.
+3. **The checked caller is in the seam's C11 header.** `<seam>_caller_t` holds a body, its world, the deployment's
+   clock in microseconds (`sce_seam_clock_fn`) and what the clock is handed; it borrows the body and the world, which
+   outlive it. `<seam>_call_<operation>` takes the caller, the operation's parameters as the operation's own function
+   takes them, the place of the result where the operation answers one, and the place of the fault
+   (`sce_seam_fault_t`: its kind, the seam, the operation, and the clause or the time allowed and the time taken),
+   and answers whether the call kept its contract. The timeout is judged before the postconditions, as the Rust caller
+   judges it; the clock is read only by a call of an operation that returns within a time, and a clock that went back
+   measures no time. The functions are `static inline` over the three headers a freestanding implementation has: no
+   heap, no global and no library call. A body and its world need none of it.
+4. **The host's table answers the caller of each seam.** Item 9 of the amendment of order step 6 gives a Rust machine
+   `<Machine>Seams`, an accessor per imported seam. The host of a C11 machine is its table of function pointers,
+   `<machine>_actions_t`, so the table has a member per imported seam, named by the import's alias:
+   `<seam>_caller_t *(*<alias>)(void *user_data)`, asked with the table's `user_data` at each call. A machine that
+   imports a seam has the table whether or not it writes an `<sce:action>`, and a start with a table whose member is
+   NULL is refused as one with a NULL action is. The caller a member answers is not NULL and is the host's to keep
+   while the machine runs.
+5. **The start site hands each argument typed, and no request is written.** The Rust start site reads its arguments
+   back from the request record item 4 of the amendment of order step 6 derives. A C11 request carries each
+   `<param>` as a text, and a C text ends at its first zero byte, which a byte string may hold. So the C11 start site
+   lowers each `<param>` by the rule an `<sce:arg>` of an action is lowered by
+   (`static_lowering::lower_static_argument_as`), into the parameter's type, and holds it in the type the seam's
+   header takes it in (`seam_call::C11Held`): a truth value or an integer in its C type; an enumeration in the type
+   its document declares, of which the machine's own type of it is an alias, so the value crosses as it is; a text
+   and a byte string in the buffer of the parameter's bound, filled by the function the seam's header gives and lent
+   by its address for the length of the call. The static lowering writes no request for the invocation
+   (`StaticTarget::hands_a_seam_call_its_arguments`), and no request record, no check of a request and no completion
+   function of a host is declared for it. The arguments and the answer stand on the stack of the start site for the
+   length of the call, at the bounds the seam declares.
+6. **The call is made as the invocation starts, and the machine queues its outcome.** The start of the invocation
+   calls `<machine>_start_seam_call_<id>` where it would hand a host-run invocation to its invoker (item 9 of the
+   amendment of order step 6: no invoker serves `sce:seam`). The function makes the call outside every activity of
+   the machine's scratch, and the call returns before the start does (item 6 there). It then writes the outcome into
+   the scratch, under the activity a host's answer is written under, and queues it on the external queue with
+   `_event.invokeid`: `done.invoke.<id>` with the JSON of the completion record, or `error.seam.contract` or
+   `error.seam.timeout` with the JSON of item 5 there, which both lanes write alike. The event carries a token of its
+   own, drawn from the count the starts of host-run invocations draw theirs from, as the Rust engine stamps the
+   outcome it delivers: a completion of a host-run type with no token is refused where it is dequeued. The exit of
+   the state cancels nothing, since no call is running. Nothing the body was lent is held past the call.
+7. **What a C body answers is read within its bounds.** A Rust body answers in types that hold their bounds, and a C
+   body in structs it can fill past them. The start site ends an answered text at its bound before the completion
+   borrows it, and copies an answered byte string at most to the record's bound under the length the body gave, so a
+   length past the bound is refused whole where the record is written, as data the slot cannot hold is (ADR 0086,
+   section 8.5 (b)). A record an operation answers is carried field by field (item 6 of the amendment of 2026-12-07),
+   each field read so.
+8. **An action is a statement that leaves its block at a breach.** `<sce:action name="<alias>.<operation>">` is
+   lowered to a block that holds each argument as item 5 holds it, makes the call through the caller the table
+   answers, and at a breach raises it on the internal queue, as `error.seam.contract` or `error.seam.timeout` with
+   the breach's JSON, and returns from the function its block is (item 8 of the amendment of order step 6). Where the
+   C11 lowering of an argument can fail, the failure is read once the arguments are held and before the call: the
+   call is not made, `error.execution` is raised where the document takes it, and the block ends (ADR 0167, D4). On
+   every lane, an action of a statechart that imports a seam is outside the class of content a printed body runs
+   (ADR 0168), since it can end its block.
+9. **The breach is an input of the slot.** A C11 machine sizes the slot of `_event.data` from its document (ADR 0086,
+   section 8.6). The longest breach of the seams a machine imports is measured where the machine is generated
+   (`seam_call::c11_breach_max_len`): the JSON of each clause a call checks, and of the two times of each operation
+   that returns within one, at their longest. The slot holds it, and the place an action writes its breach into is
+   reserved at the same length.
+10. **Lanes.** A statechart that imports a seam is generated for Rust and for C11 (`seam_call::SEAM_CALL_LANES`).
+    Every other lane refuses it by name at the import, as item 11 of the amendment of order step 6 says, and the
+    refusal names the two lanes and why its own calls none.
+11. **What stays.** The C11 header of a seam above another is refused by name: such a seam's world answers the
+    checked caller of each seam below (item 2 of the amendment for the first seam written above another), which the
+    world of a C11 seam does not declare and the CBMC harness of its body does not describe, so a seam above another
+    is generated for Rust. A C++ machine calls no seam yet: it would call the seam's C11 header and its C11 body, and
+    no site that starts a call or delivery of its completion is generated for it. The model of a machine refuses an
+    `<sce:action>` of a statechart that imports a seam on every lane (item 5 of the amendment of 2026-12-08).
+
+**Progress (2026-12-08).** Items 1 to 10 are in the generator and the C11 runtime. The checked caller's reading is
+held by `c11_unit_seam_call` (`backends/c/tests/unit/seam_call_test.c`) and the header by
+`a_seam_generates_its_interface_in_rust_and_c11`; the machine by `a_statechart_calls_a_seam` and
+`a_c11_machine_sizes_its_event_data_slot` (sce-build) and, run over bodies that keep and break the contract and a
+late clock, by `c11_integration_a_statechart_calls_a_seam`
+(`backends/c/tests/integration/test_a_statechart_calls_a_seam.c`), on the statecharts `shop` and `desk` the Rust lane
+runs.

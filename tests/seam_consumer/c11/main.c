@@ -10,10 +10,11 @@
 // deploys the seam ../documents/receipt.scxml beside it the same way, a printer
 // below the body receipt_printer.c, with the named bound code_max at 12: that
 // header holds a byte string in the C forge runtime's representation, which an
-// installed SCE ships under an include root of its own. No
-// C11 machine calls a seam yet (docs/adr/0170, the amendment of order step 4,
-// item 13), so the program makes the calls itself and checks what the checked
-// caller of a Rust machine checks.
+// installed SCE ships under an include root of its own. The program runs no
+// machine: it makes the calls itself and checks what a checked caller checks.
+// A C11 machine that calls a seam through the checked caller of the seam's
+// header (docs/adr/0170, the amendment for a C11 machine that calls a seam) is
+// run by backends/c/tests/integration/test_a_statechart_calls_a_seam.c.
 
 #include <stdio.h>
 #include <string.h>

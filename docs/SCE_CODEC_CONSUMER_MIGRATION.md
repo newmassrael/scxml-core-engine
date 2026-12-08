@@ -5765,10 +5765,11 @@ Rust moves one invocation at a time:
 - **Where a seam is no move yet.** `sce-host-mac-verify` and the other host features stay host-run invocations, and
   so does an `sce-host-cose-verify1` that names `sce:payload` (the payload decoded into a record), since the seam
   answers the payload's bytes. A
-  statechart that calls one of these seams is generated for Rust alone, as every statechart that imports a seam is,
-  and the formal judge's model of a machine refuses the call by name until it reads a record, a byte string and a
-  text (ADR 0170, the amendment of 2026-12-07, item 8): the move gives a contracted body, a checked caller and a
-  harness now, and a modelled call when the model reads one.
+  statechart that calls one of these seams is generated for Rust and for C11, as every statechart that imports a seam
+  is (a C11 host answers the seam's checked caller from its table of function pointers, docs/SCE_SEAMS.md section
+  3.5, over a C11 body of the seam's header), and the formal judge's model of a machine refuses the call by name
+  until it reads a record, a byte string and a text (ADR 0170, the amendment of 2026-12-07, item 8): the move gives a
+  contracted body, a checked caller and a harness now, and a modelled call when the model reads one.
 - **A Rust crate that builds `sce_build::forge::model::SeamCall` or `sce_build::forge::seam_call::SeamCallInvoke` by
   a literal** names the new fields, `function` (`false` for a call) and `result_fields`; one that reads
   `SeamCallInvoke::result_type` finds `None` for an operation that answers a record and reads `result_fields`.
