@@ -145,7 +145,7 @@ fn read_is_total(field: &CodecField, open_enums: &[String]) -> bool {
         | SceType::Int64
         | SceType::Float32
         | SceType::Float64 => true,
-        SceType::Enum(reference) => open_enums.iter().any(|open| *open == reference.alias),
+        SceType::Enum(reference) => open_enums.contains(&reference.alias),
         SceType::Bool | SceType::String | SceType::Bytes => false,
     }
 }
