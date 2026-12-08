@@ -1012,6 +1012,51 @@ the first refusal it finds instead of the least.
     `a_document_that_lifts_has_a_model_where_its_lifts_are_named_values`,
     `a_lift_through_a_text_codec_is_a_choice_of_any_value_or_code` and `a_lift_of_an_observer_is_refused`; and in
     `behaviour.rs`, `a_run_that_takes_a_lifts_choice_is_no_scenario`.
+- **A violation through a lift, decided 2026-12-08.** "Made concrete before it is reported" is decided as a refinement
+  of the model, made before the search, and not as a rewriting of the run TLC found:
+  - **What makes a run through a lift concrete.** The choice over-approximates one function, the reading of a text. A
+    run of the model is a run of the machine where every lift in it read its text as the reader reads that text, and
+    of some texts the build knows the reading with no reader of its own: the text printed of a value reads back as the
+    value (law 1, T2), and a text is refused as the reader the build links refuses it. So the model holds, for the
+    lifts into a variable, each text whose reading the build knows with what it reads as, and a lift whose text is one
+    of them writes that reading and takes no choice; a lift of any other text takes the turn's choice, as before. A
+    reading known removes behaviours no lane has and adds none (the refinement step of Clarke, Grumberg, Jha, Lu and
+    Veith 2000; made before the search and not after a counterexample, since what is known does not depend on the run).
+  - **The texts known.** For a lift by `schema`: of each value the exploration names for the variable, the text ADR
+    0185 D2 prints of it, which is ADR 0086 section 3.1's typed payload text and the text every lane's lift is held to
+    read back (one compact text, members ascending by their UTF-8 bytes at every depth, a 64-bit integer the quoted
+    text of its digits, a byte string its quoted Latin-1 text); and of each refusal the lifts choose among, a text the
+    build writes that the Rust runtime's reader (`sce_rust_runtime::event_payload::PayloadFields::lift`), run by the
+    build as the model is written, refuses with exactly that record. The build writes two such texts, the empty text
+    (`notJson`) and `1` (`notObject`), each refused at no place and with no bound. For a lift through a text codec:
+    none. No lane holds the printer of a grammar (step 9 of the order), so the build has no text of a value to give,
+    and a refusal through a codec names an offset no text is written for.
+  - **What a verdict says.** A run in which no lift took the turn's choice is a scenario as any other: every text in
+    it is one the model's own run held, in an event's data or in a variable, so nothing of the run is rewritten, and
+    the lanes replay it by their own readers (`behaviour::scenario`, `replay::parting`). Its violation is *violated*.
+    A run in which a lift took the choice stays *not judged*, never *violated*, and the verdict names the variable,
+    whether the choice taken was a value or a refusal and of which code, the texts the build knows the reading of for
+    that variable, and what it prints no text of, each by its name and why: a value that holds a text with U+0000,
+    which no reader reads; a refusal that names no place and no bound, of a code every text refused with it names one
+    of (`missing`, `tooLong`); a refusal the exploration names with a place, a bound or an offset; and whatever a lift
+    through a text codec reads.
+  - **What an exploration does** to have a violation through a lift judged: it names, as the text the event carries
+    or the variable holds, the text printed of a value it names for the lift. The verdict that is not judged lists
+    those texts.
+  - **Not chosen: rewriting the run.** Printing the chosen value into the input of the run TLC found (the field of the
+    event the lift reads) and replaying that. It serves a lift whose text is the field of the event its own turn took
+    and that nothing else reads, and no other: a text the machine kept in a variable, moved through a list or read in
+    a later turn, which is most of what a consumer's machines lift, has no one input to rewrite. And the rewritten run
+    is one the model never made, so what each of its steps says of the data would be the judge's and not the search's,
+    and a lane that parted from it would show nothing of the document. A text the model's own run held needs neither.
+  - **Not chosen: the readings an exploration states**, a text beside each value it names, on its author's word. The
+    model would be cut by a claim no judge checked until a lane replayed a run through it; a printed text is the
+    build's, and the lanes' tests hold their readers to it.
+  - **Not built, and what lifts it.** A reader of the build's own (the plan's walker with a binder over a value of any
+    type, and the payload reader over a kind) gives the reading of every text a run holds, with no text named to
+    match: the run TLC found is then checked lift by lift, a reading the model chose otherwise is added to what it
+    knows, and the search is made again (the loop of Clarke et al. 2000). It serves a text codec before its printer
+    lands, and is the next step of this decision.
 - A plan has no TLA+ module of its own: a grammar is a function, not a protocol, and a function is judged by a theorem
   over every input (D14), where a model explores the states of a machine.
 
