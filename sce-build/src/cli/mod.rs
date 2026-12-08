@@ -2200,8 +2200,13 @@ impl ReadingArgs {
         )
         .unwrap_or_else(|refused| cli_exit(refused.into()));
         crate::formal::document_model::Reading {
+            // The variant is the command's own flag's or its declaration's,
+            // and the processors beside the command line's are the ones a
+            // document that names the build declares.
+            features: None,
             include_dirs: &self.include_dir,
             host,
+            host_processors: &[],
         }
     }
 }
