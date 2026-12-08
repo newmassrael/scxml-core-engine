@@ -375,7 +375,8 @@
           "$ref": "#/definitions/name"
         },
         "property": {
-          "$ref": "#/definitions/name"
+          "$ref": "#/definitions/name",
+          "description": "The property a violating run violates, one its configuration checks. Where the configuration checks others beside it, the judge checks this one again alone, and a run where it holds alone is refused: the violation is another property's (docs/adr/0211, D4)."
         },
         "possible": {
           "type": "string"

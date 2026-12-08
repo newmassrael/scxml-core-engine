@@ -390,7 +390,9 @@ pub fn taken_on_trust(name: &str, text: &str) -> Vec<String> {
         .collect()
 }
 
-/// `config_text` with its INVARIANTS and PROPERTIES replaced by the promise.
+/// `config_text` with its INVARIANTS and PROPERTIES replaced by the promise,
+/// or by the one property a violating run names among several
+/// ([`property_alone`]).
 pub fn promise_only(config_text: &str, promise: &str) -> String {
     let mut kept: Vec<&str> = Vec::new();
     let mut skipping = false;
@@ -784,13 +786,13 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
                 if named != 1 {
                     problems.push(format!("{config}: a violation names its invariant, its property or what is not possible"));
                 }
-                // TLC does not name the temporal property it found violated, so it is
-                // the only one.
+                // TLC does not name the temporal property it found violated: one
+                // checked beside others is judged again alone
+                // ([`property_alone`], docs/adr/0211, D4), so it is among them.
                 if let Some(property) = &run.property {
-                    if properties != BTreeSet::from([property.clone()]) {
+                    if !properties.contains(property) {
                         problems.push(format!(
-                            "{config}: violates {property}, and checks {}",
-                            listed(&properties)
+                            "{config}: violates {property}, and does not check it"
                         ));
                     }
                 }
@@ -1095,7 +1097,12 @@ fn mutated_module(model: &Model, run: &RunDecl, formal: &Path) -> Vec<(String, S
 }
 
 /// What is wrong with TLC's answer to `run`, or None where it is as declared.
+/// A run SANY refused a module of checked nothing, whatever it declares, and
+/// says what SANY said (docs/adr/0211, D5).
 pub fn judged(run: &RunDecl, status: i32, output: &str) -> Option<String> {
+    if status == tlc::SANY_REFUSED {
+        return Some(tlc::sany_refusal(output));
+    }
     if run.incomplete() {
         let wanted = run.unassigned.as_deref().unwrap_or_default();
         return match tlc::unassigned_variables(output) {
@@ -1162,6 +1169,38 @@ pub fn judged(run: &RunDecl, status: i32, output: &str) -> Option<String> {
         ));
     }
     None
+}
+
+/// The property a violating run names, where the configuration whose text is
+/// `config_text` checks another property beside it (docs/adr/0211, D4). TLC
+/// reports a violated action property by the place of its formula and a
+/// violated temporal property by no name, so the run as written says only
+/// that some property is violated; the same configuration with that property
+/// alone ([`promise_only`]) says which. None where the run names no
+/// property, or its configuration checks no other: the status of a violated
+/// property is then that one's, whatever invariants stand beside it, and the
+/// first run is the judgement.
+pub fn property_alone<'a>(run: &'a RunDecl, config_text: &str) -> Option<&'a str> {
+    let property = run.property.as_deref().filter(|_| run.violates())?;
+    (properties_of(config_text).len() > 1).then_some(property)
+}
+
+/// What is wrong with TLC's answer to `property` checked alone
+/// ([`property_alone`]), or None where it is a violation: of a temporal or an
+/// action property, or of safety where the property is broken at a conjunct
+/// that asks a state predicate always to hold, which TLC checks as an
+/// invariant and names as one.
+pub fn property_judged(property: &str, status: i32) -> Option<String> {
+    match status {
+        tlc::LIVENESS | tlc::SAFETY => None,
+        tlc::HOLDS => Some(format!(
+            "expected a violation of {property}, and checked alone TLC answered {status}: the \
+             violation is of another property the configuration checks"
+        )),
+        _ => Some(format!(
+            "expected a violation of {property}, and checked alone TLC answered {status}"
+        )),
+    }
 }
 
 /// What is wrong with the depth TLC's search of `run`, a holding run a
@@ -1651,6 +1690,17 @@ pub fn check(
                     )? {
                         Ok(possible) => possible_judged(run, possible),
                         Err(problem) => Some(problem),
+                    };
+                }
+            }
+            if wrong.is_none() {
+                if let Some(property) = property_alone(run, &config_text) {
+                    let alone = tlc_run(&promise_only(&config_text, property), options.resources)?;
+                    output = alone.output.clone();
+                    wrong = if alone.status == tlc::SANY_REFUSED {
+                        Some(tlc::sany_refusal(&alone.output))
+                    } else {
+                        property_judged(property, alone.status)
                     };
                 }
             }
@@ -2682,12 +2732,90 @@ mod tests {
         }
     }
 
+    /// A run may violate one property of several its configuration checks
+    /// (docs/adr/0211, D4), and names one it checks. Turns red if a second
+    /// property beside the one named is refused, or a property the
+    /// configuration does not check passes.
     #[test]
-    fn a_violated_property_beside_another_is_found() {
+    fn a_violated_property_is_one_its_configuration_checks() {
         let f = Fixture::new();
-        let manifest = f.progressing();
+        let mut manifest = f.progressing();
         f.append("M_unfair.cfg", "    Other\n");
-        assert!(f.finds(&manifest, "and checks"));
+        assert_eq!(f.declared(&manifest), Vec::<String>::new());
+        manifest["models"][0]["runs"][2]["property"] = json!("Elsewhere");
+        assert!(f.finds(
+            &manifest,
+            "M_unfair.cfg: violates Elsewhere, and does not check it"
+        ));
+    }
+
+    /// A property a violating run names is judged again alone where its
+    /// configuration checks another property beside it, and by its one run
+    /// where it checks no other. Turns red if a property among several is
+    /// judged by the first run alone, if the only property of a
+    /// configuration is run twice, an invariant beside it or none, or if a
+    /// run that names an invariant or holds is.
+    #[test]
+    fn a_property_among_several_is_checked_alone() {
+        let violating = run(json!({"config": "c", "expect": "violates", "property": "Ends"}));
+        let only = "SPECIFICATION Spec\nPROPERTIES\n    Ends\n";
+        let several = "SPECIFICATION Spec\nPROPERTIES\n    Ends\n    Other\n";
+        let beside = "SPECIFICATION Spec\nINVARIANTS\n    Safe\nPROPERTIES\n    Ends\n";
+        assert_eq!(property_alone(&violating, only), None);
+        assert_eq!(property_alone(&violating, several), Some("Ends"));
+        assert_eq!(property_alone(&violating, beside), None);
+        let invariant = run(json!({"config": "c", "expect": "violates", "invariant": "Safe"}));
+        assert_eq!(property_alone(&invariant, several), None);
+        let holding = run(json!({"config": "c", "expect": "holds", "states": 7}));
+        assert_eq!(property_alone(&holding, several), None);
+    }
+
+    /// Checked alone, the property a run names must be violated: a run that
+    /// holds says the violation the configuration found is another
+    /// property's. Turns red if a property that holds alone passes, a
+    /// violation of either kind is refused, or a run that judged nothing
+    /// passes.
+    #[test]
+    fn a_property_checked_alone_must_be_violated() {
+        assert_eq!(property_judged("Ends", 13), None);
+        assert_eq!(property_judged("Ends", 12), None);
+        let held = property_judged("Ends", 0).expect("a property that holds is not violated");
+        assert_eq!(
+            held,
+            "expected a violation of Ends, and checked alone TLC answered 0: the violation is \
+             of another property the configuration checks"
+        );
+        assert_eq!(
+            property_judged("Ends", 255).as_deref(),
+            Some("expected a violation of Ends, and checked alone TLC answered 255")
+        );
+    }
+
+    /// A run SANY refused a module of says what SANY said, whatever the run
+    /// declares (docs/adr/0211, D5). Turns red if a holding, a violating or
+    /// an incomplete run SANY refused is reported by its status alone.
+    #[test]
+    fn a_run_sany_refused_says_what_sany_said() {
+        let output = "Semantic processing of module M\nSemantic errors:\n\n*** Errors: 1\n\n\
+                      line 3, col 1 to line 3, col 9 of module M\n\nUnknown operator: `Nope'.\n\n\
+                      Starting...\n";
+        let said = "SANY refused a module, so TLC checked nothing: Semantic processing of module \
+                    M; Semantic errors:; *** Errors: 1; line 3, col 1 to line 3, col 9 of module \
+                    M; Unknown operator: `Nope'.";
+        for declared in [
+            json!({"config": "c", "expect": "holds", "states": 7}),
+            json!({"config": "c", "expect": "violates", "invariant": "Safe"}),
+            json!({"config": "c", "expect": "violates", "property": "Ends"}),
+            json!({
+                "config": "c", "expect": "incomplete", "unassigned": "state",
+                "mutant": {"breaks": "b", "from": "f", "to": ""}
+            }),
+        ] {
+            assert_eq!(
+                judged(&run(declared), tlc::SANY_REFUSED, output).as_deref(),
+                Some(said)
+            );
+        }
     }
 
     #[test]

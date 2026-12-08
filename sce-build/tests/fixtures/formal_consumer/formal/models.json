@@ -19,6 +19,12 @@
           "expect": "violates",
           "invariant": "WithinLimit",
           "without": "Bounded"
+        },
+        {
+          "config": "Counter_without_bound_rises.cfg",
+          "expect": "violates",
+          "property": "Rises",
+          "without": "Bounded"
         }
       ],
       "inductive": [
