@@ -312,6 +312,22 @@ pub struct ComposedLowering {
     /// record and a map but no map inside a record refuses such a variable by
     /// name, naming that section.
     pub record_maps: bool,
+    /// Whether it lowers a host action's argument that reads the payload of
+    /// an event whose schema holds a composition (`<sce:arg expr>` of a
+    /// `<sce:action>`): a field of an EventSchema that holds a list or a
+    /// record beside it, and a field of the record a row of a link carries,
+    /// which holds the row's `link` and the framer's value (docs/adr/0111,
+    /// D1). The judge types such an argument for every lowering, by the one
+    /// answer of what `_event.data` is on a transition
+    /// ([`crate::forge::type_ctx::StaticScope::event_data`]). The Interpreter's
+    /// walk lowers each argument as it lowers any expression of the
+    /// transition. A generated backend renders the call ahead of its walk
+    /// (`crate::forge::native_action`), reading the record its typed channel
+    /// binds for the call, and a text or a byte string of it lent as the
+    /// method takes it (docs/adr/0124, amendment of 2026-12-08, "a host
+    /// action's argument reads the record its event carries"); a backend
+    /// whose row holds none of it refuses the argument by name.
+    pub host_arguments: bool,
 }
 
 impl ComposedLowering {
@@ -336,7 +352,9 @@ impl ComposedLowering {
     /// (D13 item 2). A map whose type names the comparison its keys are walked
     /// in is the same array kept in that order, a put of an absent key placed
     /// by the library's binary search under the comparison's function
-    /// (docs/adr/0207, D5 and "Order of work", step 3). Pinned beside that
+    /// (docs/adr/0207, D5 and "Order of work", step 3). A host action's
+    /// argument that reads a composed payload is the expression it is, which
+    /// its walk lowers where the action stands. Pinned beside that
     /// spelling (`composed_lowering/ecmascript.rs`).
     pub const ECMASCRIPT: Self = Self {
         name: "ecmascript",
@@ -351,6 +369,7 @@ impl ComposedLowering {
         text_lists: true,
         record_lists: true,
         record_maps: true,
+        host_arguments: true,
     };
 
     /// What some generated backend lowers: the gate every route asks before a
@@ -375,6 +394,7 @@ impl ComposedLowering {
         text_lists: true,
         record_lists: true,
         record_maps: true,
+        host_arguments: true,
     };
 
     /// What the backend `language` lowers: the one table of what each
@@ -409,6 +429,7 @@ impl ComposedLowering {
             text_lists: false,
             record_lists: false,
             record_maps: false,
+            host_arguments: false,
         };
         let walks = Self {
             reads: true,
@@ -430,7 +451,9 @@ impl ComposedLowering {
             // machine's own record (D13 item 1); a record that holds a map in
             // the machine's own record, the field a `BoundedMap` declared as
             // a map variable's is and seeded where the machine is built (D13
-            // item 2).
+            // item 2). A host action's argument reads a composed payload through
+            // the parts the hook is handed it in, a text and a byte string
+            // borrowed for the call (docs/adr/0124, as amended 2026-12-07).
             Language::Rust => Self {
                 unions: true,
                 records: true,
@@ -440,6 +463,7 @@ impl ComposedLowering {
                 text_lists: true,
                 record_lists: true,
                 record_maps: true,
+                host_arguments: true,
                 ..walks
             },
 
@@ -480,7 +504,9 @@ impl ComposedLowering {
             // over its own record (D13 item 1); a record that holds a map in
             // the machine's own record, the field the type a map variable of
             // its type is held in, started where the record stands (D13 item
-            // 2).
+            // 2). A host action's argument reads a composed payload through the
+            // struct the event's data points at, a byte string as the view of
+            // it (docs/adr/0124, as amended 2026-12-08).
             Language::C11 => Self {
                 unions: true,
                 records: true,
@@ -490,6 +516,7 @@ impl ComposedLowering {
                 text_lists: true,
                 record_lists: true,
                 record_maps: true,
+                host_arguments: true,
                 ..walks
             },
 
@@ -511,7 +538,9 @@ impl ComposedLowering {
 /// themselves where `lowering` holds one, [`ComposedLowering::records`]), a read of
 /// `_event.data` on a transition taken on such a schema's event (unless
 /// `lowering` reads one,
-/// [`ComposedLowering::reads`]), a `<send>` of that event (unless `lowering`
+/// [`ComposedLowering::reads`]), a host action's argument that reads it there
+/// (unless `lowering` lowers one, [`ComposedLowering::host_arguments`]), a
+/// `<send>` of that event (unless `lowering`
 /// sends one, [`ComposedLowering::sends`]) and a `<raise>` of it, a read of a
 /// payload that holds a union at any depth where `lowering` holds none
 /// ([`ComposedLowering::unions`]), and a list taken whole into a list variable
@@ -594,6 +623,7 @@ fn first_unlowered_composed_use(
         text_lists: lowers_text_lists,
         record_lists: lowers_record_lists,
         record_maps: lowers_record_maps,
+        host_arguments: lowers_host_arguments,
     } = lowering;
     // Each refusal names the construct and the lowering that has none of it,
     // as every backend's refusal of what it does not lower yet does.
@@ -910,6 +940,26 @@ fn first_unlowered_composed_use(
             let Some((schema, composed)) = composed_schema(trans.event.as_str()) else {
                 continue;
             };
+            // A host action's argument that reads a composed payload is lowered
+            // where the lowering renders the call by the record its typed
+            // channel binds ([`ComposedLowering::host_arguments`]); any other
+            // lowering that reads the payload refuses the argument by name,
+            // where the action is written.
+            if lowers_reads && !lowers_host_arguments {
+                if let Some(action) = trans
+                    .actions
+                    .iter()
+                    .find_map(crate::forge::native_action::first_reading_event_data)
+                {
+                    return refused(
+                        schema,
+                        composed,
+                        "a host action's argument that reads `_event.data`",
+                        at_location(&action.source_location)
+                            .or_else(|| at_location(&trans.source_location)),
+                    );
+                }
+            }
             // A lowering that reads a composed payload takes every read of one
             // but of a union it does not hold.
             let composed = if lowers_reads {
@@ -3172,6 +3222,10 @@ mod tests {
             ComposedLowering::ANY_BACKEND.record_lists,
             some_backend(|lowering| lowering.record_lists)
         );
+        assert_eq!(
+            ComposedLowering::ANY_BACKEND.host_arguments,
+            some_backend(|lowering| lowering.host_arguments)
+        );
         // A map is the checker's before it is any lowering's (docs/adr/0108,
         // "Order of work", step 3): the gate lets a map variable through
         // whatever the rows say, which the gate's own walk is held to
@@ -3639,6 +3693,26 @@ mod tests {
             .map(|lowering| lowering.name)
             .collect();
         assert_eq!(holding, ["rust", "c11", "ecmascript", "backend"]);
+    }
+
+    /// docs/adr/0124, amendment of 2026-12-08, "a host action's argument
+    /// reads the record its event carries": such an argument, of a payload
+    /// that holds a composition, is lowered by the lowerings whose row says
+    /// so, Rust's and C11's, which render the call by the record their typed
+    /// channel binds, and the Interpreter's, whose walk lowers the argument
+    /// as an expression; the gate every route asks lets it through, as some
+    /// backend lowers one.
+    #[test]
+    fn a_host_argument_of_a_composed_payload_is_lowered_where_the_row_says_and_nowhere_else() {
+        use crate::generator::Language;
+        let lowering: Vec<&str> = Language::ALL
+            .iter()
+            .map(|language| ComposedLowering::of(*language))
+            .chain([ComposedLowering::ECMASCRIPT, ComposedLowering::ANY_BACKEND])
+            .filter(|lowering| lowering.host_arguments)
+            .map(|lowering| lowering.name)
+            .collect();
+        assert_eq!(lowering, ["rust", "c11", "ecmascript", "backend"]);
     }
 
     /// Each backend's row says what its machine spells, no more and no less:

@@ -564,6 +564,7 @@ mod tests {
                 text_lists: true,
                 record_lists: true,
                 record_maps: true,
+                host_arguments: true,
             }
         );
     }

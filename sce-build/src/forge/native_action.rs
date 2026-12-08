@@ -204,6 +204,26 @@ fn first_native(action: &Action) -> Option<&Action> {
         .find_map(first_native)
 }
 
+/// The first `<sce:action>` at or below `action` one of whose arguments reads
+/// `_event.data`, as it is written: what the one decision of what each
+/// lowering lowers of a composed value asks of a transition whose event's
+/// schema holds a composition
+/// ([`crate::forge::event_schema_check::ComposedLowering::host_arguments`]).
+pub(crate) fn first_reading_event_data(action: &Action) -> Option<&Action> {
+    if is_native(action) {
+        return action
+            .params
+            .iter()
+            .any(|arg| crate::forge::expr::references_event_data_lexically(&arg.expr))
+            .then_some(action);
+    }
+    action
+        .nested_blocks()
+        .into_iter()
+        .flat_map(|block| block.actions.iter())
+        .find_map(first_reading_event_data)
+}
+
 fn located_on_action(
     action: &Action,
     diag_label: &str,
@@ -358,7 +378,12 @@ enum PayloadScope<'a> {
 /// Validate every `<sce:action>` in `scxml` against the v1 contract.
 ///
 /// `imported_schemas` is the per-statechart `event → EntrySchema` view
-/// (the same map [`crate::forge::event_schema_check::check`] consumes).
+/// (the same map [`crate::forge::event_schema_check::check`] consumes), which
+/// an argument is a field of under a data model other than `sce-static`. Under
+/// `sce-static` an argument is typed in the document's scope, where
+/// `_event.data` is what every reader of the transition reads it as
+/// ([`crate::forge::type_ctx::StaticScope::event_data`]): the record of the
+/// event's schema whole, of entries or holding a composition alike.
 /// Returns the first failing diagnostic; `Ok(())` when there are no native
 /// actions or all satisfy the contract.
 pub fn validate(
@@ -428,6 +453,7 @@ fn collect_signatures(
         scope,
         records: &records,
         seams: &scxml.imported_seams,
+        slot_index: scxml.host_handle_record(crate::model::SLOT_INDEX_SRC),
     });
     let received = scxml.received_events();
 
@@ -746,6 +772,11 @@ struct StaticHostScope<'s> {
     /// `<sce:action>` is a call of an operation of one (docs/adr/0170, the
     /// amendment of order step 6, item 8).
     seams: &'s BTreeMap<String, crate::forge::seam_call::ImportedSeam>,
+    /// The alias the document holds the record of a generational index under
+    /// (`sce:std/collection/slot_index.scxml`, docs/adr/0111, D4), which a
+    /// handle of a link's instance or of a host's entry is held in; `None` for
+    /// a document that holds none.
+    slot_index: Option<&'s str>,
 }
 
 /// Validate one executable-content `action` against the payload scope of its
@@ -770,11 +801,13 @@ fn check_placement(
         if first_native(action).is_none() {
             return Ok(());
         }
-        let (payload, proven) = match scope {
-            PayloadScope::Transition { schema, proven, .. } => (*schema, proven.clone()),
+        let (trigger, proven) = match scope {
+            PayloadScope::Transition { event, proven, .. } => (Some(*event), proven.clone()),
             PayloadScope::Eventless => (None, crate::forge::narrowing::Facts::none()),
         };
-        let paths = host.scope.paths(payload.map(|schema| schema.name.as_str()));
+        // `_event.data` is what the judge of the transition's `cond` and of
+        // its `<assign>`s reads it as: one answer, asked of the scope.
+        let paths = host.scope.event_data(trigger);
         let ctx = host.scope.ctx(&paths, &[]).proving(proven);
         return check_static_placement(action, &ctx, host, signatures, diag_label);
     }
@@ -815,7 +848,7 @@ fn check_static_placement(
         if !host.seams.is_empty() {
             return check_seam_action(action, ctx, host.seams, diag_label);
         }
-        let sig = static_signature(action, host.scope, ctx, diag_label)?;
+        let sig = static_signature(action, host, ctx, diag_label)?;
         return register_signature(action, sig, signatures, diag_label);
     }
     if first_native(action).is_none() {
@@ -1095,15 +1128,24 @@ fn signature_of(
 /// is on a transition whose event carries a schema, and the variables of each
 /// loop it is inside — and typed as the value it is ([`static_argument_type`]).
 ///
+/// The payload is the record of the event's schema whole
+/// ([`crate::forge::type_ctx::StaticScope::event_data`]): a field of an
+/// EventSchema, and a field of the record a row of a link carries, of the
+/// framer's value it holds as `header` or of the handle it holds as `link`
+/// (docs/adr/0111, D1), are each a value an argument reads. The record itself
+/// is none, and neither is a record it holds: a host method takes the values
+/// of a record's fields.
+///
 /// An argument may read the datamodel in an eventless position: a variable
 /// has a type with no event in sight. Reading `_event.data` there is refused,
 /// because no payload is in scope to type it.
 fn static_signature(
     action: &Action,
-    static_scope: &crate::forge::type_ctx::StaticScope,
+    host: &StaticHostScope<'_>,
     ctx: &crate::forge::types::TypeCtx<'_>,
     diag_label: &str,
 ) -> Result<Vec<String>, Located<ForgeError>> {
+    let static_scope = host.scope;
     let mut sig = Vec::with_capacity(action.params.len());
     for arg in &action.params {
         // A list is not a value a host method takes; refused as it is in
@@ -1177,18 +1219,33 @@ fn static_signature(
             .and_then(|path| ctx.value_of(&path))
             .filter(|place| matches!(place.ty, crate::forge::value_type::ValueType::Record { .. }))
         {
-            return Err(one_argument_err(
-                action,
-                arg,
-                diag_label,
+            // A handle is the record of a generational index (docs/adr/0111,
+            // D4), which a host names an instance by: it crosses as the two
+            // values the host's own index is made of.
+            let index = matches!(
+                &held.ty,
+                crate::forge::value_type::ValueType::Record { alias }
+                    if host.slot_index == Some(alias.as_str())
+            );
+            let detail = if index {
+                format!(
+                    "argument '{}' holds `{}`, the index of a slot and its generation \
+                     (docs/adr/0111, D4), and a host method takes no record: pass `{expr}.slot` \
+                     and `{expr}.generation`, the two values the host's own index is made of",
+                    arg.expr,
+                    held.ty,
+                    expr = arg.expr.trim()
+                )
+            } else {
                 format!(
                     "argument '{}' holds `{}`, and a host method takes no record: pass each \
                      field it needs, `{}.<field>`",
                     arg.expr,
                     held.ty,
                     arg.expr.trim()
-                ),
-            ));
+                )
+            };
+            return Err(one_argument_err(action, arg, diag_label, detail));
         }
         let ty = static_argument_type(ctx, arg).map_err(|refusal| match refusal {
             ArgumentRefusal::Expression(refusal) => crate::forge::error::Located::in_file(
@@ -1211,9 +1268,12 @@ fn static_signature(
                     arg.expr
                 ),
             ),
-            ArgumentRefusal::Untyped(_) => {
-                one_argument_err(action, arg, diag_label, untyped_argument_reason(ctx, arg))
-            }
+            ArgumentRefusal::Untyped(ty) => one_argument_err(
+                action,
+                arg,
+                diag_label,
+                untyped_argument_reason(ctx, arg, ty),
+            ),
             ArgumentRefusal::Optional(ty) => one_argument_err(
                 action,
                 arg,
@@ -1232,13 +1292,19 @@ fn static_signature(
     Ok(sig)
 }
 
-/// Why `arg`, which the expression layer accepted, has no type a host method
-/// could declare, by what the author wrote: the two branches of a conditional
-/// that are of no one type, each with its type
-/// ([`crate::forge::expr::branches_of_no_one_type`]); a read of `_event.data`,
-/// which is typed only on a transition whose event imports an EventSchema; or
-/// else a value whose type the static data model tells nowhere.
-fn untyped_argument_reason(ctx: &crate::forge::types::TypeCtx<'_>, arg: &Param) -> String {
+/// Why `arg`, which the expression layer accepted as `ty`, has no type a
+/// host method could declare, by what the author wrote: the two branches of a
+/// conditional that are of no one type, each with its type
+/// ([`crate::forge::expr::branches_of_no_one_type`]); a read of `_event.data`
+/// where the event carries a schema, by the type the value read is, which is
+/// no value a host method takes; a read of `_event.data` where no event's
+/// schema types it; or else a value whose type the static data model tells
+/// nowhere.
+fn untyped_argument_reason(
+    ctx: &crate::forge::types::TypeCtx<'_>,
+    arg: &Param,
+    ty: crate::forge::types::InferredType,
+) -> String {
     if let Some([(consequent, one), (alternate, other)]) =
         crate::forge::expr::branches_of_no_one_type(&arg.expr, ctx)
     {
@@ -1252,10 +1318,28 @@ fn untyped_argument_reason(ctx: &crate::forge::types::TypeCtx<'_>, arg: &Param) 
         );
     }
     if arg.expr.contains("_event.data") {
+        // Typed here: the event carries a schema, and what the argument reads
+        // of its record is a value no host method takes.
+        if ctx
+            .value_of(crate::forge::event_schema_check::EVENT_DATA_PATH)
+            .is_some()
+        {
+            let what = match ty {
+                crate::forge::types::InferredType::Unknown => String::new(),
+                other => format!(", but {}", other.describe()),
+            };
+            return format!(
+                "argument '{}' has no type a host method could declare: the event's schema \
+                 types `_event.data`, and what the argument reads of it is no number, `bool`, \
+                 text or byte string{what}",
+                arg.expr
+            );
+        }
         return format!(
             "argument '{}' has no type a host method could declare — \
              `_event.data` is typed only on a transition whose event \
-             imports an EventSchema",
+             carries a schema: an EventSchema the document imports, or the \
+             record of a row of a link it imports",
             arg.expr
         );
     }
@@ -1567,8 +1651,13 @@ struct PayloadBinding<'a> {
     /// channel calls the same event `FragmentReceived` in Rust, Go, C++ and
     /// Kotlin and `fragment_received` in C11 and Python.
     event: &'a str,
-    /// The triggering event's imported EventSchema (guaranteed present for an
-    /// arg-bearing action by [`validate`]).
+    /// The triggering event's schema as one entry per field, where it has
+    /// that view: present for an arg-bearing action under a data model other
+    /// than `sce-static` ([`validate`]), and under `sce-static` what a
+    /// target reads a field it reads by a read of its own through; absent for
+    /// an event whose schema holds a composition, whose record a `sce-static`
+    /// argument reads as every expression of the transition does
+    /// ([`crate::forge::type_ctx::StaticScope::event_data`]).
     schema: Option<&'a EntrySchema>,
 }
 
@@ -1862,9 +1951,15 @@ fn render_with_options(
     symbol_prefix: &str,
     namespace_prefix: &str,
 ) -> NativeActions {
-    // A host action reads a payload one entry per field; one of a schema that
-    // holds a composition is refused where the document is parsed.
+    // Under a data model other than `sce-static` a host action reads a
+    // payload one entry per field, and one of a schema that holds a
+    // composition is refused where the document is parsed. Under `sce-static`
+    // the view is what a target reads a field by a read of its own through,
+    // and the payload is typed by the document's scope, whatever it holds.
     let schemas = model.entry_event_schemas();
+    // The event whose payload a transition's content reads is the one
+    // validation and the walk of the transition read it by.
+    let received = model.received_events();
     // Under `datamodel="sce-static"` an argument is a typed expression over the
     // document's scope, lowered by the static lowering (SCE Accepted
     // Subset §2.15). Only a backend that lowers the model reaches here with
@@ -1956,7 +2051,7 @@ fn render_with_options(
             }
             BlockContentMut::Transition(transition) => transition,
         };
-        let event = transition.event.clone();
+        let event = transition.payload_event(&received).to_string();
         let binding = PayloadBinding {
             event: &event,
             schema: schemas.get(&event),
@@ -2979,7 +3074,7 @@ impl CallRendering<'_> {
         // the backends that lower the model reach here; every other one
         // refused the document before rendering.
         if let Some(static_scope) = self.static_scope {
-            let event = binding.and_then(|b| b.schema.map(|schema| (b.event, schema)));
+            let event = binding.map(|b| (b.event, b.schema));
             let mut call_args = Vec::new();
             let mut params: Signature = Vec::new();
             let mut reads_payload = false;
@@ -3128,7 +3223,7 @@ impl CallRendering<'_> {
         let static_scope = self
             .static_scope
             .expect("validated: a seam is imported under sce-static alone");
-        let event = binding.and_then(|b| b.schema.map(|schema| (b.event, schema)));
+        let event = binding.map(|b| (b.event, b.schema));
         let mut held = String::new();
         let mut args = Vec::with_capacity(act.params.len());
         let mut reads_payload = false;
