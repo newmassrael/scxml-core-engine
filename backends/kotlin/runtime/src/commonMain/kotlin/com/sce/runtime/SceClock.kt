@@ -59,7 +59,7 @@ class MonotonicClock : SceClock {
 /**
  * A [SceClock] the host moves by hand.
  *
- * Time advances only when [advance] is called, so a machine driven through one
+ * Time advances only when [advanceUs] is called, so a machine driven through one
  * of these reaches the same configuration on every run regardless of what else
  * the machine it runs on is doing. That is what makes it the right clock for a
  * simulation, for replaying a recorded trace at a speed of the host's
@@ -67,7 +67,7 @@ class MonotonicClock : SceClock {
  * about the load on the build machine.
  *
  * Install it before [StateMachineEngine.initialize], and drive the machine
- * with [StateMachineEngine.advanceTimeUs] rather than calling [advance]
+ * with [StateMachineEngine.advanceTimeUs] rather than calling [advanceUs]
  * directly — the engine's entry point moves this clock and then runs whatever
  * that made due, which is the whole of the contract.
  *
@@ -91,8 +91,8 @@ class ManualClock(startUs: Long = 0L) : SceClock {
      * is required to be non-decreasing, and a clock that went backwards would
      * un-due an entry the scheduler had already judged ready.
      */
-    fun advance(us: Long) {
-        require(us >= 0L) { "ManualClock.advance requires a non-negative delta: $us" }
+    fun advanceUs(us: Long) {
+        require(us >= 0L) { "ManualClock.advanceUs requires a non-negative delta: $us" }
         nowUs = if (us > Long.MAX_VALUE - nowUs) Long.MAX_VALUE else nowUs + us
     }
 }

@@ -1721,7 +1721,7 @@ func (e *Engine[S, E]) AdvanceTimeUs(us int64) {
 			"time is not the host's to move. Call SetClock(NewManualClock(0)) before " +
 			"Initialize(), or drive this machine with Tick() and TimeUntilNextScheduled()")
 	}
-	manual.Advance(us)
+	manual.AdvanceUs(us)
 	e.Tick()
 }
 

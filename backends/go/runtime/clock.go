@@ -61,7 +61,7 @@ func (c *MonotonicClock) ElapsedUs() int64 {
 
 // ManualClock is a SceClock the host moves by hand.
 //
-// Time advances only when Advance is called, so a machine driven through one of
+// Time advances only when AdvanceUs is called, so a machine driven through one of
 // these reaches the same configuration on every run regardless of what else the
 // machine it runs on is doing. That is what makes it the right clock for a
 // simulation, for replaying a recorded trace at a speed of the host's choosing,
@@ -69,7 +69,7 @@ func (c *MonotonicClock) ElapsedUs() int64 {
 // load on the build machine.
 //
 // Install it before Engine.Initialize, and drive the machine with
-// Engine.AdvanceTimeUs rather than calling Advance directly — the engine's
+// Engine.AdvanceTimeUs rather than calling AdvanceUs directly — the engine's
 // entry point moves this clock and then runs whatever that made due, which is
 // the whole of the contract.
 //
@@ -96,15 +96,15 @@ func (c *ManualClock) ElapsedUs() int64 {
 	return c.nowUs
 }
 
-// Advance moves this clock forward by us microseconds, and holds it at the
+// AdvanceUs moves this clock forward by us microseconds, and holds it at the
 // latest reading an int64 carries where the sum would pass it.
 //
 // Rejects a negative delta rather than accepting it: SceClock.ElapsedUs is
 // required to be non-decreasing, and a clock that went backwards would un-due
 // an entry the scheduler had already judged ready.
-func (c *ManualClock) Advance(us int64) {
+func (c *ManualClock) AdvanceUs(us int64) {
 	if us < 0 {
-		panic("sce: ManualClock.Advance requires a non-negative delta")
+		panic("sce: ManualClock.AdvanceUs requires a non-negative delta")
 	}
 	c.nowUs = saturatingAdd(c.nowUs, us)
 }

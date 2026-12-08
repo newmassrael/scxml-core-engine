@@ -4580,7 +4580,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
                     "Install a ManualClock before initialize(), or drive this machine " +
                     "with tick() and timeUntilNextScheduledUs()"
             )
-        manual.advance(us)
+        manual.advanceUs(us)
         tick()
     }
 

@@ -141,7 +141,7 @@ private func makeErrorRecordingEngine() throws -> (Engine<ScriptedPolicy>, Error
         delay: .milliseconds(100), request: request("x-unregistered", sendID: "late"), sender: "o")
     engine.tick()
     #expect(seen.sendID == nil, "nothing is raised while the send waits")
-    clock.advance(100)
+    clock.advanceUs(100_000)
     // One tick performs the act and a second takes whatever it raised, however the engine orders
     // its scheduler and its queues inside one tick; a second tick with nothing to take does nothing.
     engine.tick()
@@ -165,10 +165,10 @@ private func makeErrorRecordingEngine() throws -> (Engine<ScriptedPolicy>, Error
         processorType: "x-host-test", eventName: "go", sendID: "late", eventData: "d", invokeID: "inv-at-send")
     #expect(engine.scheduleHostSend(delay: .milliseconds(500), request: sent, sender: "o") == "late")
     #expect(processor.requests.isEmpty)
-    clock.advance(499)
+    clock.advanceUs(499_000)
     engine.tick()
     #expect(processor.requests.isEmpty)
-    clock.advance(1)
+    clock.advanceUs(1_000)
     engine.tick()
     #expect(processor.requests == [sent])
 }
@@ -183,7 +183,7 @@ private func makeErrorRecordingEngine() throws -> (Engine<ScriptedPolicy>, Error
     let (engine, processor, clock) = try makeHostSendEngine()
     engine.scheduleHostSend(delay: .seconds(1), request: request(sendID: "gone"), sender: "o")
     #expect(engine.cancelEvent(sendID: "gone"))
-    clock.advance(2000)
+    clock.advanceUs(2_000_000)
     engine.tick()
     #expect(processor.requests.isEmpty)
 }

@@ -1585,7 +1585,7 @@ public final class Engine<Policy: StatePolicy> {
                     + "with tick() and timeUntilNextScheduled()"
             )
         }
-        manual.advance(us)
+        manual.advanceUs(us)
         tick()
     }
 

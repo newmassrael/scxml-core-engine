@@ -781,7 +781,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     /// If the machine's clock is not `SceClock::Manual`: the caller believes
     /// it owns time and it does not.
     pub fn advance_time_us(&mut self, us: u64) {
-        self.run.advance_clock(us);
+        self.run.advance_clock_us(us);
         self.tick();
     }
 

@@ -55,7 +55,7 @@ public struct MonotonicClock: SceClock {
 
 /// A clock the host moves by hand.
 ///
-/// Time advances only when `advance` is called, so a machine driven through one
+/// Time advances only when `advanceUs` is called, so a machine driven through one
 /// of these reaches the same configuration on every run regardless of what else
 /// the machine it runs on is doing. That is what makes it the right clock for a
 /// simulation, for replaying a recorded trace at a speed of the host's choosing,
@@ -63,7 +63,7 @@ public struct MonotonicClock: SceClock {
 /// the build machine.
 ///
 /// Install it before `Engine.initialize`, and drive the machine with
-/// `Engine.advanceTimeUs` and not by calling `advance` directly: the engine's
+/// `Engine.advanceTimeUs` and not by calling `advanceUs` directly: the engine's
 /// entry point moves this clock and then runs whatever that made due, which is
 /// the whole of the contract.
 ///
@@ -92,8 +92,8 @@ public final class ManualClock: SceClock {
     /// A negative delta traps and is not accepted: `SceClock.elapsedUs` is
     /// required to be non-decreasing, and a clock that went backwards would un-due
     /// an entry the scheduler had already judged ready.
-    public func advance(_ us: Int64) {
-        precondition(us >= 0, "sce: ManualClock.advance requires a non-negative delta")
+    public func advanceUs(_ us: Int64) {
+        precondition(us >= 0, "sce: ManualClock.advanceUs requires a non-negative delta")
         let (sum, overflow) = nowUs.addingReportingOverflow(us)
         nowUs = overflow ? Int64.max : sum
     }

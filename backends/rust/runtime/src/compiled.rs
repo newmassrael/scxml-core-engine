@@ -862,7 +862,7 @@ impl<S, E, P: StatePolicy, Q, D, I, C> CompiledRun<S, E, CompiledClock<P>, Q, D,
     /// If the clock is not [`SceClock::Manual`], as `Engine::advance_time_us`
     /// panics: the caller believes it owns time and it does not.
     #[doc(hidden)]
-    pub fn advance_clock(&mut self, us: u64) {
+    pub fn advance_clock_us(&mut self, us: u64) {
         let SceClock::Manual(now) = self.time.clock else {
             panic!(
                 "advance_time_us needs SceClock::Manual; this machine has a clock whose time the \

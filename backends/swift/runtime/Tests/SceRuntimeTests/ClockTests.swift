@@ -9,9 +9,9 @@ import Testing
     let clock = ManualClock(startUs: 40)
     #expect(clock.elapsedUs() == 40)
     #expect(clock.elapsedUs() == 40)
-    clock.advance(0)
+    clock.advanceUs(0)
     #expect(clock.elapsedUs() == 40)
-    clock.advance(25)
+    clock.advanceUs(25)
     #expect(clock.elapsedUs() == 65)
 }
 
@@ -19,7 +19,7 @@ import Testing
     let shared = ManualClock()
     let parent: any SceClock = shared
     let child: any SceClock = shared
-    shared.advance(7)
+    shared.advanceUs(7)
     #expect(parent.elapsedUs() == 7)
     #expect(child.elapsedUs() == 7)
 }

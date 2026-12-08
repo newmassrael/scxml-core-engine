@@ -365,7 +365,7 @@ import Testing
         ]
     }
     try engine.initialize()
-    clock.advance(50)
+    clock.advanceUs(50_000)
     engine.tick()
     // Earliest deadline first, one macrostep apart.
     #expect(policy.log.suffix(2) == ["content idle#0", "content idle#1"])
@@ -407,8 +407,9 @@ import Testing
 @Test func aClockMayNotBeSwappedOnceTheMachineHasStarted() {
     let (engine, _, clock) = makeEngine { _ in }
     #expect(engine.nowMs() == 0)
-    clock.advance(30)
+    clock.advanceUs(30_000)
     #expect(engine.nowMs() == 30)
+    #expect(engine.nowUs() == 30_000)
     #expect(engine.clock() as? ManualClock === clock)
 }
 
@@ -696,11 +697,11 @@ private final class ParentNeedingPolicy {}
     #expect(engine.cancelEvent(sendID: "dropped"))
     #expect(seen.count == 1)
 
-    clock.advance(99)
+    clock.advanceUs(99_000)
     engine.tick()
     #expect(seen.count == 1)
 
-    clock.advance(1)
+    clock.advanceUs(1_000)
     engine.tick()
     #expect(seen.map(\.target) == ["http://h/now", "http://h/later"])
     #expect(seen.last?.params["k"] == ["v"])
@@ -729,7 +730,7 @@ private final class ParentNeedingPolicy {}
         policy.transitions[.idle] = [FlatTransition(event: .go, target: .done)]
     }
     try engine.initialize()
-    clock.advance(5)
+    clock.advanceUs(5_000)
     #expect(engine.runUntilCompletion(timeout: .seconds(5), pollInterval: .milliseconds(1)))
     #expect(engine.isInFinalState)
 }
