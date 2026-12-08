@@ -1735,7 +1735,7 @@ struct {{ machine_name }}Inputs {
 /// The link `{{ kind.alias }}` this machine imports (docs/adr/0111, D1), as a
 /// type: an instance of it enters only its table, and a host registers the
 /// dialer of its dials (`Engine::register_link_dialer`), hands the table its
-/// instances (`Engine::complete_link_dial`, `Engine::open_link`) and closes
+/// instances (`Engine::complete_link_dial`, `Engine::{% if kind.listener %}accept_link{% else %}open_link{% endif %}`) and closes
 /// them (`Engine::close_link`) under it.
 pub struct {{ kind.name }}{{ policy_generics_decl }}(::core::marker::PhantomData<fn() -> {{ machine_name }}Policy{{ policy_generics_use }}>);
 
@@ -1743,6 +1743,21 @@ impl{{ policy_generics_decl }} ::sce_rust_runtime::link_table::LinkKind for {{ k
     type Policy = {{ machine_name }}Policy{{ policy_generics_use }};
     const AT: usize = {{ kind.index }};
 }
+
+{% if kind.listener %}
+/// The link names its listeners, so the host hands the table an instance it
+/// accepted by `Engine::accept_link`, naming the listener it came in on as a
+/// value of `{{ kind.listener.ty }}`, the type a transition reads it in.
+impl{{ policy_generics_decl }} ::sce_rust_runtime::link_table::Listened for {{ kind.name }}{{ policy_generics_use }} {
+    type Listener = {{ kind.listener.ty }};
+
+    fn listener_name(listener: Self::Listener) -> &'static str {
+        {{ kind.listener.name }}
+    }
+}
+{% else %}
+impl{{ policy_generics_decl }} ::sce_rust_runtime::link_table::Unlistened for {{ kind.name }}{{ policy_generics_use }} {}
+{% endif %}
 
 {% endfor %}
 {% endif %}

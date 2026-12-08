@@ -605,7 +605,7 @@ typedef struct {{ csym_prefix }}{{ model.name }}_turn_inputs {
    statechart imports that the machine receives, at its schema's DATA_MAX_LEN
    (docs/adr/0086, section 2.2){% if data_slot.inputs %}:
 {% for input in data_slot.inputs %}
-     `{{ input.event }}` ({{ input.schema }}), which {% if input.arrival == 'host_result' %}a host-run invocation completes with{% elif input.arrival == 'host_handle_end' %}the door of host handles posts{% elif input.arrival == 'link_row' %}a row of a link raises{% elif input.arrival == 'link_refusal' %}the refusals of a link are posted as{% elif input.arrival == 'link_backpressure' %}a link signals its backpressure by{% else %}a transition takes{% endif %}: {{ input.data_max_len }} bytes
+     `{{ input.event }}` ({{ input.schema }}), which {% if input.arrival == 'host_result' %}a host-run invocation completes with{% elif input.arrival == 'host_handle_end' %}the door of host handles posts{% elif input.arrival == 'link_row' %}a row of a link raises{% elif input.arrival == 'link_refusal' %}the refusals of a link are posted as{% elif input.arrival == 'link_backpressure' %}a link signals its backpressure by{% elif input.arrival == 'link_accepted' %}the open of an instance of a link that names its listeners is posted as{% else %}a transition takes{% endif %}: {{ input.data_max_len }} bytes
 {% endfor %}
 {% else %}; it receives none.
 {% endif %}
@@ -2659,6 +2659,18 @@ sce_link_answer_t {{ csym_prefix }}{{ model.name }}_complete_link_dial_{{ k.name
                                   uint64_t token, const sce_link_opened_t *opened, sce_slot_index_t *handle);
 {% endif %}
 
+{% if k.listener %}
+/* docs/adr/0111, D1, as amended 2026-12-08: the host accepted an instance of
+   `{{ k.alias }}`, whose facts are `opened`, on `listener`, one of the listeners the
+   link names: it enters the table and its handle is minted into `*handle`, and
+   `{{ k.opened }}` is queued with the record opened over it and, after its fields,
+   the listener by the name the link declares (SCE_LINK_OPENED); SCE_LINK_FULL
+   when the table holds no free entry, and SCE_LINK_STALE, minting nothing, for
+   no machine, no facts or a `listener` the link names none by. */
+sce_link_answer_t {{ csym_prefix }}{{ model.name }}_open_link_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm,
+                                  const sce_link_opened_t *opened, {{ k.listener.ty }} listener,
+                                  sce_slot_index_t *handle);
+{% else %}
 /* docs/adr/0111, D1: the host opened an instance of `{{ k.alias }}` on its own,
    whose facts are `opened`: it enters the table and its handle is minted into
    `*handle`{% if k.opened %}, and `{{ k.opened }}` is queued with the record opened over it{% endif %}
@@ -2666,6 +2678,7 @@ sce_link_answer_t {{ csym_prefix }}{{ model.name }}_complete_link_dial_{{ k.name
    SCE_LINK_STALE, minting nothing, for no machine or no facts. */
 sce_link_answer_t {{ csym_prefix }}{{ model.name }}_open_link_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm,
                                   const sce_link_opened_t *opened, sce_slot_index_t *handle);
+{% endif %}
 
 /* docs/adr/0111, D1: the host closed the instance of `{{ k.alias }}` that `handle`
    names, for `cause`: it leaves the table, so the handle is stale{% if k.closed %}, and

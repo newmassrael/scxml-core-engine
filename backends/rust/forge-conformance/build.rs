@@ -817,6 +817,21 @@ fn main() {
         &rust_templates,
         &out_dir,
     );
+
+    // Step 18: a machine whose link names the listeners its host accepts
+    // instances on (docs/adr/0111, D1, as amended 2026-12-08).
+    // `link_events_server` imports the stream `link_events_served`, which names
+    // two, and `forge_link_dials.rs` accepts an instance on each as its host:
+    // the machine reads the listener each came in on from the event of its
+    // open, and a dial's completion names none. The C11 machine of the same
+    // document is driven the same way by
+    // backends/c/tests/integration/test_a_machine_reads_the_listener_an_instance_came_in_on.c.
+    generate_statechart_module(
+        "link_events_server",
+        &link_fixtures,
+        &rust_templates,
+        &out_dir,
+    );
 }
 
 /// Generate the statechart `name` of `dir` to Rust into

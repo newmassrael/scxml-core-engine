@@ -19,6 +19,11 @@
 //! save holds the table's generations and the dials running; a restore starts
 //! each dial again and closes every instance the save held open.
 //!
+//! `link_events_server`, of Step 18, imports the stream `link_events_served`,
+//! which names the listeners its host accepts instances on (as amended
+//! 2026-12-08). The host here accepts an instance on each and the machine
+//! reads, from the event of each open, the listener it came in on.
+//!
 //! One run writes each step of the table into the run trace (`Tracing`) and
 //! holds it, byte for byte, to the run `docs/formal/traces.json` declares of
 //! the link, which `sce-codegen formal traces` judges a behaviour of
@@ -28,11 +33,13 @@
 //! then `sce-codegen formal traces --manifest docs/formal/traces.json`, and
 //! read the diff of the recorded run.
 
-// The statechart of Step 13, written as the module `link_events_dialer_sm` so
-// its inner attributes open a module body.
+// The statecharts of Step 13 and Step 18, written as the modules
+// `link_events_dialer_sm` and `link_events_server_sm` so the inner attributes
+// of each open a module body.
 #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
 mod machine_modules {
     include!(concat!(env!("OUT_DIR"), "/link_events_dialer_machine.rs"));
+    include!(concat!(env!("OUT_DIR"), "/link_events_server_machine.rs"));
 }
 
 use std::path::PathBuf;
@@ -43,10 +50,14 @@ use machine_modules::link_events_dialer_sm::{
     LinkEventsDialerLinkDatagram as Datagram, LinkEventsDialerLinkDialed as Dialed,
     LinkEventsDialerPolicy as Policy,
 };
+use machine_modules::link_events_server_sm::{
+    LinkEventsServerLinkServed as Served, LinkEventsServerPolicy as ServerPolicy,
+    LinkEventsServerServedListenerEnum as Listener,
+};
 use sce_rust_runtime::contract::{ContractObserver, DoorStep, HostCause, Report, REPORTS};
 use sce_rust_runtime::link_table::{
     CloseReason, DialCancel, DialCause, DialFailed, DialRequest, DialerEvent, LinkClose,
-    LinkInstance, Opened, Refused,
+    LinkInstance, Listened, Opened, Refused,
 };
 use sce_rust_runtime::portable::SlotIndex;
 use sce_rust_runtime::saved_state::{PersistentPolicy, SavedState};
@@ -746,4 +757,184 @@ fn a_run_of_dials_is_written_as_the_steps_of_the_links_model() {
     );
     machine.raise("stop");
     holds_to_the_recorded_run("LinkChannel.dials", trace);
+}
+
+/// What the machine `link_events_server` counted of the instances of its link:
+/// the version it accepts of the instance just opened, the opens of each
+/// listener, the dials it completed and the closes it was told.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Serving {
+    accepted: u8,
+    current_opens: u32,
+    legacy_opens: u32,
+    dialed: u32,
+    closes: u32,
+}
+
+/// The machine `link_events_server` on the host's clock, with a dialer of its
+/// link that keeps each dial it is handed and an observer of its table.
+struct Server {
+    engine: Engine<ServerPolicy>,
+    dials: Arc<Mutex<Vec<DialRequest>>>,
+    tally: &'static Tally,
+}
+
+impl Server {
+    fn started() -> Self {
+        let mut engine = Engine::new(ServerPolicy::new());
+        engine.set_clock(SceClock::Manual(0));
+        let Ok(()) = engine.initialize();
+        let dials: Arc<Mutex<Vec<DialRequest>>> = Arc::default();
+        let handed = Arc::clone(&dials);
+        engine.register_link_dialer::<Served>(move |event| {
+            if let DialerEvent::Dial(request) = event {
+                handed
+                    .lock()
+                    .expect("the log is not poisoned")
+                    .push(request);
+            }
+        });
+        let tally: &'static Tally = Box::leak(Box::default());
+        engine.set_link_observer(tally);
+        Self {
+            engine,
+            dials,
+            tally,
+        }
+    }
+
+    /// The instance of the stream the host hands the table.
+    fn instance() -> LinkInstance<Served> {
+        LinkInstance::new(STREAM)
+    }
+
+    fn counted(&self) -> Serving {
+        let policy = self.engine.policy();
+        Serving {
+            accepted: policy.accepted(),
+            current_opens: policy.current_opens(),
+            legacy_opens: policy.legacy_opens(),
+            dialed: policy.dialed(),
+            closes: policy.closes(),
+        }
+    }
+}
+
+/// The host accepts an instance of a link that names its listeners on one of
+/// them, and the machine reads which from the event of the open: it counts the
+/// opens of each listener apart and keeps the version it accepts on the one
+/// the instance came in on. A full table hands the instance back, and a close
+/// is told as any link's is. Turns red if the event of the open carries no
+/// listener or another one's, if the handle it carries is not taken (the
+/// instance would be closed as unclaimed), or if the listener's name is not
+/// the one the link declares.
+#[test]
+fn an_instance_the_host_accepts_tells_the_machine_the_listener_it_came_in_on() {
+    assert_eq!(
+        <Served as Listened>::listener_name(Listener::Current),
+        "current"
+    );
+    assert_eq!(
+        <Served as Listened>::listener_name(Listener::Legacy),
+        "legacy"
+    );
+
+    let mut machine = Server::started();
+    let legacy = machine
+        .engine
+        .accept_link::<Served>(Server::instance(), Listener::Legacy)
+        .expect("an empty table takes an instance");
+    machine.engine.step();
+    assert_eq!(
+        machine.counted(),
+        Serving {
+            accepted: 2,
+            legacy_opens: 1,
+            ..Serving::default()
+        }
+    );
+
+    let current = machine
+        .engine
+        .accept_link::<Served>(Server::instance(), Listener::Current)
+        .expect("a table of two takes a second");
+    machine.engine.step();
+    assert_eq!(
+        machine.counted(),
+        Serving {
+            accepted: 3,
+            current_opens: 1,
+            legacy_opens: 1,
+            ..Serving::default()
+        }
+    );
+    assert_eq!((at(legacy), at(current)), ((0, 0), (1, 0)));
+    assert_eq!(
+        machine.tally.count(Report::LinkUnclaimed),
+        0,
+        "a transition took the handle of each open"
+    );
+
+    let Err(Refused(back)) = machine
+        .engine
+        .accept_link::<Served>(Server::instance(), Listener::Current)
+    else {
+        panic!("a full table takes no third instance");
+    };
+    assert_eq!(back.opened(), STREAM);
+
+    assert!(machine.engine.close_link::<Served>(legacy, HostCause::Peer));
+    machine.engine.step();
+    assert_eq!(machine.counted().closes, 1);
+    let again = machine
+        .engine
+        .accept_link::<Served>(Server::instance(), Listener::Current)
+        .expect("the closed entry is free again");
+    machine.engine.step();
+    assert_eq!(at(again), (0, 1));
+    assert_eq!(
+        machine.counted(),
+        Serving {
+            accepted: 3,
+            current_opens: 2,
+            legacy_opens: 1,
+            dialed: 0,
+            closes: 1,
+        }
+    );
+}
+
+/// An instance the machine dialed came in on no listener: the completion of
+/// its dial carries the record `opened` alone, so the machine takes its handle
+/// and counts no open of either listener. Turns red if a dial of a link that
+/// names its listeners is not served, or its completion is posted as the
+/// link's `opened` is.
+#[test]
+fn an_instance_the_machine_dialed_came_in_on_no_listener() {
+    let mut machine = Server::started();
+    machine.engine.raise_external_by_name("reach", "");
+    machine.engine.step();
+    let request = machine
+        .dials
+        .lock()
+        .expect("the log is not poisoned")
+        .last()
+        .cloned()
+        .expect("the dialer of the link was handed the dial");
+    assert_eq!(request.locator, "tcp/127.0.0.1:7450");
+
+    let handle = machine
+        .engine
+        .complete_link_dial::<Served>(request.token, Server::instance())
+        .expect("a running dial takes its instance");
+    assert_eq!(at(handle), (0, 0));
+    machine.engine.step();
+    assert_eq!(
+        machine.counted(),
+        Serving {
+            dialed: 1,
+            ..Serving::default()
+        }
+    );
+    assert_eq!(machine.tally.count(Report::LinkUnclaimed), 0);
 }

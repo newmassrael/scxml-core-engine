@@ -5126,13 +5126,20 @@ fn render_rust(
     // docs/adr/0111, D1: the table of the links the document imports, each
     // named by the type a host registers its dialer and hands its instances
     // under; none for a document that imports no link.
-    crate::forge::link_dial::refuse_unnamed_listeners(model, "Rust")?;
-    let links = crate::forge::link_dial::table_context(model, "Rust", |alias| {
-        format!(
-            "{machine_name}Link{}",
-            crate::filters::to_pascal_case(alias.to_string())
-        )
-    })?;
+    let links = crate::forge::link_dial::table_context(
+        model,
+        "Rust",
+        &static_lowering.enums,
+        |alias| {
+            format!(
+                "{machine_name}Link{}",
+                crate::filters::to_pascal_case(alias.to_string())
+            )
+        },
+        // The enum's own `sce_name`, which answers the name its document
+        // declares for a value.
+        |_| "listener.sce_name()".to_string(),
+    )?;
     // docs/adr/0111, D2: the coupling of the links whose rows raise events,
     // through which a host hands the machine each event a pump raises and each
     // frame it refused; none for a document that imports no such link.
@@ -6244,10 +6251,20 @@ fn render_c11(
     // named in the functions a host registers its dialer and hands its
     // instances through by its alias as a C identifier; none for a document
     // that imports no link.
-    crate::forge::link_dial::refuse_unnamed_listeners(model, "C11")?;
-    let links = crate::forge::link_dial::table_context(model, "C11", |alias| {
-        crate::filters::to_c11_lower_ident(alias.into())
-    })?;
+    let links = crate::forge::link_dial::table_context(
+        model,
+        "C11",
+        &static_lowering.enums,
+        |alias| crate::filters::to_c11_lower_ident(alias.into()),
+        // The function the enum's declaration answers the name its document
+        // declares for a value by, NULL for a value no variant names.
+        |document| {
+            format!(
+                "{}_declared_name(listener)",
+                crate::forge::enum_naming::c11_function_prefix(document)
+            )
+        },
+    )?;
     // docs/adr/0111, D2: the coupling of the links whose rows raise events,
     // through which a host hands the machine each event a pump raises; none
     // for a document that imports no such link.

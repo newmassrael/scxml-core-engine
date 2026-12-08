@@ -13042,9 +13042,13 @@ amended 2026-12-08), and a deployment binds each name to its endpoint:
   listener, and a transition on its completion that reads `listener` is
   refused. A link that names no listener posts its `opened` with the record
   `opened`, as above.
-- **Refused by name** on every backend for now, the Rust and C11 backends among
-  them, until each takes the listener at the host's open:
-  `generate/unsupported-feature`.
+- **Accepted** on the Rust and C11 backends, whose host names the listener at
+  its open of an instance by the machine's own enum of them: a Rust host by
+  `Engine::accept_link::<Link>(instance, listener)`, where `Engine::open_link`
+  takes a link that names none, and a C11 host by one more argument of
+  `<machine>_open_link_<alias>`, which answers `SCE_LINK_STALE` for a value
+  the link names no listener by. **Refused by name** on every other backend,
+  as every import of a link is.
 - **Validation**, where the link is read, alone or through a machine that
   imports it: a `<sce:listeners>` that holds no `<sce:listener>` or more than
   256, or that stands on a link which names no `<sce:opened>`, and a name that

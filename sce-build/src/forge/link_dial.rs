@@ -666,13 +666,28 @@ pub struct LinkKindContext {
     pub opened: Option<String>,
     /// The event an instance's close posts, if any.
     pub closed: Option<String>,
-    /// The names the link gives its listeners, in the order it declares them,
-    /// which is the order of the enum the host's open names one by; empty for
-    /// a link that names none.
-    pub listeners: Vec<String>,
+    /// The enum of the link's listeners as the lane's machine declares it,
+    /// which the host's open of an instance names one by; none for a link
+    /// that names none.
+    pub listener: Option<LinkListenerContext>,
     /// The name the lane gives what the host names the link by: a Rust type,
     /// or the suffix of a C11 function.
     pub name: String,
+}
+
+/// The listeners of a link, as a lane's template writes the open of an
+/// instance that names one (docs/adr/0111, D1, as amended 2026-12-08).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LinkListenerContext {
+    /// The machine's own type of the enum of the listeners, the type a
+    /// transition reads the listener of an open in.
+    pub ty: String,
+    /// The lane's expression for the name the link declares for the value
+    /// `listener` of [`Self::ty`], which the event of the open carries it as.
+    pub name: String,
+    /// The bytes of the longest name, which a lane that writes the record of
+    /// an open into a buffer of its own sizes it by.
+    pub longest: usize,
 }
 
 /// A dial a machine asks for, as a lane's template writes it: its
@@ -694,58 +709,63 @@ pub struct LinkTableContext {
     pub dials: Vec<LinkDialContext>,
 }
 
-/// Refuse, by the lane's name, a document that imports a link which names its
-/// listeners (`<sce:listeners>`, docs/adr/0111, D1, as amended 2026-12-08),
-/// for a lane whose host opens an instance without naming the listener it
-/// came in on: the event of that open carries the listener, and a machine
-/// written without it would be posted an event its own type refuses.
-pub fn refuse_unnamed_listeners(
-    model: &SCXMLModel,
-    lane: &str,
-) -> Result<(), crate::forge::error::GenerateError> {
-    match model
-        .link_kinds
-        .iter()
-        .find(|kind| !kind.listeners.is_empty())
-    {
-        Some(kind) => Err(crate::forge::error::GenerateError::unsupported(format!(
-            "<sce:import kind=\"link\" as=\"{}\">: the link '{}' names its listeners \
-             (<sce:listeners>), and the open of an instance a {lane} machine's host makes names \
-             none, so the event {} would carry no listener (docs/adr/0111, D1)",
-            kind.alias,
-            kind.link,
-            kind.opened.as_deref().unwrap_or_default()
-        ))),
-        None => Ok(()),
-    }
-}
-
 /// The table of `model`'s links as `lane` writes it, each link named by
 /// `name` from its alias; none for a document that imports no link. Two links
 /// whose aliases the lane names alike are refused by those names, since the
 /// host could not tell them apart.
+///
+/// `static_enums` are the enums the machine's static lowering declared. The
+/// enum of the listeners of a link that names them is one of those
+/// ([`crate::forge::link_rows::listener_alias`]), so the host's open names a
+/// listener by the type a transition reads it in; a link whose enum the lane
+/// declared none for is refused by its name. `listener_name` is the lane's
+/// expression for the name the enum document it is handed the name of
+/// declares for the value `listener`.
 pub fn table_context(
     model: &SCXMLModel,
     lane: &str,
+    static_enums: &[crate::forge::static_lowering::StaticEnumType],
     name: impl Fn(&str) -> String,
+    listener_name: impl Fn(&str) -> String,
 ) -> Result<Option<LinkTableContext>, crate::forge::error::GenerateError> {
     if model.link_kinds.is_empty() {
         return Ok(None);
     }
-    let kinds: Vec<LinkKindContext> = model
-        .link_kinds
-        .iter()
-        .enumerate()
-        .map(|(index, kind)| LinkKindContext {
+    let mut kinds: Vec<LinkKindContext> = Vec::with_capacity(model.link_kinds.len());
+    for (index, kind) in model.link_kinds.iter().enumerate() {
+        let listener = if kind.listeners.is_empty() {
+            None
+        } else {
+            let held_as = crate::forge::link_rows::listener_alias(&kind.alias);
+            let declared = static_enums
+                .iter()
+                .find(|held| held.alias == held_as)
+                .ok_or_else(|| {
+                    crate::forge::error::GenerateError::unsupported(format!(
+                        "<sce:import kind=\"link\" as=\"{}\">: the link '{}' names its \
+                         listeners (<sce:listeners>), and a {lane} machine declares no type \
+                         for {held_as}, which its host's open of an instance names one by \
+                         (docs/adr/0111, D1)",
+                        kind.alias, kind.link
+                    ))
+                })?;
+            let document = crate::forge::link_rows::listener_enum(&kind.link, &kind.listeners);
+            Some(LinkListenerContext {
+                ty: declared.ty.clone(),
+                name: listener_name(&document.name),
+                longest: kind.listeners.iter().map(String::len).max().unwrap_or(0),
+            })
+        };
+        kinds.push(LinkKindContext {
             alias: kind.alias.clone(),
             index,
             capacity: kind.capacity,
             opened: kind.opened.clone(),
             closed: kind.closed.clone(),
-            listeners: kind.listeners.clone(),
+            listener,
             name: name(&kind.alias),
-        })
-        .collect();
+        });
+    }
     for (at, kind) in kinds.iter().enumerate() {
         if let Some(other) = kinds[..at].iter().find(|other| other.name == kind.name) {
             return Err(crate::forge::error::GenerateError::unsupported(format!(
