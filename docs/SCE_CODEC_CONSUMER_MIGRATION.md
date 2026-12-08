@@ -6698,3 +6698,33 @@ holds as text.
   (`C11DataWritten`) and `C11DataSlot::posted` and `traced` added; `declared` is the slot of a build with no inbox
   and no trace port. An event a link's coupling raises answers its link's arrival where it answered
   `C11DataArrival::Transition` once a transition took it.
+
+## A C11 machine's trace port writes the text of a link's event from its record (ADR 0086, section 8, item 8)
+
+Landing: the commit that adds this section. No committed tree changes: this repository commits no generated C11
+machine that imports a link, and a machine that imports none is generated as before. What changes is a C11 machine
+that imports a link and whose own readers read an event's typed data (no script engine, no autoforwarded child).
+
+- **`<MACHINE>_DATA_LEN` no longer depends on the trace port.** An event a link's coupling raises (a row's, the
+  event its refusals are posted as, the event it signals its backpressure by) is held by a queue entry and an inbox
+  slot as its record, and no JSON of it is written beside the record for the run trace. A build with the trace port
+  has the slot of the same build without it. The section before this one said such a build "counts every row,
+  refusal and signal"; it counts none now.
+- **`<MACHINE>_DATA_LEN_DECLARED` is chosen on `SCE_MAX_INBOX` alone**, in a machine with a row whose record lends a
+  byte string (`sce_forge_bytes_view_t`), which a post still keeps as the record's JSON. Any other machine's header
+  defines it once.
+- **`<MACHINE>_TRACE_DATA_LEN` is new**, in the header of a machine whose run trace says the data of an event its
+  coupling raises: the bytes of one buffer the machine holds in a build with its trace port, `trace_data`, as large
+  as the longest of those texts with its NUL. `sizeof(<machine>_t)` of such a build grows by it and shrinks by what
+  each queue entry, inbox slot and scratch buffer lost.
+- **`<machine>_trace_step` is told the same step.** `step->data` of a step that takes such an event is the text it
+  was, written from the record as the step is opened, and valid until the hook returns, as every text of a step is.
+- **`evt->data` of such an event is empty in every build**, but for a posted row whose record lends a byte string.
+  A host that reads it in `<machine>_external_enqueue` (`<MACHINE>_INBOX_PORT`) read the record's JSON in a build
+  with the trace port and the empty text in one without; it reads the empty text in both. The record is
+  `evt->payload`, under its tag.
+- **A save writes such an entry with no data in every build**, as a build without the trace port did.
+- **A Rust crate that calls `sce_build::forge::generator::c11_data_slot`** finds `C11DataWritten::Traced` gone and
+  `C11DataWritten::Never` in its place, `C11DataSlot::traced` gone and `C11DataSlot::trace_data` added, and
+  `C11DataInput::said` added. One that calls `sce_build::forge::link_coupling::c11_coupling` finds
+  `C11Coupling::traced` (`C11CouplingTraced`) and `C11CouplingRow::name` added.

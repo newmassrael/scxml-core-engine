@@ -1010,14 +1010,13 @@ fn the_c11_machine_holds_a_refusal_its_inbox_has_no_room_for_in_a_latch() {
     );
 }
 
-/// docs/adr/0086, section 8.1, as amended 2026-12-08: the event a link's
-/// refusals are posted as is the coupling's input of the slot of `_event.data`
-/// whether or not a transition takes it, and says how it arrives. The machine
-/// takes a refusal as its typed record, lent under the drive and kept by a
-/// post, so the record's JSON is written for the run trace alone and is an
-/// input of a build with the trace port. Red if the event is sized as a row's
-/// or as one any host hands the machine as text, or left out where no
-/// transition takes it.
+/// docs/adr/0086, section 8, items 7 and 8: the event a link's refusals are
+/// posted as is the coupling's input of the slot of `_event.data` whether or
+/// not a transition takes it, and says how it arrives. The machine takes a
+/// refusal as its typed record, lent under the drive and kept by a post, so an
+/// entry holds the record and none holds its text. Red if the event is sized
+/// as a row's or as one any host hands the machine as text, left out where no
+/// transition takes it, or said to be held as text by an entry.
 #[test]
 fn the_c11_slot_of_event_data_holds_a_refusal_as_its_coupling_s_input() {
     let input = |c11: &str| -> String {
@@ -1037,7 +1036,7 @@ fn the_c11_slot_of_event_data_holds_a_refusal_as_its_coupling_s_input() {
         let line = input(c11);
         assert!(
             line.contains("), which the refusals of a link are posted as: ")
-                && line.ends_with(" bytes, in a build with the trace port"),
+                && line.ends_with(" bytes of text, which no entry holds"),
             "{line}"
         );
     }

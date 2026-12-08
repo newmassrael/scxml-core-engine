@@ -139,7 +139,7 @@ SCE_SM_FN static void {{ walk.fn }}process_internal_queue({{ csym_prefix }}{{ mo
         /* docs/adr/0115, D4: the event taken off the internal queue is a step,
            with the microstep it selects or none. */
         sce_trace_begin(&sm->trace, SCE_TRACE_INTERNAL, trace_port_event_name(&evt));
-        sce_trace_data(&sm->trace, trace_port_event_data(&evt));
+        sce_trace_data(&sm->trace, trace_port_event_data(sm, &evt));
 #endif
         if ({{ walk.fn }}select_transitions(sm, evt.event, enabled, &count)) {
             {{ walk.fn }}microstep(sm, enabled, count);
@@ -421,7 +421,7 @@ SCE_SM_FN static bool {{ walk.fn }}process_next_external_event({{ csym_prefix }}
         /* docs/adr/0115, D4: the event taken off the external queue is a step,
            with the microstep it selects or none. */
         sce_trace_begin(&sm->trace, SCE_TRACE_EXTERNAL, trace_port_event_name(&evt));
-        sce_trace_data(&sm->trace, trace_port_event_data(&evt));
+        sce_trace_data(&sm->trace, trace_port_event_data(sm, &evt));
 #endif
 {% if links %}
         bool _claimed = false;

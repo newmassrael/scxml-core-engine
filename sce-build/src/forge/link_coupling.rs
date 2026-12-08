@@ -897,6 +897,8 @@ fn lent_made(
 /// One event of a link's rows, as a C11 machine's coupling makes it.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct C11CouplingRow {
+    /// The event, as the link's document names it.
+    pub name: String,
     /// The enumerator of the link's `_inbound_t` the pump hands the event under.
     pub inbound: String,
     /// The event's constant in the machine's event enum.
@@ -1114,6 +1116,21 @@ pub struct C11CouplingKind {
     pub signal: Option<C11CouplingSignal>,
 }
 
+/// An event a C11 machine's coupling raises whose data a step of its run trace
+/// says (docs/adr/0156, D17), as the trace port writes the text of that data
+/// (docs/adr/0086, section 8, item 8).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct C11CouplingTraced {
+    /// The tag of the event's data.
+    pub tag: String,
+    /// The member of the machine's event data the event's record is read
+    /// through.
+    pub member: String,
+    /// The machine's function that writes the record as the JSON its event
+    /// carries ([`crate::forge::generator::c11_payload_wire_fn`]).
+    pub wire: String,
+}
+
 /// The coupling of a C11 machine to the links it imports, as its templates
 /// write it.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -1123,10 +1140,17 @@ pub struct C11Coupling {
     /// into it through two functions of its source.
     pub texts: bool,
     /// The machine's own readers read an event's data as JSON
-    /// ([`crate::forge::generator::c11_reads_event_wire`]), so a post writes
-    /// the record's beside it in every build; any other machine's post writes
-    /// it for its run trace alone.
+    /// ([`crate::forge::generator::c11_reads_event_wire`]), so the coupling
+    /// writes the record's beside it in every build; any other machine's
+    /// writes none, and its trace port writes the text where it reads it.
     pub wire: bool,
+    /// The events the coupling raises whose data the run trace says, in the
+    /// order of the links and, within one, its rows, its refusals and its
+    /// signal: the trace port of a build that has one writes the text of each
+    /// from its record, where the step that takes the event is opened
+    /// (docs/adr/0086, section 8, item 8). None for a machine whose own readers
+    /// read the text, whose trace reads it out of the entry as they do.
+    pub traced: Vec<C11CouplingTraced>,
 }
 
 /// What a C11 coupling makes a value of the machine's with: the statements
@@ -1263,6 +1287,7 @@ pub fn c11_coupling(
             }
             texts |= made.texts;
             rows.push(C11CouplingRow {
+                name: event.clone(),
                 inbound: format!("{link_upper}_INBOUND_{constant}"),
                 event: crate::forge::generator::c11_event_const(&sm, event),
                 payload: crate::forge::generator::c11_payload_struct(&model.name, event),
@@ -1304,10 +1329,46 @@ pub fn c11_coupling(
                 .map_err(unmade)?,
         });
     }
+    let wire = crate::forge::generator::c11_reads_event_wire(model);
+    let traced = if wire {
+        Vec::new()
+    } else {
+        // The events a step of the run trace says the data of: those the
+        // document's model gives a type, of the events the machine names
+        // (`trace_port_event_data`, c/microstep.jinja2).
+        let said = crate::formal::document_model::events_with_data(model);
+        kinds
+            .iter()
+            .flat_map(|kind| {
+                let rows = kind
+                    .rows
+                    .iter()
+                    .map(|row| (&row.name, &row.tag, &row.member, &row.wire));
+                let refusal = kind
+                    .refusal
+                    .iter()
+                    .map(|refusal| (&refusal.name, &refusal.tag, &refusal.member, &refusal.wire));
+                let signal = kind
+                    .signal
+                    .iter()
+                    .map(|signal| (&signal.name, &signal.tag, &signal.member, &signal.wire));
+                rows.chain(refusal).chain(signal)
+            })
+            .filter(|(name, ..)| {
+                model.events.contains(name.as_str()) && said.iter().any(|held| held == *name)
+            })
+            .map(|(_, tag, member, wire)| C11CouplingTraced {
+                tag: tag.clone(),
+                member: member.clone(),
+                wire: wire.clone(),
+            })
+            .collect()
+    };
     Ok((!kinds.is_empty()).then_some(C11Coupling {
         kinds,
         texts,
-        wire: crate::forge::generator::c11_reads_event_wire(model),
+        wire,
+        traced,
     }))
 }
 

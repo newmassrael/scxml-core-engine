@@ -4905,6 +4905,34 @@ SCE_SM_FN static bool {{ _sm }}_row_held(const {{ _sm }}_t *sm) {
         return true;
     }
 }
+{% if link_coupling.traced %}
+
+#if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
+/* docs/adr/0086, section 8, item 8: the data of the event being processed as
+   the run trace says it (docs/adr/0156, D17), where a link's coupling raised
+   the event. The machine takes such an event as its record, and no entry
+   holds its text: the text is written here, where the step that takes the
+   event is opened, from the record every reader reads the event's data
+   through, one a post kept and one the drive lent alike, into the buffer the
+   machine holds for it, which is sized for the longest of them
+   (`_TRACE_DATA_LEN`), so the writer, which answers false only for a text
+   past its buffer, writes all of it. NULL for any other event. */
+SCE_SM_FN static const char *trace_port_coupled_data({{ _sm }}_t *sm) {
+    switch (sm->event_data.tag) {
+{% for e in link_coupling.traced %}
+    case {{ e.tag }}:
+        if (!{{ e.wire }}(sm->event_data.as.{{ e.member }}, sm->trace_data,
+                sizeof(sm->trace_data))) {
+            return NULL;
+        }
+        return sm->trace_data;
+{% endfor %}
+    default:
+        return NULL;
+    }
+}
+#endif
+{% endif %}
 {% for k in link_coupling.kinds %}
 
 SCE_SM_FN bool {{ _sm }}_receive_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t instance,
@@ -8883,12 +8911,13 @@ typedef struct {
    the inbox keeps it, never on the poster's stack, which may be an interrupt
    handler's. `_post_{{ k.name }}` held the value to the record's bounds before
    it posted, so nothing here fails.{% if link_coupling.wire %} The record's JSON is written beside it,
-   which this machine's own readers of an event's data read{% else %} Where the machine is built
-   with its trace port, the record's JSON is written beside it, the text the
-   run trace says the event's data in{% endif %}: a build that writes that
-   text sized the slot for it (`_DATA_LEN`, docs/adr/0086, section 8.1), so
-   the writer, which answers false only for a text past its buffer, writes
-   all of it.
+   which this machine's own readers of an event's data read: the slot is sized
+   for it (`_DATA_LEN`, docs/adr/0086, section 8.1), so the writer, which
+   answers false only for a text past its buffer, writes all of it.{% else %} No JSON is
+   written beside it: no reader of this machine reads the entry's text, and
+   its trace port writes the text from the record where it reads it
+   (docs/adr/0086, section 8, item 8).{% endif %}
+
 
    A record that holds a byte string as a view of the pump's bytes cannot be
    kept: those bytes are the pump's again once the post returns. Its event is
@@ -8918,13 +8947,9 @@ SCE_SM_FN static void {{ _sm }}_post_write_{{ k.name }}(void *slot, const void *
         input->as.event.payload.tag = {{ row.tag }};
         {{ row.make }}(&input->as.event.payload.as.{{ row.member }}, posted->instance, posted->received,
                 posted->header);
-{% if not link_coupling.wire %}
-#if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
-{% endif %}
+{% if link_coupling.wire %}
         (void){{ row.wire }}(&input->as.event.payload.as.{{ row.member }}, input->as.event.data,
                 sizeof(input->as.event.data));
-{% if not link_coupling.wire %}
-#endif
 {% endif %}
 {% endif %}
         break;
@@ -9019,9 +9044,9 @@ typedef struct {
    `slot` as the external event `{{ k.refusal.name }}`, its record made where
    the inbox keeps it, never on the poster's stack, which may be an interrupt
    handler's. `_post_refused_{{ k.name }}` held the refusal to the record
-   before it posted, so nothing here fails. The record's JSON is written
+   before it posted, so nothing here fails.{% if link_coupling.wire %} The record's JSON is written
    beside it as a row's is, into the slot the build sized for it
-   (`_DATA_LEN`). */
+   (`_DATA_LEN`).{% endif %} */
 SCE_SM_FN static void {{ _sm }}_post_write_refused_{{ k.name }}(void *slot, const void *context) {
     {{ _sm }}_inbox_input_t *const input = ({{ _sm }}_inbox_input_t *)slot;
     const {{ _sm }}_link_posted_refused_{{ k.name }}_t *const posted =
@@ -9031,13 +9056,9 @@ SCE_SM_FN static void {{ _sm }}_post_write_refused_{{ k.name }}(void *slot, cons
     input->as.event.event = {{ k.refusal.event }};
     input->as.event.payload.tag = {{ k.refusal.tag }};
     {{ k.refusal.make }}(&input->as.event.payload.as.{{ k.refusal.member }}, posted->instance, posted->refusal);
-{% if not link_coupling.wire %}
-#if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
-{% endif %}
+{% if link_coupling.wire %}
     (void){{ k.refusal.wire }}(&input->as.event.payload.as.{{ k.refusal.member }}, input->as.event.data,
             sizeof(input->as.event.data));
-{% if not link_coupling.wire %}
-#endif
 {% endif %}
 }
 
@@ -9119,13 +9140,9 @@ SCE_SM_FN static void {{ _sm }}_link_latched_write_refused_{{ k.name }}(void *sl
     input->as.event.payload.tag = {{ k.refusal.tag }};
     input->as.event.payload.as.{{ k.refusal.member }} = *latched->held;
     input->as.event.payload.as.{{ k.refusal.member }}.{{ k.refusal.untold }} = sce_link_latch_taken(latched->latch);
-{% if not link_coupling.wire %}
-#if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
-{% endif %}
+{% if link_coupling.wire %}
     (void){{ k.refusal.wire }}(&input->as.event.payload.as.{{ k.refusal.member }}, input->as.event.data,
             sizeof(input->as.event.data));
-{% if not link_coupling.wire %}
-#endif
 {% endif %}
 }
 {% endif %}
@@ -9145,9 +9162,9 @@ typedef struct {
    it. The slot is the signal's once this is called, so the tally is emptied
    here, in the step that answers how many events the run was, the record's
    `{{ k.signal.lost }}`: an event counted before that step is in the count, and one
-   that comes after it finds the tally empty and is posted behind this. The
+   that comes after it finds the tally empty and is posted behind this.{% if link_coupling.wire %} The
    record's JSON is written beside it as a row's is, into the slot the build
-   sized for it (`_DATA_LEN`). */
+   sized for it (`_DATA_LEN`).{% endif %} */
 SCE_SM_FN static void {{ _sm }}_link_signal_write_{{ k.name }}(void *slot, const void *context) {
     {{ _sm }}_inbox_input_t *const input = ({{ _sm }}_inbox_input_t *)slot;
     const {{ _sm }}_link_signalled_{{ k.name }}_t *const signalled = (const {{ _sm }}_link_signalled_{{ k.name }}_t *)context;
@@ -9158,12 +9175,8 @@ SCE_SM_FN static void {{ _sm }}_link_signal_write_{{ k.name }}(void *slot, const
     input->as.event.event = {{ k.signal.event }};
     input->as.event.payload.tag = {{ k.signal.tag }};
 {{ k.signal.writes }}    _row->{{ k.signal.lost }} = sce_link_tally_take(signalled->tally);
-{% if not link_coupling.wire %}
-#if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
-{% endif %}
+{% if link_coupling.wire %}
     (void){{ k.signal.wire }}(_row, input->as.event.data, sizeof(input->as.event.data));
-{% if not link_coupling.wire %}
-#endif
 {% endif %}
 }
 {% endif %}
