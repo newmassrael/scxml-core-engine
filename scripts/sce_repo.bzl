@@ -108,8 +108,12 @@ The program is held to the checkout @sce was made from, which
 sce_local_repository records in the repository: when that checkout holds the
 generator's sources, a program that was not built from them is refused before
 any plan is asked (`sce-codegen verify-generator`), and the plan is asked again
-when one of those sources changes. A consumer whose SCE repository has another
-name than `sce` names its record in `sce_checkout`.
+when one of those sources changes. An @sce made another way (a packaged tree
+under local_path_override or archive_override, a registry module) holds no
+record; its own tree is held so when it holds those sources, and otherwise the
+program is taken at its answers, as an installed SCE's CMake module takes it.
+A consumer whose SCE repository has another name than `sce` names its root
+build file in `sce`.
 """
 
 _CC_LOAD = 'load("@rules_cc//cc:defs.bzl", "cc_library")\n'
@@ -754,7 +758,21 @@ def _hold_to_checkout(ctx, codegen):
     over, and each is watched, so the plan is asked again, and the generator
     judged again, when one changes.
     """
-    checkout = ctx.path(ctx.read(ctx.path(ctx.attr.sce_checkout)).strip())
+    # The SCE repository, by the build file at its root, which every shape of it
+    # has: sce_local_repository writes one, and a module (a packaged tree under
+    # local_path_override or archive_override, or one from a registry) carries
+    # the one its targets are declared in. Starlark has no way to recover from a
+    # label that names no file, so the rule names none that can be absent, and
+    # what may be absent is asked of as a path.
+    repository = ctx.path(ctx.attr.sce).dirname
+    record = repository.get_child(_CHECKOUT_RECORD)
+    if record.exists:
+        # Made by sce_local_repository: the checkout it links.
+        checkout = ctx.path(ctx.read(record).strip())
+    else:
+        # Made otherwise: the repository's own tree, which is a checkout only
+        # when it holds the generator's sources.
+        checkout = repository
     for marker in _GENERATOR_SOURCE_MARKERS:
         if not ctx.path(str(checkout) + "/" + marker).exists:
             return
@@ -887,13 +905,15 @@ sce_codegen_plan = repository_rule(
                   "include. The plan refuses a file of the workspace it read that is " +
                   "named neither here nor in `documents`.",
         ),
-        "sce_checkout": attr.label(
-            default = "@sce//:" + _CHECKOUT_RECORD,
-            allow_single_file = True,
-            doc = "The record of the checkout the SCE repository was made from, which " +
-                  "sce_local_repository writes; named only when that repository is not " +
-                  "`@sce`. When the checkout holds the generator's sources, the plan " +
-                  "refuses a `codegen` that was not built from them.",
+        "sce": attr.label(
+            default = "@sce//:BUILD.bazel",
+            doc = "The build file at the root of the SCE repository the plan's generations " +
+                  "are compiled against, by which the plan finds that repository; named " +
+                  "only when it is not `@sce//:BUILD.bazel`. When the checkout the " +
+                  "repository was made from (its record, which sce_local_repository " +
+                  "writes) or the repository's own tree holds the generator's sources, the " +
+                  "plan refuses a `codegen` that was not built from them; otherwise it " +
+                  "takes the program at its answers.",
         ),
     },
     # A plan is the generator's answer in the environment it is asked in, and

@@ -2846,13 +2846,19 @@ fn the_bazel_route_asks_the_plan_the_cmake_module_asks() {
 /// The Bazel plan holds the generator it is asked of to the checkout @sce was
 /// made from, as `sce-codegen-build` and `cmake/SCEFindCodegen.cmake` hold
 /// theirs: `sce_local_repository` records the checkout in its repository, the
-/// plan rule reads that record by a label whose default is `@sce`'s, so a
-/// consumer names nothing, and asks the program `verify-generator --root
-/// <checkout> --list-sources` before any plan, failing on any answer but yes
-/// and watching each source it lists. A checkout is read by the generator's
-/// own package and the workspace's lock, the markers `sce-codegen-build`
-/// reads, one of the generator's own `SOURCE_MARKERS`. Bazel is not run here;
-/// `scripts/smoke_bazel_consumer.sh` holds a stale generator to its refusal.
+/// plan rule finds the repository by a label whose default is `@sce`'s root
+/// build file, so a consumer names nothing, and asks the program
+/// `verify-generator --root <checkout> --list-sources` before any plan,
+/// failing on any answer but yes and watching each source it lists. An `@sce`
+/// made another way holds no record, and the label names no file that can be
+/// absent (Starlark cannot recover from one that is): the record is asked of as
+/// a path, and without it the repository's own tree is the checkout, which is
+/// one only when it holds the generator's own package and the workspace's lock,
+/// the markers `sce-codegen-build` reads, one of the generator's own
+/// `SOURCE_MARKERS`; otherwise the program is taken at its answers. Bazel is
+/// not run here; `scripts/smoke_bazel_consumer.sh` holds a stale generator to
+/// its refusal under `sce_local_repository` and a plan under a packaged `@sce`
+/// to its answer.
 #[test]
 fn the_bazel_plan_holds_its_generator_to_the_checkout_sce_was_made_from() {
     let record = BAZEL_REPOSITORY_RULES
@@ -2875,9 +2881,14 @@ fn the_bazel_plan_holds_its_generator_to_the_checkout_sce_was_made_from() {
         .expect("scripts/sce_repo.bzl defines the rule `sce_codegen_plan`")
         .1;
     assert!(
-        rule.contains("default = \"@sce//:\" + _CHECKOUT_RECORD"),
-        "the plan rule's record of the checkout is no longer @sce's by default, so a \
+        rule.contains("\"sce\": attr.label(\n            default = \"@sce//:BUILD.bazel\","),
+        "the plan rule no longer finds @sce by its root build file by default, so a \
          consumer would have to name it"
+    );
+    assert!(
+        !rule.contains("_CHECKOUT_RECORD"),
+        "the plan rule names the record by a label, which fails where @sce was made \
+         without one"
     );
     let plan = BAZEL_REPOSITORY_RULES
         .split_once("def _sce_codegen_plan_impl(ctx):")
@@ -2894,6 +2905,10 @@ fn the_bazel_plan_holds_its_generator_to_the_checkout_sce_was_made_from() {
         .expect("scripts/sce_repo.bzl defines _hold_to_checkout")
         .0;
     for needle in [
+        "repository = ctx.path(ctx.attr.sce).dirname",
+        "record = repository.get_child(_CHECKOUT_RECORD)",
+        "if record.exists:",
+        "checkout = repository",
         "\"verify-generator\", \"--root\", str(checkout), \"--list-sources\"",
         "if result.return_code != 0:",
         "fail(",

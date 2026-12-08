@@ -27,7 +27,10 @@
 # the toolchain's C compiler reads no 128-bit integer (MSVC, on Windows) the
 # package is not built, which this script says, in its verdict line too. A plan
 # asked of a generator that answers it was built from other sources than this
-# checkout's is held to its refusal as well.
+# checkout's is held to its refusal as well, and a generator that cannot say
+# what it was built from is refused under this checkout's @sce and taken at its
+# answers under the packaged one, which is no checkout (a registry's @sce has
+# that shape).
 #
 # SCE_BAZEL_SODIUM_PREFIX, when set, names the prefix of an installed libsodium:
 # its headers in `include/`, its library in `lib/` (and its DLL in `bin/`, as
@@ -252,6 +255,18 @@ else
         'echo "this sce-codegen was built from different sources than $3 holds" >&2' \
         'exit 20' >"${WORK}/stale_codegen/sce-codegen"
     chmod 755 "${WORK}/stale_codegen/sce-codegen"
+    # A generator that cannot say what it was built from, as one built where its
+    # sources could not be read answers, and otherwise this checkout's: refused
+    # where @sce is a checkout, and asked for its plan where @sce is a packaged
+    # tree, which holds nothing to compare it to.
+    mkdir -p "${WORK}/unwitnessed_codegen"
+    printf '%s\n' '#!/bin/sh' \
+        'if [ "$1" = verify-generator ]; then' \
+        '    echo "this sce-codegen carries no source witness" >&2' \
+        '    exit 20' \
+        'fi' \
+        "exec '${WORK}/sce_codegen/sce-codegen' \"\$@\"" >"${WORK}/unwitnessed_codegen/sce-codegen"
+    chmod 755 "${WORK}/unwitnessed_codegen/sce-codegen"
     cp "${SCE_ROOT}/tests/bazel_consumer/seam/BUILD.bazel" "${SCE_ROOT}/tests/bazel_consumer/seam/seam_probe.cpp" \
         "${SCE_ROOT}/tests/integration/seam_call/seam_bodies.h" \
         "${SCE_ROOT}/tests/integration/seam_call/seam_bodies.c" \
@@ -273,6 +288,12 @@ new_local_repository(
 new_local_repository(
     name = \"stale_codegen\",
     path = \"$(native_path "${WORK}/stale_codegen")\",
+    build_file_content = 'exports_files([\"sce-codegen\"])',
+)
+
+new_local_repository(
+    name = \"unwitnessed_codegen\",
+    path = \"$(native_path "${WORK}/unwitnessed_codegen")\",
     build_file_content = 'exports_files([\"sce-codegen\"])',
 )
 
@@ -312,7 +333,52 @@ sce_codegen_plan(
     documents = [\"//seam:stock.scxml\"],
     language = \"c11\",
 )
+
+# A plan asked of a generator that cannot say what it was built from, which
+# the rule refuses where @sce is a checkout.
+sce_codegen_plan(
+    name = \"unwitnessed_generator_plan\",
+    codegen = \"@unwitnessed_codegen//:sce-codegen\",
+    documents = [\"//seam:stock.scxml\"],
+    language = \"c11\",
+)
 "
+
+    # The packaged consumer asks the same generator for a plan of one
+    # document: its @sce is a module of the packaged tree, made with no record
+    # of a checkout and holding none of the generator's sources, so the rule
+    # finds no checkout to hold the program to and asks it, as it would under
+    # a registry's @sce. //plan:planned builds only when the plan was answered.
+    cp "${SCE_ROOT}/scripts/sce_repo.bzl" "${WORK}/consumer_embed/"
+    mkdir -p "${WORK}/consumer_embed/plan"
+    cp "${SCE_ROOT}/backends/rust/seam-conformance/documents/stock.scxml" "${WORK}/consumer_embed/plan/"
+    cat >"${WORK}/consumer_embed/plan/BUILD.bazel" <<'EOF'
+load("@unwitnessed_embed_plan//:plan.bzl", "PLAN")
+
+filegroup(
+    name = "planned",
+    srcs = ["stock.scxml"] if PLAN["generations"] else ["the plan names no generation"],
+)
+EOF
+    cat >>"${WORK}/consumer_embed/MODULE.bazel" <<EOF
+
+new_local_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:local.bzl", "new_local_repository")
+
+new_local_repository(
+    name = "unwitnessed_codegen",
+    path = "$(native_path "${WORK}/unwitnessed_codegen")",
+    build_file_content = 'exports_files(["sce-codegen"])',
+)
+
+sce_codegen_plan = use_repo_rule("//:sce_repo.bzl", "sce_codegen_plan")
+
+sce_codegen_plan(
+    name = "unwitnessed_embed_plan",
+    codegen = "@unwitnessed_codegen//:sce-codegen",
+    documents = ["//plan:stock.scxml"],
+    language = "c11",
+)
+EOF
 fi
 
 cat > "${WORK}/consumer_src_tree/MODULE.bazel" <<EOF
@@ -367,6 +433,16 @@ expect_refused() {
 }
 for consumer in consumer_embed consumer_src_tree; do
     run_probe "${consumer}" //app:probe
+    if [[ "${consumer}" == consumer_embed && -z "${SEAM_NOT_BUILT}" ]]; then
+        # A generator that cannot say what it was built from is asked for its
+        # plan where @sce is no checkout.
+        echo "Bazel ${SCE_BAZEL_VERSION}: ${consumer} — build //plan:planned"
+        if ! (cd "${WORK}/${consumer}" &&
+            run_logged "${consumer} //plan:planned" "${WORK}/${consumer}.plan.log" \
+                env MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' bazel build //plan:planned); then
+            failures=$((failures + 1))
+        fi
+    fi
     if [[ "${consumer}" == consumer_src_tree ]]; then
         if [[ -n "${SODIUM_ATTRIBUTE}" ]]; then
             run_probe "${consumer}" //app:cose_probe
@@ -381,6 +457,9 @@ for consumer in consumer_embed consumer_src_tree; do
             # asked no plan.
             expect_refused "${consumer}" @stale_generator_plan//... \
                 "is not the generator of"
+            # Nor is one that cannot say what it was built from.
+            expect_refused "${consumer}" @unwitnessed_generator_plan//... \
+                "carries no source witness"
         else
             echo "Bazel ${SCE_BAZEL_VERSION}: ${consumer} — //seam not built: ${SEAM_NOT_BUILT}"
             not_built="${not_built}; //seam not built (${SEAM_NOT_BUILT})"
