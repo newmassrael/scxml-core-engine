@@ -420,18 +420,23 @@ impl ComposedLowering {
             // A map or a set variable is held in the runtime's `BoundedMap` and
             // `BoundedSet` (docs/adr/0108, "Order of work", step 5), and a map
             // whose value is a map, a set, a list or a record that holds a list,
-            // each written in place where its map holds it (D12); a list of
-            // texts in `BoundedList<SceString<N>, M>` (docs/adr/0086, section
-            // 7.3); a list of records that hold a list in the `BoundedList` of
-            // the machine's own record (D13 item 1); a record that holds a map
-            // in the machine's own record, the field a `BoundedMap` declared
-            // as a map variable's is and seeded where the machine is built
-            // (D13 item 2).
+            // each written in place where its map holds it (D12); a map
+            // walked in the order of the comparison its type names is the
+            // runtime's map of that order, a unit type of the machine's whose
+            // comparison calls the generated algorithm (docs/adr/0207, "Order
+            // of work", step 4); a list of texts in
+            // `BoundedList<SceString<N>, M>` (docs/adr/0086, section 7.3); a
+            // list of records that hold a list in the `BoundedList` of the
+            // machine's own record (D13 item 1); a record that holds a map in
+            // the machine's own record, the field a `BoundedMap` declared as
+            // a map variable's is and seeded where the machine is built (D13
+            // item 2).
             Language::Rust => Self {
                 unions: true,
                 records: true,
                 maps: true,
                 map_values: true,
+                map_orders: true,
                 text_lists: true,
                 record_lists: true,
                 record_maps: true,
@@ -3464,8 +3469,9 @@ mod tests {
     /// comparison its type names, itself or held at a key of a map, passes
     /// the gate every route asks, the checker's before any lowering's, is
     /// held by each lowering whose row walks one, the Interpreter's the first
-    /// ("Order of work", step 3), and is refused by name, naming that record,
-    /// by every lowering that holds a map and walks none in such an order.
+    /// ("Order of work", step 3) and Rust's the next (step 4), and is refused
+    /// by name, naming that record, by every lowering that holds a map and
+    /// walks none in such an order.
     #[test]
     fn an_ordered_map_passes_the_gate_and_is_refused_by_each_lowering_that_walks_none() {
         use crate::generator::Language;
@@ -3510,9 +3516,13 @@ mod tests {
                 );
             }
         }
-        // The Interpreter walks one, and a lowering that holds no map refuses
-        // the map before its order.
+        // The Interpreter and Rust walk one, C11 holds a map and walks none
+        // so yet, and a lowering that holds no map refuses the map before its
+        // order.
         assert!(ComposedLowering::ECMASCRIPT.map_orders);
+        assert!(ComposedLowering::of(Language::Rust).map_orders);
+        let c11 = ComposedLowering::of(Language::C11);
+        assert!(c11.maps && !c11.map_orders);
         assert!(
             Language::ALL
                 .iter()

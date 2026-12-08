@@ -259,13 +259,10 @@ macro_rules! scenarios {
 /// from. The step that lowers the construct on Rust generates the machine, takes
 /// the entry off and adds the row. Emptied when Rust came to hold a list of
 /// texts (docs/adr/0086, section 7.3), the last that held `linkstate_interest`
-/// back; a map walked in the order of a comparison is held by the Interpreter
-/// first (docs/adr/0207, "Order of work", step 3).
-pub const NOT_YET_LOWERED: &[(&str, &str)] = &[(
-    "static_map_key_order",
-    "a map or a set walked in the order of the comparison its type names has no Rust lowering \
-     yet (docs/adr/0207, Order of work, step 4)",
-)];
+/// back, and again when Rust came to walk a map in the order of the comparison
+/// its type names (docs/adr/0207, "Order of work", step 4), which held
+/// `static_map_key_order` back while the Interpreter alone walked one.
+pub const NOT_YET_LOWERED: &[(&str, &str)] = &[];
 
 scenarios! {
     "linkstate_interest" => linkstate_interest_sm::{LinkstateInterestPolicy, LinkstateInterestPersist};
@@ -331,6 +328,7 @@ scenarios! {
     "static_map" => static_map_sm::{StaticMapPolicy, StaticMapPersist};
     "static_map_composite_key" => static_map_composite_key_sm::{StaticMapCompositeKeyPolicy, StaticMapCompositeKeyPersist};
     "static_map_full" => static_map_full_sm::{StaticMapFullPolicy, StaticMapFullPersist};
+    "static_map_key_order" => static_map_key_order_sm::{StaticMapKeyOrderPolicy, StaticMapKeyOrderPersist};
     "static_map_list" => static_map_list_sm::{StaticMapListPolicy, StaticMapListPersist};
     "static_map_nested" => static_map_nested_sm::{StaticMapNestedPolicy, StaticMapNestedPersist};
     "static_map_order" => static_map_order_sm::{StaticMapOrderPolicy, StaticMapOrderPersist};

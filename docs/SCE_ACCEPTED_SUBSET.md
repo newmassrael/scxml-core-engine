@@ -7307,12 +7307,24 @@ handing it the function the comparison is installed as
 (`SceStatic.mapPut(m, {key: K, order: SceStatic.algorithms.<name>}, ...)`), and
 `scenarios/static_map_key_order.json` holds it to a map walked highest key
 first and a set walked lowest first: puts out of order, a replace, a remove and
-a put again, a full map and the walk of each. `check` judges an ordered map on
-every route, and every backend's `generate` refuses it as
+a put again, a full map and the walk of each. **Rust generates one** (step 4):
+the runtime's map takes its order as a type parameter after its storage
+(`BoundedMap<K, V, N, S, O>`, `BoundedSet<K, N, S, O>`, the put order its
+default), a put of an absent key finds its place by a binary search under the
+comparison, and the positions stand where the slots' links to the entry before
+stood, so a map of a named order is as large as one of the put order in every
+storage. The machine declares one unit type for each order its maps name
+(`<Machine><Alias>Order`), whose comparison calls the generated algorithm with
+the two keys, a restored saved state puts each entry, so a saved array in any
+order is walked in the map's, and the Rust driver replays the same scenario. A
+comparison that builds a map of its own takes the seed of that map from its
+caller (docs/adr/0108, D8), which a map has none to hand where it puts a key:
+Rust refuses it by name as an order. `check` judges an ordered map on every
+route, and every other backend's `generate` refuses it as
 `generate/unsupported-feature`, naming the type and that record, until its own
 step, as do an algorithm's slot and a generic's type argument that hold one:
-the C++ suite and the Rust scenario table list the scenario as not yet lowered,
-and the other drivers name no scenario they do not replay. The order is
+the C++ suite lists the scenario as not yet lowered, and the other drivers name
+no scenario they do not replay. The order is
 written `order:` and an alias and nothing else; any other text after a map's
 value or a set's key is refused where the type is read, as text of no type.
 `sce-build/tests/a_map_order_names_a_comparison_judged_where_the_type_is_declared.rs`

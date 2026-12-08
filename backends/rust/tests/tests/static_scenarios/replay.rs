@@ -58,6 +58,7 @@ use tree::static_map_composite_key_sm::{
     StaticMapCompositeKeyPersist, StaticMapCompositeKeyPolicy,
 };
 use tree::static_map_full_sm::{StaticMapFullPersist, StaticMapFullPolicy};
+use tree::static_map_key_order_sm::{StaticMapKeyOrderPersist, StaticMapKeyOrderPolicy};
 use tree::static_map_list_sm::{StaticMapListPersist, StaticMapListPolicy};
 use tree::static_map_nested_sm::{StaticMapNestedPersist, StaticMapNestedPolicy};
 use tree::static_map_order_sm::{StaticMapOrderPersist, StaticMapOrderPolicy};
@@ -817,6 +818,24 @@ fn static_map_order_walks_the_entries_in_the_order_they_were_put() {
             |engine| engine.save().expect("saves"),
             include_str!(
                 "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_order.json"
+            ),
+        );
+    });
+}
+
+// A map and a set walked in the order of the comparison their types name, the
+// highest id first and the lowest protocol first: a put of an absent key takes
+// its place by the comparison, a key put again keeps its place, a key removed
+// and put again takes its place by key, and a full map is as it was
+// (docs/adr/0207, D1, D4 and D5).
+#[test]
+fn static_map_key_order_walks_the_entries_in_the_order_their_types_name() {
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticMapKeyOrderPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_key_order.json"
             ),
         );
     });

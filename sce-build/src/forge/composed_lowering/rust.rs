@@ -373,13 +373,24 @@ pub(crate) fn rust_bounded_list(elem: &str, max: u32) -> String {
 /// `None`, of the bound `bound`, a number or the name of a bound a function
 /// takes (docs/adr/0108, D8): one spelling for a machine's variable
 /// (`StaticTarget::map_type`), the map an adapter is lent, and a map or a set
-/// a field of the machine's own record holds (D13 item 2).
-pub(crate) fn rust_map_type(key: &str, value: Option<&str>, bound: &str) -> String {
+/// a field of the machine's own record holds (D13 item 2). `order` is the
+/// type that names the comparison the map is walked in
+/// (`StaticTarget::map_order`, docs/adr/0207, D1), written after the storage;
+/// a map of the order its keys were put names none, the runtime's default.
+pub(crate) fn rust_map_type(
+    key: &str,
+    value: Option<&str>,
+    bound: &str,
+    order: Option<&str>,
+) -> String {
+    let order = order.map(|order| format!(", {order}")).unwrap_or_default();
     match value {
         Some(value) => {
-            format!("::sce_rust_runtime::BoundedMap<{key}, {value}, {bound}, {RUST_STORAGE}>")
+            format!(
+                "::sce_rust_runtime::BoundedMap<{key}, {value}, {bound}, {RUST_STORAGE}{order}>"
+            )
         }
-        None => format!("::sce_rust_runtime::BoundedSet<{key}, {bound}, {RUST_STORAGE}>"),
+        None => format!("::sce_rust_runtime::BoundedSet<{key}, {bound}, {RUST_STORAGE}{order}>"),
     }
 }
 
@@ -914,9 +925,10 @@ impl ComposedSpelling for RustComposed<'_> {
     }
     // The runtime's own map and set, their bound in their type, as a map
     // variable's is ([`rust_map_type`]): a field of the machine's record that
-    // holds one is the type a variable of the same parts is.
+    // holds one is the type a variable of the same parts is, in the order its
+    // keys were put, the one order a record's field names.
     fn map_type(&self, key: &str, value: Option<&str>, max: u32) -> Option<String> {
-        Some(rust_map_type(key, value, &max.to_string()))
+        Some(rust_map_type(key, value, &max.to_string(), None))
     }
     // Empty under a seed of its own, drawn where the machine draws its
     // variables' (docs/adr/0108, D8 and D13 item 2, [`rust_empty_map`]).
@@ -1146,8 +1158,9 @@ mod tests {
     /// composed value: a payload read at any depth, a list taken whole, a
     /// composed value sent (docs/adr/0086, sections 5 and 6), a union held
     /// (docs/adr/0092, section 7), a map or a set variable (docs/adr/0108,
-    /// "Order of work", step 5), a map of a nested value (D12), and a record
-    /// that holds a map (D13 item 2).
+    /// "Order of work", step 5), a map of a nested value (D12), a map walked
+    /// in the order of the comparison its type names (docs/adr/0207, "Order
+    /// of work", step 4), and a record that holds a map (D13 item 2).
     #[test]
     fn the_rust_row_lowers_every_composed_position_and_holds_a_union() {
         use crate::forge::event_schema_check::ComposedLowering;
@@ -1162,7 +1175,7 @@ mod tests {
                 sends: true,
                 maps: true,
                 map_values: true,
-                map_orders: false,
+                map_orders: true,
                 text_lists: true,
                 record_lists: true,
                 record_maps: true,

@@ -4191,8 +4191,26 @@ pub trait StaticTarget {
     }
     /// The type a map (`value` the type of its values) or a set (`value`
     /// `None`) of keys of the type `key`, bounded by `capacity`, is held in,
-    /// for a target that [`Self::types_maps`].
-    fn map_type(&self, _key: &str, _value: Option<&str>, _capacity: u32) -> Option<String> {
+    /// for a target that [`Self::types_maps`]: walked in the order `order`
+    /// names ([`MapOrderDefs::name`], docs/adr/0207, D1), or, for `None`, in
+    /// the order its keys were put. `None` for a target that holds no map in a
+    /// type of its own, and for an order it does not name in one.
+    fn map_type(
+        &self,
+        _key: &str,
+        _value: Option<&str>,
+        _capacity: u32,
+        _order: Option<&str>,
+    ) -> Option<String> {
+        None
+    }
+    /// What the machine `machine` declares for the order `order` the type of
+    /// one of its maps names (docs/adr/0207, D1 and D5), and how the map's
+    /// type names it: the comparison is the generated algorithm, called with
+    /// two keys as the map holds them, by a put of an absent key alone (D4).
+    /// `None` for a target that walks no map in the order of a comparison
+    /// yet, and for a key it hands the algorithm no value of.
+    fn map_order(&self, _machine: &str, _order: &MapOrderOf<'_>) -> Option<MapOrderDefs> {
         None
     }
     /// The declaration of the type `ty` ([`Self::map_type`]) a map (`value`
@@ -6193,9 +6211,11 @@ fn rust_lent_map_type(
         AlgorithmValueType::Map { key, value, .. } => {
             let key = part(key, "K")?;
             let value = part(value, "V")?;
-            Some(rust_map_type(&key, Some(&value), bound))
+            Some(rust_map_type(&key, Some(&value), bound, None))
         }
-        AlgorithmValueType::Set { key, .. } => Some(rust_map_type(&part(key, "K")?, None, bound)),
+        AlgorithmValueType::Set { key, .. } => {
+            Some(rust_map_type(&part(key, "K")?, None, bound, None))
+        }
         AlgorithmValueType::Scalar(_)
         | AlgorithmValueType::Text { .. }
         | AlgorithmValueType::Bytes { .. }
@@ -8725,9 +8745,72 @@ impl StaticTarget for RustTarget {
     fn types_maps(&self) -> bool {
         true
     }
-    // The runtime's own map and set, their bound in their type, as a list's is.
-    fn map_type(&self, key: &str, value: Option<&str>, capacity: u32) -> Option<String> {
-        Some(rust_map_type(key, value, &capacity.to_string()))
+    // The runtime's own map and set, their bound in their type, as a list's
+    // is, and after the storage the order their type names
+    // ([`Self::map_order`]), the runtime's `PutOrder` where it names none.
+    fn map_type(
+        &self,
+        key: &str,
+        value: Option<&str>,
+        capacity: u32,
+        order: Option<&str>,
+    ) -> Option<String> {
+        Some(rust_map_type(key, value, &capacity.to_string(), order))
+    }
+    // docs/adr/0207, "Order of work", step 4: a unit type of the machine's
+    // file, which the runtime's map takes as its order (`MapOrder`), its
+    // comparison the generated algorithm called with the two keys as its
+    // parameters take them: a number and a `bool` by value, a text and a
+    // byte string as the `&str` and `&[u8]` they lend, and a value of an
+    // enum and a record as a copy, in the type its own unit declares, which is
+    // the type the map holds it in (docs/adr/0108, D6 item 4) and the
+    // algorithm's slot takes.
+    fn map_order(&self, machine: &str, order: &MapOrderOf<'_>) -> Option<MapOrderDefs> {
+        use crate::forge::model::AlgorithmValueType;
+        let call = self.callee(order.callee)?.call;
+        let argument = |key: &str| match order.key_type {
+            AlgorithmValueType::Text { .. } | AlgorithmValueType::Scalar(SceType::String) => {
+                Some(format!("{key}.as_str()"))
+            }
+            AlgorithmValueType::Bytes { .. } | AlgorithmValueType::Scalar(SceType::Bytes) => {
+                Some(format!("{key}.as_slice()"))
+            }
+            AlgorithmValueType::Scalar(SceType::Enum(_)) | AlgorithmValueType::Record { .. } => {
+                Some(format!("::core::clone::Clone::clone({key})"))
+            }
+            AlgorithmValueType::Scalar(_) => Some(format!("*{key}")),
+            AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::Union { .. }
+            | AlgorithmValueType::List { .. }
+            | AlgorithmValueType::Map { .. }
+            | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::Inductive { .. } => None,
+        };
+        let (a, b) = (argument("a")?, argument("b")?);
+        let name = format!(
+            "{machine}{}Order",
+            filters::to_pascal_case(order.alias.to_string())
+        );
+        let (alias, key) = (order.alias, order.key);
+        Some(MapOrderDefs {
+            def: format!(
+                "/// docs/adr/0207, D1: the order `{alias}` a map's type names, the comparison \
+                 `{call}`.\n\
+                 #[allow(dead_code)]\n\
+                 pub struct {name};"
+            ),
+            of_key: format!(
+                "/// docs/adr/0207, D2: a key of `{key}` is walked before another where \
+                 `{alias}` answers so, asked by a put of an absent key alone (D4).\n\
+                 impl ::sce_rust_runtime::MapOrder<{key}> for {name} {{\n    \
+                 #[inline]\n    \
+                 fn before(a: &{key}, b: &{key}) -> bool {{\n        \
+                 {call}({a}, {b})\n    }}\n}}"
+            ),
+            name,
+        })
     }
     // The runtime's `MapKey`: each field's atoms, in the order the schema
     // declares the fields, their count summed by the compiler from the fields'
@@ -9347,6 +9430,36 @@ fn lowering_ctx<'a>(
         }
     }
     ctx
+}
+
+/// The order the type of a map or a set names (docs/adr/0207, D1), as a
+/// target is asked to name it in the type the machine holds the map in
+/// ([`StaticTarget::map_order`]): the alias the type writes, the algorithm
+/// the statechart imports under it, which the checker held to be a comparison
+/// of the key (D2), and the key, in the type the map holds it in and as the
+/// document writes it.
+#[derive(Debug, Clone, Copy)]
+pub struct MapOrderOf<'p> {
+    pub alias: &'p str,
+    pub callee: &'p StaticCallee,
+    /// The type the map holds its key in ([`TypeDeclarations::map_part`]).
+    pub key: &'p str,
+    pub key_type: &'p crate::forge::model::AlgorithmValueType,
+}
+
+/// What a machine declares for an order its maps' types name
+/// ([`StaticTarget::map_order`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapOrderDefs {
+    /// What names the order in the type of a map ([`StaticTarget::map_type`]).
+    pub name: String,
+    /// The declaration of [`Self::name`], made once however many maps name
+    /// the order.
+    pub def: String,
+    /// The declaration that makes [`Self::name`] the order of keys of the
+    /// type [`MapOrderOf::key`], whose comparison calls the algorithm, made
+    /// once for each type of key the order is named over.
+    pub of_key: String,
 }
 
 /// A part of a map, its key or its value, that a target may hold in the type
@@ -12034,7 +12147,8 @@ pub fn lower(
     // docs/adr/0172, D1 and D2: the inputs, held in the turn's sample and none of
     // `fields`.
     let mut inputs: Vec<StaticInput> = Vec::new();
-    let mut declarations = TypeDeclarations::new(target, machine, &held_enums, &map_units);
+    let mut declarations =
+        TypeDeclarations::new(target, machine, &held_enums, &map_units, &scope.callees);
     // The schemas of the records a map variable is keyed by, by name, whose
     // payload a transition may look a key up by (docs/adr/0108, D3).
     let mut key_records: BTreeSet<String> = BTreeSet::new();
@@ -13636,6 +13750,10 @@ struct TypeDeclarations<'t> {
     /// Every record and every enum the machine's maps hold in their units'
     /// types (docs/adr/0108, D6 item 4, [`map_units_of`]).
     map_units: &'t crate::forge::types::MapUnits,
+    /// Every callee the statechart imports ([`StaticScope::callees`]), among
+    /// which the order of a map's type names its comparison by its alias
+    /// (docs/adr/0207, D1, [`Self::map_order`]).
+    callees: &'t [StaticCallee],
     /// The line of each unit whose type a map holds a key or a value in
     /// (docs/adr/0108, D6 item 4), and of each enum a field of such a record
     /// holds in its unit's type, which the machine's types name
@@ -13653,11 +13771,13 @@ impl<'t> TypeDeclarations<'t> {
         machine: &'t str,
         held_enums: &'t std::collections::BTreeMap<String, EnumModel>,
         map_units: &'t crate::forge::types::MapUnits,
+        callees: &'t [StaticCallee],
     ) -> Self {
         Self {
             target,
             machine,
             held_enums,
+            callees,
             declared: BTreeSet::new(),
             type_defs: Vec::new(),
             saved_defs: Vec::new(),
@@ -13898,6 +14018,66 @@ impl<'t> TypeDeclarations<'t> {
                 self.type_defs.push(def);
             }
         }
+    }
+
+    /// What names the order `alias` in the type of a map or a set keyed by
+    /// `key_part`, which it holds in `key` (docs/adr/0207, D1,
+    /// [`StaticTarget::map_order`]): declared once however many maps name the
+    /// order, and made the order of keys of the type `key` once for each such
+    /// type. Refused, naming `element`, on a target that walks no map in the
+    /// order of a comparison, and for a comparison that takes more of its
+    /// caller than its two keys, the seed of a map it builds
+    /// ([`StaticCallee::takes_map_seed`], docs/adr/0108, D8), which a map,
+    /// calling its comparison where it puts a key, has none to hand.
+    fn map_order(
+        &mut self,
+        alias: &str,
+        key: &str,
+        key_part: &crate::forge::model::AlgorithmValueType,
+        element: &str,
+    ) -> Result<String, GenerateError> {
+        let (target, callees) = (self.target, self.callees);
+        let lang = target.name();
+        let landing = crate::forge::value_type::MAP_ORDER_LANDING;
+        let unwalked = || {
+            GenerateError::unsupported(format!(
+                "{element}: `{alias}`, the order of a map or a set keyed by `{key_part}`, has \
+                 no {lang} lowering yet ({landing})"
+            ))
+        };
+        let callee = callees
+            .iter()
+            .find(|callee| callee.alias == alias)
+            .ok_or_else(&unwalked)?;
+        if callee.takes_map_seed {
+            return Err(GenerateError::unsupported(format!(
+                "{element}: `{alias}`, the order of a map or a set keyed by `{key_part}`, \
+                 builds a map of its own under the seed its caller hands it (docs/adr/0108, D8), \
+                 and has no {lang} lowering as a comparison, which a map calls with its two keys \
+                 alone ({landing})"
+            )));
+        }
+        let order = target
+            .map_order(
+                self.machine,
+                &MapOrderOf {
+                    alias,
+                    callee,
+                    key,
+                    key_type: key_part,
+                },
+            )
+            .ok_or_else(unwalked)?;
+        if self.declared.insert(format!("map order<{}>", order.name)) {
+            self.type_defs.push(order.def);
+        }
+        if self
+            .declared
+            .insert(format!("map order<{}, {key}>", order.name))
+        {
+            self.type_defs.push(order.of_key);
+        }
+        Ok(order.name)
     }
 
     /// The declaration `def` of the map type `ty` (docs/adr/0108, D8), made
@@ -14368,9 +14548,16 @@ fn map_type_of(
         .map(|value| map_value_part(element, value, model, records, declarations))
         .transpose()?;
     let value_held = value.as_ref().map(|value| value.held.as_str());
+    // docs/adr/0207, D1: the order the type names is part of the type the
+    // machine holds the map in, declared before it.
+    let order = ty
+        .map_order()
+        .and_then(crate::forge::value_type::MapOrder::comparison)
+        .map(|alias| declarations.map_order(alias, &key, key_part, element))
+        .transpose()?;
     let held = declarations
         .target
-        .map_type(&key, value_held, capacity)
+        .map_type(&key, value_held, capacity, order.as_deref())
         .ok_or_else(|| map_not_lowered(element, lang))?;
     // A target that declares its map types declares each once, after the
     // types of its parts, a map's value among them.
@@ -25586,8 +25773,19 @@ impl StaticTarget for CTarget {
     }
     // The type `sce/forge/map.h` declares for the key, the value and the
     // bound, named by them as a list's is ([`c11_map_type`]).
-    fn map_type(&self, key: &str, value: Option<&str>, capacity: u32) -> Option<String> {
-        Some(c11_map_type(key, value, capacity))
+    // A map walked in the order of a comparison is named by no type here yet
+    // (docs/adr/0207, "Order of work", step 5).
+    fn map_type(
+        &self,
+        key: &str,
+        value: Option<&str>,
+        capacity: u32,
+        order: Option<&str>,
+    ) -> Option<String> {
+        match order {
+            None => Some(c11_map_type(key, value, capacity)),
+            Some(_) => None,
+        }
     }
     // The runtime's macro over the key's feed, under a guard of its name, so two
     // machines in one program declare it once ([`c11_map_type_decl`]).

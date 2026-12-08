@@ -7,9 +7,11 @@
 //! (`validation/map-order-comparison`, D2), and the document's use of that
 //! import; refused by name in an algorithm's slot until the step for
 //! algorithms lands it, and by every lane until its own step does
-//! (`generate/unsupported-feature`, D8); and lowered for the Interpreter,
+//! (`generate/unsupported-feature`, D8); lowered for the Interpreter,
 //! whose library puts an absent key at the place a binary search under the
-//! comparison finds (D5, "Order of work", step 3).
+//! comparison finds (D5, "Order of work", step 3); and generated for Rust,
+//! whose machine holds the map in the runtime's map of that order, a unit type
+//! whose comparison calls the generated algorithm (step 4).
 //!
 //! Each refusal is the accepted statechart with its comparison changed, so the
 //! refusal is the comparison's and nothing else's.
@@ -510,5 +512,190 @@ fn the_interpreter_hands_a_put_the_comparison_its_map_is_walked_in() {
     assert!(
         probe.contains("datamodel=\"ecmascript\""),
         "the lowered document is the Interpreter's own: {probe}"
+    );
+}
+
+/// `sce-codegen generate -l rust` of `path` into a scratch directory, with
+/// every document it imports where `with_imports` holds: whether it passed,
+/// what it printed, and the text of the machine's file, `<stem>_sm.rs`, empty
+/// where none was written.
+fn rust_machine(path: &Path, with_imports: bool) -> (bool, String, String) {
+    let out_dir = tempfile::tempdir().expect("an output directory");
+    let out = out_dir.path().to_str().expect("a utf-8 path").to_string();
+    let mut args = vec!["generate", "-l", "rust", "-o", out.as_str()];
+    if with_imports {
+        args.push("--with-imports");
+    }
+    let (ok, printed) = run(&args, path);
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .expect("a document has a name");
+    let machine =
+        std::fs::read_to_string(out_dir.path().join(format!("{stem}_sm.rs"))).unwrap_or_default();
+    (ok, printed, machine)
+}
+
+/// docs/adr/0207, D1, D5 and "Order of work", step 4: the Rust machine holds
+/// a map whose type names its order in the runtime's map of that order, a
+/// unit type of the machine's file named after the storage, declared once and
+/// made the order of the map's keys by a comparison that calls the generated
+/// algorithm with the two keys as its parameters take them: a number by
+/// value, a text as the `&str` it lends, and a record as a copy in the type
+/// its unit declares, which the map holds it in.
+#[test]
+fn the_rust_machine_holds_an_ordered_map_in_a_map_of_its_order() {
+    assert!(ComposedLowering::of(Language::Rust).map_orders);
+    let (ok, printed, machine) = rust_machine(&key_order_fixture(), true);
+    assert!(ok, "static_map_key_order is generated for Rust:\n{printed}");
+    for part in [
+        "pub struct StaticMapKeyOrderIdAfterOrder;",
+        "impl ::sce_rust_runtime::MapOrder<u32> for StaticMapKeyOrderIdAfterOrder {",
+        "fn before(a: &u32, b: &u32) -> bool {",
+        "id_after::id_after(*a, *b)",
+        "::sce_rust_runtime::BoundedMap<u32, i32, 4, SceStorage, StaticMapKeyOrderIdAfterOrder>",
+        "pub struct StaticMapKeyOrderProtocolBeforeOrder;",
+        "impl ::sce_rust_runtime::MapOrder<u16> for StaticMapKeyOrderProtocolBeforeOrder {",
+        "protocol_before::protocol_before(*a, *b)",
+        "::sce_rust_runtime::BoundedSet<u16, 3, SceStorage, StaticMapKeyOrderProtocolBeforeOrder>",
+    ] {
+        assert!(
+            machine.contains(part),
+            "the machine names its order: no `{part}` in\n{machine}"
+        );
+    }
+    for declared in [
+        "pub struct StaticMapKeyOrderIdAfterOrder;",
+        "impl ::sce_rust_runtime::MapOrder<u32> for StaticMapKeyOrderIdAfterOrder {",
+    ] {
+        assert_eq!(
+            machine.matches(declared).count(),
+            1,
+            "an order is declared once: `{declared}`"
+        );
+    }
+    // A map of the put order names none: the runtime's default.
+    let unordered = statechart(&[], "map<uint8, set<uint16>[2]>[4]");
+    let (_dir, path) = written(&unordered, &[]);
+    let (ok, printed, machine) = rust_machine(&path, false);
+    assert!(ok, "a map of the put order is generated:\n{printed}");
+    assert!(
+        machine.contains("::sce_rust_runtime::BoundedSet<u16, 2, SceStorage>")
+            && !machine.contains("MapOrder"),
+        "a map of the put order names no order:\n{machine}"
+    );
+    // An ordered set held at a key of a map of the put order.
+    let siblings = [("protocol_before.scxml", protocol_before())];
+    let nested = ordered("map<uint8, set<uint16, order:ProtocolBefore>[2]>[4]");
+    let (_dir, path) = written(&nested, &siblings);
+    let (ok, printed, machine) = rust_machine(&path, false);
+    assert!(ok, "an ordered set held at a key is generated:\n{printed}");
+    assert!(
+        machine.contains(
+            "::sce_rust_runtime::BoundedSet<u16, 2, SceStorage, ProbeProtocolBeforeOrder>"
+        ) && machine
+            .contains("impl ::sce_rust_runtime::MapOrder<u16> for ProbeProtocolBeforeOrder {"),
+        "the set held at a key names its order:\n{machine}"
+    );
+    // A text key is handed to the comparison as the text it lends.
+    let text_before = algorithm(
+        "text_before",
+        &[],
+        &["string[8]", "string[8]"],
+        "bool",
+        false,
+        r#"<sce:return expr="true"/>"#,
+    );
+    let (_dir, path) = written(
+        &statechart(
+            &[("algorithm", "text_before.scxml", "TextBefore")],
+            "set<string[8], order:TextBefore>[4]",
+        ),
+        &[("text_before.scxml", text_before)],
+    );
+    let (ok, printed, machine) = rust_machine(&path, false);
+    assert!(ok, "a set ordered by its text key is generated:\n{printed}");
+    assert!(
+        machine.contains("text_before::text_before(a.as_str(), b.as_str())"),
+        "a text key is lent as `&str`:\n{machine}"
+    );
+    // A record key is handed over as a copy, in the type its unit declares.
+    let peer_before = algorithm(
+        "peer_before",
+        &[("Peer", "peer.scxml")],
+        &["record:Peer", "record:Peer"],
+        "bool",
+        false,
+        r#"<sce:return expr="a.low &lt; b.low"/>"#,
+    );
+    let (_dir, path) = written(
+        &statechart(
+            &[
+                ("event-schema", "peer.scxml", "Peer"),
+                ("algorithm", "peer_before.scxml", "PeerBefore"),
+            ],
+            "set<record:Peer, order:PeerBefore>[4]",
+        ),
+        &[
+            ("peer.scxml", peer("peer")),
+            ("peer_before.scxml", peer_before),
+        ],
+    );
+    let (ok, printed, machine) = rust_machine(&path, false);
+    assert!(
+        ok,
+        "a set ordered by its record key is generated:\n{printed}"
+    );
+    assert!(
+        machine.contains(
+            "peer_before::peer_before(::core::clone::Clone::clone(a), \
+             ::core::clone::Clone::clone(b))"
+        ) && machine.contains("pub struct ProbePeerBeforeOrder;"),
+        "a record key is handed over as a copy:\n{machine}"
+    );
+}
+
+/// docs/adr/0207, D4 and D8, with docs/adr/0108, D8: a comparison that builds
+/// a map of its own takes the seed of that map from its caller, and a map
+/// calls its comparison with two keys alone, where it puts an absent key. The
+/// checker accepts such an order and the Interpreter, whose maps take no
+/// seed, lowers it; the Rust machine refuses it by name, naming the alias,
+/// the seed and this record, before anything of it is written.
+#[test]
+fn rust_refuses_by_name_an_order_whose_comparison_takes_its_callers_seed() {
+    let seen_before = algorithm(
+        "seen_before",
+        &[],
+        &["uint16", "uint16"],
+        "bool",
+        false,
+        r#"<sce:var name="seen" type="set&lt;uint16&gt;[2]"/>
+    <sce:return expr="len(seen) == 0 &amp;&amp; a &lt; b"/>"#,
+    );
+    let document = statechart(
+        &[("algorithm", "seen_before.scxml", "SeenBefore")],
+        "set<uint16, order:SeenBefore>[4]",
+    );
+    let siblings = [("seen_before.scxml", seen_before)];
+    let (ok, out) = check(&document, &siblings);
+    assert!(ok, "the checker accepts the order:\n{out}");
+    let (_dir, path) = written(&document, &siblings);
+    let lowered =
+        sce_build::forge::static_js::lower_file(path.to_str().expect("a utf-8 path"), Vec::new())
+            .unwrap_or_else(|refusal| panic!("the Interpreter lowers it: {refusal}"));
+    assert!(
+        lowered.contains("SceStatic.algorithms.seen_before = function"),
+        "the Interpreter installs the comparison:\n{lowered}"
+    );
+    let (ok, printed, machine) = rust_machine(&path, false);
+    assert!(!ok, "Rust generates no such machine:\n{printed}");
+    assert!(machine.is_empty(), "nothing of it is written:\n{machine}");
+    assert!(
+        printed.contains("\"code\":\"generate/unsupported-feature\"")
+            && printed.contains("SeenBefore")
+            && printed.contains("builds a map of its own under the seed its caller hands it")
+            && printed.contains("has no Rust lowering as a comparison")
+            && printed.contains("(docs/adr/0207, D8)"),
+        "the refusal names the comparison and why:\n{printed}"
     );
 }

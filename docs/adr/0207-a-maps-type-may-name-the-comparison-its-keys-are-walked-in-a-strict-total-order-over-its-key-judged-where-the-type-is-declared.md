@@ -241,7 +241,14 @@ ordered map before any lane lowers one, as it judged a map before (ADR 0108, Ord
    no saved state of a `sce-static` machine, so it restores none; the scenario holds no restore step, and the restore
    of D4 is each generated lane's.)
 4. Rust: the runtime's map takes its order as a type parameter, the put order its default, with the sorted array of
-   D5 in every storage; the machine names a unit type whose comparison calls the generated algorithm.
+   D5 in every storage; the machine names a unit type whose comparison calls the generated algorithm. (Landed
+   2026-12-08. The array of D5 stands where the slots' links to the entry before stood: read by position those
+   fields are the sorted positions, and the links to the entry after stay threaded in the order, so a walk, a cursor
+   and every storage are as they were and a map of a named order is as large as one of the put order. A restore puts
+   each entry; a copy and a widening keep the positions and call no comparison. The unit type is
+   `<Machine><Alias>Order`, declared once and made the order of each type of key it is named over. A comparison
+   that builds a map of its own takes the seed of that map from its caller, ADR 0108 D8, which a map has none to
+   hand where it puts a key: the Rust machine refuses it by name as an order.)
 5. C11: the map macros take a comparison and declare the array of positions.
 6. The obligation of D3: derived by `sce-codegen formal obligations` and discharged by Kani.
 7. Algorithms: an ordered map's slot, local and return, the order named by the algorithm's own import and held to the
