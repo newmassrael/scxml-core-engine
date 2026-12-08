@@ -9152,7 +9152,11 @@ impl ForgeDocument {
 /// machine (docs/adr/0214, D8): one `<sce:deployment src>` where the
 /// `<sce:machine src>` would stand, the deployment's YAML, and conditions
 /// that read each machine of it by its name there. Exactly one of the two is
-/// written ([`PropertiesModel::subject`]).
+/// written ([`PropertiesModel::subject`]). The properties of a deployment may
+/// also hold the argument by which they follow from each machine's own
+/// (docs/adr/0214, D9): a `<sce:contract machine properties>` for a machine,
+/// its own properties document, and a `<sce:discharge assume of by from>`
+/// for each assumption of one machine a guarantee of another discharges.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct PropertiesModel {
@@ -9167,6 +9171,16 @@ pub struct PropertiesModel {
     /// where they are of one machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deployment: Option<String>,
+    /// The `<sce:contract>` elements of the properties of a deployment, in
+    /// document order (docs/adr/0214, D9): for a machine of it, the
+    /// properties that machine is judged alone by.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contracts: Vec<PropertyContract>,
+    /// The `<sce:discharge>` elements of the properties of a deployment, in
+    /// document order (docs/adr/0214, D9): each names an assumption of one
+    /// machine and the guarantee of another that discharges it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub discharges: Vec<PropertyDischarge>,
     /// The `<sce:observer>` elements in document order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub observers: Vec<PropertyObserver>,
@@ -9228,6 +9242,41 @@ impl PropertiesModel {
     pub fn subject(&self) -> Option<JudgedSubject<'_>> {
         JudgedSubject::of(&self.machine, &self.deployment)
     }
+}
+
+/// One `<sce:contract machine properties>` of the properties of a deployment
+/// (docs/adr/0214, D9): the properties one machine of it is judged alone by,
+/// what it assumes of its peers and what it guarantees them.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct PropertyContract {
+    /// The machine's name in the deployment.
+    pub machine: String,
+    /// The machine's own properties document, relative to this one.
+    pub properties: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
+
+/// One `<sce:discharge assume of by from>` of the properties of a deployment
+/// (docs/adr/0214, D9): the assumption `assume` of the machine `of` is
+/// discharged by the guarantee `by` of the machine `from`, over the wire
+/// from the one to the other. Whether the guarantee implies the assumption,
+/// and whether it holds, are judged where the machines are in hand
+/// (`crate::formal::properties::composition`).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct PropertyDischarge {
+    /// The `sce:req` token of the assumption discharged.
+    pub assume: String,
+    /// The machine that assumes it, by its name in the deployment.
+    pub of: String,
+    /// The `sce:req` token of the guarantee that discharges it.
+    pub by: String,
+    /// The machine that keeps the guarantee, by its name in the deployment.
+    pub from: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
 }
 
 /// One `<sce:observer>` of a [`PropertiesModel`].
@@ -9416,7 +9465,8 @@ pub struct RefinementClause {
 /// An exploration may be of a deployment of machines in place of one machine
 /// (docs/adr/0214, D7): one `<sce:deployment src>` where the `<sce:machine
 /// src>` would stand, one `<sce:member machine exploration>` for each
-/// machine of the product, and at most one `<sce:wire most>`. It names no
+/// machine of the product, and at most one `<sce:wire most>`, or in its
+/// place one `<sce:composed/>`, which searches no product (D9). It names no
 /// event and no value itself: each member's exploration names what the
 /// environment gives that member. Exactly one of the machine and the
 /// deployment is written ([`ExplorationModel::subject`]).
@@ -9441,6 +9491,12 @@ pub struct ExplorationModel {
     /// holds at once; none where the exploration writes no `<sce:wire>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wire: Option<u32>,
+    /// `<sce:composed/>` in an exploration of a deployment (docs/adr/0214,
+    /// D9): no product is searched, each member is judged alone within its
+    /// own exploration, and the contracts and the discharges its properties
+    /// name compose the verdicts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub composed: bool,
     /// The `features` of `<sce:machine>`, in the order written: the features
     /// the machine is built with, empty for the variant with no feature on,
     /// and none where the exploration names no variant.

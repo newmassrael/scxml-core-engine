@@ -648,6 +648,24 @@ in the deployment (`first.In('s')`, `first.x`, `first.sent('#to', 'event')`); ev
 other form, an `<sce:assume>`, an `<sce:observer>`, an `<sce:refines>` and a
 binding of `delivery: causal` are refused by name (`formal/no-translation`).
 
+The properties of a deployment may also hold the argument by which they follow from
+each machine's own (docs/adr/0214, D9): any number of `<sce:contract machine
+properties>`, each machine named once, `properties` that machine's own properties
+document; and any number of `<sce:discharge assume of by from>`, the assumption
+`assume` of the machine `of` discharged by the guarantee `by` of the machine `from`,
+where `of` and `from` are two machines a contract names and one machine discharges an
+assumption once. An `exploration` of a deployment may write one `<sce:composed/>`
+where `<sce:wire most>` would stand, and not both. A contract or a discharge in the
+properties of one machine, and a `<sce:composed/>` in an exploration of one, are
+refused by the parser. The judge then judges each member alone by its contract and
+composes the verdicts; it holds the rest: that a contract is of a member and of that
+member's document, that a discharge names an assumption and a guarantee the two
+contracts state, that an event a member sends is one its receiver's exploration gives
+(`formal/declaration`), and that a guarantee of the deployment reads one machine and is
+no `<sce:possible>`, an assumption discharged is an `<sce:always>`, and a guarantee
+that discharges one is an `<sce:always>` over `sent('<destination>', '<event>')` alone
+(`formal/no-translation`).
+
 `view` is a read model (docs/adr/0151, D1). Amended by: ADR 0151 (D1, D2, D3, D5, D6,
 D8 and D12, step 2 of its order of work): a view document holds at most one
 `<sce:viewer of>`, `person` or `instance`; one `<sce:table name>` per input table, of a

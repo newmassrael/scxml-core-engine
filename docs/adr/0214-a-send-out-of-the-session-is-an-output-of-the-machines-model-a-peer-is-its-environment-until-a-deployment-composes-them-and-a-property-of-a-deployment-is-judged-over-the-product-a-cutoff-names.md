@@ -308,9 +308,10 @@ observation of each: a state inside a macrostep is no state a user of the machin
 says nothing until each machine it reads has made an observation, and a `<data>` it reads is one the machine
 publishes, as of one machine.
 `<sce:always>` is judged as an invariant of the product, and one that holds is judged again with each part made
-stronger, as of one machine. The other forms, `<sce:assume>`, observers and
-`<sce:refines>` are refused by name on a deployment's properties until order steps 5 and 6; so are `_event` and
-`previous()` in a condition, each of one machine's macrostep, and a name read of no machine.
+stronger, as of one machine. Over the product the other forms are refused by name until order step 6, and so are
+`_event` and `previous()` in a condition, each of one machine's macrostep. On either route (D9) an `<sce:assume>`,
+an observer and a `<sce:refines>` on a deployment's own properties are refused by name, each being of one machine
+and written in that machine's properties, and so is a name read of no machine.
 
 The judge is the one command, `sce-codegen formal properties`, given the two documents; it reads which it is given
 from the documents. Its record, its scenarios and its coverage are of one machine's judgement, and each asked of a
@@ -330,11 +331,70 @@ Assumptions and guarantees are safety properties over observations, a machine's 
 and outputs, and the model never refuses an input (D1): these are Abadi and Lamport's conditions, under which the
 discharge may be circular. A `<sce:leads-to>` or `<sce:recurs>` is never discharged in a circle.
 
-What is built of this route is each machine's side: the open model, the weakest environment and its named bound,
-guarantees and refinements over what was sent, and the line that names every assumption not discharged. An
-assumption that reads what was sent (D3), and the discharge itself, a judge that reads two machines' properties
-documents and a binding and checks the implication, are order step 5; until then an assumption about a peer is one
-of the event that comes, it stays on that line, and route (b) is what checks it.
+*How the argument is written.* Nothing is discharged that a document does not name. The properties of the
+deployment (D8) name each machine's own properties, its contract, and each discharge, and an exploration of the
+deployment that writes `<sce:composed/>` where `<sce:wire most>` would stand asks for this route:
+
+```
+<sce:contract machine="post" properties="guard_post_properties.scxml"/>
+<sce:contract machine="gate" properties="guard_gate_properties.scxml"/>
+<sce:discharge assume="POST-ENV-1" of="post" by="GATE-1" from="gate"/>
+<sce:discharge assume="GATE-ENV-1" of="gate" by="POST-1" from="post"/>
+```
+
+The same properties document is judged over the product by an exploration that names a wire's most, which reads no
+contract and no discharge: the two routes are two explorations of one set of properties, and each checks the other.
+
+*What is judged.* Each member alone, by the judge of one machine, over the exploration the deployment's exploration
+names for it: its contract's assumptions and guarantees, and after them each guarantee of the deployment's
+properties that reads it. A guarantee of the deployment reads one machine by its name (`post.In('shut')`,
+`previous(post.In('standing'))`) and may be of any form but `<sce:possible>`: judged alone a machine is given
+every event its peers may send it, so a state it reaches alone it may not reach among them. A guarantee that reads
+two machines is refused by name: what two machines hold together is no consequence of what each keeps alone until
+the contracts speak of the history of a wire, and route (b) judges it. Judged alone, a machine is given what its
+peers send it by its own exploration, so an event a member sends it that its exploration gives none of is a
+problem of the declaration.
+
+*What discharges what.* An assumption that is discharged is an `<sce:always>` of the event that comes: a safety
+property of each input, which reads the event by its name. A guarantee that discharges it is an `<sce:always>` of
+its machine over `sent('<destination>', '<event>')` alone: a safety property of the outputs of each macrostep,
+that reads nothing else of the sender, since nothing else of it reaches the receiver. The discharge is the
+implication *every set of sends the guarantee admits holds no event to the receiver the assumption excludes*, a
+finite statement over the sender's sends that TLC decides in a module of its own (`<properties>Discharge`). It
+stands where the implication holds, the guarantee holds as its machine was judged alone, and every macrostep of
+that machine ends. An assumption a discharge names is held to every machine that sends its machine events: for a
+member no discharge names a guarantee of, the same module states that its document makes no send the assumption
+excludes; a machine of the deployment that binds the receiver and is no member of the exploration is read by
+nothing, and the assumption then does not stand. Refused by name: an `<sce:recurs>` named as the assumption,
+a guarantee of another form than `<sce:always>` (an `<sce:step>` says nothing of the first observation), one
+that reads a state, a `<data>`, `_event` or the data a send carries, and a binding of `delivery: causal`.
+
+*The wire between a guarantee and an assumption.* The guarantee is of what was sent and the assumption of what
+comes, and the wire's promise (D6) stands between them. An assumption of this kind says each event that comes is
+among those allowed; a wire that reorders, drops or repeats what it holds brings no event that was not sent, so
+the implication over what was sent carries to what comes over every wire that forges nothing, the weakest channel
+of D6 among them, and the two bindings' promises are not read. An assumption of the order in which events come
+would need `ordering: required` of the sender's binding, and one that what was sent does come would need
+`receipt: durable` and the wire's fairness: over a wire that may drop, *may not come* is part of what the
+receiver assumes. Neither is written as an assumption yet, since an assumption reads one event; they are order
+step 6. The events a member sends a machine are taken to come from the members alone, as the product takes them
+(D7); what the assumption still excludes of the events its machine's exploration gives that no member sends is
+named with the verdict as assumed of what is outside the deployment.
+
+*What is said.* A guarantee of the deployment that its machine keeps alone, every discharge it rests on standing,
+*holds of the deployment at every size of it*: no count of sessions and no most of a wire bounds it, since no
+product was searched. What it rests on is its machine and, around each discharge of an assumption of a machine it
+rests on, the machine whose guarantee discharges it. It holds within the bounds each of those machines was judged
+alone within, each named with its machine, and a second line names the discharges and what those machines still
+assume. Where a discharge it rests on does not stand it is not judged, the discharge and the reason named. Where
+its machine breaks it alone it is not judged either: the run is one the machine's exploration gives and its peers
+may not, so it is no run the deployment is known to have, and route (b) is what finds a violation. A discharge
+that does not stand fails the judgement whether or not a guarantee rests on it.
+
+*Not built.* An assumption that reads what the machine sent (D3), which a reply to a question needs: the history
+of a wire as a variable of the contract. A guarantee over two machines by composition, which needs the same. The
+discharge as an obligation of the manifest of ADR 0169 D3 (`composition`), keyed by the two documents and the
+binding: the judgement is run and reported, and not yet listed there.
 
 **(b) The product at a named cutoff, the cross-check.** D6 to D8. It needs no contract, so it is the first thing to
 run on a pair of machines and the thing that shows a contract wrong. It proves nothing past its cutoff and does not
@@ -354,6 +414,21 @@ judged before it made outputs is the same verdict.
 The product's verdict is sound for safety because each wire is the weakest channel its binding allows (D6) and
 each member is the module it is alone: every behaviour of a deployment with those bindings, restricted to the
 members, within the counts, is a behaviour of the product.
+
+The verdict by composition is sound by induction on the first assumption broken (Misra and Chandy; Abadi and
+Lamport's `E` while-plus `M`). Suppose a behaviour of the deployment, each member within its own bounds, in which
+some event that comes to a member `R` breaks an assumption every discharge of which stands, and take the first
+such arrival. The event was sent by a member `S`, in a macrostep of `S` before the arrival. Up to that macrostep
+every event that came to `S` met the assumptions of `S` that are discharged, by the choice of the first, so that
+prefix of `S` is a behaviour of `S` judged alone under its assumptions. An arrival changes no observation
+(`PArrive` leaves `obs` as it is), so the guarantee of `S` cannot be broken by an arrival that breaks an
+assumption before `S` has taken a step on it: it holds one step longer than the assumption, which is while-plus.
+The macrostep ends, since every macrostep of `S` ends, so its observation is reached and holds the send; the
+guarantee of `S` admits that observation, and the discharge says no observation it admits holds that event to
+`R`. So no first such arrival exists, every discharged assumption holds throughout, and each member's behaviour in
+the deployment is one of its behaviours alone under its assumptions, of which its verdicts speak. The circle is
+allowed because both sides are safety properties; nothing here discharges progress. The assumptions that are not
+discharged stay hypotheses of the verdict and are named with it.
 
 ### D11. A run of the code against a model that sends
 
@@ -411,11 +486,11 @@ read: a run held to calls it does not say would be refused step by step for the 
 4. D11's judges of runs: a recorded run's `called` held to the host calls among `told.called`, and an observed
    `send` held to the next output. Until it lands a run of a model that sends is refused by name.
 5. D6 to D8, route (b): the product of a deployment's machines, its two documents and their judge, for
-   `<sce:always>`. *(landed with it)* Then route (a)'s discharge: an assumption that reads what the machine sent
-   (D3), and a judge
-   that reads two machines' properties and the binding between them and checks that the sender's guarantee and the
-   wire's promise imply the receiver's assumption; the obligation is a kind of ADR 0169 D3 (`composition`), keyed
-   by the two documents and the binding.
+   `<sce:always>`. *(landed with it)* Then route (a)'s discharge: a judge that reads each machine's properties
+   and the discharges the deployment's properties name, and checks that the sender's guarantee implies the
+   receiver's assumption of the event that comes. *(landed)* Left of it: an assumption that reads what the machine
+   sent (D3) and a guarantee over two machines, each of which needs a wire's history in the contract, and the
+   obligation as a kind of ADR 0169 D3 (`composition`), keyed by the two documents and the binding.
 6. Progress over a product: the fairness a binding's promise gives a wire, and `<sce:leads-to>` of a deployment.
    The journal's model (`JournalService.tla`) and the causal group's as members of a product (D5, D6).
 7. A delayed output: one pending list for every delayed send, whose due step tells the output where the send was

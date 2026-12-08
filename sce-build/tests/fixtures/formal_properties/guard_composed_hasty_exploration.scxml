@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9: the three machines of guard_deploy.yaml judged by
+     composition, the post built with `hasty`. The post then breaks its own
+     guarantee alone, so the gate's assumption stands discharged by nothing
+     and neither guarantee of the deployment is judged. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="guard_composed_hasty_exploration">
+  <sce:deployment src="guard_deploy.yaml"/>
+  <sce:member machine="post" exploration="guard_post_hasty_exploration.scxml"/>
+  <sce:member machine="gate" exploration="guard_gate_exploration.scxml"/>
+  <sce:member machine="bell" exploration="guard_bell_exploration.scxml"/>
+  <sce:composed/>
+</scxml>

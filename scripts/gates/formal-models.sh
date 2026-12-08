@@ -423,6 +423,66 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "every property holds as judged"
     judge_properties holders_properties.scxml holders_double_exploration.scxml 1 \
         "HOLDERS-1 (<sce:always>): violated"
+    # docs/adr/0214, D9: a post and the gate it guards, each of which keeps
+    # silent as long as the other does, a bell that tells the gate it was
+    # checked, and the two guarantees of their deployment judged both ways,
+    # which check one another. Over the product each holds within the most
+    # events to the machines the search gives as many. By composition each
+    # machine is judged alone by its own properties, the post's assumption
+    # that no revocation comes is discharged by the gate's guarantee that it
+    # sends none and the gate's by the post's, a circle, and for the bell,
+    # which no discharge names a guarantee of, by its document; each guarantee
+    # of the deployment then holds at every size of it within the bounds the
+    # post and the gate were judged alone within. The post built with its
+    # defect complains whenever it is kicked: the product finds both
+    # guarantees broken, and by composition the post breaks its own guarantee
+    # alone, so the gate's assumption is discharged by nothing and neither is
+    # judged. With the bell left out of the members, what it sends the gate is
+    # read by nothing, and neither is judged.
+    GUARD_PRODUCT="holds within: the most events to \`post\` (2); the most events to \`bell\` (1) reached"
+    judge_properties guard_properties.scxml guard_exploration.scxml 0 \
+        "GUARD-1 (<sce:always>): $GUARD_PRODUCT" \
+        "GUARD-2 (<sce:always>): $GUARD_PRODUCT" \
+        "every property holds as judged"
+    judge_properties guard_properties.scxml guard_hasty_exploration.scxml 1 \
+        "GUARD-1 (<sce:always>): violated" \
+        "GUARD-2 (<sce:always>): violated"
+    GUARD_POST="the most events from outside (2); the data of the event \`post.revoke\` the exploration names (1)"
+    GUARD_GATE="the most events from outside (2)"
+    GUARD_COMPOSED="holds within: \`post\`: the most events from outside (2); \`post\`: the data of the event \`post.revoke\` the exploration names (1); \`gate\`: the most events from outside (2) reached"
+    GUARD_POST_DISCHARGED="discharged: \`POST-ENV-1\` of \`post\` by \`GATE-1\` of \`gate\`"
+    GUARD_GATE_DISCHARGED="discharged: \`GATE-ENV-1\` of \`gate\` by \`POST-1\` of \`post\`"
+    GUARD_BELL_DISCHARGED="discharged: \`GATE-ENV-1\` of \`gate\` for \`bell\`, whose document sends it no event the assumption excludes"
+    GUARD_RESTS="$GUARD_POST_DISCHARGED; $GUARD_GATE_DISCHARGED; $GUARD_BELL_DISCHARGED"
+    judge_properties guard_properties.scxml guard_composed_exploration.scxml 0 \
+        "\`post\`: every macrostep ends: holds within: $GUARD_POST reached" \
+        "\`post\`: POST-1 (<sce:always>): holds within: $GUARD_POST reached" \
+        "\`gate\`: every macrostep ends: holds within: $GUARD_GATE reached" \
+        "\`gate\`: GATE-1 (<sce:always>): holds within: $GUARD_GATE reached" \
+        "\`bell\`: every macrostep ends: holds within: the most events from outside (1) reached" \
+        "$GUARD_POST_DISCHARGED" \
+        "$GUARD_GATE_DISCHARGED" \
+        "$GUARD_BELL_DISCHARGED" \
+        "GUARD-1 (<sce:always>): $GUARD_COMPOSED" \
+        "GUARD-1: holds of the deployment at every size of it, by composition: \`post\` keeps it judged alone; $GUARD_RESTS" \
+        "GUARD-2 (<sce:always>): $GUARD_COMPOSED" \
+        "GUARD-2: holds of the deployment at every size of it, by composition: \`gate\` keeps it judged alone; $GUARD_RESTS" \
+        "every property holds as judged"
+    GUARD_UNKEPT="not ${GUARD_GATE_DISCHARGED}: \`post\`: POST-1 (<sce:always>): violated"
+    judge_properties guard_properties.scxml guard_composed_hasty_exploration.scxml 1 \
+        "\`post\`: POST-1 (<sce:always>): violated" \
+        "$GUARD_POST_DISCHARGED" \
+        "$GUARD_BELL_DISCHARGED" \
+        "$GUARD_UNKEPT" \
+        "GUARD-1 (<sce:always>): not judged: \`post\` keeps it under what it assumes of its peers, and what it rests on does not stand: $GUARD_UNKEPT" \
+        "GUARD-2 (<sce:always>): not judged: \`gate\` keeps it under what it assumes of its peers, and what it rests on does not stand: $GUARD_UNKEPT"
+    GUARD_UNREAD="not discharged: \`GATE-ENV-1\` of \`gate\` for \`bell\`: the machine \`bell\` of the deployment binds \`gate\` and is no member the exploration names, so what it sends \`gate\` is read by nothing"
+    judge_properties guard_properties.scxml guard_composed_pair_exploration.scxml 1 \
+        "$GUARD_POST_DISCHARGED" \
+        "$GUARD_GATE_DISCHARGED" \
+        "$GUARD_UNREAD" \
+        "GUARD-1 (<sce:always>): not judged: \`post\` keeps it under what it assumes of its peers, and what it rests on does not stand: $GUARD_UNREAD" \
+        "GUARD-2 (<sce:always>): not judged: \`gate\` keeps it under what it assumes of its peers, and what it rests on does not stand: $GUARD_UNREAD"
     SUITE="$(mktemp -d)"
     judge_paths turnstile_properties.scxml turnstile_exploration.scxml "$SUITE/turnstile" \
         "row \`locked\` 0: taken by row-locked-0, 3 steps, a shortest path to it" \

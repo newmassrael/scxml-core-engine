@@ -1,0 +1,26 @@
+# docs/adr/0214, D9: a post and the gate it guards, each a machine of its own,
+# each sending the other one event, and a bell that tells the gate it was
+# checked. What guard_properties.scxml promises of them is judged twice: over
+# their product at a cutoff, and by composition, where each is judged alone and
+# what it assumes of the others is discharged by what they guarantee. No
+# binding promises an order or a durable receipt: the assumptions are of the
+# events that come, which any wire that forges nothing keeps.
+version: "1.0"
+topology:
+  yard:
+    machines:
+      post:
+        source: guard_post.scxml
+        bindings:
+          "#gate":
+            transport: local
+      gate:
+        source: guard_gate.scxml
+        bindings:
+          "#post":
+            transport: local
+      bell:
+        source: guard_bell.scxml
+        bindings:
+          "#gate":
+            transport: local

@@ -4236,6 +4236,8 @@ fn parse_properties(
         });
     }
 
+    let (contracts, discharges) = read_composition(root, doc, kind, deployment.is_some())?;
+
     let mut seen = std::collections::BTreeSet::new();
     let assumes: Vec<roxmltree::Node> = sce_children(root, "assume").collect();
     if let Some(second) = assumes.get(1) {
@@ -4315,6 +4317,8 @@ fn parse_properties(
         name: label.identifier.to_string(),
         machine,
         deployment,
+        contracts,
+        discharges,
         observers,
         assumptions,
         arrives_settled,
@@ -4322,6 +4326,123 @@ fn parse_properties(
         refinement,
         source_location: forge_source_location_of(root, doc),
     })
+}
+
+/// The contracts and the discharges of the properties of a deployment
+/// (docs/adr/0214, D9). Of a deployment (`of_deployment`): any number of
+/// `<sce:contract machine properties>`, each machine named once, and any
+/// number of `<sce:discharge assume of by from>`, each of two machines a
+/// contract names, the one that assumes and another that guarantees, and
+/// each assumption discharged once by one machine. Of one machine: neither.
+/// Whether the deployment declares each machine, whether each properties
+/// document is of that machine and states the property named, and whether a
+/// guarantee implies the assumption it discharges, are the properties
+/// judge's to hold, which reads them.
+fn read_composition(
+    root: &roxmltree::Node,
+    doc: &str,
+    kind: ForgeKind,
+    of_deployment: bool,
+) -> Result<(Vec<PropertyContract>, Vec<PropertyDischarge>), Located<ForgeError>> {
+    let refused = |node: &roxmltree::Node, element: &str, attr: &str, value: &str, rule: &str| {
+        located(
+            node,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: format!("<sce:{element}>"),
+                attr: attr.to_string(),
+                value: value.to_string(),
+                rule: rule.to_string(),
+            },
+        )
+    };
+    if !of_deployment {
+        for element in ["contract", "discharge"] {
+            if let Some(node) = sce_children(root, element).next() {
+                return Err(refused(
+                    &node,
+                    element,
+                    "(element)",
+                    "",
+                    "written in the properties of a deployment (<sce:deployment>) alone: the \
+                     properties of one machine are its own contract, and those of a deployment \
+                     name which guarantee of one machine discharges an assumption of another",
+                ));
+            }
+        }
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let mut contracts: Vec<PropertyContract> = Vec::new();
+    for node in sce_children(root, "contract") {
+        let machine = required_text(&node, "<sce:contract>", "machine", doc)?;
+        if contracts.iter().any(|known| known.machine == machine) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::DuplicateId {
+                    kind,
+                    what: "contract".into(),
+                    id: machine,
+                },
+            ));
+        }
+        let properties = required_text(&node, "<sce:contract>", "properties", doc)?;
+        contracts.push(PropertyContract {
+            machine,
+            properties,
+            line: Some(row_of(&node)),
+        });
+    }
+    let mut discharges: Vec<PropertyDischarge> = Vec::new();
+    for node in sce_children(root, "discharge") {
+        let assume = required_text(&node, "<sce:discharge>", "assume", doc)?;
+        let of = required_text(&node, "<sce:discharge>", "of", doc)?;
+        let by = required_text(&node, "<sce:discharge>", "by", doc)?;
+        let from = required_text(&node, "<sce:discharge>", "from", doc)?;
+        for (attr, machine) in [("of", &of), ("from", &from)] {
+            if !contracts.iter().any(|known| known.machine == *machine) {
+                return Err(refused(
+                    &node,
+                    "discharge",
+                    attr,
+                    machine,
+                    "a machine a <sce:contract> of the document names: a discharge reads the \
+                     properties of the machine that assumes and of the machine that guarantees",
+                ));
+            }
+        }
+        if of == from {
+            return Err(refused(
+                &node,
+                "discharge",
+                "from",
+                &from,
+                "another machine than the one that assumes: an assumption is of what a \
+                 machine's peers send it, and no machine discharges its own",
+            ));
+        }
+        if discharges
+            .iter()
+            .any(|known| known.assume == assume && known.of == of && known.from == from)
+        {
+            return Err(refused(
+                &node,
+                "discharge",
+                "assume",
+                &assume,
+                "one discharge of an assumption by one machine: what that machine sends is \
+                 discharged by one guarantee of it",
+            ));
+        }
+        discharges.push(PropertyDischarge {
+            assume,
+            of,
+            by,
+            from,
+            line: Some(row_of(&node)),
+        });
+    }
+    Ok((contracts, discharges))
 }
 
 /// Read a `sce:kind="exploration"` document (docs/adr/0115, D15): the machine
@@ -4337,7 +4458,11 @@ fn parse_exploration(
         SubjectReference::Machine(src) => (Some(src), None),
         SubjectReference::Deployment(src) => (None, Some(src)),
     };
-    let (members, wire) = read_explored_product(root, doc, kind, deployment.is_some())?;
+    let ExploredProduct {
+        members,
+        wire,
+        composed,
+    } = read_explored_product(root, doc, kind, deployment.is_some())?;
     let features = read_explored_features(root, doc, kind)?;
     let host_processors = read_explored_processors(root, doc, kind)?;
 
@@ -4442,6 +4567,7 @@ fn parse_exploration(
         deployment,
         members,
         wire,
+        composed,
         features,
         host_processors,
         outside,
@@ -4453,21 +4579,30 @@ fn parse_exploration(
     })
 }
 
+/// What an exploration of a deployment names of its search
+/// ([`read_explored_product`]).
+struct ExploredProduct {
+    members: Vec<ExploredMember>,
+    wire: Option<u32>,
+    composed: bool,
+}
+
 /// The members and the wire's bound of an exploration (docs/adr/0214, D7).
 /// Of a deployment (`of_deployment`): one `<sce:member machine exploration>`
 /// for each machine of the product, at least one, each machine named once,
-/// and the `most` of at most one `<sce:wire>`, a count above 0; and no
+/// and the `most` of at most one `<sce:wire>`, a count above 0, or in its
+/// place one `<sce:composed/>`, which searches no product (D9); and no
 /// `<sce:outside>`, `<sce:deployed>` or `<sce:sampled>`, since each member's
 /// own exploration names what the environment gives that member. Of one
-/// machine: neither a member nor a wire. Whether the deployment declares each
-/// machine named, and whether each exploration is of that machine's document,
-/// are the properties judge's to hold, which reads them.
+/// machine: no member, no wire and no composition. Whether the deployment
+/// declares each machine named, and whether each exploration is of that
+/// machine's document, are the properties judge's to hold, which reads them.
 fn read_explored_product(
     root: &roxmltree::Node,
     doc: &str,
     kind: ForgeKind,
     of_deployment: bool,
-) -> Result<(Vec<ExploredMember>, Option<u32>), Located<ForgeError>> {
+) -> Result<ExploredProduct, Located<ForgeError>> {
     let refused = |node: &roxmltree::Node, element: &str, rule: &str| {
         located(
             node,
@@ -4481,7 +4616,7 @@ fn read_explored_product(
         )
     };
     if !of_deployment {
-        for element in ["member", "wire"] {
+        for element in ["member", "wire", "composed"] {
             if let Some(node) = sce_children(root, element).next() {
                 return Err(refused(
                     &node,
@@ -4491,7 +4626,11 @@ fn read_explored_product(
                 ));
             }
         }
-        return Ok((Vec::new(), None));
+        return Ok(ExploredProduct {
+            members: Vec::new(),
+            wire: None,
+            composed: false,
+        });
     }
     for element in ["outside", "deployed", "sampled"] {
         if let Some(node) = sce_children(root, element).next() {
@@ -4567,7 +4706,30 @@ fn read_explored_product(
         }
         None => None,
     };
-    Ok((members, wire))
+    // docs/adr/0214, D9: composed, the deployment is searched as no product,
+    // so the exploration names no wire's bound.
+    let composing: Vec<roxmltree::Node> = sce_children(root, "composed").collect();
+    if let Some(second) = composing.get(1) {
+        return Err(refused(
+            second,
+            "composed",
+            "at most one <sce:composed> per exploration document",
+        ));
+    }
+    if let (Some(node), Some(_)) = (composing.first(), wire) {
+        return Err(refused(
+            node,
+            "composed",
+            "written with no <sce:wire>: composed, each machine is judged alone and no product \
+             is searched, so no wire holds a most; the product at a cutoff is another \
+             exploration's",
+        ));
+    }
+    Ok(ExploredProduct {
+        members,
+        wire,
+        composed: !composing.is_empty(),
+    })
 }
 
 /// The values of one `<sce:deployed data>` or `<sce:sampled data>` each

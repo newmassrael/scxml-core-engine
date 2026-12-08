@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9: the post's contract. It assumes no revocation comes
+     (POST-ENV-1), which is the gate's to keep, and under that it guarantees
+     it never complains to the gate (POST-1), read of what each macrostep
+     sent. Judged alone, the assumption is one of its environment; in the
+     deployment, guard_properties.scxml names the gate's guarantee that
+     discharges it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="guard_post_properties">
+  <sce:machine src="guard_post.scxml"/>
+  <sce:assume>
+    <sce:always req="POST-ENV-1" cond="_event.name != 'post.revoke'"/>
+  </sce:assume>
+  <sce:guarantee>
+    <sce:always req="POST-1" cond="!sent('#gate', 'gate.complaint')"/>
+  </sce:guarantee>
+</scxml>

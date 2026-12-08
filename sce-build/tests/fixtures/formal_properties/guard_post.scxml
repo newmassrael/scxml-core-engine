@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9: a post that stands until the gate revokes it. A kick
+     from outside moves it nowhere. `post.revoke`, which the gate alone sends,
+     shuts the post, keeps the reason (`reason`, which the post publishes) and
+     complains to `#gate`. So the post complains only once it is revoked, and
+     the gate of guard_gate.scxml revokes only once it hears a complaint: each
+     keeps silent as long as the other does, which is what each assumes of
+     the other in its own properties.
+
+     Built with `hasty` the post complains whenever it is kicked, the defect
+     POST-1 of guard_post_properties.scxml finds in the post alone and
+     GUARD-1 of guard_properties.scxml finds in the product. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="guard_post" initial="standing">
+  <sce:import kind="feature-model" src="guard_features.scxml" as="features"/>
+  <sce:import kind="event-schema" src="guard_revoke.scxml" as="Revoke"/>
+  <datamodel>
+    <data id="reason" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="standing">
+    <transition event="post.kicked" sce:requires="hasty">
+      <send target="#gate" event="gate.complaint"/>
+    </transition>
+    <transition event="post.kicked">
+      <assign location="reason" expr="0"/>
+    </transition>
+    <transition event="post.revoke" target="shut">
+      <assign location="reason" expr="_event.data.reason"/>
+      <send target="#gate" event="gate.complaint"/>
+    </transition>
+  </state>
+  <state id="shut"/>
+</scxml>

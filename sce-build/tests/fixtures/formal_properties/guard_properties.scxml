@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D8 and D9: what the deployment guard_deploy.yaml promises
+     of its machines. The post is never shut (GUARD-1) and the gate never
+     closed (GUARD-2), each read of one machine by its name.
+
+     Each machine keeps its own alone only under what it assumes of the
+     other, so the document names the argument: each machine's contract, and
+     the two discharges, which make a circle. The post's assumption that no
+     revocation comes is discharged by the gate's guarantee that it sends
+     none, and the gate's assumption that no complaint comes by the post's
+     guarantee that it sends none. The bell has no contract: no discharge
+     names a guarantee of it, and what it sends the gate is read from its
+     document. An exploration that writes a composition judges by that
+     argument; one that names a wire's most judges the same two guarantees
+     over the product, and reads no contract. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="guard_properties">
+  <sce:deployment src="guard_deploy.yaml"/>
+  <sce:contract machine="post" properties="guard_post_properties.scxml"/>
+  <sce:contract machine="gate" properties="guard_gate_properties.scxml"/>
+  <sce:discharge assume="POST-ENV-1" of="post" by="GATE-1" from="gate"/>
+  <sce:discharge assume="GATE-ENV-1" of="gate" by="POST-1" from="post"/>
+  <sce:guarantee>
+    <sce:always req="GUARD-1" cond="!post.In('shut')"/>
+    <sce:always req="GUARD-2" cond="!gate.In('closed')"/>
+  </sce:guarantee>
+</scxml>

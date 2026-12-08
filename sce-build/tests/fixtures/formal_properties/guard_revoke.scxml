@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9: the gate's word to the post that it is closed, with
+     the reason. An assumption reads the event by its name, whatever reason
+     it carries. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="guard_revoke"
+       sce:event-name="post.revoke">
+  <datamodel>
+    <data id="reason" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

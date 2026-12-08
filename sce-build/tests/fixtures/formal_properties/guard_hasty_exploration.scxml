@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D7: the product of the three machines of guard_deploy.yaml,
+     the post built with `hasty`. A wire holds one event at most. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="guard_hasty_exploration">
+  <sce:deployment src="guard_deploy.yaml"/>
+  <sce:member machine="post" exploration="guard_post_hasty_exploration.scxml"/>
+  <sce:member machine="gate" exploration="guard_gate_exploration.scxml"/>
+  <sce:member machine="bell" exploration="guard_bell_exploration.scxml"/>
+  <sce:wire most="1"/>
+</scxml>

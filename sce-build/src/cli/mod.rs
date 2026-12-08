@@ -18683,12 +18683,19 @@ fn cmd_formal(judge: FormalCommand) {
                         });
                     }
                     let judging = judged(|report| -> Result<(), FormalError> {
-                        let judgement = verdicts::deployment::judge(
-                            &documents,
-                            crate::formal::tlc::Resources { workers, memory },
-                            report,
-                        )?;
-                        if let Some(err) = judgement.failure(&properties.display().to_string()) {
+                        let resources = crate::formal::tlc::Resources { workers, memory };
+                        let shown = properties.display().to_string();
+                        // docs/adr/0214, D9: an exploration that writes
+                        // <sce:composed/> searches no product, and the
+                        // machines' own judgements are composed.
+                        let failure = if documents.exploration.model.composed {
+                            verdicts::composition::judge(&documents, resources, report)?
+                                .failure(&shown)
+                        } else {
+                            verdicts::deployment::judge(&documents, resources, report)?
+                                .failure(&shown)
+                        };
+                        if let Some(err) = failure {
                             return Err(err);
                         }
                         (report.out)("every property holds as judged");

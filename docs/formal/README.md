@@ -344,10 +344,45 @@ condition, a member that sends another by a binding of `delivery: causal`, and `
 `--scenarios` and `--coverage`, which are of one machine's judgement; a member that sends another with no binding for
 it, an exploration that names no `<sce:wire>` where members send one another, and a member another sends that names
 no `most` are problems of the declaration. That every macrostep of a member ends is that member's own judgement and
-is not judged again over the product. This is the product at a named cutoff; discharging what one machine assumes
-of its peers against what they guarantee, and progress over a product, are later steps of ADR 0214. The fixture's
+is not judged again over the product. This is the product at a named cutoff; progress over a product is a later
+step of ADR 0214, and what one machine assumes of its peers is discharged by composition, below. The fixture's
 `holders_deploy.yaml` runs two desks and the ledger they ask: HOLDERS-1, that the two desks are never both holding,
 holds of the product within the most events to each machine, and the ledger built with `double-grant` breaks it.
+
+**A deployment by composition** (docs/adr/0214, D9). The product proves nothing past its cutoff and does not scale.
+The other route judges each machine alone and composes what each keeps: the properties of the deployment name each
+machine's own properties, its contract (`<sce:contract machine properties>`), and each discharge
+(`<sce:discharge assume of by from>`: the assumption `assume` of the machine `of` is discharged by the guarantee
+`by` of the machine `from`), and an exploration of the deployment that writes `<sce:composed/>` where
+`<sce:wire most>` would stand asks for it. Nothing is discharged that the document does not name. Each member is
+then judged by the judge of one machine, over the exploration named for it: its contract, and after it each
+guarantee of the deployment that reads it, which reads one machine by its name and may be of any form but
+`<sce:possible>`. An assumption that is discharged is an `<sce:always>` of the event that comes, and a guarantee
+that discharges it an `<sce:always>` over `sent('<destination>', '<event>')` alone; the module
+`<properties>Discharge` states, for each machine that sends the receiver events, that every set of sends the
+guarantee admits holds no event the assumption excludes, or, for a sender no discharge names a guarantee of, that
+its document makes no such send. An event is read by its name, so the implication holds whatever data it carries
+and over any wire that forges nothing: the bindings' promises of order and receipt are not read. A discharge
+stands where the implication holds, the guarantee holds as its machine was judged alone and every macrostep of that
+machine ends; a circle of discharges is sound because each side is a safety property and a guarantee holds one
+step longer than the assumption it stands under (Abadi and Lamport 1995). The report says each machine's own lines
+with its name before them, then `discharged: ...` or `not discharged: ...: <why>` for each, what each machine
+still assumes, and for each guarantee of the deployment its verdict and what it rests on: `holds of the deployment
+at every size of it, by composition: ...`, within the bounds each machine it rests on was judged alone within, each
+named with its machine, and with no count of sessions and no most of a wire among them. A guarantee that rests on a
+discharge that does not stand is not judged, and so is one its machine breaks alone, since alone a machine is given
+every event its exploration names and its peers may give it fewer: the product is what finds a violation. Refused
+by name: a guarantee of the deployment that reads two machines, an `<sce:possible>`, an `<sce:recurs>` named as
+the assumption of a discharge, a discharging guarantee of another form or one that reads more than what was sent,
+an event a member sends that its receiver takes by no transition, and a binding of `delivery: causal`; an event
+a member sends that its receiver's exploration gives none of is a problem of the declaration. The fixture's
+`guard_deploy.yaml` runs a post and the gate it guards, each of which keeps silent as long as the other does, and
+a bell with no contract that tells the gate it was checked: `guard_properties.scxml` is judged over the product
+(`guard_exploration.scxml`) and by composition (`guard_composed_exploration.scxml`) and holds both ways; the post
+built with `hasty` breaks GUARD-1 in the product, and by composition breaks its own POST-1 alone, so the gate's
+assumption is discharged by nothing and neither guarantee of the deployment is judged; and with the bell left out
+of the members (`guard_composed_pair_exploration.scxml`) what it sends the gate is read by nothing, and neither is
+judged.
 
 ## A machine's paths as its tests (D16)
 

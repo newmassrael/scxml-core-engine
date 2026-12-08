@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9: the bell of the yard. Rung from outside, it counts the
+     ring (`rings`, which it publishes) and tells the gate it was checked:
+     `gate.checked` to `#gate`. It has no contract in guard_properties.scxml
+     and no discharge names a guarantee of it: what it sends the gate is read
+     from its document, which makes no send the gate's assumption excludes. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="guard_bell" initial="hung">
+  <datamodel>
+    <data id="rings" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="hung">
+    <transition event="bell.rung">
+      <assign location="rings" expr="1"/>
+      <send target="#gate" event="gate.checked"/>
+    </transition>
+  </state>
+</scxml>
