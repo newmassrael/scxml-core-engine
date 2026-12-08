@@ -8622,7 +8622,7 @@ SCE_SM_FN uint32_t {{ csym_prefix }}{{ model.name }}_refused_inbox_posts(const {
    An event of an instance whose entry the machine has since opened for
    another, or of none of the table's entries, has no one to be told to, and
    is counted as a post the inbox refused. */
-SCE_SM_FN static void {{ _sm }}_lost_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t instance) {
+SCE_SM_FN static void {{ _sm }}_link_lost_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t instance) {
     if (instance.slot < {{ k.capacity }}u) {
         switch (sce_link_tally_count(&sm->link_tallies.{{ k.name }}_tallies[instance.slot], instance.generation)) {
         case SCE_LINK_TALLY_FIRST:
@@ -8645,7 +8645,7 @@ typedef struct {
     sce_slot_index_t instance;
     const {{ k.received }} *received;
     const {{ k.framer }} *header;
-} {{ _sm }}_posted_{{ k.name }}_t;
+} {{ _sm }}_link_posted_{{ k.name }}_t;
 
 /* Write `context`, an event a row of the link `{{ k.alias }}` raised, into the
    inbox slot `slot` as the external event of the row, its record made where
@@ -8666,7 +8666,7 @@ typedef struct {
    (`_lift_payload`): the one copy a post makes of a byte string. */
 SCE_SM_FN static void {{ _sm }}_post_write_{{ k.name }}(void *slot, const void *context) {
     {{ _sm }}_inbox_input_t *const input = ({{ _sm }}_inbox_input_t *)slot;
-    const {{ _sm }}_posted_{{ k.name }}_t *const posted = (const {{ _sm }}_posted_{{ k.name }}_t *)context;
+    const {{ _sm }}_link_posted_{{ k.name }}_t *const posted = (const {{ _sm }}_link_posted_{{ k.name }}_t *)context;
     memset(input, 0, sizeof(*input));
     input->kind = {{ csym_prefix | upper }}{{ model.name | upper }}_INBOX_EXTERNAL_EVENT;
     switch (posted->received->event) {
@@ -8704,7 +8704,7 @@ SCE_SM_FN static void {{ _sm }}_post_write_{{ k.name }}(void *slot, const void *
 
 SCE_SM_FN sce_link_post_t {{ _sm }}_post_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t instance,
         const {{ k.received }} *received, const {{ k.framer }} *header) {
-    {{ _sm }}_posted_{{ k.name }}_t posted;
+    {{ _sm }}_link_posted_{{ k.name }}_t posted;
     if (sm == NULL || received == NULL || header == NULL) {
         return SCE_LINK_POST_UNFIT;
     }
@@ -8731,7 +8731,7 @@ SCE_SM_FN sce_link_post_t {{ _sm }}_post_{{ k.name }}({{ _sm }}_t *sm, sce_slot_
     if (instance.slot < {{ k.capacity }}u &&
         sce_link_latch_holds(&sm->link_latches.{{ k.name }}_latches[instance.slot], instance.generation)) {
 {% if k.signal %}
-        {{ _sm }}_lost_{{ k.name }}(sm, instance);
+        {{ _sm }}_link_lost_{{ k.name }}(sm, instance);
 {% elif not k.blocks %}
         sce_inbox_count_refusal(&sm->inbox);
 {% endif %}
@@ -8755,7 +8755,7 @@ SCE_SM_FN sce_link_post_t {{ _sm }}_post_{{ k.name }}({{ _sm }}_t *sm, sce_slot_
                              {{ _sm }}_post_write_{{ k.name }}, &posted)) {
         return SCE_LINK_POST_TAKEN;
     }
-    {{ _sm }}_lost_{{ k.name }}(sm, instance);
+    {{ _sm }}_link_lost_{{ k.name }}(sm, instance);
     return SCE_LINK_POST_FULL;
 {% elif k.blocks %}
     /* docs/adr/0111, D2: the link's backpressure is `block`. An event the
@@ -8780,7 +8780,7 @@ SCE_SM_FN sce_link_post_t {{ _sm }}_post_{{ k.name }}({{ _sm }}_t *sm, sce_slot_
 typedef struct {
     sce_slot_index_t instance;
     const {{ k.refusal.refusal }} *refusal;
-} {{ _sm }}_posted_refused_{{ k.name }}_t;
+} {{ _sm }}_link_posted_refused_{{ k.name }}_t;
 
 /* Write `context`, a refusal of the link `{{ k.alias }}`, into the inbox slot
    `slot` as the external event `{{ k.refusal.name }}`, its record made where
@@ -8791,8 +8791,8 @@ typedef struct {
    (`_DATA_LEN`). */
 SCE_SM_FN static void {{ _sm }}_post_write_refused_{{ k.name }}(void *slot, const void *context) {
     {{ _sm }}_inbox_input_t *const input = ({{ _sm }}_inbox_input_t *)slot;
-    const {{ _sm }}_posted_refused_{{ k.name }}_t *const posted =
-        (const {{ _sm }}_posted_refused_{{ k.name }}_t *)context;
+    const {{ _sm }}_link_posted_refused_{{ k.name }}_t *const posted =
+        (const {{ _sm }}_link_posted_refused_{{ k.name }}_t *)context;
     memset(input, 0, sizeof(*input));
     input->kind = {{ csym_prefix | upper }}{{ model.name | upper }}_INBOX_EXTERNAL_EVENT;
     input->as.event.event = {{ k.refusal.event }};
@@ -8810,7 +8810,7 @@ SCE_SM_FN static void {{ _sm }}_post_write_refused_{{ k.name }}(void *slot, cons
 
 SCE_SM_FN sce_link_post_t {{ _sm }}_post_refused_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t instance,
         const {{ k.refusal.refusal }} *refusal) {
-    {{ _sm }}_posted_refused_{{ k.name }}_t posted;
+    {{ _sm }}_link_posted_refused_{{ k.name }}_t posted;
     sce_link_latch_t *latch;
     /* The refusal is held to the record before a slot is taken, as a row's
        value is: the inbox's writer cannot give a slot back. */
@@ -8866,7 +8866,7 @@ SCE_SM_FN sce_link_post_t {{ _sm }}_post_refused_{{ k.name }}({{ _sm }}_t *sm, s
 typedef struct {
     sce_link_latch_t *latch;
     const {{ k.refusal.payload }} *held;
-} {{ _sm }}_latched_refused_{{ k.name }}_t;
+} {{ _sm }}_link_latched_refused_{{ k.name }}_t;
 
 /* Write `context`, the refusal the latch of an instance of the link
    `{{ k.alias }}` holds, into the inbox slot `slot` as the external event
@@ -8876,10 +8876,10 @@ typedef struct {
    counted into the one it held, the record's `{{ k.refusal.untold }}`: one counted before
    that step is in the count, and one that comes after it finds the latch
    empty and is posted behind this. */
-SCE_SM_FN static void {{ _sm }}_latched_write_refused_{{ k.name }}(void *slot, const void *context) {
+SCE_SM_FN static void {{ _sm }}_link_latched_write_refused_{{ k.name }}(void *slot, const void *context) {
     {{ _sm }}_inbox_input_t *const input = ({{ _sm }}_inbox_input_t *)slot;
-    const {{ _sm }}_latched_refused_{{ k.name }}_t *const latched =
-        (const {{ _sm }}_latched_refused_{{ k.name }}_t *)context;
+    const {{ _sm }}_link_latched_refused_{{ k.name }}_t *const latched =
+        (const {{ _sm }}_link_latched_refused_{{ k.name }}_t *)context;
     memset(input, 0, sizeof(*input));
     input->kind = {{ csym_prefix | upper }}{{ model.name | upper }}_INBOX_EXTERNAL_EVENT;
     input->as.event.event = {{ k.refusal.event }};
@@ -8904,7 +8904,7 @@ SCE_SM_FN static void {{ _sm }}_latched_write_refused_{{ k.name }}(void *slot, c
 typedef struct {
     sce_link_tally_t *tally;
     sce_slot_index_t instance;
-} {{ _sm }}_signalled_{{ k.name }}_t;
+} {{ _sm }}_link_signalled_{{ k.name }}_t;
 
 /* Write `context`, the signal of a run of events of an instance of the link
    `{{ k.alias }}` the inbox had no room for, into the inbox slot `slot` as the
@@ -8915,9 +8915,9 @@ typedef struct {
    that comes after it finds the tally empty and is posted behind this. The
    record's JSON is written beside it as a row's is, into the slot the build
    sized for it (`_DATA_LEN`). */
-SCE_SM_FN static void {{ _sm }}_signal_write_{{ k.name }}(void *slot, const void *context) {
+SCE_SM_FN static void {{ _sm }}_link_signal_write_{{ k.name }}(void *slot, const void *context) {
     {{ _sm }}_inbox_input_t *const input = ({{ _sm }}_inbox_input_t *)slot;
-    const {{ _sm }}_signalled_{{ k.name }}_t *const signalled = (const {{ _sm }}_signalled_{{ k.name }}_t *)context;
+    const {{ _sm }}_link_signalled_{{ k.name }}_t *const signalled = (const {{ _sm }}_link_signalled_{{ k.name }}_t *)context;
     const sce_slot_index_t instance = signalled->instance;
     {{ k.signal.payload }} *const _row = &input->as.event.payload.as.{{ k.signal.member }};
     memset(input, 0, sizeof(*input));
@@ -8948,7 +8948,7 @@ SCE_SM_FN static void {{ _sm }}_signal_write_{{ k.name }}(void *slot, const void
 SCE_SM_FN static void link_tallies_flush({{ _sm }}_t *sm) {
 {% for k in tallied_links %}
     for (uint32_t slot = 0u; slot < {{ k.capacity }}u; ++slot) {
-        {{ _sm }}_signalled_{{ k.name }}_t signalled;
+        {{ _sm }}_link_signalled_{{ k.name }}_t signalled;
         signalled.tally = &sm->link_tallies.{{ k.name }}_tallies[slot];
         signalled.instance = sce_slot_index(slot, sm->links.{{ k.name }}_entries[slot].generation);
         if (!sce_link_holds(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, signalled.instance) ||
@@ -8956,7 +8956,7 @@ SCE_SM_FN static void link_tallies_flush({{ _sm }}_t *sm) {
             continue;
         }
         if (!sce_inbox_offer_with(&sm->inbox, (unsigned char *)sm->inbox_slots, sizeof(sm->inbox_slots[0]),
-                                  {{ _sm }}_signal_write_{{ k.name }}, &signalled)) {
+                                  {{ _sm }}_link_signal_write_{{ k.name }}, &signalled)) {
             return;
         }
     }
@@ -8974,14 +8974,14 @@ SCE_SM_FN static void link_tallies_flush({{ _sm }}_t *sm) {
 SCE_SM_FN static void link_latches_flush({{ _sm }}_t *sm) {
 {% for k in latched_links %}
     for (uint32_t slot = 0u; slot < {{ k.capacity }}u; ++slot) {
-        {{ _sm }}_latched_refused_{{ k.name }}_t latched;
+        {{ _sm }}_link_latched_refused_{{ k.name }}_t latched;
         latched.latch = &sm->link_latches.{{ k.name }}_latches[slot];
         latched.held = &sm->link_latches.{{ k.name }}_held[slot];
         if (!sce_link_latch_take(latched.latch)) {
             continue;
         }
         if (!sce_inbox_offer_with(&sm->inbox, (unsigned char *)sm->inbox_slots, sizeof(sm->inbox_slots[0]),
-                                  {{ _sm }}_latched_write_refused_{{ k.name }}, &latched)) {
+                                  {{ _sm }}_link_latched_write_refused_{{ k.name }}, &latched)) {
             sce_link_latch_put_back(latched.latch);
             return;
         }

@@ -983,7 +983,7 @@ fn the_c11_machine_holds_a_refusal_its_inbox_has_no_room_for_in_a_latch() {
             "for (uint32_t slot = 0u; slot < 1u; ++slot) {",
             "if (!sce_link_latch_take(latched.latch)) {\n            continue;",
             "if (!sce_inbox_offer_with(",
-            "link_events_auditor_latched_write_refused_audited, &latched)) {",
+            "link_events_auditor_link_latched_write_refused_audited, &latched)) {",
             "sce_link_latch_put_back(latched.latch);\n            return;",
         ],
     );
