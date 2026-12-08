@@ -17130,6 +17130,8 @@ fn parse_link(
     // default-to-`drop`; a missing element is now a hard error
     // (`link/backpressure-undeclared`) so authors must declare the
     // policy intentionally rather than inheriting an implicit default.
+    // Its `event`, the event the policy `signal-event` posts, is read once
+    // the rows and the table's events are (`link_backpressure_event`).
     let backpressure_node = find_sce_child(root, "backpressure").ok_or_else(|| {
         located(
             root,
@@ -17226,8 +17228,15 @@ fn parse_link(
     let accept_stage_copy_rate = find_sce_child(root, "accept-stage-copy-rate").is_some();
 
     let tx = parse_link_transmit(root, label, headroom)?;
-    let instances = parse_link_instances(root, label)?;
+    let mut instances = parse_link_instances(root, label)?;
     judge_link_refused(root, label, &instances, &inbound)?;
+    instances.backpressure_event = link_backpressure_event(
+        &backpressure_node,
+        label,
+        backpressure,
+        &instances,
+        &inbound,
+    )?;
 
     Ok(LinkModel {
         name: doc_name.to_string(),
@@ -17366,6 +17375,7 @@ fn parse_link_instances(
         opened,
         closed,
         refused,
+        backpressure_event: None,
     })
 }
 
@@ -17423,6 +17433,84 @@ fn judge_link_refused(
             },
         )),
         None => Ok(()),
+    }
+}
+
+/// The event `<sce:backpressure event>` names, held to the link that declares
+/// it (docs/adr/0111, D2, as amended 2026-12-08): the event that tells a
+/// machine how many events of an instance its inbox had no room for, under the
+/// policy `signal-event`. No other policy posts an event, so the attribute is
+/// written with that policy alone. A link with no `<sce:inbound>` row raises no
+/// event an inbox could have no room for, so its policy governs nothing and it
+/// names no event; a link with a row names one. And the event is one no row
+/// raises and none of `<sce:opened>`, `<sce:closed>` and `<sce:refused>`
+/// names, since an event carries one record. Judged where the link is read, so
+/// a link checked alone and one read through a machine that imports it are
+/// refused alike.
+fn link_backpressure_event(
+    node: &roxmltree::Node,
+    label: DocumentLabel<'_>,
+    policy: BackpressurePolicy,
+    instances: &LinkInstances,
+    inbound: &[LinkInboundEvent],
+) -> Result<Option<String>, Located<ForgeError>> {
+    let signals = policy == BackpressurePolicy::SignalEvent;
+    let broken = |event: &str, rule: &str| {
+        located(
+            node,
+            label.diagnostic_label,
+            ValidationError::AttributeRuleViolated {
+                element: "<sce:backpressure>".into(),
+                attr: "event".into(),
+                value: event.to_string(),
+                rule: rule.into(),
+            },
+        )
+    };
+    let event = match node.attribute("event") {
+        None if signals && !inbound.is_empty() => {
+            return require_attr(node, "event", "<sce:backpressure>", label.identifier).map(Some)
+        }
+        None => return Ok(None),
+        Some(event) if !signals => {
+            return Err(broken(
+                event,
+                "written with the policy `signal-event` alone: no other policy posts an event",
+            ))
+        }
+        Some(event) if inbound.is_empty() => {
+            return Err(broken(
+                event,
+                "the event of a link that declares an <sce:inbound> row: a link with none \
+                 raises no event an inbox could have no room for",
+            ))
+        }
+        Some(event) => event,
+    };
+    let named_by = if inbound.iter().any(|row| row.event == event) {
+        Some("an <sce:inbound> row raises")
+    } else if instances.opened.as_deref() == Some(event) {
+        Some("<sce:opened> names")
+    } else if instances.closed.as_deref() == Some(event) {
+        Some("<sce:closed> names")
+    } else if instances.refused.as_deref() == Some(event) {
+        Some("<sce:refused> names")
+    } else {
+        None
+    };
+    match named_by {
+        Some(other) => Err(located(
+            node,
+            label.diagnostic_label,
+            ValidationError::DuplicateId {
+                kind: ForgeKind::Link,
+                what: format!(
+                    "event of <sce:backpressure>, which {other} too: an event carries one record"
+                ),
+                id: event.to_string(),
+            },
+        )),
+        None => Ok(Some(event.to_string())),
     }
 }
 

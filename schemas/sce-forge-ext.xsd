@@ -3647,10 +3647,22 @@
     </xs:complexType>
   </xs:element>
 
+  <!--
+    docs/adr/0111, D2, as amended 2026-12-08: what becomes of an event of the
+    link's receive path the inbox of the machine that imports the link has no
+    room for. `event` names the event the policy `signal-event` posts once the
+    inbox has room again, carrying sce:std/link/backpressure.scxml, which says
+    how many events of the instance were lost. It is written with that policy
+    alone, by a link that declares an `<sce:inbound>` row, and is no row's
+    event, nor the one `<sce:opened>`, `<sce:closed>` or `<sce:refused>`
+    names.
+  -->
   <xs:element name="backpressure">
     <xs:complexType>
       <xs:simpleContent>
-        <xs:extension base="sce:backpressureType"/>
+        <xs:extension base="sce:backpressureType">
+          <xs:attribute name="event" type="xs:string" use="optional"/>
+        </xs:extension>
       </xs:simpleContent>
     </xs:complexType>
   </xs:element>

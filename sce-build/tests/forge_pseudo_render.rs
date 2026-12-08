@@ -1599,6 +1599,7 @@ fn a_batching_link_renders_its_transmit_side_and_reads_back() {
             opened: Some("link.opened".to_string()),
             closed: Some("link.closed".to_string()),
             refused: None,
+            backpressure_event: None,
         },
         source_location: None,
     });
@@ -1646,6 +1647,7 @@ fn a_link_renders_the_event_its_refusals_are_posted_as_and_reads_back() {
             opened: None,
             closed: None,
             refused: Some("heard.refused".to_string()),
+            backpressure_event: None,
         },
         source_location: None,
     });
@@ -1654,6 +1656,53 @@ fn a_link_renders_the_event_its_refusals_are_posted_as_and_reads_back() {
         page,
         "link heard class tcp framer frame backpressure drop\n  \
          instances 1\n  refused heard.refused\n  inbound heard.frame\n"
+    );
+    let back = unpseudo::parse(&page).expect("the page reads back");
+    assert_eq!(
+        unpseudo::ir_for_comparison(&back).expect("serializes"),
+        unpseudo::ir_for_comparison(&lk).expect("serializes"),
+    );
+}
+
+/// The event the policy `signal-event` posts (docs/adr/0111, D2, as amended
+/// 2026-12-08) is on its link's page, a line after its table's, and reads back
+/// to the same model. Red if the page drops the event, or the reader does.
+#[test]
+fn a_link_renders_the_event_it_signals_by_and_reads_back() {
+    let lk = ForgeDocument::Link(LinkModel {
+        name: "heard".to_string(),
+        class: LinkClass::Tcp,
+        framer: "frame".to_string(),
+        framer_length: None,
+        backpressure: BackpressurePolicy::SignalEvent,
+        inbound: vec![LinkInboundEvent {
+            event: "heard.frame".to_string(),
+            when: None,
+            when_spelling: None,
+            decode: None,
+            each: None,
+            inputs: Vec::new(),
+        }],
+        outbound: vec![],
+        rx_pool: None,
+        tx_pool: None,
+        stage_pool: None,
+        accept_stage_copy_rate: false,
+        tx: Default::default(),
+        instances: LinkInstances {
+            capacity: Some(1),
+            opened: None,
+            closed: None,
+            refused: None,
+            backpressure_event: Some("heard.lost".to_string()),
+        },
+        source_location: None,
+    });
+    let page = render(&lk).unwrap();
+    assert_eq!(
+        page,
+        "link heard class tcp framer frame backpressure signal-event\n  \
+         instances 1\n  backpressure-event heard.lost\n  inbound heard.frame\n"
     );
     let back = unpseudo::parse(&page).expect("the page reads back");
     assert_eq!(

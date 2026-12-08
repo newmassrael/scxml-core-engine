@@ -7360,19 +7360,21 @@ impl std::fmt::Display for LinkClass {
     }
 }
 
-/// `<sce:backpressure>` policy — RFC §synth-5-C body. All three policies
-/// parse, and the rust template lowers them
-/// uniformly (the policy threading into the runtime crate is an
-/// implementation concern of `sce-link-runtime`).
+/// `<sce:backpressure>` policy (docs/adr/0111, D2): what becomes of an event
+/// of a link's receive path the inbox of the machine that imports the link has
+/// no room for. The policies are those of a bounded inbox, a C11 machine's;
+/// the inbox a Rust machine's link is pumped into takes every event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum BackpressurePolicy {
-    /// Drop incoming bytes when the consumer cannot keep up.
+    /// The event is lost, and counted as a post the inbox refused.
     Drop,
-    /// Block the driver until the consumer drains.
+    /// The link's pump stops at the event, keeps its frame, and hands the
+    /// event on again at its next pump.
     Block,
-    /// Inject an `sce.link.<name>.overflow` event on the SCXML side.
+    /// The event is lost and counted, and the event `<sce:backpressure event>`
+    /// names tells the machine how many were, once its inbox has room.
     SignalEvent,
 }
 
@@ -7576,6 +7578,12 @@ pub struct LinkInstances {
     /// (docs/adr/0111, D2), with the record `sce:std/link/refusal.scxml`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
+    /// `<sce:backpressure event="E">signal-event</sce:backpressure>`: posted once
+    /// the inbox of the machine has room again, for the events of the instance
+    /// it had no room for (docs/adr/0111, D2), with the record
+    /// `sce:std/link/backpressure.scxml`, which says how many were lost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backpressure_event: Option<String>,
 }
 
 impl LinkInstances {
