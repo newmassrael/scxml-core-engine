@@ -633,8 +633,10 @@ Either document may be of a deployment of machines in place of one machine
 where `<sce:machine>` would, and a document that writes both, or a second
 `<sce:deployment>`, is refused by the parser. An `exploration` of a deployment holds
 one `<sce:member machine exploration>` for each machine of the product, at least one,
-`machine` its name in the deployment, written once, and `exploration` the exploration
-that machine is judged alone with; at most one `<sce:wire most>`, the most events a
+`machine` its name in the deployment, written once, `exploration` the exploration
+that machine is judged alone with, and `sessions`, where it is written, how many
+sessions of a machine the deployment runs as a keyed pool or an open machine the
+product holds as a family, a count above 0 (the amendment of 2026-12-09, S1); at most one `<sce:wire most>`, the most events a
 wire of the product holds at once, a count above 0; at most one `<sce:journal most>`,
 the most entries a journal a member follows holds, a count above 0 (D5); and no
 `<sce:outside>`, `<sce:deployed>` or `<sce:sampled>`, which each member's own
@@ -646,7 +648,9 @@ is of that machine's document, that a member which sends another has a binding f
 and the exploration a `<sce:wire>`, that the exploration has a `<sce:journal>` where a
 member follows the journal of another (`follows:` of the deployment), and that a
 member another sends, or whose journal it follows says a fact, bounds its arrivals
-(`most`). Of the properties of a deployment the judge has a translation for
+(`most`), that a member's `sessions` is of a pool that keys its sessions or of an open
+machine, at most the `max_instances` its deployment declares, and that every event
+that comes to a pool keyed by a field carries the field, of one kind. Of the properties of a deployment the judge has a translation for
 each form of `<sce:guarantee>` (`<sce:always>`, `<sce:step>`, `<sce:recurs>`,
 `<sce:leads-to>`, `<sce:possible>`), whose conditions read each machine by its name
 in the deployment (`first.In('s')`, `first.x`, `first.sent('#to', 'event')`); in an

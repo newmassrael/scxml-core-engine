@@ -368,8 +368,8 @@ fact is the journal's `Extend` and the follower taking the next entry its `Take`
 event the fact was said with, so in the order said, each once, none passed and none lost, whatever the bindings
 declare. `<sce:journal most>` is the most entries such a journal holds. The journal of a machine that is no member
 and an observed stream stay the follower's environment's; a follower whose pool keys its sessions by a field of an
-entry's data is refused by name, since the one session the product holds of it would take every entry. A link a
-member imports whose host opens its instances (`<sce:opened>`) is an instance of `LinkChannel.tla`, what its host may
+entry's data is refused by name, since the one session the product holds of it would take every entry, unless the
+exploration holds it as a family. A link a member imports whose host opens its instances (`<sce:opened>`) is an instance of `LinkChannel.tla`, what its host may
 post (docs/adr/0214, the amendment of 2026-12-09): the host's open, each frame handed on as its row's event or as a
 refusal, and the close are each a step of the link's model and the member's `Arrive` of the event it posts, with a
 value the member's exploration names, and a frame of an instance that is closed arrives nowhere; the engine's
@@ -383,7 +383,15 @@ each step of a member at the lines of the transitions it took, each step of a li
 verdict that holds names each of those counts the search reached (the most events to a member, by its name, `the
 most events a wire holds (1)` and `the most entries a journal holds (2)`), each set of values a
 member's exploration names, with the member's name before it, and `one session of the pool` or `one instance of the
-open machine` for a member the deployment runs many of, of which the product holds one. A condition reads each
+open machine` for a member the deployment runs many of, of which the product holds one. An exploration that names a
+member's `sessions` holds it as a family of that many (docs/adr/0214, the amendment of 2026-12-09): each session a
+copy of the member's module, `m<n>` named `<member>[<index>]`, dormant until an event of a key no session serves
+opens the least dormant one (a pool keyed by `data.<field>` reads the key from that field, one keyed by `client`
+from the machine that sent the event) or the environment opens it (an open machine); each session sends on a wire
+of its own; a condition that reads the member is stated of each session, and a possibility of one of them; an
+event no dormant session is left for ends the search, which a verdict names as `the most sessions a pool holds`.
+A send to an open machine, a journal kept by more than one session and a follower held as a family that reads no
+key from an entry are refused by name. A condition reads each
 machine by its name, at that machine's last observation and once each machine it reads has made one:
 `first.In('holding')`, `ledger.held`, `first.sent('#ledger', 'ledger.reserve')`. A guarantee is written in any
 form one of a machine is and judged as that form is: `<sce:always>` and `<sce:step>` as invariants of the product,
