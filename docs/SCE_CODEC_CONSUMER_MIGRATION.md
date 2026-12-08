@@ -7201,3 +7201,25 @@ and every Rust machine, is written as it was.
 - **`{machine}_event_with_meta_t` gains `framed` and `frame`** in such a machine. A host that fills one to raise an
   event zeroes it, as before, which leaves `framed` false; an event that says it holds a slot and is not the post's
   is refused where a queue would keep it.
+
+## A hold of a shared Rust pool's lent slot is a value (ADR 0111, D4, amendment of 2026-12-09)
+
+Landing: the commit that adds this section. It adds four names to `sce_portable_bytes`, which a generated machine
+reaches as `sce_rust_runtime::portable`, and one implementation to the generated Rust module of a buffer pool whose
+`<sce:sharing>` is `shared`. Nothing a consumer calls is changed, an `owner`'s pool is written as it was, and no
+committed generated tree holds a shared pool's Rust module.
+
+- **`FramePool`** is a pool as a hold reaches it: `hold(index)`, `release(index)` and `frame(index)`, the address
+  and length of a lent slot. It is an `unsafe` trait and `Sync`. A generated shared pool implements it for
+  `{Pool}<St>` over every storage that is `Send`: its own (`Owned`) and the caller's (`Over<'_>`). A crate that
+  includes such a module names `sce-portable-bytes` already, for `SlotIndex`.
+- **`FrameHold::take(pool, index)`** takes one hold of the lent slot `index` names in `pool`, a `&'static`
+  reference to a `FramePool`, and answers none where the pool holds no such slot lent. A clone takes another hold,
+  and the drop releases, so a holder writes no release. A pool declared in a `static` is such a reference
+  (`{Pool}::new()` is `const`); one made at run time over a `&'static mut` buffer is leaked once where it is made.
+- **`bytes_of(part)` and `text_of(part)`** answer a `FrameBytes` and a `FrameText` of a part of the frame: a view
+  that holds the slot by a hold of its own, dereferences to the `[u8]` or the `str` where it lies in the slot, and
+  copies nothing where it is made or cloned. They answer none for a part that does not lie in the slot. Two views
+  are equal when their bytes are.
+- **The pool's own `hold`, `release` and `lent` are unchanged**, and a release by index of a hold a value took
+  returns a slot its views still read: a caller that holds by value releases by dropping it.

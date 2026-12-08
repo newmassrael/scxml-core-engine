@@ -925,6 +925,30 @@ pub struct {{ pascal_name }}<St: Storage = Owned> {
 // the driver of a state no handle holds, which a compare-and-swap of the
 // slot's word chose.
 unsafe impl<St: SlotStore + Send> Sync for {{ pascal_name }}<St> {}
+
+// The pool as a hold that is a value reaches it (docs/adr/0111, D4, as amended
+// 2026-12-09): `FrameHold`, and the views of a frame an event queued past its
+// pump keeps, each of which releases where it is dropped.
+//
+// SAFETY: a lent slot is in `cpu-ref` until the release that leaves it no
+// hold returns it to the pool, and nothing writes a slot in that state, so
+// from a hold `hold` answered to the release of that hold the slot's bytes
+// stand as they are; `frame` answers where the slot lies in the store, whose
+// base is not null, and the length it was lent at, neither of which moves
+// while it is lent.
+unsafe impl<St: SlotStore + Send> ::sce_portable_bytes::FramePool for {{ pascal_name }}<St> {
+    fn hold(&self, index: SlotIndex) -> bool {
+        {{ pascal_name }}::hold(self, index)
+    }
+
+    fn release(&self, index: SlotIndex) -> bool {
+        {{ pascal_name }}::release(self, index)
+    }
+
+    fn frame(&self, index: SlotIndex) -> Option<(*const u8, usize)> {
+        self.lent(index).map(|span| (span.ptr, span.len))
+    }
+}
 {% endif %}
 
 impl Default for {{ pascal_name }} {

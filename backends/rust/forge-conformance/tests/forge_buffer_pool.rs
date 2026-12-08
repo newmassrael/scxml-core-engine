@@ -16,7 +16,9 @@
 //! pool over a span. The pool over its own storage, `Pool<Owned>`, lends every
 //! slot whole and runs none of it; the owner's is held here to the layout and
 //! the calls of a pool before the book: one state byte per slot, a handle that
-//! is the slot's number, and transitions that take `&mut`.
+//! is the slot's number, and transitions that take `&mut`. The shared pool
+//! is held to what a hold that is a value asks of it (`FramePool`, as amended
+//! 2026-12-09): a view of a frame holds the slot until it is dropped.
 
 mod pools {
     // The generated modules open with `#![allow(...)]`, which `build.rs` strips
@@ -539,4 +541,74 @@ fn the_pool_over_its_own_storage_keeps_the_calls_it_had_before_the_book() {
 fn a_shared_pool_is_sync() {
     fn is_sync<T: Sync>() {}
     is_sync::<pools::shared::PoolConformanceShared>();
+}
+
+/// docs/adr/0111 D4, as amended 2026-12-09: a shared pool is a `FramePool`, so
+/// a hold of a slot it lent is a value, and a view of a part of the frame holds
+/// the slot past the delivery's release and returns it where it is dropped,
+/// read meanwhile where the wire wrote it. Red if the pool's `frame` answers
+/// other bytes than the lent slot's, if a view's hold is not counted in the
+/// book, or if its drop releases nothing.
+#[test]
+fn a_view_of_a_frame_holds_the_shared_pool_s_slot_until_it_is_dropped() {
+    use pools::shared::{PoolConformanceShared, SLOT_COUNT, SLOT_SIZE};
+    use sce_portable_bytes::FrameHold;
+
+    // A pool that lives for the program, as a hold names it: all zero, in
+    // `.bss`.
+    static POOL: PoolConformanceShared = PoolConformanceShared::new();
+    let armed = POOL
+        .link_arm_rx(SLOT_SIZE)
+        .expect("a fresh pool arms a slot");
+    let position = armed.index().slot as usize;
+    let at = armed.dma_armed_rx_ptr(&POOL);
+    // SAFETY: standing in for the peripheral: the slot is armed for it, and
+    // nothing else reads or writes it until the completion below.
+    unsafe {
+        for (i, b) in b"a frame".iter().enumerate() {
+            at.add(i).write(*b);
+        }
+        armed.dma_start_rx(&POOL);
+    }
+    // SAFETY: standing in for the RX-complete IRQ.
+    let frame = unsafe { POOL.rx_complete(position) }.expect("the completion yields the frame");
+    let Ok(index) = frame.lend(&POOL, 1) else {
+        panic!("the delivery holds the frame");
+    };
+
+    let hold = FrameHold::take(&POOL, index).expect("the slot is lent");
+    let body = hold
+        .bytes_of(&hold.bytes()[2..7])
+        .expect("the body lies in the slot");
+    drop(hold);
+    assert!(POOL.release(index), "the delivery's hold is released");
+    assert_eq!(
+        POOL.free_count(),
+        SLOT_COUNT - 1,
+        "the view still holds the slot"
+    );
+    assert_eq!(&*body, b"frame");
+    let lent = POOL
+        .lent(index)
+        .expect("the slot is lent while a view holds it");
+    assert_eq!(
+        body.as_ptr(),
+        lent.ptr.wrapping_add(2),
+        "the view reads the slot where the wire wrote it"
+    );
+    drop(body);
+    assert_eq!(
+        POOL.free_count(),
+        SLOT_COUNT,
+        "the view's drop returned the slot"
+    );
+    assert!(
+        FrameHold::take(&POOL, index).is_none(),
+        "the index names no lent slot once the slot returned"
+    );
+    assert_eq!(
+        POOL.ownership_violations(),
+        1,
+        "and the pool counted the hold asked of it"
+    );
 }
