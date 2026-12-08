@@ -44,6 +44,9 @@
 - Amended by: ADR 0197 (2026-12-07): D5 clause 5's shared seam is declared, placed by the deployment and judged by
   linearizability to its contract module, by a monitor the generator writes or a body proved as ADR 0147 proves the
   door.
+- Amended by: ADR 0212 (2026-12-08): a sign-in through an identity provider is a standard seam,
+  `sce:std/auth/identity.scxml`, the first standard seam that no host feature stood for and the first that states its
+  promises over a world state.
 - Guide: docs/SCE_SEAMS.md, how a repository writes a seam's document, calls the seam from a statechart, writes and
   proves its body, models a machine that calls it and tests it under the simulation host.
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this

@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/auth/identity_finish_outcome.scxml - what the host made of the
+  answer an identity provider sent back (docs/adr/0212), the outcome of the
+  record the operation finish of the seam sce:std/auth/identity.scxml answers
+  and the result of the world calls it makes. One variant is the success,
+  `verified`; every other is a refusal.
+
+  Of the flow, answered before anything is asked of the provider, and none of
+  which spends the flow:
+
+  - `unknown_flow`: no begin answered this flow id, or the store no longer
+    remembers it;
+  - `flow_spent`: the flow was finished before;
+  - `flow_expired`: the flow is older than the store keeps one;
+  - `state_mismatch`: the callback does not carry the state the flow holds
+    (RFC 6749, section 10.12; the RelayState of a SAML response), so it is
+    not shown to be this flow's answer.
+
+  Of the provider's answer, each of which spends the flow:
+
+  - `provider_refused`: the provider answered with a refusal of its own: an
+    error in the callback (the person declined, RFC 6749, section 4.1.2.1),
+    a refusal of the code or of its verifier at the token endpoint, or a
+    status that is no success;
+  - `provider_unreachable`: the provider, or the keys it publishes, could
+    not be reached;
+  - `malformed`: the answer could not be read, or lacks a part every answer
+    has: the code, the token, the subject.
+
+  Of the token, each of which spends the flow:
+
+  - `signature_invalid`: the token is not signed by a key the provider
+    publishes, or is signed by an algorithm its configuration does not admit;
+  - `issuer_mismatch`: the token's issuer is not the provider's;
+  - `audience_mismatch`: the token is not addressed to this client;
+  - `expired`: the host's clock is outside the time the token is valid for,
+    past its end or before it was issued, by more than the skew allowed;
+  - `nonce_mismatch`: the token does not carry the nonce the flow holds (the
+    InResponseTo of a SAML assertion), so it answers another request;
+  - `authentication_unmet`: the token is genuine, and the authentication it
+    records is not the one the provider's configuration asks for: its
+    context class, or its age.
+
+  The first variant, and the value zero, is a refusal: a holder nobody filled
+  reads as a sign-in that was refused.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="identity_finish_outcome" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="unknown_flow" value="0"/>
+      <sce:variant name="flow_spent" value="1"/>
+      <sce:variant name="flow_expired" value="2"/>
+      <sce:variant name="state_mismatch" value="3"/>
+      <sce:variant name="provider_refused" value="4"/>
+      <sce:variant name="provider_unreachable" value="5"/>
+      <sce:variant name="malformed" value="6"/>
+      <sce:variant name="signature_invalid" value="7"/>
+      <sce:variant name="issuer_mismatch" value="8"/>
+      <sce:variant name="audience_mismatch" value="9"/>
+      <sce:variant name="expired" value="10"/>
+      <sce:variant name="nonce_mismatch" value="11"/>
+      <sce:variant name="authentication_unmet" value="12"/>
+      <sce:variant name="verified" value="13"/>
+    </data>
+  </datamodel>
+</scxml>

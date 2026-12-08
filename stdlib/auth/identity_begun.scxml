@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/auth/identity_begun.scxml - the record the operation begin of the
+  seam sce:std/auth/identity.scxml answers (docs/adr/0212): what the host did
+  (sce:std/auth/identity_begin_outcome.scxml), the address to send the person
+  to, and the id of the flow the host opened. The flow id is an opaque handle:
+  a statechart holds it, compares it and hands it back to finish, and reads
+  nothing in it; the state, the nonce and the verifier the host drew stay
+  with the host. Both texts are empty when the outcome is not `begun`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="identity_begun"
+       sce:event-name="auth.identity-begun">
+  <sce:import kind="enum" src="sce:std/auth/identity_begin_outcome.scxml" as="identity_begin_outcome"/>
+  <datamodel>
+    <data id="outcome" sce:type="enum:identity_begin_outcome" sce:direction="in"/>
+    <data id="address" sce:type="string[8192]" sce:direction="in"/>
+    <data id="flow_id" sce:type="string[64]" sce:direction="in"/>
+  </datamodel>
+</scxml>

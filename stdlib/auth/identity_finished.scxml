@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/auth/identity_finished.scxml - the record the operation finish of
+  the seam sce:std/auth/identity.scxml answers (docs/adr/0212): what the host
+  made of the provider's answer (sce:std/auth/identity_finish_outcome.scxml)
+  and, when the outcome is `verified`, the claims of the token it verified:
+
+  - `issuer`: who asserts them, as the provider names itself;
+  - `subject`: the provider's id of the person, unique under that issuer and
+    never reassigned by it, so the pair of issuer and subject is who signed
+    in;
+  - `email` and `email_verified`: the address the provider holds, empty when
+    it gave none, and whether the provider says the person controls it;
+  - `name`: the name the provider shows the person by, empty when it gave
+    none;
+  - `issued_ms`: when the token was issued, in milliseconds since
+    1970-01-01T00:00:00Z, the form of `utc_ms` of sce-host-clock-now.
+
+  When the outcome is any refusal every claim is empty, false or zero: a
+  refused sign-in gives no claim. The subject, the email and the name are
+  marked personal.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="identity_finished"
+       sce:event-name="auth.identity-finished">
+  <sce:import kind="enum" src="sce:std/auth/identity_finish_outcome.scxml" as="identity_finish_outcome"/>
+  <datamodel>
+    <data id="outcome" sce:type="enum:identity_finish_outcome" sce:direction="in"/>
+    <data id="issuer" sce:type="string[1024]" sce:direction="in"/>
+    <data id="subject" sce:type="string[256]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="email" sce:type="string[254]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="email_verified" sce:type="bool" sce:direction="in"/>
+    <data id="name" sce:type="string[256]" sce:direction="in" sce:sensitivity="personal"/>
+    <data id="issued_ms" sce:type="int64" sce:direction="in"/>
+  </datamodel>
+</scxml>

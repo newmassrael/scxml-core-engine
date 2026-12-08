@@ -3626,6 +3626,16 @@ the field's type (an enumeration's in the statechart's own), in place of
 `_event.data.result`. The standard seams of the host features
 (`sce:std/crypto`, `sce:std/auth`) each answer such a record.
 
+Amended by: ADR 0212: a sign-in through an identity provider is the standard
+seam `sce:std/auth/identity.scxml`. A statechart imports it and the two
+enumerations of its outcomes and calls `begin` (`provider`, `redirect`) and
+`finish` (`flow_id`, `callback`, the callback bounded by the named bound
+`identity_callback`). `done.invoke.<id>` of `begin` holds `outcome`,
+`address` and `flow_id`; that of `finish` holds `outcome`, `issuer`,
+`subject`, `email`, `email_verified`, `name` and `issued_ms`, every claim
+empty, false or zero unless the outcome is `verified`. No grammar, diagnostic
+or lane is added: the call is a call of a seam as above.
+
 An `<invoke>` whose `type` names no processor this platform
 implements is **accepted, not rejected as malformed**: §scxml-6.4.1
 defines the case — the processor "MUST place error.execution in the

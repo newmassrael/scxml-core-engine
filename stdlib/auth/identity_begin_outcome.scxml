@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/auth/identity_begin_outcome.scxml - what the host did with the
+  start of a sign-in through an identity provider (docs/adr/0212), the outcome
+  of the record the operation begin of the seam sce:std/auth/identity.scxml
+  answers and the result of the world call that admits it:
+
+  - `invalid_argument`: the provider or the redirect was named by no name, or
+    the redirect is not one the provider's configuration admits;
+  - `unknown_provider`: the host's configuration holds no provider of that
+    id;
+  - `busy`: the flow store holds as many flows as it may, so it opens none;
+  - `provider_unreachable`: the address to send the person to could not be
+    made, since what the provider publishes about itself could not be read;
+  - `begun`: a flow was opened, and the record holds its id and the address.
+
+  The first variant, and the value zero, is a refusal: a holder nobody filled
+  reads as a sign-in that was not begun.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="identity_begin_outcome" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="invalid_argument" value="0"/>
+      <sce:variant name="unknown_provider" value="1"/>
+      <sce:variant name="busy" value="2"/>
+      <sce:variant name="provider_unreachable" value="3"/>
+      <sce:variant name="begun" value="4"/>
+    </data>
+  </datamodel>
+</scxml>

@@ -596,6 +596,15 @@ the host feature is in docs/SCE_CODEC_CONSUMER_MIGRATION.md. A statechart that i
 generated for Rust, for C11 and for C++ over a C11 body; Kotlin, Swift, Go, Python and the Interpreter refuse it by
 name at the import (item 11; "Amended for a C++ machine that calls a seam", item 9).
 
+One standard seam has no host feature before it: `sce:std/auth/identity.scxml`, a sign-in through an identity
+provider (ADR 0212). Its operation `begin` answers the address to send the person to and the id of a flow the host
+holds, and `finish` answers the claims of the token the host verified or one refusal
+(`sce:std/auth/identity_finish_outcome.scxml`); the state, the nonce and the verifier of a flow, the provider's keys
+and its client secret stay below the seam. It is the first standard seam whose contract spans two calls, so it
+states its promises over a world state (section 2.4): a flow is spent at most once, a flow id no begin answered is
+`unknown_flow`, and an answer is whole or empty. The host gives the world over its flow store, its HTTP and signature
+libraries and its clock; SCE ships none of them.
+
 ## 4. What is generated
 
 A seam document generates its interface for Rust and for C11, the languages of the checkers that prove its bodies
@@ -1404,6 +1413,11 @@ lists the premises it can see (section 6.4), and the records name the rest.
   (C11). Its contract module is its sequential specification, and judging a shared seam by linearizability against it
   is a record of its own that does not exist yet (D5 clause 5; D7). A lending driver whose completion comes from an
   interrupt is such a seam.
+- **The flow store of a sign-in.** `sce:std/auth/identity.scxml` states its promises over the history of the world,
+  and a deployment's flow store serves several sessions: that the world call `claim` checks a flow and spends it in one
+  step is a premise of the world's adapter, judged as a shared seam once the monitor of ADR 0197 is in the tree (ADR
+  0212, D6 and order step 5). No body of it is in `docs/formal/seams.json`: the body is the host's, as the bodies of
+  the host features' seams are.
 - **Liveness of the world.** A contract says what an operation does when it returns; that it returns is the unwinding
   assertion's, and that the world eventually answers is not stated (D7). A model holds `error.seam.timeout` as an
   outcome of every call that declares `within`, and no proof bounds a body's time.

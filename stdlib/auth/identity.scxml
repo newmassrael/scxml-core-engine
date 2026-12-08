@@ -1,0 +1,205 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/auth/identity.scxml - a sign-in through an identity provider, begun
+  and finished (docs/adr/0212): the host's side of an OpenID Connect
+  authorization code flow with PKCE (OpenID Connect Core 1.0, section 3.1;
+  RFC 7636), written so that another protocol of the same two steps answers
+  the same records.
+
+  Below the seam is the world: the host's flow store, its configuration of
+  the providers a document names by id (each one's issuer, client id and
+  the reference of its client secret, a host secret no document reads), the
+  provider it speaks to, and its wall clock. A contract never reads a state,
+  a nonce, a verifier, a code, a key or a token.
+
+  The operation begin answers the record sce:std/auth/identity_begun.scxml.
+  The world call may_begin says whether a flow may be opened for the provider
+  and the redirect named; on `begun` the world call open draws the state, the
+  nonce and the verifier, keeps them under a flow id for a bounded time and
+  answers the id, an opaque handle that is not empty and of which a contract
+  knows nothing more, and the world call address answers where to send the
+  person. A session holds the flow id and nothing the host drew.
+
+  The operation finish answers the record
+  sce:std/auth/identity_finished.scxml. The world call claim takes the flow
+  the id names when the callback carries its state, and spends it: it answers
+  `verified` as its go-ahead, or one of the four refusals of the flow, which
+  spend nothing. Only then does the world call verify exchange the code and
+  judge the token: its signature against the keys the provider publishes,
+  its issuer, its audience, its time against the host's clock within the
+  skew, its nonce and the authentication it records. The claims are read from
+  the world only when verify answered `verified`, each by a call of its own
+  that requires it.
+
+  What the seam promises is stated over the world state, history variables
+  (Abadi and Lamport, 1991) no deployment keeps: how many flows were opened
+  and how many spent, how many the store holds, the ids of the flow opened
+  last and of the flow spent last and that flow's age when it was spent,
+  of the flow the last finish named whether a begin ever answered it and
+  how many times it was ever spent, whether a spent flow awaits its token's
+  judgement and whether that judgement held, and the times the judgement
+  read. The book of the flows is the store's, below the seam, and not a
+  body's: a body that decided by a book of its own would decide on its own
+  state, which docs/adr/0170, D5 refuses, and a callback reaches whichever
+  session the provider sends the person back to. The promises:
+
+  - a flow is finished at most once: the flow a finish names was spent at
+    most once in all, by this finish or by one before it; and no more flows
+    are spent than were opened, none from a store that holds none;
+  - an answer is verified or refused and never partial: `verified` carries an
+    issuer and a subject, and a refusal carries no claim at all;
+  - a flow id no begin answered is `unknown_flow`, as is an empty one;
+  - a refusal of the flow spends nothing, and every other answer spends it:
+    once the state matched, the code is the provider's to take once;
+  - a flow lives at most an hour, the store holds at most 65536 of them, and
+    a token is taken within five minutes of the time it is valid for: the
+    ceilings of the contract, under which a host configures less.
+
+  The callback's bound is the named bound identity_callback: what a provider
+  sends back to the redirect, the query of an OpenID Connect response and the
+  form a SAML response is posted in.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="identity">
+  <sce:import kind="enum" src="sce:std/auth/identity_begin_outcome.scxml" as="identity_begin_outcome"/>
+  <sce:import kind="enum" src="sce:std/auth/identity_finish_outcome.scxml" as="identity_finish_outcome"/>
+  <sce:import kind="event-schema" src="sce:std/auth/identity_begun.scxml" as="identity_begun"/>
+  <sce:import kind="event-schema" src="sce:std/auth/identity_finished.scxml" as="identity_finished"/>
+  <sce:world>
+    <sce:world-state>
+      <sce:field name="opened" type="uint64" initial="0"/>
+      <sce:field name="spent" type="uint64" initial="0"/>
+      <sce:field name="held" type="uint32" initial="0"/>
+      <sce:field name="last_opened" type="string[64]" initial=""/>
+      <sce:field name="last_spent" type="string[64]" initial=""/>
+      <sce:field name="spent_age_ms" type="uint32" initial="0"/>
+      <sce:field name="flow_begun" type="bool" initial="false"/>
+      <sce:field name="flow_spends" type="uint32" initial="0"/>
+      <sce:field name="pending" type="bool" initial="false"/>
+      <sce:field name="proved" type="bool" initial="false"/>
+      <sce:field name="read_ms" type="int64" initial="0"/>
+      <sce:field name="token_issued_ms" type="int64" initial="0"/>
+      <sce:field name="token_expires_ms" type="int64" initial="0"/>
+    </sce:world-state>
+    <sce:call name="may_begin" result="enum:identity_begin_outcome">
+      <sce:param name="provider" type="string[64]"/>
+      <sce:param name="redirect" type="string[2048]"/>
+      <sce:modifies field="held"/>
+      <sce:ensure cond="held &lt;= old(held)"/>
+      <sce:ensure cond="result !== identity_begin_outcome.begun || held &lt; 65536"/>
+      <sce:ensure cond="(len(provider) !== 0 &amp;&amp; len(redirect) !== 0) || result === identity_begin_outcome.invalid_argument"/>
+    </sce:call>
+    <sce:call name="open" result="string[64]">
+      <sce:param name="provider" type="string[64]"/>
+      <sce:param name="redirect" type="string[2048]"/>
+      <sce:require cond="held &lt; 65536"/>
+      <sce:modifies field="opened"/>
+      <sce:modifies field="held"/>
+      <sce:modifies field="last_opened"/>
+      <sce:ensure cond="len(result) !== 0 &amp;&amp; last_opened === result"/>
+      <sce:ensure cond="opened === old(opened) + 1 &amp;&amp; held === old(held) + 1"/>
+    </sce:call>
+    <sce:call name="address" result="string[8192]">
+      <sce:param name="flow_id" type="string[64]"/>
+      <sce:ensure cond="len(result) !== 0"/>
+    </sce:call>
+    <sce:call name="claim" result="enum:identity_finish_outcome">
+      <sce:param name="flow_id" type="string[64]"/>
+      <sce:param name="callback" type="string[identity_callback=16384]"/>
+      <sce:modifies field="spent"/>
+      <sce:modifies field="held"/>
+      <sce:modifies field="last_spent"/>
+      <sce:modifies field="spent_age_ms"/>
+      <sce:modifies field="flow_begun"/>
+      <sce:modifies field="flow_spends"/>
+      <sce:modifies field="pending"/>
+      <sce:modifies field="proved"/>
+      <sce:ensure cond="result === identity_finish_outcome.verified || result === identity_finish_outcome.unknown_flow || result === identity_finish_outcome.flow_spent || result === identity_finish_outcome.flow_expired || result === identity_finish_outcome.state_mismatch"/>
+      <sce:ensure cond="flow_begun || result === identity_finish_outcome.unknown_flow"/>
+      <sce:ensure cond="flow_spends &lt;= 1 &amp;&amp; (result !== identity_finish_outcome.verified || flow_spends === 1)"/>
+      <sce:ensure cond="result === identity_finish_outcome.verified ? spent === old(spent) + 1 &amp;&amp; held &lt; old(held) &amp;&amp; last_spent === flow_id &amp;&amp; spent_age_ms &lt;= 3600000 : spent === old(spent) &amp;&amp; held &lt;= old(held) &amp;&amp; last_spent === old(last_spent) &amp;&amp; spent_age_ms === old(spent_age_ms)"/>
+      <sce:ensure cond="pending === (result === identity_finish_outcome.verified) &amp;&amp; !proved"/>
+      <sce:ensure cond="result !== identity_finish_outcome.verified || spent &lt;= opened"/>
+      <sce:ensure cond="result !== identity_finish_outcome.verified || old(last_spent) !== flow_id"/>
+      <sce:ensure cond="(opened !== 0 &amp;&amp; len(flow_id) !== 0) || result === identity_finish_outcome.unknown_flow"/>
+    </sce:call>
+    <sce:call name="verify" result="enum:identity_finish_outcome">
+      <sce:param name="flow_id" type="string[64]"/>
+      <sce:param name="callback" type="string[identity_callback=16384]"/>
+      <sce:require cond="pending &amp;&amp; last_spent === flow_id"/>
+      <sce:modifies field="pending"/>
+      <sce:modifies field="proved"/>
+      <sce:modifies field="read_ms"/>
+      <sce:modifies field="token_issued_ms"/>
+      <sce:modifies field="token_expires_ms"/>
+      <sce:ensure cond="!pending &amp;&amp; proved === (result === identity_finish_outcome.verified)"/>
+      <sce:ensure cond="!(result === identity_finish_outcome.unknown_flow || result === identity_finish_outcome.flow_spent || result === identity_finish_outcome.flow_expired || result === identity_finish_outcome.state_mismatch)"/>
+      <sce:ensure cond="result !== identity_finish_outcome.verified || (token_issued_ms &lt;= read_ms + 300000 &amp;&amp; read_ms &lt; token_expires_ms + 300000)"/>
+    </sce:call>
+    <sce:call name="issuer" result="string[1024]">
+      <sce:param name="flow_id" type="string[64]"/>
+      <sce:require cond="proved &amp;&amp; last_spent === flow_id"/>
+      <sce:ensure cond="len(result) !== 0"/>
+    </sce:call>
+    <sce:call name="subject" result="string[256]">
+      <sce:param name="flow_id" type="string[64]"/>
+      <sce:require cond="proved &amp;&amp; last_spent === flow_id"/>
+      <sce:ensure cond="len(result) !== 0"/>
+    </sce:call>
+    <sce:call name="email" result="string[254]">
+      <sce:param name="flow_id" type="string[64]"/>
+      <sce:require cond="proved &amp;&amp; last_spent === flow_id"/>
+    </sce:call>
+    <sce:call name="email_verified" result="bool">
+      <sce:param name="flow_id" type="string[64]"/>
+      <sce:require cond="proved &amp;&amp; last_spent === flow_id"/>
+    </sce:call>
+    <sce:call name="display_name" result="string[256]">
+      <sce:param name="flow_id" type="string[64]"/>
+      <sce:require cond="proved &amp;&amp; last_spent === flow_id"/>
+    </sce:call>
+    <sce:call name="issued_ms" result="int64">
+      <sce:param name="flow_id" type="string[64]"/>
+      <sce:require cond="proved &amp;&amp; last_spent === flow_id"/>
+      <sce:ensure cond="result === old(token_issued_ms)"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="begin" result="record:identity_begun">
+    <sce:param name="provider" type="string[64]"/>
+    <sce:param name="redirect" type="string[2048]"/>
+    <sce:modifies field="world.opened"/>
+    <sce:modifies field="world.held"/>
+    <sce:modifies field="world.last_opened"/>
+    <sce:ensure cond="result.outcome === identity_begin_outcome.begun ? len(result.flow_id) !== 0 &amp;&amp; len(result.address) !== 0 : len(result.flow_id) === 0 &amp;&amp; len(result.address) === 0"/>
+    <sce:ensure cond="(len(provider) !== 0 &amp;&amp; len(redirect) !== 0) || result.outcome === identity_begin_outcome.invalid_argument"/>
+    <sce:ensure cond="result.outcome === identity_begin_outcome.begun ? world.opened === old(world.opened) + 1 &amp;&amp; world.last_opened === result.flow_id &amp;&amp; world.held &lt;= 65536 : world.opened === old(world.opened) &amp;&amp; world.last_opened === old(world.last_opened) &amp;&amp; world.held &lt;= old(world.held)"/>
+  </sce:operation>
+  <sce:operation name="finish" result="record:identity_finished">
+    <sce:param name="flow_id" type="string[64]"/>
+    <sce:param name="callback" type="string[identity_callback=16384]"/>
+    <sce:modifies field="world.spent"/>
+    <sce:modifies field="world.held"/>
+    <sce:modifies field="world.last_spent"/>
+    <sce:modifies field="world.spent_age_ms"/>
+    <sce:modifies field="world.flow_begun"/>
+    <sce:modifies field="world.flow_spends"/>
+    <sce:modifies field="world.pending"/>
+    <sce:modifies field="world.proved"/>
+    <sce:modifies field="world.read_ms"/>
+    <sce:modifies field="world.token_issued_ms"/>
+    <sce:modifies field="world.token_expires_ms"/>
+    <sce:ensure cond="result.outcome === identity_finish_outcome.verified ? len(result.issuer) !== 0 &amp;&amp; len(result.subject) !== 0 : len(result.issuer) === 0 &amp;&amp; len(result.subject) === 0 &amp;&amp; len(result.email) === 0 &amp;&amp; !result.email_verified &amp;&amp; len(result.name) === 0 &amp;&amp; result.issued_ms === 0"/>
+    <sce:ensure cond="len(flow_id) !== 0 || result.outcome === identity_finish_outcome.unknown_flow"/>
+    <sce:ensure cond="(world.flow_begun &amp;&amp; world.opened !== 0) || result.outcome === identity_finish_outcome.unknown_flow"/>
+    <sce:ensure cond="(result.outcome === identity_finish_outcome.unknown_flow || result.outcome === identity_finish_outcome.flow_spent || result.outcome === identity_finish_outcome.flow_expired || result.outcome === identity_finish_outcome.state_mismatch) ? world.spent === old(world.spent) &amp;&amp; world.last_spent === old(world.last_spent) &amp;&amp; world.spent_age_ms === old(world.spent_age_ms) : world.spent === old(world.spent) + 1 &amp;&amp; world.last_spent === flow_id &amp;&amp; world.flow_spends === 1 &amp;&amp; world.spent_age_ms &lt;= 3600000"/>
+    <sce:ensure cond="world.flow_spends &lt;= 1"/>
+    <sce:ensure cond="old(world.last_spent) !== flow_id || world.spent === old(world.spent)"/>
+    <sce:ensure cond="old(world.held) !== 0 || world.spent === old(world.spent)"/>
+    <sce:ensure cond="world.spent === old(world.spent) || world.spent &lt;= world.opened"/>
+    <sce:ensure cond="world.held &lt;= old(world.held)"/>
+    <sce:ensure cond="result.outcome !== identity_finish_outcome.verified || (result.issued_ms === world.token_issued_ms &amp;&amp; world.token_issued_ms &lt;= world.read_ms + 300000 &amp;&amp; world.read_ms &lt; world.token_expires_ms + 300000)"/>
+    <sce:ensure cond="!world.pending &amp;&amp; world.proved === (result.outcome === identity_finish_outcome.verified)"/>
+  </sce:operation>
+</scxml>
