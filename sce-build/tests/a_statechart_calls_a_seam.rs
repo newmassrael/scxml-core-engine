@@ -2000,6 +2000,77 @@ fn the_bytes_the_standard_random_source_draws_are_secret_in_a_log() {
     }
 }
 
+/// A `sce-static` statechart that finishes a sign-in through the standard
+/// identity seam and logs claims of the completion, each `<log>` on a row of
+/// its own, its label naming what it logs: the three that name a person, the
+/// issuer, and the subject once more out of the text variable it was assigned
+/// to.
+const FINISHER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="finishing" datamodel="sce-static" name="caller">
+  <sce:import kind="seam" src="sce:std/auth/identity.scxml" as="identity"/>
+  <sce:import kind="enum" src="sce:std/auth/identity_finish_outcome.scxml" as="outcome"/>
+  <datamodel>
+    <data id="flow" sce:type="string[64]" expr="'flow-1'"/>
+    <data id="returned" sce:type="string[256]" expr="'code=code-1&amp;state=state-1'"/>
+    <data id="who" sce:type="string[256]" expr="''"/>
+  </datamodel>
+  <state id="finishing">
+    <invoke type="sce:seam" id="finish" sce:operation="identity.finish">
+      <param name="flow_id" expr="flow"/>
+      <param name="callback" expr="returned"/>
+    </invoke>
+    <transition event="done.invoke.finish" cond="_event.data.outcome === outcome.verified" target="admitted">
+      <log label="logged_subject" expr="_event.data.subject"/>
+      <log label="logged_email" expr="len(_event.data.email)"/>
+      <log label="logged_name" expr="_event.data.name"/>
+      <log label="logged_issuer" expr="_event.data.issuer"/>
+      <assign location="who" expr="_event.data.subject"/>
+      <log label="logged_copy" expr="who"/>
+    </transition>
+    <transition event="done.invoke.finish" cond="_event.data.outcome !== outcome.verified" target="refused"/>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="admitted"/>
+  <final id="refused"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>
+"#;
+
+/// The record `identity_finished` that `sce:std/auth/identity.scxml` answers
+/// marks the subject, the email and the name personal (docs/adr/0212, D4): a
+/// statechart that logs one, or a value computed from one, writes
+/// `sce-personal`; the issuer, which the record does not mark, is logged as
+/// it is, and so is the subject out of a text variable of no mark it was
+/// assigned to, since the mark is the field's and not the value's. On Rust,
+/// the lane the worked example of the seam runs on. Red if
+/// `identity_finished.scxml` stops marking one of the three, or for the
+/// reasons of [`a_log_of_a_marked_field_of_a_completion_writes_its_marker`],
+/// on this record.
+#[test]
+fn the_claims_of_a_sign_in_that_name_a_person_are_personal_in_a_log() {
+    let code = generated_rust_beside(&[], &[], FINISHER)
+        .unwrap_or_else(|why| panic!("the Rust machine is written:\n{why}"));
+    for label in ["logged_subject", "logged_email", "logged_name"] {
+        let held = rows(&code, label);
+        assert!(
+            held.iter().any(|row| row.contains("sce-personal")),
+            "`{label}` is logged as `sce-personal`; its rows:\n{}",
+            held.join("\n")
+        );
+    }
+    for label in ["logged_issuer", "logged_copy"] {
+        let plain = rows(&code, label);
+        assert!(
+            !plain.is_empty() && plain.iter().all(|row| !row.contains("sce-personal")),
+            "`{label}` is logged as it is; its rows:\n{}",
+            plain.join("\n")
+        );
+    }
+}
+
 /// A record two of whose fields may be absent, a number and a text, beside one
 /// that never is.
 const READING: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
