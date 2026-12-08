@@ -2,7 +2,8 @@
 
 - Status: Accepted (2026-12-07), under the owner's standing rule: the most long-term correct, textbook structure,
   cost ignored, decided rather than asked.
-- Date: 2026-12-07
+- Date: 2026-12-07; decision 8, and the length a walked run keeps (decisions 1, 2, 4 and 7), on 2026-12-08, after
+  the landing gate refused the first form of this record's code (decision 8 says why).
 - Requested by: a downstream bare-metal consumer, 2026-12-07 (its request SR18, "a run the sender walks"), which
   follows its cache's move to chained chunks: a cached sample's payload, encoding schema and attachment lie in a chain
   of fixed chunks, and a reply writes them from there.
@@ -36,7 +37,8 @@ run laid out and one walked.
 `FrameRun::walked(walk: &'a dyn RunWalk)` makes the walked form. `RunWalk` (in `sce_forge_runtime::codec` and
 `sce_forge_runtime::table`) is what a sender implements over its chain:
 
-- `len(&self) -> usize`: the bytes of every slice together, which the length prefix says;
+- `len(&self) -> usize`: the bytes of every slice together, which the length prefix says; a run asks it once, where
+  it is made, and keeps the answer (decision 8);
 - `each(&self, f: &mut dyn FnMut(&[u8]))`: each slice handed to `f` in order, once; an empty slice adds no byte;
 - `is_empty(&self)`, provided.
 
@@ -51,11 +53,13 @@ templates and its goldens are unchanged, and the run's type is one in every buil
 its form inside the runtime:
 
 - **Its length.** `FrameRun::len` is the one public length both forms answer, a run laid out counting its slices and
-  a walked run asking its walker. `Entries::entry_count` (so `Bounded::new` and `Bounded::len`), the length prefix
-  the writer derives, the count a table derives (`Form::Run`) and a codec's size (ADR 0200) all read it.
+  a walked run answering the length it keeps: what its walker said where the run was made (`FrameRun::walked`), read
+  with no call. `Entries::entry_count` (so `Bounded::new` and `Bounded::len`), the length prefix the writer derives,
+  the count a table derives (`Form::Run`) and a codec's size (ADR 0200) all read it.
 - **Its write.** `ByteRun::write_to` of a `FrameRun` writes a run laid out by its slices and a walked run by the
   slices its walk hands, each by one write. It is generic over the sink alone, as it was, so a build that writes both
-  forms holds one instance of it for each sink.
+  forms holds one instance of it for each sink. Its walked branch is one call, of the one function that writes a
+  walked run (decision 8).
 - **A cold printed body's write.** A body outside the hot closure wrote a run by a loop over an iterator of its slices
   around `cold::put_slice`; a walked run lends no such iterator. It now writes it by one call out of line,
   `cold::put_run(w, run: &dyn RunWalk)`, generic over the sink's error alone, as every cold form is (ADR 0173,
@@ -75,12 +79,12 @@ walked run lends a slice only for the call that hands it; `write_to` and `same_b
 
 ### 4. A walk whose length is not the bytes it hands panics, by name
 
-A walked run's length is the sender's answer, and the length prefix is written from it before the first byte of the
-run. A walk that then hands more bytes or fewer has written a frame no reader takes. The write counts the bytes the
-walk hands and, where they are not its length, panics: "a byte run's walk handed other bytes than its length
-(docs/adr/0204)", through one function out of line, `run_changed`, in every build. That is how the runtime already
-treats a list whose walk is not its count (`entries_changed`, ADR 0061 section 3): the source broke its contract, and
-the frame is not the source's value.
+A walked run's length is the sender's answer where the run is made, which the run keeps, and the length prefix is
+written from it before the first byte of the run. A walk that then hands more bytes or fewer has written a frame no
+reader takes. The write counts the bytes the walk hands and, where they are not the length the run keeps, panics:
+"a byte run's walk handed other bytes than its length (docs/adr/0204)", through one function out of line,
+`run_changed`, in every build. That is how the runtime already treats a list whose walk is not its count
+(`entries_changed`, ADR 0061 section 3): the source broke its contract, and the frame is not the source's value.
 
 A debug assertion is refused: a release build would write the corrupt frame in silence. An error is refused too: the
 printed writer's error is the sink's own (`K::Error`, `Infallible` for a counter and a growing buffer), which no codec
@@ -105,8 +109,47 @@ encode's.
 
 The place of a `Form::Run` row is the runtime's `FrameRun`, of the layout `Layout::new::<FrameRun>()` states, in either
 form; the row reads it through the run's own length and write and never by an offset into it. `FrameRun` is no longer
-`#[repr(C)]`: it holds its form as an enum the runtime keeps private, three words where it was two. The parts stay
-`#[repr(C)]`, their table stating the run's place by the runtime's type as it did.
+`#[repr(C)]`: it holds its form as an enum the runtime keeps private, three words where it was two. A walked run
+holds its walker and the length it keeps, and the compiler tells the form by the walker's pointer, so the kept length
+takes no word more; a unit test holds the three words. The parts stay `#[repr(C)]`, their table stating the run's
+place by the runtime's type as it did.
+
+### 8. A run's write calls through a walker in one function, and an encode's stack is read through that call
+
+The walked form is a call through a pointer by design: the sender's walk is erased so that a run's type, and so its
+writer, is one (decision 2, and the first alternative below). Such a call has no callee in an object's disassembly,
+and the MCU gate reads the worst-case stack of a codec's encode statically (`scripts/codec_frame_probe.sh` over
+`tools/mcu_stack`), refusing a call through a pointer that nothing states. The first form of this record's code was
+refused there on 2026-12-08: a codec's write over a `SliceSink` held three such calls, the walker's `len` for the
+prefix, its `each`, and its `len` again for the count, inlined into whichever generated function wrote the run, so
+no statement could name their callers.
+
+The calls through a walker are therefore few and named, and the reading states them:
+
+- **A walked run keeps its length.** `FrameRun::walked` asks `walk.len()` once and the run holds the answer. Every
+  later read of the run's length, a bound, a prefix, a size and the write's own count, reads the run and calls
+  nothing. `FrameRun::walked` is not `const` for that reason.
+- **One function writes a walked run.** `bounded::write_walked::<K>` is out of line, one copy for each sink. It calls
+  the walker's `each` with a closure that writes each slice into the sink, and holds the bytes handed to the length
+  the run keeps. `ByteRun::write_to` of a `FrameRun` calls it for the walked form, and `cold::put_run` and the
+  provided `ByteRun::write_to` are written over it. A codec's own write holds a direct call in its walked branch and
+  no call through a pointer. The function lends its own locals to the closure, so its call of `each` is never a tail
+  jump, which the reader would not see.
+- **The reading states that call and guesses nothing.** It follows `write_walked` into every `RunWalk::each` the
+  image holds, the way it follows any call through a trait object (`--dyn`, class-hierarchy analysis), and each
+  `each` into the closure `write_walked` hands it. No number of bytes is allowed for an unknown callee
+  (`--indirect`): the bound is made of frames the image holds. The frame instrument holds a walker of its own, a
+  chain of chunks, and an entry point that encodes an extension entry of a reply from it
+  (`sce_codec_frame_reply_walked_encode`), so the call has an implementation to follow, and the stack of a walked
+  write is printed beside the reply's, each frame of it held below one inline list.
+- **What the statement does not cover is refused, not assumed.** A cold body writes a run as a walk of itself
+  (`cold::put_run`, decision 2): `put_run` asks the run's length through the pointer, and the walk `write_walked`
+  then calls is the run's own `each` (`impl RunWalk for FrameRun`), which calls on through a walker the run may
+  hold. The instrument's statement names neither, so an image that holds a cold body's write of a run fails the
+  reading by name until what those calls reach is stated. No committed golden holds a cold body.
+
+A consumer that reads the stacks of its own images states the same two pairs over its own walkers (the migration
+guide's section of this record).
 
 ## Consequences
 
@@ -116,9 +159,11 @@ form; the row reads it through the run's own length and write and never by an of
 - The runtime's API moves, as the migration guide's section of this record says: `ByteRun::slices` and `RunSlices`
   are gone, `ByteRun` asks `RunWalk`, `FrameRun::pieces` answers an `Option`, a run's entries are bytes by value, and
   `FrameRun` is three words. `&dyn RunWalk` asks no `RefUnwindSafe`, so a `FrameRun` is no longer `UnwindSafe`.
-- Code: a run's write dispatches once on its form, each sink's instance carries the walked branch, and the program
-  holds one `put_run` for each error a cold sink answers and one `run_changed`. Stack: each byte string of a parts
-  value takes one word more. The consumer measures the codec job of its images on its size rule.
+- Code: a run's write dispatches once on its form, its walked branch is a call, and the program holds one write of
+  a walked run for each sink, one `put_run` for each error a cold sink answers and one `run_changed`. Stack: each
+  byte string of a parts value takes one word more, and an encode from a walked run goes deeper by the write of a
+  walked run, the walker's `each` and the write of a slice. The consumer measures the codec job of its images on its
+  size rule.
 - A sender whose bytes lie in any number of chunks writes them from where they lie, with no array of slices.
 
 ## Alternatives considered
@@ -127,7 +172,8 @@ form; the row reads it through the run's own length and write and never by an of
   generic writer once for each run type it is called with, so a build that writes a run laid out and a run walked
   holds two writers of every codec with a byte string, and the codec job rises with every such codec: the size rule
   refuses it. Every parts type, `{Codec}Source`, `{Codec}Form` and the tables' places would also take the parameter.
-  Refused.
+  It is the one route on which an encode holds no call through a pointer, and the stack reading of decision 8 is
+  what the erased walk costs instead. Refused.
 - **The array form alone, the sender laying out a `FrameBytes` per chunk.** It bounds the chunks of a sample by the
   array's length on the answering stack, which the request exists to remove. Refused.
 - **The walked form alone, a run laid out written as a walk of its array.** Every run's write would be an indirect
@@ -139,6 +185,13 @@ form; the row reads it through the run's own length and write and never by an of
 - **Two words kept by a tagged pointer** (a count of `usize::MAX` marking a pointer to a walker). One word of stack per
   field bought with `unsafe` the layout of no type states. Refused.
 - **A boxed walker.** It reaches an allocator, which the runtime's no-alloc profile has none of. Refused.
+- **The walker asked for its length at each read.** The first form of the code. The ask is inlined into every
+  generated function that reads a run's length, so an encode holds calls through a pointer wherever the compiler puts
+  them and no statement of the stack names their callers; and a walker whose answer moved between the prefix and the
+  write would be held to a count the prefix did not say. Refused for the length the run keeps (decision 8).
+- **An allowance in bytes for the walker's call** (`--indirect N` to the stack reader). A number nobody measured in
+  place of the frames the image holds: it hides a walker that grows, and it stands for every other call through a
+  pointer an encode comes to hold. Refused.
 
 ## Verification
 
@@ -146,12 +199,17 @@ form; the row reads it through the run's own length and write and never by an of
   bytes, one write each, and the length of the run laid out of the same slices, is held to a field's bound by its
   bytes, and compares equal to it; a walked run is the same as any run of its bytes however cut, and not the same as
   one of other bytes, fewer or more; a walked run of no slice is empty and writes nothing; a walk that hands fewer or
-  more bytes than its length panics by name. `cold`: `put_run` writes what the run's own write writes, in every room.
-  `table::walker_tests`: a table writes and counts a walked run as it does the run laid out.
+  more bytes than its length panics by name; a walked run asks its walker's length once, where it is made, through a
+  bound, a length and a write; a run of either form is three words. `cold`: `put_run` writes what the run's own
+  write writes, in every room. `table::walker_tests`: a table writes and counts a walked run as it does the run laid
+  out.
 - `sce-build` (`forge_conformance`): a generated codec's parts written from a walked run write the frame of the same
   chunks laid out, length prefix included, printed, printed cold and as a table.
 - `forge-conformance` (`forge_bytes_as_a_run_of_slices`): the query's parameters walked write the frame of the same
   slices laid out.
+- `nostd-mcu` (`scripts/codec_frame_probe.sh`): a reply's encode and the encode of an entry whose byte body is
+  walked are each read to a worst-case stack on `thumbv7em-none-eabihf` with every call through a walker stated and
+  no allowance, and no frame of either chain holds a whole inline list.
 
 ## Measured
 
