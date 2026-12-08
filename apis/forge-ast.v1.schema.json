@@ -1379,7 +1379,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Which entries the chain admits ([`TlvAdmission`], docs/adr/0173 decision 5), where the document states it. Needs `entry_id`, whose values its known identities are. Absent from the serialized form when `None`, so a document that does not use it keeps its AST."
+              "description": "Which entries the chain admits ([`TlvAdmission`], docs/adr/0173 decision 5), where the document states it. Needs `entry_id`, whose values its known identities are. Absent from the serialized form when `None`, so a document that does not use it keeps its AST. Held behind a box, so a chain's admission does not size every other `BitSize`."
             },
             "entry_binds": {
               "description": "The entry codec's flag-inputs this chain supplies entry by entry ([`TlvEntryFlagBind`]), in the order the author wrote them. Needs `entry_id`, which is what each value is read from. Absent from the serialized form when empty, so a document that does not use it keeps its AST.",
