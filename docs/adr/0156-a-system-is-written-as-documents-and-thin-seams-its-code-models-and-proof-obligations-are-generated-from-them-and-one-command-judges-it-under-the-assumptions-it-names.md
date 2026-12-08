@@ -1629,6 +1629,16 @@ the lift alone refused each of them whole. Two devices of this record could carr
   a deployment (ADR 0214, D6 to D8) are judged over the product of its machines, which reads the deployment for the
   machine each member is and for what each sender's binding promises of a wire (`ordering:`, `receipt:`), and
   nothing else of it.
+  **`--input-root` is no input of a model**, by decision and not as a gap. It is taken by the commands that head a
+  unit with a source hash or compare one (`generate`, `orchestrate`, `verify` and the tables written with a header):
+  it names the directory a document was written in to a run that reads a copy staged elsewhere, whose source hash is
+  rooted there and, in `generate`, whose relative imports and whose hybrid invoke's candidates are read there
+  (`SCXMLParser::with_candidate_roots`, ADR 0094). A copy is staged so that what `generate` writes beside its input
+  stays out of the source tree. `check`, `model` and each judge write nothing beside a document and are given it
+  where it was written, so none takes the flag, and the file of the table holds it to no verdict
+  (`Reach::Emission`, by its probe). A document that exists only away from its imports has no `check` and no model;
+  to give one of these commands the flag is to give it to `check` and to each judge together, with the flag decided a
+  verdict's in that file, which is not built.
   `formal seams` reads the statecharts its manifest names for the premises no seam covers and for no model, by the
   parser a build reads its own statechart with, and takes `-I/--include-dir` (from 2026-12-08): a premise a spliced
   fragment holds is listed, and a statechart whose fragment no directory holds is a problem of the declaration. It is
