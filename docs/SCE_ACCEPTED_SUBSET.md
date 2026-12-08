@@ -13064,8 +13064,10 @@ document imports whether its text does or not, as the machine holds it:
 No host injects the event: the link's pump hands its refusal to the machine's
 coupling, `refused_<link>` under the drive and `post_refused_<link>` off it
 (Rust). An event another producer posts, a `<Link>RefusalPath` the document
-already imports something under, and a codec the link imports as `noRow` are
-refused at the import (`validation/duplicate-id`, `generate/invalid-config`).
+already imports something under, a codec the link imports under a name
+generated code spells as `noRow`, and two it spells alike (`wide_body` and
+`wideBody`) are refused at the import (`validation/duplicate-id`,
+`generate/invalid-config`).
 A C11 machine of such a link is refused by name until its coupling makes the
 record.
 
