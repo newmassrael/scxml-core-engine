@@ -10,7 +10,10 @@
    alone. Each row's arguments are literals of the parameters' types. A text
    or a byte string the algorithm returns is written into a destination the
    row holds in the runtime's `Inline` storage, which allocates nothing, and
-   compared by its contents; any other value is compared whole. #}
+   compared by its contents; any other value is compared whole. A byte string
+   returned with no `may-fail` has every append proven within its capacity
+   (SCE_FORGE.md §4.12), so its call answers nothing (`answers_nothing`) and
+   the row reads the destination it wrote. #}
 
 // SCE Forge: Auto-generated test-vector sidecar (RFC §synth-5-B B2)
 // Companion to {{ name }}.rs — do not edit; regenerate from the source SCXML.
@@ -20,7 +23,13 @@ use super::{{ name }}::*;
 {% for tv in test_vectors %}
 #[test]
 fn test_vector_{{ name }}_l{{ tv.source_line }}() {
-{% if return_kind == "bytes" or return_kind == "text" %}
+{% if answers_nothing %}
+    let actual = {
+        let mut out = <::sce_forge_runtime::portable::Inline as ::sce_forge_runtime::portable::ListStorage>::empty_list();
+        {{ primary_symbol }}({{ tv.args }}{% if tv.args %}, {% endif %}&mut out);
+        out
+    };
+{% elif return_kind == "bytes" or return_kind == "text" %}
     let actual = {
         let mut out = <::sce_forge_runtime::portable::Inline as ::sce_forge_runtime::portable::ListStorage>::{% if return_kind == "bytes" %}empty_list{% else %}empty_text{% endif %}();
         {{ primary_symbol }}({{ tv.args }}{% if tv.args %}, {% endif %}&mut out).map(|()| out)
