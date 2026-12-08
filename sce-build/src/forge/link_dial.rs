@@ -15,7 +15,9 @@
 //!   record `sce:std/collection/slot_index.scxml`, an open carries
 //!   `sce:std/link/opened.scxml`, a failed dial `sce:std/link/dial_failed.scxml`
 //!   and a close `sce:std/link/closed.scxml`, so a document that imports a link
-//!   imports all four, under the alias its own import gives where it writes one.
+//!   imports all four, under the alias its own import gives where it writes one;
+//!   and `sce:std/link/refusal.scxml` beside them where a link it imports
+//!   posts its refusals (`<sce:refused event>`, D2).
 //! - **A dial** ([`read`], [`resolve`]). `<invoke type="sce:link-dial"
 //!   sce:link="<alias>">` asks the host to reach one locator by the link the
 //!   alias names; its completion `done.invoke.<id>` carries the record
@@ -34,7 +36,7 @@ use crate::forge::error::{ForgeError, ImportError, Located, SourceLocation, Vali
 use crate::forge::model::{ForgeDocument, ForgeKind, SCE_NAMESPACE};
 use crate::model::{
     Action, Datamodel, LinkKind, SCXMLModel, LINK_CLOSED_SRC, LINK_DIAL_FAILED_SRC,
-    LINK_OPENED_SRC, SLOT_INDEX_SRC,
+    LINK_OPENED_SRC, LINK_REFUSAL_SRC, SLOT_INDEX_SRC,
 };
 use crate::scxml_semantic::ScxmlSemanticError;
 
@@ -224,9 +226,12 @@ pub fn read(
 }
 
 /// Import each record a link's table is typed by that the document's text does
-/// not import (`crate::forge::host_handle::derive_import`). Nothing for a
-/// document that imports no link.
-pub fn derive_imports(model: &mut SCXMLModel) {
+/// not import (`crate::forge::host_handle::derive_import`), and the record a
+/// refusal carries where a link the document imports, read from the files
+/// beside it in `base_dir`, posts its refusals (docs/adr/0111, D2). Nothing for
+/// a document that imports no link; a link that cannot be read adds nothing
+/// here and is refused where the kinds are read ([`read_kinds`]).
+pub fn derive_imports(model: &mut SCXMLModel, base_dir: Option<&Path>) {
     if !model
         .forge_imports
         .iter()
@@ -241,6 +246,24 @@ pub fn derive_imports(model: &mut SCXMLModel) {
         (LINK_CLOSED_SRC, "closed"),
     ] {
         crate::forge::host_handle::derive_import(model, src, name);
+    }
+    let posts_refusals = base_dir.is_some_and(|dir| {
+        model
+            .forge_imports
+            .iter()
+            .filter(|import| import.kind == ForgeKind::Link)
+            .any(|import| {
+                let read = crate::forge::import_source::imported(dir, import)
+                    .ok()
+                    .and_then(|imported| imported.parsed);
+                matches!(
+                    read.map(|parsed| parsed.document),
+                    Some(ForgeDocument::Link(link)) if link.instances.refused.is_some()
+                )
+            })
+    });
+    if posts_refusals {
+        crate::forge::host_handle::derive_import(model, LINK_REFUSAL_SRC, "refusal");
     }
 }
 
@@ -317,6 +340,8 @@ pub fn read_kinds(
             capacity,
             opened: link.instances.opened.clone(),
             closed: link.instances.closed.clone(),
+            refused: link.instances.refused.clone(),
+            refusal_codecs: Vec::new(),
             rows: Vec::new(),
             framer: String::new(),
             line: import.line,

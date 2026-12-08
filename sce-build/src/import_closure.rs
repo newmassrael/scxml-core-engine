@@ -54,7 +54,7 @@ use crate::forge::error::{
 };
 use crate::forge::import_source::{element_src, ImportSource};
 use crate::forge::instance::InstanceRecord;
-use crate::forge::model::ParsedForge;
+use crate::forge::model::{ForgeDocument, ParsedForge};
 use crate::forge::stdlib;
 use crate::forge::type_param::Arguments;
 use crate::generator::Language;
@@ -785,9 +785,11 @@ struct Reference {
 }
 
 /// Every reference of the forge document `parsed`, read from `text`: each
-/// `<sce:import>`, with the arguments it passes, and each element it holds.
+/// `<sce:import>`, with the arguments it passes, each element it holds, and,
+/// for a link that names the event its refusals are posted as, the record
+/// every refusal carries.
 fn forge_references(parsed: &ParsedForge, text: &str) -> Vec<Reference> {
-    parsed
+    let mut found: Vec<Reference> = parsed
         .imports
         .iter()
         .map(|import| Reference {
@@ -798,7 +800,26 @@ fn forge_references(parsed: &ParsedForge, text: &str) -> Vec<Reference> {
             arguments: import.arguments.clone(),
         })
         .chain(element_references(text))
-        .collect()
+        .collect();
+    // docs/adr/0111, D2: a link that posts its refusals posts each with the
+    // record a refusal is typed by, which a document that imports the link
+    // imports with it where its text does not
+    // (`crate::forge::link_dial::derive_imports`).
+    if let ForgeDocument::Link(link) = &parsed.document {
+        let src = crate::model::LINK_REFUSAL_SRC;
+        if link.instances.refused.is_some()
+            && !found.iter().any(|r| r.by == By::Import && r.src == src)
+        {
+            found.push(Reference {
+                src: src.to_string(),
+                line: None,
+                by: By::Import,
+                read: None,
+                arguments: Arguments::default(),
+            });
+        }
+    }
+    found
 }
 
 /// The arguments each `<sce:import>` of a statechart's text passes

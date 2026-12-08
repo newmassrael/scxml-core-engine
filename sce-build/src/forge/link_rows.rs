@@ -19,25 +19,181 @@
 //! instance it came from as `link`, the framer's record view as `header` where
 //! the value is not the framer's own, and the fields of the value, each a field
 //! of the event's data.
+//!
+//! A frame, or a value of one, that raises no event is a refusal
+//! (docs/adr/0111, D2). A link that names the event its refusals are posted as
+//! (`<sce:refused event>`) hands the machine each one with the record
+//! `sce:std/link/refusal.scxml`, and beside its fields the two the link itself
+//! types: `path`, an enum of the link's own with a value for each codec that
+//! can refuse ([`RefusalCodecs`]) and one for a frame no row holds for, and
+//! `header`, the framer's record view where the framer read it.
 
 use std::path::{Path, PathBuf};
 
 use crate::forge::codec_roles::{self, ElementId, Role};
 use crate::forge::error::{ForgeError, GenerateError, ImportError, Located, ValidationError};
 use crate::forge::model::{
-    BitSize, CodecEncoding, CodecField, CodecModel, EventSchemaModel, FlagInput, ForgeDocument,
-    ForgeImport, ForgeKind, LinkInboundEvent, LinkModel, LinkRowInput, SceType,
+    BitSize, CodecEncoding, CodecField, CodecModel, EnumModel, EnumRef, EnumVariant,
+    EventSchemaModel, FlagInput, ForgeDocument, ForgeImport, ForgeKind, LinkInboundEvent,
+    LinkModel, LinkRowInput, SceType,
 };
 use crate::forge::value_type::{Bound, ScopedRecord, TypeScope, ValueType};
-use crate::model::{SCXMLModel, SLOT_INDEX_SRC};
+use crate::model::{SCXMLModel, LINK_REFUSAL_SRC, SLOT_INDEX_SRC};
 
 /// The field of a row's event data that holds the handle of the instance the
 /// event came from.
 pub const LINK_FIELD: &str = "link";
 
 /// The field of a row's event data that holds the framer's record view, where
-/// the row's value is not the framer's own.
+/// the row's value is not the framer's own; and the field of a refusal's that
+/// holds it where the framer read it.
 pub const HEADER_FIELD: &str = "header";
+
+/// The field of a refusal's event data that holds where the frame was refused
+/// (docs/adr/0111, D2), a value of the link's own enum ([`refusal_path_enum`]).
+pub const PATH_FIELD: &str = "path";
+
+/// The field of a refusal's event data that holds why, a value of
+/// `sce:std/link/refusal_reason.scxml`.
+pub const REASON_FIELD: &str = "reason";
+
+/// The field of a refusal's event data that holds how many bytes of the frame
+/// were read when it was refused.
+pub const OFFSET_FIELD: &str = "offset";
+
+/// The field of a refusal's event data that says the instance is closed for
+/// it.
+pub const CLOSES_FIELD: &str = "closes";
+
+/// The variant of a link's refusal path that names a frame no row's `when`
+/// holds for, spelled as the standard library spells a variant.
+pub const NO_ROW_VARIANT: &str = "noRow";
+
+/// The spelling a Rust link gives the path of a frame no row's `when` holds
+/// for, which no codec's path may take.
+pub const NO_ROW_PATH: &str = "NoRow";
+
+/// The variant of `sce:std/link/refusal_reason.scxml` for a frame whose
+/// header states a length past the slot the instance reads into.
+pub const REASON_OVERSIZE: &str = "oversize";
+
+/// The variant of `sce:std/link/refusal_reason.scxml` for a frame no row's
+/// `when` holds for.
+pub const REASON_UNMATCHED: &str = "unmatched";
+
+/// The variant of `sce:std/link/refusal_reason.scxml` for a codec's refusal
+/// outside the vocabulary a decode answers
+/// ([`crate::forge::codec_failure::CodecFailure`]).
+pub const REASON_OTHER: &str = "other";
+
+/// The codecs a refusal of a link names (docs/adr/0111, D2), each by the alias
+/// the link imports it under: the framer first, then each codec a row decodes
+/// by, in the order the rows first name them. Both readers of a link name a
+/// refusal's place from it: the link's generation, whose path has a value for
+/// each, and a machine that imports the link, whose own enum has the same
+/// values in the same order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusalCodecs {
+    aliases: Vec<String>,
+}
+
+impl RefusalCodecs {
+    /// Those of a link whose framer is imported as `framer`, before a row is
+    /// read.
+    pub fn of_framer(framer: &str) -> Self {
+        Self {
+            aliases: vec![framer.to_string()],
+        }
+    }
+
+    /// Note `alias`, the codec a row decodes by: true where no refusal names
+    /// it yet, the framer among those that do.
+    pub fn name(&mut self, alias: &str) -> bool {
+        if self.aliases.iter().any(|named| named == alias) {
+            return false;
+        }
+        self.aliases.push(alias.to_string());
+        true
+    }
+
+    /// Those of `link`, every row read.
+    pub fn of(link: &LinkModel) -> Self {
+        let mut codecs = Self::of_framer(&link.framer);
+        for alias in link.inbound.iter().filter_map(|row| row.decode.as_deref()) {
+            codecs.name(alias);
+        }
+        codecs
+    }
+
+    /// The aliases, the framer's first.
+    pub fn into_aliases(self) -> Vec<String> {
+        self.aliases
+    }
+}
+
+/// Hold `codecs`, the codecs a refusal of a link names ([`RefusalCodecs`]), to
+/// the enum its path is a value of ([`refusal_path_enum`]): no codec is
+/// imported under the name a frame no row holds for has there, and the enum,
+/// a `uint8`, has a value for each of them and for that frame. The refusal is
+/// the clause a reader places after the link it names.
+pub fn judge_refusal_codecs(codecs: &[String]) -> Result<(), String> {
+    if codecs.iter().any(|codec| codec == NO_ROW_VARIANT) {
+        return Err(format!(
+            "a codec it imports as '{NO_ROW_VARIANT}' would name the path of a refusal as a frame \
+             no row holds for is named"
+        ));
+    }
+    if codecs.len() > usize::from(u8::MAX) {
+        return Err(format!(
+            "its refusals name {} codecs, and the path of a refusal, a uint8, holds {} and a \
+             frame no row holds for",
+            codecs.len(),
+            u8::MAX
+        ));
+    }
+    Ok(())
+}
+
+/// The alias a machine holds the enum of the refusal paths of the link it
+/// imports as `link` under, which its text names a path by:
+/// `<Link>RefusalPath`.
+pub fn refusal_path_alias(link: &str) -> String {
+    format!(
+        "{}RefusalPath",
+        crate::filters::to_pascal_case(link.to_string())
+    )
+}
+
+/// The enum of the refusal paths of the link document named `link`, whose
+/// refusals name `codecs` ([`RefusalCodecs`]): a variant named after each
+/// codec's alias, numbered from 0 in their order, and [`NO_ROW_VARIANT`] last,
+/// the numbers a C11 link gives its own.
+pub fn refusal_path_enum(link: &str, codecs: &[String]) -> EnumModel {
+    EnumModel {
+        name: format!(
+            "{}_refusal_path",
+            crate::filters::to_snake_case(link.to_string())
+        ),
+        underlying_type: SceType::Uint8,
+        variants: codecs
+            .iter()
+            .map(String::as_str)
+            .chain(std::iter::once(NO_ROW_VARIANT))
+            .zip(0i128..)
+            .map(|(name, value)| EnumVariant {
+                name: name.to_string(),
+                value,
+                value_text: value.to_string(),
+                text: None,
+                since: None,
+                source_line: None,
+            })
+            .collect(),
+        strict_variants: true,
+        revision: None,
+        source_location: None,
+    }
+}
 
 /// The codec a row's value is decoded by, as a reader of the link holds it:
 /// the codec `decode` names, or the framer where the row names none.
@@ -163,10 +319,9 @@ type Derived = (String, EventSchemaModel, ScopedRecord);
 /// the records of their types in.
 type ViewFields = (Vec<(String, ValueType)>, TypeScope);
 
-/// The rows of one link kind as [`type_rows`] types them: the kind's position,
-/// each event with its record, the events in the order the rows name them, and
-/// the name of the link's framer.
-type TypedKind = (usize, Vec<(String, Derived)>, Vec<String>, String);
+/// One link kind as [`type_rows`] types it: the kind's position, and what the
+/// link makes of its rows and its refusals.
+type TypedKind = (usize, LinkRows);
 
 /// Why a row of a link a machine imports is not typed.
 enum Untyped {
@@ -409,24 +564,54 @@ struct LinkRows {
     /// The name the document of the link's framer gives itself, where the link
     /// declares rows.
     framer: String,
+    /// What the link's refusals are posted as, where it declares
+    /// `<sce:refused>`.
+    refusal: Option<LinkRefusal>,
 }
 
-/// Read the rows of `link`, the document of the import `import` read from
+/// The refusals of a link a machine imports, as its event's data holds them
+/// (docs/adr/0111, D2).
+struct LinkRefusal {
+    /// The event each is posted as.
+    event: String,
+    /// The record the event carries: the fields of
+    /// `sce:std/link/refusal.scxml`, the link's path and, where the framer
+    /// says a field, its record view as an optional `header`.
+    record: Derived,
+    /// The codecs a refusal names ([`RefusalCodecs`]).
+    codecs: Vec<String>,
+    /// The alias the machine holds the enum of the path under
+    /// ([`refusal_path_alias`]), with the enum.
+    path: (String, EnumModel),
+}
+
+/// What a machine's own imports give the typing of a link it imports: the
+/// record a handle is, under the alias it holds it by, and the record
+/// `sce:std/link/refusal.scxml`, where it imports it.
+struct Standard<'m> {
+    slot: &'m str,
+    slot_scoped: &'m ScopedRecord,
+    refusal: Option<&'m ScopedRecord>,
+}
+
+/// Read the rows of `link`, the document of the import `alias` read from
 /// `dir` against `imports`, into the records their events carry (docs/adr/0111,
-/// D1), each view of a codec made in `views`. `slot` is the alias of the record
-/// a handle is and `slot_scoped` its scoped description.
+/// D1), and its refusals into theirs (D2), each view of a codec made in
+/// `views`. `standard` holds the records the machine's own imports give.
 fn link_rows(
     link: &LinkModel,
+    alias: &str,
     dir: &Path,
     imports: &[ForgeImport],
-    slot: &str,
-    slot_scoped: &ScopedRecord,
+    standard: &Standard<'_>,
     views: &mut Views,
 ) -> Result<LinkRows, Untyped> {
+    let (slot, slot_scoped) = (standard.slot, standard.slot_scoped);
     let mut out = LinkRows {
         rows: Vec::new(),
         events: Vec::new(),
         framer: String::new(),
+        refusal: None,
     };
     if link.inbound.is_empty() {
         return Ok(out);
@@ -562,7 +747,84 @@ fn link_rows(
         out.events.push(event.clone());
         out.rows.push((event, record));
     }
+    if let Some(event) = &link.instances.refused {
+        out.refusal = Some(link_refusal(link, alias, event, standard, &framer, views)?);
+    }
     Ok(out)
+}
+
+/// The refusals of `link`, imported as `alias` and posted as `event`, as a
+/// machine holds them (docs/adr/0111, D2): the handle of the instance, as a
+/// row's record holds it, the link's own `path`, the fields of the record
+/// `sce:std/link/refusal.scxml` and, where the framer says a field, the
+/// framer's record view as an optional `header`.
+fn link_refusal(
+    link: &LinkModel,
+    alias: &str,
+    event: &str,
+    standard: &Standard<'_>,
+    framer: &ReadCodec,
+    views: &mut Views,
+) -> Result<LinkRefusal, Untyped> {
+    let (slot, slot_scoped) = (standard.slot, standard.slot_scoped);
+    let refusal = standard.refusal.ok_or_else(|| {
+        Untyped::Link(format!(
+            "it posts its refusals as {event}, and the record {LINK_REFUSAL_SRC} they carry could \
+             not be read"
+        ))
+    })?;
+    let codecs = RefusalCodecs::of(link).into_aliases();
+    judge_refusal_codecs(&codecs).map_err(Untyped::Link)?;
+    let path_alias = refusal_path_alias(alias);
+    let path = refusal_path_enum(&link.name, &codecs);
+    let mut scope = refusal.scope.clone();
+    scope.records.insert(slot.to_string(), slot_scoped.clone());
+    scope.enums.insert(
+        path_alias.clone(),
+        crate::forge::import_source::scoped_enum(&path),
+    );
+    let mut fields = vec![
+        (
+            LINK_FIELD.to_string(),
+            ValueType::Record {
+                alias: slot.to_string(),
+            },
+        ),
+        (
+            PATH_FIELD.to_string(),
+            ValueType::Scalar(SceType::Enum(EnumRef {
+                alias: path_alias.clone(),
+            })),
+        ),
+    ];
+    fields.extend(refusal.fields.iter().cloned());
+    if !views.fields(framer)?.0.is_empty() {
+        let (view, scoped) = views.view(framer)?;
+        fields.push((
+            HEADER_FIELD.to_string(),
+            ValueType::Optional {
+                elem: Box::new(ValueType::Record {
+                    alias: view.clone(),
+                }),
+            },
+        ));
+        scope.records.insert(view, scoped);
+    }
+    let record_alias = row_alias(event);
+    let record = crate::forge::seam_call::record(
+        &record_alias,
+        crate::filters::to_snake_case(record_alias.clone()),
+        event.to_string(),
+        format!("sce:link-refusal#{}#{event}", link.name),
+        fields,
+        scope,
+    );
+    Ok(LinkRefusal {
+        event: event.to_string(),
+        record,
+        codecs,
+        path: (path_alias, path),
+    })
 }
 
 /// Type the rows of each link `model` imports, read again from the files
@@ -575,12 +837,19 @@ fn link_rows(
 /// statechart's records are read and named, before anything reads the event
 /// map.
 ///
+/// The event a link posts its refusals as (D2) is typed the same way, by the
+/// record of [`link_refusal`], and the codecs a refusal names are kept on its
+/// kind ([`crate::model::LinkKind::refusal_codecs`]); the enum of its path is
+/// named in the document's type scope here and held by the machine once its
+/// enums are read ([`hold_refusal_enums`]).
+///
 /// Refused at the import: a row the link's own generation refuses, in its
 /// words (`generate/invalid-config`); a value whose record view the build does
 /// not hold yet (`generate/unsupported-feature`); an event another link, a
-/// link's table or a host handle's end posts, or a record the derived names of
-/// which the document already holds (`validation/duplicate-id`); and an event
-/// an imported schema types too (`validation/link-row-typed-twice`).
+/// link's table or a host handle's end posts, or a record or an enum the
+/// derived names of which the document already holds
+/// (`validation/duplicate-id`); and an event an imported schema types too
+/// (`validation/link-row-typed-twice`).
 pub fn type_rows(
     model: &mut SCXMLModel,
     base_dir: &Path,
@@ -594,6 +863,13 @@ pub fn type_rows(
     };
     let Some(slot_scoped) = model.imported_type_scope.records.get(&slot).cloned() else {
         return Ok(());
+    };
+    let standard = Standard {
+        slot: &slot,
+        slot_scoped: &slot_scoped,
+        refusal: model
+            .host_handle_record(LINK_REFUSAL_SRC)
+            .and_then(|alias| model.imported_type_scope.records.get(alias)),
     };
     let mut views = Views::default();
     let mut typed: Vec<TypedKind> = Vec::new();
@@ -620,21 +896,30 @@ pub fn type_rows(
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
         let read = link_rows(
             &link,
+            &kind.alias,
             &dir,
             &parsed.imports,
-            &slot,
-            &slot_scoped,
+            &standard,
             &mut views,
         )
         .map_err(|untyped| at_the_import(refusal(&link.name, &kind.alias, untyped)))?;
-        typed.push((index, read.rows, read.events, read.framer));
+        typed.push((index, read));
     }
     // Each event is posted by one producer and typed by one record.
     let mut seen: Vec<&str> = Vec::new();
-    for (index, rows, ..) in &typed {
+    let mut paths: Vec<&str> = Vec::new();
+    for (index, read) in &typed {
         let kind = &model.link_kinds[*index];
         let at_the_import = |error: ForgeError| Located::new(error, diag_label, kind.line, None);
-        for (event, (alias, ..)) in rows {
+        let rows = read
+            .rows
+            .iter()
+            .map(|(event, record)| (event, record, false));
+        let refused = read
+            .refusal
+            .iter()
+            .map(|refusal| (&refusal.event, &refusal.record, true));
+        for (event, (alias, ..), a_refusal) in rows.chain(refused) {
             let posted_twice = seen.contains(&event.as_str())
                 || model
                     .link_kinds
@@ -648,7 +933,12 @@ pub fn type_rows(
                 return Err(at_the_import(
                     ValidationError::DuplicateId {
                         kind: ForgeKind::Statechart,
-                        what: "event a link's row raises (docs/adr/0111, D1)".to_string(),
+                        what: if a_refusal {
+                            "event a link's refusals are posted as (docs/adr/0111, D2)"
+                        } else {
+                            "event a link's row raises (docs/adr/0111, D1)"
+                        }
+                        .to_string(),
                         id: event.clone(),
                     }
                     .into(),
@@ -678,6 +968,32 @@ pub fn type_rows(
                 )));
             }
         }
+        // The enum of a link's path is held under a name the document's text
+        // writes, which no import of its own and no other link's path takes.
+        if let Some(LinkRefusal {
+            path: (path, _), ..
+        }) = &read.refusal
+        {
+            let taken = paths.contains(&path.as_str())
+                || model.imported_type_scope.enums.contains_key(path)
+                || model
+                    .forge_imports
+                    .iter()
+                    .any(|import| import.alias == *path);
+            if taken {
+                return Err(at_the_import(refusal(
+                    &kind.link,
+                    &kind.alias,
+                    Untyped::Taken {
+                        what: "alias of the enum of a link's refusal path, which the document \
+                               holds another name under"
+                            .to_string(),
+                        id: path.clone(),
+                    },
+                )));
+            }
+            paths.push(path);
+        }
     }
     if let Some((alias, ..)) = views
         .made
@@ -703,8 +1019,15 @@ pub fn type_rows(
         model.imported_records.insert(alias.clone(), schema);
         model.imported_type_scope.records.insert(alias, scoped);
     }
-    for (index, rows, events, framer) in typed {
-        for (event, (alias, schema, scoped)) in rows {
+    for (index, read) in typed {
+        let (refused, named) = match read.refusal {
+            Some(refusal) => (
+                Some((refusal.event, refusal.record)),
+                Some((refusal.path, refusal.codecs)),
+            ),
+            None => (None, None),
+        };
+        for (event, (alias, schema, scoped)) in read.rows.into_iter().chain(refused) {
             model
                 .imported_event_schemas
                 .insert(event.clone(), schema.clone());
@@ -712,10 +1035,57 @@ pub fn type_rows(
             model.imported_type_scope.records.insert(alias, scoped);
             model.events.insert(event);
         }
-        model.link_kinds[index].rows = events;
-        model.link_kinds[index].framer = framer;
+        model.link_kinds[index].rows = read.events;
+        model.link_kinds[index].framer = read.framer;
+        if let Some(((path, held), codecs)) = named {
+            model
+                .imported_type_scope
+                .enums
+                .insert(path, crate::forge::import_source::scoped_enum(&held));
+            model.link_kinds[index].refusal_codecs = codecs;
+        }
     }
     Ok(())
+}
+
+/// Hold the enums of each refusal event `model` takes (docs/adr/0111, D2),
+/// once the enums it imports and the enum documents of its schemas are read:
+///
+/// - the enum of each link's path ([`refusal_path_enum`]), under the alias its
+///   text names it by ([`refusal_path_alias`]), with the enums the document
+///   imports, since its text names a path as it names a variant of one of
+///   those;
+/// - the enum document of `reason`, which the record
+///   `sce:std/link/refusal.scxml` imports, noted for each link's own refusal
+///   event, so the field is named as every schema's enum field is
+///   ([`crate::forge::event_schema_check::name_schema_enums`]).
+///
+/// Nothing for a link whose refusals [`type_rows`] did not type.
+pub fn hold_refusal_enums(model: &mut SCXMLModel) {
+    let standard = model
+        .host_handle_record(LINK_REFUSAL_SRC)
+        .and_then(|alias| model.imported_records.get(alias))
+        .and_then(|schema| model.enum_documents.by_field.get(&schema.event_name))
+        .cloned();
+    for kind in &model.link_kinds {
+        let Some(event) = &kind.refused else {
+            continue;
+        };
+        if kind.refusal_codecs.is_empty() {
+            continue;
+        }
+        model.imported_enums.insert(
+            refusal_path_alias(&kind.alias),
+            refusal_path_enum(&kind.link, &kind.refusal_codecs),
+        );
+        if let Some(fields) = &standard {
+            model
+                .enum_documents
+                .by_field
+                .entry(event.clone())
+                .or_insert_with(|| fields.clone());
+        }
+    }
 }
 
 /// The refusal `untyped` is, of a row of the link `link` imported as `alias`.

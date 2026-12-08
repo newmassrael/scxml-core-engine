@@ -13030,6 +13030,45 @@ such a link decodes no frame to refuse, and one whose event a row raises, or
 event carries one record. Both are judged where the link is read, alone or
 through a machine that imports it.
 
+The refused event is an event of the machine that imports the link, as a
+row's is. It carries the record `sce:std/link/refusal.scxml`, which the
+document imports whether its text does or not, as the machine holds it:
+
+- `link`, the handle of the instance the frame came in on;
+- `path`, which codec of the link refused, or that every row did: a value of
+  an enum that is the link's own, named `<Link>RefusalPath` after the alias
+  the link is imported under, with a variant for each codec the link's
+  refusals name, by the alias the link imports it under (the framer first,
+  then each codec a row decodes by), and `noRow` for a frame no row's `when`
+  holds for;
+- `reason`, why, a value of `sce:std/link/refusal_reason.scxml`: `oversize`,
+  `unmatched`, each failure a decode answers under the name every backend
+  gives it (`needMoreBytes`, `undeclaredEnumValue`, ...), and `other`;
+- `offset`, how many bytes of the frame were read, and `closes`, whether the
+  refusal lost where the stream's frames start, so the instance is closed;
+- `header`, the framer's view where the framer read it, an `optional`; a link
+  whose framer says no field has none.
+
+```xml
+<sce:import kind="link" src="link_events_audited.scxml" as="audited"/>
+<sce:import kind="enum" src="sce:std/link/refusal_reason.scxml" as="refusal_reason"/>
+...
+<transition event="audited.refused"
+            cond="_event.data.path === AuditedRefusalPath.noRow &amp;&amp; _event.data.header !== null">
+  <assign location="last_msg" expr="_event.data.header.value.msg_id"/>
+</transition>
+<transition event="audited.refused"
+            cond="_event.data.reason === refusal_reason.needMoreBytes"/>
+```
+
+No host injects the event: the link's pump hands its refusal to the machine's
+coupling, `refused_<link>` under the drive and `post_refused_<link>` off it
+(Rust). An event another producer posts, a `<Link>RefusalPath` the document
+already imports something under, and a codec the link imports as `noRow` are
+refused at the import (`validation/duplicate-id`, `generate/invalid-config`).
+A C11 machine of such a link is refused by name until its coupling makes the
+record.
+
 A link's rows (`<sce:inbound>`) are events of the machine that imports it. Each
 row's event carries the record view of the value its row decodes (ADR 0102,
 section 1.1): the handle of the instance it came from as `link`, the framer's

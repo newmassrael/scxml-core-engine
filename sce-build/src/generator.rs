@@ -5133,12 +5133,13 @@ fn render_rust(
         )
     })?;
     // docs/adr/0111, D2: the coupling of the links whose rows raise events,
-    // through which a host hands the machine each event a pump raises; none
-    // for a document that imports no such link.
+    // through which a host hands the machine each event a pump raises and each
+    // frame it refused; none for a document that imports no such link.
     let link_coupling = crate::forge::link_coupling::rust_coupling(
         model,
         &machine_name,
         !payload.row_wire.is_empty(),
+        &static_lowering.enums,
     )?;
 
     // An `In()` is asked of the engine, which keeps the configuration.

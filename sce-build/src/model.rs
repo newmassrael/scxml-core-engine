@@ -3962,6 +3962,18 @@ pub struct LinkKind {
     /// it declares one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<String>,
+    /// The event each frame, or value of one, an instance refuses is posted as
+    /// (the link's `<sce:refused event>`, docs/adr/0111, D2), if it declares one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+    /// The codecs a refusal of the link names, each by the alias the link
+    /// imports it under: the framer, then each codec a row decodes by, in the
+    /// order the rows first name them
+    /// (`crate::forge::link_rows::RefusalCodecs`). Empty for a link that
+    /// declares no `<sce:refused>`. Read where the imports resolve, so not part
+    /// of the IR.
+    #[serde(skip)]
+    pub refusal_codecs: Vec<String>,
     /// The events the link's `<sce:inbound>` rows raise, in the order the rows
     /// first name them, each bound to the record its data is
     /// (`crate::forge::link_rows::type_rows`). Read where the imports resolve,
@@ -3989,6 +4001,17 @@ impl LinkKind {
             .into_iter()
             .chain(self.closed.as_deref())
     }
+
+    /// The events the machine's coupling to the kind makes the record of
+    /// (docs/adr/0111, D2): each row's, in the order the rows first name them,
+    /// then the one its refusals are posted as, where the link declares it.
+    /// Each carries the handle of the instance it came from as `link`.
+    pub fn raised_events(&self) -> impl Iterator<Item = &str> {
+        self.rows
+            .iter()
+            .map(String::as_str)
+            .chain(self.refused.as_deref())
+    }
 }
 
 /// The prefix of the datamodel type `link:<alias>` (docs/adr/0111, D1): the
@@ -4006,6 +4029,13 @@ pub const LINK_DIAL_FAILED_SRC: &str = "sce:std/link/dial_failed.scxml";
 
 /// The record an instance's close carries (docs/adr/0111, D3).
 pub const LINK_CLOSED_SRC: &str = "sce:std/link/closed.scxml";
+
+/// The record a refusal of an instance carries (docs/adr/0111, D2), which a
+/// document imports by this name, whether its text does or not, where a link it
+/// imports declares `<sce:refused>`. The record of a link's own refusal event
+/// holds its fields, and beside them the link's `path` and its framer's view
+/// as `header` (`crate::forge::link_rows::type_rows`).
+pub const LINK_REFUSAL_SRC: &str = "sce:std/link/refusal.scxml";
 
 /// Closed-set vocabulary for the cross-document session-FSM role
 /// that a SCXML document declares via the top-level
@@ -6658,34 +6688,53 @@ impl SCXMLModel {
 
     /// The position in [`Self::link_kinds`] of the kind whose handle `event`
     /// carries in its data as `link`: a kind whose handle event it is
-    /// ([`Self::link_opened_by`]), or one of whose rows raises it
-    /// (docs/adr/0111, D1).
+    /// ([`Self::link_opened_by`]), or one whose coupling raises it, for a row
+    /// or for a refusal (docs/adr/0111, D1 and D2).
     pub fn link_carried_by(&self, event: &str) -> Option<usize> {
-        self.link_opened_by(event).or_else(|| {
-            self.link_kinds
-                .iter()
-                .position(|kind| kind.rows.iter().any(|row| row == event))
-        })
+        self.link_opened_by(event)
+            .or_else(|| self.link_raised_by(event))
+    }
+
+    /// The position in [`Self::link_kinds`] of the kind whose coupling raises
+    /// `event` ([`LinkKind::raised_events`]): a row of the link raises it, or
+    /// the link posts its refusals as it (docs/adr/0111, D2). The link's pump
+    /// hands on what it is made of, and the machine's coupling makes its
+    /// record.
+    pub fn link_raised_by(&self, event: &str) -> Option<usize> {
+        self.link_kinds
+            .iter()
+            .position(|kind| kind.raised_events().any(|raised| raised == event))
     }
 
     /// Whether a row of a link kind the document imports raises `event`
-    /// (docs/adr/0111, D1): the link's pump hands it on, and the machine's
-    /// coupling makes its record.
+    /// (docs/adr/0111, D1): the link's pump hands on the value the row
+    /// carries.
     pub fn is_link_row(&self, event: &str) -> bool {
         self.link_kinds
             .iter()
             .any(|kind| kind.rows.iter().any(|row| row == event))
     }
 
+    /// The position in [`Self::link_kinds`] of the kind whose refusals are
+    /// posted as `event` (docs/adr/0111, D2).
+    pub fn link_refused_by(&self, event: &str) -> Option<usize> {
+        self.link_kinds
+            .iter()
+            .position(|kind| kind.refused.as_deref() == Some(event))
+    }
+
     /// Whether `event` is one the link table posts and no other producer may:
-    /// a dial's completion or failure, a kind's `opened` or `closed`, or the
-    /// event of a row of a kind, which carries the handle of the instance it
-    /// came from (docs/adr/0111, D1). None has a typed inject seam.
+    /// a dial's completion or failure, a kind's `opened` or `closed`, or an
+    /// event a kind's coupling raises, for a row or for a refusal, which
+    /// carries the handle of the instance it came from (docs/adr/0111, D1 and
+    /// D2). None has a typed inject seam.
     pub fn is_link_table_event(&self, event: &str) -> bool {
-        if self.link_kinds.iter().any(|kind| {
-            kind.table_events().any(|posted| posted == event)
-                || kind.rows.iter().any(|row| row == event)
-        }) {
+        if self.link_raised_by(event).is_some()
+            || self
+                .link_kinds
+                .iter()
+                .any(|kind| kind.table_events().any(|posted| posted == event))
+        {
             return true;
         }
         self.link_dials().any(|(info, _)| {

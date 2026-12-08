@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A link that names the event its refusals are posted as (docs/adr/0111, D2):
+  behind the three bytes of link_events_frame.scxml, a frame of message id
+  0x01 or 0x11 carries a greeting and one of message id 0x03 a list of items,
+  as link_events_session.scxml reads them, and no row holds for any other
+  frame. Each frame, or value of one, the framer, a row's codec or every row
+  refuses is posted as audited.refused to the machine that imports the link
+  (link_events_auditor.scxml).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_audited" version="1.0">
+  <sce:import as="link_events_frame" src="link_events_frame.scxml" kind="codec"/>
+  <sce:link-class>udp</sce:link-class>
+  <sce:framer ref="link_events_frame"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="1"/>
+  <sce:refused event="audited.refused"/>
+  <sce:import as="link_events_greeting" src="link_events_greeting.scxml" kind="codec"/>
+  <sce:import as="link_events_batch" src="link_events_batch.scxml" kind="codec"/>
+  <sce:events>
+    <sce:inbound event="audited.greeting" when="decoded.msg_id === 0x01"
+                 decode="link_events_greeting">
+      <sce:input name="wide" expr="0"/>
+    </sce:inbound>
+    <sce:inbound event="audited.greeting" when="decoded.msg_id === 0x11"
+                 decode="link_events_greeting">
+      <sce:input name="wide" expr="1"/>
+    </sce:inbound>
+    <sce:inbound event="audited.item" when="decoded.msg_id === 0x03"
+                 decode="link_events_batch" each="items"/>
+  </sce:events>
+</scxml>

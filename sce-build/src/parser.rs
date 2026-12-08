@@ -4265,8 +4265,10 @@ impl SCXMLParser {
         self.parse_sce_host_handles(&root, &mut model, diag_label)?;
         // docs/adr/0111, D1: a document that imports a link imports the records
         // its table is typed by, whether its text does or not, before the
-        // datamodel, whose `link:<alias>` variables are held in one of them.
-        crate::forge::link_dial::derive_imports(&mut model);
+        // datamodel, whose `link:<alias>` variables are held in one of them;
+        // and the record a refusal carries, where a link it imports posts its
+        // refusals (D2).
+        crate::forge::link_dial::derive_imports(&mut model, import_dir.as_deref());
 
         // Parse datamodel
         self.parse_datamodel(&root, &mut model, diag_label)?;
@@ -4596,6 +4598,11 @@ impl SCXMLParser {
             // (docs/adr/0044), and what a schema's enum field is named by in this
             // document (docs/adr/0054).
             model.enum_documents = crate::forge::schema_revision::enum_documents(&model, dir);
+            // docs/adr/0111, D2: the enum of each link's refusal path is the
+            // link's own, held with the enums the document imports, and the
+            // `reason` of each link's refusal event is of the enum document the
+            // standard record imports.
+            crate::forge::link_rows::hold_refusal_enums(&mut model);
             // Each record and union a schema the document imports holds, at any
             // depth, as the document that declares it declares it: what the Mesh
             // check judges two machines' schemas of one event by, field by field

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/link/refusal.scxml - the record the event a link posts its refusals as
+  carries (docs/adr/0111, D2), one for each frame, or value of one, an instance
+  received and its framer, a row's codec or every row refused; its
+  _event.origin is the instance's handle.
+
+  `reason` is why it was refused (sce:std/link/refusal_reason.scxml), `offset`
+  how many bytes of the frame the codec had read when it refused, and `closes`
+  whether the refusal lost where the stream's frames start, so the instance
+  reads nothing more and is closed.
+
+  A machine holds the record with what the link itself adds to it: `link`, the
+  handle of the instance, as each row's record holds it; `path`, which codec of
+  the link refused, or that every row did, a value of the link's own enum
+  `<Link>RefusalPath`; and `header`, the framer's value where the framer read
+  it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="refusal"
+       sce:event-name="link.refused">
+  <sce:import kind="enum" src="sce:std/link/refusal_reason.scxml" as="refusal_reason"/>
+  <datamodel>
+    <data id="reason" sce:type="enum:refusal_reason" sce:direction="in"/>
+    <data id="offset" sce:type="uint32" sce:direction="in"/>
+    <data id="closes" sce:type="bool" sce:direction="in"/>
+  </datamodel>
+</scxml>

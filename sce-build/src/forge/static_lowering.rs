@@ -13224,15 +13224,16 @@ pub fn lower(
             .map(str::to_string),
     );
     // docs/adr/0111, D2: so does the event of each row of a link the document
-    // imports, since the record it carries names the instance it came from,
-    // which the engine holds to the link's table when the machine takes it.
+    // imports, and the one its refusals are posted as, since the record it
+    // carries names the instance it came from, which the engine holds to the
+    // link's table when the machine takes it.
     payload_events.extend(
         model
             .link_kinds
             .iter()
-            .flat_map(|kind| kind.rows.iter())
-            .filter(|event| composed_payloads.contains_key(event.as_str()))
-            .cloned(),
+            .flat_map(crate::model::LinkKind::raised_events)
+            .filter(|event| composed_payloads.contains_key(*event))
+            .map(str::to_string),
     );
     // A payload that is read rides the typed channel, whose struct holds every
     // field its schema declares. An enum field is held there in the machine's

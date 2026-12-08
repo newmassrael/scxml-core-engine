@@ -7650,6 +7650,13 @@
             "string",
             "null"
           ]
+        },
+        "refused": {
+          "description": "The event each frame, or value of one, an instance refuses is posted as (the link's `<sce:refused event>`, docs/adr/0111, D2), if it declares one.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
