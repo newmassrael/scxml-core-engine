@@ -16,6 +16,13 @@
 //! - Each result is written in the order of the numbers, which is the order of
 //!   the keys, so no result is sorted after the search (D2, "A result is
 //!   written whole").
+//! - A table is read in whatever order it walks its entries, the order of the
+//!   puts or the order its type names (docs/adr/0207, D1): the ranking sorts
+//!   the slots it read by the one comparison, and the keys of a table are
+//!   distinct, so neither a number nor an answer depends on that order. A
+//!   result whose type names an order takes each entry at its place in that
+//!   order as it is put (docs/adr/0207, D4), so its walk is the order its type
+//!   names, and one that names none is walked in the order of the numbers.
 //!
 //! It holds the number of the slot of each key, never a copy of it, and
 //! decides nothing: it ranks by the comparison and copies. Nothing is kept
@@ -35,7 +42,7 @@ use core::cmp::Ordering;
 
 use sce_portable_bytes::compare;
 use sce_portable_bytes::{
-    BoundedList, BoundedMap, BoundedSet, ListStorage, MapCursor, MapKey, MapStorage,
+    BoundedList, BoundedMap, BoundedSet, ListStorage, MapCursor, MapKey, MapOrder, MapStorage,
 };
 
 use super::core::{GraphWork, NONE, SETTLED};
@@ -43,9 +50,9 @@ use super::{
     breadth_first, shortest_paths, topological_order, witness_cycle, Arcs, Order, Tree, Walk,
 };
 
-/// A table a graph is declared over (D1): a map or a set, whose entries are
-/// read by the numbers of the slots they are held in. A set's entries carry no
-/// row, `()`.
+/// A table a graph is declared over (D1): a map or a set of any order
+/// (docs/adr/0207, D1), whose entries are read by the numbers of the slots
+/// they are held in. A set's entries carry no row, `()`.
 pub trait GraphTable {
     /// The type of the table's keys.
     type Key: MapKey;
@@ -71,7 +78,8 @@ pub trait GraphTable {
 /// A table a prune removes entries from (D2, "Removal").
 pub trait PrunedTable: GraphTable {
     /// Take the entry held in the slot numbered `slot` out of the table, the
-    /// others keeping their order (docs/adr/0108, D2).
+    /// others keeping their order and their slots (docs/adr/0108, D2;
+    /// docs/adr/0207, D5).
     fn remove_in(&mut self, slot: u32);
 }
 
@@ -79,7 +87,7 @@ pub trait PrunedTable: GraphTable {
 const WRITTEN_DURING_SEARCH: &str =
     "a graph's table was written between its ranking and its search";
 
-impl<K: MapKey, V, const N: usize, S: MapStorage> GraphTable for BoundedMap<K, V, N, S> {
+impl<K: MapKey, V, const N: usize, S: MapStorage, O> GraphTable for BoundedMap<K, V, N, S, O> {
     type Key = K;
     type Row = V;
 
@@ -102,7 +110,9 @@ impl<K: MapKey, V, const N: usize, S: MapStorage> GraphTable for BoundedMap<K, V
     }
 }
 
-impl<K: MapKey, V, const N: usize, S: MapStorage> PrunedTable for BoundedMap<K, V, N, S> {
+impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> PrunedTable
+    for BoundedMap<K, V, N, S, O>
+{
     fn remove_in(&mut self, slot: u32) {
         if let Some(at) = self.position_of_slot(slot) {
             self.remove_at(at);
@@ -110,7 +120,7 @@ impl<K: MapKey, V, const N: usize, S: MapStorage> PrunedTable for BoundedMap<K, 
     }
 }
 
-impl<K: MapKey, const N: usize, S: MapStorage> GraphTable for BoundedSet<K, N, S> {
+impl<K: MapKey, const N: usize, S: MapStorage, O> GraphTable for BoundedSet<K, N, S, O> {
     type Key = K;
     type Row = ();
 
@@ -133,7 +143,9 @@ impl<K: MapKey, const N: usize, S: MapStorage> GraphTable for BoundedSet<K, N, S
     }
 }
 
-impl<K: MapKey, const N: usize, S: MapStorage> PrunedTable for BoundedSet<K, N, S> {
+impl<K: MapKey, const N: usize, S: MapStorage, O: MapOrder<K>> PrunedTable
+    for BoundedSet<K, N, S, O>
+{
     fn remove_in(&mut self, slot: u32) {
         if let Some(at) = self.position_of_slot(slot) {
             self.remove_at(at);
@@ -1019,8 +1031,10 @@ impl<'g, 's, N: GraphTable, E: GraphTable> Ranked<'g, 's, N, E> {
     }
 
     /// The vertices reached, written whole into `out` (`reached`).
-    pub fn write_reached<const R: usize, S: MapStorage>(&self, out: &mut BoundedSet<N::Key, R, S>)
-    where
+    pub fn write_reached<const R: usize, S: MapStorage, O: MapOrder<N::Key>>(
+        &self,
+        out: &mut BoundedSet<N::Key, R, S, O>,
+    ) where
         N::Key: Clone,
     {
         self.tree_searched();
@@ -1033,11 +1047,11 @@ impl<'g, 's, N: GraphTable, E: GraphTable> Ranked<'g, 's, N, E> {
     }
 
     /// A map from each vertex reached to `value` of it, written whole into
-    /// `out` in the order of the keys; a vertex `value` answers `None` for
-    /// is left out.
-    fn write_by_vertex<V, const R: usize, S: MapStorage>(
+    /// `out`, each put in the order of the keys and placed where the order
+    /// of `out` places it; a vertex `value` answers `None` for is left out.
+    fn write_by_vertex<V, const R: usize, S: MapStorage, O: MapOrder<N::Key>>(
         &self,
-        out: &mut BoundedMap<N::Key, V, R, S>,
+        out: &mut BoundedMap<N::Key, V, R, S, O>,
         value: impl Fn(usize) -> Option<V>,
     ) where
         N::Key: Clone,
@@ -1053,8 +1067,10 @@ impl<'g, 's, N: GraphTable, E: GraphTable> Ranked<'g, 's, N, E> {
     }
 
     /// The count of arcs of a least walk to each vertex reached (`hops`).
-    pub fn write_hops<const R: usize, S: MapStorage>(&self, out: &mut BoundedMap<N::Key, u32, R, S>)
-    where
+    pub fn write_hops<const R: usize, S: MapStorage, O: MapOrder<N::Key>>(
+        &self,
+        out: &mut BoundedMap<N::Key, u32, R, S, O>,
+    ) where
         N::Key: Clone,
     {
         self.tree_searched();
@@ -1064,9 +1080,9 @@ impl<'g, 's, N: GraphTable, E: GraphTable> Ranked<'g, 's, N, E> {
 
     /// The least sum of the weights of a walk to each vertex reached
     /// (`distance`).
-    pub fn write_distance<D: Distance, const R: usize, S: MapStorage>(
+    pub fn write_distance<D: Distance, const R: usize, S: MapStorage, O: MapOrder<N::Key>>(
         &self,
-        out: &mut BoundedMap<N::Key, D, R, S>,
+        out: &mut BoundedMap<N::Key, D, R, S, O>,
     ) where
         N::Key: Clone,
     {
@@ -1079,9 +1095,9 @@ impl<'g, 's, N: GraphTable, E: GraphTable> Ranked<'g, 's, N, E> {
     }
 
     /// The parent of each vertex reached that is no root (`parent`).
-    pub fn write_parent<const R: usize, S: MapStorage>(
+    pub fn write_parent<const R: usize, S: MapStorage, O: MapOrder<N::Key>>(
         &self,
-        out: &mut BoundedMap<N::Key, N::Key, R, S>,
+        out: &mut BoundedMap<N::Key, N::Key, R, S, O>,
     ) where
         N::Key: Clone,
     {
@@ -1094,9 +1110,9 @@ impl<'g, 's, N: GraphTable, E: GraphTable> Ranked<'g, 's, N, E> {
 
     /// The key of the entry whose arc each vertex reached that is no root keeps
     /// (`via`).
-    pub fn write_via<const R: usize, S: MapStorage>(
+    pub fn write_via<const R: usize, S: MapStorage, O: MapOrder<N::Key>>(
         &self,
-        out: &mut BoundedMap<N::Key, E::Key, R, S>,
+        out: &mut BoundedMap<N::Key, E::Key, R, S, O>,
     ) where
         N::Key: Clone,
         E::Key: Clone,
@@ -1110,9 +1126,9 @@ impl<'g, 's, N: GraphTable, E: GraphTable> Ranked<'g, 's, N, E> {
 
     /// The vertex after the root on the walk of parents to each vertex reached
     /// that is no root (`first`).
-    pub fn write_first<const R: usize, S: MapStorage>(
+    pub fn write_first<const R: usize, S: MapStorage, O: MapOrder<N::Key>>(
         &self,
-        out: &mut BoundedMap<N::Key, N::Key, R, S>,
+        out: &mut BoundedMap<N::Key, N::Key, R, S, O>,
     ) where
         N::Key: Clone,
     {
@@ -1139,8 +1155,10 @@ impl<'g, 's, N: GraphTable, E: GraphTable> Ranked<'g, 's, N, E> {
     }
 
     /// Each vertex taken and its place in the order (`rank`).
-    pub fn write_rank<const R: usize, S: MapStorage>(&self, out: &mut BoundedMap<N::Key, u32, R, S>)
-    where
+    pub fn write_rank<const R: usize, S: MapStorage, O: MapOrder<N::Key>>(
+        &self,
+        out: &mut BoundedMap<N::Key, u32, R, S, O>,
+    ) where
         N::Key: Clone,
     {
         self.order();
@@ -1231,8 +1249,9 @@ impl Marked<'_> {
 
 /// The removal of D2 from the graph's two tables: the vertices not reached
 /// leave `nodes`, and the entries whose tail and head do not both remain
-/// leave `edges`, the rest keeping their order (docs/adr/0108, D2). How many
-/// vertices it removed.
+/// leave `edges`, the rest keeping their order, of the puts or of the
+/// comparison their type names (docs/adr/0108, D2; docs/adr/0207, D5). How
+/// many vertices it removed.
 pub fn sweep<N: PrunedTable, E: PrunedTable>(
     nodes: &mut N,
     edges: &mut E,
@@ -1266,4 +1285,160 @@ fn sweep_vertices<N: PrunedTable>(nodes: &mut N, marked: &Marked<'_>) -> u32 {
         }
     }
     removed
+}
+
+#[cfg(test)]
+mod tests {
+    use sce_portable_bytes::{
+        BoundedMap, BoundedSet, Inline, MapOrder, MapSeed, PutOrder, PutOutcome,
+    };
+
+    use super::{sweep, GraphScratch, GraphStore, Ranked};
+
+    /// The higher number first (docs/adr/0207, D2): the reverse of the one
+    /// comparison the adapter ranks by, so a table of this order is walked
+    /// neither as the numbers ascend nor as the keys were put.
+    struct HigherFirst;
+
+    impl MapOrder<u32> for HigherFirst {
+        fn before(a: &u32, b: &u32) -> bool {
+            a > b
+        }
+    }
+
+    const SEED: MapSeed = MapSeed::from_halves(0x0165, 0x0207);
+
+    /// The routers of a net, a set of the order `O`.
+    type Routers<O> = BoundedSet<u32, 8, Inline, O>;
+    /// Its links, each from the first router of its row to the second, a map
+    /// of the order `O`.
+    type Links<O> = BoundedMap<u32, (u32, u32), 8, Inline, O>;
+    /// A result keyed by a router, a map of the order `O`.
+    type ByRouter<O> = BoundedMap<u32, u32, 8, Inline, O>;
+    type Keys = heapless::Vec<u32, 8>;
+    type Pairs = heapless::Vec<(u32, u32), 8>;
+
+    /// Six routers and eight links in tables of the order `O`, put in an order
+    /// that neither ascends nor descends: two links from 1 to 3 (12 and 15),
+    /// a link from 2 and one from 3 to 6 (16 and 17), a link between 4 and 5,
+    /// which no walk from 1 reaches, and a link to 9, which is no router.
+    fn net<O: MapOrder<u32>>() -> (Routers<O>, Links<O>) {
+        let mut routers = Routers::<O>::with_seed(SEED);
+        for router in [3, 1, 6, 4, 2, 5] {
+            assert_eq!(routers.put(router), PutOutcome::Inserted);
+        }
+        let mut links = Links::<O>::with_seed(SEED);
+        for (key, ends) in [
+            (15, (1, 3)),
+            (12, (1, 3)),
+            (10, (1, 2)),
+            (17, (3, 6)),
+            (14, (3, 9)),
+            (11, (2, 3)),
+            (16, (2, 6)),
+            (13, (4, 5)),
+        ] {
+            assert_eq!(links.put(key, ends), PutOutcome::Inserted);
+        }
+        (routers, links)
+    }
+
+    fn ranked<'g, 's, O>(
+        routers: &'g Routers<O>,
+        links: &'g Links<O>,
+        scratch: GraphScratch<'s>,
+    ) -> Ranked<'g, 's, Routers<O>, Links<O>> {
+        Ranked::new(
+            routers,
+            links,
+            |_, row, vertex| vertex.of(&row.0),
+            |_, row, vertex| vertex.of(&row.1),
+            |_, _| 0,
+            false,
+            scratch,
+        )
+    }
+
+    fn pairs<O>(map: &ByRouter<O>) -> Pairs {
+        map.iter().map(|(key, value)| (*key, *value)).collect()
+    }
+
+    /// What the statements over [`net`] write from router 1, the tables and
+    /// every result of the order `O`: the walk of each result of a
+    /// breadth-first search, then the count a prune removed and the walk of
+    /// each table after it.
+    struct Written {
+        reached: Keys,
+        hops: Pairs,
+        parent: Pairs,
+        via: Pairs,
+        removed: u32,
+        routers: Keys,
+        links: Keys,
+    }
+
+    fn written<O: MapOrder<u32>>() -> Written {
+        let (mut routers, mut links) = net::<O>();
+        let mut store = GraphStore::<8, 8, 8>::new();
+        let root = [1u32];
+        let mut reached = Routers::<O>::with_seed(SEED);
+        let mut hops = ByRouter::<O>::with_seed(SEED);
+        let mut parent = ByRouter::<O>::with_seed(SEED);
+        let mut via = ByRouter::<O>::with_seed(SEED);
+        {
+            let mut graph = ranked(&routers, &links, store.scratch());
+            graph.breadth_first(root.iter());
+            graph.write_reached(&mut reached);
+            graph.write_hops(&mut hops);
+            graph.write_parent(&mut parent);
+            graph.write_via(&mut via);
+        }
+        let marked = {
+            let mut graph = ranked(&routers, &links, store.scratch());
+            graph.breadth_first(root.iter());
+            graph.into_marks()
+        };
+        let removed = sweep(&mut routers, &mut links, marked);
+        Written {
+            reached: reached.iter().copied().collect(),
+            hops: pairs(&hops),
+            parent: pairs(&parent),
+            via: pairs(&via),
+            removed,
+            routers: routers.iter().copied().collect(),
+            links: links.iter().map(|(key, _)| *key).collect(),
+        }
+    }
+
+    /// docs/adr/0165, "A table or a result whose type names its order": a
+    /// graph over tables whose type names an order (docs/adr/0207) is ranked,
+    /// searched and pruned as one over tables of the put order. The answer is
+    /// the same entries, each tie broken by the least key whatever order the
+    /// tables walk their entries in: the parent of 6 is 2 and its arc 16,
+    /// though a table that walks the higher key first meets 17, from 3,
+    /// before it, and the arc of 3 is 12, not 15. A result is walked in the
+    /// order its own type names, the order of the keys where it names none,
+    /// and a prune leaves each table in its order. Red if the adapter reads a
+    /// table or writes a result of the put order alone, where it does not
+    /// compile, or if a number followed the order its table is walked in.
+    #[test]
+    fn a_graph_over_tables_that_name_an_order_answers_as_over_tables_of_the_put_order() {
+        let put = written::<PutOrder>();
+        assert_eq!(&put.reached[..], &[1u32, 2, 3, 6]);
+        assert_eq!(&put.hops[..], &[(1u32, 0u32), (2, 1), (3, 1), (6, 2)]);
+        assert_eq!(&put.parent[..], &[(2u32, 1u32), (3, 1), (6, 2)]);
+        assert_eq!(&put.via[..], &[(2u32, 10u32), (3, 12), (6, 16)]);
+        assert_eq!(put.removed, 2);
+        assert_eq!(&put.routers[..], &[3u32, 1, 6, 2]);
+        assert_eq!(&put.links[..], &[15u32, 12, 10, 17, 11, 16]);
+
+        let ordered = written::<HigherFirst>();
+        assert_eq!(&ordered.reached[..], &[6u32, 3, 2, 1]);
+        assert_eq!(&ordered.hops[..], &[(6u32, 2u32), (3, 1), (2, 1), (1, 0)]);
+        assert_eq!(&ordered.parent[..], &[(6u32, 2u32), (3, 1), (2, 1)]);
+        assert_eq!(&ordered.via[..], &[(6u32, 16u32), (3, 12), (2, 10)]);
+        assert_eq!(ordered.removed, 2);
+        assert_eq!(&ordered.routers[..], &[6u32, 3, 2, 1]);
+        assert_eq!(&ordered.links[..], &[17u32, 16, 15, 12, 11, 10]);
+    }
 }

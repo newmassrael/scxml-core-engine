@@ -18,6 +18,10 @@
   `docs/formal/Map.tla`; "neither is a step of any record yet" no longer holds. `docs/formal/Compare.tla` is built by
   whichever of D17's step 2a and this record's step 2 lands first, the other citing it, and step 7 comes after D17's
   step 2c.
+- Amended 2026-12-09: a table a graph is declared over, a set of roots and a result may each be a map or a set whose
+  type names its order (ADR 0207), served by the same adapter; the order a table walks its entries in decides no
+  answer, and a result is walked in the order its own type names (section "A table or a result whose type names its
+  order").
 - Date: 2026-11-28 (proposed); 2026-11-29 (accepted).
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: a facility is built on the backends a consumer needs, Rust by
@@ -1021,6 +1025,36 @@ Left, each for the part of this record it waits for:
   `SCE_WIRE_CONTRACTS.md`, which that document does not register yet: step 7;
 - ADR 0151 D10: its own step 7, which has not landed (item 11 there);
 - ADR 0118 D3: that record is proposed and not accepted.
+
+## A table or a result whose type names its order
+
+Decided 2026-12-09, after ADR 0207 gave a map's type the comparison its keys are walked in. A table a graph is declared
+over, a set of roots and a result may each be a map or a set whose type names an order
+(`map<K, T, order:<alias>>[B]`, `set<K, order:<alias>>[B]`). Nothing of D1 to D3 or of D6 changes for it, no code
+refuses it, and Rust serves it through the one adapter, whose view of a table (`GraphTable`, `PrunedTable`) and whose
+writers of a result take a map or a set of any order.
+
+- **The order a table walks its entries in decides no answer.** The adapter reads the slots of a table in the table's
+  own order and then ranks them by the one comparison (D5). The keys of a table are distinct, so the numbers, and with
+  them every label, parent, `via`, rank and cycle, are the same whether the table walks its entries as they were put
+  or as the comparison of its type places them: D2's "nothing reads a key's place in its table's order" holds of both.
+  No search calls the comparison a type names, and a tie is broken by the least key under ADR 0151 D2's comparison,
+  never by the table's.
+- **A result is walked in the order its own type names.** A statement still empties the variable and puts each entry
+  in the ascending order of its keys (D3). A map that names no order then walks them in that order; one that names an
+  order places each put by its comparison (ADR 0207 D4), so its walk is the order its type names. Either way the
+  result's entries and its walk are functions of the graph and of the result's type, which is what D2's last point
+  asks of a result.
+- **A prune keeps the order of what remains**, the order of the puts or the order of the comparison (ADR 0108 D2, ADR
+  0207 D5): it removes an entry by the slot that holds it, and every other entry keeps its slot and its place.
+- **Every other backend** refuses the statements as before (D7): no backend but Rust has an adapter, so none has one
+  to widen.
+- **Tests.** `a_graph_over_tables_that_name_an_order_answers_as_over_tables_of_the_put_order`
+  (`backends/rust/forge-runtime/src/graph/adapter.rs`): the same entries from tables of either order, each tie broken
+  by the least key, each result and each pruned table walked in its own order.
+  `a_graph_over_tables_that_name_their_order_is_generated_over_those_tables`
+  (`sce-build/tests/a_graph_is_declared_over_a_machines_tables.rs`): the document is judged, and the Rust machine
+  holds each table in the type of its order and hands it to the statements where it stands.
 
 ## Sources
 
