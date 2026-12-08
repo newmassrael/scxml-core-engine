@@ -184,7 +184,9 @@ def _read_enrolled(repo_root: Path, configs: str):
 #     by the proofs gate and by no build;
 #   * what `sce-build`'s build script reads: the generator witness (its
 #     WITNESS_FILES, WITNESS_TREES and RUN_TIME_TREE, in
-#     sce-build/src/generator_witness.rs, which the script digests and embeds);
+#     sce-build/src/generator_witness.rs, which the script digests and embeds).
+#     The schemas it embeds beside the template tree (RUN_TIME_SCHEMAS) are
+#     read and select nothing: "What a build reads that does not select it";
 # `MAIN_TREE_CONFIGURE` is the CMake half: what the root CMakeLists.txt
 # configures for every tree. A subdirectory a gate turns on with an option of
 # its own (`tests/`, the examples, the Python bindings) stays in its `extra`.
@@ -283,6 +285,65 @@ def generator_witness_globs(repo_root: Path) -> list[str]:
     if found:
         globs.append(f"{found.group(1)}/**")
     return globs
+
+
+_RUN_TIME_SCHEMAS = re.compile(
+    r"pub const RUN_TIME_SCHEMAS:\s*&\[&str\]\s*=\s*&\[(.*?)\];", re.S)
+# A member of a Rust list of strings: a literal, or the name of a constant.
+_RUST_STR_OR_CONST = re.compile(r'"([^"]+)"|\b([A-Za-z_][A-Za-z0-9_]*)\b')
+# The file an XML Schema document loads beside itself: the `schemaLocation`
+# of an `import`, `include` or `redefine` element, relative to the document.
+_SCHEMA_LOCATION = re.compile(
+    r'<(?:[A-Za-z_][\w.-]*:)?(?:import|include|redefine)\b[^>]*?'
+    r'\bschemaLocation\s*=\s*"([^"]+)"', re.S)
+
+
+def generator_run_time_schemas(repo_root: Path) -> list[str]:
+    """The schemas a run of the generator validates a document against, as
+    paths: `RUN_TIME_SCHEMAS` of GENERATOR_WITNESS, the one place they are
+    written. `sce-build`'s build script embeds each, and a run in this
+    checkout reads each from it (see "What a build reads that does not select
+    it").
+
+    A member is written there as a path or as the name of a constant of the
+    same file that holds one (`FORGE_SCHEMA`). A name no constant gives stays
+    as it is written, which names no file, so the self-test's
+    `a-gate-that-runs-the-generator-is-keyed-on-the-schemas-a-run-reads`
+    refuses it and no member is lost in silence.
+    """
+    try:
+        text = (repo_root / GENERATOR_WITNESS).read_text(encoding="utf-8")
+    except OSError:
+        return []
+    found = _RUN_TIME_SCHEMAS.search(text)
+    if not found:
+        return []
+    schemas: list[str] = []
+    for literal, name in _RUST_STR_OR_CONST.findall(
+            re.sub(r"//[^\n]*", "", found.group(1))):
+        if literal:
+            schemas.append(literal)
+            continue
+        value = re.search(r"\bconst\s+" + name + r'\s*:\s*&str\s*=\s*"([^"]+)"\s*;',
+                          text)
+        schemas.append(value.group(1) if value else name)
+    return list(dict.fromkeys(schemas))
+
+
+def schema_imports(repo_root: Path, schema: str) -> list[str]:
+    """The files the XML Schema document `schema` loads beside itself, as
+    paths from the repository root: each `schemaLocation` of an `import`,
+    `include` or `redefine` it holds outside a comment, read against its
+    directory as libxml2 reads it. A validator that reads `schema` reads
+    these too. Empty for a document that cannot be read."""
+    try:
+        text = (repo_root / schema).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    here = posixpath.dirname(schema)
+    return list(dict.fromkeys(posixpath.normpath(posixpath.join(here, location))
+                              for location in _SCHEMA_LOCATION.findall(text)))
 
 
 def cargo_build_targets(repo_root: Path, crate: str):
@@ -550,6 +611,28 @@ def built_inputs(repo_root: Path, name: str) -> list[str]:
 # `forge-c11` and `forge-cpp` read every member's manifest and target roots,
 # their `tests/` and `examples/` listings, and every file of `sce-build`, of
 # which the triggers named only what the generator compiles.
+#
+# A build of the generator crate has one more such read, and it is the
+# generator's own and not cargo's: the schemas a run validates a document
+# against (`RUN_TIME_SCHEMAS` in sce-build/src/generator_witness.rs, read out
+# of it by `generator_run_time_schemas`). The crate's build script reads each
+# one twice, to copy it where the library compiles it in and to fold it into
+# the run-time digest, and has cargo watch it; and a run of the generator in
+# this checkout reads the files themselves, the forge schema and the
+# extension schema it imports (`forge::xsd_validator`). The witness leaves
+# them out for the reason it leaves the template tree out: a schema is an
+# input of each generation that is validated against it, never of the
+# generator, whose build passes whatever a schema says. So each joins the key
+# of a gate that names a build of the crate, and through that gate the key of
+# every unit that runs it to obtain the generator, and joins no trigger: what
+# a schema's edit selects stays what each gate's own trigger says. One a
+# source also compiles in by path is a trigger already (`rust_module_closure`)
+# and is left out here, as every read the trigger half gives is.
+# Measured 2026-12-08 on the landing queue (bx 5122f731): `codegen-build`
+# read `schemas/sce-forge.xsd`, which its inputs did not name, so its run in a
+# copy of them gave no verdict and it ran again in the whole tree. The build
+# script has read the schemas since 2026-11-29, after the reads above were
+# measured.
 _CARGO_ANY_DEP_TABLE = re.compile(
     r"^\[(?:target\.[^\]]+\.)?(?:dependencies|build-dependencies|dev-dependencies)"
     r"(?:\.[A-Za-z0-9_-]+)?\]\s*$")
@@ -627,10 +710,12 @@ _READS_CACHE: dict[tuple[str, str], list[str]] = {}
 def built_reads(repo_root: Path, name: str) -> list[str]:
     """What a gate that `builds` `name` reads for it beyond `built_inputs`:
     the workspace's load (`cargo_package_load_reads` of every package cargo
-    loads) for a build as members of this workspace, and the whole of each
-    crate the build compiles that has a build script. A pattern `built_inputs`
-    or a wider one here already gives is left out. Empty for a build cargo does
-    not run. See "What a build reads that does not select it"."""
+    loads) for a build as members of this workspace, the whole of each crate
+    the build compiles that has a build script, and, for a build that compiles
+    the generator crate, the schemas a run of the generator reads
+    (`generator_run_time_schemas`). A pattern `built_inputs` or a wider one
+    here already gives is left out. Empty for a build cargo does not run. See
+    "What a build reads that does not select it"."""
     key = (str(repo_root.resolve()), name)
     if key not in _READS_CACHE:
         _, crates, in_workspace = BUILT_INPUTS[name]
@@ -639,9 +724,12 @@ def built_reads(repo_root: Path, name: str) -> list[str]:
             if in_workspace:
                 for package in cargo_loaded_packages(repo_root):
                     reads.extend(cargo_package_load_reads(repo_root, package))
-            for crate in cargo_build_closure(repo_root, crates):
+            closure = cargo_build_closure(repo_root, crates)
+            for crate in closure:
                 if cargo_build_targets(repo_root, crate)[0] is not None:
                     reads.append(f"{crate}/**")
+            if "sce-build" in closure:
+                reads.extend(generator_run_time_schemas(repo_root))
         built = built_inputs(repo_root, name)
         trees = [g for g in built + reads if g.endswith("/**")]
         # A listing is given by a tree that holds the directory's entries,
