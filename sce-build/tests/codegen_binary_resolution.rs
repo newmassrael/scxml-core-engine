@@ -621,7 +621,10 @@ fn the_python_locator_refuses_a_generator_not_built_from_its_checkout() {
 /// `verify-generator --root <checkout>` after `:buildSceCodegen`, and so fails
 /// the build on any answer but yes. A task that depended on `:buildSceCodegen`
 /// alone would generate with a downloaded artifact of another revision
-/// unasked. Read rather than run: Gradle is not run by this suite.
+/// unasked. The task is of a type whose binary is a declared input file and
+/// whose skip is its own predicate over that property, the form the
+/// configuration cache stores, never a value of the script captured in a
+/// closure. Read rather than run: Gradle is not run by this suite.
 #[test]
 fn every_gradle_generation_runs_a_generator_held_to_the_checkout() {
     let root = repo_root();
@@ -631,24 +634,45 @@ fn every_gradle_generation_runs_a_generator_held_to_the_checkout() {
     };
 
     let root_build = read("build.gradle.kts");
-    let verify = root_build
-        .split_once("tasks.register<Exec>(\"verifySceCodegen\") {")
+    let task_type = root_build
+        .split_once("abstract class VerifySceCodegen : DefaultTask() {")
         .and_then(|(_, after)| after.split_once("\n}"))
-        .expect("build.gradle.kts registers `verifySceCodegen`")
+        .expect("build.gradle.kts declares the task type `VerifySceCodegen`")
+        .0;
+    for needle in [
+        "@get:InputFile",
+        "abstract val codegen: RegularFileProperty",
+        "abstract val execOperations: ExecOperations",
+        "onlyIf(",
+        "codegen.get().asFile.isFile",
+        "\"verify-generator\", \"--root\", checkout.get()",
+        "if (result.exitValue != 0)",
+        "throw GradleException(",
+    ] {
+        assert!(
+            task_type.contains(needle),
+            "`VerifySceCodegen` no longer has {needle}:\n{task_type}"
+        );
+    }
+    let registered = root_build
+        .split_once("tasks.register<VerifySceCodegen>(\"verifySceCodegen\") {")
+        .and_then(|(_, after)| after.split_once("\n}"))
+        .expect("build.gradle.kts registers `verifySceCodegen` of its type")
         .0;
     for needle in [
         "dependsOn(\"buildSceCodegen\")",
-        "file(sceCodegenRelative)",
-        "\"verify-generator\", \"--root\", rootProject.projectDir.absolutePath",
+        "codegen.set(rootProject.layout.projectDirectory.file(sceCodegenRelative))",
+        "checkout.set(rootProject.projectDir.absolutePath)",
     ] {
         assert!(
-            verify.contains(needle),
-            "`verifySceCodegen` no longer has {needle}:\n{verify}"
+            registered.contains(needle),
+            "`verifySceCodegen` is no longer registered with {needle}:\n{registered}"
         );
     }
     assert!(
-        !verify.contains("isIgnoreExitValue"),
-        "`verifySceCodegen` must fail on the generator's refusal"
+        !registered.contains("onlyIf"),
+        "the registration captures a value of the script in a predicate, which the \
+         configuration cache refuses; the skip is the task type's own"
     );
 
     let mut generating = 0;

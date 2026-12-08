@@ -1,6 +1,20 @@
 // Root build file — intentionally minimal. Kotlin allWarningsAsErrors is
 // configured per-module via kotlin { compilerOptions { } } blocks.
 
+import java.io.ByteArrayOutputStream
+import javax.inject.Inject
+import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+import org.gradle.api.tasks.UntrackedTask
+import org.gradle.process.ExecOperations
+
 // The one task that builds `sce-codegen` from this checkout's sources, for
 // every module that generates with it. A module depends on `:verifySceCodegen`
 // below, which depends on this, rather than registering its own, so two modules
@@ -54,16 +68,51 @@ tasks.register<Exec>("buildSceCodegen") {
 //
 // It asks the binary the modules run (`sceCodegenRelative`), and is skipped
 // only when there is none, where a module either degrades to the committed
-// trees or reports the missing binary itself. It declares no output, so it asks
-// on every run; the answer reads the sources, which Gradle does not track. The
-// binary's path is copied into a local first, as the cargo check above is
-// inlined, so `onlyIf` holds no reference to the script.
-tasks.register<Exec>("verifySceCodegen") {
+// trees or reports the missing binary itself. It is untracked, so it asks on
+// every run: the answer reads the generator's sources, which Gradle does not
+// track. The binary is a declared input file and the skip is the task's own
+// predicate over that property, the form the configuration cache stores (a
+// task's state, never a script's value captured in a closure).
+@UntrackedTask(because = "the answer reads the generator's sources, which Gradle does not track")
+abstract class VerifySceCodegen : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.ABSOLUTE)
+    abstract val codegen: RegularFileProperty
+
+    @get:Input
+    abstract val checkout: Property<String>
+
+    @get:Inject
+    abstract val execOperations: ExecOperations
+
+    init {
+        onlyIf("the generator the modules run exists") { codegen.get().asFile.isFile }
+    }
+
+    @TaskAction
+    fun verify() {
+        val program = codegen.get().asFile
+        val answer = ByteArrayOutputStream()
+        val result = execOperations.exec {
+            commandLine(program.absolutePath, "verify-generator", "--root", checkout.get())
+            errorOutput = answer
+            isIgnoreExitValue = true
+        }
+        if (result.exitValue != 0) {
+            throw GradleException(
+                "${program.absolutePath} is not the generator of ${checkout.get()}: the code it " +
+                    "would write is not the code this checkout's runtimes are written for. It " +
+                    "answered:\n${answer.toString().trim()}\nBuild the generator of that " +
+                    "checkout: `cargo build --bin sce-codegen --features cli -p sce-build`",
+            )
+        }
+    }
+}
+
+tasks.register<VerifySceCodegen>("verifySceCodegen") {
     group = "code generation"
     description = "Refuse an sce-codegen that was not built from this checkout's sources"
     dependsOn("buildSceCodegen")
-    val binary = rootProject.layout.projectDirectory.file(sceCodegenRelative).asFile
-    workingDir = rootProject.projectDir
-    commandLine(binary.absolutePath, "verify-generator", "--root", rootProject.projectDir.absolutePath)
-    onlyIf { binary.isFile }
+    codegen.set(rootProject.layout.projectDirectory.file(sceCodegenRelative))
+    checkout.set(rootProject.projectDir.absolutePath)
 }
