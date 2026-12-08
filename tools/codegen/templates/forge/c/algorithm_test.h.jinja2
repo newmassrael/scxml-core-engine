@@ -17,7 +17,10 @@
    algorithm returns, and a text it builds in a text buffer, are written into
    the caller's `<fn>_bytes_t` / `<fn>_text_t` (`destination`), a text it
    returns otherwise is a pointer, and either is compared by whether it was
-   written, then length, then byte.
+   written, then length, then byte. A byte string returned with no
+   `may-fail` has every append proven within its capacity (SCE_FORGE.md
+   §4.12): its call returns `void` (`answers_nothing`), and the row compares
+   it by length, then byte.
 
    A failed row is reported through `sce/forge/test_vector.h`, the log
    seam the codec sidecar reports through too, labelled by the
@@ -97,7 +100,11 @@ static inline int test_vector_{{ name }}(void) {
 {% if may_fail %}
         sce_forge_algorithm_failure_t failure = { false, SCE_FORGE_ALGORITHM_OVERFLOW };
 {% endif %}
+{% if answers_nothing %}
+        {{ primary_symbol }}({{ tv.args }}{% if tv.args %}, {% endif %}&actual);
+{% else %}
         const bool ok = {{ primary_symbol }}({{ tv.args }}{% if tv.args %}, {% endif %}&actual{% if may_fail %}, &failure{% endif %});
+{% endif %}
 {% elif may_fail %}
         /* SCE_FORGE.md §3.4.1: a row expects a value, so a failure fails it. */
         const {{ primary_symbol }}_result_t result = {{ call }};
@@ -111,7 +118,11 @@ static inline int test_vector_{{ name }}(void) {
         {{ tv.expected_decl }}
 {% endif %}
         const size_t expected_len = {{ tv.expected_len }}u;
+{% if answers_nothing %}
+        bool same = (size_t)actual.len == expected_len;
+{% else %}
         bool same = ok{% if destination %} && (size_t)actual.len == expected_len{% endif %};
+{% endif %}
 {% if tv.expected_len > 0 %}
         for (size_t k = 0; same && k < expected_len; ++k) {
             same = {% if not destination %}actual[k]{% elif return_kind == "bytes" %}actual.bytes[k]{% else %}actual.text[k]{% endif %} == expected[k];
@@ -122,6 +133,11 @@ static inline int test_vector_{{ name }}(void) {
 {% endif %}
         if (!same) {
             sce_text_writer_t _report = sce_forge_test_vector_line(_line, sizeof _line, {{ tv.source_line }}u);
+{% if answers_nothing %}
+            SCE_TEXT_PUT_LITERAL(&_report, "returned another value than the row's ");
+            sce_text_put_u64(&_report, (uint64_t)expected_len);
+            SCE_TEXT_PUT_LITERAL(&_report, " bytes");
+{% else %}
             if (!ok) {
 {% if may_fail %}
                 SCE_TEXT_PUT_LITERAL(&_report, "failed with ");
@@ -136,6 +152,7 @@ static inline int test_vector_{{ name }}(void) {
                 sce_text_put_u64(&_report, (uint64_t)expected_len);
                 SCE_TEXT_PUT_LITERAL(&_report, " bytes");
             }
+{% endif %}
             sce_forge_test_vector_failed("{{ primary_symbol }}", &_report);
             ++failures;
         }

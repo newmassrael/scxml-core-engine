@@ -57375,6 +57375,15 @@ fn render_algorithm_test_vector_sidecar(
     // SCE_FORGE.md §3.4.1: a `may-fail` algorithm hands its value back
     // through the failure channel, and a vector's row expects a value.
     ctx.insert("may_fail".into(), m.signature.may_fail.into());
+    // A byte string returned with no `may-fail` has every append of its body
+    // proven within its capacity (SCE_FORGE.md §4.12): the Rust and the C11
+    // unit answer nothing, so a row calls them with no answer to read.
+    ctx.insert(
+        "answers_nothing".into(),
+        (matches!(lang, Language::Rust | Language::C11)
+            && crate::forge::int_ranges::appends_are_proven(m.signature.may_fail, Some(returned)))
+        .into(),
+    );
     ctx.insert("destination".into(), c11_destination.is_some().into());
     ctx.insert(
         "destination_type".into(),

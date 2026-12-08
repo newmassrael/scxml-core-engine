@@ -14118,6 +14118,74 @@ fn forge_c11_algorithm_cobs_encode_test_vector_sidecar_writes_into_a_destination
     assert!(!text.contains("memcpy"), "a row copies no bytes:\n{text}");
 }
 
+/// A byte string returned with no `may-fail` has every append proven within
+/// its capacity, so its Rust unit answers nothing and its C11 unit returns
+/// `void` (SCE_FORGE.md §4.12): a row calls it with no answer to read and
+/// judges the destination it wrote. Turns red if either sidecar reads an
+/// answer of the call, which its unit does not give.
+#[test]
+fn forge_algorithm_proven_bytes_test_vector_sidecar_reads_no_answer() {
+    use sce_build::generator::Language;
+    let document = vector_document(
+        r#"<sce:param name="b0" type="uint8"/>
+    <sce:param name="bs" type="uint8"/>"#,
+        r#"<sce:return type="bytes[8]"/>"#,
+        r#"<sce:var name="out" type="bytes[8]"/>
+    <sce:append target="out" expr="b0"/>
+    <sce:append target="out" expr="bs"/>
+    <sce:return expr="out"/>"#,
+        r#"<sce:test-vector value="0709">
+    <sce:given param="b0" value="7"/>
+    <sce:given param="bs" value="9"/>
+  </sce:test-vector>"#,
+    );
+    let sidecar = |language: Language| {
+        sce_build::compile_forge_with_imports(
+            &document,
+            sce_build::DocumentLabel::symmetric("vector_oracle"),
+            language,
+            &resource_dir(),
+            &golden_options(language),
+        )
+        .unwrap_or_else(|e| panic!("Forge codegen failed for vector_oracle ({language:?}): {e}"))
+        .files
+        .into_iter()
+        .find(|(name, _)| name.contains("_test."))
+        .map(|(_, text)| text)
+        .unwrap_or_else(|| panic!("vector_oracle ({language:?}) wrote no test-vector sidecar"))
+    };
+    let rust = sidecar(Language::Rust);
+    for wanted in [
+        "<::sce_forge_runtime::portable::Inline as ::sce_forge_runtime::portable::ListStorage>::empty_list()",
+        "&mut out);\n        out\n    };",
+        "let expected: &[u8] = &[0x07u8, 0x09u8];",
+        "actual.as_slice(), expected,",
+    ] {
+        assert!(rust.contains(wanted), "missing `{wanted}`:\n{rust}");
+    }
+    for unwanted in [".map(|()| out)", "unwrap_or_else"] {
+        assert!(
+            !rust.contains(unwanted),
+            "the call answers nothing, so `{unwanted}` reads no answer:\n{rust}"
+        );
+    }
+    let c11 = sidecar(Language::C11);
+    for wanted in [
+        "_bytes_t actual;",
+        "&actual);",
+        "bool same = (size_t)actual.len == expected_len;",
+        "actual.bytes[k] == expected[k]",
+    ] {
+        assert!(c11.contains(wanted), "missing `{wanted}`:\n{c11}");
+    }
+    for unwanted in ["const bool ok", "!ok", "the destination refused the value"] {
+        assert!(
+            !c11.contains(unwanted),
+            "the call returns void, so `{unwanted}` reads no answer:\n{c11}"
+        );
+    }
+}
+
 /// A text an algorithm builds in a text buffer is a row's value as written:
 /// Rust compares it with the `Inline` text it wrote, and C11 with the
 /// `_text_t` destination, a `may-fail` row failing on the failure the unit
