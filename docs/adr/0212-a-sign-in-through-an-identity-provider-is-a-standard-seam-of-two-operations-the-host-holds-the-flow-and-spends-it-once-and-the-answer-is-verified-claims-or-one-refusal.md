@@ -10,7 +10,9 @@
   of a count: what an authentication must be is the document's rule and no rule of the host's configuration. `begin`
   is given the maximum age and the context classes the document asks for, either of which it may leave out;
   `finish` judges the token against what its flow asked and against nothing else, and answers when and in which
-  class the person was authenticated (D2 to D6, D8).
+  class the person was authenticated (D2 to D6, D8). The marks of the record reach the completion of the call (ADR
+  0170, "Amended 2026-12-08: the completion of a call keeps the marks of the record it carries"), so a `<log>` that
+  reads a personal claim of the completion writes its marker (D4), and order step 8 is done.
 - Requested by: sce-licensing claim 28 (a sign-in through an identity provider), which blocks the single sign-on an
   account may require of its staff. Its documents decide everything around the sign-in (which account requires it,
   which issuer an account trusts, which domains it admits, that a user is made on first sign-in or refused) and
@@ -21,8 +23,8 @@
   and 9; docs/SCE_ACCEPTED_SUBSET.md section 2.12; docs/SCE_CODEC_CONSUMER_MIGRATION.md.
 - Depends on: ADR 0170 (D1, D2, D5 and D8; "Amended in order step 5", items 1 and 10; "Amended 2026-12-07: the
   frame is stated"; "Amended 2026-12-07: the host features are standard seams"; "Amended 2026-12-08: a seam takes a
-  value that may be absent and a list of a count"), ADR 0172 (the two clocks of a machine), ADR 0109 D14 (the marks
-  of a schema).
+  value that may be absent and a list of a count"; "Amended 2026-12-08: the completion of a call keeps the marks of
+  the record it carries"), ADR 0172 (the two clocks of a machine), ADR 0109 D14 (the marks of a schema).
 - Related: ADR 0197 (a shared seam is linearizable to its contract), ADR 0178 D6 (the simulated world of a seam), ADR
   0169 D10 and D11 (what a formal judge reads of a deployment), ADR 0111 (the build entry a consumer generates by).
 
@@ -224,10 +226,15 @@ replay.
   most 254 bytes (RFC 5321, section 4.5.3.1, as corrected).
 - **The subject, the email and the name are marked `personal`** (ADR 0109 D14) in the record's schema: a durable
   log writes a personal value as its keyed digest, so that equal values correlate and none is read. The mark is what
-  a host and a document that takes the record as a schema read. The completion of a call of a seam carries the
-  record field by field, and the fields of the record the build derives for it carry no mark today, so a statechart
-  that writes `_event.data.subject` to a log writes it in clear; order step 8 carries the marks across. Until then
-  the rule is the consumer's to keep: none of the three in a log.
+  a host and a document that takes the record as a schema read, and it reaches the completion of the call: the
+  record the build derives for `done.invoke.<id>` takes each field's mark with its type (ADR 0170, "Amended
+  2026-12-08: the completion of a call keeps the marks of the record it carries"), so `_event.data.subject`,
+  `_event.data.email` and `_event.data.name` are personal values wherever a mark is judged, and a `<log>` of one,
+  or of a value computed from one, writes `sce-personal` in its place. The mark is the field's and not the value's:
+  one carried into a place of no mark, as `<assign location="who" expr="_event.data.subject"/>` carries the subject
+  into a text variable, is no longer marked there (docs/SCE_ACCEPTED_SUBSET.md, section 2.15, "What a `<log>`
+  shows"), so a document that keeps a claim keeps it out of a log or holds it in a record whose schema marks it. The
+  class and the time of an authentication carry no mark: they say how a person signed in and not who.
 - **What the token says of the authentication is answered as the token says it.** `auth_time_ms` and `acr` are
   absent where the token carries no such claim, which OpenID Connect allows of both (Core 1.0, section 2: `acr` is
   optional, and `auth_time` is required only of a request that carried `max_age`); an empty text and a zero would
@@ -628,10 +635,10 @@ seam. No diagnostic code is added and no schema or wire surface changes.
 7. **C11 and C++ callers.** Done for every seam by ADR 0170's amendments for a C11 and a C++ machine that calls a
    seam; this seam adds nothing to them. No test of this tree generates a C11 or a C++ statechart that calls
    `identity`: the worked example is Rust's, and a second lane's is a step of its own.
-8. **The marks of a record reach the completion of a call.** The record the build derives for the completion of a
-   call of a seam takes each field's `sce:sensitivity` from the schema of the record the operation answers, for every
-   standard seam at once (`sce:std/crypto/random_drawn.scxml` marks its bytes secret the same way), so that what ADR
-   0109 D14 says of a marked field holds of `_event.data` too.
+8. **The marks of a record reach the completion of a call.** Done, for every standard seam at once, by ADR 0170,
+   "Amended 2026-12-08: the completion of a call keeps the marks of the record it carries": the record the build
+   derives for the completion takes each field's `sce:sensitivity` from the schema of the record the operation
+   answers, so what ADR 0109 D14 says of a marked field holds of `_event.data` too (D4).
 9. **What the document asks of the authentication.** The amendment of 2026-12-08: `begin` takes `max_age_s` and
    `acr`, the world keeps them with the flow and `verify` holds the token to them, `finish` answers `auth_time_ms`
    and `acr`, and the worked example asks for both and has a test for each way an authentication fails what was

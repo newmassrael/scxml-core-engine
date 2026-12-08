@@ -3655,7 +3655,8 @@ any class will do) and
 `subject`, `email`, `email_verified`, `name`, `issued_ms`,
 `multi_factor`, `auth_time_ms` (an `optional<int64>`) and `acr` (an
 `optional<string[256]>`), every claim empty, false, zero or absent unless
-the outcome is `verified`. No grammar, diagnostic
+the outcome is `verified`; `subject`, `email` and `name` are personal
+values there, as the record marks them. No grammar, diagnostic
 or lane is added: the call is a call of a seam as above.
 
 An `<invoke>` whose `type` names no processor this platform
