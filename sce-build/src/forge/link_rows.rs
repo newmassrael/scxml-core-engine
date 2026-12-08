@@ -1125,6 +1125,9 @@ fn link_opened(
         event.to_string(),
         format!("sce:link-opened#{}#{event}", link.name),
         fields,
+        // The standard record of an open declares no mark, and the field
+        // beside its own is the build's.
+        &crate::forge::sensitivity::FieldMarks::new(),
         scope,
     );
     Ok(LinkOpened {
@@ -1171,6 +1174,9 @@ fn link_signal(link: &LinkModel, event: &str, standard: &Standard<'_>) -> Result
         event.to_string(),
         format!("sce:link-backpressure#{}#{event}", link.name),
         fields,
+        // The standard record of a signal declares no mark, and the handle
+        // beside its fields is the build's.
+        &crate::forge::sensitivity::FieldMarks::new(),
         scope,
     ))
 }
@@ -1239,6 +1245,10 @@ fn link_refusal(
         event.to_string(),
         format!("sce:link-refusal#{}#{event}", link.name),
         fields,
+        // The standard record of a refusal declares no mark, and the handle,
+        // the path and the framer's view beside its fields are the build's
+        // and a codec's.
+        &crate::forge::sensitivity::FieldMarks::new(),
         scope,
     );
     Ok(LinkRefusal {
