@@ -44,22 +44,18 @@
   <sce:body>
     <sce:require cond="restored &gt;= 0"/>
     <sce:var name="next" type="int64" init="restored"/>
-    <sce:var name="i" type="uint32" init="0"/>
-    <sce:while cond="i &lt; len(held)">
-      <sce:require cond="held[i] &gt;= 0"/>
-      <sce:if cond="held[i] &gt; next">
-        <sce:assign target="next" expr="held[i]"/>
+    <sce:foreach item="heldId" in="held">
+      <sce:require cond="heldId &gt;= 0"/>
+      <sce:if cond="heldId &gt; next">
+        <sce:assign target="next" expr="heldId"/>
       </sce:if>
-      <sce:assign target="i" expr="i + 1"/>
-    </sce:while>
-    <sce:assign target="i" expr="0"/>
-    <sce:while cond="i &lt; len(cursors)">
-      <sce:require cond="cursors[i] &gt;= 0"/>
-      <sce:if cond="cursors[i] &gt; next">
-        <sce:assign target="next" expr="cursors[i]"/>
+    </sce:foreach>
+    <sce:foreach item="cursor" in="cursors">
+      <sce:require cond="cursor &gt;= 0"/>
+      <sce:if cond="cursor &gt; next">
+        <sce:assign target="next" expr="cursor"/>
       </sce:if>
-      <sce:assign target="i" expr="i + 1"/>
-    </sce:while>
+    </sce:foreach>
     <sce:require cond="next &lt; 9223372036854775807"/>
     <sce:return expr="next"/>
   </sce:body>
