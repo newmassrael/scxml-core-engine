@@ -1,7 +1,7 @@
 # nostd-codec-frame
 
-The stack frame of a codec's lent `decode_into`, and of a reply's encode, on `thumbv7em-none-eabihf`, read on a
-stable toolchain.
+The stack frame of a codec's lent `decode_into`, and of a reply's encode from a value and from a byte string its
+sender walks, on `thumbv7em-none-eabihf`, read on a stable toolchain.
 
 `scripts/codec_frame_probe.sh` stages the committed goldens of four codecs and the codecs they hold from
 `tests/forge/expected/` into `src/`, builds this staticlib at a bare-metal client's profile (`opt-level = "s"`,
@@ -18,6 +18,7 @@ length of a list is this crate's number: `SCE_CODEC_FRAME_<SHAPE>_LIST` is a sym
 | `sce_codec_frame_paired_decode_into` | `codec_repeat_unconditional_count` | two lists of one count (R5) |
 | `sce_codec_frame_reply_decode_into` | `codec_zenoh_response` | a lent reply decode: a variant whose arm holds a body with a chain and a variant |
 | `sce_codec_frame_reply_encode` | `codec_zenoh_response` | the encode of that value, read by reference into a `SliceSink` |
+| `sce_codec_frame_reply_walked_encode` | `codec_zenoh_ext_entry` | the encode of an extension entry of a reply whose byte body its sender walks (`FrameRun::walked` over a chain of chunks, docs/adr/0204), by the byte-body arm's own entry into a `SliceSink` |
 | `sce_codec_frame_maybe_fill` | `codec_zenoh_response` | an empty gated chain of one entry or more installed where none is held (`Maybe::get_or_insert_with(Unfilled::unfilled)`), as a read installs one before it fills it |
 | `sce_codec_frame_maybe_insert` | `codec_zenoh_response` | a gated list replaced by an empty one (`Maybe::insert`), as a projection writes one |
 | `sce_codec_frame_maybe_set` | `codec_zenoh_response` | the same through `Maybe::set` |
@@ -29,6 +30,14 @@ response's chains have no bound in the protocol, so `Inline` holds none, and the
 response's own, so a frame that holds the arm or the whole value is refused by `SCE_CODEC_FRAME_REPLY_LIST`. The
 value is the caller's in both reply entry points, behind a pointer, so the frames hold only what the code keeps
 (docs/adr/0077 §7, note of 2026-11-05).
+
+An encode writes a byte string from a run its sender may walk, through a `&dyn RunWalk`, a call the disassembly
+names no callee for. The runtime makes that call in one function, `sce_forge_runtime::bounded::write_walked`, and
+the script states what it reaches to the reader (`--dyn`): every `RunWalk::each` of the image, and from each the
+closure of `write_walked` that writes a slice. This crate's `Chained`, a chain of `Chunk`s, is the walker of the
+image, so both encodes are read to a worst-case stack with no allowance for an unknown callee, and
+`sce_codec_frame_reply_walked_encode` is the path that runs through it (docs/adr/0204, decision 8). Its frames are
+held below `SCE_CODEC_FRAME_REPLY_LIST`, the list of the reply the entry is one of.
 
 Two more entry points are read for the calls they reach, not for their frames:
 

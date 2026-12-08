@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
-//! The MCU frame instrument of a codec's lent decode, and of a reply's encode.
+//! The MCU frame instrument of a codec's lent decode, and of a reply's encode,
+//! from a value and from a byte string its sender walks.
 //!
 //! Each entry point below calls the lent `decode_into`, or the `encode`, of one
 //! committed codec golden, so that code exists in an object for the target and
@@ -32,6 +33,16 @@
 //! it, and `insert` and `set`. A write that took the list through its own
 //! frame, on the way in or out, holds a whole list there.
 //!
+//! One more encodes an extension entry of a reply whose byte body its sender
+//! walks (`reply`, `walked_encode`): the attachment of a cached sample, held
+//! in a chain of chunks and lent as `FrameRun::walked` (docs/adr/0204). The
+//! encode calls through the walker in one function of the runtime, and this
+//! crate's walker, [`Chained`], is the implementation that call reaches in
+//! the image, so the script states the call and reads the stack below it:
+//! the write's own frames, the walker's and the write of each slice it
+//! hands. A frame of that chain is held to the reply's list, as the other
+//! encode's are.
+//!
 //! Two more entry points take a lent value into an owned one
 //! (`try_into_owned_in`), the chain codec's and the paired one's, and are read
 //! for the calls they reach rather than for their frames: the projection walks
@@ -51,8 +62,8 @@ use core::ffi::c_void;
 use core::mem::size_of;
 
 use sce_forge_runtime::codec::{
-    Bounded, CodecError, Copying, HoldsBytes, HoldsList, Lent, Maybe, SceBytes, SceCursor,
-    SliceSink, Unfilled,
+    Bounded, CodecError, Copying, FrameRun, HoldsBytes, HoldsList, Lent, Maybe, RunWalk, SceBytes,
+    SceCursor, SliceSink, Unfilled,
 };
 
 // The committed goldens, staged here by `scripts/codec_frame_probe.sh`. Each
@@ -103,7 +114,10 @@ use codec_repeat_unconditional_count::{
     CodecRepeatUnconditionalCountOwned,
 };
 use codec_zenoh_err::CodecZenohErrExtensionsField;
-use codec_zenoh_ext_entry::CodecZenohExtEntryIn;
+use codec_zenoh_ext_entry::{
+    CodecZenohExtEntryEnvelopeParts, CodecZenohExtEntryIn, CodecZenohExtEntryWire,
+};
+use codec_zenoh_ext_zbuf::CodecZenohExtZbufParts;
 use codec_zenoh_reply::CodecZenohReplyExtensionsField;
 use codec_zenoh_response::{CodecZenohResponseExtensionsField, CodecZenohResponseIn};
 
@@ -351,6 +365,97 @@ pub unsafe extern "C" fn sce_codec_frame_reply_encode(
     let value = &*value.cast::<Response>();
     let mut sink = SliceSink::new(core::slice::from_raw_parts_mut(window, len));
     match value.encode(&mut sink) {
+        Ok(()) => sink.position() as isize,
+        Err(_) => -1,
+    }
+}
+
+/// The bytes one chunk of a chain holds at most.
+const CHUNK_BYTES: usize = 32;
+
+/// One chunk of the chain a sender holds a byte string in: its bytes, how
+/// many of them are the string's, and the chunk after it.
+#[repr(C)]
+pub struct Chunk {
+    /// The chunk after this one; none at the chain's end.
+    next: Option<&'static Chunk>,
+    /// How many of `bytes` are the string's.
+    used: usize,
+    /// The chunk's room.
+    bytes: [u8; CHUNK_BYTES],
+}
+
+impl Chunk {
+    /// The bytes of the string this chunk holds: its whole room where `used`
+    /// says more than that.
+    fn held(&self) -> &[u8] {
+        self.bytes.get(..self.used).unwrap_or(&self.bytes)
+    }
+}
+
+/// A byte string that lies in a chain of chunks, as its sender walks it
+/// (docs/adr/0204): no array of the chunks' slices is laid out, so the string
+/// lies in any number of chunks. It is the walker an encode of this image
+/// reaches through a run's `&dyn RunWalk`.
+pub struct Chained {
+    /// The first chunk; none for a string of no byte.
+    first: Option<&'static Chunk>,
+}
+
+impl RunWalk for Chained {
+    fn len(&self) -> usize {
+        let mut bytes = 0usize;
+        let mut at = self.first;
+        while let Some(chunk) = at {
+            bytes = bytes.saturating_add(chunk.held().len());
+            at = chunk.next;
+        }
+        bytes
+    }
+
+    fn each(&self, f: &mut dyn FnMut(&[u8])) {
+        let mut at = self.first;
+        while let Some(chunk) = at {
+            f(chunk.held());
+            at = chunk.next;
+        }
+    }
+}
+
+/// Encode an extension entry of a reply whose byte body lies in the chain of
+/// chunks that starts at `first`, with the header `header`, into the `len`
+/// bytes at `window`, through the entry of the byte-body arm over a
+/// [`SliceSink`]: the write a bare-metal client makes of a cached sample's
+/// attachment from the chunks that hold it. The body is lent as a run its
+/// sender walks ([`FrameRun::walked`] over [`Chained`]), so the length
+/// prefix is the chain's bytes together and each chunk is one write. Answers
+/// the bytes written, or -1 where the window is too short.
+///
+/// # Safety
+///
+/// `first` is null or points at a [`Chunk`] whose chain ends, every chunk of
+/// it readable for the whole call, and `window` at `len` writable bytes that
+/// alias no chunk.
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_reply_walked_encode(
+    header: u8,
+    first: *const c_void,
+    window: *mut u8,
+    len: usize,
+) -> isize {
+    let chain = Chained {
+        first: first.cast::<Chunk>().as_ref(),
+    };
+    let Some(value) = Bounded::new(FrameRun::walked(&chain)) else {
+        return -1;
+    };
+    let mut sink = SliceSink::new(core::slice::from_raw_parts_mut(window, len));
+    let written = CodecZenohExtEntryWire::encode_codec_zenoh_ext_zbuf(
+        &CodecZenohExtEntryEnvelopeParts { header },
+        &CodecZenohExtZbufParts { value },
+        &mut sink,
+    );
+    match written {
         Ok(()) => sink.position() as isize,
         Err(_) => -1,
     }
