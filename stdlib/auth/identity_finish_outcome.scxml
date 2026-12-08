@@ -33,7 +33,9 @@
     RFC 7636, section 4.6) and a client it does not know (`invalid_client`).
     The deployment is misconfigured or the answer was tampered with, and a
     document treats it as an alarm. A refusal of the provider's that the
-    table of docs/adr/0212, D5 does not name is this one;
+    table of docs/adr/0212, D5 does not name is this one, and so is a
+    provider's word that an authentication requirement was not met where the
+    flow asked none;
   - `provider_unreachable`: the provider, or the keys it publishes, could
     not be reached, or it answered that it cannot serve now;
   - `malformed`: the answer could not be read, or lacks a part every answer
@@ -50,8 +52,13 @@
   - `nonce_mismatch`: the token does not carry the nonce the flow holds (the
     InResponseTo of a SAML assertion), so it answers another request;
   - `authentication_unmet`: the token is genuine, and the authentication it
-    records is not the one the provider's configuration asks for: its
-    context class, or its age.
+    records is not what the document asked at begin: it is older than the
+    maximum age asked or does not say when it was, or its context class is
+    none of those asked for; and the provider's own word that it could not
+    meet what the flow asked (`unmet_authentication_requirements`; the
+    `NoAuthnContext` of a SAML status). It is answered only of a flow whose
+    begin asked a maximum age or a context class: the seam judges no rule
+    that a host's configuration holds.
 
   The first variant, and the value zero, is a refusal: a holder nobody filled
   reads as a sign-in that was refused.

@@ -8,8 +8,9 @@
   answers and the result of the world call that admits it:
 
   - `invalid_argument`: the provider or the redirect was named by no name,
-    the redirect is not one the provider's configuration admits, or the
-    lifetime asked for the flow is no second or more than an hour;
+    the redirect is not one the provider's configuration admits, the
+    lifetime asked for the flow is no second or more than an hour, or an
+    authentication context class asked for is named by no name;
   - `unknown_provider`: the host's configuration holds no provider of that
     id;
   - `busy`: the flow store holds as many flows as it may, so it opens none;

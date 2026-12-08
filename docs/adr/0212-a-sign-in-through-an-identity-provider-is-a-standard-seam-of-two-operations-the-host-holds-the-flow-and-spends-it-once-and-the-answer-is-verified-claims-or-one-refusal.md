@@ -6,6 +6,11 @@
 - Amended before landing (2026-12-08), at three objections of the consumer that the main session accepted: a person
   who declines is `declined`, apart from `provider_refused` (D5, with the codes of each); the lifetime of a flow is
   the document's, given at `begin` (D2, D6); `finish` answers whether more than one factor was used (D4).
+- Amended 2026-12-08, with the amendment of ADR 0170 that lets a seam take a value that may be absent and a list
+  of a count: what an authentication must be is the document's rule and no rule of the host's configuration. `begin`
+  is given the maximum age and the context classes the document asks for, either of which it may leave out;
+  `finish` judges the token against what its flow asked and against nothing else, and answers when and in which
+  class the person was authenticated (D2 to D6, D8).
 - Requested by: sce-licensing claim 28 (a sign-in through an identity provider), which blocks the single sign-on an
   account may require of its staff. Its documents decide everything around the sign-in (which account requires it,
   which issuer an account trusts, which domains it admits, that a user is made on first sign-in or refused) and
@@ -15,8 +20,9 @@
   stood for before it; a standard seam that states its promises over a world state); docs/SCE_SEAMS.md sections 3.6
   and 9; docs/SCE_ACCEPTED_SUBSET.md section 2.12; docs/SCE_CODEC_CONSUMER_MIGRATION.md.
 - Depends on: ADR 0170 (D1, D2, D5 and D8; "Amended in order step 5", items 1 and 10; "Amended 2026-12-07: the
-  frame is stated"; "Amended 2026-12-07: the host features are standard seams"), ADR 0172 (the two clocks of a
-  machine), ADR 0109 D14 (the marks of a schema).
+  frame is stated"; "Amended 2026-12-07: the host features are standard seams"; "Amended 2026-12-08: a seam takes a
+  value that may be absent and a list of a count"), ADR 0172 (the two clocks of a machine), ADR 0109 D14 (the marks
+  of a schema).
 - Related: ADR 0197 (a shared seam is linearizable to its contract), ADR 0178 D6 (the simulated world of a seam), ADR
   0169 D10 and D11 (what a formal judge reads of a deployment), ADR 0111 (the build entry a consumer generates by).
 
@@ -43,7 +49,8 @@ What the tree has for a capability of this kind is the standard seam of a host f
 one variant for success, the world below it holding what the feature keeps, and the body the host's. Five such seams
 exist (`sce:std/crypto`, `sce:std/auth`). None holds an abstract state, and none states a promise that spans two
 calls. The interface of a seam is generated for Rust and C11 and refused by name on every other backend (D2); a
-statechart calls a seam on the lanes of `SEAM_CALL_LANES` (`sce-build/src/forge/seam_call.rs`), Rust today.
+statechart calls a seam on the lanes of `SEAM_CALL_LANES` (`sce-build/src/forge/seam_call.rs`): Rust, C11, and C++
+over a C11 body.
 
 No host feature of the form `<invoke type="sce-host-...">` exists for a sign-in, and none is added: since that
 amendment the contracted call of a seam is the form a formal judge reads, and a capability that begins as a seam
@@ -58,7 +65,10 @@ needs no second form to migrate from.
 - **The identity token and its validation.** OpenID Connect Core 1.0, section 3.1.3.7, steps 1 to 13: decryption, the
   issuer, the audience and the authorized party, the signature and its algorithm, the expiry, the time of issue, the
   nonce, the authentication context class and the time of authentication. The refusals of D5 are measured against
-  that list, step by step.
+  that list, step by step. Section 3.1.2.1 gives the two parameters of a request that ask for an authentication:
+  `max_age`, the allowable time since the person was last actively authenticated, and `acr_values`, the context
+  classes asked for, in order of preference; steps 12 and 13 are the checks of a token against what the request
+  asked, and section 2 makes `auth_time` required of a token whose request carried `max_age`.
 - **SAML 2.0.** The Web Browser SSO profile (Profiles, section 4.1.4) and its processing rules for a response
   (4.1.4.3): the signature, `Recipient`, `NotOnOrAfter`, `InResponseTo`, `AudienceRestriction` (Core, 2.5.1.4), and
   that a bearer assertion is taken once (4.1.4.5). Its signature is an XML Signature over a canonical form of a part
@@ -86,7 +96,7 @@ needs no second form to migrate from.
 |---|---|---|
 | `sce:std/auth/identity.scxml` | seam `identity` | the operations `begin` and `finish`, their world and their contracts |
 | `sce:std/auth/identity_begun.scxml` | event schema | what `begin` answers: `outcome`, `address`, `flow_id` |
-| `sce:std/auth/identity_finished.scxml` | event schema | what `finish` answers: `outcome` and the seven claims |
+| `sce:std/auth/identity_finished.scxml` | event schema | what `finish` answers: `outcome` and the nine claims |
 | `sce:std/auth/identity_begin_outcome.scxml` | enumeration | the outcome of `begin` |
 | `sce:std/auth/identity_finish_outcome.scxml` | enumeration | the outcome of `finish` |
 
@@ -99,11 +109,12 @@ Two enumerations and not one: an outcome a consumer matches over should hold onl
 of the five outcomes of `begin` and the fifteen of `finish` the two share one name, `provider_unreachable`.
 `credential_outcome` serves two operations because they refuse alike; these do not.
 
-### D2. `begin(provider, redirect, lifetime_s)` opens a flow the host holds for as long as the document says
+### D2. `begin(provider, redirect, lifetime_s, max_age_s, acr)` opens a flow the host holds for as long as the document says
 
 `provider` is the id a document names a provider's configuration by (D8), at most 64 bytes; `redirect` is the
 address the provider is to send the person back to, at most 2048; `lifetime_s` is how long the flow may live, in
-seconds, from 1 to 3600. It answers `identity_begun`:
+seconds, from 1 to 3600; `max_age_s` and `acr` are what the document asks of the authentication, below. It answers
+`identity_begun`:
 
 | Field | Type | When the outcome is `begun` | Otherwise |
 |---|---|---|---|
@@ -125,16 +136,35 @@ seconds, from 1 to 3600. It answers `identity_begun`:
   it and the host keeps the flow no longer. It is a parameter every call writes, with no default: a default would be
   a rule that lives in the host. The contract's ceiling is one hour (D6); `0` and anything above 3600 are
   `invalid_argument`, and no flow is opened.
-- **The world's calls.** `may_begin(provider, redirect, lifetime_s)` says whether a flow may be opened and answers
-  the refusals; `open(provider, redirect, lifetime_s)` opens one and answers its id; `address(flow_id)` answers where
-  to send the person. `open` requires room in the store and a lifetime within the ceiling, both of which `may_begin`
-  grants with `begun`, so a body opens a flow only on `begun`.
+- **What an authentication must be is the document's rule, given at `begin`.** Whether an account takes a
+  password, how recently its staff must have signed in at the provider, and which of a provider's classes it counts
+  as a second factor are decisions about the service, account by account, as a flow's lifetime is. So `begin` is
+  given them and the host's configuration of a provider holds none (D8):
+
+  | Parameter | Type | What it asks | Left out |
+  |---|---|---|---|
+  | `max_age_s` | `optional<uint32>` | the oldest authentication the document takes, in seconds since the provider last actively authenticated the person; `0` asks for an authentication made anew | absent: any age will do |
+  | `acr` | `list<string[256]>[8]` | the authentication context classes the document takes, in its order of preference; any one of them will do | empty: any class will do |
+
+  The host sends them to the provider with the request (`max_age` and `acr_values`, OpenID Connect Core 1.0,
+  section 3.1.2.1; in SAML the `RequestedAuthnContext` of the request, and `ForceAuthn` for an age of `0`) and keeps
+  them with the flow, where `finish` judges the token against them (D3). They are written with the types a seam
+  already has for "may be left out" and "several" (ADR 0170, "Amended 2026-12-08: a seam takes a value that may be
+  absent and a list of a count"), and with no value that stands for "none": `0` is an age, the strictest, so it
+  cannot also mean that no age was asked. A class is a name the provider and the document agree on (a URI, or a
+  name of the provider's own), compared byte for byte and never interpreted; a class named by no name, an empty
+  text in the list, is `invalid_argument`. Eight classes of 256 bytes are bounds of the contract: a request that
+  lists more is asking for a policy, which is the document's to hold.
+- **The world's calls.** `may_begin(provider, redirect, lifetime_s, max_age_s, acr)` says whether a flow may be
+  opened and answers the refusals; `open` of the same five opens one and answers its id; `address(flow_id)` answers
+  where to send the person. `open` requires room in the store and a lifetime within the ceiling, both of which
+  `may_begin` grants with `begun`, so a body opens a flow only on `begun`.
 
 The refusals of `begin`:
 
 | Outcome | When |
 |---|---|
-| `invalid_argument` | the provider or the redirect is empty, the redirect is not one the provider's configuration admits (RFC 9700: the redirect is matched exactly), or the lifetime is 0 or more than 3600 |
+| `invalid_argument` | the provider or the redirect is empty, the redirect is not one the provider's configuration admits (RFC 9700: the redirect is matched exactly), the lifetime is 0 or more than 3600, or a context class asked for is an empty text |
 | `unknown_provider` | the host's configuration holds no provider of that id |
 | `busy` | the flow store holds as many flows as it may (D6) |
 | `provider_unreachable` | the address could not be made, since what the provider publishes about itself (its discovery document, its metadata) could not be read |
@@ -152,11 +182,15 @@ each call holds it to the order:
    go-ahead, `verified`.
 2. **`verify(flow_id, callback)`**, which requires a flow that `claim` just spent, redeems the code with the flow's
    verifier and judges the token: its signature against the keys the provider publishes, its issuer, its audience,
-   its time against the host's clock (D7), its nonce, and the authentication it records where the provider's
-   configuration asks for one. It answers `verified` or one refusal, never one of the flow's.
+   its time against the host's clock (D7), its nonce, and the authentication it records against what the flow's
+   `begin` asked (D2): where a maximum age was asked, the token says when the person was authenticated and that
+   time is no older than the age by the host's clock, within the skew of D7; where context classes were asked, the
+   token names one of them (OpenID Connect Core 1.0, section 3.1.3.7, steps 12 and 13). A flow that asked neither is
+   refused for nothing of its authentication: the host judges no rule that its configuration holds. It answers
+   `verified` or one refusal, never one of the flow's.
 3. **The claims are read**, each by a call of its own (`issuer`, `subject`, `email`, `email_verified`,
-   `display_name`, `issued_ms`, `multi_factor`), each of which requires that `verify` answered `verified` for that
-   flow. A body that
+   `display_name`, `issued_ms`, `multi_factor`, `auth_time_ms`, `context_class`), each of which requires that
+   `verify` answered `verified` for that flow. A body that
    reads a claim of a token that was refused breaks a precondition of the world, which its proof refuses (ADR 0170
    D4).
 
@@ -178,6 +212,8 @@ replay.
 | `name` | `string[256]` | the name the provider shows the person by, or empty | empty |
 | `issued_ms` | `int64` | when the token was issued (D7) | 0 |
 | `multi_factor` | `bool` | whether the token records an authentication by more than one factor, by the tables below | `false` |
+| `auth_time_ms` | `optional<int64>` | when the provider authenticated the person (`auth_time`, `AuthnInstant`), in the form of `issued_ms`; absent when the token does not say | absent |
+| `acr` | `optional<string[256]>` | the authentication context class the token names (`acr`, `AuthnContextClassRef`), as the provider wrote it; absent when the token names none | absent |
 
 - **Who signed in is the pair of issuer and subject.** An email is a claim about the person and no identifier (OpenID
   Connect Core 1.0, section 5.7): what a verified email is worth, and whether an account links a person by one, is a
@@ -192,12 +228,20 @@ replay.
   record field by field, and the fields of the record the build derives for it carry no mark today, so a statechart
   that writes `_event.data.subject` to a log writes it in clear; order step 8 carries the marks across. Until then
   the rule is the consumer's to keep: none of the three in a log.
+- **What the token says of the authentication is answered as the token says it.** `auth_time_ms` and `acr` are
+  absent where the token carries no such claim, which OpenID Connect allows of both (Core 1.0, section 2: `acr` is
+  optional, and `auth_time` is required only of a request that carried `max_age`); an empty text and a zero would
+  each be a value a provider could have written. A flow that asked a maximum age is verified only with the time
+  present, and one that asked for classes only with one of them in `acr` (D6), so a document that asked reads a
+  present value. Which class is worth what stays the document's: it compares `acr` with the names it listed.
 - **No token crosses the seam.** The identity token, an access token and a refresh token stay with the host; the
-  seven claims are everything a document is given. A document that needs another claim asks for a field of this
+  nine claims are everything a document is given. A document that needs another claim asks for a field of this
   record in a record of its own.
 
 **`multi_factor` is read by two tables, and is `false` wherever they do not decide it.** Whether an account requires
 a second factor is a document's rule, and a document can apply it only if the seam says what the provider recorded.
+It is a reading of the methods, beside `acr`, which is the class as written: a document that trusts a provider's
+own class names lists them at `begin`, and one that wants a second factor of any provider tests `multi_factor`.
 What a provider records is a list of method names in one protocol and one class name in the other, so the seam fixes
 the reading here, as part of the contract; a host that reads them otherwise does not keep it.
 
@@ -253,7 +297,9 @@ because both protocols have the case and none of the ten says it:
 - **`authentication_unmet`.** Steps 12 and 13 of the token's validation (the authentication context class, and the
   time of authentication against a maximum age) judge a genuine token, and so does the same check of a SAML
   assertion. An account that requires a second factor of its provider is the case; without the variant a host could
-  only pass the token or call it something it is not.
+  only pass the token or call it something it is not. What the token is held to is what the flow's `begin` asked
+  (D2) and nothing else, so the outcome is answered only of a flow that asked a maximum age or a context class; the
+  contract says so in a clause of its own (D6).
 
 Widening the enumeration later would break every document that matches over it, so the test of closure is made
 now, against the validation steps of each protocol:
@@ -273,7 +319,7 @@ now, against the validation steps of each protocol:
 | `audience_mismatch` | `aud` does not hold the client id, or holds an audience the client does not trust, or `azp` is another client (steps 3 to 5) | `AudienceRestriction` does not name this service (Core 2.5.1.4); `Recipient` or `Destination` is not the redirect (Profiles 4.1.4.3) |
 | `expired` | `exp` has passed, or `iat` is too far from the host's clock (steps 9 and 10) | `NotOnOrAfter` or `NotBefore` of `Conditions`, or `NotOnOrAfter` of the subject's confirmation, excludes the host's clock |
 | `nonce_mismatch` | `nonce` is not the flow's (step 11) | `InResponseTo` of the response or of the subject's confirmation is not the id of the flow's request |
-| `authentication_unmet` | `acr` is not one the configuration asks for; `auth_time` is older than its maximum age (steps 12 and 13) | `AuthnContextClassRef` is not one the configuration asks for; `AuthnInstant` is older than it admits |
+| `authentication_unmet` | `acr` is none of the classes the flow asked for, or the token carries none; `auth_time` is older than the maximum age the flow asked, or the token carries none (steps 12 and 13); `unmet_authentication_requirements` of a flow that asked either | `AuthnContextClassRef` is none of the classes the flow asked for; `AuthnInstant` is older than the age it asked; `NoAuthnContext` of a flow that asked either |
 
 Every check a SAML service provider makes of a response is in a row, and no row is empty for either protocol, so a
 second protocol adds no variant.
@@ -288,7 +334,7 @@ The `error` of an OpenID Connect authentication response, in the callback (the `
 |---|---|---|
 | `access_denied` | RFC 6749, 4.1.2.1 | `declined` |
 | `login_required`, `consent_required`, `interaction_required`, `account_selection_required` | OpenID Connect Core 1.0, 3.1.2.6 | `declined` |
-| `unmet_authentication_requirements` | OpenID Connect Core Error Code unmet_authentication_requirements | `authentication_unmet` |
+| `unmet_authentication_requirements` | OpenID Connect Core Error Code unmet_authentication_requirements | `authentication_unmet` where the flow asked a maximum age or a context class; `provider_refused` where it asked neither |
 | `server_error`, `temporarily_unavailable` | RFC 6749, 4.1.2.1 | `provider_unreachable` |
 | `invalid_request`, `unauthorized_client`, `unsupported_response_type`, `invalid_scope` | RFC 6749, 4.1.2.1 | `provider_refused` |
 | `invalid_request_uri`, `invalid_request_object`, `request_not_supported`, `request_uri_not_supported`, `registration_not_supported` | OpenID Connect Core 1.0, 3.1.2.6 | `provider_refused` |
@@ -310,7 +356,7 @@ is none, or the table does not name it, the top-level code does:
 | `StatusCode` | Level | Outcome |
 |---|---|---|
 | `AuthnFailed`, `RequestDenied`, `NoPassive` | second | `declined` |
-| `NoAuthnContext` | second | `authentication_unmet` |
+| `NoAuthnContext` | second | `authentication_unmet` where the flow asked a maximum age or a context class; `provider_refused` where it asked neither |
 | `Success` | top | none: the assertion is judged |
 | `Responder` | top | `provider_unreachable` |
 | `Requester`, `VersionMismatch` | top | `provider_refused` |
@@ -320,7 +366,8 @@ So `Responder` with `AuthnFailed` is `declined`, `Requester` with `InvalidNameID
 `provider_refused`, and `Responder` with `NoAvailableIDP` is `provider_unreachable`. `NoPassive` stands with
 `login_required`: the provider could not sign the person in without showing them something. `UnknownPrincipal` is
 not among the declined: the host's request names no subject, so a provider that answers it was asked something the
-host did not send.
+host did not send. The same reading decides a provider's word that an authentication requirement was not met, of a
+flow that asked none: it answers nothing the host sent, so it is the alarm and not `authentication_unmet`.
 
 Two decisions are read off the table of outcomes:
 
@@ -368,6 +415,9 @@ store; the state of the seam's specification that holds them is the world state,
 | `flow_spends` | `uint32` | of the flow the last finish named: how many times it was ever spent |
 | `pending`, `proved` | `bool` | a spent flow awaits the judgement of its token; that judgement was `verified` |
 | `read_ms`, `token_issued_ms`, `token_expires_ms` | `int64` | the host's clock when the token was judged, and the token's time of issue and its end |
+| `last_max_age_s`, `spent_max_age_s` | `optional<uint32>` | the maximum age the flow opened last, and the flow spent last, asked; absent where it asked none |
+| `last_acr`, `spent_acr` | `list<string[256]>[8]` | the context classes the flow opened last, and the flow spent last, asked for; empty where it asked for none |
+| `token_auth_ms`, `token_acr` | `optional<int64>`, `optional<string[256]>` | when, and in which context class, the token that was judged says the person was authenticated; each absent where it does not say |
 
 `flow_begun` and `flow_spends` are what make two of the promises exact. A contract holds no map (ADR 0170 D2), so it
 cannot read "the count of the flow f" for every f; it reads the entry of the one flow the call names, which the
@@ -384,14 +434,28 @@ history holds for every flow and the world state shows for that one.
 | A refusal of the flow spends nothing, and every other answer spends it | the four outcomes leave `world.spent` and `world.last_spent`; every other adds one and names the flow | the body's proof |
 | A flow is spent no older than the lifetime its begin gave | `world.spent_age_ms <= world.spent_lifetime_s * 1000`; and the flow opened last is spent under the lifetime its `begin` was given, `world.spent_lifetime_s === world.last_lifetime_s` | the body's proof, from `claim` and `open` |
 | Nothing awaits judgement after a finish | `!world.pending`, and `world.proved` exactly when the outcome is `verified` | the body's proof |
+| A finish judges the authentication against what the flow's begin asked | a flow that is spent is spent under what it asked, which for the flow opened last is what its `begin` was given: `world.spent_max_age_s === world.last_max_age_s` and `world.spent_acr === world.last_acr`; a refusal of the flow leaves both | the body's proof, from `claim` and `open` |
+| A verified answer of a flow that asked a maximum age is no older | `world.spent_max_age_s === null`, or `result.auth_time_ms` is present and `world.read_ms - result.auth_time_ms.value <= world.spent_max_age_s.value * 1000 + 300000` | the body's proof, from `verify` and `auth_time_ms` |
+| A verified answer of a flow that asked for classes names one of them | `len(world.spent_acr) === 0`, or `result.acr` is present and equals one of `world.spent_acr[0]` to `[7]`, each read behind a test of the list's count | the body's proof, from `verify` and `context_class` |
+| The claims of the authentication are the token's | on `verified`, `result.auth_time_ms === world.token_auth_ms` and `result.acr === world.token_acr`; on any refusal both are absent | the body's proof; the checked caller for the refusal |
+| The host judges no rule of its own | `authentication_unmet` only where `world.spent_max_age_s !== null` or `len(world.spent_acr) !== 0` | the body's proof, from `verify` |
 
-and of `begin`: a flow id and an address exactly when the outcome is `begun`, and a lifetime outside 1 to 3600 is
-`invalid_argument` (the checked caller and the proof); the id answered is the id of the flow the store opened, one
-flow more was opened, and the store holds it under the lifetime given, exactly when it is `begun`.
+and of `begin`: a flow id and an address exactly when the outcome is `begun`, and a lifetime outside 1 to 3600 and
+a context class that is an empty text are each `invalid_argument` (the checked caller and the proof); the id
+answered is the id of the flow the store opened, one flow more was opened, and the store holds it under the
+lifetime, the maximum age and the classes given, exactly when it is `begun`.
 
-A contract names one flow at a time, so the lifetime is tied across the two operations where it can name the flow
-on both sides: for the flow opened last. For every other flow the clause says its age was within a lifetime of 1 to
-3600 seconds, the one its own `begin` gave, which the store keeps with the flow.
+A contract names one flow at a time, so the lifetime, and what was asked of the authentication, are tied across the
+two operations where it can name the flow on both sides: for the flow opened last. For every other flow the clause
+says its age was within a lifetime of 1 to 3600 seconds, the one its own `begin` gave, and that its token was held
+to the maximum age and the classes the store spent it under, the ones its own `begin` gave, which the store keeps
+with the flow.
+
+The contract's language has no quantifier, so "one of the classes" is written out, one term for each of the eight
+places a list may fill, each behind a test of the count (docs/SCE_SEAMS.md, section 2.7); the same holds of "no
+class is an empty text" at `begin`. Two lists of texts are compared whole only in clauses over the world state,
+which the body's proof reads: a clause the checked caller reads at a call of C11 compares no two lists of texts.
+An age is reckoned in the integers, so a time of 64 bits and an age of 32 meet without a conversion.
 
 **A flow's lifetime is finite and the store is bounded.** The lifetime is the document's, given at `begin` under a
 ceiling of the contract (D2); the other two are ceilings under which a host configures a number of its own:
@@ -400,7 +464,7 @@ ceiling of the contract (D2); the other two are ceilings under which a host conf
 |---|---|---|---|
 | The lifetime of a flow | 3600 s, one hour | `begin` refuses more; a flow that is spent was no older than its own | the document, at each `begin`; ten minutes is usual |
 | The flows the store holds | 65 536 | `open` requires room, and `begin` leaves at most that many | the host, by its memory |
-| The clock skew of a token | 300 000 ms, five minutes | D7 | the host; one to two minutes is usual |
+| The clock skew of a token, and of the age of an authentication | 300 000 ms, five minutes | D7 | the host; one to two minutes is usual |
 
 A flow past its lifetime is dropped by the store as it is asked (`held` may fall at `may_begin` and at `claim`), and
 a full store answers `busy`: an attacker who begins flows without finishing them fills the store for at most one
@@ -426,6 +490,10 @@ so the clock that judges them is the host's wall clock, read below the seam when
 - A `verified` answer means `token_issued_ms <= read_ms + 300000` and `read_ms < token_expires_ms + 300000`: the
   token was issued no later than the skew after the host's clock, and the host's clock is before the skew after its
   end. The skew is bounded by the contract and configured below it.
+- `auth_time_ms` of the record is the token's time of the authentication (`auth_time`, `AuthnInstant`) in the same
+  form, and the age a `begin` asks a maximum of is the host's clock at the judgement less that time: a `verified`
+  answer of a flow that asked `max_age_s` means `read_ms - token_auth_ms <= max_age_s * 1000 + 300000`, the same
+  skew.
 - The age of a flow is measured by the store, which should measure it by a clock that does not go back; the contract
   states the age and not the clock.
 
@@ -435,11 +503,12 @@ No document passes a time to the seam, and none can move the clock a token is ju
 
 The host's configuration holds, under each provider's id: its issuer (from which the endpoints and the key set are
 discovered, or the endpoints themselves), the client id, a reference to the client secret, the redirects it admits,
-the signature algorithms it admits, the scopes it asks for (`openid`, and `email` and `profile` for the claims of D4)
-and, where an account requires one, the authentication context and its maximum age. The client secret is a host
-secret, as every secret parameter is: a document never reads it and no record carries it. A document names the
-provider by its id, a text it holds as data; which provider an account uses is the document's rule, and what the id
-means is the host's.
+the signature algorithms it admits and the scopes it asks for (`openid`, and `email` and `profile` for the claims of
+D4). It holds no authentication context and no maximum age: what an authentication must be is each flow's, given at
+`begin` (D2), so that two accounts of one provider may ask differently and no rule of a sign-in lives where a
+document cannot read it. The client secret is a host secret, as every secret parameter is: a document never reads
+it and no record carries it. A document names the provider by its id, a text it holds as data; which provider an
+account uses is the document's rule, and what the id means is the host's.
 
 ### D9. What SCE ships, and what the host gives
 
@@ -457,27 +526,33 @@ on every lane, to save an adapter of a few calls.
 
 **The provider double** is a world of the seam, written once in the example's test: a flow store with a clock the test
 moves, the configuration of one provider, and a model of the provider that issues a code when the person signs in
-and answers a token for it, whose signing key, issuer, audience, nonce, times and authentication context the test
-sets. Each refusal comes from its cause (a token signed by a key the provider does not publish is
-`signature_invalid`), and none is scripted as an answer. It stands in for the signature and the challenge by
-functions of its own, as the example's key store stands in for a MAC, so it tests the seam, the body and a
-statechart, and it is no test of a host's adapter: the host's tests stand up a provider that speaks the protocol and
-run the same list of refusals against it.
+and answers a token for it, whose signing key, issuer, audience, nonce, times and authentication (its class, its
+time, and whether the token says either) the test sets. The provider records the authentication it made, whatever
+the request asked, and the host's side judges it against what the flow asked. Each refusal comes from its cause (a
+token signed by a key the provider does not publish is `signature_invalid`), and none is scripted as an answer. It
+stands in for the signature and the challenge by functions of its own, as the example's key store stands in for a
+MAC, so it tests the seam, the body and a statechart, and it is no test of a host's adapter: the host's tests stand
+up a provider that speaks the protocol and run the same list of refusals against it.
 
 ### D10. Lanes
 
 The seam stands where the standard seams of the host features stand: its interface is generated for Rust and C11,
 every other backend refuses the document by name, and a statechart that imports it is generated on the lanes of
-`SEAM_CALL_LANES`, Rust today; C11 and C++ over a C11 body join when a C11 machine calls a seam (ADR 0170, "Amended in
-order step 4", item 13), and nothing in this seam is of one lane. The records and the enumerations are standard
+`SEAM_CALL_LANES`: Rust, C11, and C++ over a C11 body (ADR 0170, "Amended for a C11 machine that calls a seam" and
+"Amended for a C++ machine that calls a seam"). Nothing in this seam is of one lane: a call carries the maximum age
+and the list of classes into `begin`, and the time and the class back from `finish`, on each of the three (ADR
+0170, "Amended 2026-12-08: a seam takes a value that may be absent and a list of a count", item 7). The worked
+example runs on Rust. The records and the enumerations are standard
 documents of their kinds and generate on every backend, so a host in any language names the claims by the generated
 type.
 
-### D11. Nothing is added to the generator, the grammar or the diagnostics
+### D11. Nothing is added to the grammar or the diagnostics, and nothing to the generator that is this seam's
 
-Every form the documents use exists: a world state and its frames, a record an operation answers that holds texts,
-a named bound, the marks of a schema. No diagnostic code is added, no schema or wire surface changes, and no
-template is edited.
+Every form the documents use is a form of every seam: a world state and its frames, a record an operation answers
+that holds texts, a named bound, the marks of a schema, and, since the amendment of 2026-12-08, a value that may be
+absent and a list of a count, which ADR 0170 gave to seams as the types a statechart already has (its "Amended
+2026-12-08: a seam takes a value that may be absent and a list of a count"). No arm of the generator names this
+seam. No diagnostic code is added and no schema or wire surface changes.
 
 ## Consequences
 
@@ -485,8 +560,11 @@ template is edited.
   the subject and what else it wants. It holds a flow id between the two calls and nothing the host drew.
 - An account moves from OpenID Connect to SAML by a change of the host's configuration of its provider; no document
   changes, since neither the operations, nor the record, nor the enumeration do.
-- A host writes an adapter of twelve world calls over its store, its HTTP and JOSE libraries and its clock, and its
+- A host writes an adapter of fourteen world calls over its store, its HTTP and JOSE libraries and its clock, and its
   body may be the example's, which decides nothing.
+- An account's rule of what an authentication must be is written in the account's documents and nowhere else: the
+  host forwards what a `begin` asks and holds a token to it. A host that held such a rule in its configuration
+  before this amendment drops it, and its documents ask at `begin`.
 - A consumer that proves its body with Kani proves it against the callback's bound; the bound is named so that a
   proof may run at a smaller number than a deployment serves.
 - The standard library gains two records and two enumerations that every backend generates; the committed Swift tree
@@ -510,6 +588,14 @@ template is edited.
 - **A `handle:` for the verified token**, lent by `verify` and released after the reads. It would state the same
   order with one more call and a type per lane; the two flags of the world state state it with none.
 - **One enumeration for both operations**, and **the success first**. D1 and D5.
+- **The authentication an account requires in the host's configuration of its provider.** It is where the first
+  writing of this record put it. The rule would then be one no document reads, one per provider and not per account,
+  and the outcome `authentication_unmet` would report a decision made outside every document. D2 and D8.
+- **A zero for "no maximum age", and an empty text for "no class".** Each is a value with a meaning of its own
+  (`max_age=0` asks for an authentication anew), and the seam's types say "may be left out" and "several" without
+  one. D2 and D4.
+- **`finish` given what to hold the token to.** The callback returns to whichever session the provider sends the
+  person back to, and what was asked must be what was sent to the provider: the flow is where both are true. D2.
 - **SAML now.** The contract is the same and the verification is not: an XML Signature brings canonicalization,
   references and the wrapping attacks, a surface with its own list of refusal tests. Landing it beside the first
   protocol would make one step of two verifications; it is a step of its own (order step 4).
@@ -534,13 +620,22 @@ template is edited.
 5. **The store as a shared seam.** When the monitor of ADR 0197 is in the tree, the flow store of a deployment that
    serves several sessions is judged linearizable to this contract; until then it is a premise the judge lists (D6).
 6. **The model of a machine that calls it.** The formal judge's document model reads a record an operation answers
-   when ADR 0170's "Amended 2026-12-07", item 8, is repaid; this seam is then modelled as the other standard seams
-   are, its texts as the contract module holds a text.
-7. **C11 and C++ callers**, with the lanes of D10.
+   and a text since ADR 0170's "Amended 2026-12-08: the model of a call holds what a call carries". It refuses by
+   name a call that takes or answers a value that may be absent, and one that takes a list (item 5 of that
+   amendment; item 7 of "Amended 2026-12-08: a seam takes a value that may be absent and a list of a count"), so a
+   statechart that calls `begin` or `finish` has no model until the model holds a domain of each; the step is
+   that.
+7. **C11 and C++ callers.** Done for every seam by ADR 0170's amendments for a C11 and a C++ machine that calls a
+   seam; this seam adds nothing to them. No test of this tree generates a C11 or a C++ statechart that calls
+   `identity`: the worked example is Rust's, and a second lane's is a step of its own.
 8. **The marks of a record reach the completion of a call.** The record the build derives for the completion of a
    call of a seam takes each field's `sce:sensitivity` from the schema of the record the operation answers, for every
    standard seam at once (`sce:std/crypto/random_drawn.scxml` marks its bytes secret the same way), so that what ADR
    0109 D14 says of a marked field holds of `_event.data` too.
+9. **What the document asks of the authentication.** The amendment of 2026-12-08: `begin` takes `max_age_s` and
+   `acr`, the world keeps them with the flow and `verify` holds the token to them, `finish` answers `auth_time_ms`
+   and `acr`, and the worked example asks for both and has a test for each way an authentication fails what was
+   asked.
 
 ## Open questions
 

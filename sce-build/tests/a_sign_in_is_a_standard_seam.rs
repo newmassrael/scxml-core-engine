@@ -10,13 +10,17 @@
 //! - The seam, its two records and its two enumerations are read and checked.
 //! - The seam generates its interface in Rust and in C11, and every other
 //!   backend refuses it by name (docs/adr/0170, D2).
-//! - The Rust unit declares the world's twelve calls and the two operations,
-//!   each operation answering its record held inline, and documents the world
-//!   state the promises are stated over.
+//! - The Rust unit declares the world's fourteen calls and the two
+//!   operations, each operation answering its record held inline, and
+//!   documents the world state the promises are stated over. `begin` and the
+//!   two world calls that open a flow take what the document asks of the
+//!   authentication: a maximum age that may be absent and a list of context
+//!   classes.
 //! - The checked caller checks the clauses that say an answer is whole or
-//!   empty and that a lifetime outside one second to an hour is refused,
-//!   which read only the parameters and the record, and leaves every clause
-//!   over the world state to the body's proof.
+//!   empty, that a lifetime outside one second to an hour is refused and
+//!   that a context class named by no name is, which read only the
+//!   parameters and the record, and leaves every clause over the world state
+//!   to the body's proof.
 //! - Both enumerations lead with a refusal and end with their success, so a
 //!   holder nothing was written into reads as no sign-in (docs/adr/0212, D5).
 //! - The Kani harness, the simulated world and the C11 harness are written
@@ -145,8 +149,11 @@ fn the_seam_generates_in_rust_and_c11_alone() {
 /// and the world state documented on the world's trait. Red if a call or an
 /// operation of the document is renamed or retyped, if the callback's bound
 /// is written as a number (`string[16384]` for
-/// `string[identity_callback=16384]`), or if the world state is taken out of
-/// the document.
+/// `string[identity_callback=16384]`), if the world state is taken out of
+/// the document, if `begin` stops taking the maximum age as a value that may
+/// be absent or the context classes as a list, or if the world stops
+/// answering the time and the class of the authentication as values that may
+/// be absent.
 #[test]
 fn the_rust_unit_declares_the_world_and_the_two_operations() {
     let rust = generate(SEAM, "identity", Language::Rust).expect("the Rust unit");
@@ -160,10 +167,18 @@ fn the_rust_unit_declares_the_world_and_the_two_operations() {
             "/// - `flow_spends`, `uint32`, initially `0`.",
             "/// - `last_spent`, `string[64]`, initially empty.",
             "/// - `spent_lifetime_s`, `uint32`, initially `0`.",
+            "/// - `spent_max_age_s`, `optional<uint32>`, initially absent.",
+            "/// - `spent_acr`, `list<string[256]>[8]`, initially empty.",
+            "/// - `token_auth_ms`, `optional<int64>`, initially absent.",
+            "/// - `token_acr`, `optional<string[256]>`, initially absent.",
             "fn may_begin(&mut self, provider: &IdentityText64, redirect: &IdentityText2048, \
-             lifetime_s: u32) -> identity_begin_outcome::IdentityBeginOutcome;",
+             lifetime_s: u32, max_age_s: Option<u32>, acr: \
+             &::sce_forge_runtime::portable::BoundedList<IdentityText256, 8, \
+             ::sce_forge_runtime::portable::Inline>) -> identity_begin_outcome::IdentityBeginOutcome;",
             "fn open(&mut self, provider: &IdentityText64, redirect: &IdentityText2048, \
-             lifetime_s: u32) -> IdentityText64;",
+             lifetime_s: u32, max_age_s: Option<u32>, acr: \
+             &::sce_forge_runtime::portable::BoundedList<IdentityText256, 8, \
+             ::sce_forge_runtime::portable::Inline>) -> IdentityText64;",
             "fn address(&mut self, flow_id: &IdentityText64) -> IdentityText8192;",
             "fn claim(&mut self, flow_id: &IdentityText64, callback: &IdentityTextIdentityCallback) \
              -> identity_finish_outcome::IdentityFinishOutcome;",
@@ -176,9 +191,13 @@ fn the_rust_unit_declares_the_world_and_the_two_operations() {
             "fn display_name(&mut self, flow_id: &IdentityText64) -> IdentityText256;",
             "fn issued_ms(&mut self, flow_id: &IdentityText64) -> i64;",
             "fn multi_factor(&mut self, flow_id: &IdentityText64) -> bool;",
+            "fn auth_time_ms(&mut self, flow_id: &IdentityText64) -> Option<i64>;",
+            "fn context_class(&mut self, flow_id: &IdentityText64) -> Option<IdentityText256>;",
             "pub trait Identity<W: IdentityWorld>: Sized {",
             "fn begin(&mut self, world: &mut W, provider: &IdentityText64, \
-             redirect: &IdentityText2048, lifetime_s: u32) \
+             redirect: &IdentityText2048, lifetime_s: u32, max_age_s: Option<u32>, acr: \
+             &::sce_forge_runtime::portable::BoundedList<IdentityText256, 8, \
+             ::sce_forge_runtime::portable::Inline>) \
              -> identity_begun::IdentityBegunPayload<::sce_forge_runtime::portable::Inline>;",
             "fn finish(&mut self, world: &mut W, flow_id: &IdentityText64, \
              callback: &IdentityTextIdentityCallback) \
@@ -195,15 +214,18 @@ fn the_rust_unit_declares_the_world_and_the_two_operations() {
 }
 
 /// The checked caller checks, at every call, that an answer is whole or
-/// empty, that an empty argument is refused and that a lifetime outside one
-/// second to an hour is, the clauses that read only the parameters and the
-/// record; a clause over the world state is the body's proof's, since the
-/// caller holds no world state. Red if the clause that empties the claims of
-/// a refusal is taken out of `finish` or the one that empties the address
-/// out of `begin`, if the ceiling of a flow's lifetime is moved or dropped
-/// from `begin`, if a refusal may answer `multi_factor`, or if
-/// `reads_a_field` in `seam_contract` lets a clause over `world.` reach the
-/// caller.
+/// empty, that an empty argument is refused, that a lifetime outside one
+/// second to an hour is and that a context class named by no name is, the
+/// clauses that read only the parameters and the record; a clause over the
+/// world state is the body's proof's, since the caller holds no world state:
+/// what a verified answer's authentication is held to is among those, since
+/// what the flow asked is the world's to remember. Red if the clause that
+/// empties the claims of a refusal is taken out of `finish` or the one that
+/// empties the address out of `begin`, if the ceiling of a flow's lifetime
+/// is moved or dropped from `begin`, if a refusal may answer `multi_factor`,
+/// the time of an authentication or its class, if `begin` stops reading each
+/// of the eight classes it may be given, or if `reads_a_field` in
+/// `seam_contract` lets a clause over `world.` reach the caller.
 #[test]
 fn the_checked_caller_holds_an_answer_whole_or_empty() {
     let rust = generate(SEAM, "identity", Language::Rust).expect("the Rust unit");
@@ -213,9 +235,11 @@ fn the_checked_caller_holds_an_answer_whole_or_empty() {
             "clause: \"ensures result.outcome === identity_begin_outcome.begun ? \
              len(result.flow_id) !== 0",
             "clause: \"ensures (len(provider) !== 0 && len(redirect) !== 0 && lifetime_s >= 1 \
-             && lifetime_s <= 3600) || \
+             && lifetime_s <= 3600 && (len(acr) <= 0 || len(acr[0]) !== 0) && ",
+            "&& (len(acr) <= 7 || len(acr[7]) !== 0)) || \
              result.outcome === identity_begin_outcome.invalid_argument\"",
-            "&& result.issued_ms === 0 && !result.multi_factor\"",
+            "&& result.issued_ms === 0 && !result.multi_factor && \
+             result.auth_time_ms === null && result.acr === null\"",
             "clause: \"ensures result.outcome === identity_finish_outcome.verified ? \
              len(result.issuer) !== 0",
             "clause: \"ensures len(flow_id) !== 0 || \
@@ -299,6 +323,8 @@ fn the_c11_header_declares_both_operations_as_answering_their_records() {
             "#include \"identity_finished.h\"",
             "identity_world_may_begin(identity_world_t *world, ",
             "identity_world_claim(identity_world_t *world, ",
+            "identity_world_auth_time_ms(identity_world_t *world, ",
+            "identity_world_context_class(identity_world_t *world, ",
             "IdentityBegunPayload_t identity_begin(identity_t *self, identity_world_t *world, ",
             "IdentityFinishedPayload_t identity_finish(identity_t *self, identity_world_t *world, ",
         ],
@@ -308,8 +334,10 @@ fn the_c11_header_declares_both_operations_as_answering_their_records() {
 /// The Kani harness is written for a body of no field, over a world that
 /// holds the world state, and its unwinding bound reaches the callback's
 /// 16384 bytes. Red if the harness refuses a form the contract uses (a
-/// conditional, a negation, the equality of two truth values), or if the
-/// callback's bound stops counting among the lengths it unwinds to.
+/// conditional, a negation, the equality of two truth values, a value that
+/// may be absent read where a clause proves it present, an element of a list
+/// read behind a test of the list's count, two lists compared whole), or if
+/// the callback's bound stops counting among the lengths it unwinds to.
 #[test]
 fn the_harness_of_a_body_is_written_from_the_contract() {
     let harness = seam_harness_file(
@@ -332,6 +360,10 @@ fn the_harness_of_a_body_is_written_from_the_contract() {
             "flow_spends",
             "spent_lifetime_s",
             "token_expires_ms",
+            "spent_max_age_s",
+            "spent_acr",
+            "token_auth_ms",
+            "token_acr",
         ],
     );
 }
@@ -353,6 +385,11 @@ fn the_simulated_world_is_written_from_the_contract() {
             "chosen_last_spent",
             "chosen_proved",
             "chosen_spent_lifetime_s",
+            "chosen_last_max_age_s",
+            "chosen_last_acr",
+            "chosen_spent_acr",
+            "chosen_token_auth_ms",
+            "chosen_token_acr",
         ],
     );
 }
