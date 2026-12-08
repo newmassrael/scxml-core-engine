@@ -6412,3 +6412,27 @@ of `LinkChannel.cfg` and `LinkChannel_two.cfg` change, since both now hold with 
 - **A model of the link's shape a repository judges its own runs against** defines `HostAccept(i, l)` and gives
   `P`, its listeners, in the configuration it names: the trace module names the action, and the judge replaces
   `P`. `docs/formal/LinkChannel.tla` takes two more constants, `P` and `DialNamesNone`.
+
+## A deployment binds each listener of a link to its endpoint: `listeners` (ADR 0111, D1)
+
+Landing: the commit that adds this section. No generated tree changes: nothing a backend writes reads a
+deployment's endpoints.
+
+- **A link's entry in a deployment writes `bind` or `listeners`**, exactly one: `bind`, the one endpoint of a
+  link that names no listener, or `listeners`, a mapping from each name the link's document declares
+  (`<sce:listener name="N"/>`) to its endpoint, written as `bind` writes one. A deployment of a link that names no
+  listener is read as it was.
+- **A link that names its listeners is no longer bound by `bind`.** Its entry writes `listeners` with an endpoint
+  for each name, and one that still writes `bind` is refused as `deploy/link-listener-not-bound`, at the first
+  name the link declares. This reaches a deployment only once its link's document gains `<sce:listeners>`.
+- **An entry with no `bind` is refused by another code.** It was `mesh/deploy-parse`, serde's refusal of the
+  missing key; it is `deploy/link-endpoint-not-exactly-one`, with the two keys in `expected`, and stands on the
+  link's key. An entry that writes both keys is the same code, with `listeners` as `actual`.
+- **Three codes are added to the diagnostic schema's `code` enum**: `deploy/link-endpoint-not-exactly-one`,
+  `deploy/link-listener-not-bound` and `deploy/link-listener-not-declared`, each of the stage `mesh-deploy`.
+  The last carries `replace_one_of` over the names the link declares, and no fix for a link that declares none.
+- **A caller of `sce_build::mesh::deploy`**: `LinkConfig::bind` is `Option<String>` (it was `String`; read it
+  with `as_deref()`), `LinkConfig::listeners` is the mapping, and `validate_link_listeners_cross_doc` holds a
+  deployment's names to its link documents, as `validate_link_driver_class_consistency` holds its drivers.
+  `DeployError` gains `LinkEndpointNotExactlyOne`, `LinkListenerNotBound` and `LinkListenerNotDeclared`, so a
+  match of it that names every variant gains three arms.

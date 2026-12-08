@@ -78,7 +78,7 @@ fn serial_uart_driver_accepted_minimal() {
         .and_then(|d| d.machines.get("mcu_node"))
         .and_then(|m| m.links.get("serial_console"))
         .expect("serial_console link entry");
-    assert_eq!(link.bind, "/dev/ttyUSB0");
+    assert_eq!(link.bind.as_deref(), Some("/dev/ttyUSB0"));
     assert_eq!(link.driver, "serial_uart");
     assert_eq!(link.mtu_bytes, None);
     assert_eq!(link.expected_p99_bytes, None);

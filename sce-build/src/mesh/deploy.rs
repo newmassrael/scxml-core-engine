@@ -20,8 +20,8 @@
 
 use crate::forge::model::LinkClass;
 use crate::mesh::error::{
-    DeployError, JournalDeclaration, PartitionTransportBindingFailure, RxBusyPollFault,
-    WorkerThreadsFault,
+    DeployError, JournalDeclaration, LinkEndpointsWritten, PartitionTransportBindingFailure,
+    RxBusyPollFault, WorkerThreadsFault,
 };
 use crate::mesh::target::TargetId;
 use crate::mesh::transport::ServerDeadlineNotice;
@@ -1148,8 +1148,9 @@ pub struct LinkDomainAttrs {
 
 /// Per-link configuration entry (SCE Protocol-Synthesis RFC §synth-5-K).
 ///
-/// Only `bind` + `driver` are required at the schema
-/// level; every other field is `Option` because spec mandates them
+/// Only `driver` and the link's endpoints (`bind`, or `listeners` for a
+/// link whose document names its listeners) are required; every other
+/// field is `Option` because spec mandates them
 /// conditionally on sibling-field presence (e.g. `burst_pps` only
 /// matters when `rx_dispatch: isr_to_pool` is in play). Conditional
 /// requirements are enforced by `validate_link_*` consumers (parser-
@@ -1175,7 +1176,24 @@ pub struct LinkConfig {
     /// `224.x.x.x:port`); parser-side is opaque `String`. Parse-time
     /// validators don't normalize or split — driver-level parsing
     /// belongs to the link-driver runtime.
-    pub bind: String,
+    ///
+    /// The one endpoint of a link whose document names no listener. An
+    /// entry writes this or [`Self::listeners`], exactly one of the two
+    /// (`deploy/link-endpoint-not-exactly-one`).
+    #[serde(default)]
+    pub bind: Option<String>,
+    /// `listeners:` (docs/adr/0111, D1 as amended 2026-12-08) — the
+    /// endpoint the host accepts instances on for each listener the link's
+    /// document names (`<sce:listener name="N"/>`), by that name. Each
+    /// endpoint is written as `bind` writes one and is as opaque. The names
+    /// are held to the link's document where the deployment is held to its
+    /// documents ([`validate_link_listeners_cross_doc`]): a name the
+    /// document declares with no endpoint is
+    /// `deploy/link-listener-not-bound`, and an endpoint for a name it does
+    /// not declare is `deploy/link-listener-not-declared`. Empty for an
+    /// entry that writes `bind`.
+    #[serde(default)]
+    pub listeners: BTreeMap<String, String>,
     /// `driver:` (§synth-5-K) — link-driver kind name,
     /// kept as `String` (not Rust enum) so forge `<sce:link>` author-
     /// declared drivers extend organically without freezing the set.
@@ -4474,6 +4492,11 @@ fn validate_pool_defaults(cfg: &DeployConfig) -> Result<(), DeployError> {
 
 /// `machines.<n>.links.<name>` parse-time validators (§synth-5-K).
 ///
+/// Before them, `deploy/link-endpoint-not-exactly-one` (docs/adr/0111): an
+/// entry writes `bind` or `listeners`, and not both. It runs first, where
+/// an entry with no `bind` was refused while every entry wrote one: before
+/// any other rule reads the entry.
+///
 /// Five intra-link checks (RFC §synth-5-K):
 ///   1. `deploy/link-driver-unknown` — driver in known baseline or
 ///      forge cross-doc registry. Cross-doc lookup runs in the
@@ -4557,6 +4580,23 @@ fn validate_links(cfg: &DeployConfig) -> Result<(), DeployError> {
     for device in cfg.topology.values() {
         for (machine_name, machine) in device.machines.iter() {
             for (link_name, link) in machine.links.iter() {
+                // An entry is bound at one endpoint or at one for each
+                // listener: one of `bind` and `listeners`, never both and
+                // never neither. An empty `listeners` binds nothing, so it
+                // is the key not written.
+                let written = match (link.bind.is_some(), link.listeners.is_empty()) {
+                    (true, true) | (false, false) => None,
+                    (false, true) => Some(LinkEndpointsWritten::Neither),
+                    (true, false) => Some(LinkEndpointsWritten::Both),
+                };
+                if let Some(written) = written {
+                    return Err(DeployError::LinkEndpointNotExactlyOne {
+                        machine: machine_name.clone(),
+                        link_name: link_name.clone(),
+                        written,
+                    });
+                }
+
                 // 1. driver-unknown — parse-time fires only when the
                 //    driver name is absent from the baseline. The
                 //    cross-doc orchestrator pass extends the candidate
@@ -4928,6 +4968,63 @@ pub fn validate_link_driver_class_consistency(
                         driver_candidates,
                     },
                 )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The listeners of a link, held to the link's document (docs/adr/0111, D1 as
+/// amended 2026-12-08): the entry gives an endpoint to each listener the
+/// document names, and to no other name.
+///
+///   - `deploy/link-listener-not-declared` — a name under the entry's
+///     `listeners` that the document does not declare. Its candidates are
+///     the names the document declares, in its order.
+///   - `deploy/link-listener-not-bound` — a name the document declares that
+///     the entry gives no endpoint. An entry that writes `bind` for a link
+///     that names its listeners is refused here, by the first of them.
+///
+/// The undeclared name is judged first: a misspelt name is both, and the
+/// refusal that names what was written carries the names to choose from.
+///
+/// A deploy link with no forge `LinkModel` is passed over:
+/// `validate_links_cross_doc` refuses it as
+/// `deploy/link-not-declared-in-forge`.
+///
+/// Iteration order: devices → machines → links; within a link, the
+/// entry's names in their sorted order, then the document's in the order it
+/// declares them. First failure short-circuits.
+pub fn validate_link_listeners_cross_doc(
+    cfg: &DeployConfig,
+    forge_link_models: &std::collections::HashMap<String, &crate::forge::model::LinkModel>,
+) -> Result<(), DeployError> {
+    for device in cfg.topology.values() {
+        for (machine_name, machine) in device.machines.iter() {
+            for (link_name, link) in machine.links.iter() {
+                let Some(forge_link) = forge_link_models.get(link_name) else {
+                    continue;
+                };
+                let declared = &forge_link.instances.listeners;
+                if let Some(listener) = link.listeners.keys().find(|name| !declared.contains(*name))
+                {
+                    return Err(DeployError::LinkListenerNotDeclared {
+                        machine: machine_name.clone(),
+                        link_name: link_name.clone(),
+                        listener: listener.clone(),
+                        candidates: declared.clone(),
+                    });
+                }
+                if let Some(listener) = declared
+                    .iter()
+                    .find(|name| !link.listeners.contains_key(*name))
+                {
+                    return Err(DeployError::LinkListenerNotBound {
+                        machine: machine_name.clone(),
+                        link_name: link_name.clone(),
+                        listener: listener.clone(),
+                    });
+                }
             }
         }
     }

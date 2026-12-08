@@ -257,6 +257,36 @@ pub struct LinkDriverClassMismatchPayload {
     pub driver_candidates: Vec<String>,
 }
 
+/// What a link's entry wrote of `bind` and `listeners`, where it did not
+/// write exactly one of the two ([`DeployError::LinkEndpointNotExactlyOne`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkEndpointsWritten {
+    /// Neither key: the link is bound nowhere.
+    Neither,
+    /// Both keys: the link is bound at one endpoint and at one for each
+    /// listener, and only one of the two can be what the host binds.
+    Both,
+}
+
+impl LinkEndpointsWritten {
+    /// The word a diagnostic's id tells the two apart by.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Neither => "neither",
+            Self::Both => "both",
+        }
+    }
+}
+
+impl std::fmt::Display for LinkEndpointsWritten {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Neither => write!(f, "writes neither `bind` nor `listeners`"),
+            Self::Both => write!(f, "writes both `bind` and `listeners`"),
+        }
+    }
+}
+
 /// EventSchema cross-machine validation — distinguishes the
 /// three shapes a cross-machine EventSchema mismatch can take so
 /// consumers can match without substring-greping the `Display` prose.
@@ -2873,6 +2903,63 @@ pub enum DeployError {
         candidates: Vec<String>,
     },
 
+    /// docs/adr/0111, D1 as amended 2026-12-08
+    /// (`deploy/link-endpoint-not-exactly-one`). A link's entry is bound at
+    /// one endpoint (`bind`) or at one for each listener its document names
+    /// (`listeners`), and this one writes neither or both. Parse-time: the
+    /// rule is the entry's own.
+    #[error(
+        "machine '{machine}': link '{link_name}' {written}. A link is bound at one \
+         endpoint (`bind`) or at one for each listener its document names \
+         (`listeners`), so its entry writes exactly one of the two (ADR 0111, \
+         `deploy/link-endpoint-not-exactly-one`)."
+    )]
+    LinkEndpointNotExactlyOne {
+        machine: String,
+        link_name: String,
+        written: LinkEndpointsWritten,
+    },
+
+    /// docs/adr/0111, D1 as amended 2026-12-08
+    /// (`deploy/link-listener-not-bound`). The link's document names a
+    /// listener (`<sce:listener name="N"/>`) and the entry's `listeners`
+    /// gives it no endpoint, so the host has nowhere to accept its instances.
+    /// Cross-doc: the names are the link document's.
+    #[error(
+        "machine '{machine}': link '{link_name}' gives listener '{listener}' no \
+         endpoint, and the link's document names it. The deployment binds each \
+         listener a link names (ADR 0111, `deploy/link-listener-not-bound`). \
+         Repair: write `listeners.{listener}: <endpoint>` under this link, in \
+         place of `bind` where the entry writes one."
+    )]
+    LinkListenerNotBound {
+        machine: String,
+        link_name: String,
+        listener: String,
+    },
+
+    /// docs/adr/0111, D1 as amended 2026-12-08
+    /// (`deploy/link-listener-not-declared`). The entry's `listeners` gives
+    /// an endpoint to a name the link's document does not declare, so no
+    /// instance is ever accepted on it. `candidates` are the names the
+    /// document declares, in its order; empty for a link that names none.
+    /// Cross-doc: the names are the link document's.
+    #[error(
+        "machine '{machine}': link '{link_name}' gives an endpoint to listener \
+         '{listener}', which the link's document does not name (it names: {}). The \
+         deployment binds the listeners a link names and no other (ADR 0111, \
+         `deploy/link-listener-not-declared`). Repair: write a name the link \
+         declares, declare this one in the link's `<sce:listeners>`, or bind a \
+         link that names none at one endpoint with `bind`.",
+        crate::forge::error::joined_or_none(.candidates)
+    )]
+    LinkListenerNotDeclared {
+        machine: String,
+        link_name: String,
+        listener: String,
+        candidates: Vec<String>,
+    },
+
     /// SCE Protocol-Synthesis RFC §synth-5-K verbatim
     /// (`deploy/stage-copy-policy-unknown`).
     /// `pool_defaults.stage_copy_policy` declared with a value other
@@ -3409,6 +3496,23 @@ impl DeployError {
             Self::LinkNotDeclaredInForge {
                 machine, link_name, ..
             } => P::link(machine, link_name),
+            Self::LinkEndpointNotExactlyOne {
+                machine,
+                link_name,
+                written,
+            } => match written {
+                LinkEndpointsWritten::Neither => P::link(machine, link_name),
+                LinkEndpointsWritten::Both => P::link(machine, link_name).key("listeners"),
+            },
+            Self::LinkListenerNotBound {
+                machine, link_name, ..
+            } => P::link(machine, link_name).key("listeners"),
+            Self::LinkListenerNotDeclared {
+                machine,
+                link_name,
+                listener,
+                ..
+            } => P::link(machine, link_name).key("listeners").key(listener),
             Self::StageCopyPolicyUnknown { machine, .. } => P::machine(machine)
                 .key("pool_defaults")
                 .key("stage_copy_policy"),
@@ -6033,6 +6137,57 @@ fn deploy_fields(e: &DeployError) -> DiagnosticPayload {
                 candidates: candidates.clone(),
             }),
             key_fragments: vec![machine.clone(), link_name.clone()],
+        },
+        DeployError::LinkEndpointNotExactlyOne {
+            machine,
+            link_name,
+            written,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::MeshDeployLinkEndpointNotExactlyOne,
+            stage: Stage::MeshDeploy,
+            // The two keys are the choice the entry has, so they are what was
+            // expected; `listeners` is the one too many of an entry that
+            // writes both, and an entry that writes neither has no `actual`.
+            actual: match written {
+                LinkEndpointsWritten::Neither => None,
+                LinkEndpointsWritten::Both => Some("listeners".to_string()),
+            },
+            expected: Some(vec!["bind".to_string(), "listeners".to_string()]),
+            fix: None,
+            key_fragments: vec![
+                machine.clone(),
+                link_name.clone(),
+                written.key().to_string(),
+            ],
+        },
+        DeployError::LinkListenerNotBound {
+            machine,
+            link_name,
+            listener,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::MeshDeployLinkListenerNotBound,
+            stage: Stage::MeshDeploy,
+            actual: None,
+            expected: None,
+            fix: None,
+            key_fragments: vec![machine.clone(), link_name.clone(), listener.clone()],
+        },
+        DeployError::LinkListenerNotDeclared {
+            machine,
+            link_name,
+            listener,
+            candidates,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::MeshDeployLinkListenerNotDeclared,
+            stage: Stage::MeshDeploy,
+            actual: Some(listener.clone()),
+            expected: None,
+            // A link that names no listener offers no name to write in this
+            // one's place, and a choice of none is no fix.
+            fix: (!candidates.is_empty()).then(|| Fix::ReplaceOneOf {
+                candidates: candidates.clone(),
+            }),
+            key_fragments: vec![machine.clone(), link_name.clone(), listener.clone()],
         },
         DeployError::StageCopyPolicyUnknown {
             machine,

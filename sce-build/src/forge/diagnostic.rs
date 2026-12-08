@@ -4282,6 +4282,30 @@ pub enum DiagnosticCode {
     #[serde(rename = "deploy/link-not-declared-in-forge")]
     MeshDeployLinkNotDeclaredInForge,
 
+    /// docs/adr/0111, D1 as amended 2026-12-08
+    /// (`deploy/link-endpoint-not-exactly-one`). A
+    /// `machines.<n>.links.<X>` entry is bound at one endpoint (`bind`) or
+    /// at one for each listener its link's document names (`listeners`), and
+    /// this one writes neither or both. `expected` names the two keys;
+    /// `actual` is `listeners` for an entry that writes both. Parse-time.
+    #[serde(rename = "deploy/link-endpoint-not-exactly-one")]
+    MeshDeployLinkEndpointNotExactlyOne,
+
+    /// docs/adr/0111, D1 as amended 2026-12-08
+    /// (`deploy/link-listener-not-bound`). The link's document names a
+    /// listener and the entry's `listeners` gives it no endpoint. Cross-doc,
+    /// beside `deploy/link-driver-class-mismatch`.
+    #[serde(rename = "deploy/link-listener-not-bound")]
+    MeshDeployLinkListenerNotBound,
+
+    /// docs/adr/0111, D1 as amended 2026-12-08
+    /// (`deploy/link-listener-not-declared`). The entry's `listeners` gives
+    /// an endpoint to a name the link's document does not declare.
+    /// `Fix::ReplaceOneOf` over the names the document declares, in its
+    /// order; no fix for a link that names none. Cross-doc.
+    #[serde(rename = "deploy/link-listener-not-declared")]
+    MeshDeployLinkListenerNotDeclared,
+
     // External config stage
     #[serde(rename = "mesh/external-read")]
     MeshExternalRead,
@@ -5420,6 +5444,9 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         MeshDeployLinkBurstPpsMissingOnIsrDispatch,
         MeshDeployLinkNotDeclaredInDeploy,
         MeshDeployLinkNotDeclaredInForge,
+        MeshDeployLinkEndpointNotExactlyOne,
+        MeshDeployLinkListenerNotBound,
+        MeshDeployLinkListenerNotDeclared,
         // Cross-doc RX pool burst invariants (RFC §synth-5-K)
         MeshDeployLinkBurstAbsorptionInsufficient,
         MeshDeployLinkRxDispatchWorkerTickOnHighBurst,
@@ -5841,7 +5868,11 @@ impl DiagnosticCode {
             | ValidationMigrationShapeUnreadable
             | ValidationMigrationChainBroken => Some("ADR 0109 D11"),
             ValidationHostHandleScope | ValidationHostHandleType => Some("ADR 0111 D3"),
-            ValidationLinkDialInvoke | ValidationLinkRowTypedTwice => Some("ADR 0111 D1"),
+            ValidationLinkDialInvoke
+            | ValidationLinkRowTypedTwice
+            | MeshDeployLinkEndpointNotExactlyOne
+            | MeshDeployLinkListenerNotBound
+            | MeshDeployLinkListenerNotDeclared => Some("ADR 0111 D1"),
             ValidationMapInWirePosition => Some("ADR 0108 D7"),
             // ── The order a map's type names (docs/adr/0207, D2) ──
             ValidationMapOrderComparison => Some("ADR 0207 D2"),
@@ -7405,6 +7436,9 @@ impl DiagnosticCode {
             | MeshDeployLinkBurstPpsMissingOnIsrDispatch
             | MeshDeployLinkNotDeclaredInDeploy
             | MeshDeployLinkNotDeclaredInForge
+            | MeshDeployLinkEndpointNotExactlyOne
+            | MeshDeployLinkListenerNotBound
+            | MeshDeployLinkListenerNotDeclared
             | MeshDeployLinkBurstAbsorptionInsufficient
             | MeshDeployLinkRxDispatchWorkerTickOnHighBurst
             | PoolStageCopyPolicyError
@@ -8232,6 +8266,9 @@ impl DiagnosticCode {
             }
             MeshDeployLinkNotDeclaredInDeploy => "deploy/link-not-declared-in-deploy",
             MeshDeployLinkNotDeclaredInForge => "deploy/link-not-declared-in-forge",
+            MeshDeployLinkEndpointNotExactlyOne => "deploy/link-endpoint-not-exactly-one",
+            MeshDeployLinkListenerNotBound => "deploy/link-listener-not-bound",
+            MeshDeployLinkListenerNotDeclared => "deploy/link-listener-not-declared",
             MeshDeployLinkBurstAbsorptionInsufficient => {
                 "deploy/link-burst-absorption-insufficient"
             }
@@ -22755,8 +22792,8 @@ mod tests {
     pub(super) fn mesh_golden_entries(
     ) -> Vec<(&'static str, crate::mesh::error::MeshError, &'static str)> {
         use crate::mesh::error::{
-            ChildEntryFault, CodegenError, DeployError, ExternalConfigError, MeshError,
-            ParentChain, RpcClientKind, TopologyError, UnresolvedName,
+            ChildEntryFault, CodegenError, DeployError, ExternalConfigError, LinkEndpointsWritten,
+            MeshError, ParentChain, RpcClientKind, TopologyError, UnresolvedName,
         };
         use crate::mesh::pattern::{CommunicationPattern, PatternViolation};
         use crate::mesh::target::TargetId;
@@ -23867,6 +23904,67 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:68d69cab5e950a11","code":"deploy/link-not-declared-in-forge","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_data' declared in deploy.yaml but no forge `<scxml sce:kind=\"link\" name=\"udp_data\">` document was declared/imported. Cross-doc validator (`deploy/link-not-declared-in-forge`). Repair: declare the forge link doc and import it from a statechart/worker on this machine, or pick one of [udp_scout] (forge link doc names known to this build), or remove the orphan deploy entry.","actual":"udp_data","fix":{"kind":"replace_one_of","candidates":["udp_scout"]}}"#,
+            ),
+            (
+                // An entry that binds its link nowhere: `expected` names the two
+                // keys it writes one of, and there is no `actual` to stand on.
+                "deploy/link-endpoint-not-exactly-one",
+                DeployError::LinkEndpointNotExactlyOne {
+                    machine: "mcu_node".into(),
+                    link_name: "udp_data".into(),
+                    written: LinkEndpointsWritten::Neither,
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:75a48fe711fc8dc6","code":"deploy/link-endpoint-not-exactly-one","stage":"mesh-deploy","spec":"ADR 0111 D1","message":"machine 'mcu_node': link 'udp_data' writes neither `bind` nor `listeners`. A link is bound at one endpoint (`bind`) or at one for each listener its document names (`listeners`), so its entry writes exactly one of the two (ADR 0111, `deploy/link-endpoint-not-exactly-one`).","expected":["bind","listeners"]}"#,
+            ),
+            (
+                // Both keys: `listeners` is the one too many, and is `actual`.
+                "mesh/link-endpoint-both",
+                DeployError::LinkEndpointNotExactlyOne {
+                    machine: "mcu_node".into(),
+                    link_name: "udp_data".into(),
+                    written: LinkEndpointsWritten::Both,
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:16477de85c82cc34","code":"deploy/link-endpoint-not-exactly-one","stage":"mesh-deploy","spec":"ADR 0111 D1","message":"machine 'mcu_node': link 'udp_data' writes both `bind` and `listeners`. A link is bound at one endpoint (`bind`) or at one for each listener its document names (`listeners`), so its entry writes exactly one of the two (ADR 0111, `deploy/link-endpoint-not-exactly-one`).","expected":["bind","listeners"],"actual":"listeners"}"#,
+            ),
+            (
+                // The link names `legacy` and the entry gives it no endpoint. The
+                // endpoint is the deployment's to say, so the record has no fix.
+                "deploy/link-listener-not-bound",
+                DeployError::LinkListenerNotBound {
+                    machine: "mcu_node".into(),
+                    link_name: "tcp_served".into(),
+                    listener: "legacy".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:e717c620fbb4043f","code":"deploy/link-listener-not-bound","stage":"mesh-deploy","spec":"ADR 0111 D1","message":"machine 'mcu_node': link 'tcp_served' gives listener 'legacy' no endpoint, and the link's document names it. The deployment binds each listener a link names (ADR 0111, `deploy/link-listener-not-bound`). Repair: write `listeners.legacy: <endpoint>` under this link, in place of `bind` where the entry writes one."}"#,
+            ),
+            (
+                // An endpoint for a name the link does not declare: the names it
+                // declares are the candidates, in the order it declares them.
+                "deploy/link-listener-not-declared",
+                DeployError::LinkListenerNotDeclared {
+                    machine: "mcu_node".into(),
+                    link_name: "tcp_served".into(),
+                    listener: "legcy".into(),
+                    candidates: vec!["current".into(), "legacy".into()],
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:21f337b6750fc9e4","code":"deploy/link-listener-not-declared","stage":"mesh-deploy","spec":"ADR 0111 D1","message":"machine 'mcu_node': link 'tcp_served' gives an endpoint to listener 'legcy', which the link's document does not name (it names: current, legacy). The deployment binds the listeners a link names and no other (ADR 0111, `deploy/link-listener-not-declared`). Repair: write a name the link declares, declare this one in the link's `<sce:listeners>`, or bind a link that names none at one endpoint with `bind`.","actual":"legcy","fix":{"kind":"replace_one_of","candidates":["current","legacy"]}}"#,
+            ),
+            (
+                // A link that names no listener offers no name to choose, and a
+                // `replace_one_of` of none is no record the schema reads: no fix.
+                "mesh/link-listener-not-declared-by-a-link-of-none",
+                DeployError::LinkListenerNotDeclared {
+                    machine: "mcu_node".into(),
+                    link_name: "udp_data".into(),
+                    listener: "current".into(),
+                    candidates: vec![],
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:b9b770649d0635fc","code":"deploy/link-listener-not-declared","stage":"mesh-deploy","spec":"ADR 0111 D1","message":"machine 'mcu_node': link 'udp_data' gives an endpoint to listener 'current', which the link's document does not name (it names: <none>). The deployment binds the listeners a link names and no other (ADR 0111, `deploy/link-listener-not-declared`). Repair: write a name the link declares, declare this one in the link's `<sce:listeners>`, or bind a link that names none at one endpoint with `bind`.","actual":"current"}"#,
             ),
             (
                 // Parse-time typo guard for the policy enum.
@@ -25507,6 +25605,10 @@ mod tests {
             | MeshDeployLinkDriverUnknown
             | MeshDeployLinkNotDeclaredInDeploy
             | MeshDeployLinkNotDeclaredInForge
+            // `deploy/link-listener-not-declared`: closed candidate set = the
+            // listeners the link's document names. A link that names none
+            // offers no candidate and the record carries no fix.
+            | MeshDeployLinkListenerNotDeclared
             // C11-WebSocket follow-up sibling — driver↔class
             // cross-validator. `Fix::ReplaceOneOf` 1-element
             // candidate set = the driver name whose KNOWN_DRIVERS
@@ -25629,6 +25731,9 @@ mod tests {
             // which one the author meant is theirs to say, so none is
             // proposed as the edit.
             | ValidationExactlyOneAttribute
+            // The same of a link's entry: `bind` and `listeners` are the two it
+            // writes one of, and which the link needs is its document's to say.
+            | MeshDeployLinkEndpointNotExactlyOne
             // The type a `<send>` operand may have is a rule, not a value
             // to put there: which expression is meant is the author's.
             | ValidationSendOperandType
@@ -26461,6 +26566,9 @@ mod tests {
             // candidate sets and sit in FixCarriesCandidates above.
             | MeshDeployLinkMtuMissingOnFragmentingLink
             | MeshDeployLinkBurstPpsMissingOnIsrDispatch
+            // A listener the link names with no endpoint: the endpoint is the
+            // deployment's to say, so there is no value to propose.
+            | MeshDeployLinkListenerNotBound
             // Stage-copy promotion + opt-out rejection. Both
             // ride NeutralOrDeterministic:
             //   - pool/stage-copy-policy-error: multi-axis repair
@@ -27473,6 +27581,9 @@ mod tests {
                 | MeshDeployLinkBurstPpsMissingOnIsrDispatch
                 | MeshDeployLinkNotDeclaredInDeploy
                 | MeshDeployLinkNotDeclaredInForge
+                | MeshDeployLinkEndpointNotExactlyOne
+                | MeshDeployLinkListenerNotBound
+                | MeshDeployLinkListenerNotDeclared
                 | MeshDeployLinkBurstAbsorptionInsufficient
                 | MeshDeployLinkRxDispatchWorkerTickOnHighBurst
                 | MeshDeployLinkDriverClassMismatch
@@ -27632,9 +27743,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            691,
+            694,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 691 distinct variants to match the DiagnosticCode \
+             expected 694 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -28775,6 +28886,9 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | MeshDeployLinkBurstPpsMissingOnIsrDispatch
             | MeshDeployLinkNotDeclaredInDeploy
             | MeshDeployLinkNotDeclaredInForge
+            | MeshDeployLinkEndpointNotExactlyOne
+            | MeshDeployLinkListenerNotBound
+            | MeshDeployLinkListenerNotDeclared
             | MeshDeployLinkBurstAbsorptionInsufficient
             | MeshDeployLinkRxDispatchWorkerTickOnHighBurst
             | MeshDeployLinkDriverClassMismatch

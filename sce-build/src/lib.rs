@@ -7945,6 +7945,10 @@ fn compile_document_set(
             .map_err(mesh::error::MeshError::from)
             .map_err(|e| deploy_refusal(deploy_cfg, e))?;
 
+        mesh::deploy::validate_link_listeners_cross_doc(deploy_cfg, &forge_link_models_view)
+            .map_err(mesh::error::MeshError::from)
+            .map_err(|e| deploy_refusal(deploy_cfg, e))?;
+
         mesh::deploy::validate_reassembly_cross_doc(
             deploy_cfg,
             &forge_link_models_view,
