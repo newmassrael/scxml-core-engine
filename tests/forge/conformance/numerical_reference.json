@@ -51646,6 +51646,47 @@
         {"source": {"offset": 4611686018427387904, "payload": [], "items": [], "inner": {"seq": 0}, "body": {"arm": "codec_variant_session_open", "body": {"version": 1}}}, "error": "vle-width-overflow", "note": "2^62: the first offset past the 62 bits of the encoding"},
         {"source": {"offset": 18446744073709551615, "payload": [], "items": [], "inner": {"seq": 0}, "body": {"arm": "codec_variant_session_open", "body": {"version": 1}}}, "error": "vle-width-overflow", "note": "the largest value of the type"}
       ]
+    },
+    "codec_fixed": {
+      "fixture": "CodecFixed",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a fixed flag and a fixed VLE field (docs/adr/0100 \u00a73): the value states neither, the encode writes each, and the decode refuses a frame that holds another.",
+      "sources": [
+        {"source": {"header": 20, "payload": 5}, "encoded": [20, 172, 2, 5], "note": "kind 0 and magic 0xA in the header, then version 300 as 0xAC 0x02"},
+        {"source": {"header": 52, "payload": 255}, "encoded": [52, 172, 2, 255], "note": "ack set beside the fixed bits of the header"}
+      ],
+      "rejects": [
+        {"why": "header.magic reads 0xB, its lowest bit off the fixed 0xA", "encoded": [22, 172, 2, 5], "error": "fixed-value-mismatch"},
+        {"why": "header.magic reads 0x2, its highest bit off the fixed 0xA", "encoded": [4, 172, 2, 5], "error": "fixed-value-mismatch"},
+        {"why": "header.kind reads 1, and the document fixes 0", "encoded": [21, 172, 2, 5], "error": "fixed-value-mismatch"},
+        {"why": "version reads 301, one bit off the fixed 300", "encoded": [20, 173, 2, 5], "error": "fixed-value-mismatch"}
+      ]
+    },
+    "codec_fixed_other": {
+      "fixture": "CodecFixedOther",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a fixed flag and a fixed field of sixteen bits, in a layout whose fields lie at their declared bytes (docs/adr/0100 \u00a73): the value states neither.",
+      "sources": [
+        {"source": {"header": 1, "code": 9}, "encoded": [1, 202, 254, 9], "note": "kind 1 in the header, then the marker 0xCAFE, most significant byte first"},
+        {"source": {"header": 3, "code": 255}, "encoded": [3, 202, 254, 255], "note": "urgent set beside the fixed kind"}
+      ],
+      "rejects": [
+        {"why": "marker reads 0xCAFF, its lowest bit off the fixed 0xCAFE", "encoded": [1, 202, 255, 9], "error": "fixed-value-mismatch"},
+        {"why": "marker reads 0x4AFE, its highest bit off the fixed 0xCAFE", "encoded": [1, 74, 254, 9], "error": "fixed-value-mismatch"},
+        {"why": "header.kind reads 0, and the document fixes 1", "encoded": [0, 202, 254, 9], "error": "fixed-value-mismatch"}
+      ]
+    },
+    "codec_fixed_parent": {
+      "fixture": "CodecFixedParent",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a peek-byte parent whose arms' bodies fix the flag the peek reads (docs/adr/0100 \u00a73): the arm's own first byte holds the tag, so the body states the constant its arm is named by, and a frame the tag names an arm for is held to that arm's other fixed elements.",
+      "sources": [
+        {"source": {"body": {"arm": "codec_fixed", "body": {"header": 20, "payload": 5}}}, "encoded": [20, 172, 2, 5], "note": "kind 0 names the arm of codec_fixed, whose frame is the whole frame"},
+        {"source": {"body": {"arm": "codec_fixed", "body": {"header": 52, "payload": 0}}}, "encoded": [52, 172, 2, 0], "note": "the same arm with ack set"},
+        {"source": {"body": {"arm": "codec_fixed_other", "body": {"header": 1, "code": 9}}}, "encoded": [1, 202, 254, 9], "note": "kind 1 names the arm of codec_fixed_other"}
+      ],
+      "rejects": [
+        {"why": "kind 0 names codec_fixed, whose magic reads 0xB and not 0xA", "encoded": [22, 172, 2, 5], "error": "fixed-value-mismatch"},
+        {"why": "kind 0 names codec_fixed, whose version reads 301 and not 300", "encoded": [20, 173, 2, 5], "error": "fixed-value-mismatch"},
+        {"why": "kind 1 names codec_fixed_other, whose marker reads 0xCAFF and not 0xCAFE", "encoded": [1, 202, 255, 9], "error": "fixed-value-mismatch"}
+      ]
     }
   },
   "string_lookups": {
