@@ -2431,23 +2431,47 @@ pub fn events_with_data(model: &SCXMLModel) -> Vec<String> {
     let Some(statics) = StaticData::of(model) else {
         return Vec::new();
     };
-    let mut sends: Vec<&Action> = Vec::new();
+    // A `<content>` is read as the model's send reads it: in the scope of
+    // the transition's event, a record a place holds or else one value.
+    let mut one_values: BTreeSet<String> = BTreeSet::new();
     for block in model.content_blocks() {
+        let trigger = match block.site {
+            crate::model::ContentSite::Transition(index) => model
+                .states
+                .get(block.state)
+                .and_then(|state| state.transitions.get(index))
+                .map(|transition| transition.event.as_str())
+                .filter(|event| !event.is_empty()),
+            _ => None,
+        };
+        let paths = statics.scope.event_data(trigger);
+        let ctx = statics.scope.ctx(&paths, &statics.enums);
         for action in block.actions() {
-            action.walk(&mut |nested| sends.push(nested));
+            action.walk(&mut |send| {
+                let content = send.contentexpr.trim();
+                let one_value = if content.is_empty() {
+                    !send.content.trim().is_empty()
+                } else {
+                    crate::forge::static_datamodel::content_record_of(
+                        &ctx,
+                        &statics.scope.type_scope,
+                        &[],
+                        &BTreeMap::new(),
+                        content,
+                    )
+                    .is_none()
+                };
+                if send.action_type == "send"
+                    && one_value
+                    && !send.event.is_empty()
+                    && send.eventexpr.trim().is_empty()
+                    && !statics.payloads.contains_key(&send.event)
+                {
+                    one_values.insert(send.event.clone());
+                }
+            });
         }
     }
-    let one_values: BTreeSet<String> = sends
-        .into_iter()
-        .filter(|action| {
-            action.action_type == "send"
-                && !action.event.is_empty()
-                && action.eventexpr.trim().is_empty()
-                && (!action.contentexpr.trim().is_empty() || !action.content.trim().is_empty())
-                && !statics.payloads.contains_key(&action.event)
-        })
-        .map(|action| action.event.clone())
-        .collect();
     let mut events: BTreeSet<String> = statics
         .payloads
         .into_iter()
