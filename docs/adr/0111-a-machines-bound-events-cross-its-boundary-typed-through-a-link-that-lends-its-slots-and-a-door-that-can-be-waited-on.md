@@ -2505,3 +2505,78 @@ the code and are recorded with it.
   each to free its text. What this leaves: a post made to a child's slot after its session was destroyed, in a slot
   no session is started in again, keeps its hold, since nothing takes that inbox again. A host ends its posts to a
   session before the tree that holds it is destroyed.
+
+## Amendment, 2026-12-09: in Rust a view of the frame holds its slot
+
+The rx-pool amendment's "In Rust the hold is a value" names a `FrameHold` behind "a shared handle", has the record
+keep "each lent member as its place in the frame", and has the types refuse a pool that is not `shared`. Writing
+step (c) met what those words leave open, and replaces one sentence of them. Each choice is decided here, before the
+code.
+
+- **The handle is `&'static dyn FramePool`.** A queued payload carries no borrow (`StatePolicy::Payload` is
+  `'static`) and is one type, fixed where the machine is generated, while whether the pool owns its storage or is
+  made over the host's is the host's choice (D4). So a hold names its pool through a trait object, by a reference
+  that is `'static`: a pool with no slot out is a `const` value that lies in `.bss` (D4), which a deployment
+  declares in a `static`, and one cut at run time over a `&'static mut` buffer is leaked once where it is made.
+  `FramePool` is `hold`, `release` and `frame`, the bytes of a lent slot. It is an `unsafe` trait and `Sync`:
+  its implementation promises that the bytes of a slot stand, written by nothing, from a hold it answered to the
+  release of that hold. It stands beside `SlotIndex` in `sce_portable_bytes`, the crate a pool's module and a
+  machine's both name already, and needs no allocator. A pool whose `<sce:sharing>` is `shared` implements it over
+  every storage that may move to another thread. An `owner`'s pool is not `Sync` and cannot.
+- **A view holds.** This replaces "the record keeps each lent member as its place in the frame".
+  `FrameHold::take(pool, index)` takes one hold of a lent slot, a clone takes another, and its drop releases.
+  `bytes_of(part)` and `text_of(part)` answer a `FrameBytes` and a `FrameText`: a view of a part of the frame that
+  holds the slot itself, by a hold of its own, and none for a part that does not lie in the slot. The record a post
+  makes holds each text and byte string of its row as such a view, present or optional, and every other member as
+  the value it is. A view dereferences to its slice, so the record reads itself as the borrowed form every reader
+  reads (docs/adr/0124) by the reading an owned record has. Two views are equal when their bytes are, and `Debug`
+  says a view's slot and place, never its bytes. One hold for each view, in place of one for the record beside the
+  places of its members, since a view is then good by itself: a text the codec checked once stays the text it was
+  for as long as its view lives, and no place is ever read against a frame it was not made in. A generated record
+  of a hold and places could promise neither by its types. A record with two views counts two in the book, which
+  counts to 2^32 - 1; a clone the book has no count for panics, since a count is never wrapped.
+- **The post is handed the pool and the index.** `post_<alias>(link, frames, frame, received, header)`, of a link
+  whose posted events hold: `frames` is `&'static` the link's rx-pool in its lending type, named by the sibling
+  convention, and `frame` the index `pump_over` hands `inject`, for every row of that link, as in C11. Nothing is
+  registered. A C11 machine is told its pool because the machine calls the release; a Rust view carries its pool.
+  The types refuse a pool of another document, one whose storage may not move to another thread, and one that does
+  not live for the program.
+- **Which link holds.** One that is pumped over its rx-pool (`gathers_in`), whose pool is `shared`, one of whose
+  rows lends a text or a byte string, in a machine whose own readers read typed data. The other rows of such a link
+  are posted as they were, their values copied. A link whose rx-pool is an `owner`'s is posted as a link with no
+  pool is, every row copied: that pool is moved by the holder of the drive alone, no value that names it is `Send`,
+  and an inbox takes no other (docs/adr/0084). Here the lanes differ. A C11 post holds a slot of either pool, and
+  "no check tells the two deployments apart"; in Rust the pool's type tells them apart, and the generator reads the
+  same word of the pool's document.
+- **A post that cannot hold is refused by a refusal of its own.** `post_<alias>` of such a link answers
+  `FramePostRefusal`: `Inbox`, the inbox's refusal as every post answers it, or `Unfit`, C11's
+  `SCE_LINK_POST_UNFIT`, where the index names no slot the pool holds lent or a text or a byte string of the value
+  does not lie in that slot. Whichever it answers, nothing is held once it returns: the record it made is dropped.
+- **The hold ends where the record is dropped.** The engine keeps the record of the event that is `_event` beside
+  its turn (docs/adr/0124) and drops it where it takes the next event, internal or external, or where the turn
+  returns. A queue or an inbox that is emptied or dropped (a reset, a restore, the end of a run, the engine's own
+  drop) drops its entries, and an event discarded where it is taken is dropped as any other. So a slot is the pool's
+  again before the engine takes another external event or returns to its host, and sooner where the macrostep takes
+  an internal event, by which time `_event` is no longer the row's. C11 releases when the macrostep is complete.
+  Both are D4's rule, never before the event's last reader; where within a macrostep the slot returns is not held
+  alike between the lanes, and a host reads the pool between the engine's calls.
+- **Under the drive, and in a saved state, nothing is changed.** `receive_<alias>` lends the borrowed form made of
+  the slot, which the delivery's hold covers. A save leaves out an entry that holds a coupled record, as it did.
+- **What the promise rests on.** The pool's `hold` and `release` stay calls by index, which the pump's delivery
+  makes and a C ABI may cross, and they are safe calls: a caller that releases a hold it did not take returns a slot
+  its views still read, and the book counts it only once no hold is left. The `unsafe` is where the pump's own
+  reading of a lent slot already had it (`RxLend::lend`), and is written once, in `sce_portable_bytes`, for every
+  machine.
+- **Alternatives rejected.** `Arc<Pool>` for the handle: an allocator under a type every profile of a machine
+  compiles, and a second count beside the book's. A machine generic over the pool's storage: a parameter through the
+  policy and each type it names, for a choice that is the host's. Registering the pool with the engine, as C11 does:
+  a post made before the registration would need a refusal no type gives, and the record would name its pool by
+  nothing. A hold of an `owner`'s pool that is not `Send`: no inbox takes its record, and a machine under the
+  drive is lent the slot already.
+- **Order.** Step (c) is two pieces. First `FramePool`, `FrameHold`, `FrameBytes` and `FrameText` in
+  `sce_portable_bytes`, and the `shared` pool's implementation, with their tests. Then the coupling: the record
+  that holds its views, the post, and its refusal, with the machine `link_events_holder` held in the Rust lane to
+  what the C11 lane holds it to.
+- **What remains**: every hold of a Rust pool as a value, the delivery's among them, after which the pool has no
+  release by index for a caller to misuse; and a list or a nested record that views the frame, which the borrowed
+  form does not hold yet (the amendment "the receive coupling, in Rust").
