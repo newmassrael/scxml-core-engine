@@ -2829,14 +2829,34 @@ of 2026-12-06 on the build entry are read with them.
   script's own executable, which links the generator of the checkout it is built from, and takes no program from
   outside.
 
-What remains:
+- **A build script runs again when a source of the generator changes, and judges again.** Cargo runs a consumer's
+  build script again when a file it named changes. The program and what each run read were named; the generator's
+  sources were not, so a checkout that moved while the program and the documents stayed kept code an earlier run
+  wrote, judged against the checkout as it then was. The set is the generator's to state, so the program states it:
+  `verify-generator --list-sources` prints, after a yes, each file of the witness set the digest was just taken over
+  (`generator_witness::witness_paths`), one path a line, and nothing after a no. `sce-codegen-build` asks with the
+  flag, keeps the list (`Generator::sources`) and names the program and each listed file to Cargo
+  (`Generator::watched`). Files rather than the witness trees, since Cargo watches a directory by its own time alone.
+  The list is the set the comparison read, so what is watched and what is compared cannot come apart.
+- **Bazel holds the program a plan is asked of to the checkout `@sce` was made from, and the consumer names nothing.**
+  `sce_local_repository` records the real path of the checkout it links in a file of its repository
+  (`sce_checkout.txt`). `sce_codegen_plan` reads that record by an attribute whose default is `@sce`'s, so no
+  consumer's `MODULE.bazel` changes, and one whose SCE repository has another name names its record. Where the
+  recorded tree holds the generator's sources (the workspace's lock and `sce-build/Cargo.toml`, the markers
+  `sce-codegen-build` reads), the rule asks `verify-generator --root <checkout> --list-sources` before any plan, fails
+  on any answer but yes with the program's own answer, and watches each listed source, so the plan is asked again
+  when one changes. A tree without them, a packaged `@sce`, judges the program by what it answers alone, as an
+  installed CMake module and a registry copy of `sce-codegen-build` do. Rejected: a required attribute naming the
+  checkout, which every consumer would have to set, for a fact `@sce` already holds.
+- **The Gradle and Python locators ask the same question of the program they hand on.** The root Gradle build
+  registers `verifySceCodegen`, which runs `verify-generator --root <checkout>` on the binary the modules run, after
+  `:buildSceCodegen`, whether that task built it or a CI job downloaded it, and fails the build on any answer but
+  yes. Every generating task depends on it rather than on the build alone. `_sce_codegen.require` asks the same of
+  the binary it found or built before it hands it back (`verify`). Neither holds a copy of the comparison, and a
+  locator of a checkout with no binary at all keeps its old answer: a Gradle module degrades to the committed trees or
+  reports the binary missing, and the Python harness raises.
 
-1. A build script that does not run again is not judged again. Cargo runs a consumer's build script again when a file
-   it named changes; the program (`cargo:rerun-if-changed` on it) and what each run read are named, the generator's
-   sources are not, since their set is the generator's to state (`generator_witness::WITNESS_FILES` and
-   `WITNESS_TREES`) and this crate holds no copy of it. A checkout that moves while the program and the documents
-   stay as they were keeps the code an earlier run wrote, which that run held to the checkout as it then was. Naming
-   the set needs the program to state it, a command or a list beside `--reads`, which is a step of its own.
-2. Bazel. `sce_codegen_plan` (`scripts/sce_repo.bzl`) takes the program as a file and is given no checkout: the
-   checkout is `sce_local_repository`'s, another repository rule. Holding the program to it needs the plan rule to
-   be named the checkout, an attribute every consumer's `MODULE.bazel` would set, which is a step of its own.
+What remains: nothing of the question this amendment asks. Every entry that takes a generator from outside (the
+shell locator, CMake, `sce-codegen-build`, Bazel, Gradle and the Python harness) asks the program
+`verify-generator` of the checkout it builds from and refuses any answer but yes; where no checkout exists, each
+judges the program by its interface alone.
