@@ -55,8 +55,8 @@ PY
 # A text is read with no bound, so a text past it is kept (section 4.4).
 mutation_case "a text is read with no bound" <<'PY'
 edit("sce-build/src/forge/composed_lowering/rust.rs",
-     r'''        format!("{value}.text::<{max}, {RUST_STORAGE}>()")''',
-     r'''        format!("{value}.text::<{}, {RUST_STORAGE}>()", u32::MAX)''')
+     r'''    format!("{value}.text::<{max}, {storage}>()")''',
+     r'''    format!("{value}.text::<{}, {storage}>()", u32::MAX)''')
 PY
 
 # A text of a smaller bound is copied into a place of a larger one as though

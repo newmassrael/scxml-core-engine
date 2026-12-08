@@ -1064,14 +1064,8 @@ pub(crate) fn rust_frame_views(
 pub(crate) fn heap_copy(ty: &ValueType) -> Option<String> {
     const PORTABLE: &str = "::sce_rust_runtime::portable";
     let copy = |ty: &ValueType| match ty {
-        ValueType::Text { max } => Some(format!(
-            "{PORTABLE}::SceString<{}, {PORTABLE}::Heap>",
-            max.max
-        )),
-        ValueType::Bytes { max } => Some(format!(
-            "{PORTABLE}::SceBytes<{}, {PORTABLE}::Heap>",
-            max.max
-        )),
+        ValueType::Text { max } => Some(format!("{PORTABLE}::SceString<{}, {RUST_HEAP}>", max.max)),
+        ValueType::Bytes { max } => Some(format!("{PORTABLE}::SceBytes<{}, {RUST_HEAP}>", max.max)),
         _ => None,
     };
     if let Some(held) = copy(ty) {
@@ -1081,6 +1075,40 @@ pub(crate) fn heap_copy(ty: &ValueType) -> Option<String> {
         return None;
     };
     copy(elem).map(|held| format!("::core::option::Option<{held}>"))
+}
+
+/// The storage a copied member is held in ([`heap_copy`]): the portable
+/// crate's heap, which holds the bytes a value has and never more than its
+/// bound.
+const RUST_HEAP: &str = "::sce_rust_runtime::portable::Heap";
+
+/// The reader of a member of `ty` held on the heap ([`heap_copy`]) out of the
+/// JSON value at `value`, as `spelling` writes the reader of each other
+/// member: a text and a byte string, present or optional, read by the
+/// runtime's reader of their bound into the storage of the heap. None for
+/// every other member, which is read as the machine holds it.
+pub(crate) fn heap_read(
+    ty: &ValueType,
+    value: &str,
+    spelling: &RustComposed<'_>,
+) -> Option<String> {
+    let read = |ty: &ValueType, value: &str| match ty {
+        ValueType::Text { max } => Some(crate::forge::composed_lowering::rust_read_text(
+            max.max, value, RUST_HEAP,
+        )),
+        ValueType::Bytes { max } => Some(crate::forge::composed_lowering::rust_read_bytes(
+            max.max, value, RUST_HEAP,
+        )),
+        _ => None,
+    };
+    if let Some(read) = read(ty, value) {
+        return Some(read);
+    }
+    let ValueType::Optional { elem } = ty else {
+        return None;
+    };
+    // A Rust closure's types are inferred, so the element's type is not spelled.
+    read(elem, spelling.read_binding()).map(|elem| spelling.read_optional(value, &elem, ""))
 }
 
 /// The members of the record `event` carries that the Rust machine
@@ -1096,17 +1124,20 @@ pub(crate) fn heap_copy(ty: &ValueType) -> Option<String> {
 /// row, on every stack that holds one. Each reader reads the record through
 /// its borrowed form, as a slice, so none reads the storage.
 ///
-/// Empty for an event whose post views its frame, for a record that holds no
-/// text or byte string, and for a machine whose door reads the record out of
-/// the text of every event ([`door_lifts`]), which it lifts into the
-/// machine's own storage.
+/// A machine whose door reads the record out of the text of every event
+/// ([`door_lifts`]) holds the record so too: its post copies, never viewing
+/// a frame ([`rust_frame_held`]), and its lift reads each such member out of
+/// the text onto the heap ([`rust_heap_reads`]), so neither makes a value of
+/// the member's bound on the stack.
+///
+/// Empty for an event whose post views its frame and for a record that holds
+/// no text or byte string.
 pub(crate) fn rust_heap_copies(
     model: &SCXMLModel,
     machine: &str,
     event: &str,
 ) -> BTreeMap<String, String> {
-    if crate::forge::generator::reads_event_wire(model)
-        || rust_frame_held(model, machine, event).is_some()
+    if rust_frame_held(model, machine, event).is_some()
         || !matches!(lent_row(model, machine, event), Some(Ok(_)))
     {
         return BTreeMap::new();
@@ -1138,6 +1169,32 @@ pub(crate) fn rust_row_held(
         return views;
     }
     rust_heap_copies(model, machine, event)
+}
+
+/// The reader each member the record of `event` holds on the heap
+/// ([`rust_heap_copies`]) is lifted by out of the event's text, as
+/// `spelling` binds the field's value ([`heap_read`]): what a machine whose
+/// door reads the record out of text ([`door_lifts`]) lifts the row by, into
+/// the heap where the record holds the member, not into an array of its bound
+/// on the stack. Empty where the record holds nothing on the heap.
+pub(crate) fn rust_heap_reads(
+    model: &SCXMLModel,
+    machine: &str,
+    event: &str,
+    spelling: &RustComposed<'_>,
+) -> BTreeMap<String, String> {
+    let copies = rust_heap_copies(model, machine, event);
+    let Some(record) = model.imported_type_scope.records.get(&row_alias(event)) else {
+        return BTreeMap::new();
+    };
+    record
+        .fields
+        .iter()
+        .filter(|(id, _)| copies.contains_key(id.as_str()))
+        .filter_map(|(id, ty)| {
+            heap_read(ty, spelling.read_binding(), spelling).map(|read| (id.clone(), read))
+        })
+        .collect()
 }
 
 /// The member of the record a post makes of a row that holds its frame's slot
@@ -2264,11 +2321,11 @@ impl C11Maker<'_> {
 mod tests {
     use super::{
         c11_frame_held, c11_lends, c11_lent, c11_lent_max_len, c11_within, frame_view, framed_made,
-        heap_copy, lent_made, lent_member, made, refusal_fields_are_made, row_alias,
-        rust_frame_held, rust_frame_views, rust_heap_copies, rust_row_held, signal_fields_are_made,
-        C11LentBytes, C11Maker, LentMember, LinkKind, RustCarrier, RustComposed, SCXMLModel,
-        SceType, ValueType, CLOSES_FIELD, HEADER_FIELD, LINK_FIELD, LOST_FIELD, OFFSET_FIELD,
-        UNTOLD_FIELD,
+        heap_copy, heap_read, lent_made, lent_member, made, refusal_fields_are_made, row_alias,
+        rust_frame_held, rust_frame_views, rust_heap_copies, rust_heap_reads, rust_row_held,
+        signal_fields_are_made, C11LentBytes, C11Maker, LentMember, LinkKind, RustCarrier,
+        RustComposed, SCXMLModel, SceType, ValueType, CLOSES_FIELD, HEADER_FIELD, LINK_FIELD,
+        LOST_FIELD, OFFSET_FIELD, UNTOLD_FIELD,
     };
     use crate::forge::value_type::{Bound, ScopedRecord};
 
@@ -2432,8 +2489,8 @@ mod tests {
     /// event of the machine would be the size of its largest row), if a row
     /// whose post views its frame is said to copy, if a record of numbers is
     /// said to hold anything on the heap, or if a machine whose door lifts the
-    /// record out of the text of every event is handed a record its lift does
-    /// not write.
+    /// record out of the text of every event holds it at the bound in place or
+    /// lifts it into an array of the bound rather than onto the heap.
     #[test]
     fn a_rust_post_that_holds_no_slot_copies_a_row_s_bytes_onto_the_heap() {
         const HEAP_BODY: &str =
@@ -2488,9 +2545,85 @@ mod tests {
 
         let mut wire = gathering(None, &[]);
         wire.needs_script_engine = true;
+        assert_eq!(
+            rust_row_held(&wire, "M", "g.message")
+                .into_iter()
+                .collect::<Vec<_>>(),
+            [("body".to_string(), HEAP_BODY.to_string())],
+            "a machine that lifts the record out of text holds the copy on the heap"
+        );
+        let spelling = RustComposed {
+            machine: "M",
+            carrier: RustCarrier::Json,
+        };
+        assert_eq!(
+            rust_heap_reads(&wire, "M", "g.message", &spelling)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            [(
+                "body".to_string(),
+                "v.bytes::<64, ::sce_rust_runtime::portable::Heap>()".to_string()
+            )],
+            "its lift reads the body out of the text onto the heap"
+        );
         assert!(
-            rust_row_held(&wire, "M", "g.message").is_empty(),
-            "a machine that lifts the record out of text holds it in its own storage"
+            rust_heap_reads(&wire, "M", "g.keepalive", &spelling).is_empty(),
+            "a number is read as the machine holds it"
+        );
+        let mut scripted = gathering(Some("rx_pool"), &[]);
+        scripted.link_kinds[0].frames_shared = true;
+        scripted.needs_script_engine = true;
+        assert_eq!(
+            rust_row_held(&scripted, "M", "g.message")
+                .into_iter()
+                .collect::<Vec<_>>(),
+            [("body".to_string(), HEAP_BODY.to_string())],
+            "a machine that reads text views no frame, so it copies even a shared pool's row"
+        );
+    }
+
+    /// docs/adr/0111, amendment of 2026-12-09, "A copy holds the bytes it
+    /// has": the reader a member held on the heap is lifted by out of a JSON
+    /// value. A text and a byte string, present or optional, are read by the
+    /// runtime's reader of their bound into the heap; a number is read as the
+    /// machine holds it. Red if a lift reads into the machine's storage, which
+    /// is an array of the bound in a machine that keeps its storage in place.
+    #[test]
+    fn a_member_held_on_the_heap_is_lifted_onto_the_heap() {
+        let spelling = RustComposed {
+            machine: "M",
+            carrier: RustCarrier::Json,
+        };
+        let optional = |elem: ValueType| ValueType::Optional {
+            elem: Box::new(elem),
+        };
+        assert_eq!(
+            heap_read(&ValueType::Text { max: Bound::of(8) }, "v", &spelling).as_deref(),
+            Some("v.text::<8, ::sce_rust_runtime::portable::Heap>()")
+        );
+        assert_eq!(
+            heap_read(
+                &ValueType::Bytes {
+                    max: Bound::of(262140)
+                },
+                "v",
+                &spelling
+            )
+            .as_deref(),
+            Some("v.bytes::<262140, ::sce_rust_runtime::portable::Heap>()")
+        );
+        assert_eq!(
+            heap_read(
+                &optional(ValueType::Bytes { max: Bound::of(4) }),
+                "v",
+                &spelling
+            )
+            .as_deref(),
+            Some("v.optional(|v| v.bytes::<4, ::sce_rust_runtime::portable::Heap>())")
+        );
+        assert_eq!(
+            heap_read(&ValueType::Scalar(SceType::Uint16), "v", &spelling),
+            None
         );
     }
 
