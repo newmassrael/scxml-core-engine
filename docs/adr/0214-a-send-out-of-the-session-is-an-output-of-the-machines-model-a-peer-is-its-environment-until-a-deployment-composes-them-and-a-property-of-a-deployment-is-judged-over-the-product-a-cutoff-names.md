@@ -301,7 +301,8 @@ The product of a set of machines of one deployment (ADR 0156, D8) is the paralle
 - **Sessions.** A member is one session. A machine deployed as a keyed pool (`sessions:`) is in the product as one
   session of the pool, and one the deployment declares open as one of its instances; the verdict names either as a
   bound: what is shown is shown of one key, or of one instance. A child session an `<invoke>` starts
-  (`invoked_by`) is part of its parent's model and is no member.
+  (`invoked_by`) is part of its parent's model and is no member. As amended 2026-12-09, a member whose exploration
+  names how many sessions it holds is a family of that many (S1 to S8).
 
 Each wire is given the weakest channel its binding allows, so a safety property of the product holds of every
 deployment with those bindings.
@@ -624,13 +625,78 @@ of it, refused at that observation with why (ADR 0190, D4).
      lane's wire spells the first as text, and every lane's saved state writes the second as its Latin-1 text, so
      what parted was the writer of scenarios, which wrote an array (ADR 0156, the amendment of 2026-12-09). It
      writes the text, and both kinds are carried. *(landed)*
-11. Left, each for a reason of its own:
-   - A family of sessions in a product: a keyed pool, which is what a `targetexpr` over the instances of an open
-     machine (`mesh://<machine>/{instance}`) addresses, and a target that names a session by its id
-     (`#_scxml_<id>`, `sce://scxml/<id>`), which is a member of the family or the session itself, which only the
-     product knows. Both need the product to hold sessions by id, which D6 does not.
+11. A family of sessions (the amendment of 2026-12-09), in four parts, each landed on its own:
+   - (a) S1 to S8: a keyed pool and an open machine as a family in the product, the sessions copies of the member's
+     module, a pool's events given by their key, an open machine's instances opened by the environment, a wire from
+     each session and a guarantee stated of each. *(landed)*
+   - (b) A `targetexpr` over the instances of an open machine (`mesh://<machine>/{instance}`, ADR 0113, D2): each
+     instance opened under an id, the ids the values the exploration names for the family, and a send to the text
+     the sender computes taken by the instance that stands under it, or failing as the runtime fails it where none
+     does (`error.communication`).
+   - (c) A target that names a session by its id (`#_scxml_<id>`, `sce://scxml/<id>`): each session of the product
+     has the id the runtime gives it, and the same function reads the target to a session, the sender itself among
+     them; a target that names no session fails as (b)'s.
+   - (d) A child session an `<invoke>` of a SCXML document starts, inside its parent's model (D6): the child's
+     document a copy for each `<invoke>` element, which holds at most one child at once, started when its state is
+     entered and cancelled when it is left; `#_<invokeid>` taken to the copy, the child's `#_parent` to the parent,
+     its end the parent's `done.invoke.<id>`. A document that invokes itself, at any depth, has no finite family and
+     is refused by name.
+12. Left, for a reason of its own:
    - An assumption that reads what the machine sent (D3) and a guarantee over two machines (D9): a wire's history
      in the contract.
+
+## Amended: a family of sessions (2026-12-09)
+
+D6 held a machine that runs as more than one session as one session of it, and left a target that names one session
+of many, and a child session an `<invoke>` starts, without a translation (order step 11). This amendment gives the
+product a family of sessions, by the textbook's construction: a finite set of sessions, each an indexed copy of one
+model, the sessions that stand a subset of the set that grows as one starts, and a target read by a function from
+what it names to an index (Lamport, *Specifying Systems*, section 4.4 and chapter 10, a parameterized instance; Ip
+and Dill 1996, symmetry).
+
+- **S1. A family is finite, and its size is the exploration's.** `<sce:member machine exploration sessions>` names
+  how many sessions of the machine the product holds. Of a keyed pool it is the most keys a search gives a session:
+  the pool's `max_live` bounds what it holds in memory, not its keys, since a session it saves and drops comes back
+  as it was on the next input of its key (ADR 0109, D1). Of an open machine it is the most instances that stand at
+  once, at most the `max_instances` its deployment declares. `sessions` written of a machine that runs as one
+  session, of more than one for a pool keyed by nothing (`key_from: none`, which keeps one session), or of more
+  than `max_instances`, is a problem of the declaration. A member whose `sessions` is not written is held as the one
+  session of D6, which takes every input, and the verdict names that bound as before.
+- **S2. Each session is an indexed copy of the member's module.** The product instantiates the member's module once
+  for each index of its family, over variables of its own (`M<n> == INSTANCE ... WITH`), which is the
+  parameterized instance `M(i)` over `1..N` written out for each `i`. It is written out because TLC assigns a
+  primed variable only whole: an instance over `v[i]` would have each step of the copy write `v'[i]`, which TLC
+  cannot step. The behaviours are the same.
+- **S3. A session starts and ends as a change of the family's subset.** Every copy starts at its module's initial
+  state, dormant; `f<k>`, a function from the family's indices to `<<>>` or `<<key>>`, says which stand and for
+  what. A dormant copy takes no step and is given nothing. A session opens at the least dormant index: the dormant
+  copies are alike, so the least is the canonical member of each set of states that differ by a renaming of the
+  indices, a reduction by symmetry that keeps every behaviour up to such a renaming. A session whose interpreter has
+  ended (`phase = "end"`) serves no more, and the next input of its key opens another, as a pool drops a session
+  that ended.
+- **S4. A target is read by a function from what it names to an index.** A pool keyed by a field of the data
+  (`key_from: data.<field>`) gives an event to the session that serves the field's value, and where none does opens
+  one for it; keyed by the client, by the name of the machine whose session sent it, the link every session of
+  that machine sends over, and an event from outside under the empty key. Every event that comes to a pool keyed by
+  a field carries the field, of one kind in every event, or the declaration has a problem. An instance of an open machine is opened by the environment, and an event from outside comes to an instance
+  that stands. An input that would open a session where none is dormant ends the search (`WithinSessions`), and
+  the verdict names the most sessions of the family as a bound it reached. A send to `#R` where `R` is an open
+  machine names no instance, and is refused by name until the instance route has its translation (order step 11).
+- **S5. Each session is a sender of its own.** A wire runs from each session of a family, and what its binding
+  promises is promised of each.
+- **S6. A guarantee is stated of every session of a family it reads.** A guarantee whose conditions read members
+  held as families is stated once for each choice of a session of each, the copies alike, and holds as the
+  conjunction of the statements; a possibility (`<sce:possible>`) holds as their disjunction, a state one of the
+  sessions can come to. A dormant session is owed no step, so the fairness of its interpreter holds while it is
+  dormant.
+- **S7. TLC's `SYMMETRY` is not used.** It permutes the model values of a constant, and the sessions are copies of
+  variables: a reduction by it would need the family held as a function over a set of model values, which S2
+  rules out. S3's least dormant index is the reduction instead. A product is judged by TLC (ADR 0156, D17), and
+  Apalache, which reads no `SYMMETRY`, judges none, so nothing is assumed of it.
+- **S8. A journal is kept by one session.** A pool keyed by a field that follows a journal takes each entry into the
+  session of the entry's key, as S4 gives it an event; a family keyed otherwise reads no key from an entry and is
+  refused by name. A journal kept by a family of more than one session is refused by name until the product
+  instantiates `JournalService.tla` with a stream for each session.
 
 ## Sources
 
