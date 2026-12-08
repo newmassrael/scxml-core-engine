@@ -27241,8 +27241,8 @@ fn fixed_field_as_read<'f>(l: &LangCtx, field: &'f CodecField) -> std::borrow::C
 /// a gated field no fixed value. The Rust reader records the refusal and
 /// reads on (docs/adr/0128), so a frame that ended before the element keeps
 /// that verdict; a C11, a C++, a Go and a Kotlin decode answer the refusal
-/// where they read the element, as they answer every other, and a Python
-/// decode raises it there.
+/// where they read the element, as they answer every other, and a Python and
+/// a Swift decode raise it there.
 fn fixed_check_stmt(
     lang: crate::generator::Language,
     field: &CodecField,
@@ -27287,7 +27287,7 @@ fn fixed_check_stmt(
         Language::C11 | Language::Cpp | Language::Kotlin => Some(format!("if ({differs}) {raise}")),
         Language::Go => Some(format!("if {differs} {{\n\t\t{raise}\n\t}}")),
         Language::Python => Some(format!("if {differs}:\n            {raise}")),
-        Language::Swift => None,
+        Language::Swift => Some(format!("if {differs} {{ {raise} }}")),
     }
 }
 
@@ -32563,11 +32563,12 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
 /// Whether the backend of `lang` prints a fixed value (docs/adr/0100 §3): an
 /// element the document fixes, which the encode writes from the declaration,
 /// the decode holds a frame to, and no member of the backend's value holds.
-/// The Rust, the C++ and the Python printer print one, and the C11, the Go and
-/// the Kotlin printer in the encode each prints from a codec's plan, refusing
-/// by name a codec whose plan it does not lower ([`fixed_value_unprinted`]);
-/// the Swift backend refuses a codec that fixes a value by name until its step
-/// of the record's landing order.
+/// The Rust, the C++ and the Python printer print one, and the C11, the Go,
+/// the Kotlin and the Swift printer in the encode each prints from a codec's
+/// plan, refusing by name a codec whose plan it does not lower
+/// ([`fixed_value_unprinted`]). Every backend prints one, so no codec is
+/// refused for fixing a value alone; the answer is kept per backend, as the
+/// rows of the other constructs are, for a backend still to come.
 pub(crate) fn prints_fixed_value(lang: crate::generator::Language) -> bool {
     match lang {
         crate::generator::Language::Rust
@@ -32575,8 +32576,8 @@ pub(crate) fn prints_fixed_value(lang: crate::generator::Language) -> bool {
         | crate::generator::Language::Cpp
         | crate::generator::Language::Go
         | crate::generator::Language::Kotlin
-        | crate::generator::Language::Python => true,
-        crate::generator::Language::Swift => false,
+        | crate::generator::Language::Python
+        | crate::generator::Language::Swift => true,
     }
 }
 
@@ -32600,10 +32601,10 @@ fn own_fixed_value_refusal(lang: crate::generator::Language, m: &CodecModel) -> 
 /// a backend that prints a fixed value only in the encode it prints from a
 /// codec's plan, and keeps the template's encode, which reads every field off
 /// a member of the value, for a codec whose plan holds a form its printer does
-/// not lower (docs/adr/0081 §6): C11, Go and Kotlin. Such a codec is refused
-/// by name, the element and the first such form named, rather than written
-/// wrong. `None` on every other backend, for a codec that fixes nothing, and
-/// where the printer lowers the plan whole.
+/// not lower (docs/adr/0081 §6): C11, Go, Kotlin and Swift. Such a codec is
+/// refused by name, the element and the first such form named, rather than
+/// written wrong. `None` on every other backend, for a codec that fixes
+/// nothing, and where the printer lowers the plan whole.
 fn fixed_value_unprinted(
     lang: crate::generator::Language,
     m: &CodecModel,
@@ -32617,9 +32618,11 @@ fn fixed_value_unprinted(
         Language::Kotlin => {
             |m, imports| kotlin_source::unlowered(&CodecPlan::of(m, imports), imports)
         }
-        // Rust, C++ and Python lower a codec's plan whole; Swift prints no
-        // fixed value, which `own_fixed_value_refusal` refuses.
-        Language::Rust | Language::Cpp | Language::Python | Language::Swift => return None,
+        Language::Swift => {
+            |m, imports| swift_codec::source::unlowered(&CodecPlan::of(m, imports), imports)
+        }
+        // Rust, C++ and Python lower a codec's plan whole.
+        Language::Rust | Language::Cpp | Language::Python => return None,
     };
     let construct = own_fixed_value_refusal(lang, m)?;
     let form = unlowered(m, imports)?;

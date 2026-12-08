@@ -99,7 +99,10 @@ impl Carrier {
 
 /// The carrier of each field of `m` that holds a number, by the field's id: an integer field's own
 /// type, and an enum field's carrier as its import resolved it. An enum whose import resolved no
-/// integer carrier is refused by name, as it is on every backend.
+/// integer carrier is refused by name, as it is on every backend. A field of an enum the document
+/// fixes (docs/adr/0100 §3) is read and written as that carrier and converted to no value of the
+/// enum ([`fixed_field_as_read`]): a number no variant declares is `fixedValueMismatch`, as any
+/// other number but the fixed one is.
 fn carriers(
     l: &LangCtx,
     m: &CodecModel,
@@ -112,7 +115,8 @@ fn carriers(
             BitSize::Fixed { .. } | BitSize::Vle { .. } | BitSize::QuicVarint { .. }
         )
     }) {
-        let carrier = match &f.sce_type {
+        let read_as = fixed_field_as_read(l, f);
+        let carrier = match &read_as.sce_type {
             SceType::Enum(r) => {
                 let resolved = crate::forge::cbor_codec::enum_carrier(imports, &r.alias)
                     .as_ref()
@@ -296,7 +300,8 @@ pub(super) fn flag_property(name: &str) -> String {
 
 /// What of the flags the fields of `m` carry the Swift codec does not lower yet: a flag is a
 /// property of the struct beside the fields, so a name the struct already has (a member of it,
-/// or a field), or that two flags would share, is refused and not renamed.
+/// or a field), or that two flags would share, is refused and not renamed. A flag the document
+/// fixes (docs/adr/0100 §3) is no property, so it takes no name of the struct.
 ///
 /// A name that is a reserved word, in Swift's list or in any backend's, and two flags whose names
 /// are the one name in any backend, are refused when the document is validated
@@ -312,7 +317,7 @@ fn flags_unlowered(m: &CodecModel) -> Option<String> {
         taken.insert((*member).to_string(), format!("the member `{member}`"));
     }
     for f in &m.fields {
-        for flag in &f.flags {
+        for flag in f.flags.iter().filter(|flag| flag.fixed.is_none()) {
             let property = flag_property(&flag.name);
             if let Some(other) = taken.insert(property.clone(), format!("the flag `{}`", flag.name))
             {
@@ -1815,8 +1820,23 @@ pub(super) fn render(
                 "default": default,
                 "vle": f.is_vle(),
                 "quic": f.is_quic_varint(),
-                "flags": f.flags.iter().map(flag_context).collect::<Vec<_>>(),
+                // A flag the document fixes is no property (docs/adr/0100 §3): the encode writes
+                // it and the decode holds the carrier to it.
+                "flags": f
+                    .flags
+                    .iter()
+                    .filter(|flag| flag.fixed.is_none())
+                    .map(flag_context)
+                    .collect::<Vec<_>>(),
                 "read": read,
+                // The statement the decode holds the local it read the field into to what the
+                // document fixes of it by, a whole field's value or a carrier's fixed flags;
+                // `null` where it fixes nothing.
+                "fixed_check": fixed_check_stmt(
+                    Language::Swift,
+                    &fixed_field_as_read(&l, f),
+                    &decoded(&f.id),
+                ),
                 "append": append(&format!("self.{}", f.id)),
                 "append_held": append(&f.id),
                 "peek": word.as_deref().map(|word| carrier.read_wire(word)),
