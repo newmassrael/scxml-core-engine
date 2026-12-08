@@ -11,7 +11,7 @@
 // ADR 0163, D6, as the scenario's are.
 
 use sce_forge_runtime::grammar::text::{longest_text, Code, Refusal};
-use sce_portable_bytes::Inline;
+use sce_forge_runtime::portable::Inline;
 use sce_rust_scenarios::integration::static_datamodel::codec_semver_text::{
     read, workspace_bytes, Value, Workspace, PLAN,
 };
