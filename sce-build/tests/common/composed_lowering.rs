@@ -19,6 +19,14 @@
 //! (`lowers_static_datamodel`): a backend that lowers it in part may refuse a
 //! document for another construct before it reaches the composed value, so
 //! its own suite asks it about each construct it lowers.
+//!
+//! A `check` judges every document the statechart's imports reach as
+//! `generate --with-imports` generates it, with the run's flags
+//! (SCE_FORGE.md), and a document that holds a composed value imports the
+//! records and enums it is composed of. A Go unit that imports another names
+//! its package by the module path the run is given, a Go import path having
+//! no bare form, so Go is asked under one, as it is generated under one
+//! ([`check_of`]).
 
 #![allow(dead_code)]
 
@@ -28,6 +36,28 @@ use sce_build::generator::{lowers_static_datamodel, Language};
 /// A position of a composed value the table answers for a backend: its
 /// `reads`, `copies`, `unions`, `records` or `sends`.
 pub type Position = fn(ComposedLowering) -> bool;
+
+/// The module path Go is asked under ([`lane_of`]).
+pub const GO_MODULE_PREFIX: &str = "example.test/generated";
+
+/// `-l <backend>`, by the name [`checked_backends`] gives it, with the module
+/// path a Go unit names the packages it imports by; every other backend is
+/// asked as it is named.
+pub fn lane_of(backend: &str) -> Vec<&str> {
+    let mut args = vec!["-l", backend];
+    if backend == Language::Go.canonical_name() {
+        args.extend(["--go-module-prefix", GO_MODULE_PREFIX]);
+    }
+    args
+}
+
+/// `check` [`lane_of`] `backend`: the arguments a suite asks one backend
+/// about a document with.
+pub fn check_of(backend: &str) -> Vec<&str> {
+    let mut args = vec!["check"];
+    args.extend(lane_of(backend));
+    args
+}
 
 /// Each backend a `check -l <name>` judges a whole `sce-static` document for,
 /// by the name the command line takes, with its row of the table.

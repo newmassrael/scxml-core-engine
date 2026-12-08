@@ -34,7 +34,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::composed_lowering::checked_backends;
+use common::composed_lowering::{check_of, checked_backends};
 use sce_build::forge::diagnostic::ToDiagnostics;
 use sce_build::forge::error::{ForgeError, Located};
 use sce_build::forge::model::{ForgeDocument, SceType};
@@ -342,9 +342,10 @@ fn a_read_of_the_data_of_a_composed_schema_is_refused_by_name() {
     // where it is generated.
     for document in [guarded, nested] {
         for (language, row) in checked_backends() {
+            let args = check_of(language);
             if row.reads {
                 let (ok, out) = run(
-                    &["check", "-l", language],
+                    &args,
                     &[("batch_reader.scxml", &document)],
                     "batch_reader.scxml",
                 );
@@ -354,7 +355,7 @@ fn a_read_of_the_data_of_a_composed_schema_is_refused_by_name() {
                 );
                 continue;
             }
-            let out = refusal_of(&["check", "-l", language], &document);
+            let out = refusal_of(&args, &document);
             assert!(out.contains("the field `items`"), "{language}: {out}");
             assert!(
                 out.contains("a statechart's read of `_event.data`"),
@@ -454,7 +455,7 @@ fn an_optional_variable_of_a_composed_record_is_held_where_its_row_says() {
     let mut held = 0;
     for (language, row) in checked_backends() {
         let (ok, out) = run(
-            &["check", "-l", language],
+            &check_of(language),
             &[("batch_reader.scxml", &document)],
             "batch_reader.scxml",
         );

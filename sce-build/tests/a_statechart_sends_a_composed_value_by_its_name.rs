@@ -37,7 +37,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::composed_lowering::checked_backends;
+use common::composed_lowering::{check_of, checked_backends};
 use sce_build::{compile_scxml_lang_typed, find_template_dir_for};
 use tempfile::tempdir;
 
@@ -166,7 +166,7 @@ fn sender(data: &str, params: &str) -> String {
 fn each_backend_that_sends_takes_a_send_of_composed_values_that_fit() {
     for (language, row) in checked_backends() {
         let (ok, out) = run_on(
-            &["check", "-l", language],
+            &check_of(language),
             &fixtures().join("static_composed_send.scxml"),
         );
         if row.sends {
@@ -344,7 +344,7 @@ fn a_scalar_of_a_payload_that_holds_a_list_is_sent_as_any_scalar() {
     let forward = counted_send("", "counted.sent", "_event.data.kept", "_event.data.hops");
     for (language, row) in checked_backends() {
         if row.sends {
-            let (ok, out) = run(&["check", "-l", language], &forward);
+            let (ok, out) = run(&check_of(language), &forward);
             assert!(
                 ok,
                 "{language} forwards a scalar of a payload that holds a list:\n{out}"
@@ -382,7 +382,7 @@ fn a_list_variable_is_sent_to_a_field_that_states_a_lower_count() {
     );
     for (language, row) in checked_backends() {
         if row.sends {
-            let (ok, out) = run(&["check", "-l", language], &fits);
+            let (ok, out) = run(&check_of(language), &fits);
             assert!(
                 ok,
                 "{language} sends a list its count is held to when it runs:\n{out}"
@@ -621,7 +621,7 @@ fn a_backend_that_sends_none_refuses_the_send_by_name() {
         r#"<param name="late" expr="kept"/>"#,
     );
     for (language, row) in checked_backends() {
-        let (ok, out) = run(&["check", "-l", language], &document);
+        let (ok, out) = run(&check_of(language), &document);
         if row.sends {
             assert!(ok, "{language} sends a list variable that fits:\n{out}");
         } else {

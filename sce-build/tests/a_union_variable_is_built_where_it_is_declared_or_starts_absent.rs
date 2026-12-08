@@ -15,7 +15,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use common::composed_lowering::{checked_backends, refusing_or_skip};
+use common::composed_lowering::{check_of, checked_backends, refusing_or_skip};
 use common::rust_policy::put_of;
 use sce_build::{compile_scxml_lang_typed, find_template_dir_for};
 
@@ -112,8 +112,9 @@ fn beside_fixtures_with(document: &str, siblings: &[(&str, &str)]) -> (tempfile:
     (dir, path)
 }
 
-/// `sce-codegen check -l <language>` of `document`: whether it passed, and
-/// what it printed.
+/// `sce-codegen check -l <language>` of `document`, Go under the module path
+/// its imports are placed by (`check_of`): whether it passed, and what it
+/// printed.
 fn checked(language: &str, document: &str) -> (bool, String) {
     checked_with(language, document, &[])
 }
@@ -125,7 +126,7 @@ fn checked_with(language: &str, document: &str, siblings: &[(&str, &str)]) -> (b
         .arg("--workspace-root")
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
         .arg("--error-format=json")
-        .args(["check", "-l", language])
+        .args(check_of(language))
         .arg(&path)
         .output()
         .expect("invoke sce-codegen");

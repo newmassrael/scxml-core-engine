@@ -12,7 +12,7 @@ use std::process::Command;
 
 mod common;
 
-use common::composed_lowering::{lowering, refusing_or_skip};
+use common::composed_lowering::{check_of, lowering, refusing_or_skip};
 use sce_build::forge::event_schema_check::ComposedLowering;
 use sce_build::generator::Language;
 use tempfile::tempdir;
@@ -242,7 +242,7 @@ fn a_schema_that_holds_a_list_is_lifted_into_a_variable_of_its_record() {
         "some backend holds a variable of a record that holds a list"
     );
     for language in holding {
-        let (ok, out) = run(&["check", "-l", language], &doc, &borrowed);
+        let (ok, out) = run(&check_of(language), &doc, &borrowed);
         assert!(ok, "{language} lifts a record that holds a list:\n{out}");
     }
     if ComposedLowering::ECMASCRIPT.records {
@@ -267,7 +267,7 @@ fn a_schema_that_holds_a_list_is_refused_by_name_where_its_variable_is_not_held(
         |row| row.records,
         "a_schema_that_holds_a_list_is_refused_by_name_where_its_variable_is_not_held",
     ) {
-        let (ok, out) = run(&["check", "-l", language], &doc, &borrowed);
+        let (ok, out) = run(&check_of(language), &doc, &borrowed);
         assert!(!ok, "{language} holds no such variable yet:\n{out}");
         assert!(
             out.contains("\"code\":\"generate/unsupported-feature\""),
@@ -394,7 +394,7 @@ fn every_backend_lowers_a_lift() {
         r#"      <sce:lift text="_event.data.text" schema="Answer" location="answer" refusal="why"/>"#,
     );
     for language in Language::ALL.iter().map(|l| l.canonical_name()) {
-        let (ok, out) = run(&["check", "-l", language], &doc, &borrowed);
+        let (ok, out) = run(&check_of(language), &doc, &borrowed);
         assert!(ok, "{language} lowers a lift:\n{out}");
     }
     let (ok, out) = run(&["lower"], &doc, &borrowed);

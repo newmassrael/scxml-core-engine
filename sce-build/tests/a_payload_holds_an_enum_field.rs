@@ -11,9 +11,12 @@
 // refusal here is one an enum value would otherwise have walked past into
 // generated code that does not compile.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use common::composed_lowering::check_of;
 use sce_build::forge::codegen_matrix::emitting;
 use sce_build::forge::model::ForgeKind;
 use tempfile::tempdir;
@@ -159,17 +162,15 @@ fn an_enum_field_of_the_payload_is_compared_and_assigned_to_a_variable_of_its_en
         <assign location="mode" expr="_event.data.speed"/>
       </if>
       <assign location="mode" expr="_event.data.speed === Mode.slow ? Mode.fast : Mode.slow"/>"#;
-    for args in [
-        &["check"][..],
-        &["check", "-l", "rust"],
-        &["check", "-l", "kotlin"],
-        &["check", "-l", "go"],
-        &["check", "-l", "python"],
-        &["check", "-l", "cpp"],
-        &["check", "-l", "c11"],
-    ] {
-        let (ok, out) = run(args, &machine(true, body));
-        assert!(ok, "{args:?}: an enum field of a payload:\n{out}");
+    // The payload's schema imports its enum, and a check judges the schema as
+    // it is generated beside the machine, so Go is asked under the module path
+    // it places an import by.
+    let doc = machine(true, body);
+    let (ok, out) = run(&["check"], &doc);
+    assert!(ok, "an enum field of a payload:\n{out}");
+    for language in ["rust", "kotlin", "go", "python", "cpp", "c11"] {
+        let (ok, out) = run(&check_of(language), &doc);
+        assert!(ok, "{language}: an enum field of a payload:\n{out}");
     }
 }
 
@@ -182,7 +183,7 @@ fn a_payload_field_holds_the_enum_its_schema_imports_without_an_import_of_it() {
     // document does not import it under that alias").
     let body = r#"<assign location="total" expr="_event.data.count"/>"#;
     for language in emitting(ForgeKind::Statechart).map(|language| language.canonical_name()) {
-        let (ok, out) = run(&["check", "-l", language], &machine(false, body));
+        let (ok, out) = run(&check_of(language), &machine(false, body));
         assert!(
             ok,
             "{language}: a payload whose enum field the document does not import:\n{out}"
@@ -208,17 +209,14 @@ fn a_payload_field_is_a_value_of_the_enum_under_the_alias_the_reader_imports_it(
       </if>
       <assign location="speed" expr="_event.data.speed"/>"#,
     );
-    for args in [
-        &["check"][..],
-        &["check", "-l", "rust"],
-        &["check", "-l", "kotlin"],
-        &["check", "-l", "go"],
-        &["check", "-l", "python"],
-        &["check", "-l", "cpp"],
-        &["check", "-l", "c11"],
-    ] {
-        let (ok, out) = run(args, &doc);
-        assert!(ok, "{args:?}: the reader's own alias for the enum:\n{out}");
+    let (ok, out) = run(&["check"], &doc);
+    assert!(ok, "the reader's own alias for the enum:\n{out}");
+    for language in ["rust", "kotlin", "go", "python", "cpp", "c11"] {
+        let (ok, out) = run(&check_of(language), &doc);
+        assert!(
+            ok,
+            "{language}: the reader's own alias for the enum:\n{out}"
+        );
     }
 }
 

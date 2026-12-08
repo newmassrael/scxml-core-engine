@@ -291,7 +291,11 @@ fn every_lowering_that_holds_the_record_builds_it_where_it_is_declared() {
             continue;
         }
         held += 1;
-        let (ok, text) = checked(&["-l", language], &document, &board());
+        let (ok, text) = checked(
+            &common::composed_lowering::lane_of(language),
+            &document,
+            &board(),
+        );
         assert!(
             ok,
             "{language} builds the record where it is declared:\n{text}"
