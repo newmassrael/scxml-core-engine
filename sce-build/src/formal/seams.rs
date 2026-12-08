@@ -286,9 +286,13 @@ pub struct Mutant {
 
 /// How to judge a manifest's implementations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Options {
+pub struct Options<'a> {
     /// The megabytes of data a checker and each process it starts may use.
     pub megabytes: u64,
+    /// Where a statechart the manifest names finds a fragment it splices by
+    /// name, after its own directory: the directories its build searches
+    /// (`generate --include-dir`), in their order.
+    pub include_dirs: &'a [PathBuf],
 }
 
 /// Read a manifest's text.
@@ -867,12 +871,18 @@ fn lexical(path: &Path) -> String {
 /// The premises no seam covers in the statecharts `statecharts` name, each
 /// read from the work tree at `root` as a build reads it (docs/adr/0170, the
 /// amendment of order step 6, item 10), in the order the statecharts are
-/// named. A statechart that cannot be read is a problem of the declaration,
-/// and every one is answered at once.
+/// named: by the parser a build reads its own statechart with, which
+/// resolves a fragment the statechart splices by name on `include_dirs`
+/// after the statechart's own directory (docs/adr/0156, the amendment "a
+/// lift is a choice made as a turn opens", "A document is read as its build
+/// reads it"), so an act or an invocation a fragment holds is a premise as
+/// one written in place is. A statechart that cannot be read is a problem
+/// of the declaration, and every one is answered at once.
 pub fn unjudged_premises(
     root: &Path,
     statecharts: &[String],
     implementations: &[Implementation],
+    include_dirs: &[PathBuf],
 ) -> Result<Vec<String>, Vec<String>> {
     let implemented: BTreeSet<String> = implementations
         .iter()
@@ -882,7 +892,7 @@ pub fn unjudged_premises(
     let mut problems = Vec::new();
     for chart in statecharts {
         let path = root.join(chart);
-        match crate::parser::SCXMLParser::new().parse_file(&path.to_string_lossy()) {
+        match crate::statechart_parser(include_dirs, None).parse_file(&path.to_string_lossy()) {
             Ok(model) => premises.extend(premises_of(chart, &model, &implemented)),
             Err(err) => problems.push(format!("the statechart {chart} cannot be read: {err}")),
         }
@@ -2749,7 +2759,7 @@ fn record_of(
 /// admitted only where a Rust body is of a pure seam.
 pub fn check(
     manifest_path: &Path,
-    options: &Options,
+    options: &Options<'_>,
     report: &mut Report<'_>,
 ) -> Result<(), FormalError> {
     let shown = manifest_path.display().to_string();
@@ -2765,12 +2775,16 @@ pub fn check(
         });
     }
     let implementations = implementations_of(&manifest);
-    let premises = unjudged_premises(&root, &statecharts_of(&manifest), &implementations).map_err(
-        |problems| FormalError::Declaration {
-            manifest: shown.clone(),
-            problems,
-        },
-    )?;
+    let premises = unjudged_premises(
+        &root,
+        &statecharts_of(&manifest),
+        &implementations,
+        options.include_dirs,
+    )
+    .map_err(|problems| FormalError::Declaration {
+        manifest: shown.clone(),
+        problems,
+    })?;
     for premise in &premises {
         (report.out)(&format!("--   an unjudged premise: {premise}"));
     }
@@ -3423,7 +3437,8 @@ mod tests {
             "charts/caller.scxml".to_string(),
         ];
         assert_eq!(
-            unjudged_premises(fixture.root(), &charts, &[]).expect("both statecharts are read"),
+            unjudged_premises(fixture.root(), &charts, &[], &[])
+                .expect("both statecharts are read"),
             [
                 "charts/acting.scxml: <invoke type=\"x-app-host\" id=\"ask\"> in the state \
                  waiting: a host-run invocation no seam covers",
@@ -3448,17 +3463,74 @@ mod tests {
             unjudged_premises(
                 fixture.root(),
                 &["charts/caller.scxml".to_string()],
-                &[implemented]
+                &[implemented],
+                &[]
             )
             .expect("the statechart is read"),
             Vec::<String>::new(),
             "a seam an implementation is declared of, and an act through it, are no premise"
         );
         assert_eq!(
-            unjudged_premises(fixture.root(), &["charts/missing.scxml".to_string()], &[])
-                .map_err(|problems| problems.len()),
+            unjudged_premises(
+                fixture.root(),
+                &["charts/missing.scxml".to_string()],
+                &[],
+                &[]
+            )
+            .map_err(|problems| problems.len()),
             Err(1),
             "a statechart that cannot be read is a problem of the declaration"
+        );
+    }
+
+    /// A statechart whose one state splices a fragment by name.
+    const SPLICING: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       xmlns:xi="http://www.w3.org/2001/XInclude"
+       version="1.0" initial="waiting" name="splicing">
+  <state id="waiting">
+    <xi:include href="acts.fragment.xml"/>
+  </state>
+</scxml>
+"#;
+
+    /// The fragment [`SPLICING`] splices: an act of the host's own.
+    const SPLICED_ACT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<wrap xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext">
+  <onentry>
+    <sce:action name="notify" effect="notice"/>
+  </onentry>
+</wrap>
+"#;
+
+    /// docs/adr/0156, the amendment "a lift is a choice made as a turn
+    /// opens", "A document is read as its build reads it": the judge of
+    /// seams reads a statechart with the directories its build searches a
+    /// fragment in, so an act a fragment holds is a premise.
+    /// Turns red if `unjudged_premises` reads with a parser that searches
+    /// none (the statechart is then a problem of the declaration under the
+    /// directory too), or if a directory is searched that was not given.
+    #[test]
+    fn a_premise_a_spliced_fragment_holds_is_listed_where_the_build_searches_it() {
+        let fixture = Fixture::new();
+        fixture.put("charts/splicing.scxml", SPLICING);
+        fixture.put("fragments/acts.fragment.xml", SPLICED_ACT);
+        let charts = ["charts/splicing.scxml".to_string()];
+        let unsearched = unjudged_premises(fixture.root(), &charts, &[], &[])
+            .expect_err("no directory searched holds the fragment");
+        assert_eq!(unsearched.len(), 1, "{unsearched:#?}");
+        assert!(
+            unsearched[0].starts_with("the statechart charts/splicing.scxml cannot be read: "),
+            "{unsearched:#?}"
+        );
+        let searched = [fixture.root().join("fragments")];
+        assert_eq!(
+            unjudged_premises(fixture.root(), &charts, &[], &searched)
+                .expect("the fragment is found on the directory"),
+            [
+                "charts/splicing.scxml: <sce:action name=\"notify\"> in the state waiting: a host \
+              operation no seam covers"
+            ]
         );
     }
 

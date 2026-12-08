@@ -773,7 +773,10 @@ makes D8's second bullet concrete. The callers of the C11 and C++ lanes wait for
     from the work tree's root. `sce-codegen formal seams` reads each and lists, beside the bodies D5 refuses, every
     premise no seam covers: each `<sce:action>` not called through a seam, each host-run `<invoke>` of another type
     than `sce:seam`, and each imported seam the manifest declares no implementation of. A listed premise is reported,
-    not refused: it is what ADR 0169 D14's allowlist reads.
+    not refused: it is what ADR 0169 D14's allowlist reads. From 2026-12-08 each statechart is read by the parser a
+    build reads its own with, a fragment it splices searched on the directories `formal seams --include-dir` names
+    (ADR 0156, "Amended: a lift is a choice made as a turn opens", "A document is read as its build reads it"), so a
+    premise a fragment holds is listed.
 11. **Lanes.** A statechart that imports a seam is generated for Rust. Every other lane refuses it by name at the
     import (`generate/unsupported-feature`): C11, and C++ over a C11 body, after order step 4, whose checker proves the
     body; Kotlin, Swift, Go and Python as they refuse a seam document; the Interpreter, which has no compiled body to

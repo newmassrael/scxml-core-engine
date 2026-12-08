@@ -17972,6 +17972,15 @@ enum FormalCommand {
         /// The seams manifest (`schemas/sce-formal-seams.v1.schema.json`).
         #[arg(long)]
         manifest: PathBuf,
+        /// Directories searched, in the order given, to resolve the
+        /// `<xi:include href="...">` and `<sce:use template="...">` fragments
+        /// of a statechart the manifest names, after the statechart's own
+        /// directory: the same semantics as `generate --include-dir`, so a
+        /// premise a fragment holds is listed. Repeatable. The types a host
+        /// serves are not asked for: a host-run `<invoke>` of another type
+        /// than `sce:seam` is a premise whether the build declares it or not.
+        #[arg(short = 'I', long = "include-dir", value_name = "DIR")]
+        include_dir: Vec<PathBuf>,
         /// Write every seam document of the work tree, one line each, with each
         /// implementation the manifest names of it (`<document> rust <crate>
         /// <type> <checkers>` or `<document> c11 <file> <prefix> <checkers>`, the
@@ -18570,6 +18579,7 @@ fn cmd_formal(judge: FormalCommand) {
         }
         FormalCommand::Seams {
             manifest,
+            include_dir,
             list,
             memory,
         } => {
@@ -18590,6 +18600,7 @@ fn cmd_formal(judge: FormalCommand) {
                         memory,
                     )
                     .megabytes,
+                    include_dirs: &include_dir,
                 };
                 if let Err(err) = judged(|report| seams::check(&manifest, &options, report)) {
                     leave(err);

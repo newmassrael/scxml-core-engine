@@ -1629,8 +1629,13 @@ the lift alone refused each of them whole. Two devices of this record could carr
   a deployment (ADR 0214, D6 to D8) are judged over the product of its machines, which reads the deployment for the
   machine each member is and for what each sender's binding promises of a wire (`ordering:`, `receipt:`), and
   nothing else of it.
-  `formal seams` reads the statecharts its manifest names for the premises no seam covers, by their own
-  directories alone. `the_commands_judge_a_document_alike_under_each_input_of_their_command_line` gives each input
+  `formal seams` reads the statecharts its manifest names for the premises no seam covers and for no model, by the
+  parser a build reads its own statechart with, and takes `-I/--include-dir` (from 2026-12-08): a premise a spliced
+  fragment holds is listed, and a statechart whose fragment no directory holds is a problem of the declaration. It is
+  told no type a host serves, since a host-run `<invoke>` is a premise declared or not
+  (`a_premise_a_spliced_fragment_holds_is_listed_where_the_build_searches_it` in `seams.rs`,
+  `the_judge_of_seams_is_told_where_a_fragment_is_searched` in the file of the table).
+  `the_commands_judge_a_document_alike_under_each_input_of_their_command_line` gives each input
   of the table to `check`, `model` and `formal obligations` and holds the three to one refusal.
 - **Tests**: those ADR 0163 D15 names under "As built, 2026-12-08".
 
