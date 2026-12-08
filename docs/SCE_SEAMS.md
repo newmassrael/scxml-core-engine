@@ -305,7 +305,7 @@ An operation may answer a record: `result="record:<alias>"`, the alias of an eve
 each field of which is a `bool`, a fixed-width integer, an enumeration the seam imports by the alias the record's own
 import gives it, or a `bytes[N]` or `string[N]` of a written bound (ADR 0170, "Amended 2026-12-07: the host features
 are standard seams", item 5). A postcondition reads it field by field. In Rust a record that holds a byte string or a
-text is its payload held inline, `<record>::<Record>Payload<::sce_portable_bytes::Inline>`. A record is an answer only: as a parameter it is refused as an
+text is its payload held inline, `<record>::<Record>Payload<::sce_forge_runtime::portable::Inline>`. A record is an answer only: as a parameter it is refused as an
 unbounded type ("Amended in order step 5", item 1). `link_lend`'s `complete` answers which range it asked the world
 about and what the world said (`sce:std/link/lend_completion.scxml`):
 

@@ -156,7 +156,7 @@ fn the_mac_is_a_function_of_the_world_and_a_record_in_rust() {
             "fn hmac(&mut self, key_id: &MacText64, message: &MacBytesMacMessage) -> MacBytes32;",
             "fn key(&mut self, key_id: &MacText64) -> mac_outcome::MacOutcome;",
             "fn tag(&mut self, world: &mut W, key_id: &MacText64, message: &MacBytesMacMessage) \
-             -> mac_tagged::MacTaggedPayload<::sce_portable_bytes::Inline>;",
+             -> mac_tagged::MacTaggedPayload<::sce_forge_runtime::portable::Inline>;",
             "(result.tag.as_slice().len() as i128)",
         ],
     );
@@ -188,7 +188,7 @@ fn a_record_names_its_storage_only_where_it_holds_a_sequence() {
         &credential,
         &[
             "fn mint(&mut self, name: &CredentialText256, ttl_s: u32) -> CredentialText64;",
-            "-> credential_issued::CredentialIssuedPayload<::sce_portable_bytes::Inline>;",
+            "-> credential_issued::CredentialIssuedPayload<::sce_forge_runtime::portable::Inline>;",
             "-> credential_revoked::CredentialRevokedPayload;",
         ],
     );

@@ -301,7 +301,7 @@ fn record_type(
                     .any(|(_, ty)| matches!(ty, TypeOf::Bytes { .. } | TypeOf::Text { .. })) =>
         {
             format!(
-                "{}<::sce_portable_bytes::Inline>",
+                "{}<::sce_forge_runtime::portable::Inline>",
                 event_schema_payload_type(&record.document, language)
             )
         }

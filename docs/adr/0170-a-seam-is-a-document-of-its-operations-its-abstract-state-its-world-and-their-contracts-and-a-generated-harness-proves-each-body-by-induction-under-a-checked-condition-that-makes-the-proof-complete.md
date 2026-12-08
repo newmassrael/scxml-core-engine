@@ -1503,7 +1503,7 @@ carries a byte string and a text); item 7 is the refusals; item 8 is what the fo
    record `bool`, fixed-width integer and enumeration fields; it holds as well `bytes[N]` and `string[N]` of a
    written bound. The Rust payload of such a record is generic over the storage of what it holds (docs/adr/0086,
    section 16.3), and a seam holds it inline, as its own byte strings are: the interface names it
-   `<record>::<Record>Payload<::sce_portable_bytes::Inline>`. The harness reads a field of a byte string as a
+   `<record>::<Record>Payload<::sce_forge_runtime::portable::Inline>`. The harness reads a field of a byte string as a
    slice and one of a text as its bytes, as it reads a parameter of either.
 6. **A call carries a record an operation answers, field by field.** The completion of a call of an operation that
    answers a record holds the record's fields, `_event.data.<field>`, each of the field's type (an enumeration's in
