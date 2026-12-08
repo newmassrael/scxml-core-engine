@@ -272,7 +272,7 @@ pub fn validate(xml_text: &str, source_label: &str, schema_path: &Path) -> Resul
 /// most of what a validation costs (it parses both schema files and builds
 /// their automata), and one generation validates each document it imports,
 /// so compiling it per document made a run's time grow with its imports
-/// (sce-licensing claim 20: 9200 compilations for one `generate`). libxml2
+/// (mass-licensing claim 20: 9200 compilations for one `generate`). libxml2
 /// resets a validation context at the start of each `xmlSchemaValidateDoc`,
 /// so a context serves any number of documents. It is held per thread
 /// because libxml's `SchemaValidationContext` holds raw FFI pointers and is

@@ -503,7 +503,7 @@ mod parse_query_tests {
     }
 
     /// Turns red if a parse is given again under limits that resolve its
-    /// bound to another number (sce-licensing claim 20: a build script that
+    /// bound to another number (mass-licensing claim 20: a build script that
     /// builds one document as written and the next larger was given the
     /// first parse and refused the second document).
     #[test]

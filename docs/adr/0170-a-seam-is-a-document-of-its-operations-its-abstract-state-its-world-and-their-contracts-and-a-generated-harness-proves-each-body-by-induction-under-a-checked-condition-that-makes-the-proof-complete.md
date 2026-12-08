@@ -12,7 +12,7 @@
   (section "Amended in order step 6").
 - Amended 2026-12-04: six decisions order step 8 needed, a machine's model composed with the contracts of the seams it
   calls (section "Amended in order step 8").
-- Amended 2026-12-05: a seam reads a text, and a call carries a byte string and a text both ways, for sce-licensing
+- Amended 2026-12-05: a seam reads a text, and a call carries a byte string and a text both ways, for mass-licensing
   claim 22 (section "Amended for a call that carries a byte string and a text").
 - Amended 2026-12-05: twelve decisions order step 7 needed, a pure seam's body verified by Verus against the
   specification its contracts give, beside its Kani harness (section "Amended in order step 7").
@@ -25,7 +25,7 @@
   5").
 - Amended 2026-12-07: the frame is stated by `<sce:modifies>`, which settles the record's one open question (section
   "Amended 2026-12-07: the frame is stated").
-- Amended 2026-12-07: the host features a statechart invokes are standard seams, for sce-licensing claim 26, item 7:
+- Amended 2026-12-07: the host features a statechart invokes are standard seams, for mass-licensing claim 26, item 7:
   a function of the world, a record of a byte string or a text, and a call that carries a record field by field
   (section "Amended 2026-12-07: the host features are standard seams").
 - Amended 2026-12-08: eleven decisions a C11 machine that calls a seam needed: the checked caller in the seam's C11
@@ -42,7 +42,7 @@
   writes once in its limits file, where item 4 of "Amended for the first seam written above another" read the seam
   as written; an entry that names `limits` is judged at those, as before.
 - Amended 2026-12-08: a seam takes a value that may be absent, `optional<T>`, and a list of a count, `list<T>[N]`, read
-  by a contract as a statechart reads them, for sce-licensing claim 28 (section "Amended 2026-12-08: a seam takes a
+  by a contract as a statechart reads them, for mass-licensing claim 28 (section "Amended 2026-12-08: a seam takes a
   value that may be absent and a list of a count").
 - Amended by: ADR 0197 (2026-12-07): D5 clause 5's shared seam is declared, placed by the deployment and judged by
   linearizability to its contract module, by a monitor the generator writes or a body proved as ADR 0147 proves the
@@ -935,7 +935,7 @@ variable keeps its type, and Apalache agrees at the run's depth; without it TLC 
 
 ## Amended for a call that carries a byte string and a text (2026-12-05)
 
-sce-licensing claim 22 calls a seam with a byte string and a text and takes each back. Item 3 of the amendment of
+mass-licensing claim 22 calls a seam with a byte string and a text and takes each back. Item 3 of the amendment of
 order step 6 left both out of a call ("the rest joins with the records and texts the first seam that needs them
 brings"), and D1 gave a seam no text. Each is decided here by the standing rule of the amendments before it. Item 1
 amends D1's value types and D2; items 2 to 4 amend items 3, 4 and 8 of the amendment of order step 6; item 5 amends
@@ -1446,7 +1446,7 @@ item 5 is the migration; item 6 is order step 9.
 
 ## Amended 2026-12-07: the host features are standard seams
 
-sce-licensing claim 26, item 7, asks that every invoke of a host feature be a contracted call of a seam the formal
+mass-licensing claim 26, item 7, asks that every invoke of a host feature be a contracted call of a seam the formal
 judge reads (ADR 0169 D10), for the five features it calls: `sce-host-mac`, `sce-host-random-bytes`, the credentials
 (`sce-host-credential-issue`, `sce-host-credential-revoke`), `sce-host-cose-verify1` and
 `sce-host-password-verify`. Each is written here as a seam document in `sce:std`. Three things no amendment before
@@ -1850,7 +1850,7 @@ clock and a body that answers a byte string past its bound, by `AStatechartCalls
 
 ## Amended 2026-12-08: a seam takes a value that may be absent and a list of a count
 
-sce-licensing claim 28 (ADR 0212) asks an operation for two things no seam could write: a parameter the caller may
+mass-licensing claim 28 (ADR 0212) asks an operation for two things no seam could write: a parameter the caller may
 leave out (the greatest age of an authentication it accepts) and one that is any number of texts up to a bound (the
 classes of authentication it asks for). A signature is frozen where it lands, so neither is written by hand (a truth
 value beside a value, a text cut at its spaces): the types of a seam gain the two types the statechart's own type
