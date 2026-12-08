@@ -128,6 +128,11 @@ sees.
   that breaks it is refused where it is read, for every lane and for none, as `validation/folded-code-identifier`
   with the two names, the fold and the shared spelling in its message and a rename as its repair. "Two names a
   fold makes equal" below has the two ways weighed, the kinds of name it holds and the names other rules hold.
+- **D10. A forge Procedure on Rust holds what its document names as a machine holds a variable.** A datum and a
+  helper are `v_<snake_case name>` in the procedure's struct and among the parameters of `execute`
+  (`forge::generator::rust_procedure_member`, held to `StaticTarget::field_name` by a test), the template names
+  nothing so spelled, and the setter a host calls keeps the author's name. "A forge Procedure" below has what
+  was reached and what the other lanes do.
 
 ## Two names a fold makes equal (D9)
 
@@ -221,6 +226,55 @@ folds in their place. What a union still refuses by name is what is not two vari
 spelled as a word the language reserves, as a member or a constant the unit has, as the union's own struct, or
 read by the name the tag is read by.
 
+## A forge Procedure (D10)
+
+A procedure (`sce:kind="procedure"`) is a forge document, and its names are judged by
+`forge/declared_names.rs`, which holds two of the document's names apart and asks nothing about the template's.
+On Rust the template declares a struct with the fields `service_handler`, `done_data` and `pending_event_data`
+beside one field for each datum and each helper, spelled in snake_case, and a function `execute` whose
+parameters are `handler` and then each helper and each input, and which builds the machine in a local `sm`.
+
+**Reached.** `sce-codegen check` passes each of these, and the Rust written for it does not compile or does not
+mean what the document says (read from the template; no document of the catalog is one):
+
+- `<data id="doneData" sce:direction="internal">`, and `pendingEventData` or `serviceHandler` as an internal
+  datum: the struct declares `done_data` (or the other) twice.
+- an input or a helper `handler`: `execute` has two parameters of that name.
+- an input or a helper `sm`: `let mut sm` hides the parameter before it is handed over, and the machine is
+  handed to itself.
+
+An input or a helper `service_handler` is refused before any lane is asked, by the rule Python's setter put there
+(`validation/reserved-code-identifier`), so the two functions `set_service_handler` are not reached.
+
+**Done.** The fields and the parameters carry the prefix. The setter is `set_<snake_case name>`, as it was: it is
+what a host calls, and the one name of the struct's own in that shape is the refused one. An input
+`pending_event_data` has a setter of the name of a function of the runtime's trait, which Rust keeps apart from
+the struct's own: `run_procedure` reaches the trait's, a host that writes `machine.set_pending_event_data(…)`
+reaches the input's. `declared_names.rs` no longer claims a spelling for Rust in the scope of a procedure's
+members: the fold is the same behind a prefix its measurement cannot see, as a state's is on Go and C11, and the
+pair `seedKey` beside `seed_key` is refused for every lane as before, by the lanes that are measured.
+
+**The other lanes, read from the templates and not compiled:**
+
+| Lane | A datum `doneData`, `pendingEventData`, `serviceHandler` | State |
+|---|---|---|
+| Rust | `v_done_data`, beside `done_data` | Separate (D10) |
+| Python | `self._done_data_`, shifted from the class's own by a list a test derives (`PYTHON_PROCEDURE_MEMBERS`) | Separate, by a list |
+| Swift | refused when Swift is generated (`SWIFT_PROCEDURE_MEMBERS`, `generate/unsupported-feature`) | Refused, for one lane |
+| C++ | `doneData_`, the member the template declares for the done data; `serviceHandler_` and `pendingEventData_` likewise | **Shared** |
+| Go | `doneData`, a field of `policy` beside the template's `doneData`, `serviceHandler` and `pendingEventData` | **Shared** |
+| Kotlin | `private var doneData`, in a class whose base holds `doneData`, `serviceHandler` and `pendingEventData` | **Shared** |
+| C11 | `pending_event_data` and `service_handler`, members of the state struct beside the template's | **Shared** |
+
+The four shared lanes are step 6b. The same move closes each (the member under the lane's prefix, the host's
+names kept), and each changes that lane's committed procedure output; Kotlin's `execute` takes its inputs by
+names a caller may write, so its parameters are the host's and stay the author's. Python's shift and Swift's
+refusal then have nothing left to do and go with it.
+
+A stateful import (a codec, a filter) is a public member of the struct under its alias, `pub <alias>`, on
+every kind that holds one, so an alias `done_data` is a field declared twice there too. It is the host's name
+(D1 form 3), not a private one, and it is the same on a validator: step 6c.
+
 ## Considered and rejected
 
 - **`check` refuses each name a lane reserves, naming the lane and the field** (the claim's second form). It moves
@@ -288,7 +342,9 @@ read by the name the tag is read by.
 | 4 | Two ids one fold makes equal, and an id a fold empties: refused where the document is read, for every lane, by a rule of the document language (D9): variables, host actions, arguments and import aliases, `validation/folded-code-identifier` | Landed |
 | 4b | An enum's variants under the same rule, in place of the refusal each lane gave a union's cases | Landed |
 | 5 | The Interpreter: the variables apart from the names the lowering and the language put in the script scope | Left open |
-| 6 | A forge Procedure on Rust reaches its data as `self.<snake_case id>`; its names are judged by `forge/declared_names.rs`, by a list, and are a different document kind from this record's | Left open |
+| 6 | A forge Procedure on Rust: its data and helpers held under the variables' prefix, in the struct and among the parameters of `execute` (D10) | Landed |
+| 6b | A forge Procedure on C++, Go, Kotlin and C11 writes a datum beside members of the template's own ("A forge Procedure") | Left open |
+| 6c | A stateful import of a forge document is a public member under its alias on every kind that holds one (a procedure, a validator), beside the template's members | Left open |
 | 7 | The Rust `<assign>` and `<send idlocation>` arms for a machine with no script engine and no lowered statement write `self.<snake_case location>` (`actions/assign.rs.jinja2`, `actions/send.rs.jinja2`). A `sce-static` document does not reach them: each of its statements is lowered or refused. Whether any document does is not established | Left open |
 | 8 | The names the other lanes build from an invoke's id (`child_<id>` and its like) against their own fixed members: read for Rust here, not for the other six | Left open |
 
@@ -321,3 +377,10 @@ The tests, each of which reads the generator's names from the generator:
   for an enum's variants. `two_variants_of_one_<lane>_..._are_refused_where_the_enum_is_read` in the union
   tests of Kotlin, Rust, Swift and Go: a union over an enum of such a pair is refused at the enum, under the one
   code.
+- `a_procedure_takes_every_name_its_template_gives_as_a_name_of_the_document`
+  (`sce-build/tests/a_rust_procedure_dispatches_by_flat_ifs.rs`): D10. Every field, function, parameter and
+  local the Rust procedure template writes, read off the template, is given to a catalog procedure as an
+  internal datum, as an input and as a helper; each is refused by name before generation or generates a struct,
+  an `impl` and an `execute` that declare each name once. `the_procedure_template_names_nothing_in_the_variables_prefix`
+  (the same file) is D5 for that template, and `a_rust_procedure_holds_a_name_as_a_static_machine_holds_a_variable`
+  (`forge/generator.rs`) holds the two spellings of the prefix to each other.

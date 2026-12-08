@@ -77,13 +77,19 @@ type {{ h.closure_alias }} = {{ h.closure_type }};
 // keeps them pub so embedders can inspect transitions; the conformance
 // harness only ever observes the run_procedure() entrypoint, leaving the
 // other items dead from the test binary's perspective.
+{# What the document names (a datum, a helper) is held as `v_<snake_case name>`,
+   the member a statechart's variable is held as, and is a parameter of
+   `execute` under the same spelling; the fields and the bindings the template
+   names itself (`service_handler`, `done_data`, `pending_event_data`, `handler`,
+   `sm`) are never spelled so (docs/adr/0213, D1 and D5). The setter keeps the
+   author's name, which is what a host calls. #}
 #[allow(dead_code)]
 pub struct {{ struct_name }} {
 {% for f in input_fields %}
-    {{ f.id }}: {{ f.rs_type }},
+    {{ f.member }}: {{ f.rs_type }},
 {% endfor %}
 {% for f in internal_fields %}
-    {{ f.id }}: {{ f.rs_type }},
+    {{ f.member }}: {{ f.rs_type }},
 {% endfor %}
 {% if has_imports %}
     // Imported kinds (cross-file composition)
@@ -93,7 +99,7 @@ pub struct {{ struct_name }} {
 {% endif %}
     service_handler: Option<BoxedServiceHandler>,
 {% for h in helper_fields %}
-    {{ h.id }}: {{ h.closure_alias }},
+    {{ h.member }}: {{ h.closure_alias }},
 {% endfor %}
     done_data: BTreeMap<String, String>,
     pending_event_data: String,
@@ -109,10 +115,10 @@ impl {{ struct_name }} {
     pub fn new() -> Self {
         Self {
 {% for f in input_fields %}
-            {{ f.id }}: {{ f.default_value }},
+            {{ f.member }}: {{ f.default_value }},
 {% endfor %}
 {% for f in internal_fields %}
-            {{ f.id }}: {{ f.default_value }},
+            {{ f.member }}: {{ f.default_value }},
 {% endfor %}
 {% if has_imports %}
 {% for imp in imports %}
@@ -121,7 +127,7 @@ impl {{ struct_name }} {
 {% endif %}
             service_handler: None,
 {% for h in helper_fields %}
-            {{ h.id }}: {{ h.default_impl }},
+            {{ h.member }}: {{ h.default_impl }},
 {% endfor %}
             done_data: BTreeMap::new(),
             pending_event_data: String::new(),
@@ -137,13 +143,13 @@ impl {{ struct_name }} {
 
 {% for h in helper_fields %}
     pub fn {{ h.setter_name }}(&mut self, f: {{ h.setter_param_type }}) {
-        self.{{ h.id }} = Box::new(f);
+        self.{{ h.member }} = Box::new(f);
     }
 
 {% endfor %}
 {% for f in input_fields %}
     pub fn set_{{ f.setter_name }}(&mut self, value: {{ f.rs_param_type }}) {
-        self.{{ f.id }} = {{ f.setter_conv }};
+        self.{{ f.member }} = {{ f.setter_conv }};
     }
 
 {% endfor %}
@@ -301,16 +307,16 @@ impl ProcedurePolicy for {{ struct_name }} {
 #[allow(dead_code)]
 pub fn execute(
     handler: impl Fn(&ProcedureServiceRequest) -> ProcedureServiceResponse + 'static{% for h in helper_fields %},
-    {{ h.id }}: {{ h.setter_param_type }}{% endfor %}{% for f in input_fields %},
-    {{ f.param_name }}: {{ f.rs_param_type }}{% endfor %},
+    {{ h.member }}: {{ h.setter_param_type }}{% endfor %}{% for f in input_fields %},
+    {{ f.member }}: {{ f.rs_param_type }}{% endfor %},
 ) -> ProcedureRunResult {
     let mut sm = {{ struct_name }}::new();
     sm.set_service_handler(handler);
 {% for h in helper_fields %}
-    sm.{{ h.setter_name }}({{ h.id }});
+    sm.{{ h.setter_name }}({{ h.member }});
 {% endfor %}
 {% for f in input_fields %}
-    sm.set_{{ f.setter_name }}({{ f.param_name }});
+    sm.set_{{ f.setter_name }}({{ f.member }});
 {% endfor %}
     sm.run_to_completion()
 }

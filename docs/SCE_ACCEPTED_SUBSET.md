@@ -4439,6 +4439,22 @@ service gives, which the generated code wires to `Event.Ok` and `Event.Fail`.
 The three lists are read off the committed output and the runtime's base class
 by `the_names_a_generated_procedure_keeps_for_itself_are_the_ones_its_output_shows`.
 
+On Rust a procedure is a struct whose fields are the template's
+(`service_handler`, `done_data`, `pending_event_data`) beside one for each
+datum and each helper, and `execute(handler, …)` takes each helper and each
+input as a parameter and builds the machine in `sm`. A datum `doneData` was a
+second `done_data` of the struct, an input `handler` a second parameter, and an
+input `sm` was replaced by the machine before it was handed over. Each datum
+and helper is held as `v_<snake_case name>`, the member a statechart's
+variable is held as (docs/adr/0213, D10), in the struct and among the
+parameters; the template names nothing so spelled, and nothing is refused for
+it. The setter a host calls keeps the author's name (`set_<snake_case name>`).
+`a_procedure_takes_every_name_its_template_gives_as_a_name_of_the_document`
+reads the template's names off the template and gives each to a procedure as
+a datum, an input and a helper. C++, Go, Kotlin and C11 still write a datum
+beside members of the template's own (`doneData_`, `doneData`,
+`pending_event_data`), which the same record lists as open.
+
 Two of an author's own names that a backend spells as one are a different
 fault: `minRpm` beside `min_rpm` is two names in the document and one
 parameter to the generated Python, which the interpreter refuses as a

@@ -43394,7 +43394,7 @@ fn render_procedure_rust(
     // ErrorExecution variant to support the cap-check raise path.
     let common = build_procedure_common(m, true);
 
-    // Build rename map: varName → self.var_name
+    // Build rename map: varName → self.v_var_name ([`rust_procedure_member`])
     let var_name_strings: Vec<String> = m
         .inputs
         .iter()
@@ -43406,7 +43406,7 @@ fn render_procedure_rust(
         .map(|name| {
             (
                 name.as_str(),
-                format!("self.{}", filters::to_snake_case(name.clone())),
+                format!("self.{}", rust_procedure_member(name)),
             )
         })
         .collect();
@@ -43431,16 +43431,16 @@ fn render_procedure_rust(
         owned_rename_with_event.insert(k.as_str(), v.clone());
     }
     // <sce:helper> rename entries: every declared helper call site collapses
-    // to `(self.helper_name)(...)`. The extra parens are required so Rust
+    // to `(self.v_helper_name)(...)`. The extra parens are required so Rust
     // parses the closure field access as the callee of the invocation,
-    // disambiguating from a `self.helper_name(...)` method call.
+    // disambiguating from a `self.v_helper_name(...)` method call.
     let helper_rename_pairs: Vec<(String, String)> = m
         .helpers
         .iter()
         .map(|h| {
             (
                 h.name.clone(),
-                format!("(self.{})", filters::to_snake_case(h.name.clone())),
+                format!("(self.{})", rust_procedure_member(&h.name)),
             )
         })
         .collect();
@@ -43465,12 +43465,11 @@ fn render_procedure_rust(
                 _ => ("value".to_string(), l.type_name(&f.sce_type).into_owned()),
             };
             serde_json::json!({
-                "id": snake_id,
+                "member": rust_procedure_member(&f.id),
                 "rs_type": l.type_name(&f.sce_type),
                 "rs_param_type": rs_param_type,
                 "setter_name": snake_id,
                 "setter_conv": setter_conv,
-                "param_name": snake_id,
                 "default_value": l.default_expr(&f.sce_type),
             })
         })
@@ -43520,6 +43519,7 @@ fn render_procedure_rust(
             let closure_alias = format!("{}Helper", filters::to_pascal_case(h.name.clone()));
             serde_json::json!({
                 "id": snake,
+                "member": rust_procedure_member(&h.name),
                 "setter_name": setter_name,
                 "closure_type": closure_type,
                 "closure_alias": closure_alias,
@@ -43537,7 +43537,6 @@ fn render_procedure_rust(
         .internals
         .iter()
         .map(|f| -> Result<serde_json::Value, ForgeError> {
-            let snake_id = filters::to_snake_case(f.id.clone());
             let expected = crate::forge::types::InferredType::from_sce_type(&f.sce_type);
             let default_val = match &f.expr {
                 None => l.default_expr(&f.sce_type),
@@ -43550,7 +43549,7 @@ fn render_procedure_rust(
                 )?,
             };
             Ok(serde_json::json!({
-                "id": snake_id,
+                "member": rust_procedure_member(&f.id),
                 "rs_type": l.type_name(&f.sce_type),
                 "default_value": default_val,
             }))
@@ -43560,15 +43559,15 @@ fn render_procedure_rust(
     let type_map = build_procedure_type_map(m);
 
     // Payload rename map: borrow Bytes/String fields to prevent move in fn args.
-    // e.g., computeKey(self.seed) → computeKey(&self.seed) for Vec<u8> fields.
+    // e.g., computeKey(self.v_seed) → computeKey(&self.v_seed) for Vec<u8> fields.
     let mut owned_payload_rename: std::collections::HashMap<&str, String> = var_name_strings
         .iter()
         .map(|name| {
-            let snake = filters::to_snake_case(name.clone());
+            let member = rust_procedure_member(name);
             let ty = type_map.get(name.as_str());
             let value = match ty {
-                Some(SceType::Bytes) | Some(SceType::String) => format!("&self.{}", snake),
-                _ => format!("self.{}", snake),
+                Some(SceType::Bytes) | Some(SceType::String) => format!("&self.{member}"),
+                _ => format!("self.{member}"),
             };
             (name.as_str(), value)
         })
@@ -53897,6 +53896,18 @@ pub const PYTHON_PROCEDURE_MEMBERS: &[&str] = &[
     "service_handler",
 ];
 
+/// How a generated Rust procedure holds the value or the helper an author named
+/// `id`: the field of its struct, and the parameter of the `execute` that
+/// builds it. `v_<snake_case id>`, the member a statechart's variable is held
+/// as on Rust ([`crate::forge::static_lowering::StaticTarget::field_name`]),
+/// so that no name a document gives is a field the template declares
+/// (`service_handler`, `done_data`, `pending_event_data`) or a binding of the
+/// wrapper (`handler`, `sm`): docs/adr/0213, D1 and D2. The setter a host
+/// calls keeps the author's name (`set_<snake_case id>`).
+pub(crate) fn rust_procedure_member(id: &str) -> String {
+    format!("v_{}", filters::to_snake_case(id.to_string()))
+}
+
 /// The names the generated `execute(…)` wrapper binds itself, in the scope its
 /// author's inputs and helpers are parameters of: the service handler it is
 /// handed and the machine it builds.
@@ -60999,5 +61010,18 @@ for src in sys.argv[1:]:
                 "the interpreter and the rule disagree about {source:?}"
             );
         }
+    }
+
+    /// docs/adr/0213, D2: a Rust procedure holds what its document names as
+    /// a Rust machine holds a statechart's variable, under the one prefix.
+    /// Turns red where either spelling moves without the other.
+    #[test]
+    fn a_rust_procedure_holds_a_name_as_a_static_machine_holds_a_variable() {
+        let target = crate::forge::static_lowering::target_for(crate::generator::Language::Rust)
+            .expect("Rust lowers the static data model");
+        for id in ["seed", "retryCount", "done_data", "ecu.addr", "_x", "X"] {
+            assert_eq!(rust_procedure_member(id), target.field_name(id), "{id}");
+        }
+        assert_eq!(rust_procedure_member("doneData"), "v_done_data");
     }
 }

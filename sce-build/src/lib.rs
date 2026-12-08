@@ -15937,7 +15937,7 @@ mod tests {
             "cap violation path must raise Event::ErrorExecution; full source:\n{body}",
         );
         assert!(
-            body.contains("self.seed = _scope_tmp"),
+            body.contains("self.v_seed = _scope_tmp"),
             "successful path must move into the slot; full source:\n{body}",
         );
     }

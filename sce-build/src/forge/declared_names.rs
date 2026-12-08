@@ -359,6 +359,9 @@ pub const SCOPES: &[Scope] = &[
     // are one Python attribute, so the helper replaced the datum and the call
     // `seed_key(seedKey)` called the helper with itself. C++, Go and Kotlin
     // write both as written, and two names that differ are two members there.
+    // Rust holds both as `v_<snake_case name>` (docs/adr/0213), the same fold
+    // behind a prefix the measurement cannot see, so nothing is claimed for
+    // it; the refusal is for every backend all the same.
     Scope {
         id: "procedure-member",
         slots: &[
@@ -367,14 +370,14 @@ pub const SCOPES: &[Scope] = &[
                 rows: &[DATA_ID],
                 kinds: &["procedure"],
                 direction: None,
-                cases: [S, N, N, N, S, S, N],
+                cases: [N, N, N, N, S, S, N],
             },
             Slot {
                 noun: "helper",
                 rows: HELPER_ROWS,
                 kinds: &["procedure"],
                 direction: None,
-                cases: [S, N, N, N, S, S, N],
+                cases: [N, N, N, N, S, S, N],
             },
         ],
     },
