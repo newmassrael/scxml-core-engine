@@ -1175,6 +1175,12 @@ covers: each `<sce:action>` of a statechart that imports no seam, each host-run 
 called from one context at a time. A premise is reported, not refused: it is what ADR 0156's third premise rests on and
 says in the open ("Amended in order step 6", item 10; "Amended in order step 4", item 6).
 
+A statechart is read as its build reads it. A fragment it splices by name (`<xi:include href>`, `<sce:use template>`)
+is searched in the statechart's own directory and then in each directory `formal seams -I/--include-dir <DIR>` names,
+in the order given, as `generate --include-dir` searches it, so a premise a fragment holds is listed as one written in
+place is. A statechart whose fragment no directory holds cannot be read, which is a problem of the declaration
+(`formal/declaration`).
+
 ### 6.5 In this repository
 
 The gate `formal-seams` (`scripts/gates/formal-seams.sh`, `.github/workflows/formal-seams.yml`) installs Kani, Verus

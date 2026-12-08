@@ -619,8 +619,9 @@ postcondition that a title is at least as long as the name it titles. The fifth 
 (`backends/rust/seam-conformance/src/measure_bodies.rs`) Kani proves and Verus verifies. The manifest's `statecharts`
 names the statecharts the repository runs, and the judge lists each premise of one that no seam covers: an
 `<sce:action>` of a statechart that imports no seam, a host-run `<invoke>` of another type than `sce:seam`, and a seam
-imported with no implementation declared. A premise is reported, not refused. The gate `formal-seams` runs the judge, in
-the lane `formal-seams.yml`.
+imported with no implementation declared. A premise is reported, not refused. A statechart that splices a fragment by
+name is read with the directories `formal seams --include-dir` names, as its build searches them. The gate
+`formal-seams` runs the judge, in the lane `formal-seams.yml`.
 
 What a check says (a promise, a property, a contract, what a run must answer, a seam document an implementation is held
 to, an implementation of `seams.json` and a change of its body it must refuse) is changed by a commit of its own with its

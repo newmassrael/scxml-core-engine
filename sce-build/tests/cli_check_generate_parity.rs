@@ -1034,6 +1034,26 @@ fn a_command_that_models_a_statechart_takes_every_input_that_moves_it() {
     }
 }
 
+/// `formal seams` reads the statecharts its manifest names too, for the
+/// premises no seam covers and for no model (docs/adr/0170, the amendment of
+/// order step 6, item 10). A premise is an element the statechart holds, so
+/// of what moves the statechart the judge is told where a fragment is
+/// searched, and a premise a spliced fragment holds is listed as one written
+/// in place is. The types a host serves move no premise (a host-run
+/// `<invoke>` of another type than `sce:seam` is listed, declared or not),
+/// and a statechart written against a feature model is read as written, each
+/// variant's premises among them.
+#[test]
+fn the_judge_of_seams_is_told_where_a_fragment_is_searched() {
+    let flags = long_flags_of(&["formal", "seams"]);
+    assert!(
+        flags.iter().any(|flag| flag == "--include-dir"),
+        "`formal seams` reads each statechart its manifest names and cannot be \
+         told `--include-dir`, where the build searches a fragment the \
+         statechart splices.\nflags: {flags:?}",
+    );
+}
+
 /// An `Emission` classification is a claim that the flag cannot move a
 /// verdict. Every flag making it is asked to prove it.
 #[test]
