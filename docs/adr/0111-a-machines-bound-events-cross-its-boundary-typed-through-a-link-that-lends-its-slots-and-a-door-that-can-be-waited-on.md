@@ -2451,3 +2451,43 @@ the C11 decode to mean what the Rust one does, and that is decided here, before 
   embedded body, a variable-length integer), for one that dispatches to a variant, and for a CBOR map or a content
   line, each of which a row may name and whose byte strings are copied meanwhile; the framer's value lent; and a text
   lent as a counted view (the amendment "a C11 machine is lent a row's byte string").
+
+## Amendment, 2026-12-08: where a C11 entry holds its frame's slot, and where it lets go
+
+The two amendments before this one decide that the entry of a row whose byte string is a view of the frame keeps the
+index beside the record and holds the slot, and name the places the hold ends. Writing step (b) met six choices they
+leave open. They are decided here, before the code.
+
+- **An entry says whether it holds.** A C11 event is made zeroed, and a zeroed index names a slot: the first slot of a
+  pool, at the generation of its first lending. So the entry keeps a flag beside the index (`framed`, `frame`), false
+  in every event but one the post of such a row wrote. A record of such a row whose entry says it holds nothing was
+  made by no post: its views are of bytes no one holds for it, and a queue refuses it where it would keep it, as it
+  refuses data that does not fit its slot. An entry of any other event that says it holds is refused the same way.
+- **One hold, which moves with the entry.** The post takes the one hold of an event. The entry is then moved, never
+  copied: from the slot of the inbox to the external queue, and from the queue to the machine's current external
+  event. No holder takes a hold of its own, so nothing after the post can fail to take one, and each place an entry
+  ends releases once: a queue that has no room for the entry, or drops it as an event the run never saw; the machine's
+  current event, when the macrostep of the event is complete, before the inbox is drained and another event taken;
+  and `_destroy`, for what the queue, the current event and the inbox still hold. An event discarded where it is
+  taken is released where its macrostep would have ended. At that release the machine unbinds the record its readers
+  read the event through, as the end of a lend's window does (docs/adr/0124, D5), so no reader is left a view of a
+  slot the pool has taken back.
+- **The post holds before it offers.** The inbox's writer cannot fail, and the owner may take an input as soon as it
+  is written, so the hold is taken before the input is offered and released where the inbox refuses it. A post the
+  inbox refuses holds nothing once it returns, under each of the link's backpressures.
+- **The views are held to the slot.** The post is handed the frame's index and the value as two arguments, and its
+  entry keeps the value's views past the call. It is taken only where the registered pool names a lent slot by that
+  index and each byte string of the value lies in that slot. Any other post of such a row is not taken
+  (`SCE_LINK_POST_UNFIT`): one made before a pool is registered, one made from the pump that is handed no pool, with
+  the index no slot has, and one whose value was decoded from other bytes than the slot's.
+- **Every row's post is handed the index.** `<machine>_post_<link>` of a link that receives into its rx-pool takes
+  the frame's index after the instance's handle, for every row, in the order `<link>_inject_over_fn` hands them, so
+  a host's inject hands its arguments on. A row that holds nothing does not read it. `<machine>_receive_<link>` is
+  as it was: under the drive the delivery's hold covers the call.
+- **A C11 machine is made in storage its host holds.** `_init` and `_restore` construct a machine and read nothing
+  of what the storage held, so neither can release what a machine there held. The rx-pool amendment's "a restore
+  empties the queue it replaces, releasing what it held" is, in C11, the host's `_destroy` of the machine it
+  replaces, as it is for everything else a C11 machine owns. The pool is registered once, before the first post, and
+  stands until the machine is destroyed. It stands, with the inbox, in the part of the machine a child session
+  started again in the same slot keeps (docs/adr/0084), so an input posted to the session that ended is released by
+  the one that follows it.
