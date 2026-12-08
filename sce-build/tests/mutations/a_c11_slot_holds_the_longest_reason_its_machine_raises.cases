@@ -22,8 +22,8 @@ mutation_targets sce-build/src/forge/generator.rs sce-build/src/forge/c11_reason
 
 mutation_case "the slot leaves the longest reason out" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     "        let floor = self.reasons.max(self.sent).max(self.untyped);\n",
-     "        let floor = 0u64.max(self.sent).max(self.untyped);\n")
+     "        let floor = self\n            .reasons\n            .max(self.sent)\n",
+     "        let floor = 0u64\n            .max(self.sent)\n")
 PY
 
 mutation_case "the book records no reason's length" <<'PY'

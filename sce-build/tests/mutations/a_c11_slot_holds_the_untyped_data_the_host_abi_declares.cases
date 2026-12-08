@@ -44,8 +44,8 @@ PY
 
 mutation_case "the slot leaves the untyped data out" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     "        let floor = self.reasons.max(self.sent).max(self.untyped);\n",
-     "        let floor = self.reasons.max(self.sent).max(0);\n")
+     "            .max(self.untyped)\n            .max(self.seam_breaches);\n",
+     "            .max(0)\n            .max(self.seam_breaches);\n")
 PY
 
 mutation_case "the book takes no bound the slot is sized by" <<'PY'
