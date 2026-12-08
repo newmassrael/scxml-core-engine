@@ -1001,6 +1001,33 @@ fn main() {
         &rust_templates,
         &out_dir,
     );
+
+    // Step 26: the shape of a deployment's server over a byte stream, whose
+    // stack one event takes is measured (docs/adr/0111, amendment of
+    // 2026-12-09, "the stack one event takes, measured"). `stream_peer_link`
+    // frames a TCP stream by its eight-byte header's length and receives into
+    // no pool; its bulk row's body is bounded at 262140 bytes. The machine
+    // `stream_peer_server` imports it and hands each segment and each body to
+    // a duty of its host. `one_event_stays_within_its_stack_bound.rs` measures
+    // a step and a pump's call of each of its rows, and of the rows of
+    // `link_events_carrier` of Step 23.
+    generate_stripped_fixtures(
+        &[
+            "stream_peer_header",
+            "stream_peer_short",
+            "stream_peer_bulk",
+            "stream_peer_link",
+        ],
+        &link_fixtures,
+        &out_dir,
+        &options,
+    );
+    generate_statechart_module(
+        "stream_peer_server",
+        &link_fixtures,
+        &rust_templates,
+        &out_dir,
+    );
 }
 
 /// Generate the statechart `name` of `dir` to Rust into
