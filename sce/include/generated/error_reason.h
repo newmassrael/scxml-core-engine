@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 23b734cba3b99db67184128a8a40e156adea520255d96934f32e5bd6eef884be
+// source-hash: 81f734c3724e47c4a986f8b60c6ac57bcd32240d6a8bc20961bd1ab55abda345
 // source: error_reason.scxml
-// SCE-MAP: error_reason.scxml:60 :: _forge_body
+// SCE-MAP: error_reason.scxml:71 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="enum")
 // Runtime: none
@@ -13,7 +13,7 @@
 
 // The digest of the document this unit is generated from (docs/adr/0174): a unit
 // that names this header by its path is held to it where the two are compiled.
-#define SCE_DOCUMENT_DIGEST_ERROR_REASON 0x23b734cba3b99db6ULL
+#define SCE_DOCUMENT_DIGEST_ERROR_REASON 0x81f734c3724e47c4ULL
 
 #include <cstdint>
 #include <optional>
@@ -61,6 +61,10 @@ enum class ErrorReason : uint8_t {
     CausalViewMismatch = 83,
     ResponseUnauthenticated = 84,
     OutcomeUnknown = 85,
+    StaleLink = 112,
+    PoolExhausted = 113,
+    PastLimit = 114,
+    EncodeRefused = 115,
 };
 
 /// The carrier value this holds.
@@ -153,6 +157,14 @@ constexpr const char *declared_name(ErrorReason value) noexcept {
         return "responseUnauthenticated";
     case ErrorReason::OutcomeUnknown:
         return "outcomeUnknown";
+    case ErrorReason::StaleLink:
+        return "staleLink";
+    case ErrorReason::PoolExhausted:
+        return "poolExhausted";
+    case ErrorReason::PastLimit:
+        return "pastLimit";
+    case ErrorReason::EncodeRefused:
+        return "encodeRefused";
     }
     return nullptr;
 }
@@ -241,6 +253,14 @@ constexpr std::optional<ErrorReason> from_underlying(uint8_t raw) noexcept {
         return ErrorReason::ResponseUnauthenticated;
     case 85:
         return ErrorReason::OutcomeUnknown;
+    case 112:
+        return ErrorReason::StaleLink;
+    case 113:
+        return ErrorReason::PoolExhausted;
+    case 114:
+        return ErrorReason::PastLimit;
+    case 115:
+        return ErrorReason::EncodeRefused;
     default:
         return std::nullopt;
     }

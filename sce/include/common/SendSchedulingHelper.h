@@ -209,16 +209,43 @@ public:
     }
 
     /**
-     * @brief The whole milliseconds of the scheduler's clock a delay waits
+     * @brief The moment of an engine's clock a delay comes due at
      *
-     * Every scheduler of the C++ engines counts milliseconds, coarser than the
-     * microseconds parseDelayString holds, so a delay that is no whole number
-     * of them waits the next one: rounded up, never down, since §scxml-6.2
-     * delivers a delayed event no earlier than its delay. A delay of 0.3ms
-     * waits one millisecond rather than none.
+     * Every scheduler of the C++ engines counts microseconds, what
+     * parseDelayString holds a delay in, so the deadline is the delay's own
+     * count after the reading and no rounding stands between them: a delay of
+     * 0.3ms is due 300 microseconds on (docs/adr/0134). §scxml-6.2 delivers a
+     * delayed event no earlier than its delay, so the deadline is held at the
+     * clock's largest count rather than wrapped into the past. A negative
+     * delay is none.
      */
-    static std::chrono::milliseconds schedulerTicks(std::chrono::microseconds delay) {
-        return std::chrono::ceil<std::chrono::milliseconds>(delay);
+    static uint64_t deadlineUs(uint64_t nowUs, std::chrono::microseconds delay) {
+        const uint64_t wait = delay.count() > 0 ? static_cast<uint64_t>(delay.count()) : 0;
+        return wait > UINT64_MAX - nowUs ? UINT64_MAX : nowUs + wait;
+    }
+
+    /**
+     * @brief The whole milliseconds a wait lasts, rounded up
+     *
+     * What a host that sleeps in milliseconds is told, and what a wall clock
+     * read in them saves: the next whole one, so neither wakes nor restores
+     * earlier than the deadline.
+     */
+    static std::chrono::milliseconds wholeMsCeil(std::chrono::microseconds wait) {
+        return std::chrono::ceil<std::chrono::milliseconds>(wait);
+    }
+
+    /**
+     * @brief The delay a count of milliseconds is, in microseconds
+     *
+     * For a wait a caller holds as a count of milliseconds: a thousand
+     * microseconds each, held at the duration's largest count rather than
+     * wrapped into a wait of none.
+     */
+    static std::chrono::microseconds microsOfMs(uint64_t ms) {
+        const uint64_t most = static_cast<uint64_t>(std::chrono::microseconds::max().count());
+        return std::chrono::microseconds(
+            static_cast<std::chrono::microseconds::rep>(ms > most / 1000 ? most : ms * 1000));
     }
 };
 
@@ -248,7 +275,7 @@ public:
 template <typename EventType, typename EventDataType = std::string> class SchedulerQueueCore {
 public:
     /**
-     * @brief Milliseconds on the engine's `ISceClock`
+     * @brief Microseconds on the engine's `ISceClock`
      *
      * Not a `steady_clock::time_point`: the queue must not know which clock the
      * engine reads, or it would be reading one of its own and the host could
@@ -692,16 +719,16 @@ private:
 template <typename EventType> class PullScheduler {
 public:
     /**
-     * @brief Queue an event to come due at `fireTimeMs` on the engine's clock
+     * @brief Queue an event to come due at `fireTimeUs` on the engine's clock
      *
      * The deadline is resolved by the caller, which is the only party that
      * knows which `ISceClock` the engine reads — see `StaticExecutionEngine`'s
      * `beginTurn()` for why it is the turn's reading rather than this
      * statement's.
      */
-    std::string scheduleEventAt(EventType event, uint64_t fireTimeMs, const std::string &sendId = "",
+    std::string scheduleEventAt(EventType event, uint64_t fireTimeUs, const std::string &sendId = "",
                                 const std::string &eventData = "", const std::string &senderSessionId = "") {
-        return core_.schedule(std::move(event), fireTimeMs, sendId, eventData, nullptr, senderSessionId);
+        return core_.schedule(std::move(event), fireTimeUs, sendId, eventData, nullptr, senderSessionId);
     }
 
     /**
@@ -713,16 +740,16 @@ public:
      * `event` is this machine's own spelling of the event, used when the route
      * is this session's internal queue.
      */
-    std::string scheduleRoutedAt(EventType event, uint64_t fireTimeMs, const std::string &sendId,
+    std::string scheduleRoutedAt(EventType event, uint64_t fireTimeUs, const std::string &sendId,
                                  const std::string &eventData, const std::string &senderSessionId,
                                  ScheduledRoute route) {
-        return core_.schedule(std::move(event), fireTimeMs, sendId, eventData, nullptr, senderSessionId,
+        return core_.schedule(std::move(event), fireTimeUs, sendId, eventData, nullptr, senderSessionId,
                               std::make_shared<const ScheduledRoute>(std::move(route)));
     }
 
     /**
      * @brief §scxml-6.2.4 + §scxml-6.2.5: queue a host-served `<send>` to be
-     *        performed at `fireTimeMs` on the engine's clock
+     *        performed at `fireTimeUs` on the engine's clock
      *
      * The delayed twin of the immediate dispatch a generated send site makes.
      * It goes in the same queue as `scheduleEventAt`, so `cancelEvent()` drops
@@ -730,18 +757,18 @@ public:
      * a delayed host-served send an ordinary delayed send rather than a private
      * arrangement between the engine and one processor.
      */
-    std::string scheduleHostSendAt(std::shared_ptr<const HostSendRequest> request, uint64_t fireTimeMs,
+    std::string scheduleHostSendAt(std::shared_ptr<const HostSendRequest> request, uint64_t fireTimeUs,
                                    const std::string &sendId = "") {
-        return core_.schedule(EventType{}, fireTimeMs, sendId, std::string{}, std::move(request));
+        return core_.schedule(EventType{}, fireTimeUs, sendId, std::string{}, std::move(request));
     }
 
     /**
-     * @brief Arm a host-run invocation start's deadline at `fireTimeMs` —
+     * @brief Arm a host-run invocation start's deadline at `fireTimeUs` —
      *        see `SchedulerQueueCore::scheduleHostInvokeDeadline`
      */
     void scheduleHostInvokeDeadlineAt(uint64_t token, std::shared_ptr<const HostInvokeDeadline> deadline,
-                                      uint64_t fireTimeMs) {
-        core_.scheduleHostInvokeDeadline(fireTimeMs, token, std::move(deadline));
+                                      uint64_t fireTimeUs) {
+        core_.scheduleHostInvokeDeadline(fireTimeUs, token, std::move(deadline));
     }
 
     /**
@@ -760,61 +787,61 @@ public:
         return core_.hostInvokeDeadlineDueAt(token);
     }
 
-    bool hasReadyEvents(uint64_t nowMs) const {
-        return core_.hasReadyEvents(nowMs);
+    bool hasReadyEvents(uint64_t nowUs) const {
+        return core_.hasReadyEvents(nowUs);
     }
 
-    bool popReadyEvent(uint64_t nowMs, EventType &outEvent, std::string &outEventData) {
-        return core_.popReadyEvent(nowMs, outEvent, outEventData);
+    bool popReadyEvent(uint64_t nowUs, EventType &outEvent, std::string &outEventData) {
+        return core_.popReadyEvent(nowUs, outEvent, outEventData);
     }
 
     /**
      * @brief Pop the next event due with the metadata it was scheduled with —
      *        its sendid (§scxml-5.10.1) and its origin (§scxml-C-1)
      */
-    bool popReadyEvent(uint64_t nowMs, EventType &outEvent, std::string &outEventData, std::string &outSendId,
+    bool popReadyEvent(uint64_t nowUs, EventType &outEvent, std::string &outEventData, std::string &outSendId,
                        std::string &outSender) {
-        return core_.popReadyEvent(nowMs, outEvent, outEventData, outSendId, outSender);
+        return core_.popReadyEvent(nowUs, outEvent, outEventData, outSendId, outSender);
     }
 
     /**
      * @brief Pop the act due first — see `SchedulerQueueCore::popReadyAct`
      */
-    bool popReadyAct(uint64_t nowMs, EventType &outEvent, std::string &outEventData,
+    bool popReadyAct(uint64_t nowUs, EventType &outEvent, std::string &outEventData,
                      std::shared_ptr<const HostSendRequest> &outHostSend) {
         std::string sendId;
-        return core_.popReadyAct(nowMs, outEvent, outEventData, sendId, outHostSend);
+        return core_.popReadyAct(nowUs, outEvent, outEventData, sendId, outHostSend);
     }
 
     /**
      * @brief Pop the act due first, a host-run invocation's deadline included
      */
-    bool popReadyAct(uint64_t nowMs, EventType &outEvent, std::string &outEventData,
+    bool popReadyAct(uint64_t nowUs, EventType &outEvent, std::string &outEventData,
                      std::shared_ptr<const HostSendRequest> &outHostSend,
                      std::shared_ptr<const HostInvokeDeadline> &outDeadline) {
         std::string sendId;
-        return core_.popReadyAct(nowMs, outEvent, outEventData, sendId, outHostSend, outDeadline);
+        return core_.popReadyAct(nowUs, outEvent, outEventData, sendId, outHostSend, outDeadline);
     }
 
     /**
      * @brief Pop the act due first with the metadata an event was scheduled
      *        with — its sendid (§scxml-5.10.1) and its origin (§scxml-C-1)
      */
-    bool popReadyAct(uint64_t nowMs, EventType &outEvent, std::string &outEventData, std::string &outSendId,
+    bool popReadyAct(uint64_t nowUs, EventType &outEvent, std::string &outEventData, std::string &outSendId,
                      std::string &outSender, std::shared_ptr<const HostSendRequest> &outHostSend,
                      std::shared_ptr<const HostInvokeDeadline> &outDeadline) {
-        return core_.popReadyAct(nowMs, outEvent, outEventData, outSendId, outSender, outHostSend, outDeadline);
+        return core_.popReadyAct(nowUs, outEvent, outEventData, outSendId, outSender, outHostSend, outDeadline);
     }
 
     /**
      * @brief Pop the act due first with the target a delayed send resolved
      *        (§scxml-6.2) — null for this session's own external queue
      */
-    bool popReadyAct(uint64_t nowMs, EventType &outEvent, std::string &outEventData, std::string &outSendId,
+    bool popReadyAct(uint64_t nowUs, EventType &outEvent, std::string &outEventData, std::string &outSendId,
                      std::string &outSender, std::shared_ptr<const HostSendRequest> &outHostSend,
                      std::shared_ptr<const HostInvokeDeadline> &outDeadline,
                      std::shared_ptr<const ScheduledRoute> &outRoute) {
-        return core_.popReadyAct(nowMs, outEvent, outEventData, outSendId, outSender, outHostSend, outDeadline,
+        return core_.popReadyAct(nowUs, outEvent, outEventData, outSendId, outSender, outHostSend, outDeadline,
                                  outRoute);
     }
 
@@ -828,8 +855,8 @@ public:
      */
     using ReadyHead = typename SchedulerQueueCore<EventType, std::string>::ReadyHead;
 
-    std::optional<ReadyHead> peekReady(uint64_t nowMs) const {
-        return core_.peekReady(nowMs);
+    std::optional<ReadyHead> peekReady(uint64_t nowUs) const {
+        return core_.peekReady(nowUs);
     }
 
     /**

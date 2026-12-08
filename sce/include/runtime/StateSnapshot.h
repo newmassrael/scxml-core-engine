@@ -35,12 +35,12 @@ struct EventSnapshot {
     int64_t timestampNs;
 
     // docs/adr/0172, D3: a delayed send of this session's that came due while a turn
-    // ran, held for the next turn: not in the queue yet, and arriving. `dueAtMs` is the
-    // moment it came due on the session's scheduler clock, and `heldTarget` where it
-    // goes: empty for this session's own external queue, `#_internal` for its
-    // internal one, the target as the send wrote it otherwise.
+    // ran, held for the next turn: not in the queue yet, and arriving. `dueAtUs` is the
+    // moment it came due on the session's scheduler clock, in its microseconds, and
+    // `heldTarget` where it goes: empty for this session's own external queue,
+    // `#_internal` for its internal one, the target as the send wrote it otherwise.
     bool held = false;
-    int64_t dueAtMs = 0;
+    int64_t dueAtUs = 0;
     std::string heldTarget;
 
     EventSnapshot() : timestampNs(0) {}
@@ -64,8 +64,8 @@ struct EventSnapshot {
 struct ScheduledEventSnapshot {
     std::string eventName;
     std::string sendId;
-    int64_t originalDelayMs;  // Original delay in milliseconds
-    int64_t remainingTimeMs;  // Remaining time at snapshot capture (for accurate restoration)
+    int64_t originalDelayUs;  // Original delay in microseconds, the precision it was read to
+    int64_t remainingTimeUs;  // Remaining microseconds at snapshot capture (for accurate restoration)
     std::string sessionId;
 
     // Complete EventDescriptor fields for restoration
@@ -77,11 +77,11 @@ struct ScheduledEventSnapshot {
 
     ScheduledEventSnapshot() = default;
 
-    ScheduledEventSnapshot(const std::string &name, const std::string &id, int64_t delayMs, int64_t remainingMs,
+    ScheduledEventSnapshot(const std::string &name, const std::string &id, int64_t delayUs, int64_t remainingUs,
                            const std::string &sessId, const std::string &target = "", const std::string &type = "scxml",
                            const std::string &data = "", const std::string &cnt = "",
                            const std::map<std::string, std::string> &prms = {})
-        : eventName(name), sendId(id), originalDelayMs(delayMs), remainingTimeMs(remainingMs), sessionId(sessId),
+        : eventName(name), sendId(id), originalDelayUs(delayUs), remainingTimeUs(remainingUs), sessionId(sessId),
           targetUri(target), eventType(type), eventData(data), content(cnt), params(prms) {}
 };
 
@@ -172,8 +172,9 @@ struct StateSnapshot {
 
     // Scheduler logical time for MANUAL mode deterministic stepping
     // In MANUAL mode, logical time must be saved/restored with snapshots to ensure
-    // deterministic event scheduling after snapshot restoration (time-travel debugging)
-    int64_t schedulerLogicalTimeMs;
+    // deterministic event scheduling after snapshot restoration (time-travel debugging).
+    // In the microseconds the scheduler's clock counts.
+    int64_t schedulerLogicalTimeUs;
 
     // Dual transition tracking for time-travel debugging
     // Incoming transition: How we arrived at this state (previous step's transition)
@@ -187,7 +188,7 @@ struct StateSnapshot {
     std::string outgoingTransitionTarget;
     std::string outgoingTransitionEvent;
 
-    StateSnapshot() : running(true), stepNumber(0), schedulerLogicalTimeMs(0) {}
+    StateSnapshot() : running(true), stepNumber(0), schedulerLogicalTimeUs(0) {}
 };
 
 /**
@@ -226,7 +227,7 @@ public:
                     const std::vector<InvokeSnapshot> &activeInvokes, const std::vector<EventSnapshot> &executedEvents,
                     bool running, const std::optional<std::string> &terminalState, int stepNumber,
                     const std::string &lastEvent = "", const std::string &transitionSource = "",
-                    const std::string &transitionTarget = "", int64_t schedulerLogicalTimeMs = 0);
+                    const std::string &transitionTarget = "", int64_t schedulerLogicalTimeUs = 0);
 
     /**
      * @brief Get snapshot at specific step number

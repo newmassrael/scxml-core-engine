@@ -76,20 +76,26 @@ inline std::int64_t saturatingAddMs(std::int64_t base, std::uint64_t add) {
 }
 
 /// The wall-clock moment, in milliseconds since the Unix epoch, a thing that comes due at
-/// `readyAtMs` of the engine's clock comes due at, given that `wallNowMs` is what time it is on
-/// the wall now and `nowMs` on the engine's clock: none earlier than now, for one already past.
-inline std::int64_t dueOn(std::int64_t wallNowMs, std::uint64_t nowMs, std::uint64_t readyAtMs) {
-    return saturatingAddMs(wallNowMs, readyAtMs > nowMs ? readyAtMs - nowMs : 0);
+/// `readyAtUs` of the engine's clock, in its microseconds, comes due at, given that `wallNowMs`
+/// is what time it is on the wall now and `nowUs` on the engine's clock: none earlier than now,
+/// for one already past. The wait left is rounded up to the wall's next whole millisecond, so a
+/// restore never makes it come due early (docs/adr/0134).
+inline std::int64_t dueOn(std::int64_t wallNowMs, std::uint64_t nowUs, std::uint64_t readyAtUs) {
+    const std::uint64_t waitUs = readyAtUs > nowUs ? readyAtUs - nowUs : 0;
+    return saturatingAddMs(wallNowMs, waitUs / 1000 + (waitUs % 1000 != 0 ? 1 : 0));
 }
 
-/// The moment of the engine's clock a thing saved to come due at the wall-clock moment `due`
-/// comes due at, given the wall clock reads `wallNowMs` now and the engine's `nowMs`: now, for
-/// one that came due while the machine was away.
-inline std::uint64_t readyAt(std::uint64_t nowMs, std::int64_t due, std::int64_t wallNowMs) {
-    const std::uint64_t wait =
+/// The moment of the engine's clock, in its microseconds, a thing saved to come due at the
+/// wall-clock moment `due` comes due at, given the wall clock reads `wallNowMs` now and the
+/// engine's `nowUs`: `due - wallNowMs` milliseconds after now, a thousand microseconds each, and
+/// now, for one that came due while the machine was away. Held at the clock's largest count
+/// rather than wrapped.
+inline std::uint64_t readyAt(std::uint64_t nowUs, std::int64_t due, std::int64_t wallNowMs) {
+    const std::uint64_t waitMs =
         due > wallNowMs ? static_cast<std::uint64_t>(due) - static_cast<std::uint64_t>(wallNowMs) : 0;
-    const std::uint64_t cap = static_cast<std::uint64_t>(kInt64Max);
-    return wait > cap - std::min(nowMs, cap) ? cap : nowMs + wait;
+    const std::uint64_t most = std::numeric_limits<std::uint64_t>::max();
+    const std::uint64_t waitUs = waitMs > most / 1000 ? most : waitMs * 1000;
+    return waitUs > most - nowUs ? most : nowUs + waitUs;
 }
 
 inline SavedParams cloneParams(const std::map<std::string, std::vector<std::string>> &params) {
@@ -412,10 +418,10 @@ private:
     /// comes due on the engine's clock is the ledger's answer (`HostInvokeLedger::running`).
     template <typename Engine>
     static std::vector<SavedHostInvoke> saveHostInvokes(const Engine &engine, std::int64_t wallNowMs) {
-        const std::uint64_t now = engine.nowMs();
+        const std::uint64_t now = engine.nowUs();
         std::vector<SavedHostInvoke> hosts;
         for (const auto &[request, dueAt] :
-             engine.hostInvokes_.running(engine.scheduler_, [&engine] { return engine.nowMs(); })) {
+             engine.hostInvokes_.running(engine.scheduler_, [&engine] { return engine.nowUs(); })) {
             SavedHostInvoke host;
             host.processorType = request->processorType;
             host.invokeId = request->invokeId;
@@ -454,7 +460,7 @@ private:
                                               std::int64_t wallNowMs) {
         using Policy = typename Engine::StatePolicyType;
         using Kind = ::SCE::ScheduledRoute::Kind;
-        const std::uint64_t now = engine.nowMs();
+        const std::uint64_t now = engine.nowUs();
         std::vector<SavedSend> sends;
         for (const auto &entry : engine.scheduler_.pending()) {
             if (entry.hostInvokeDeadline) {
@@ -725,7 +731,7 @@ private:
     template <typename Engine>
     static void rearmHostInvokes(Engine &engine, const std::vector<SavedHostInvoke> &hosts, std::int64_t wallNowMs) {
         using Ledger = ::SCE::Core::HostInvokeLedger;
-        const std::uint64_t now = engine.nowMs();
+        const std::uint64_t now = engine.nowUs();
         for (const SavedHostInvoke &host : hosts) {
             Ledger::RestoredHostInvoke restored;
             restored.request.processorType = host.processorType;
@@ -743,7 +749,7 @@ private:
                     restored.deadline = Ledger::RestoredDeadline::Passed;
                 } else {
                     restored.deadline = Ledger::RestoredDeadline::At;
-                    restored.atMs = detail::readyAt(now, *host.due, wallNowMs);
+                    restored.atUs = detail::readyAt(now, *host.due, wallNowMs);
                 }
             }
             engine.hostInvokes_.rearm(std::move(restored));
@@ -759,7 +765,7 @@ private:
                            std::int64_t wallNowMs) {
         using Event = typename Engine::Event;
         using Kind = ::SCE::ScheduledRoute::Kind;
-        const std::uint64_t now = engine.nowMs();
+        const std::uint64_t now = engine.nowUs();
         // A format-1 act whose stored origin is empty names no session, and the machine that
         // restores it arms it as its own send (docs/adr/0090, section 7).
         const std::string own = engine.policy_.sessionIdText();

@@ -25,7 +25,7 @@ struct EventDescriptor {
     std::string sendId;                                      // Unique send identifier
     std::string sessionId;                                   // Session ID that created this event (for cancellation)
     std::string type = "scxml";                              // Event type (scxml, platform, etc.)
-    std::chrono::milliseconds delay{0};                      // Delivery delay
+    std::chrono::microseconds delay{0};                      // Delivery delay, to the microsecond it is read to
     std::map<std::string, std::vector<std::string>> params;  // Additional parameters (W3C: supports duplicate names)
     // Typed params preserving ScriptValue (engine-agnostic). A VECTOR per
     // name, like `params` beside it and for the same reason: the `<send>`
@@ -37,7 +37,7 @@ struct EventDescriptor {
     std::string content;  // The output of <content> (§scxml-5.6.2)
 
     // Logical execution time for MANUAL mode FIFO preservation (visualizer stepping)
-    std::chrono::milliseconds logicalExecuteTime{0};  // Scheduled logical time (0 = not set, use current time)
+    std::chrono::microseconds logicalExecuteTime{0};  // Scheduled logical time (0 = not set, use current time)
 
     // Evaluation expressions (for dynamic values)
     std::string eventExpr;   // Dynamic event name expression
@@ -50,8 +50,9 @@ struct EventDescriptor {
     // the Interpreter's turn, which reads that clock once as it opens, so two sends
     // of one turn come due in the order of their delays however late the host
     // reached the second. A moment already passed comes due at once, still ordered
-    // by it. Empty for a delay counted from the moment it is armed.
-    std::optional<std::chrono::milliseconds> dueAt;
+    // by it. Empty for a delay counted from the moment it is armed. In the
+    // microseconds that clock counts (docs/adr/0134).
+    std::optional<std::chrono::microseconds> dueAt;
 
     /**
      * @brief Check if this is an internal event

@@ -1987,11 +1987,6 @@
         },
         {
           "file": "sce/include/static/StaticExecutionEngine.h",
-          "symbol": "schedNowMs",
-          "kind": "references"
-        },
-        {
-          "file": "sce/include/static/StaticExecutionEngine.h",
           "symbol": "step",
           "kind": "references"
         },
@@ -2210,6 +2205,11 @@
         {
           "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
           "symbol": "engineElapsedUs",
+          "kind": "references"
+        },
+        {
+          "file": "sce/include/static/StaticExecutionEngine.h",
+          "symbol": "schedNowUs",
           "kind": "references"
         }
       ],
@@ -9336,11 +9336,6 @@
           "kind": "implements"
         },
         {
-          "file": "sce/include/common/SendSchedulingHelper.h",
-          "symbol": "schedulerTicks",
-          "kind": "implements"
-        },
-        {
           "file": "backends/rust/runtime/src/helpers/send.rs",
           "symbol": "delay_ticks_us",
           "kind": "implements"
@@ -9374,6 +9369,11 @@
           "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
           "symbol": "advanceTimeUs",
           "kind": "references"
+        },
+        {
+          "file": "sce/include/common/SendSchedulingHelper.h",
+          "symbol": "deadlineUs",
+          "kind": "implements"
         }
       ],
       "normative_excerpt": {
@@ -11885,11 +11885,6 @@
           "kind": "references"
         },
         {
-          "file": "sce/include/static/StaticExecutionEngine.h",
-          "symbol": "timeUntilNextScheduled",
-          "kind": "references"
-        },
-        {
           "file": "backends/python/runtime/sce_runtime/invoke.py",
           "kind": "references"
         },
@@ -12062,6 +12057,11 @@
         },
         {
           "file": "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
+          "symbol": "timeUntilNextScheduledUs",
+          "kind": "references"
+        },
+        {
+          "file": "sce/include/static/StaticExecutionEngine.h",
           "symbol": "timeUntilNextScheduledUs",
           "kind": "references"
         }
@@ -23026,6 +23026,24 @@
       "target_kind": "section",
       "target_id": "scxml-6.2",
       "reason": "The C11 clock counts microseconds, so a delay is its own deadline offset and no tick conversion remains"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.2",
+      "reason": "the helper is gone: the scheduler counts microseconds and deadlineUs arms the deadline"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-3.13",
+      "reason": "renamed schedNowUs: the clock counts microseconds"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "scxml-6.4",
+      "reason": "the cite moved to timeUntilNextScheduledUs, which the millisecond form calls"
     }
   ],
   "frames": {},

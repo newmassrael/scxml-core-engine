@@ -47,10 +47,10 @@ public:
     /**
      * @brief Send an event with delay
      * @param event Event descriptor
-     * @param delay Delay before sending
+     * @param delay Delay before sending, held to its microsecond (docs/adr/0134)
      * @return Future with send result including assigned sendId
      */
-    virtual std::future<SendResult> sendEventDelayed(const EventDescriptor &event, std::chrono::milliseconds delay) = 0;
+    virtual std::future<SendResult> sendEventDelayed(const EventDescriptor &event, std::chrono::microseconds delay) = 0;
 
     /**
      * @brief Cancel a previously scheduled event
@@ -97,8 +97,8 @@ public:
 struct ScheduledEventInfo {
     std::string eventName;
     std::string sendId;
-    std::chrono::milliseconds remainingTime;
-    std::chrono::milliseconds originalDelay;  // Original delay for step backward restoration
+    std::chrono::microseconds remainingTime;
+    std::chrono::microseconds originalDelay;  // Original delay for step backward restoration
     std::string sessionId;
 
     // §scxml-6.2: Complete EventDescriptor fields for restoration
@@ -133,13 +133,13 @@ public:
     /**
      * @brief Schedule an event for future delivery
      * @param event Event to schedule
-     * @param delay Delay before delivery
+     * @param delay Delay before delivery, held to its microsecond (docs/adr/0134)
      * @param target Event target for delivery
      * @param sendId Optional send ID (auto-generated if empty)
      * @param sessionId Session ID that created this event (for cancellation on session termination)
      * @return Future containing the assigned send ID
      */
-    virtual std::future<std::string> scheduleEvent(const EventDescriptor &event, std::chrono::milliseconds delay,
+    virtual std::future<std::string> scheduleEvent(const EventDescriptor &event, std::chrono::microseconds delay,
                                                    std::shared_ptr<IEventTarget> target, const std::string &sendId = "",
                                                    const std::string &sessionId = "") = 0;
 
@@ -149,12 +149,13 @@ public:
      * In MANUAL mode the logical clock the host moves (`advanceTime`); in AUTOMATIC
      * mode the steady clock. A caller that holds a moment and arms it here as a delay
      * reads now from this, so the moment and the firing are read off one clock: a
-     * moment read off another clock and converted by a second reading may fire a
-     * millisecond early, or a whole logical span off (docs/adr/0084, D5).
+     * moment read off another clock and converted by a second reading may fire
+     * early, or a whole logical span off (docs/adr/0084, D5).
      *
-     * @return Milliseconds since the clock's epoch
+     * @return Microseconds since the clock's epoch, the precision a delay is read
+     *         to (docs/adr/0134)
      */
-    virtual std::chrono::milliseconds now() const = 0;
+    virtual std::chrono::microseconds now() const = 0;
 
     /**
      * @brief Cancel a scheduled event
