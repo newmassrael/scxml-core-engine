@@ -5999,3 +5999,34 @@ writes is as it was.
   `tail` or `text_tail` keeps calling its own.
 - A list an algorithm returns is written as before, into the caller's `&mut BoundedList<T, N, SceStorage>` by one
   function.
+
+## An algorithm appends to a buffer the text or the byte string another algorithm returns (ADR 0210, D2 and D7)
+
+Landing: the commits that add this section. No committed generated tree changes: no committed algorithm calls
+another that returns a text or a byte string. No diagnostic code is added.
+
+- **A Rust algorithm may call an algorithm that returns `bytes[M]` or `string[M]`**, as the whole value of an
+  append to a buffer it declares: `<sce:append target="out" expr="Callee(a, b)"/>`, a byte string to a byte
+  buffer, a text to a text buffer or, as its UTF-8 bytes, to a byte buffer. The call was refused before
+  (`expression/unsupported-construct`, "no algorithm's body hands it on Rust yet"). It is lowered to
+  `callee::callee_into(a, b, &mut out.tail(M))?;` (`out.text_tail(M)` for a text into a byte buffer): the callee
+  writes into the room the buffer has left and no value is held between the two, with and without the `alloc`
+  feature. A value past the smaller of `M` and that room fails the calling algorithm with the capacity failure
+  it already answers. A generic is called as its instance, at the bound the instance's return evaluates to.
+- **Anywhere else in an algorithm's body such a call is refused, on every backend and in the Interpreter**
+  (`expression/unsupported-construct`, "it stands only as the whole value appended to a byte buffer"): an
+  operand, an argument, a condition, a local's `init`, the value of an `<sce:assign>` or an `<sce:return>`, the
+  element appended to a list and the statement `<sce:call>`. The backends other than Rust
+  typed the call as a value wherever an expression stood, and no test ran what they wrote; a document that
+  reads such a value moves the read into the callee, or has the host call each algorithm.
+- **Every backend but Rust, and the Interpreter, refuse an algorithm that makes the call where it stands**
+  (`generate/unsupported-feature`, "does not lower a call of an algorithm that returns a text or a byte string
+  yet"), at its first call, naming the callee and the backends that lower one. Each joins
+  `codegen_matrix::ALGORITHM_BUFFER_CALL_BACKENDS` in the change that gives it the lowering. Until then a
+  document built for one of them keeps such a call out of an algorithm's body.
+- **A Rust document that is no algorithm** (a transform, a condition, a validator) is refused such a call as
+  before, in new words: "returns string[M], which it writes into a destination its caller holds: on Rust an
+  algorithm's body alone hands it one". A Rust statechart's `<assign>` of such a call is unchanged (ADR 0184, D1).
+- A byte string a call returns appended to a text buffer is `algorithm/append-type-mismatch`, a call with
+  other than its callee's count of arguments `algorithm/call-arg-count-mismatch`, and a call of a callee that
+  declares `may-fail` from a body that does not is refused at the call, each as it is for any other call.

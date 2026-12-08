@@ -1512,6 +1512,10 @@ pub(crate) fn judge(m: &AlgorithmModel, imports: &Imports) -> Result<(), ForgeEr
     // A call of a codec is judged as every route judges it, and refused by name
     // here, since the ECMAScript lowering calls no codec yet (docs/adr/0205, D7).
     crate::forge::codec_call::reject_in_interpreter(m, &imports.contexts)?;
+    // A call of an algorithm that returns a text or a byte string likewise: the
+    // ECMAScript lowering appends no value a call answers yet (docs/adr/0210,
+    // D7).
+    crate::forge::buffer_call::reject_in_interpreter(m, &imports.contexts)?;
     crate::judge_algorithm_body(m, &imports.contexts)
 }
 

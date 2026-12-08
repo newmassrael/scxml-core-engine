@@ -84,7 +84,10 @@ fn insert_stateless_imports<'a>(ctx: &mut TypeCtx<'a>, imports: &'a [ImportConte
         if let Some(sig) = imported_callee_sig(
             &imp.param_types,
             imp.ret_type.as_ref(),
-            imp.host_only.as_deref(),
+            // A document that is no algorithm declares no buffer, the one place
+            // an algorithm's text or byte string is written on a backend that
+            // hands it a destination (docs/adr/0210, "Consequences").
+            imp.destination_only.as_deref().or(imp.host_only.as_deref()),
             imp.may_fail,
         ) {
             ctx.insert_func(imp.alias.as_str(), sig);

@@ -18,8 +18,11 @@
 //! text written after what it held, bounded by the smaller of the room and the
 //! bound the caller states.
 //!
-//! No algorithm's body hands such an algorithm a destination yet, so another
-//! algorithm's call of one is refused by name on Rust.
+//! Another algorithm's body hands `<symbol>_into` the room of a buffer it
+//! declares, where the call is the whole value an `<sce:append>` appends
+//! (docs/adr/0210, D2), and a call written anywhere else is refused where it is
+//! written; `an_algorithm_appends_the_text_or_bytes_another_algorithm_returns.rs`
+//! holds the call.
 
 mod common;
 
@@ -60,7 +63,8 @@ const CHECKED_LABEL_OF: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
-/// An algorithm that calls [`LABEL_OF`] in its body, written beside it.
+/// An algorithm that reads a call of [`LABEL_OF`] as an operand, written
+/// beside it.
 const LABELLED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="labelled" version="1.0">
@@ -310,23 +314,23 @@ fn the_body_writes_the_room_a_text_has_left_within_the_smaller_bound() {
     );
 }
 
-/// Another algorithm's body hands no destination yet, so its call of an
-/// algorithm that returns a text is refused on Rust by that return, where it
-/// would have read a value the callee no longer answers.
+/// An algorithm's body receives the text another algorithm returns in one
+/// place, the whole value appended to a buffer it declares (docs/adr/0210,
+/// D2), so a call read as an operand is refused where it is written, naming
+/// the place it stands.
 #[test]
-fn an_algorithms_call_of_one_that_returns_a_text_is_refused_on_rust() {
+fn an_algorithms_call_of_one_that_returns_a_text_stands_only_where_it_is_appended() {
     let base = tempfile::tempdir().expect("a scratch directory");
     std::fs::write(base.path().join("algorithm_label_of.scxml"), LABEL_OF)
         .expect("write the callee");
     let refused = generate(LABELLED, Language::Rust, base.path())
-        .expect_err("Rust hands an algorithm's body no text destination yet");
+        .expect_err("the text a call returns is no operand");
     assert!(
         refused.contains("LabelOf")
             && refused.contains(
-                "which it writes into a destination its caller holds and no algorithm's \
-                 body hands it on Rust yet"
+                "it stands only as the whole value appended to a text buffer or a byte buffer"
             ),
-        "the call is refused by the text the callee returns:\n{refused}"
+        "the call is refused naming where it stands:\n{refused}"
     );
 }
 

@@ -14,6 +14,7 @@ pub mod bit_layout;
 pub mod body_reads;
 pub mod bound_expr;
 pub mod bound_spelling;
+pub mod buffer_call;
 pub mod buffer_pool_fsm;
 pub mod c11_reasons;
 pub mod c11_scratch;

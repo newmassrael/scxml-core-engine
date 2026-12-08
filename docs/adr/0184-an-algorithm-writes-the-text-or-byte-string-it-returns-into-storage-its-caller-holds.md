@@ -101,7 +101,9 @@ whole texts and encoded scalar values holds UTF-8 with no check of the whole.
   which ADR 0082's lists do not either.
 - **An algorithm's body** that calls an algorithm returning a text or a byte string hands no destination yet on Rust
   (a byte string's call did not compile before, for the same reason), and is refused by name there until a later step
-  gives a body the destination a statechart has.
+  gives a body the destination a statechart has. ADR 0210 is that step: a body hands the callee the room a buffer
+  it declares has left, where the call is appended whole, and the refusal is withdrawn for an algorithm's body. A
+  document that is no algorithm declares no buffer and is still refused.
 - **The other lanes.** C11 writes a text into a destination its caller holds, of the shape its byte string's has
   (a buffer of `M` bytes and its length, behind a pointer), answering `bool`. The heap lanes return the value and the
   machine holds it to `M` where it takes it, with the capacity failure every lane raises for a list past its bound.

@@ -6566,6 +6566,11 @@ pub fn compile_forge_from_parsed(
         // codec whose value the backend holds (`codec_call::signatures`).
         forge::codec_call::reject_in_unsupported_lang(m, &import_ctx, language)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+        // docs/adr/0210, D7: a call of an algorithm that returns a text or a
+        // byte string likewise, judged where it stands and refused by name on
+        // a backend that does not lower one.
+        forge::buffer_call::reject_in_unsupported_lang(m, &import_ctx, language)
+            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         judge_algorithm_body(m, &import_ctx)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
     }
@@ -7058,6 +7063,10 @@ pub(crate) fn judge_algorithm_body(
     // argument, the failure it hands the body and the place it stands in
     // (docs/adr/0205, D2 to D4).
     forge::codec_call::check_algorithm(m, imports)?;
+    // A call of an imported algorithm that returns a text or a byte string: the
+    // place it stands in, its arity and the failure it hands the body
+    // (docs/adr/0210, D2 to D5).
+    forge::buffer_call::check_algorithm(m, imports)?;
     // A value that may be absent is read only where a test proves it present
     // (docs/adr/0055): the narrowing a statechart's judge keeps, over the body,
     // before its operations are judged by the values they read.
@@ -10401,24 +10410,26 @@ fn validate_and_enrich_imports(
                         call_refusal = Some(slot);
                     }
                 }
-                // docs/adr/0184, D1: a Rust algorithm writes the text or the
-                // byte string it returns into a destination its caller holds,
-                // which no algorithm's body hands it yet, so another
-                // algorithm's call of it is refused by that return.
-                if let Some(returned) = am.signature.return_type.as_ref().filter(|returned| {
-                    *language == generator::Language::Rust
-                        && matches!(
-                            returned,
-                            forge::model::AlgorithmValueType::Text { .. }
-                                | forge::model::AlgorithmValueType::Bytes { .. }
+                // docs/adr/0210, D4: the text or the byte string the callee
+                // returns, its kind and its bound, read from its document alone
+                // and alike for every backend: what a call of it from an
+                // algorithm's body is judged by, where the call stands
+                // (`forge::buffer_call`).
+                ctx.returned_buffer = forge::buffer_call::ReturnedBuffer::of(&am.signature);
+                // docs/adr/0184, D1: a Rust algorithm writes such a value into
+                // a destination its caller holds. An algorithm's body hands it
+                // the room of a buffer it declares (docs/adr/0210, D8); a
+                // document that is no algorithm declares none, so its call is
+                // refused by that return.
+                if *language == generator::Language::Rust {
+                    ctx.destination_only = ctx.returned_buffer.as_ref().map(|returned| {
+                        format!(
+                            "returns {}, which it writes into a destination its caller holds: \
+                             on Rust an algorithm's body alone hands it one, the buffer its \
+                             value is appended to whole (docs/adr/0210, D2)",
+                            returned.written
                         )
-                }) {
-                    ctx.record_slots = None;
-                    call_refusal = Some(format!(
-                        "returns {}, which it writes into a destination its caller holds and \
-                         no algorithm's body hands it on Rust yet",
-                        returned.as_attr()
-                    ));
+                    });
                 }
                 ctx.enum_slots =
                     algorithm_enum_slots(am, &parsed.imports, &callee_base, &own_enums);

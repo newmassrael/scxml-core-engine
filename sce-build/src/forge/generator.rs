@@ -502,6 +502,23 @@ pub struct ImportContext {
     #[serde(skip)]
     pub host_only: Option<String>,
 
+    /// For an imported algorithm that returns a text or a byte string: the
+    /// kind of the value and its bound, which a call of it from an algorithm's
+    /// body is judged and lowered by (docs/adr/0210, D4,
+    /// [`crate::forge::buffer_call`]). Read from the callee's document alone,
+    /// alike for every backend. `None` for every other import.
+    #[serde(skip)]
+    pub returned_buffer: Option<crate::forge::buffer_call::ReturnedBuffer>,
+
+    /// For an imported algorithm that writes the text or the byte string it
+    /// returns into a destination its caller holds, on a backend where the
+    /// one such destination a document hands it is a buffer of an algorithm's
+    /// body (docs/adr/0210, "Consequences"): why a document that is no
+    /// algorithm, and so declares no buffer, cannot call it. `None` for every
+    /// other import and backend.
+    #[serde(skip)]
+    pub destination_only: Option<String>,
+
     /// For an imported algorithm that declares `may-fail` (SCE_FORGE.md
     /// §3.4.1): its call hands a failure in place of a value, which only a
     /// `may-fail` algorithm's body receives and passes on. `false` for
@@ -1600,6 +1617,17 @@ impl ImportContext {
     pub fn is_callable_function(&self) -> bool {
         !self.qualified_call.is_empty()
     }
+
+    /// How many arguments a call of this algorithm from another algorithm's
+    /// body takes: the parameters of its whole signature where its slots are
+    /// not all scalars ([`Self::record_slots`]), its scalar parameters
+    /// otherwise. The one count the statement form, the expression form and
+    /// [`crate::forge::buffer_call`] hold a call to.
+    pub fn algorithm_arity(&self) -> usize {
+        self.record_slots
+            .as_ref()
+            .map_or(self.param_types.len(), |slots| slots.params.len())
+    }
 }
 
 /// Whether a function whose body reads the names `reads` calls no function
@@ -2143,6 +2171,8 @@ fn resolve_single_import(
         param_bounds: Vec::new(),
         ret_type: None,
         host_only: None,
+        returned_buffer: None,
+        destination_only: None,
         record_slots: None,
         may_fail: false,
         takes_map_seed: false,
@@ -50829,6 +50859,20 @@ fn lower_algorithm_stmt(
             } else {
                 l.local_id(target_key)
             };
+            // The text or the byte string an imported algorithm returns, appended
+            // whole, is written by the callee into the room the buffer has left
+            // (docs/adr/0210, D8): no value stands between the two.
+            let appended_call = if buffer.ty.list_elem().is_none() {
+                crate::forge::buffer_call::whole_call(rhs, imports)
+            } else {
+                None
+            };
+            if let Some(call) = appended_call {
+                out.push_str(&lower_buffer_call(
+                    ctx, type_ctx, &call, buffer, &local, &rhs_site, pad,
+                )?);
+                return Ok(());
+            }
             // A `list<T>` takes one element, lowered into the element's slot:
             // `transpile_into` judges the value against the slot the way every
             // other typed write does (an integer slot takes integers only, a
@@ -52237,10 +52281,7 @@ impl CallTarget<'_> {
     /// How many arguments the call takes.
     fn arity(&self) -> usize {
         match self {
-            Self::Algorithm(imp) => imp
-                .record_slots
-                .as_ref()
-                .map_or(imp.param_types.len(), |s| s.params.len()),
+            Self::Algorithm(imp) => imp.algorithm_arity(),
             Self::CollectionMethod { arity, .. } => *arity,
         }
     }
@@ -52631,6 +52672,93 @@ fn lower_whole_list_call(
          {pad}{local}.extend_from_slice(&{taken})?;\n",
         expr::RUST_LIST_DESTINATION,
         call.imp.qualified_call,
+        lowered.join(", ")
+    ))
+}
+
+/// The append to the buffer `local` of the text or the byte string the call
+/// `call` returns (docs/adr/0210, D8): the callee's body, `<symbol>_into`, is
+/// handed the room the buffer has left, at most the bound of the callee's
+/// return, and writes the value there, once, after what the buffer held. A
+/// text appended to a byte buffer is written as its UTF-8 bytes (docs/adr/0187,
+/// D1). The call was judged where the document was read
+/// ([`crate::forge::buffer_call`]): where it stands, its arity and the failure
+/// it hands the body. Each argument is lowered as a `<sce:call>`'s is. A
+/// failure of the callee, its own or the capacity failure of the room, is the
+/// body's. Rust alone lowers it
+/// ([`crate::forge::codegen_matrix::ALGORITHM_BUFFER_CALL_BACKENDS`]).
+fn lower_buffer_call(
+    ctx: &AlgorithmLowerCtx<'_>,
+    type_ctx: &crate::forge::types::TypeCtx<'_>,
+    call: &crate::forge::buffer_call::WholeCall<'_>,
+    buffer: &AppendBufferDecl,
+    local: &str,
+    site: &ExpressionSite<'_>,
+    pad: &str,
+) -> Result<String, ForgeError> {
+    let pipeline = |what: String| -> ForgeError { GenerateError::InvalidConfig(what).into() };
+    let alias = call.imp.alias.as_str();
+    if !crate::forge::codegen_matrix::ALGORITHM_BUFFER_CALL_BACKENDS.contains(&ctx.lang) {
+        return Err(pipeline(format!(
+            "a call of `{alias}`, appended whole to a buffer, reached a backend that lowers no \
+             call of an algorithm that returns a text or a byte string"
+        )));
+    }
+    let text_buffer = matches!(buffer.ty, AlgorithmValueType::Text { .. });
+    if text_buffer && !call.returned.text {
+        return Err(pipeline(format!(
+            "the byte string `{alias}` returns reached an append to a text buffer"
+        )));
+    }
+    let callee = CallTarget::Algorithm(call.imp);
+    if call.args.len() != callee.arity() {
+        return Err(pipeline(format!(
+            "a call of `{alias}` with {} arguments, which takes {}, reached its lowering",
+            call.args.len(),
+            callee.arity()
+        )));
+    }
+    let l = ctx.l;
+    let mut lowered = Vec::with_capacity(call.args.len() + 1);
+    for (i, arg) in call.args.iter().enumerate() {
+        let argument = if let Some(param) = callee.list_parameter(i) {
+            expr::transpile_list_argument(
+                &arg.written,
+                l.expr_target(),
+                type_ctx,
+                ctx.renames,
+                alias,
+                param,
+            )
+        } else if let Some(param) = callee.union_parameter(i) {
+            expr::transpile_union_argument(&arg.written, l.expr_target(), type_ctx, alias, param)
+        } else {
+            expr::transpile_argument(
+                &arg.written,
+                l.expr_target(),
+                type_ctx,
+                ctx.renames,
+                callee.parameter(i),
+            )
+        }
+        .map_err(|refusal| site.place(arg.within(refusal)))?;
+        lowered.push(argument);
+    }
+    // docs/adr/0108, D8: a callee that takes its caller's seed is handed the
+    // one this body derives for it, as every other call of it is.
+    lowered.extend(type_ctx.seeded_calls.get(alias).cloned());
+    // The room: what the buffer has left, at most the bound of the value the
+    // callee builds (D4). A text written into a byte buffer is written through
+    // the room read as a text.
+    let room = if call.returned.text && !text_buffer {
+        "text_tail"
+    } else {
+        "tail"
+    };
+    lowered.push(format!("&mut {local}.{room}({})", call.returned.bound));
+    Ok(format!(
+        "{pad}{}({})?;\n",
+        rust_algorithm_into_symbol(&call.imp.qualified_call),
         lowered.join(", ")
     ))
 }
@@ -53842,7 +53970,7 @@ fn text_buffer_returned(lang: crate::generator::Language, local: &str) -> Option
 /// The types an append to a text buffer takes (docs/adr/0184, D3), as
 /// `algorithm/append-type-mismatch` reports them: a text, and an unsigned
 /// integer of at most 32 bits, the code point it names.
-const TEXT_BUFFER_TAKES: [&str; 4] = ["string", "uint8", "uint16", "uint32"];
+pub(crate) const TEXT_BUFFER_TAKES: [&str; 4] = ["string", "uint8", "uint16", "uint32"];
 
 /// What a byte buffer takes, as `algorithm/append-type-mismatch` reports it: a
 /// byte, a byte string, whose bytes it appends, and a text, whose UTF-8 bytes it
@@ -58938,6 +59066,8 @@ mod tests {
             param_bounds: Vec::new(),
             ret_type: None,
             host_only: None,
+            returned_buffer: None,
+            destination_only: None,
             record_slots: None,
             may_fail: false,
             takes_map_seed: false,
@@ -59900,6 +60030,8 @@ mod tests {
                 param_bounds: Vec::new(),
                 ret_type: None,
                 host_only: None,
+                returned_buffer: None,
+                destination_only: None,
                 record_slots: None,
                 may_fail: false,
                 takes_map_seed: false,
@@ -59991,6 +60123,8 @@ mod tests {
                 param_bounds: Vec::new(),
                 ret_type: None,
                 host_only: None,
+                returned_buffer: None,
+                destination_only: None,
                 record_slots: None,
                 may_fail: false,
                 takes_map_seed: false,

@@ -7983,6 +7983,13 @@ adapter, refuse the document by name (`generate/unsupported-feature`,
 the call yet") until they lower it (`codegen_matrix::ALGORITHM_TEXT_CALL_BACKENDS`).
 `sce-build/tests/a_statechart_takes_a_text_an_algorithm_returns.rs` holds the rule,
 each refusal and what Rust and C11 lower the call to.
+The algorithm a statechart calls may be built of others: its body appends to its
+buffer, whole, the text or the byte string another algorithm returns (SCE_FORGE.md
+§4.12, "A text or a byte string another algorithm returns is appended to a buffer";
+docs/adr/0210). That rule is an algorithm body's, judged where the algorithm's
+document is read and lowered by the backends `ALGORITHM_BUFFER_CALL_BACKENDS` lists
+(Rust); the statechart's own call stands as above, the whole of an `<assign>`'s
+expression, on the backends that lower it.
 
 **A bound a deployment chooses: `sce:limit`.** The number a document writes is the
 bound it is built with, and a build that has to hold more (a team's calendar on a

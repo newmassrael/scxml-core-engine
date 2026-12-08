@@ -1,0 +1,124 @@
+# Mutation cases for "a text or bytes call is appended to a buffer".
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_text_or_bytes_call_is_appended_to_a_buffer.cases`.
+#
+# An algorithm appends to a buffer it declares the text or the byte string
+# another algorithm returns (docs/adr/0210). The call is judged once, where the
+# document is read, alike on every lane that generates algorithms and on the
+# Interpreter: it stands only as the whole value appended to a byte buffer or a
+# text buffer, a byte string is no text, it takes as many arguments as its
+# callee declares, and a callee that declares `may-fail` is called only from a
+# body that declares it. A route that does not lower the call refuses the
+# algorithm by name at its first call. Rust lowers it: the callee's body is
+# handed the room the buffer has left, at most the bound of the callee's
+# return, read as a text where a text is written into a byte buffer. A document
+# that is no algorithm declares no buffer, so on Rust its call is refused by
+# the return. Each case below breaks one of these and is killed by
+# `an_algorithm_appends_the_text_or_bytes_another_algorithm_returns`.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --test an_algorithm_appends_the_text_or_bytes_another_algorithm_returns
+mutation_targets sce-build/src/forge/buffer_call.rs sce-build/src/forge/generator.rs sce-build/src/forge/type_ctx.rs sce-build/src/lib.rs backends/rust/portable-bytes/src/lib.rs
+mutation_oracles sce-build/tests/an_algorithm_appends_the_text_or_bytes_another_algorithm_returns.rs
+
+mutation_case "a call below the whole of an expression is not looked for" <<'PY'
+edit("sce-build/src/forge/buffer_call.rs",
+     r'''                .try_for_each(|child| self.node(child, site, Place::Elsewhere));''',
+     r'''                .try_for_each(|_| Ok(()));''')
+PY
+
+mutation_case "the element appended to a list is a call's value" <<'PY'
+edit("sce-build/src/forge/buffer_call.rs",
+     r'''                AlgorithmValueType::Text { .. } => out.push((name.as_str(), Buffer::Text)),
+                _ => {}''',
+     r'''                AlgorithmValueType::Text { .. } => out.push((name.as_str(), Buffer::Text)),
+                _ => out.push((name.as_str(), Buffer::Bytes)),''')
+PY
+
+mutation_case "a statement that drops the value calls the callee" <<'PY'
+edit("sce-build/src/forge/buffer_call.rs",
+     r'''                    if name.is_none_or(|name| name == imp.document_name) {''',
+     r'''                    if name.is_some_and(|name| name != imp.document_name) {''')
+PY
+
+mutation_case "a byte string a call returns is appended to a text buffer" <<'PY'
+edit("sce-build/src/forge/buffer_call.rs",
+     r'''        if buffer == Buffer::Text && !returned.text {''',
+     r'''        if buffer == Buffer::Text && !returned.text && target.is_empty() {''')
+PY
+
+mutation_case "the count of a call's arguments is left to its lowering" <<'PY'
+edit("sce-build/src/forge/buffer_call.rs",
+     r'''        if args.len() != expected {''',
+     r'''        if args.len() != expected && expected == usize::MAX {''')
+PY
+
+mutation_case "a callee that can fail is called from a body that cannot" <<'PY'
+edit("sce-build/src/forge/buffer_call.rs",
+     r'''        if imp.may_fail && !self.algorithm.signature.may_fail {''',
+     r'''        if imp.may_fail && self.algorithm.name.is_empty() {''')
+PY
+
+mutation_case "a lane that lowers no such call lets the algorithm through" <<'PY'
+edit("sce-build/src/forge/buffer_call.rs",
+     r'''    if ALGORITHM_BUFFER_CALL_BACKENDS.contains(&lang) {''',
+     r'''    if !ALGORITHM_BUFFER_CALL_BACKENDS.contains(&lang) {''')
+PY
+
+mutation_case "the Interpreter lets such a call through" <<'PY'
+edit("sce-build/src/forge/buffer_call.rs",
+     r'''    unlowered(m, found.first(), "the Interpreter")''',
+     r'''    unlowered(m, found.first().filter(|_| false), "the Interpreter")''')
+PY
+
+mutation_case "the refusal by name is placed on the document, not on the call" <<'PY'
+edit("sce-build/src/forge/buffer_call.rs",
+     r'''    Err(call.at.place(refusal.into()))''',
+     r'''    Err(refusal.into())''')
+PY
+
+mutation_case "a lane types the body before it refuses the call by name" <<'PY'
+edit("sce-build/src/lib.rs",
+     r'''        forge::buffer_call::reject_in_unsupported_lang(m, &import_ctx, language)
+            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;''',
+     r'''        let _ = language;''')
+PY
+
+mutation_case "an import does not carry the text or the byte string its algorithm returns" <<'PY'
+edit("sce-build/src/lib.rs",
+     r'''                ctx.returned_buffer = forge::buffer_call::ReturnedBuffer::of(&am.signature);''',
+     r'''                ctx.returned_buffer = None;''')
+PY
+
+mutation_case "the call appended to a buffer is lowered as any value is" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''            let appended_call = if buffer.ty.list_elem().is_none() {''',
+     r'''            let appended_call = if buffer.ty.list_elem().is_some() {''')
+PY
+
+mutation_case "a text is written into a byte buffer through the room read as bytes" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''    let room = if call.returned.text && !text_buffer {''',
+     r'''    let room = if call.returned.text && text_buffer {''')
+PY
+
+mutation_case "the room a callee is handed is not held to the bound of its return" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''    lowered.push(format!("&mut {local}.{room}({})", call.returned.bound));''',
+     r'''    lowered.push(format!("&mut {local}.{room}({})", u32::MAX));''')
+PY
+
+mutation_case "the room past what a list holds is not held to the bound it is asked for" <<'PY'
+edit("backends/rust/portable-bytes/src/lib.rs",
+     r'''        let limit = base.saturating_add(bound).min(N);''',
+     r'''        let limit = base.saturating_add(bound).max(N).min(N);''')
+PY
+
+mutation_case "a document that is no algorithm calls on Rust an algorithm that writes into a destination" <<'PY'
+edit("sce-build/src/forge/type_ctx.rs",
+     r'''            imp.destination_only.as_deref().or(imp.host_only.as_deref()),''',
+     r'''            imp.host_only.as_deref(),''')
+PY

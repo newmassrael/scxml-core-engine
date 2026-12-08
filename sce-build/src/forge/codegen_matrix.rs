@@ -679,6 +679,22 @@ pub const ALGORITHM_BYTES_CALL_BACKENDS: &[Language] = &[Language::Rust, Languag
 /// that of a positional codec whose every field is a number or a `bool`.
 pub const CODEC_CALL_BACKENDS: &[Language] = &[Language::Rust];
 
+/// The backends that lower an algorithm whose body appends to a buffer the
+/// text or the byte string an algorithm it imports returns (docs/adr/0210):
+/// `<sce:append target="out" expr="Callee(a, b)"/>`, the callee's value
+/// written after what the buffer held. The call is judged alike on every
+/// backend, where the document is read (`crate::forge::buffer_call`); a
+/// backend not listed refuses the algorithm by name
+/// (`generate/unsupported-feature`) after that judgment and before any judge
+/// that types the body, and so does the Interpreter's ECMAScript lowering,
+/// which is no [`Language`].
+///
+/// A backend joins this list in the change that gives it the lowering of D8
+/// and a test that runs it. Rust hands the callee's body, `<symbol>_into`, the
+/// room the buffer has left (`sce_portable_bytes::Destination`), so the value
+/// is written once, where it stays, with and without an allocator.
+pub const ALGORITHM_BUFFER_CALL_BACKENDS: &[Language] = &[Language::Rust];
+
 /// The backends that lower an algorithm that builds the text it returns in a
 /// text buffer, a `string[N]` local that states no `init` (docs/adr/0184, D3):
 /// appended to by a text, whole, and by the code point an unsigned integer of at
