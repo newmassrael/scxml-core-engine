@@ -635,18 +635,24 @@ where `<sce:machine>` would, and a document that writes both, or a second
 one `<sce:member machine exploration>` for each machine of the product, at least one,
 `machine` its name in the deployment, written once, and `exploration` the exploration
 that machine is judged alone with; at most one `<sce:wire most>`, the most events a
-wire of the product holds at once, a count above 0; and no `<sce:outside>`,
-`<sce:deployed>` or `<sce:sampled>`, which each member's own exploration writes. A
-`<sce:member>` or a `<sce:wire>` in an exploration of one machine is refused. The
+wire of the product holds at once, a count above 0; at most one `<sce:journal most>`,
+the most entries a journal a member follows holds, a count above 0 (D5); and no
+`<sce:outside>`, `<sce:deployed>` or `<sce:sampled>`, which each member's own
+exploration writes. A `<sce:member>`, a `<sce:wire>` or a `<sce:journal>` in an
+exploration of one machine is refused. The
 judge holds the rest, each `formal/declaration`: that the two documents are of the
 same deployment, that the deployment declares each member, that a member's exploration
 is of that machine's document, that a member which sends another has a binding for it
-and the exploration a `<sce:wire>`, and that a member another sends bounds its
-arrivals (`most`). Of the properties of a deployment the judge has a translation for
+and the exploration a `<sce:wire>`, that the exploration has a `<sce:journal>` where a
+member follows the journal of another (`follows:` of the deployment), and that a
+member another sends, or whose journal it follows says a fact, bounds its arrivals
+(`most`). Of the properties of a deployment the judge has a translation for
 `<sce:always>` in `<sce:guarantee>`, whose condition reads each machine by its name
 in the deployment (`first.In('s')`, `first.x`, `first.sent('#to', 'event')`); every
-other form, an `<sce:assume>`, an `<sce:observer>`, an `<sce:refines>` and a
-binding of `delivery: causal` are refused by name (`formal/no-translation`).
+other form, an `<sce:assume>`, an `<sce:observer>`, an `<sce:refines>`, a
+binding of `delivery: causal` and a member that follows the journal of another from a
+pool keyed by a field of an entry's data (`sessions.key_from: data.<field>`) are
+refused by name (`formal/no-translation`).
 
 The properties of a deployment may also hold the argument by which they follow from
 each machine's own (docs/adr/0214, D9): any number of `<sce:contract machine
@@ -655,16 +661,16 @@ document; and any number of `<sce:discharge assume of by from>`, the assumption
 `assume` of the machine `of` discharged by the guarantee `by` of the machine `from`,
 where `of` and `from` are two machines a contract names and one machine discharges an
 assumption once. An `exploration` of a deployment may write one `<sce:composed/>`
-where `<sce:wire most>` would stand, and not both. A contract or a discharge in the
-properties of one machine, and a `<sce:composed/>` in an exploration of one, are
-refused by the parser. The judge then judges each member alone by its contract and
+where `<sce:wire most>` and `<sce:journal most>` would stand, and not beside either.
+A contract or a discharge in the properties of one machine, and a `<sce:composed/>` in
+an exploration of one, are refused by the parser. The judge then judges each member alone by its contract and
 composes the verdicts; it holds the rest: that a contract is of a member and of that
 member's document, that a discharge names an assumption and a guarantee the two
-contracts state, that an event a member sends is one its receiver's exploration gives
-(`formal/declaration`), and that a guarantee of the deployment reads one machine and is
-no `<sce:possible>`, an assumption discharged is an `<sce:always>`, and a guarantee
-that discharges one is an `<sce:always>` over `sent('<destination>', '<event>')` alone
-(`formal/no-translation`).
+contracts state, that an event a member sends, or a fact it says into a journal
+another follows, is one the receiver's exploration gives (`formal/declaration`), and
+that a guarantee of the deployment reads one machine and is no `<sce:possible>`, an
+assumption discharged is an `<sce:always>`, and a guarantee that discharges one is an
+`<sce:always>` over `sent('<destination>', '<event>')` alone (`formal/no-translation`).
 
 `view` is a read model (docs/adr/0151, D1). Amended by: ADR 0151 (D1, D2, D3, D5, D6,
 D8 and D12, step 2 of its order of work): a view document holds at most one

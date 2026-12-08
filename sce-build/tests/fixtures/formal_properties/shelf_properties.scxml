@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D5, D8 and D9: what the deployment shelf_deploy.yaml
+     promises of its machines. The tally is never condemned (SHELF-1), read
+     of the tally by its name.
+
+     The tally keeps it alone only under what it assumes of the stock, and
+     the stock keeps its own only under what it assumes of the tally, so the
+     document names the argument: each machine's contract, and the two
+     discharges, which make a circle. The tally's assumption that no void
+     comes off the journal is discharged by the stock's guarantee that it
+     says none, and the stock's assumption that no word to recount comes by
+     the tally's guarantee that it sends none. The first is over the journal
+     the tally follows and the second over a wire: a journal forges nothing
+     either. An exploration that writes a composition judges by that
+     argument; one that names the most a wire and a journal hold judges the
+     same guarantee over the product, and reads no contract. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="shelf_properties">
+  <sce:deployment src="shelf_deploy.yaml"/>
+  <sce:contract machine="stock" properties="shelf_stock_properties.scxml"/>
+  <sce:contract machine="tally" properties="shelf_tally_properties.scxml"/>
+  <sce:discharge assume="TALLY-ENV-1" of="tally" by="STOCK-1" from="stock"/>
+  <sce:discharge assume="STOCK-ENV-1" of="stock" by="TALLY-1" from="tally"/>
+  <sce:guarantee>
+    <sce:always req="SHELF-1" cond="!tally.In('condemned')"/>
+  </sce:guarantee>
+</scxml>

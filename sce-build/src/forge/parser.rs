@@ -4461,6 +4461,7 @@ fn parse_exploration(
     let ExploredProduct {
         members,
         wire,
+        journal,
         composed,
     } = read_explored_product(root, doc, kind, deployment.is_some())?;
     let features = read_explored_features(root, doc, kind)?;
@@ -4567,6 +4568,7 @@ fn parse_exploration(
         deployment,
         members,
         wire,
+        journal,
         composed,
         features,
         host_processors,
@@ -4584,19 +4586,46 @@ fn parse_exploration(
 struct ExploredProduct {
     members: Vec<ExploredMember>,
     wire: Option<u32>,
+    journal: Option<u32>,
     composed: bool,
 }
 
-/// The members and the wire's bound of an exploration (docs/adr/0214, D7).
-/// Of a deployment (`of_deployment`): one `<sce:member machine exploration>`
-/// for each machine of the product, at least one, each machine named once,
-/// and the `most` of at most one `<sce:wire>`, a count above 0, or in its
-/// place one `<sce:composed/>`, which searches no product (D9); and no
-/// `<sce:outside>`, `<sce:deployed>` or `<sce:sampled>`, since each member's
-/// own exploration names what the environment gives that member. Of one
-/// machine: no member, no wire and no composition. Whether the deployment
-/// declares each machine named, and whether each exploration is of that
-/// machine's document, are the properties judge's to hold, which reads them.
+/// The `most` of `node`, the `<sce:{element}>` of an exploration of a
+/// deployment: a count above 0, of what `rule` says.
+fn read_product_most(
+    node: &roxmltree::Node,
+    element: &str,
+    rule: &str,
+    doc: &str,
+) -> Result<u32, Located<ForgeError>> {
+    let named = format!("<sce:{element}>");
+    let written = required_text(node, &named, "most", doc)?;
+    match parse_int(&written) {
+        Some(count) if count > 0 => Ok(count),
+        _ => Err(located(
+            node,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: named,
+                attr: "most".into(),
+                value: written,
+                rule: rule.into(),
+            },
+        )),
+    }
+}
+
+/// The members and the bounds of an exploration (docs/adr/0214, D7). Of a
+/// deployment (`of_deployment`): one `<sce:member machine exploration>` for
+/// each machine of the product, at least one, each machine named once; the
+/// `most` of at most one `<sce:wire>` and of at most one `<sce:journal>`
+/// (D5), each a count above 0, or in their place one `<sce:composed/>`,
+/// which searches no product (D9); and no `<sce:outside>`, `<sce:deployed>`
+/// or `<sce:sampled>`, since each member's own exploration names what the
+/// environment gives that member. Of one machine: no member, no wire, no
+/// journal and no composition. Whether the deployment declares each machine
+/// named, and whether each exploration is of that machine's document, are
+/// the properties judge's to hold, which reads them.
 fn read_explored_product(
     root: &roxmltree::Node,
     doc: &str,
@@ -4616,19 +4645,20 @@ fn read_explored_product(
         )
     };
     if !of_deployment {
-        for element in ["member", "wire", "composed"] {
+        for element in ["member", "wire", "journal", "composed"] {
             if let Some(node) = sce_children(root, element).next() {
                 return Err(refused(
                     &node,
                     element,
                     "written in an exploration of a deployment (<sce:deployment>) alone: an \
-                     exploration of one machine has no member and no wire",
+                     exploration of one machine has no member, no wire and no journal",
                 ));
             }
         }
         return Ok(ExploredProduct {
             members: Vec::new(),
             wire: None,
+            journal: None,
             composed: false,
         });
     }
@@ -4684,26 +4714,32 @@ fn read_explored_product(
         ));
     }
     let wire = match wires.first() {
-        Some(node) => {
-            let written = required_text(node, "<sce:wire>", "most", doc)?;
-            match parse_int(&written) {
-                Some(count) if count > 0 => Some(count),
-                _ => {
-                    return Err(located(
-                        node,
-                        doc,
-                        ValidationError::AttributeRuleViolated {
-                            element: "<sce:wire>".into(),
-                            attr: "most".into(),
-                            value: written,
-                            rule: "the most events a wire holds at once, an integer from 1 to \
-                                   4294967295"
-                                .into(),
-                        },
-                    ))
-                }
-            }
-        }
+        Some(node) => Some(read_product_most(
+            node,
+            "wire",
+            "the most events a wire holds at once, an integer from 1 to 4294967295",
+            doc,
+        )?),
+        None => None,
+    };
+    // docs/adr/0214, D5: the journal a member of the product follows is the
+    // model of what a reader of one may rely on, whose entries are counted.
+    let journals: Vec<roxmltree::Node> = sce_children(root, "journal").collect();
+    if let Some(second) = journals.get(1) {
+        return Err(refused(
+            second,
+            "journal",
+            "at most one <sce:journal> per exploration document: every journal of the product \
+             holds at most as many entries",
+        ));
+    }
+    let journal = match journals.first() {
+        Some(node) => Some(read_product_most(
+            node,
+            "journal",
+            "the most entries a journal holds, an integer from 1 to 4294967295",
+            doc,
+        )?),
         None => None,
     };
     // docs/adr/0214, D9: composed, the deployment is searched as no product,
@@ -4725,9 +4761,19 @@ fn read_explored_product(
              exploration's",
         ));
     }
+    if let (Some(node), Some(_)) = (composing.first(), journal) {
+        return Err(refused(
+            node,
+            "composed",
+            "written with no <sce:journal>: composed, each machine is judged alone and no \
+             product is searched, so no journal holds a most; the product at a cutoff is \
+             another exploration's",
+        ));
+    }
     Ok(ExploredProduct {
         members,
         wire,
+        journal,
         composed: !composing.is_empty(),
     })
 }

@@ -5456,6 +5456,15 @@
               },
               "type": "array"
             },
+            "journal": {
+              "description": "The `most` of `<sce:journal>`: the most entries a journal a member of the product follows holds (docs/adr/0214, D5 and D7); none where the exploration writes no `<sce:journal>`.",
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "kind": {
               "enum": [
                 "exploration"

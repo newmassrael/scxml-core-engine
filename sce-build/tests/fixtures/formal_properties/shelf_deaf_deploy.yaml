@@ -1,0 +1,18 @@
+# docs/adr/0214, D5 and D9: the stock of shelf_stock.scxml followed by a tally
+# that is no tally: the turnstile of the judge's first fixture, which takes an
+# entry of the stock's journal by no transition. Judged alone a machine is
+# given the events of its own alphabet, so a fact the stock says is an event
+# no exploration of this tally can give it, and a judgement by composition
+# refuses it by name.
+version: "1.0"
+topology:
+  store:
+    machines:
+      stock:
+        source: shelf_stock.scxml
+        sessions: { key_from: none, idle_ms: 60000 }
+        journal: true
+      tally:
+        source: turnstile.scxml
+        sessions: { key_from: none, idle_ms: 60000 }
+        follows: [stock]

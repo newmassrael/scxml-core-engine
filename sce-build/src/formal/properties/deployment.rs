@@ -22,10 +22,18 @@
 //!   does not; never lost where it declares `receipt: durable`, and where
 //!   it does not the wire may drop any event it holds. A safety property of
 //!   the product then holds of every deployment with those bindings.
+//! - **Journals.** A fact a member says into its journal comes to each
+//!   member whose deployment entry follows it (`follows:`), and is that
+//!   member's `Arrive` of the fact's event (docs/adr/0214, D5). The journal
+//!   between the two is an instance of `docs/formal/JournalService.tla`,
+//!   what a reader of a journal may rely on: the step that says a fact is
+//!   its `Extend`, and the follower taking the next entry its `Take`, in
+//!   the order said, each once, none passed. No binding is read for it.
 //! - **The cutoff.** The most events that arrive at each member, from its
-//!   environment and off its wires alike, is its own exploration's; the most
-//!   a wire holds is the product exploration's. A verdict that holds where a
-//!   count was reached names it.
+//!   environment, off its wires and off the journals it follows alike, is
+//!   its own exploration's; the most a wire holds and the most entries a
+//!   journal holds are the product exploration's. A verdict that holds
+//!   where a count was reached names it.
 //!
 //! `<sce:always>` is judged, a condition reading each member by its name
 //! (`first.In('holding')`, `first.count`, `first.sent('#ledger', 'ev')`) at
@@ -52,7 +60,9 @@ use crate::formal::document_model::{
     TAKEN_MODULE_NAMES, VALUE_PARTS,
 };
 use crate::formal::FormalError;
-use crate::mesh::deploy::{parse_deploy, DeliveryMode, OrderingRequirement, ReceiptMode};
+use crate::mesh::deploy::{
+    parse_deploy, DeliveryMode, OrderingRequirement, ReceiptMode, SessionKeySource, SessionsConfig,
+};
 
 use super::refinement::ModuleFacts;
 use super::{
@@ -105,6 +115,23 @@ pub struct Member {
     /// Every machine of the deployment that binds this one, by its name in
     /// order of name, a member or not: the machines that may send it events.
     pub(super) bound_by: Vec<String>,
+    /// Each machine of the deployment whose journal this one follows
+    /// (`follows:`, docs/adr/0114, D4), by its name in the order written, a
+    /// member or not: each fact that machine says comes to this one. An
+    /// observed stream it follows (`streams:`) is no machine of the
+    /// deployment, and its entries are the environment's to give.
+    pub(super) follows: Vec<String>,
+    /// The events of the entries of each observed stream the machine
+    /// follows: no machine of the deployment writes them, so each stays the
+    /// environment's to give, whatever a member says.
+    pub(super) observed: BTreeSet<String>,
+    /// The field of an entry's data that names the session an entry the
+    /// machine follows is delivered to, where its pool keys its sessions by
+    /// one (`sessions.key_from: data.<field>`, docs/adr/0114, D4): a session
+    /// then takes the entries of its key and no other. None where the pool
+    /// keeps one session that takes every entry, and for a machine that is
+    /// no pool.
+    pub(super) keyed_by: Option<String>,
 }
 
 /// The documents of a judgement of a deployment (docs/adr/0214, D7 and D8):
@@ -238,6 +265,36 @@ pub(super) fn read(
             })
             .map(|(name, _)| name.clone())
             .collect();
+        let follows: Vec<String> = machine
+            .follows
+            .iter()
+            .filter(|followed| {
+                config
+                    .topology
+                    .values()
+                    .any(|device| device.machines.contains_key(followed.as_str()))
+            })
+            .cloned()
+            .collect();
+        let keyed_by = match machine.sessions.as_ref().map(SessionsConfig::key_source) {
+            Some(Ok(SessionKeySource::Field(field))) => Some(field),
+            _ => None,
+        };
+        let observed = match crate::mesh::topology::observed_entry_events(
+            &written.machine,
+            &config,
+            deployed.parent().unwrap_or_else(|| Path::new("")),
+        ) {
+            Ok(observed) => observed,
+            Err(refused) => {
+                problems.push(format!(
+                    "the member `{}` follows an observed stream whose entries cannot be read: \
+                     {refused}",
+                    written.machine
+                ));
+                continue;
+            }
+        };
         let explored = Read {
             path: alone,
             text,
@@ -314,6 +371,9 @@ pub(super) fn read(
             channels,
             contract,
             bound_by: bound_by.into_iter().collect(),
+            follows,
+            observed,
+            keyed_by,
         });
     }
     for contract in &properties.model.contracts {
@@ -355,6 +415,31 @@ pub struct Wire {
     pub durable: bool,
 }
 
+/// A journal of the product as one member follows it (docs/adr/0214, D5):
+/// the member that keeps it and says its facts, and the member that follows
+/// it, by their places in the product.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Journal {
+    pub kept_by: usize,
+    pub followed_by: usize,
+}
+
+/// What a reader of a journal may rely on (docs/adr/0115, D1), by its
+/// module's name and its text, compiled in as the semantics are: a product
+/// instantiates it once for each journal a member follows, and a judge that
+/// runs the product stages it beside the product's module.
+pub const JOURNAL_SERVICE: (&str, &str) = (
+    "JournalService",
+    checkout_file!("docs/formal/JournalService.tla"),
+);
+
+/// Whether `sent` is a fact said into the session's journal (`<send
+/// type="sce:journal">`): the one output with no target that goes by the
+/// journal (docs/adr/0214, D5).
+pub(super) fn is_fact(sent: &Sent) -> bool {
+    sent.to.is_empty() && sent.via == crate::forge::journal::SEND_TYPE
+}
+
 /// A count of the exploration the search may reach: the invariant that
 /// holds while it is not reached, and the words a verdict names it by.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -386,6 +471,10 @@ pub struct Product {
     /// `m<k>_...`.
     pub members: Vec<WrittenMember>,
     pub wires: Vec<Wire>,
+    /// Each journal a member follows, in order of the member that keeps it
+    /// and then of the one that follows: the journal numbered `n` from 1 is
+    /// the instance `J<n>` over the variables `j<n>_...`.
+    pub journals: Vec<Journal>,
     /// Each guarantee, an invariant of the product.
     pub guarantees: Vec<Guarantee>,
     /// The counts the search may reach, each judged by a run of its own.
@@ -407,6 +496,10 @@ const SPEC: &str = "ProductSpec";
 /// wire would hold more than the most the exploration names.
 const WITHIN_WIRES: &str = "WithinWires";
 
+/// The name of the invariant that holds while no step was withheld because a
+/// journal would hold more entries than the most the exploration names.
+const WITHIN_JOURNALS: &str = "WithinJournals";
+
 impl Product {
     /// The configuration of a run of the product checking `invariant`. The
     /// product extends the value modules, whose parts a run gives as the
@@ -419,6 +512,13 @@ impl Product {
              CHECK_DEADLOCK FALSE\n",
             value_constants()
         )
+    }
+
+    /// The module the product instantiates beside its members' own, by its
+    /// name and its text, which a judge stages with the product: what a
+    /// reader of a journal may rely on, where a member follows one.
+    pub fn promised(&self) -> Option<(&'static str, &'static str)> {
+        (!self.journals.is_empty()).then_some(JOURNAL_SERVICE)
     }
 
     /// The members by the numbers the module's variables name them with,
@@ -501,6 +601,18 @@ pub(super) fn sends_of(member: &Member) -> Result<BTreeSet<Sent>, FormalError> {
     Ok(model.tables.sends)
 }
 
+/// Whether the members at `from` and at `to` hold the data of `event`,
+/// which comes from the one to the other, by different schemas: the receiver
+/// reads the value the sender made by its own import of the event's schema.
+fn held_apart(written: &[WrittenMember], from: usize, to: usize, event: &str) -> bool {
+    let sender = &written[from].written.machine.tables;
+    let receiver = &written[to].written.machine.tables;
+    receiver
+        .payloads
+        .get(event)
+        .is_some_and(|taken| sender.payloads.get(event) != Some(taken))
+}
+
 /// The name of the wire from the member named `from` to the one named
 /// `to`, as the product's `wires` holds it.
 fn wire_name(from: &str, to: &str) -> String {
@@ -576,6 +688,52 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 .to_string(),
         );
     }
+    // docs/adr/0214, D5: a member that follows the journal of another takes
+    // each fact the other says, off the journal and never from its
+    // exploration. A machine it follows that is no member, and an observed
+    // stream, stay its environment's.
+    let mut journals: BTreeSet<Journal> = BTreeSet::new();
+    for (followed_by, member) in members.iter().enumerate() {
+        for followed in &member.follows {
+            let Some(kept_by) = members.iter().position(|other| other.name == *followed) else {
+                continue;
+            };
+            let mut says = false;
+            for fact in sends[kept_by].iter().filter(|sent| is_fact(sent)) {
+                wired[followed_by].insert(fact.event.clone());
+                says = true;
+            }
+            if !says {
+                continue;
+            }
+            journals.insert(Journal {
+                kept_by,
+                followed_by,
+            });
+            // The product holds one session of a pool. One that takes every
+            // entry is that session; one of a pool keyed by a field takes
+            // the entries of its key alone, which the one session is not.
+            if let Some(field) = &member.keyed_by {
+                refusals.push(format!(
+                    "the member `{}` follows the journal of `{}` and keys its sessions by the \
+                     field `{field}` of an entry's data (`sessions.key_from`), so a session of \
+                     it takes the entries of its key alone: a product holds one session of a \
+                     pool, which takes every entry, so this has no translation but for a pool \
+                     that keeps one session (`key_from: none`) (docs/adr/0214, D5)",
+                    member.name, followed
+                ));
+            }
+        }
+    }
+    let journals: Vec<Journal> = journals.into_iter().collect();
+    let journal_most = documents.exploration.model.journal;
+    if !journals.is_empty() && journal_most.is_none() {
+        problems.push(
+            "names no most of the entries a journal holds (<sce:journal most>), and a member of \
+             the product follows the journal of another"
+                .to_string(),
+        );
+    }
     for (at, member) in members.iter().enumerate() {
         let most = member.documents.exploration.model.most.unwrap_or(0);
         if !wired[at].is_empty() && most == 0 {
@@ -595,17 +753,18 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     }
 
     // Each member's module, the one it is judged alone as: the events its
-    // peers send it come off their wires, so its exploration's own naming
-    // of them, which stands for the peers where it is judged alone, is left
-    // out.
+    // peers send it come off their wires, and the facts of a journal it
+    // follows off the journal, so its exploration's own naming of them,
+    // which stands for the peers where it is judged alone, is left out.
     let mut written = Vec::with_capacity(members.len());
     for (at, member) in members.iter().enumerate() {
+        // An event an observed stream the member follows gives as well stays
+        // its environment's too: no member is the stream.
+        let off = |event: &str| wired[at].contains(event) && !member.observed.contains(event);
         let mut alone = member.documents.clone();
         let explored = &mut alone.exploration.model;
-        explored.outside.retain(|event| !wired[at].contains(event));
-        explored
-            .payloads
-            .retain(|given| !wired[at].contains(&given.name));
+        explored.outside.retain(|event| !off(event));
+        explored.payloads.retain(|given| !off(&given.name));
         let module = format!("{}Member{}", alone.machine.model.name, at + 1);
         let names: Vec<String> = wired[at].iter().cloned().collect();
         let module_written = write_as(
@@ -627,22 +786,33 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     // reads by its own schema of the event: the two hold its data alike.
     let mut problems = Vec::new();
     for wire in &wires {
-        let sender = &written[wire.from].written.machine.tables;
-        let receiver = &written[wire.to].written.machine.tables;
         let target = format!("#{}", members[wire.to].name);
         for sent in sends[wire.from]
             .iter()
             .filter(|sent| sent.via.is_empty() && sent.to == target)
         {
-            if let Some(taken) = receiver.payloads.get(&sent.event) {
-                if sender.payloads.get(&sent.event) != Some(taken) {
-                    problems.push(format!(
-                        "the member `{}` sends `{}` the event `{}`, whose data the two \
-                         hold by different schemas: each imports the event's schema, and the \
-                         product puts on the wire the value the sender made",
-                        members[wire.from].name, members[wire.to].name, sent.event
-                    ));
-                }
+            if held_apart(&written, wire.from, wire.to, &sent.event) {
+                problems.push(format!(
+                    "the member `{}` sends `{}` the event `{}`, whose data the two \
+                     hold by different schemas: each imports the event's schema, and the \
+                     product puts on the wire the value the sender made",
+                    members[wire.from].name, members[wire.to].name, sent.event
+                ));
+            }
+        }
+    }
+    // An entry is the value the fact was said with, which the follower
+    // reads by its own schema of the event as well.
+    for journal in &journals {
+        for fact in sends[journal.kept_by].iter().filter(|sent| is_fact(sent)) {
+            if held_apart(&written, journal.kept_by, journal.followed_by, &fact.event) {
+                problems.push(format!(
+                    "the member `{}` says the fact `{}` into the journal `{}` follows, \
+                     whose data the two hold by different schemas: each imports the event's \
+                     schema, and the product gives the follower the value the fact was said \
+                     with",
+                    members[journal.kept_by].name, fact.event, members[journal.followed_by].name
+                ));
             }
         }
     }
@@ -654,6 +824,9 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         ));
     }
     let mut taken: BTreeSet<String> = BTreeSet::from([module.clone()]);
+    if !journals.is_empty() {
+        taken.insert(JOURNAL_SERVICE.0.to_string());
+    }
     for member in &written {
         let model = &member.written.machine;
         for name in [
@@ -802,6 +975,12 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             bound: format!("the most events a wire holds ({most})"),
         });
     }
+    if let (false, Some(most)) = (journals.is_empty(), journal_most) {
+        counted.push(Counted {
+            invariant: WITHIN_JOURNALS.to_string(),
+            bound: format!("the most entries a journal holds ({most})"),
+        });
+    }
     for (member, read) in written.iter().zip(members) {
         if let Some(one_of) = read.one_of {
             named.push(format!("one {one_of} `{}`", member.name));
@@ -820,6 +999,8 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         names: &names,
         wires: &wires,
         wire_most: wire_most.unwrap_or(0),
+        journals: &journals,
+        journal_most: journal_most.unwrap_or(0),
         statements: &statements,
     });
     Ok(Product {
@@ -827,6 +1008,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         text,
         members: written,
         wires,
+        journals,
         guarantees,
         counted,
         named,
@@ -940,12 +1122,15 @@ struct Parts<'a> {
     names: &'a [&'a str],
     wires: &'a [Wire],
     wire_most: u32,
+    journals: &'a [Journal],
+    journal_most: u32,
     /// The guarantees, each a definition.
     statements: &'a str,
 }
 
 /// The text of the product's module.
 fn module_text(parts: &Parts<'_>) -> String {
+    let followed = !parts.journals.is_empty();
     let mut text = format!("---- MODULE {} ----\n", parts.module);
     for comment in [
         format!(
@@ -961,6 +1146,13 @@ fn module_text(parts: &Parts<'_>) -> String {
     ] {
         text.push_str(&comment);
         text.push('\n');
+    }
+    if followed {
+        text.push_str(
+            "\\* A fact one says into its journal comes to each member that follows the\n\
+             \\* journal as JournalService promises a reader: in the order said, each once,\n\
+             \\* none passed (D5).\n",
+        );
     }
     text.push_str("EXTENDS Effects\n\n");
     for instance in parts.instances {
@@ -1002,6 +1194,52 @@ fn module_text(parts: &Parts<'_>) -> String {
          \\* The sequence p_s without what it holds at p_i.\n\
          Without(p_s, p_i) == SubSeq(p_s, 1, p_i - 1) \\o SubSeq(p_s, p_i + 1, Len(p_s))\n\n"
     ));
+    if followed {
+        text.push_str(&format!(
+            "\\* Whether a step of a member was to say into its journal more entries than\n\
+             \\* a journal holds, where the search ends.\n\
+             VARIABLE full\n\n\
+             \\* The most entries a journal holds, a bound of the search.\n\
+             JournalMost == {}\n\n\
+             \\* The facts among the calls a step told, each said into the session's\n\
+             \\* journal, in the order told.\n\
+             Said(p_called) ==\n    \
+             LET p_says(p_c) ==\n            \
+             /\\ VariantTag(p_c) = {send}\n            \
+             /\\ VariantGetUnsafe({send}, p_c).to = \"\"\n            \
+             /\\ VariantGetUnsafe({send}, p_c).via = {}\n    \
+             IN  SelectSeq(p_called, p_says)\n\n\
+             \\* The entries a journal of p_held entries grows by where its session says\n\
+             \\* p_count facts: the session is the journal's one stream, and an entry is\n\
+             \\* numbered by its place in it.\n\
+             Entries(p_held, p_count) == [p_i \\in 1..p_count |-> <<1, p_held + p_i>>]\n\n",
+            parts.journal_most,
+            tla_string(crate::forge::journal::SEND_TYPE)
+        ));
+    }
+    let service = JOURNAL_SERVICE.0;
+    for (at, journal) in parts.journals.iter().enumerate() {
+        let number = at + 1;
+        text.push_str(&format!(
+            "\\* The journal of `{}` as `{}` follows it: what a reader of a journal may\n\
+             \\* rely on ({service}), the one session of `{}` the product holds its one\n\
+             \\* stream. j{number}_carried holds the event of each entry `{}` has yet to\n\
+             \\* take, in the journal's order.\n\
+             VARIABLES j{number}_journal, j{number}_taken, j{number}_did, j{number}_carried\n\n\
+             jvars{number} == <<j{number}_journal, j{number}_taken, j{number}_did, \
+             j{number}_carried>>\n\n\
+             J{number} == INSTANCE {service} WITH\n    \
+             Streams <- {{1}},\n    \
+             MaxEntry <- JournalMost,\n    \
+             journal <- j{number}_journal,\n    \
+             taken <- j{number}_taken,\n    \
+             did <- j{number}_did\n\n",
+            parts.names[journal.kept_by],
+            parts.names[journal.followed_by],
+            parts.names[journal.kept_by],
+            parts.names[journal.followed_by]
+        ));
+    }
     for instance in parts.instances {
         let number = instance.number;
         let substitutions: Vec<String> = instance
@@ -1029,12 +1267,35 @@ fn module_text(parts: &Parts<'_>) -> String {
             .map(|instance| format!("mvars{}", instance.number))
             .collect()
     };
+    // The variables of each journal an action leaves as they are: every
+    // journal's but those numbered in `but`, from 1.
+    let journals_but = |but: &[usize]| -> Vec<String> {
+        (1..=parts.journals.len())
+            .filter(|number| !but.contains(number))
+            .map(|number| format!("jvars{number}"))
+            .collect()
+    };
+    // What an action that says no fact leaves as it is of the journals:
+    // each, and whether one was to hold more than its most.
+    let journals_kept = || -> Vec<String> {
+        let mut kept = journals_but(&[]);
+        if followed {
+            kept.push("full".to_string());
+        }
+        kept
+    };
     let unchanged = |kept: Vec<String>| -> String {
         if kept.is_empty() {
             String::new()
         } else {
             format!("    /\\ UNCHANGED <<{}>>\n", kept.join(", "))
         }
+    };
+    // No action is taken once the search has ended at a bound.
+    let running = if followed {
+        "/\\ ~cut\n    /\\ ~full\n    "
+    } else {
+        "/\\ ~cut\n    "
     };
     let mut actions = Vec::new();
     for instance in parts.instances {
@@ -1062,25 +1323,78 @@ fn module_text(parts: &Parts<'_>) -> String {
                 outs.join(",\n                ")
             )
         };
+        // The journals the member keeps that a member follows, by their
+        // numbers: one journal, held once for each follower, so each holds
+        // as many entries as the first.
+        let kept: Vec<usize> = parts
+            .journals
+            .iter()
+            .enumerate()
+            .filter(|(_, journal)| journal.kept_by + 1 == number)
+            .map(|(at, _)| at + 1)
+            .collect();
+        let (say, said) = match kept.first() {
+            None => (String::new(), String::new()),
+            Some(first) => {
+                let own: Vec<String> = kept.iter().map(|at| format!("jvars{at}")).collect();
+                let grown: Vec<String> = kept
+                    .iter()
+                    .map(|at| {
+                        format!(
+                            "j{at}_journal' = j{at}_journal \\o Entries(Len(j{at}_journal), \
+                             Len(p_said)) /\\ j{at}_carried' = j{at}_carried \\o p_said /\\ \
+                             J{at}!Extend"
+                        )
+                    })
+                    .collect();
+                (
+                    format!(
+                        "    /\\ LET p_said == Said(m{number}_told'.called)\n       \
+                         IN  IF p_said = <<>>\n           \
+                         THEN UNCHANGED <<{own}, full>>\n           \
+                         ELSE IF Len(j{first}_journal) + Len(p_said) > JournalMost\n                \
+                         THEN (full' = TRUE /\\ UNCHANGED <<{own}>>)\n                \
+                         ELSE (full' = full /\\ {grown})\n",
+                        own = own.join(", "),
+                        grown = grown.join(" /\\ ")
+                    ),
+                    format!(
+                        "\\* Each fact the step says is an entry of its journal \
+                         ({service}!Extend);\n\
+                         \\* where the journal would then hold more than JournalMost, the search \
+                         ends\n\
+                         \\* there.\n"
+                    ),
+                )
+            }
+        };
+        let mut left = if kept.is_empty() {
+            journals_kept()
+        } else {
+            journals_but(&kept)
+        };
+        left.extend(others(&[number]));
         text.push_str(&format!(
             "\\* A step of `{}`: one of its interpreter's, or a delayed send of its own\n\
              \\* coming due. What the step sends a member goes onto the wire to it; where\n\
              \\* a wire would then hold more than WireMost, the search ends there.\n\
+             {said}\
              Step{number} ==\n    \
-             /\\ ~cut\n    \
+             {running}\
              /\\ (M{number}!PStep \\/ M{number}!PDueAny)\n\
-             {put}{}\n",
+             {put}{say}{}\n",
             instance.name,
-            unchanged(others(&[number]))
+            unchanged(left)
         ));
         actions.push(format!("Step{number}"));
         if !instance.env.is_empty() {
             let mut kept = vec!["wires".to_string(), "cut".to_string()];
+            kept.extend(journals_kept());
             kept.extend(others(&[number]));
             text.push_str(&format!(
                 "\\* An event comes to `{}` from its environment.\n\
                  Arrive{number} ==\n    \
-                 /\\ ~cut\n    \
+                 {running}\
                  /\\ \\E p_e \\in Env{number} : M{number}!PArrive(p_e)\n\
                  {}\n",
                 instance.name,
@@ -1104,12 +1418,13 @@ fn module_text(parts: &Parts<'_>) -> String {
             )
         };
         let mut kept = vec!["cut".to_string()];
+        kept.extend(journals_kept());
         kept.extend(others(&[to]));
         text.push_str(&format!(
             "\\* A delivery off the wire from `{}` to `{}`, {order}: the\n\
              \\* event is the receiver's Arrive of it.\n\
              Deliver{from}to{to} ==\n    \
-             /\\ ~cut\n    \
+             {running}\
              /\\ \\E p_i \\in {places} :\n           \
              /\\ M{to}!PArrive(Carried(wires[{name}][p_i]))\n           \
              /\\ wires' = [wires EXCEPT ![{name}] = Without(@, p_i)]\n\
@@ -1121,12 +1436,13 @@ fn module_text(parts: &Parts<'_>) -> String {
         actions.push(format!("Deliver{from}to{to}"));
         if !wire.durable {
             let mut kept = vec!["cut".to_string()];
+            kept.extend(journals_kept());
             kept.extend(others(&[]));
             text.push_str(&format!(
                 "\\* The wire from `{}` to `{}` drops an event it holds: its binding\n\
                  \\* does not declare `receipt: durable`.\n\
                  Lose{from}to{to} ==\n    \
-                 /\\ ~cut\n    \
+                 {running}\
                  /\\ \\E p_i \\in DOMAIN wires[{name}] :\n           \
                  wires' = [wires EXCEPT ![{name}] = Without(@, p_i)]\n\
                  {}\n",
@@ -1137,6 +1453,28 @@ fn module_text(parts: &Parts<'_>) -> String {
             actions.push(format!("Lose{from}to{to}"));
         }
     }
+    for (at, journal) in parts.journals.iter().enumerate() {
+        let number = at + 1;
+        let (of, by) = (journal.kept_by + 1, journal.followed_by + 1);
+        let mut kept = vec!["wires".to_string(), "cut".to_string(), "full".to_string()];
+        kept.extend(journals_but(&[number]));
+        kept.extend(others(&[by]));
+        text.push_str(&format!(
+            "\\* `{}` takes the next entry of the journal of `{}`: in the order said, each\n\
+             \\* once and none passed ({service}!Take). The entry is its Arrive of the event\n\
+             \\* the fact was said with.\n\
+             Take{by}of{of} ==\n    \
+             {running}\
+             /\\ J{number}!Take\n    \
+             /\\ M{by}!PArrive(Carried(Head(j{number}_carried)))\n    \
+             /\\ j{number}_carried' = Tail(j{number}_carried)\n\
+             {}\n",
+            parts.names[journal.followed_by],
+            parts.names[journal.kept_by],
+            unchanged(kept)
+        ));
+        actions.push(format!("Take{by}of{of}"));
+    }
     let conjoined = |of: &dyn Fn(&Instance) -> Option<String>| -> String {
         parts
             .instances
@@ -1145,19 +1483,28 @@ fn module_text(parts: &Parts<'_>) -> String {
             .collect::<Vec<_>>()
             .join(" /\\ ")
     };
-    let starts = parts
+    let mut starts = parts
         .instances
         .iter()
         .map(|instance| format!("    /\\ M{}!PInit\n", instance.number))
         .collect::<Vec<_>>()
         .concat();
-    let all: Vec<String> = others(&[]);
+    starts.push_str("    /\\ wires = [p_w \\in WireNames |-> <<>>]\n    /\\ cut = FALSE\n");
+    for number in 1..=parts.journals.len() {
+        starts.push_str(&format!(
+            "    /\\ J{number}!Init\n    /\\ j{number}_carried = <<>>\n"
+        ));
+    }
+    if followed {
+        starts.push_str("    /\\ full = FALSE\n");
+    }
+    let mut all: Vec<String> = others(&[]);
+    all.extend(["wires".to_string(), "cut".to_string()]);
+    all.extend(journals_kept());
     text.push_str(&format!(
-        "ProductInit ==\n{starts}    \
-         /\\ wires = [p_w \\in WireNames |-> <<>>]\n    \
-         /\\ cut = FALSE\n\n\
+        "ProductInit ==\n{starts}\n\
          ProductNext ==\n{}\n\n\
-         productVars == <<{}, wires, cut>>\n\n\
+         productVars == <<{}>>\n\n\
          {SPEC} == ProductInit /\\ [][ProductNext]_productVars\n\n\
          \\* No queue of a member is given more than its capacity, past which its\n\
          \\* model is not Appendix D's (docs/adr/0156, D17).\n\
@@ -1182,6 +1529,12 @@ fn module_text(parts: &Parts<'_>) -> String {
         text.push_str(&format!(
             "\\* No step was to put on a wire more than it holds.\n\
              {WITHIN_WIRES} == ~cut\n\n"
+        ));
+    }
+    if followed {
+        text.push_str(&format!(
+            "\\* No step was to say into a journal more entries than it holds.\n\
+             {WITHIN_JOURNALS} == ~full\n\n"
         ));
     }
     if parts.instances.iter().any(|instance| instance.cuts) {
@@ -1901,6 +2254,244 @@ mod tests {
               group's model (docs/adr/0214, D6)"
             ]
         );
+    }
+
+    /// The fixture's deployment of a stock that keeps a journal and the tally
+    /// that follows it, with its properties, read with the exploration
+    /// `exploration`.
+    fn shelf(exploration: &str) -> Documents {
+        match read_subject(
+            &fixture("shelf_properties.scxml"),
+            &fixture(exploration),
+            crate::formal::document_model::Reading::default(),
+        ) {
+            Ok(Subject::Deployment(documents)) => *documents,
+            Ok(Subject::Machine(_)) => panic!("the documents of a deployment"),
+            Err(refused) => panic!("the documents are read: {refused:?}"),
+        }
+    }
+
+    /// docs/adr/0214, D5: a fact a member says into its journal comes to the
+    /// member that follows the journal off an instance of JournalService,
+    /// the step that says it the journal's Extend and the follower taking it
+    /// the journal's Take, so in the order said, each once and none passed;
+    /// the fact is no event the follower's exploration gives, and the most
+    /// entries a journal holds is a count a verdict names. Turns red if the
+    /// journal is no instance of the module a reader relies on, a step that
+    /// says a fact leaves the journal as it was, the follower takes an entry
+    /// otherwise than the next, an entry is still given by the follower's
+    /// environment, a journal past its most no longer ends the search, or
+    /// the count or the module is no longer named.
+    #[test]
+    fn a_fact_comes_to_a_follower_off_the_journal_in_the_order_said() {
+        let documents = shelf("shelf_exploration.scxml");
+        assert!(documents.members[0].follows.is_empty());
+        assert_eq!(documents.members[1].follows, ["stock"]);
+        assert_eq!(documents.members[1].keyed_by, None);
+        assert!(documents.members[1].observed.is_empty());
+        let product = write(&documents).expect("a product");
+        assert_eq!(
+            product.journals,
+            [Journal {
+                kept_by: 0,
+                followed_by: 1
+            }]
+        );
+        assert_eq!(
+            product.wires,
+            [Wire {
+                from: 1,
+                to: 0,
+                ordered: false,
+                durable: false
+            }]
+        );
+        let (service, promised) = product.promised().expect("the module of a journal");
+        assert_eq!(service, "JournalService");
+        for stated in ["MODULE JournalService", "\nExtend ==", "\nTake =="] {
+            assert!(promised.contains(stated), "missing {stated:?}");
+        }
+        let text = &product.text;
+        for expected in [
+            "VARIABLES wires, cut\n",
+            "VARIABLE full\n",
+            "JournalMost == 2\n",
+            "Said(p_called) ==\n    LET p_says(p_c) ==\n            /\\ VariantTag(p_c) = \"Send\"\n            \
+             /\\ VariantGetUnsafe(\"Send\", p_c).to = \"\"\n            /\\ \
+             VariantGetUnsafe(\"Send\", p_c).via = \"sce:journal\"\n    IN  SelectSeq(p_called, \
+             p_says)\n",
+            "Entries(p_held, p_count) == [p_i \\in 1..p_count |-> <<1, p_held + p_i>>]\n",
+            "VARIABLES j1_journal, j1_taken, j1_did, j1_carried\n",
+            "jvars1 == <<j1_journal, j1_taken, j1_did, j1_carried>>\n",
+            "J1 == INSTANCE JournalService WITH\n    Streams <- {1},\n    MaxEntry <- JournalMost,\n    \
+             journal <- j1_journal,\n    taken <- j1_taken,\n    did <- j1_did\n",
+            "Env2 == {}\n",
+            "Step1 ==\n    /\\ ~cut\n    /\\ ~full\n    /\\ (M1!PStep \\/ M1!PDueAny)\n    /\\ UNCHANGED \
+             <<wires, cut>>\n    /\\ LET p_said == Said(m1_told'.called)\n       IN  IF p_said = \
+             <<>>\n           THEN UNCHANGED <<jvars1, full>>\n           ELSE IF Len(j1_journal) + \
+             Len(p_said) > JournalMost\n                THEN (full' = TRUE /\\ UNCHANGED \
+             <<jvars1>>)\n                ELSE (full' = full /\\ j1_journal' = j1_journal \\o \
+             Entries(Len(j1_journal), Len(p_said)) /\\ j1_carried' = j1_carried \\o p_said /\\ \
+             J1!Extend)\n    /\\ UNCHANGED <<mvars2>>\n",
+            "Arrive1 ==\n    /\\ ~cut\n    /\\ ~full\n    /\\ \\E p_e \\in Env1 : M1!PArrive(p_e)\n    /\\ \
+             UNCHANGED <<wires, cut, jvars1, full, mvars2>>\n",
+            "           ELSE (cut' = cut /\\ wires' = p_put)\n    /\\ UNCHANGED <<jvars1, full, \
+             mvars1>>\n",
+            "Deliver2to1 ==\n    /\\ ~cut\n    /\\ ~full\n    /\\ \\E p_i \\in DOMAIN \
+             wires[\"tally->stock\"] :\n",
+            "    /\\ UNCHANGED <<cut, jvars1, full, mvars2>>\n",
+            "    /\\ UNCHANGED <<cut, jvars1, full, mvars1, mvars2>>\n",
+            "Take2of1 ==\n    /\\ ~cut\n    /\\ ~full\n    /\\ J1!Take\n    /\\ \
+             M2!PArrive(Carried(Head(j1_carried)))\n    /\\ j1_carried' = Tail(j1_carried)\n    /\\ \
+             UNCHANGED <<wires, cut, full, mvars1>>\n",
+            "ProductInit ==\n    /\\ M1!PInit\n    /\\ M2!PInit\n    /\\ wires = [p_w \\in WireNames |-> \
+             <<>>]\n    /\\ cut = FALSE\n    /\\ J1!Init\n    /\\ j1_carried = <<>>\n    /\\ full = \
+             FALSE\n",
+            "ProductNext ==\n    \\/ Step1\n    \\/ Arrive1\n    \\/ Step2\n    \\/ Deliver2to1\n    \\/ \
+             Lose2to1\n    \\/ Take2of1\n\n",
+            "productVars == <<mvars1, mvars2, wires, cut, jvars1, full>>\n",
+            "WithinJournals == ~full\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        // Each fact the stock says comes off its journal, so the tally's
+        // environment gives it nothing; the word to recount comes off the
+        // tally's wire, so the stock's gives it the two others.
+        assert!(!text.contains("Arrive2 =="), "{text}");
+        assert_eq!(product.members[0].outside, ["stock.put", "stock.take"]);
+        assert!(
+            product.members[1].outside.is_empty(),
+            "{:?}",
+            product.members[1].outside
+        );
+        let counted: Vec<(&str, &str)> = product
+            .counted
+            .iter()
+            .map(|counted| (counted.invariant.as_str(), counted.bound.as_str()))
+            .collect();
+        assert_eq!(
+            counted,
+            [
+                ("WithinMost1", "the most events to `stock` (3)"),
+                ("WithinMost2", "the most events to `tally` (2)"),
+                ("WithinWires", "the most events a wire holds (1)"),
+                ("WithinJournals", "the most entries a journal holds (2)"),
+            ]
+        );
+        for pool in [
+            "one session of the pool `stock`",
+            "one session of the pool `tally`",
+        ] {
+            assert!(
+                product.named.iter().any(|named| named == pool),
+                "{:?}",
+                product.named
+            );
+        }
+
+        // The control: a tally that follows no journal is given each entry
+        // by its environment, and the product holds no journal.
+        let mut apart = shelf("shelf_exploration.scxml");
+        apart.members[1].follows.clear();
+        let unfollowed = write(&apart).expect("a product");
+        assert!(unfollowed.journals.is_empty());
+        assert_eq!(unfollowed.promised(), None);
+        assert_eq!(
+            unfollowed.members[1].outside,
+            ["shelf.added", "shelf.removed", "shelf.voided"]
+        );
+        for absent in [
+            "JournalService",
+            "VARIABLE full",
+            "~full",
+            "Said(",
+            "Take2of1",
+        ] {
+            assert!(
+                !unfollowed.text.contains(absent),
+                "{absent:?} in\n{}",
+                unfollowed.text
+            );
+        }
+        assert!(
+            unfollowed.text.contains("Arrive2 =="),
+            "{}",
+            unfollowed.text
+        );
+        assert!(
+            unfollowed
+                .counted
+                .iter()
+                .all(|counted| counted.invariant != "WithinJournals"),
+            "{:?}",
+            unfollowed.counted
+        );
+    }
+
+    /// docs/adr/0214, D5 and D7: the most entries a journal holds is the
+    /// exploration's to name, as the most events that arrive at the follower
+    /// is its own exploration's; a follower whose pool keys its sessions by a
+    /// field takes the entries of its key alone, which the one session a
+    /// product holds is not, and is refused by name; and the follower reads
+    /// the value a fact was said with by its own schema of the event. Turns
+    /// red if a count the exploration does not name is assumed, a keyed
+    /// follower is given every entry, or two schemas of one fact pass for
+    /// one.
+    #[test]
+    fn a_journal_with_no_count_or_a_keyed_follower_is_not_judged() {
+        let mut uncounted = shelf("shelf_exploration.scxml");
+        uncounted.exploration.model.journal = None;
+        assert_eq!(
+            undeclared(&uncounted),
+            [
+                "names no most of the entries a journal holds (<sce:journal most>), and a member \
+                 of the product follows the journal of another"
+            ]
+        );
+
+        let mut open = shelf("shelf_exploration.scxml");
+        open.members[1].documents.exploration.model.most = None;
+        let problems = undeclared(&open);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].starts_with(
+                "members of the product send the member `tally` events, and its exploration "
+            ) && problems[0]
+                .ends_with(" names no most of the events that arrive at it (<sce:outside most>)"),
+            "{problems:?}"
+        );
+
+        let mut keyed = shelf("shelf_exploration.scxml");
+        keyed.members[1].keyed_by = Some("item".to_string());
+        assert_eq!(
+            untranslated(&keyed),
+            [
+                "the member `tally` follows the journal of `stock` and keys its sessions by the field \
+                 `item` of an entry's data (`sessions.key_from`), so a session of it takes the entries \
+                 of its key alone: a product holds one session of a pool, which takes every \
+                 entry, so this has no translation but for a pool that keeps one session \
+                 (`key_from: none`) (docs/adr/0214, D5)"
+            ]
+        );
+
+        // The two hold each fact by one schema, which each imports.
+        let product = write(&shelf("shelf_exploration.scxml")).expect("a product");
+        for fact in ["shelf.added", "shelf.removed", "shelf.voided"] {
+            assert!(!held_apart(&product.members, 0, 1, fact), "{fact}");
+        }
+        let mut other = product.members.clone();
+        other[1]
+            .written
+            .machine
+            .tables
+            .payloads
+            .get_mut("shelf.added")
+            .expect("the tally holds the data of an addition")
+            .clear();
+        assert!(held_apart(&other, 0, 1, "shelf.added"));
+        assert!(!held_apart(&other, 0, 1, "shelf.removed"));
+        // An event whose data the receiver holds none of is read by no schema.
+        assert!(!held_apart(&other, 1, 0, "stock.recount"));
     }
 
     /// docs/adr/0214, D7: an exploration of a deployment names machines the

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D5 and D9: what shelf_deaf_deploy.yaml promises of its
+     stock, which a judgement by composition refuses to judge: the stock
+     says facts into a journal whose follower takes them by no transition. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="shelf_deaf_properties">
+  <sce:deployment src="shelf_deaf_deploy.yaml"/>
+  <sce:guarantee>
+    <sce:always req="DEAF-1" cond="stock.In('bare') || stock.In('full')"/>
+  </sce:guarantee>
+</scxml>

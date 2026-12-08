@@ -2675,7 +2675,8 @@ fn render_property(out: &mut Out<'_>, property: &Property) {
 /// deployment supplies or the host samples may hold. An exploration of a
 /// deployment (docs/adr/0214, D7) says in their place each member with the
 /// exploration it is judged alone with, and the most events a wire holds
-/// where it names it, or that it is composed (D9).
+/// and the most entries a journal holds (D5) where it names them, or that
+/// it is composed (D9).
 fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
     let mut out = Out::new();
     out.line_of(vec![
@@ -2693,6 +2694,9 @@ fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
             }
             if let Some(most) = m.wire {
                 out.line(&format!("wire most {most}"));
+            }
+            if let Some(most) = m.journal {
+                out.line(&format!("journal most {most}"));
             }
             if m.composed {
                 out.line("composed");

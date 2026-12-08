@@ -502,6 +502,53 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "$GUARD_UNREAD" \
         "GUARD-1 (<sce:always>): not judged: \`post\` keeps it under what it assumes of its peers, and what it rests on does not stand: $GUARD_UNREAD" \
         "GUARD-2 (<sce:always>): not judged: \`gate\` keeps it under what it assumes of its peers, and what it rests on does not stand: $GUARD_UNREAD"
+    # docs/adr/0214, D5: a stock that keeps a journal and the tally that follows
+    # it, a deployment of two machines. In the product each fact the stock
+    # says comes to the tally off an instance of JournalService.tla, in the
+    # order said, each once and none passed, so the tally reads no removal
+    # before the addition it removes (SHELF-ORDER-1), which the tally judged
+    # alone, given the entries in any order, does not keep; it holds within
+    # the most events to each machine and the most entries the journal
+    # holds, each of which the search reaches. The stock built with `phantom`
+    # says a removal first, which the product finds. Neither machine voids
+    # or asks for a recount unless the other does, a circle of assumptions
+    # one side of which goes over the journal: SHELF-1 holds over the product
+    # and, by composition, at every size of the deployment, the tally's
+    # assumption of the entries it follows discharged by the stock's
+    # guarantee of what it says into its journal. The stock built with `rash`
+    # voids unasked: the product finds SHELF-1 broken, and by composition the
+    # stock breaks its own guarantee alone, so the tally's assumption is
+    # discharged by nothing and SHELF-1 is not judged.
+    SHELF_PRODUCT="holds within: the most events to \`stock\` (3); the most events to \`tally\` (2); the most entries a journal holds (2); one session of the pool \`stock\`; one session of the pool \`tally\` reached"
+    judge_properties shelf_order_properties.scxml shelf_exploration.scxml 0 \
+        "SHELF-ORDER-1 (<sce:always>): $SHELF_PRODUCT" \
+        "every property holds as judged"
+    judge_properties shelf_order_properties.scxml shelf_phantom_exploration.scxml 1 \
+        "SHELF-ORDER-1 (<sce:always>): violated"
+    judge_properties shelf_properties.scxml shelf_exploration.scxml 0 \
+        "SHELF-1 (<sce:always>): $SHELF_PRODUCT" \
+        "every property holds as judged"
+    judge_properties shelf_properties.scxml shelf_rash_exploration.scxml 1 \
+        "SHELF-1 (<sce:always>): violated"
+    SHELF_STOCK="the most events from outside (3)"
+    SHELF_TALLY="the most events from outside (2); the data of the event \`shelf.added\` the exploration names (1); the data of the event \`shelf.removed\` the exploration names (1); the data of the event \`shelf.voided\` the exploration names (1)"
+    SHELF_TALLY_DISCHARGED="discharged: \`TALLY-ENV-1\` of \`tally\` by \`STOCK-1\` of \`stock\`"
+    SHELF_STOCK_DISCHARGED="discharged: \`STOCK-ENV-1\` of \`stock\` by \`TALLY-1\` of \`tally\`"
+    judge_properties shelf_properties.scxml shelf_composed_exploration.scxml 0 \
+        "\`stock\`: every macrostep ends: holds within: $SHELF_STOCK reached" \
+        "\`stock\`: STOCK-1 (<sce:always>): holds within: $SHELF_STOCK reached" \
+        "\`tally\`: every macrostep ends: holds within: $SHELF_TALLY reached" \
+        "\`tally\`: TALLY-1 (<sce:always>): holds within: $SHELF_TALLY reached" \
+        "$SHELF_TALLY_DISCHARGED" \
+        "$SHELF_STOCK_DISCHARGED" \
+        "SHELF-1: holds of the deployment at every size of it, by composition: \`tally\` keeps it judged alone; $SHELF_TALLY_DISCHARGED; $SHELF_STOCK_DISCHARGED" \
+        "every property holds as judged"
+    SHELF_UNKEPT="not ${SHELF_TALLY_DISCHARGED}: \`stock\`: STOCK-1 (<sce:always>): violated"
+    judge_properties shelf_properties.scxml shelf_composed_rash_exploration.scxml 1 \
+        "\`stock\`: STOCK-1 (<sce:always>): violated" \
+        "$SHELF_STOCK_DISCHARGED" \
+        "$SHELF_UNKEPT" \
+        "SHELF-1 (<sce:always>): not judged: \`tally\` keeps it under what it assumes of its peers, and what it rests on does not stand: $SHELF_UNKEPT"
     SUITE="$(mktemp -d)"
     judge_paths turnstile_properties.scxml turnstile_exploration.scxml "$SUITE/turnstile" \
         "row \`locked\` 0: taken by row-locked-0, 3 steps, a shortest path to it" \

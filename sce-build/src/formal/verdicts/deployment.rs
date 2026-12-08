@@ -4,11 +4,12 @@
 //!
 //! What a run that holds is said to show is read as it is of one machine: a
 //! run for each count the search may reach (the most events that arrive at
-//! each member, the most a wire holds) says whether it was reached, the sets
-//! of values each member's exploration names are bounds every run is within,
-//! and TLC's integers are one more where a member's step can be withheld at
-//! them. A guarantee that holds is then judged again with each of its parts
-//! made stronger, and is vacuous where it still holds.
+//! each member, the most a wire holds, the most entries a journal a member
+//! follows holds) says whether it was reached, the sets of values each
+//! member's exploration names are bounds every run is within, and TLC's
+//! integers are one more where a member's step can be withheld at them. A
+//! guarantee that holds is then judged again with each of its parts made
+//! stronger, and is vacuous where it still holds.
 //!
 //! A violation is said with TLC's account of the run and no scenario: a
 //! scenario is the run of one machine every lane replays, and a run of a
@@ -79,6 +80,11 @@ pub fn judge(
         stage_modules(stage.path(), &member.written)?;
     }
     stage_module(stage.path(), &written.module, &written.text)?;
+    // docs/adr/0214, D5: a journal a member follows is an instance of what a
+    // reader of one may rely on, staged beside the product that names it.
+    if let Some((module, text)) = written.promised() {
+        stage_module(stage.path(), module, text)?;
+    }
     let runner = Runner {
         tools: admitted.tools(),
         sources: stage.path(),

@@ -342,8 +342,16 @@ the binding declares `receipt: durable`; a transport that happens to keep order 
 is of every deployment with those bindings. A member's exploration names what its environment gives it, and an event
 another member sends it is left out of what that exploration names, since in the product the sender gives it; the
 exploration's `most` is then the most events that arrive at the member, from its environment and off its wires
-alike, and `<sce:wire most>` the most a wire holds at once. A verdict that holds names each of those counts the
-search reached (the most events to a member, by its name, and `the most events a wire holds (1)`), each set of values a
+alike, and `<sce:wire most>` the most a wire holds at once. A fact a member says into its journal
+(`<send type="sce:journal">`) comes to each member whose deployment entry follows that member (`follows:`), off an
+instance of `JournalService.tla`, what a reader of a journal may rely on (docs/adr/0214, D5): the step that says the
+fact is the journal's `Extend` and the follower taking the next entry its `Take`, the follower's `Arrive` of the
+event the fact was said with, so in the order said, each once, none passed and none lost, whatever the bindings
+declare. `<sce:journal most>` is the most entries such a journal holds. The journal of a machine that is no member
+and an observed stream stay the follower's environment's; a follower whose pool keys its sessions by a field of an
+entry's data is refused by name, since the one session the product holds of it would take every entry. A verdict
+that holds names each of those counts the search reached (the most events to a member, by its name, `the most
+events a wire holds (1)` and `the most entries a journal holds (2)`), each set of values a
 member's exploration names, with the member's name before it, and `one session of the pool` or `one instance of the
 open machine` for a member the deployment runs many of, of which the product holds one. A condition reads each
 machine by its name, at that machine's last observation and once each machine it reads has made one:
@@ -352,19 +360,25 @@ again with each part made stronger, as one machine's is. Refused by name: every 
 `<sce:assume>`, an observer and a refinement on the properties of a deployment, `_event` and `previous()` in a
 condition, a member that sends another by a binding of `delivery: causal`, and `--record`, `--recorded`,
 `--scenarios` and `--coverage`, which are of one machine's judgement; a member that sends another with no binding for
-it, an exploration that names no `<sce:wire>` where members send one another, and a member another sends that names
-no `most` are problems of the declaration. That every macrostep of a member ends is that member's own judgement and
+it, an exploration that names no `<sce:wire>` where members send one another or no `<sce:journal>` where one
+follows the journal of another, and a member another sends that names no `most` are problems of the declaration.
+That every macrostep of a member ends is that member's own judgement and
 is not judged again over the product. This is the product at a named cutoff; progress over a product is a later
 step of ADR 0214, and what one machine assumes of its peers is discharged by composition, below. The fixture's
 `holders_deploy.yaml` runs two desks and the ledger they ask: HOLDERS-1, that the two desks are never both holding,
 holds of the product within the most events to each machine, and the ledger built with `double-grant` breaks it.
+Its `shelf_deploy.yaml` runs a stock that keeps a journal and the tally that follows it: SHELF-ORDER-1, that the
+tally reads no removal before the addition it removes, holds of the product because the entries come in the order
+said, where the tally judged alone, given them in any order, breaks; the stock built with `phantom` says a removal
+first and breaks it.
 
 **A deployment by composition** (docs/adr/0214, D9). The product proves nothing past its cutoff and does not scale.
 The other route judges each machine alone and composes what each keeps: the properties of the deployment name each
 machine's own properties, its contract (`<sce:contract machine properties>`), and each discharge
 (`<sce:discharge assume of by from>`: the assumption `assume` of the machine `of` is discharged by the guarantee
 `by` of the machine `from`), and an exploration of the deployment that writes `<sce:composed/>` where
-`<sce:wire most>` would stand asks for it. Nothing is discharged that the document does not name. Each member is
+`<sce:wire most>` and `<sce:journal most>` would stand asks for it. Nothing is discharged that the document does
+not name. Each member is
 then judged by the judge of one machine, over the exploration named for it: its contract, and after it each
 guarantee of the deployment that reads it, which reads one machine by its name and may be of any form but
 `<sce:possible>`. An assumption that is discharged is an `<sce:always>` of the event that comes, and a guarantee
@@ -372,7 +386,9 @@ that discharges it an `<sce:always>` over `sent('<destination>', '<event>')` alo
 `<properties>Discharge` states, for each machine that sends the receiver events, that every set of sends the
 guarantee admits holds no event the assumption excludes, or, for a sender no discharge names a guarantee of, that
 its document makes no such send. An event is read by its name, so the implication holds whatever data it carries
-and over any wire that forges nothing: the bindings' promises of order and receipt are not read. A discharge
+and over any wire that forges nothing: the bindings' promises of order and receipt are not read. A machine whose
+journal the receiver follows is a sender of it as well, by each fact it says, and a guarantee over
+`sent('sce:journal', '<event>')` discharges an assumption of the follower (`shelf_properties.scxml`). A discharge
 stands where the implication holds, the guarantee holds as its machine was judged alone and every macrostep of that
 machine ends; a circle of discharges is sound because each side is a safety property and a guarantee holds one
 step longer than the assumption it stands under (Abadi and Lamport 1995). The report says each machine's own lines

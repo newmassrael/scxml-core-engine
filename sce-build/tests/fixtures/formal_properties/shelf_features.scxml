@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D5 and ADR 0057: the features shelf_stock.scxml is written
+     against, each a defect it is built with. `phantom` says a removal of a
+     thing taken off a bare shelf, which the order of the journal shows the
+     tally; `rash` voids the count on such a take, which nothing asked for. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="feature-model" name="shelf_features">
+  <sce:feature name="phantom"/>
+  <sce:feature name="rash"/>
+</scxml>

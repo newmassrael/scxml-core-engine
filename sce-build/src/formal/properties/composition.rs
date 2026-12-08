@@ -33,6 +33,14 @@
 //!   makes no send the assumption excludes. A machine of the deployment
 //!   that binds the receiver and is no member is read by nothing, and the
 //!   assumption then stands discharged for no one.
+//! - **Each journal followed.** A machine whose journal the receiver
+//!   follows (`follows:` of the deployment) sends it each fact it says
+//!   (docs/adr/0214, D5), so it is a sender as a machine that binds the
+//!   receiver is, and a guarantee over `sent('sce:journal', '<event>')`
+//!   discharges an assumption of the follower. A journal forges nothing
+//!   either. An entry of an observed stream comes from outside the
+//!   deployment, and an assumption that excludes one is still of what is
+//!   outside it.
 //!
 //! A circle of discharges is sound because each assumption is a safety
 //! property of the events that come and each guarantee holds until the
@@ -53,7 +61,7 @@ use crate::formal::document_model::{
 use crate::formal::FormalError;
 
 use super::deployment::{
-    call_of_no_machine, data_of_no_machine, unjudged, value_constants, Channel, Documents,
+    call_of_no_machine, data_of_no_machine, is_fact, unjudged, value_constants, Channel, Documents,
     EVENT_OF_ONE_MACHINE,
 };
 use super::{write as write_alone, PropertiesModule};
@@ -512,34 +520,64 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
             .filter(|sent| sent.via.is_empty() && sent.to == target)
             .collect()
     };
+    // docs/adr/0214, D5: what each member says into its journal comes to
+    // each member that follows the journal, as an entry of it.
+    let follows = |by: usize, of: usize| members[by].follows.iter().any(|name| name == names[of]);
+    let said_to = |from: usize, to: usize| -> Vec<&Sent> {
+        if !follows(to, from) {
+            return Vec::new();
+        }
+        composed[from]
+            .written
+            .machine
+            .tables
+            .sends
+            .iter()
+            .filter(|sent| is_fact(sent))
+            .collect()
+    };
     let mut problems = Vec::new();
     let mut refusals = Vec::new();
     for (from, sender) in members.iter().enumerate() {
         for (to, receiver) in composed.iter().enumerate() {
             let sends = sent_to(from, to);
-            if sends.is_empty() {
-                continue;
-            }
-            match sender.channels.get(&receiver.name) {
-                Some(Channel::Wire(_)) => {}
-                Some(Channel::Causal) => refusals.push(format!(
-                    "the member `{}` sends `#{}` by a binding that declares `delivery: \
-                     causal`, which has no translation until the causal group's model is \
-                     read (docs/adr/0214, D6)",
-                    names[from], names[to]
-                )),
-                None => problems.push(format!(
-                    "the member `{}` sends to `#{}`, and the deployment {} binds no \
-                     `#{}` for it: what the wire promises is its binding's",
-                    names[from],
-                    names[to],
-                    documents.deployment.display(),
-                    names[to]
-                )),
+            let facts = said_to(from, to);
+            if !sends.is_empty() {
+                match sender.channels.get(&receiver.name) {
+                    Some(Channel::Wire(_)) => {}
+                    Some(Channel::Causal) => refusals.push(format!(
+                        "the member `{}` sends `#{}` by a binding that declares `delivery: \
+                         causal`, which has no translation until the causal group's model is \
+                         read (docs/adr/0214, D6)",
+                        names[from], names[to]
+                    )),
+                    None => problems.push(format!(
+                        "the member `{}` sends to `#{}`, and the deployment {} binds no \
+                         `#{}` for it: what the wire promises is its binding's",
+                        names[from],
+                        names[to],
+                        documents.deployment.display(),
+                        names[to]
+                    )),
+                }
             }
             let statechart = &receiver.documents.machine.model;
             let explored = &receiver.documents.exploration;
-            for sent in sends {
+            let by_wire = sends.iter().map(|sent| (*sent, false));
+            let by_journal = facts.iter().map(|fact| (*fact, true));
+            for (sent, fact) in by_wire.chain(by_journal) {
+                // How the event comes, as a refusal says it.
+                let comes = if fact {
+                    format!(
+                        "the member `{}` says the fact `{}` into the journal `{}` follows",
+                        names[from], sent.event, names[to]
+                    )
+                } else {
+                    format!(
+                        "the member `{}` sends `{}` the event `{}`",
+                        names[from], names[to], sent.event
+                    )
+                };
                 let taken = statechart.states.values().any(|state| {
                     state.transitions.iter().any(|transition| {
                         crate::event_descriptor::attribute_matches(&transition.event, &sent.event)
@@ -547,20 +585,22 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
                 });
                 if !taken {
                     refusals.push(format!(
-                        "the member `{}` sends `{}` the event `{}`, which `{}` takes by \
+                        "{comes}, which `{}` takes by \
                          no transition: judged alone a machine is given the events of its \
                          alphabet, so this one has no translation by composition \
                          (docs/adr/0214, D9)",
-                        names[from], names[to], sent.event, names[to]
+                        names[to]
                     ));
                 } else if !explored.model.outside.contains(&sent.event) {
+                    let given = if fact {
+                        "the entries of a journal it follows"
+                    } else {
+                        "what its peers send it"
+                    };
                     problems.push(format!(
-                        "the member `{}` sends `{}` the event `{}`, and the exploration \
-                         {} of `{}` gives none of it: judged alone, a machine is given what \
-                         its peers send it by its own exploration",
-                        names[from],
-                        names[to],
-                        sent.event,
+                        "{comes}, and the exploration \
+                         {} of `{}` gives none of it: judged alone, a machine is given {given} \
+                         by its own exploration",
                         explored.path.display(),
                         names[to]
                     ));
@@ -624,16 +664,26 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
         let mut wired: BTreeSet<&str> = BTreeSet::new();
         let mut senders = Vec::new();
         for (sender, peer) in composed.iter().enumerate() {
-            let sends = sent_to(sender, of);
+            // What comes to the receiver from the sender: what it sends it by
+            // the SCXML Event I/O Processor, and each fact it says where the
+            // receiver follows its journal.
+            let followed = follows(of, sender);
+            let mut sends = sent_to(sender, of);
+            sends.extend(said_to(sender, of));
             let stated = properties.discharges.iter().find(|other| {
                 other.assume == named.assume && other.of == named.of && other.from == peer.name
             });
             if sends.is_empty() {
                 if let Some(other) = stated {
+                    let journal = if followed {
+                        " and says no fact into its journal"
+                    } else {
+                        ""
+                    };
                     problems.push(format!(
                         "the discharge of `{}` of `{}` by `{}` of `{}`: `{}` sends \
-                         `{}` no event by the SCXML Event I/O Processor, so the guarantee \
-                         discharges nothing",
+                         `{}` no event by the SCXML Event I/O Processor{journal}, so the \
+                         guarantee discharges nothing",
                         other.assume, other.of, other.by, other.from, other.from, other.of
                     ));
                 }
@@ -641,8 +691,14 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
             }
             wired.extend(sends.iter().map(|sent| sent.event.as_str()));
             let suffix = format!("{number}x{}", sender + 1);
+            let reached = Reached {
+                target: &target,
+                followed,
+                suffix: &suffix,
+                number,
+            };
             let by = match stated {
-                Some(other) => match discharging(peer, &other.by, &target, &suffix, number) {
+                Some(other) => match discharging(peer, &other.by, &reached) {
                     Ok(text) => {
                         statements.push_str(&text);
                         By::Guarantee {
@@ -703,13 +759,32 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
                 });
             }
         }
+        for keeper in &members[of].follows {
+            if position(keeper).is_none() && !members[of].bound_by.contains(keeper) {
+                senders.push(Sender {
+                    name: keeper.clone(),
+                    member: None,
+                    by: By::Nothing {
+                        why: format!(
+                            "the machine `{keeper}` of the deployment keeps a journal `{}` \
+                             follows and is no member the exploration names, so what it says \
+                             is read by nothing",
+                            names[of]
+                        ),
+                    },
+                });
+            }
+        }
+        // An entry of an observed stream the receiver follows comes from
+        // outside the deployment, whatever member says an event of its name.
+        let observed = &members[of].observed;
         let outside: Vec<String> = receiver
             .documents
             .exploration
             .model
             .outside
             .iter()
-            .filter(|event| !wired.contains(event.as_str()))
+            .filter(|event| !wired.contains(event.as_str()) || observed.contains(event.as_str()))
             .map(|event| event_value(event))
             .collect();
         statements.push_str(&format!(
@@ -784,17 +859,51 @@ enum Undischarged {
     Undeclared(String),
 }
 
-/// The statements of the discharge numbered `suffix` of the assumption
-/// numbered `number`: what `sender` may send, its guarantee `by` over a
-/// set of sends, and that every set the guarantee admits holds no event to
-/// `target` the assumption excludes.
-fn discharging(
-    sender: &Composed,
-    by: &str,
-    target: &str,
-    suffix: &str,
+/// What a discharge is of: how an event of the sender reaches the receiver,
+/// and the numbers its statements are named by.
+struct Reached<'a> {
+    /// The receiver as a send names it (`#name`).
+    target: &'a str,
+    /// Whether the receiver follows the sender's journal, so that each fact
+    /// the sender says comes to it as well.
+    followed: bool,
+    /// The discharge's number, and its assumption's.
+    suffix: &'a str,
     number: usize,
-) -> Result<String, Undischarged> {
+}
+
+impl Reached<'_> {
+    /// Whether `sent` comes to the receiver.
+    fn by(&self, sent: &Sent) -> bool {
+        (sent.via.is_empty() && sent.to == self.target) || (self.followed && is_fact(sent))
+    }
+
+    /// That the send `p_c` of a set of sends comes to the receiver, as the
+    /// module of the discharges states it.
+    fn stated(&self) -> String {
+        let wired = format!("p_c.to = {} /\\ p_c.via = \"\"", tla_string(self.target));
+        if self.followed {
+            format!(
+                "({wired}) \\/ (p_c.to = \"\" /\\ p_c.via = {})",
+                tla_string(crate::forge::journal::SEND_TYPE)
+            )
+        } else {
+            wired
+        }
+    }
+}
+
+/// The statements of the discharge `reached` numbers: what `sender` may
+/// send, its guarantee `by` over a set of sends, and that every set the
+/// guarantee admits holds no event that comes to the receiver and the
+/// assumption excludes.
+fn discharging(sender: &Composed, by: &str, reached: &Reached<'_>) -> Result<String, Undischarged> {
+    let Reached {
+        target,
+        suffix,
+        number,
+        ..
+    } = *reached;
     let stated = &sender.documents.properties.model;
     let Some((_, kept)) = sender
         .written
@@ -836,9 +945,10 @@ fn discharging(
         return Err(Undischarged::Untranslated(format!("`{by}`: {why}")));
     }
     // What the guarantee is judged over: each send it reads, and each send
-    // to the receiver, which the assumption is held to.
+    // that comes to the receiver, which the assumption is held to.
     let sends = sender.written.machine.tables.sends.iter().filter(|sent| {
         sent.destination() == target
+            || reached.by(sent)
             || read.iter().any(|(destination, event)| {
                 sent.destination() == destination && sent.event == *event
             })
@@ -853,10 +963,10 @@ fn discharging(
          \\A p_sent \\in SUBSET Alphabet{suffix} :\n        \
          Kept{suffix}([sent |-> p_sent]) =>\n            \
          (\\A p_c \\in p_sent :\n                \
-         (p_c.to = {} /\\ p_c.via = \"\") => Assumed{number}(p_c.event))\n\n",
+         ({}) => Assumed{number}(p_c.event))\n\n",
         sender.name,
         alphabet(sends),
-        tla_string(target)
+        reached.stated()
     ))
 }
 
@@ -1456,6 +1566,177 @@ mod tests {
                 "the member `bell` sends `#gate` by a binding that declares `delivery: causal`, \
               which has no translation until the causal group's model is read (docs/adr/0214, \
               D6)"
+            ]
+        );
+    }
+
+    /// The shelf's properties, read with `exploration`.
+    fn shelf(exploration: &str) -> Documents {
+        read("shelf_properties.scxml", exploration)
+    }
+
+    /// docs/adr/0214, D5 and D9: a machine whose journal the receiver
+    /// follows sends it each fact it says, so it is a sender of the
+    /// receiver's assumptions as a machine that binds the receiver is, and a
+    /// guarantee over what it says into its journal discharges one: the
+    /// discharge holds the guarantee to each send that comes to the
+    /// receiver, off a wire or off the journal. Turns red if a fact is no
+    /// longer among what the sender may send, a discharge over a journal
+    /// holds the guarantee to the sends to the receiver's name alone, a
+    /// discharge over a wire is held to the facts of a journal its receiver
+    /// does not follow, a fact is still counted as an event from outside the
+    /// deployment, or a machine whose journal is followed and is no member
+    /// is passed over.
+    #[test]
+    fn a_journal_followed_is_a_sender_its_guarantee_discharges_for() {
+        let written = write(&shelf("shelf_composed_exploration.scxml")).expect("a composition");
+        let guarantee = |by: &str, obligation: &str| By::Guarantee {
+            by: by.to_string(),
+            obligation: obligation.to_string(),
+        };
+        assert_eq!(
+            written.assumptions,
+            [
+                Discharged {
+                    req: "TALLY-ENV-1".to_string(),
+                    of: 1,
+                    senders: vec![Sender {
+                        name: "stock".to_string(),
+                        member: Some(0),
+                        by: guarantee("STOCK-1", "Discharge1x1"),
+                    }],
+                    outside: "Outside1".to_string(),
+                },
+                Discharged {
+                    req: "STOCK-ENV-1".to_string(),
+                    of: 0,
+                    senders: vec![Sender {
+                        name: "tally".to_string(),
+                        member: Some(1),
+                        by: guarantee("TALLY-1", "Discharge2x2"),
+                    }],
+                    outside: "Outside2".to_string(),
+                },
+            ]
+        );
+        let text = &written.text;
+        for expected in [
+            "Alphabet1x1 == {[to |-> \"\", via |-> \"sce:journal\", event |-> \
+             Variant(\"Ev_shelf_2eadded\", UNIT)], [to |-> \"\", via |-> \"sce:journal\", event |-> \
+             Variant(\"Ev_shelf_2eremoved\", UNIT)], [to |-> \"\", via |-> \"sce:journal\", event \
+             |-> Variant(\"Ev_shelf_2evoided\", UNIT)]}\n",
+            "Discharge1x1 ==\n    \\A p_sent \\in SUBSET Alphabet1x1 :\n        \
+             Kept1x1([sent |-> p_sent]) =>\n            (\\A p_c \\in p_sent :\n                \
+             ((p_c.to = \"#tally\" /\\ p_c.via = \"\") \\/ (p_c.to = \"\" /\\ p_c.via = \
+             \"sce:journal\")) => Assumed1(p_c.event))\n",
+            "Alphabet2x2 == {[to |-> \"#stock\", via |-> \"\", event |-> \
+             Variant(\"Ev_stock_2erecount\", UNIT)]}\n",
+            "Discharge2x2 ==\n    \\A p_sent \\in SUBSET Alphabet2x2 :\n        \
+             Kept2x2([sent |-> p_sent]) =>\n            (\\A p_c \\in p_sent :\n                \
+             (p_c.to = \"#stock\" /\\ p_c.via = \"\") => Assumed2(p_c.event))\n",
+            "Outside1 == \\A p_e \\in {} : Assumed1(p_e)\n",
+            "Outside2 == \\A p_e \\in {Variant(\"Ev_stock_2eput\", UNIT), \
+             Variant(\"Ev_stock_2etake\", UNIT)} : Assumed2(p_e)\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        // The stock's guarantee is of what it said into its journal.
+        let kept = text
+            .lines()
+            .find(|line| line.starts_with("Kept1x1(obs) == "))
+            .unwrap_or_else(|| panic!("no Kept1x1 in\n{text}"));
+        assert!(
+            kept.contains(" \\in obs.sent : ")
+                && kept.contains("\"sce:journal\"")
+                && kept.contains("\"Ev_shelf_2evoided\""),
+            "{kept}"
+        );
+
+        // The control: a tally that follows no journal is sent nothing by
+        // the stock, whose guarantee then discharges nothing of it.
+        let mut apart = shelf("shelf_composed_exploration.scxml");
+        apart.members[1].follows.clear();
+        assert_eq!(
+            undeclared(&apart),
+            [
+                "the discharge of `TALLY-ENV-1` of `tally` by `STOCK-1` of `stock`: `stock` sends \
+                 `tally` no event by the SCXML Event I/O Processor, so the guarantee discharges \
+                 nothing"
+            ]
+        );
+
+        // A machine whose journal the tally follows and the exploration
+        // names no member for is read by nothing.
+        let mut unread = shelf("shelf_composed_exploration.scxml");
+        unread.members[1].follows.push("ledger".to_string());
+        let written = write(&unread).expect("a composition");
+        let tally = &written.assumptions[0];
+        assert_eq!(tally.req, "TALLY-ENV-1");
+        let senders: Vec<(&str, Option<usize>)> = tally
+            .senders
+            .iter()
+            .map(|sender| (sender.name.as_str(), sender.member))
+            .collect();
+        assert_eq!(senders, [("stock", Some(0)), ("ledger", None)]);
+        assert_eq!(
+            tally.senders[1].by,
+            By::Nothing {
+                why: "the machine `ledger` of the deployment keeps a journal `tally` follows and \
+                      is no member the exploration names, so what it says is read by nothing"
+                    .to_string()
+            }
+        );
+        // The stock follows no journal.
+        assert_eq!(written.assumptions[1].senders.len(), 1);
+    }
+
+    /// docs/adr/0214, D5 and D9: judged alone, a machine is given the
+    /// entries of a journal it follows by its own exploration, as it is what
+    /// its peers send it. Turns red if a fact a member says is passed over
+    /// where its follower's exploration gives none of it or its follower
+    /// takes it by no transition.
+    #[test]
+    fn a_fact_a_member_says_is_one_its_follower_is_judged_alone_with() {
+        let mut ungiven = shelf("shelf_composed_exploration.scxml");
+        let explored = &mut ungiven.members[1]
+            .contract
+            .as_mut()
+            .expect("the tally's contract")
+            .exploration
+            .model;
+        explored.outside.retain(|event| event != "shelf.removed");
+        explored
+            .payloads
+            .retain(|given| given.name != "shelf.removed");
+        let problems = undeclared(&ungiven);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].starts_with(
+                "the member `stock` says the fact `shelf.removed` into the journal `tally` follows, \
+                 and the exploration "
+            ) && problems[0].ends_with(
+                "shelf_tally_exploration.scxml of `tally` gives none of it: judged alone, a \
+                 machine is given the entries of a journal it follows by its own exploration"
+            ),
+            "{problems:?}"
+        );
+
+        let deaf = |fact: &str| {
+            format!(
+                "the member `stock` says the fact `{fact}` into the journal `tally` follows, which \
+                 `tally` takes by no transition: judged alone a machine is given the events of \
+                 its alphabet, so this one has no translation by composition (docs/adr/0214, D9)"
+            )
+        };
+        assert_eq!(
+            untranslated(&read(
+                "shelf_deaf_properties.scxml",
+                "shelf_deaf_exploration.scxml"
+            )),
+            [
+                deaf("shelf.added"),
+                deaf("shelf.removed"),
+                deaf("shelf.voided")
             ]
         );
     }

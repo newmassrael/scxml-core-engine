@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D5: the stock of a shelf, which keeps a journal. A thing
+     put on a bare shelf is said into the journal as the fact `shelf.added`,
+     and a thing taken off a full one as `shelf.removed`, each with the item;
+     `items`, which the stock publishes, is what the shelf then holds. A
+     recount, which the tally of shelf_tally.scxml alone asks for, is said
+     as `shelf.voided`. So the stock voids only once it is asked to recount,
+     and the tally asks only once it reads a void: each keeps silent as long
+     as the other does.
+
+     Built with `phantom` the stock says a removal of a thing taken off a
+     bare shelf, the defect SHELF-ORDER-1 of shelf_order_properties.scxml
+     finds in the product; built with `rash` it voids on such a take, the
+     defect STOCK-1 of shelf_stock_properties.scxml finds in the stock alone
+     and SHELF-1 of shelf_properties.scxml finds in the product. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="shelf_stock" initial="bare">
+  <sce:import kind="feature-model" src="shelf_features.scxml" as="features"/>
+  <sce:import kind="event-schema" src="shelf_added.scxml" as="Added"/>
+  <sce:import kind="event-schema" src="shelf_removed.scxml" as="Removed"/>
+  <sce:import kind="event-schema" src="shelf_voided.scxml" as="Voided"/>
+  <datamodel>
+    <data id="items" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="bare">
+    <transition event="stock.put" target="full">
+      <assign location="items" expr="1"/>
+      <send type="sce:journal" event="shelf.added">
+        <param name="item" expr="1"/>
+      </send>
+    </transition>
+    <transition event="stock.take" sce:requires="phantom">
+      <send type="sce:journal" event="shelf.removed">
+        <param name="item" expr="1"/>
+      </send>
+    </transition>
+    <transition event="stock.take" sce:requires="rash">
+      <send type="sce:journal" event="shelf.voided">
+        <param name="item" expr="1"/>
+      </send>
+    </transition>
+    <transition event="stock.recount">
+      <send type="sce:journal" event="shelf.voided">
+        <param name="item" expr="1"/>
+      </send>
+    </transition>
+  </state>
+  <state id="full">
+    <transition event="stock.take" target="bare">
+      <assign location="items" expr="0"/>
+      <send type="sce:journal" event="shelf.removed">
+        <param name="item" expr="1"/>
+      </send>
+    </transition>
+    <transition event="stock.recount">
+      <send type="sce:journal" event="shelf.voided">
+        <param name="item" expr="1"/>
+      </send>
+    </transition>
+  </state>
+</scxml>

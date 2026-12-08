@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D5: the tally of a shelf, which follows the journal of the
+     stock of shelf_stock.scxml (`follows:` of shelf_deploy.yaml). Each fact
+     the stock says comes to it as an event of the fact's name, with the
+     item: `held`, which the tally publishes, is what it counts on the
+     shelf, and `last` the item of the entry it read last.
+
+     An addition read while the shelf is empty and a removal read while it
+     is stocked are the journal read in order. Either read the other way
+     round breaks the tally, which no journal that keeps its order and
+     passes no entry brings about. A void condemns the tally, which then
+     asks the stock to recount: `stock.recount` to `#stock`. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="shelf_tally" initial="empty">
+  <sce:import kind="event-schema" src="shelf_added.scxml" as="Added"/>
+  <sce:import kind="event-schema" src="shelf_removed.scxml" as="Removed"/>
+  <sce:import kind="event-schema" src="shelf_voided.scxml" as="Voided"/>
+  <datamodel>
+    <data id="held" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="last" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="empty">
+    <transition event="shelf.added" target="stocked">
+      <assign location="held" expr="1"/>
+      <assign location="last" expr="_event.data.item"/>
+    </transition>
+    <transition event="shelf.removed" target="broken">
+      <assign location="last" expr="_event.data.item"/>
+    </transition>
+    <transition event="shelf.voided" target="condemned">
+      <assign location="last" expr="_event.data.item"/>
+      <send target="#stock" event="stock.recount"/>
+    </transition>
+  </state>
+  <state id="stocked">
+    <transition event="shelf.removed" target="empty">
+      <assign location="held" expr="0"/>
+      <assign location="last" expr="_event.data.item"/>
+    </transition>
+    <transition event="shelf.added" target="broken">
+      <assign location="last" expr="_event.data.item"/>
+    </transition>
+    <transition event="shelf.voided" target="condemned">
+      <assign location="last" expr="_event.data.item"/>
+      <send target="#stock" event="stock.recount"/>
+    </transition>
+  </state>
+  <state id="broken">
+    <transition event="shelf.voided" target="condemned">
+      <assign location="last" expr="_event.data.item"/>
+      <send target="#stock" event="stock.recount"/>
+    </transition>
+  </state>
+  <state id="condemned"/>
+</scxml>

@@ -1107,10 +1107,14 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  deployment and the exploration it is judged alone with, and one <sce:wire \
                  most>, the most events a wire holds at once, where a member sends another; no \
                  <sce:outside>, <sce:deployed> or <sce:sampled> (docs/adr/0214, D7)",
-                "of a deployment, one <sce:composed/> may stand where <sce:wire most> would: no \
-                 product is searched, each member is judged alone by the contract the \
-                 properties name for it, and the discharges written there compose the verdicts \
-                 (docs/adr/0214, D9)",
+                "of a deployment, one <sce:journal most>, the most entries a journal holds, \
+                 where a member follows the journal of another (follows: of the deployment): \
+                 the follower takes each fact the other says in the order said, each once \
+                 (docs/adr/0214, D5)",
+                "of a deployment, one <sce:composed/> may stand where <sce:wire most> and \
+                 <sce:journal most> would: no product is searched, each member is judged alone \
+                 by the contract the properties name for it, and the discharges written there \
+                 compose the verdicts (docs/adr/0214, D9)",
                 "a declaration: it emits nothing, and a build never reads it",
             ],
             example: Example::Document(include_str!("../../kind-examples/exploration.scxml")),

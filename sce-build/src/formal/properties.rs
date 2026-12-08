@@ -3220,13 +3220,14 @@ mod tests {
     /// docs/adr/0214, D7 and D8: a properties document and an exploration
     /// may be of a deployment of machines in place of one machine, and an
     /// exploration of one then names the machines of the product, each with
-    /// the exploration it is judged alone with, and the most a wire holds.
-    /// Turns red if the deployment, a member or the wire's most is read
+    /// the exploration it is judged alone with, the most a wire holds and
+    /// the most entries a journal a member follows holds (D5). Turns red if
+    /// the deployment, a member, the wire's most or the journal's is read
     /// otherwise than written, or if a document of both a machine and a
-    /// deployment, a member or a wire in an exploration of one machine, an
-    /// event from outside in an exploration of a deployment, a product of no
-    /// member, a member named twice, a second wire or a wire that holds
-    /// nothing is taken.
+    /// deployment, a member, a wire or a journal in an exploration of one
+    /// machine, an event from outside in an exploration of a deployment, a
+    /// product of no member, a member named twice, a second wire or journal,
+    /// or one that holds nothing is taken.
     #[test]
     fn a_document_may_be_of_a_deployment_of_machines() {
         const PRODUCT: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
@@ -3258,7 +3259,25 @@ mod tests {
             ]
         );
         assert_eq!(product.wire, Some(2));
+        assert_eq!(product.journal, None);
         assert!(product.outside.is_empty());
+        let ForgeDocument::Exploration(followed) = forge(
+            &PRODUCT.replace(
+                r#"<sce:wire most="2"/>"#,
+                r#"<sce:wire most="2"/><sce:journal most="3"/>"#,
+            ),
+            "hall_exploration",
+        ) else {
+            panic!("an exploration document");
+        };
+        assert_eq!((followed.wire, followed.journal), (Some(2), Some(3)));
+        let ForgeDocument::Exploration(unbound) = forge(
+            &PRODUCT.replace(r#"<sce:wire most="2"/>"#, r#"<sce:journal most="1"/>"#),
+            "hall_exploration",
+        ) else {
+            panic!("an exploration document");
+        };
+        assert_eq!((unbound.wire, unbound.journal), (None, Some(1)));
         let ForgeDocument::Exploration(unwired) = forge(
             &PRODUCT.replace(r#"<sce:wire most="2"/>"#, ""),
             "hall_exploration",
@@ -3278,6 +3297,7 @@ mod tests {
         assert_eq!(alone.deployment, None);
         assert!(alone.members.is_empty());
         assert_eq!(alone.wire, None);
+        assert_eq!(alone.journal, None);
 
         const PROMISED: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
                 xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="properties"
@@ -3299,6 +3319,7 @@ mod tests {
         let first = r#"<sce:member machine="first" exploration="first_exploration.scxml"/>"#;
         let ledger = r#"<sce:member machine="ledger" exploration="ledger_exploration.scxml"/>"#;
         let wire = r#"<sce:wire most="2"/>"#;
+        let journal = r#"<sce:journal most="3"/>"#;
         for (text, label, what) in [
             (
                 PRODUCT.replace(deployment, &format!("{deployment}{machine}")),
@@ -3368,6 +3389,26 @@ mod tests {
                 "hall_exploration",
                 "a wire of no most",
             ),
+            (
+                EXPLORATION.replace(machine, &format!("{machine}{journal}")),
+                "turnstile_exploration",
+                "a journal in an exploration of one machine",
+            ),
+            (
+                PRODUCT.replace(wire, &format!("{wire}{journal}{journal}")),
+                "hall_exploration",
+                "a second journal",
+            ),
+            (
+                PRODUCT.replace(wire, &format!(r#"{wire}<sce:journal most="0"/>"#)),
+                "hall_exploration",
+                "a journal that holds nothing",
+            ),
+            (
+                PRODUCT.replace(wire, &format!("{wire}<sce:journal/>")),
+                "hall_exploration",
+                "a journal of no most",
+            ),
         ] {
             let parsed = crate::forge::parser::parse_forge_with_imports(
                 &text,
@@ -3385,7 +3426,7 @@ mod tests {
     /// properties of one machine, a machine of two contracts, a contract of
     /// no properties, a discharge of a machine no contract names, by the
     /// machine that assumes or written twice, a composition of one machine,
-    /// a second one, or one beside a wire's most is taken.
+    /// a second one, or one beside a wire's most or a journal's is taken.
     #[test]
     fn a_deployment_names_its_contracts_and_its_discharges() {
         const ARGUED: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
@@ -3436,6 +3477,7 @@ mod tests {
             </scxml>"#;
         let composed = "<sce:composed/>";
         let wire = r#"<sce:wire most="1"/>"#;
+        let journal = r#"<sce:journal most="1"/>"#;
         let ForgeDocument::Exploration(explored) = forge(COMPOSED, "yard_exploration") else {
             panic!("an exploration document");
         };
@@ -3541,6 +3583,12 @@ mod tests {
                 "yard_exploration",
                 "a composition beside a wire's most",
                 "written with no <sce:wire>",
+            ),
+            (
+                COMPOSED.replace(composed, &format!("{journal}{composed}")),
+                "yard_exploration",
+                "a composition beside a journal's most",
+                "written with no <sce:journal>",
             ),
         ] {
             match crate::forge::parser::parse_forge_with_imports(
