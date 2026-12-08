@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "12c760a",
+  "embed_version": "87bc02e",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 856,
+  "symbol_count": 858,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -1395,6 +1395,23 @@
       "kind": "function",
       "name": "SCE::parseHostInvokeDeadlineMs",
       "signature": "std::optional<uint64_t> SCE::parseHostInvokeDeadlineMs(std::string_view)"
+    },
+    {
+      "header": "core/HostProcessor.h",
+      "kind": "struct",
+      "members": [
+        "enum Kind",
+        "field Kind kind",
+        "field std::string clause",
+        "field std::string operation",
+        "field std::string seam",
+        "field uint64_t tookUs",
+        "field uint64_t withinUs",
+        "method std::optional<SeamBreach> (int, std::string_view, std::string_view, const char *, uint64_t, uint64_t) answered",
+        "method std::string () const data",
+        "method std::string () const eventName"
+      ],
+      "name": "SCE::SeamBreach"
     },
     {
       "header": "core/HostProcessor.h",
@@ -5066,7 +5083,8 @@
         "CborWrongType",
         "CborDuplicateKey",
         "CborUnknownVariant",
-        "CborUnionEntries"
+        "CborUnionEntries",
+        "FixedValueMismatch"
       ]
     },
     {
@@ -5932,7 +5950,13 @@
       "header": "scripting/ScriptDialect.h",
       "kind": "function",
       "name": "SCE::ScriptDialect::isArray",
-      "signature": "ScriptSource SCE::ScriptDialect::isArray(const ScriptSource &)"
+      "signature": "ScriptSource SCE::ScriptDialect::isArray(const IScriptEngine &, const ScriptSource &)"
+    },
+    {
+      "header": "scripting/ScriptDialect.h",
+      "kind": "function",
+      "name": "SCE::ScriptDialect::languageObject",
+      "signature": "std::string SCE::ScriptDialect::languageObject(const IScriptEngine &, const char *)"
     },
     {
       "header": "scripting/ScriptDialect.h",
@@ -5944,7 +5968,7 @@
       "header": "scripting/ScriptDialect.h",
       "kind": "function",
       "name": "SCE::ScriptDialect::stringify",
-      "signature": "ScriptSource SCE::ScriptDialect::stringify(const ScriptSource &)"
+      "signature": "ScriptSource SCE::ScriptDialect::stringify(const IScriptEngine &, const ScriptSource &)"
     },
     {
       "header": "scripting/ScriptDialect.h",

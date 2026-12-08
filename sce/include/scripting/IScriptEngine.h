@@ -156,6 +156,21 @@ public:
      */
     virtual bool acceptsLanguage(ScriptLanguage language) const = 0;
 
+    /**
+     * @brief The name under which this engine holds the objects of its
+     *        language that the text it is handed around an expression reads.
+     *
+     * A document's variable is a global of the session's scope under its id,
+     * and an id may be `JSON` or `Array`, so a question composed as
+     * `JSON.stringify(x)` would ask the variable. An engine that takes the
+     * objects when a session is created, under a name that holds a `$` (a
+     * character of no XML name, so of no `<data id>`), answers that name, and
+     * `ScriptDialect` reads each object as its member (`$SceEngine.JSON`).
+     * An engine whose composed text reads the objects by their own names
+     * answers the empty string. docs/adr/0213, "The Interpreter".
+     */
+    virtual std::string heldLanguageObjects() const = 0;
+
     // === Variable Management ===
 
     /**

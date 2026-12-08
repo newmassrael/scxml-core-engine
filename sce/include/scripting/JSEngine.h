@@ -13,6 +13,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <future>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -160,6 +161,16 @@ public:
 
     bool acceptsLanguage(ScriptLanguage language) const override {
         return language == ScriptLanguage::ECMAScript;
+    }
+
+    /// The global under which a session holds the objects of the language
+    /// that the engine's own script reads while a document runs: taken when
+    /// the session is created, before any text of the document
+    /// (`holdLanguageObjects`).
+    static constexpr const char *LANGUAGE_OBJECTS = "$SceEngine";
+
+    std::string heldLanguageObjects() const override {
+        return LANGUAGE_OBJECTS;
     }
 
     // === Session-specific Variable Management ===
@@ -539,7 +550,14 @@ private:
     /// `_ioprocessors` are built from, once per context.
     void defineReadOnlyView(JSContext *ctx, const std::string &sessionId);
     bool setupConsoleObject(JSContext *ctx);
-    void setupMathObject(JSContext *ctx);
+    /// Hold the objects of the language the engine's own script reads under
+    /// `LANGUAGE_OBJECTS`, read while the names are still the language's.
+    bool holdLanguageObjects(JSContext *ctx);
+    /// The script `body` as a function of the held objects `objects`, called
+    /// with them: inside `body` each name is the function's own binding, so a
+    /// variable a document gave that name is not the object the script reads.
+    /// Each name must be one `holdLanguageObjects` holds.
+    static std::string withLanguageObjects(std::initializer_list<const char *> objects, const std::string &body);
     bool setupSystemVariables(JSContext *ctx);
 
     // Static callback functions for QuickJS

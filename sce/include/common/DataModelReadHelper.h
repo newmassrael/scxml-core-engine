@@ -16,6 +16,7 @@
 #pragma once
 
 #include "scripting/IScriptEngine.h"
+#include "scripting/ScriptDialect.h"
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -151,11 +152,11 @@ public:
      * share: C11 has no allocator to build a JSON tree in, and there is no
      * JSON writer the six languages agree through.
      *
-     * Why this expression survives either engine family: evaluateExpression
-     * takes the ENGINE's language, not the document's — a Lua-backed session
-     * is handed Lua. `JSON.stringify(x)` is spelled the same in both, member
-     * access and a call, in a language the datamodel clause requires that
-     * exact name to exist in.
+     * Why the question is composed by `ScriptDialect::stringify`: a variable
+     * of the document may be named `JSON`, and the dialect reads the object
+     * where the engine holds it (`$SceEngine.JSON` under QuickJS), apart from
+     * every variable. The text is the author's language, ECMAScript, which
+     * the Lua engine lowers; `JSON.stringify(x)` is spelled the same there.
      *
      * Why the answer is strict: the scalar readers refuse a value of another
      * type and so does this one. A variable declared [...] and later assigned
@@ -174,7 +175,9 @@ public:
         // the engine to produce. `name` reaches here only for a name the
         // classifier confirmed is a bare identifier — see
         // `analyzer::reachable_as_an_expression`.
-        auto result = engine.evaluateExpression(sessionId, "JSON.stringify(" + name + ")").get();
+        auto result =
+            engine.evaluateExpression(sessionId, ScriptDialect::stringify(engine, ScriptSource::ecmascript(name)))
+                .get();
         if (!result.isSuccess()) {
             return std::nullopt;
         }

@@ -165,6 +165,14 @@ enum class CodecError : std::uint8_t {
     CborUnknownVariant = 25,
     /// A union's CBOR map held no entry, or more than one.
     CborUnionEntries = 26,
+    /// On decode, the frame holds another value than the one its codec's
+    /// document fixes, whole in a field (`sce:fixed`) or in a flag of a carrier
+    /// (`fixed`): it is not a frame of the codec (docs/adr/0100 §3). The encode
+    /// writes the value from the declaration whatever its source presents, so
+    /// no value of the codec encodes to such a frame, and the value presents no
+    /// element of a field fixed whole. Mirrors the typed
+    /// `CodecError::FixedValueMismatch` of Rust.
+    FixedValueMismatch = 27,
 };
 
 /// What a decode answers (docs/adr/0099, amendment of 2026-11-16): the value
