@@ -76,12 +76,12 @@ use std::path::{Path, PathBuf};
 
 use crate::ecmascript::parser::parse_expression;
 use crate::ecmascript::{Expr, ExprKind};
-use crate::forge::model::{ExplorationModel, ForgeDocument, PropertiesModel};
+use crate::forge::model::{ExplorationModel, ForgeDocument, PropertiesModel, PropertyForm};
 use crate::formal::behaviour;
 use crate::formal::document_flat::{DELAYED_CAPACITY, NO_OVERFLOW, QUEUE_CAPACITY};
 use crate::formal::document_model::{
-    self, is_tla_identifier, tla_string, Scope, Sent, Tla, Ty, Typed, CUT_TO_TLC, PARTS, SEND_TAG,
-    TAKEN_MODULE_NAMES, VALUE_PARTS,
+    self, event_tag, is_tla_identifier, tla_string, Scope, Sent, Tla, Ty, Typed, CUT_TO_TLC, PARTS,
+    SEND_TAG, TAKEN_MODULE_NAMES, VALUE_PARTS,
 };
 use crate::formal::FormalError;
 use crate::mesh::deploy::{
@@ -117,6 +117,31 @@ pub struct Promise {
 pub(super) enum Channel {
     Wire(Promise),
     Causal,
+}
+
+/// A machine the product holds as a family of sessions (docs/adr/0214, the
+/// amendment of 2026-12-09, S1): how many, and how an input finds its
+/// session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Family {
+    /// How many sessions the product holds, from the exploration.
+    pub(super) sessions: u32,
+    pub(super) keyed: Keyed,
+}
+
+/// How an input of a family finds the session it is given to (S4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Keyed {
+    /// A pool keyed by this field of an event's data
+    /// (`sessions.key_from: data.<field>`).
+    Field(String),
+    /// A pool keyed by the client (`sessions.key_from: client`): the name of
+    /// the machine whose session sent the event, the empty key for an event
+    /// from outside.
+    Client,
+    /// An open machine (`instances: open`), whose instances the environment
+    /// opens and an event from outside comes to.
+    Opened,
 }
 
 /// One machine of the product, as it was read.
@@ -160,6 +185,10 @@ pub struct Member {
     /// keeps one session that takes every entry, and for a machine that is
     /// no pool.
     pub(super) keyed_by: Option<String>,
+    /// The family the product holds the machine as, where its exploration
+    /// names how many sessions of it there are (docs/adr/0214, the amendment
+    /// of 2026-12-09, S1); none for the one session of D6.
+    pub(super) family: Option<Family>,
 }
 
 /// The documents of a judgement of a deployment (docs/adr/0214, D7 and D8):
@@ -274,7 +303,55 @@ pub(super) fn read(
                 (target.name().to_string(), channel)
             })
             .collect();
-        let one_of = if machine.sessions.is_some() {
+        // docs/adr/0214, the amendment of 2026-12-09, S1: a family of the
+        // sessions the exploration names, of a keyed pool or an open
+        // machine. A pool keyed by nothing keeps one session, which is then
+        // exact; written of a machine that is one session, it is a problem.
+        let family = match written.sessions {
+            None => None,
+            Some(sessions) => {
+                let keyed = match machine.sessions.as_ref().map(SessionsConfig::key_source) {
+                    Some(Ok(SessionKeySource::Field(field))) => Ok(Some(Keyed::Field(field))),
+                    Some(Ok(SessionKeySource::Client)) => Ok(Some(Keyed::Client)),
+                    Some(Ok(SessionKeySource::One)) if sessions == 1 => Ok(None),
+                    Some(Ok(SessionKeySource::One)) => Err(format!(
+                        "the member `{}` holds {sessions} sessions (`sessions`), and the pool \
+                         keys its sessions by nothing (`key_from: none`), so it keeps one",
+                        written.machine
+                    )),
+                    Some(Err(why)) => Err(format!(
+                        "the member `{}` holds {sessions} sessions (`sessions`), and its pool \
+                         names no key the product reads: {why}",
+                        written.machine
+                    )),
+                    None if machine.is_open() => match machine.members {
+                        Some(terms) if sessions > terms.max_instances => Err(format!(
+                            "the member `{}` holds {sessions} sessions (`sessions`), more than \
+                             the {} instances its deployment lets stand at once \
+                             (`members.max_instances`)",
+                            written.machine, terms.max_instances
+                        )),
+                        _ => Ok(Some(Keyed::Opened)),
+                    },
+                    None => Err(format!(
+                        "the member `{}` holds {sessions} sessions (`sessions`), and the \
+                         deployment runs it as one session: neither a pool (`sessions:`) nor an \
+                         open machine (`instances: open`)",
+                        written.machine
+                    )),
+                };
+                match keyed {
+                    Ok(keyed) => keyed.map(|keyed| Family { sessions, keyed }),
+                    Err(problem) => {
+                        problems.push(problem);
+                        continue;
+                    }
+                }
+            }
+        };
+        let one_of = if written.sessions.is_some() {
+            None
+        } else if machine.sessions.is_some() {
             Some("session of the pool")
         } else if machine.is_open() {
             Some("instance of the open machine")
@@ -402,6 +479,7 @@ pub(super) fn read(
             follows,
             observed,
             keyed_by,
+            family,
         });
     }
     for contract in &properties.model.contracts {
@@ -433,8 +511,13 @@ pub(super) fn read(
     })
 }
 
-/// A wire of the product: the members it runs between, by their places in
-/// the product, and what the sender's binding promises of it.
+/// A wire of the product: the session it runs from, by its place among the
+/// product's sessions (`Product::sessions`), and the member it runs to, by
+/// its place among the members, and what the sender's binding promises of
+/// it. Each session of a family sends on a wire of its own; a wire to a
+/// family brings each event to the session of its key (docs/adr/0214, the
+/// amendment of 2026-12-09, S4, S5). Where no member is a family, a session's
+/// place is its member's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Wire {
     pub from: usize,
@@ -624,10 +707,17 @@ pub struct Product {
     /// The product module's name and its text.
     pub module: String,
     pub text: String,
-    /// The members, in the order the exploration names them: the member
-    /// numbered `k` from 1 is the instance `M<k>` over the variables
-    /// `m<k>_...`.
+    /// The members, in the order the exploration names them: where no member
+    /// is a family of sessions, the member numbered `k` from 1 is the
+    /// instance `M<k>` over the variables `m<k>_...`, and otherwise
+    /// `sessions` numbers the instances.
     pub members: Vec<WrittenMember>,
+    /// Each session of the product, by its number from 1, as the module's
+    /// instance `M<n>` over the variables `m<n>_...`: a member that is one
+    /// session by its name, each session of a family by the member's with its
+    /// index (`desk[2]`, docs/adr/0214, the amendment of 2026-12-09, S2). As
+    /// many as `members` where no member is a family, numbered alike.
+    pub sessions: Vec<String>,
     pub wires: Vec<Wire>,
     /// Each journal a member follows, in order of the member that keeps it
     /// and then of the one that follows: the journal numbered `n` from 1 is
@@ -676,6 +766,11 @@ const WITHIN_WIRES: &str = "WithinWires";
 /// The name of the invariant that holds while no step was withheld because a
 /// journal would hold more entries than the most the exploration names.
 const WITHIN_JOURNALS: &str = "WithinJournals";
+
+/// The name of the invariant that holds while no event came to a pool that
+/// the product holds as a family whose sessions all serve a key of their own
+/// (docs/adr/0214, the amendment of 2026-12-09, S3).
+const WITHIN_SESSIONS: &str = "WithinSessions";
 
 impl Product {
     /// The configuration of a run of the product checking `check`: an
@@ -745,10 +840,10 @@ impl Product {
     /// as an account of a run says them.
     pub fn legend(&self) -> String {
         let named: Vec<String> = self
-            .members
+            .sessions
             .iter()
             .enumerate()
-            .map(|(at, member)| format!("m{} is `{}`", at + 1, member.name))
+            .map(|(at, session)| format!("m{} is `{session}`", at + 1))
             .collect();
         format!("the machines of the product: {}", named.join(", "))
     }
@@ -1090,6 +1185,25 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     for member in members {
         sends.push(sends_of(member)?);
     }
+    // docs/adr/0214, the amendment of 2026-12-09, S2: each session of the
+    // product, by its place: a member that is one session is one, and a
+    // family one for each of its sessions, in order of their indices.
+    let mut session_member: Vec<usize> = Vec::new();
+    let mut session_names: Vec<String> = Vec::new();
+    let mut sessions_of: Vec<Vec<usize>> = Vec::with_capacity(members.len());
+    for (at, member) in members.iter().enumerate() {
+        let count = member.family.as_ref().map_or(1, |family| family.sessions);
+        let mut own = Vec::new();
+        for index in 1..=count {
+            own.push(session_member.len());
+            session_member.push(at);
+            session_names.push(match &member.family {
+                Some(_) => format!("{}[{index}]", member.name),
+                None => member.name.clone(),
+            });
+        }
+        sessions_of.push(own);
+    }
     let mut problems = Vec::new();
     let mut wires: BTreeSet<Wire> = BTreeSet::new();
     let mut seen: BTreeSet<(usize, usize)> = BTreeSet::new();
@@ -1107,14 +1221,35 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             if !seen.insert((from, to)) {
                 continue;
             }
+            // S4: an instance of an open machine is reached by its id, which a
+            // send to the machine's name does not give.
+            if matches!(
+                members[to].family,
+                Some(Family {
+                    keyed: Keyed::Opened,
+                    ..
+                })
+            ) {
+                refusals.push(format!(
+                    "the member `{}` sends `{}`, an open machine the product holds as a family \
+                     of instances, and names no instance of it: a send to an instance has no \
+                     translation until the instance route has (docs/adr/0214, the amendment of \
+                     2026-12-09, S4)",
+                    member.name, sent.to
+                ));
+                continue;
+            }
             match member.channels.get(&members[to].name) {
+                // S5: each session of a family is a sender of its own.
                 Some(Channel::Wire(promise)) => {
-                    wires.insert(Wire {
-                        from,
-                        to,
-                        ordered: promise.ordered,
-                        durable: promise.durable,
-                    });
+                    for &session in &sessions_of[from] {
+                        wires.insert(Wire {
+                            from: session,
+                            to,
+                            ordered: promise.ordered,
+                            durable: promise.durable,
+                        });
+                    }
                 }
                 Some(Channel::Causal) => refusals.push(format!(
                     "the member `{}` sends `{}` by a binding that declares `delivery: \
@@ -1164,18 +1299,52 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 kept_by,
                 followed_by,
             });
-            // The product holds one session of a pool. One that takes every
-            // entry is that session; one of a pool keyed by a field takes
-            // the entries of its key alone, which the one session is not.
-            if let Some(field) = &member.keyed_by {
+            // S8: a journal is one stream, which one session keeps.
+            if members[kept_by]
+                .family
+                .as_ref()
+                .is_some_and(|family| family.sessions > 1)
+            {
                 refusals.push(format!(
+                    "the member `{}` follows the journal of `{followed}`, which the product \
+                     holds as a family of more than one session, each keeping a journal of its \
+                     own: this has no translation until the product instantiates JournalService \
+                     with a stream for each session (docs/adr/0214, the amendment of 2026-12-09, \
+                     S8)",
+                    member.name
+                ));
+            }
+            // The product holds one session of a pool where no family is
+            // named. One that takes every entry is that session; one of a
+            // pool keyed by a field takes the entries of its key alone, which
+            // the one session is not. A family of a pool keyed by a field
+            // takes each entry into the session of its key (S8); a family
+            // keyed otherwise reads no key from an entry.
+            match (&member.family, &member.keyed_by) {
+                (
+                    Some(Family {
+                        keyed: Keyed::Field(_),
+                        ..
+                    }),
+                    _,
+                ) => {}
+                (Some(_), _) => refusals.push(format!(
+                    "the member `{}` follows the journal of `{followed}` and is held as a family \
+                     of sessions that reads no key from an entry's data: an entry finds the \
+                     session of its key only in a pool keyed by a field of it \
+                     (`sessions.key_from: data.<field>`) (docs/adr/0214, the amendment of \
+                     2026-12-09, S8)",
+                    member.name
+                )),
+                (None, None) => {}
+                (None, Some(field)) => refusals.push(format!(
                     "the member `{}` follows the journal of `{}` and keys its sessions by the \
                      field `{field}` of an entry's data (`sessions.key_from`), so a session of \
                      it takes the entries of its key alone: a product holds one session of a \
                      pool, which takes every entry, so this has no translation but for a pool \
                      that keeps one session (`key_from: none`) (docs/adr/0214, D5)",
                     member.name, followed
-                ));
+                )),
             }
         }
     }
@@ -1203,6 +1372,18 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             let Some(opened) = &kind.opened else {
                 continue;
             };
+            // A family's sessions would each be an instance of the link,
+            // which the product does not yet write: refused by name.
+            if member.family.is_some() {
+                refusals.push(format!(
+                    "the member `{}` imports the link `{}`, whose host opens its instances, and \
+                     the product holds the member as a family of sessions: a link imported by a \
+                     family has no translation until each session is given instances of its own \
+                     (docs/adr/0214, the amendment of 2026-12-09)",
+                    member.name, kind.alias
+                ));
+                continue;
+            }
             let link = Link {
                 member: at,
                 alias: kind.alias.clone(),
@@ -1322,21 +1503,76 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     // An event on a wire is the value the sender made, which the receiver
     // reads by its own schema of the event: the two hold its data alike.
     let mut problems = Vec::new();
-    for wire in &wires {
-        let target = format!("#{}", members[wire.to].name);
-        for sent in sends[wire.from]
+    let pairs: BTreeSet<(usize, usize)> = wires
+        .iter()
+        .map(|wire| (session_member[wire.from], wire.to))
+        .collect();
+    for &(from, to) in &pairs {
+        let target = format!("#{}", members[to].name);
+        for sent in sends[from]
             .iter()
             .filter(|sent| sent.via.is_empty() && sent.to == target)
         {
-            if held_apart(&written, wire.from, wire.to, &sent.event) {
+            if held_apart(&written, from, to, &sent.event) {
                 problems.push(format!(
                     "the member `{}` sends `{}` the event `{}`, whose data the two \
                      hold by different schemas: each imports the event's schema, and the \
                      product puts on the wire the value the sender made",
-                    members[wire.from].name, members[wire.to].name, sent.event
+                    members[from].name, members[to].name, sent.event
                 ));
             }
         }
+    }
+    // docs/adr/0214, the amendment of 2026-12-09, S4: a pool keyed by a field
+    // finds the session of each event that comes to it by the field, so every
+    // such event carries it.
+    // The key is compared with the key each session serves, so every event
+    // carries it as a value of one kind.
+    let mut family_texts: Vec<Option<FamilyText>> = Vec::with_capacity(members.len());
+    for (at, member) in members.iter().enumerate() {
+        let Some(family) = &member.family else {
+            family_texts.push(None);
+            continue;
+        };
+        let mut tags = Vec::new();
+        if let Keyed::Field(field) = &family.keyed {
+            let payloads = &written[at].written.machine.tables.payloads;
+            let coming: BTreeSet<&String> = wired[at].iter().chain(&written[at].outside).collect();
+            let mut kinds = Vec::new();
+            for event in coming {
+                let kind = payloads
+                    .get(event.as_str())
+                    .and_then(|fields| fields.iter().find(|(name, _)| name == field))
+                    .map(|(_, held)| held);
+                match kind {
+                    Some(held) if is_tla_identifier(field) => {
+                        kinds.push(held);
+                        tags.push(event_tag(event));
+                    }
+                    _ => problems.push(format!(
+                        "the event `{event}` comes to the member `{}`, a pool that keys its \
+                         sessions by the field `{field}` of an event's data \
+                         (`sessions.key_from`), and its data hold no such field the model \
+                         reads: the product finds no session for it (docs/adr/0214, the \
+                         amendment of 2026-12-09, S4)",
+                        member.name
+                    )),
+                }
+            }
+            if kinds.windows(2).any(|pair| pair[0] != pair[1]) {
+                problems.push(format!(
+                    "the events that come to the member `{}`, a pool that keys its sessions by \
+                     the field `{field}` of an event's data (`sessions.key_from`), hold the \
+                     field as values of different kinds, and a key is compared with the key of \
+                     each session (docs/adr/0214, the amendment of 2026-12-09, S4)",
+                    member.name
+                ));
+            }
+        }
+        family_texts.push(Some(FamilyText {
+            keyed: family.keyed.clone(),
+            tags,
+        }));
     }
     // An entry is the value the fact was said with, which the follower
     // reads by its own schema of the event as well.
@@ -1391,16 +1627,28 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         });
     }
 
-    let mut instances = Vec::with_capacity(written.len());
-    for (at, (member, read)) in written.iter().zip(members).enumerate() {
-        instances.push(Instance::of(at + 1, member, read)?);
+    let mut instances = Vec::with_capacity(session_member.len());
+    for (at, &member) in session_member.iter().enumerate() {
+        let family = members[member].family.as_ref().map(|_| {
+            let index = sessions_of[member]
+                .iter()
+                .position(|session| *session == at)
+                .unwrap_or(0);
+            (member + 1, index + 1)
+        });
+        instances.push(Instance::of(
+            at + 1,
+            (session_names[at].as_str(), family),
+            &written[member],
+            &members[member],
+        )?);
     }
     let mut channels = Vec::with_capacity(links.len());
     for (at, link) in links.iter().enumerate() {
         channels.push(LinkInstance::of(
             at + 1,
             link,
-            &instances[link.member],
+            &instances[sessions_of[link.member][0]],
             members,
             LINK_CHANNEL.1,
         )?);
@@ -1411,8 +1659,14 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         .enumerate()
         .map(|(at, member)| Reader {
             name: &member.name,
-            record: format!("m{}_obs", at + 1),
-            before: format!("m{}_before.observation", at + 1),
+            records: sessions_of[at]
+                .iter()
+                .map(|session| format!("m{}_obs", session + 1))
+                .collect(),
+            befores: sessions_of[at]
+                .iter()
+                .map(|session| format!("m{}_before.observation", session + 1))
+                .collect(),
             whose: format!("the machine `{}`", member.name),
             world: World {
                 facts: &member.written.facts,
@@ -1428,14 +1682,20 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     // neither proof nor violation of a progress property, so one is written
     // to hold of every such behaviour, and a verdict that holds names each
     // bound the search reached.
+    let pooled = family_texts
+        .iter()
+        .flatten()
+        .any(|family| family.keyed != Keyed::Opened);
     let bounded = !wires.is_empty()
         || !journals.is_empty()
+        || pooled
         || instances
             .iter()
             .any(|instance| instance.most > 0 || instance.cuts);
     let mut refused = Vec::new();
     let mut guarantees = Vec::new();
     let mut statements = String::new();
+    let zero = vec![0; members.len()];
     for (at, property) in properties.guarantees.iter().enumerate() {
         let operator = format!("Guarantee{}", at + 1);
         let place = format!("`{}` (<sce:{}>)", property.req, property.form.element());
@@ -1453,8 +1713,15 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 }
             };
             let mut read = BTreeSet::new();
-            let Some(text) = condition(&readers, &place, &expr, previous, &mut read, &mut refusals)
-            else {
+            let Some(text) = condition(
+                &readers,
+                &zero,
+                &place,
+                &expr,
+                previous,
+                &mut read,
+                &mut refusals,
+            ) else {
                 whole = false;
                 continue;
             };
@@ -1485,19 +1752,35 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         // A condition is of the last observation of each machine it reads,
         // and says nothing until each has made one. The condition of an
         // <sce:step> reads the observation before of each machine besides,
-        // and says nothing until each has made that one too.
-        let observed: Vec<String> = stated.iter().map(|one| made(&one.read, "obs")).collect();
-        let before = made(&stated[0].read, "before.observation");
-        let over = Over {
-            made: &observed,
-            before: &before,
+        // and says nothing until each has made that one too. A condition that
+        // reads a family of more than one session is stated of each choice of
+        // its sessions (docs/adr/0214, the amendment of 2026-12-09, S6).
+        let families: Vec<usize> = stated
+            .iter()
+            .flat_map(|one| one.read.iter().copied())
+            .collect::<BTreeSet<usize>>()
+            .into_iter()
+            .filter(|member| sessions_of[*member].len() > 1)
+            .collect();
+        let statement = Statement {
+            readers: &readers,
+            sessions_of: &sessions_of,
+            place: &place,
+            form: &property.form,
             bound: (bounded && judged == Judged::Temporal).then_some(BOUND_REACHED),
+            choices: choices(&families, &sessions_of),
+            joined: if judged == Judged::Possible {
+                " \\/ "
+            } else {
+                " /\\ "
+            },
         };
-        let texts: Vec<String> = stated.iter().map(|one| one.slot.text.clone()).collect();
+        let Some(text) = statement.written(&stated, None, &mut refusals) else {
+            continue;
+        };
         statements.push_str(&format!(
-            "\\* {}\n{operator} ==\n    {}\n\n",
-            property.req,
-            formula(&property.form, &texts, &over)
+            "\\* {}\n{operator} ==\n    {text}\n\n",
+            property.req
         ));
         let mut strengthened = Vec::new();
         let mut number = 0usize;
@@ -1505,23 +1788,13 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             for (part_at, part) in one.slot.atoms.iter().enumerate() {
                 number += 1;
                 let stronger = strengthen(&one.slot.expr, part_at, one.slot.positive);
-                let Some(text) = condition(
-                    &readers,
-                    &place,
-                    &stronger,
-                    one.slot.previous,
-                    &mut BTreeSet::new(),
-                    &mut refusals,
-                ) else {
+                let Some(text) =
+                    statement.written(&stated, Some((index, &stronger)), &mut refusals)
+                else {
                     continue;
                 };
-                let mut replaced = texts.clone();
-                replaced[index] = text;
                 let name = format!("{operator}Stronger{number}");
-                statements.push_str(&format!(
-                    "{name} ==\n    {}\n\n",
-                    formula(&property.form, &replaced, &over)
-                ));
+                statements.push_str(&format!("{name} ==\n    {text}\n\n"));
                 strengthened.push(Strengthened {
                     part: part.part.clone(),
                     by: !part.positive,
@@ -1575,9 +1848,37 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             bound: format!("the most entries a journal holds ({most})"),
         });
     }
+    // docs/adr/0214, the amendment of 2026-12-09, S3: a pool's sessions are
+    // a count the search may reach; an open machine's instances are a set
+    // the environment opens within.
+    if pooled {
+        let held: Vec<String> = members
+            .iter()
+            .filter_map(|member| match &member.family {
+                Some(family) if family.keyed != Keyed::Opened => {
+                    Some(format!("`{}`: {}", member.name, family.sessions))
+                }
+                _ => None,
+            })
+            .collect();
+        counted.push(Counted {
+            invariant: WITHIN_SESSIONS.to_string(),
+            bound: format!("the most sessions a pool holds ({})", held.join(", ")),
+        });
+    }
     for (member, read) in written.iter().zip(members) {
         if let Some(one_of) = read.one_of {
             named.push(format!("one {one_of} `{}`", member.name));
+        }
+        if let Some(Family {
+            sessions,
+            keyed: Keyed::Opened,
+        }) = &read.family
+        {
+            named.push(format!(
+                "{sessions} instances of the open machine `{}`, which the environment opens",
+                member.name
+            ));
         }
         for bound in &member.written.machine.tables.bounds {
             named.push(format!("`{}`: {bound}", member.name));
@@ -1589,7 +1890,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         .iter()
         .any(|guarantee| guarantee.judged == Judged::Temporal);
     let fair = if progress {
-        owed(&names, &wires, &journals, &links)
+        owed(&session_names, &names, &wires, &journals, &links)
     } else {
         Vec::new()
     };
@@ -1599,6 +1900,9 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         deployment: &documents.deployment.display().to_string(),
         instances: &instances,
         names: &names,
+        sessions: &session_names,
+        sessions_of: &sessions_of,
+        families: &family_texts,
         wires: &wires,
         wire_most: wire_most.unwrap_or(0),
         journals: &journals,
@@ -1613,6 +1917,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         module,
         text,
         members: written,
+        sessions: session_names,
         wires,
         journals,
         links,
@@ -1633,13 +1938,19 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
 /// goes on taking its entries, which is what a follower of one is. The host
 /// of a link a member imports is owed nothing, as the environment is: it need
 /// never open, hand on or close (docs/adr/0214, the amendment of 2026-12-09).
-fn owed(names: &[&str], wires: &[Wire], journals: &[Journal], links: &[Link]) -> Vec<String> {
+fn owed(
+    sessions: &[String],
+    names: &[&str],
+    wires: &[Wire],
+    journals: &[Journal],
+    links: &[Link],
+) -> Vec<String> {
     let mut fair = vec![
         "no member's interpreter is starved".to_string(),
         "each delayed send of a member comes due".to_string(),
     ];
     for wire in wires {
-        let (from, to) = (names[wire.from], names[wire.to]);
+        let (from, to) = (&sessions[wire.from], names[wire.to]);
         fair.push(if wire.durable {
             format!("the wire from `{from}` to `{to}` delivers what it holds (`receipt: durable`)")
         } else {
@@ -1665,7 +1976,13 @@ fn owed(names: &[&str], wires: &[Wire], journals: &[Journal], links: &[Link]) ->
 struct Instance {
     /// Its place in the product, from 1.
     number: usize,
+    /// The session's name: the member's, or of a family's session the
+    /// member's with its index (`desk[2]`).
     name: String,
+    /// Of a session of a family (docs/adr/0214, the amendment of
+    /// 2026-12-09, S2): the member's number, from 1, and the session's index
+    /// in the family, from 1.
+    family: Option<(usize, usize)>,
     /// What the documents say of it, for the module's comment.
     said: String,
     /// The module instantiated, the member's properties module.
@@ -1688,7 +2005,12 @@ impl Instance {
     /// `read`: every constant and variable its modules declare is read from
     /// their texts, so the instance gives each, and one the product has no
     /// value for is refused by name.
-    fn of(number: usize, member: &WrittenMember, read: &Member) -> Result<Self, FormalError> {
+    fn of(
+        number: usize,
+        (name, family): (&str, Option<(usize, usize)>),
+        member: &WrittenMember,
+        read: &Member,
+    ) -> Result<Self, FormalError> {
         let written = &member.written;
         let model = &written.machine;
         let exploration = &read.documents.exploration;
@@ -1738,7 +2060,8 @@ impl Instance {
         }
         Ok(Self {
             number,
-            name: member.name.clone(),
+            name: name.to_string(),
+            family,
             said: format!(
                 "{}, explored as {}",
                 read.documents.machine.path.display(),
@@ -1850,6 +2173,15 @@ impl LinkInstance {
     }
 }
 
+/// A family of sessions as the product's module writes it (docs/adr/0214,
+/// the amendment of 2026-12-09, S2 to S5).
+struct FamilyText {
+    keyed: Keyed,
+    /// Of a pool keyed by a field: the tag of each event that comes to it,
+    /// by which its key is read.
+    tags: Vec<String>,
+}
+
 /// What the product's module is written from.
 struct Parts<'a> {
     module: &'a str,
@@ -1858,6 +2190,14 @@ struct Parts<'a> {
     instances: &'a [Instance],
     /// The members' names, by their places.
     names: &'a [&'a str],
+    /// The sessions' names, by their places: the instance numbered `n` is
+    /// the session at `n - 1`.
+    sessions: &'a [String],
+    /// The places of each member's sessions, by the member's place.
+    sessions_of: &'a [Vec<usize>],
+    /// The family each member is held as, by its place; none for a member
+    /// that is one session.
+    families: &'a [Option<FamilyText>],
     wires: &'a [Wire],
     wire_most: u32,
     journals: &'a [Journal],
@@ -1874,6 +2214,182 @@ struct Parts<'a> {
     bounded: bool,
     /// The guarantees, each a definition.
     statements: &'a str,
+}
+
+impl Parts<'_> {
+    /// Whether a member is held as a pool's family, whose sessions the
+    /// search may spend (docs/adr/0214, the amendment of 2026-12-09, S3).
+    fn pooled(&self) -> bool {
+        self.families
+            .iter()
+            .flatten()
+            .any(|family| family.keyed != Keyed::Opened)
+    }
+
+    /// The number of the instance of the first session of the member at
+    /// `member`: the member's one session where it is no family.
+    fn first(&self, member: usize) -> usize {
+        self.sessions_of[member][0] + 1
+    }
+
+    /// The numbers of the instances of the sessions of the member at
+    /// `member`, in the order of their indices.
+    fn numbers(&self, member: usize) -> Vec<usize> {
+        self.sessions_of[member]
+            .iter()
+            .map(|session| session + 1)
+            .collect()
+    }
+
+    /// What an action that brings an event to the member at `member` names
+    /// it by: `Family<k>` of a family, `k` the member's number, and else the
+    /// number of its instance.
+    fn receiver(&self, member: usize) -> String {
+        match &self.families[member] {
+            Some(_) => format!("Family{}", member + 1),
+            None => self.first(member).to_string(),
+        }
+    }
+
+    /// The variables of the families an action leaves as they are: each
+    /// family's but that of the member at `but`, and whether the pools were
+    /// spent where `spent` is left too.
+    fn families_kept(&self, but: Option<usize>, spent: bool) -> Vec<String> {
+        let mut kept: Vec<String> = self
+            .families
+            .iter()
+            .enumerate()
+            .filter(|(at, family)| family.is_some() && Some(*at) != but)
+            .map(|(at, _)| format!("f{}", at + 1))
+            .collect();
+        if spent && self.pooled() {
+            kept.push("spent".to_string());
+        }
+        kept
+    }
+
+    /// The key of `event`, a TLA+ expression of an event that comes to the
+    /// family of the member at `member`, from the session at `from` or from
+    /// outside where `from` is none (S4): its field of a pool keyed by one,
+    /// and else the client it comes from, the name of the machine of the
+    /// session that sent it (each session of a family sends over its
+    /// machine's one link), the empty name for one from outside.
+    fn key(&self, member: usize, event: &str, from: Option<usize>) -> String {
+        match &self.families[member] {
+            Some(FamilyText {
+                keyed: Keyed::Field(_),
+                ..
+            }) => format!("Key{}({event})", member + 1),
+            _ => tla_string(
+                from.and_then(|session| {
+                    self.sessions_of
+                        .iter()
+                        .position(|own| own.contains(&session))
+                })
+                .map_or("", |sender| self.names[sender]),
+            ),
+        }
+    }
+}
+
+/// The text that declares the family of the member at `member` and the
+/// operators the product's actions bring an event to one of its sessions by
+/// (docs/adr/0214, the amendment of 2026-12-09, S2 to S4).
+fn family_text(parts: &Parts<'_>, member: usize, family: &FamilyText) -> String {
+    let k = member + 1;
+    let numbers = parts.numbers(member);
+    let arms = |each: &dyn Fn(usize) -> String| -> String {
+        numbers
+            .iter()
+            .enumerate()
+            .map(|(at, number)| format!("p_j = {} -> ({})", at + 1, each(*number)))
+            .collect::<Vec<_>>()
+            .join("\n      [] ")
+    };
+    let given = arms(&|number: usize| {
+        let rest: Vec<String> = numbers
+            .iter()
+            .filter(|other| **other != number)
+            .map(|other| format!("mvars{other}"))
+            .collect();
+        if rest.is_empty() {
+            format!("M{number}!PArrive(p_e)")
+        } else {
+            format!(
+                "M{number}!PArrive(p_e) /\\ UNCHANGED <<{}>>",
+                rest.join(", ")
+            )
+        }
+    });
+    let mut text = format!(
+        "\\* The family `{}`: the product holds {} sessions of it, m{} to m{}, each an\n\
+         \\* indexed copy of the one machine, which starts dormant. f{k}[p_j] is <<>>\n\
+         \\* while the session p_j is dormant and else holds what it was opened for. A\n\
+         \\* session opens at the least dormant index, so the order sessions open in\n\
+         \\* makes no states of its own.\n\
+         VARIABLE f{k}\n\n\
+         Sessions{k} == 1..{}\n\n\
+         \\* Whether the session p_j has ended.\n\
+         Ended{k}(p_j) ==\n    \
+         CASE {}\n\n\
+         Dormant{k} == {{p_j \\in Sessions{k} : f{k}[p_j] = <<>>}}\n\n\
+         \\* The least dormant session, which opens next.\n\
+         Least{k} == CHOOSE p_j \\in Dormant{k} : \\A p_o \\in Dormant{k} : p_j <= p_o\n\n\
+         \\* The event p_e comes to the session p_j; the family's other sessions are as\n\
+         \\* they were.\n\
+         Give{k}(p_j, p_e) ==\n    \
+         CASE {given}\n\n",
+        parts.names[member],
+        numbers.len(),
+        numbers[0],
+        numbers[numbers.len() - 1],
+        numbers.len(),
+        arms(&|number: usize| format!("m{number}_phase = \"end\"")),
+    );
+    if family.keyed == Keyed::Opened {
+        return text;
+    }
+    if let (Keyed::Field(field), false) = (&family.keyed, family.tags.is_empty()) {
+        let cases: Vec<String> = family
+            .tags
+            .iter()
+            .map(|tag| {
+                let tag = tla_string(tag);
+                format!("VariantTag(p_e) = {tag} -> VariantGetUnsafe({tag}, p_e).{field}")
+            })
+            .collect();
+        text.push_str(&format!(
+            "\\* The key of the event p_e: the field `{field}` of its data, which the pool\n\
+             \\* keys its sessions by (`sessions.key_from`).\n\
+             Key{k}(p_e) ==\n    \
+             CASE {}\n\n",
+            cases.join("\n      [] ")
+        ));
+    }
+    let sessions: Vec<String> = numbers
+        .iter()
+        .map(|number| format!("mvars{number}"))
+        .collect();
+    text.push_str(&format!(
+        "\\* The sessions that serve the key p_k and have not ended: one at most.\n\
+         Serving{k}(p_k) == {{p_j \\in Sessions{k} : f{k}[p_j] = <<p_k>> /\\ ~Ended{k}(p_j)}}\n\n\
+         \\* The event p_e of the key p_k comes to the session that serves the key;\n\
+         \\* where none does, to the least dormant session, which then serves it. Where\n\
+         \\* none is dormant the pool would hold more sessions than the product does,\n\
+         \\* and the search ends there.\n\
+         Into{k}(p_e, p_k) ==\n    \
+         IF Serving{k}(p_k) # {{}}\n    \
+         THEN /\\ Give{k}(CHOOSE p_j \\in Serving{k}(p_k) : TRUE, p_e)\n         \
+         /\\ UNCHANGED <<f{k}, spent>>\n    \
+         ELSE IF Dormant{k} # {{}}\n    \
+         THEN /\\ f{k}' = [f{k} EXCEPT ![Least{k}] = <<p_k>>]\n         \
+         /\\ Give{k}(Least{k}, p_e)\n         \
+         /\\ UNCHANGED spent\n    \
+         ELSE /\\ spent' = TRUE\n         \
+         /\\ UNCHANGED <<f{k}, {}>>\n\n",
+        sessions.join(", ")
+    ));
+    text
 }
 
 /// The text of the product's module.
@@ -1934,7 +2450,7 @@ fn module_text(parts: &Parts<'_>) -> String {
     let wire_names: Vec<String> = parts
         .wires
         .iter()
-        .map(|wire| wire_name(parts.names[wire.from], parts.names[wire.to]))
+        .map(|wire| wire_name(&parts.sessions[wire.from], parts.names[wire.to]))
         .collect();
     text.push_str(&format!(
         "\\* What each wire holds, the sends put on it and not yet delivered, in the\n\
@@ -2060,6 +2576,19 @@ fn module_text(parts: &Parts<'_>) -> String {
             }
         }
     }
+    if parts.pooled() {
+        text.push_str(
+            "\\* Whether an event came to a pool whose sessions in the product all serve a\n\
+             \\* key of their own, where the search ends (docs/adr/0214, the amendment of\n\
+             \\* 2026-12-09, S3).\n\
+             VARIABLE spent\n\n",
+        );
+    }
+    for (member, family) in parts.families.iter().enumerate() {
+        if let Some(family) = family {
+            text.push_str(&family_text(parts, member, family));
+        }
+    }
     let others = |but: &[usize]| -> Vec<String> {
         parts
             .instances
@@ -2101,11 +2630,13 @@ fn module_text(parts: &Parts<'_>) -> String {
         }
     };
     // No action is taken once the search has ended at a bound.
-    let running = if followed {
-        "/\\ ~cut\n    /\\ ~full\n    "
-    } else {
-        "/\\ ~cut\n    "
-    };
+    let mut running = String::from("/\\ ~cut\n    ");
+    if followed {
+        running.push_str("/\\ ~full\n    ");
+    }
+    if parts.pooled() {
+        running.push_str("/\\ ~spent\n    ");
+    }
     let mut actions = Vec::new();
     for instance in parts.instances {
         let number = instance.number;
@@ -2116,7 +2647,7 @@ fn module_text(parts: &Parts<'_>) -> String {
             .map(|wire| {
                 format!(
                     "![{}] = @ \\o SentTo(m{number}_told'.called, {})",
-                    wire_name(parts.names[wire.from], parts.names[wire.to]),
+                    wire_name(&parts.sessions[wire.from], parts.names[wire.to]),
                     tla_string(&format!("#{}", parts.names[wire.to]))
                 )
             })
@@ -2139,7 +2670,7 @@ fn module_text(parts: &Parts<'_>) -> String {
             .journals
             .iter()
             .enumerate()
-            .filter(|(_, journal)| journal.kept_by + 1 == number)
+            .filter(|(_, journal)| parts.first(journal.kept_by) == number)
             .map(|(at, _)| at + 1)
             .collect();
         let (say, said) = match kept.first() {
@@ -2184,6 +2715,11 @@ fn module_text(parts: &Parts<'_>) -> String {
         };
         left.extend(links_but(&[]));
         left.extend(others(&[number]));
+        left.extend(parts.families_kept(None, true));
+        // A dormant session of a family takes no step (S2).
+        let open = instance.family.map_or_else(String::new, |(family, index)| {
+            format!("/\\ f{family}[{index}] # <<>>\n    ")
+        });
         text.push_str(&format!(
             "\\* A step of `{}`: one of its interpreter's, or a delayed send of its own\n\
              \\* coming due. What the step sends a member goes onto the wire to it; where\n\
@@ -2191,17 +2727,19 @@ fn module_text(parts: &Parts<'_>) -> String {
              {said}\
              Step{number} ==\n    \
              {running}\
+             {open}\
              /\\ (M{number}!PStep \\/ M{number}!PDueAny)\n\
              {put}{say}{}\n",
             instance.name,
             unchanged(left)
         ));
         actions.push(format!("Step{number}"));
-        if !instance.env.is_empty() {
+        if instance.family.is_none() && !instance.env.is_empty() {
             let mut kept = vec!["wires".to_string(), "cut".to_string()];
             kept.extend(journals_kept());
             kept.extend(links_but(&[]));
             kept.extend(others(&[number]));
+            kept.extend(parts.families_kept(None, true));
             text.push_str(&format!(
                 "\\* An event comes to `{}` from its environment.\n\
                  Arrive{number} ==\n    \
@@ -2214,9 +2752,75 @@ fn module_text(parts: &Parts<'_>) -> String {
             actions.push(format!("Arrive{number}"));
         }
     }
+    // docs/adr/0214, the amendment of 2026-12-09, S3, S4: an event from
+    // outside comes to a family as an event from a peer does, and the
+    // environment opens an instance of an open machine.
+    for (member, family) in parts.families.iter().enumerate() {
+        let Some(family) = family else {
+            continue;
+        };
+        let k = member + 1;
+        let first = parts.first(member);
+        if family.keyed == Keyed::Opened {
+            let mut left = vec!["wires".to_string(), "cut".to_string()];
+            left.extend(journals_kept());
+            left.extend(links_but(&[]));
+            left.extend(others(&[]));
+            left.extend(parts.families_kept(Some(member), true));
+            text.push_str(&format!(
+                "\\* The environment opens an instance of `{}`: the least dormant one.\n\
+                 OpenFamily{k} ==\n    \
+                 {running}\
+                 /\\ Dormant{k} # {{}}\n    \
+                 /\\ f{k}' = [f{k} EXCEPT ![Least{k}] = <<Least{k}>>]\n\
+                 {}\n",
+                parts.names[member],
+                unchanged(left)
+            ));
+            actions.push(format!("OpenFamily{k}"));
+        }
+        if parts.instances[first - 1].env.is_empty() {
+            continue;
+        }
+        let mut kept = vec!["wires".to_string(), "cut".to_string()];
+        kept.extend(journals_kept());
+        kept.extend(links_but(&[]));
+        kept.extend(others(&parts.numbers(member)));
+        let arrives = match family.keyed {
+            Keyed::Opened => {
+                kept.extend(parts.families_kept(None, true));
+                format!(
+                    "/\\ \\E p_j \\in Sessions{k} :\n           \
+                     /\\ f{k}[p_j] # <<>>\n           \
+                     /\\ ~Ended{k}(p_j)\n           \
+                     /\\ \\E p_e \\in Env{first} : Give{k}(p_j, p_e)\n"
+                )
+            }
+            _ => {
+                kept.extend(parts.families_kept(Some(member), false));
+                format!(
+                    "/\\ \\E p_e \\in Env{first} : Into{k}(p_e, {})\n",
+                    parts.key(member, "p_e", None)
+                )
+            }
+        };
+        text.push_str(&format!(
+            "\\* An event comes to `{}` from its environment, to the session of its key\n\
+             \\* or to an instance the environment opened.\n\
+             ArriveFamily{k} ==\n    \
+             {running}\
+             {arrives}\
+             {}\n",
+            parts.names[member],
+            unchanged(kept)
+        ));
+        actions.push(format!("ArriveFamily{k}"));
+    }
     for wire in parts.wires {
-        let (from, to) = (wire.from + 1, wire.to + 1);
-        let name = wire_name(parts.names[wire.from], parts.names[wire.to]);
+        let from = wire.from + 1;
+        let to = parts.receiver(wire.to);
+        let sender = &parts.sessions[wire.from];
+        let name = wire_name(sender, parts.names[wire.to]);
         let (order, places) = if wire.ordered {
             (
                 "in the order sent, as its binding declares (`ordering: required`)",
@@ -2231,17 +2835,28 @@ fn module_text(parts: &Parts<'_>) -> String {
         let mut kept = vec!["cut".to_string()];
         kept.extend(journals_kept());
         kept.extend(links_but(&[]));
-        kept.extend(others(&[to]));
+        kept.extend(others(&parts.numbers(wire.to)));
+        let carried = format!("Carried(wires[{name}][p_i])");
+        let arrives = if parts.families[wire.to].is_some() {
+            kept.extend(parts.families_kept(Some(wire.to), false));
+            format!(
+                "Into{}({carried}, {})",
+                wire.to + 1,
+                parts.key(wire.to, &carried, Some(wire.from))
+            )
+        } else {
+            kept.extend(parts.families_kept(None, true));
+            format!("M{to}!PArrive({carried})")
+        };
         text.push_str(&format!(
-            "\\* A delivery off the wire from `{}` to `{}`, {order}: the\n\
+            "\\* A delivery off the wire from `{sender}` to `{}`, {order}: the\n\
              \\* event is the receiver's Arrive of it.\n\
              Deliver{from}to{to} ==\n    \
              {running}\
              /\\ \\E p_i \\in {places} :\n           \
-             /\\ M{to}!PArrive(Carried(wires[{name}][p_i]))\n           \
+             /\\ {arrives}\n           \
              /\\ wires' = [wires EXCEPT ![{name}] = Without(@, p_i)]\n\
              {}\n",
-            parts.names[wire.from],
             parts.names[wire.to],
             unchanged(kept)
         ));
@@ -2251,15 +2866,15 @@ fn module_text(parts: &Parts<'_>) -> String {
             kept.extend(journals_kept());
             kept.extend(links_but(&[]));
             kept.extend(others(&[]));
+            kept.extend(parts.families_kept(None, true));
             text.push_str(&format!(
-                "\\* The wire from `{}` to `{}` drops an event it holds: its binding\n\
+                "\\* The wire from `{sender}` to `{}` drops an event it holds: its binding\n\
                  \\* does not declare `receipt: durable`.\n\
                  Lose{from}to{to} ==\n    \
                  {running}\
                  /\\ \\E p_i \\in DOMAIN wires[{name}] :\n           \
                  wires' = [wires EXCEPT ![{name}] = Without(@, p_i)]\n\
                  {}\n",
-                parts.names[wire.from],
                 parts.names[wire.to],
                 unchanged(kept)
             ));
@@ -2268,11 +2883,26 @@ fn module_text(parts: &Parts<'_>) -> String {
     }
     for (at, journal) in parts.journals.iter().enumerate() {
         let number = at + 1;
-        let (of, by) = (journal.kept_by + 1, journal.followed_by + 1);
+        let (of, by) = (
+            parts.first(journal.kept_by),
+            parts.receiver(journal.followed_by),
+        );
         let mut kept = vec!["wires".to_string(), "cut".to_string(), "full".to_string()];
         kept.extend(journals_but(&[number]));
         kept.extend(links_but(&[]));
-        kept.extend(others(&[by]));
+        kept.extend(others(&parts.numbers(journal.followed_by)));
+        let carried = format!("Carried(Head(j{number}_carried))");
+        let arrives = if parts.families[journal.followed_by].is_some() {
+            kept.extend(parts.families_kept(Some(journal.followed_by), false));
+            format!(
+                "Into{}({carried}, {})",
+                journal.followed_by + 1,
+                parts.key(journal.followed_by, &carried, None)
+            )
+        } else {
+            kept.extend(parts.families_kept(None, true));
+            format!("M{by}!PArrive({carried})")
+        };
         text.push_str(&format!(
             "\\* `{}` takes the next entry of the journal of `{}`: in the order said, each\n\
              \\* once and none passed ({service}!Take). The entry is its Arrive of the event\n\
@@ -2280,7 +2910,7 @@ fn module_text(parts: &Parts<'_>) -> String {
              Take{by}of{of} ==\n    \
              {running}\
              /\\ J{number}!Take\n    \
-             /\\ M{by}!PArrive(Carried(Head(j{number}_carried)))\n    \
+             /\\ {arrives}\n    \
              /\\ j{number}_carried' = Tail(j{number}_carried)\n\
              {}\n",
             parts.names[journal.followed_by],
@@ -2295,13 +2925,14 @@ fn module_text(parts: &Parts<'_>) -> String {
     // posted to no one.
     for (link, instance) in parts.links.iter().zip(parts.channels) {
         let number = instance.number;
-        let at = link.member + 1;
+        let at = parts.first(link.member);
         let member = parts.names[link.member];
         let alias = &link.alias;
         let mut kept = vec!["wires".to_string(), "cut".to_string()];
         kept.extend(journals_kept());
         kept.extend(links_but(&[number]));
         kept.extend(others(&[at]));
+        kept.extend(parts.families_kept(None, true));
         let kept = unchanged(kept);
         let arrival = |name: &str, event: &str| -> String {
             if link.values.contains_key(event) {
@@ -2418,10 +3049,21 @@ fn module_text(parts: &Parts<'_>) -> String {
     for instance in parts.channels {
         starts.push_str(&format!("    /\\ K{}!Init\n", instance.number));
     }
+    // Every session of a family starts dormant (S2).
+    for (at, family) in parts.families.iter().enumerate() {
+        if family.is_some() {
+            let k = at + 1;
+            starts.push_str(&format!("    /\\ f{k} = [p_j \\in Sessions{k} |-> <<>>]\n"));
+        }
+    }
+    if parts.pooled() {
+        starts.push_str("    /\\ spent = FALSE\n");
+    }
     let mut all: Vec<String> = others(&[]);
     all.extend(["wires".to_string(), "cut".to_string()]);
     all.extend(journals_kept());
     all.extend(links_but(&[]));
+    all.extend(parts.families_kept(None, true));
     text.push_str(&format!(
         "ProductInit ==\n{starts}\n\
          ProductNext ==\n{}\n\n\
@@ -2458,6 +3100,13 @@ fn module_text(parts: &Parts<'_>) -> String {
              {WITHIN_JOURNALS} == ~full\n\n"
         ));
     }
+    if parts.pooled() {
+        text.push_str(&format!(
+            "\\* No event came to a pool whose sessions in the product all serve a key of\n\
+             \\* their own.\n\
+             {WITHIN_SESSIONS} == ~spent\n\n"
+        ));
+    }
     if parts.instances.iter().any(|instance| instance.cuts) {
         text.push_str(&format!(
             "\\* No step of a member is withheld because what it would compute leaves\n\
@@ -2477,6 +3126,76 @@ fn module_text(parts: &Parts<'_>) -> String {
     text
 }
 
+/// Of the family of the member at `member`, whose sessions each count the
+/// events that come to them, the formula that a wire or a journal holds an
+/// event for a session that has come to the most while it runs, so the event
+/// is withheld (docs/adr/0214, the amendment of 2026-12-09, S3), with what
+/// it is written with; none where no wire or journal brings the family an
+/// event or its sessions count none.
+fn withheld_of_family(parts: &Parts<'_>, member: usize, family: &FamilyText) -> Option<String> {
+    let k = member + 1;
+    let numbers = parts.numbers(member);
+    if parts.instances[numbers[0] - 1].most == 0 || family.keyed == Keyed::Opened {
+        return None;
+    }
+    let mut held: Vec<String> = parts
+        .wires
+        .iter()
+        .filter(|wire| wire.to == member)
+        .map(|wire| {
+            let name = wire_name(&parts.sessions[wire.from], parts.names[wire.to]);
+            let key = parts.key(
+                member,
+                &format!("Carried(wires[{name}][p_i])"),
+                Some(wire.from),
+            );
+            format!("\\E p_i \\in DOMAIN wires[{name}] : Stuck{k}({key})")
+        })
+        .collect();
+    held.extend(
+        parts
+            .journals
+            .iter()
+            .enumerate()
+            .filter(|(_, journal)| journal.followed_by == member)
+            .map(|(at, _)| {
+                let number = at + 1;
+                let key = parts.key(member, &format!("Carried(Head(j{number}_carried))"), None);
+                format!("(j{number}_carried # <<>> /\\ Stuck{k}({key}))")
+            }),
+    );
+    if held.is_empty() {
+        return None;
+    }
+    let full: Vec<String> = numbers
+        .iter()
+        .enumerate()
+        .map(|(at, number)| {
+            format!(
+                "p_j = {} -> (~M{number}!{WITHIN_MOST} /\\ m{number}_phase = \"loop\")",
+                at + 1
+            )
+        })
+        .collect();
+    Some(format!(
+        "\\* Whether the session p_j of `{}` has come to the most events while it runs.\n\
+         Full{k}(p_j) ==\n    \
+         CASE {}\n\n\
+         \\* Whether the session that serves the key p_k withholds what comes to it.\n\
+         Stuck{k}(p_k) == \\E p_j \\in Sessions{k} : f{k}[p_j] = <<p_k>> /\\ Full{k}(p_j)\n\n\
+         \\* The count of a session of `{}` withholds an event a wire or a journal holds\n\
+         \\* for it.\n\
+         WithheldFamily{k} ==\n{}\n\n",
+        parts.names[member],
+        full.join("\n      [] "),
+        parts.names[member],
+        held.iter()
+            .map(|one| format!("    \\/ {one}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    ))
+}
+
 /// What the product's module states for its progress guarantees
 /// (docs/adr/0214, D6): the specification with what they are judged with
 /// ([`owed`]), and, where the search has a bound, the formula a behaviour
@@ -2493,21 +3212,29 @@ fn progress_text(parts: &Parts<'_>) -> String {
     let mut fair = Vec::new();
     for instance in parts.instances {
         let number = instance.number;
+        // A dormant session of a family is owed no step (docs/adr/0214, the
+        // amendment of 2026-12-09, S2).
+        let enabled = match instance.family {
+            Some((family, index)) => {
+                format!("f{family}[{index}] = <<>> \\/ ~M{number}!StepEnabled")
+            }
+            None => format!("~M{number}!StepEnabled"),
+        };
         fair.push(format!(
-            "([]<>(~M{number}!StepEnabled) \\/ []<><<M{number}!PStep>>_mvars{number})"
+            "([]<>({enabled}) \\/ []<><<M{number}!PStep>>_mvars{number})"
         ));
         fair.push(format!("M{number}!TimeGoesOn"));
     }
     for wire in parts.wires.iter().filter(|wire| wire.durable) {
-        let (from, to) = (wire.from + 1, wire.to + 1);
-        let name = wire_name(parts.names[wire.from], parts.names[wire.to]);
+        let (from, to) = (wire.from + 1, parts.receiver(wire.to));
+        let name = wire_name(&parts.sessions[wire.from], parts.names[wire.to]);
         text.push_str(&format!(
             "\\* The wire from `{}` to `{}` delivers the event it has held longest: its\n\
              \\* binding declares `receipt: durable`, which promises that what is sent comes\n\
              \\* to be kept (DurableReceipt.tla's Delivered, under its Fair). So each event\n\
              \\* it holds is delivered, whatever order it delivers in.\n\
              Oldest{from}to{to} == Deliver{from}to{to} /\\ wires'[{name}] = Tail(wires[{name}])\n\n",
-            parts.names[wire.from],
+            parts.sessions[wire.from],
             parts.names[wire.to]
         ));
         fair.push(format!("WF_productVars(Oldest{from}to{to})"));
@@ -2520,8 +3247,8 @@ fn progress_text(parts: &Parts<'_>) -> String {
         ));
         fair.push(format!(
             "WF_productVars(Take{}of{})",
-            journal.followed_by + 1,
-            journal.kept_by + 1
+            parts.receiver(journal.followed_by),
+            parts.first(journal.kept_by)
         ));
     }
     text.push_str(&format!(
@@ -2540,18 +3267,18 @@ fn progress_text(parts: &Parts<'_>) -> String {
         if instance.most > 0 || instance.cuts {
             ends.push(format!("M{number}!BoundReached"));
         }
-        if instance.most == 0 {
+        if instance.most == 0 || instance.family.is_some() {
             continue;
         }
         // What a wire to the member or a journal it follows holds for it.
         let mut held: Vec<String> = parts
             .wires
             .iter()
-            .filter(|wire| wire.to + 1 == number)
+            .filter(|wire| parts.first(wire.to) == number)
             .map(|wire| {
                 format!(
                     "wires[{}] # <<>>",
-                    wire_name(parts.names[wire.from], parts.names[wire.to])
+                    wire_name(&parts.sessions[wire.from], parts.names[wire.to])
                 )
             })
             .collect();
@@ -2560,7 +3287,7 @@ fn progress_text(parts: &Parts<'_>) -> String {
                 .journals
                 .iter()
                 .enumerate()
-                .filter(|(_, journal)| journal.followed_by + 1 == number)
+                .filter(|(_, journal)| parts.first(journal.followed_by) == number)
                 .map(|(at, _)| format!("j{}_carried # <<>>", at + 1)),
         );
         if held.is_empty() {
@@ -2578,8 +3305,20 @@ fn progress_text(parts: &Parts<'_>) -> String {
         ));
         ends.push(format!("<>[]Withheld{number}"));
     }
+    for (member, family) in parts.families.iter().enumerate() {
+        let Some(family) = family else {
+            continue;
+        };
+        if let Some(withheld) = withheld_of_family(parts, member, family) {
+            text.push_str(&withheld);
+            ends.push(format!("<>[]WithheldFamily{}", member + 1));
+        }
+    }
     if !parts.wires.is_empty() {
         ends.push("<>[]cut".to_string());
+    }
+    if parts.pooled() {
+        ends.push("<>[]spent".to_string());
     }
     if !parts.journals.is_empty() {
         ends.push("<>[]full".to_string());
@@ -2628,8 +3367,10 @@ pub(super) const EVENT_OF_ONE_MACHINE: &str =
 /// before it, the words a refusal names it by, and what it holds.
 struct Reader<'a> {
     name: &'a str,
-    record: String,
-    before: String,
+    /// The record of each of the member's sessions, in the order of their
+    /// indices: one, or one for each session of its family.
+    records: Vec<String>,
+    befores: Vec<String>,
     whose: String,
     world: World<'a>,
 }
@@ -2646,15 +3387,114 @@ struct Stated {
 /// record `record` holds (`obs`, its last, or `before.observation`, the
 /// one before): what a condition that reads them says nothing before. TRUE
 /// of a condition that reads none.
-fn made(read: &BTreeSet<usize>, record: &str) -> String {
+fn made(read: &BTreeSet<usize>, numbers: &[usize], record: &str) -> String {
     if read.is_empty() {
         return "TRUE".to_string();
     }
     let each: Vec<String> = read
         .iter()
-        .map(|member| format!("m{}_{record}.made", member + 1))
+        .map(|member| format!("m{}_{record}.made", numbers[*member]))
         .collect();
     format!("({})", each.join(" /\\ "))
+}
+
+/// A guarantee of a deployment as the product states it: of each choice of
+/// a session of each family it reads (docs/adr/0214, the amendment of
+/// 2026-12-09, S6), joined by `joined`.
+struct Statement<'a> {
+    readers: &'a [Reader<'a>],
+    /// The sessions of each member, by its place: their places in the
+    /// product, in the order of their indices.
+    sessions_of: &'a [Vec<usize>],
+    place: &'a str,
+    form: &'a PropertyForm,
+    bound: Option<&'a str>,
+    /// Each choice: the index of the session read of each member, by its
+    /// place, among its family's sessions.
+    choices: Vec<Vec<usize>>,
+    /// ` /\ ` where the guarantee holds of every choice; ` \/ ` for a
+    /// possibility, which holds where one of the sessions can come to it.
+    joined: &'static str,
+}
+
+impl Statement<'_> {
+    /// The guarantee's formula over its conditions `stated`, one of them
+    /// replaced where `stronger` names it, or `None` with the refusal of a
+    /// condition recorded.
+    fn written(
+        &self,
+        stated: &[Stated],
+        stronger: Option<(usize, &Expr)>,
+        refusals: &mut Vec<String>,
+    ) -> Option<String> {
+        let mut each = Vec::with_capacity(self.choices.len());
+        for chosen in &self.choices {
+            let numbers: Vec<usize> = self
+                .sessions_of
+                .iter()
+                .zip(chosen)
+                .map(|(own, session)| own[*session] + 1)
+                .collect();
+            let mut texts = Vec::with_capacity(stated.len());
+            for (index, one) in stated.iter().enumerate() {
+                let expr = match stronger {
+                    Some((at, expr)) if at == index => expr,
+                    _ => &one.slot.expr,
+                };
+                texts.push(condition(
+                    self.readers,
+                    chosen,
+                    self.place,
+                    expr,
+                    one.slot.previous,
+                    &mut BTreeSet::new(),
+                    refusals,
+                )?);
+            }
+            let observed: Vec<String> = stated
+                .iter()
+                .map(|one| made(&one.read, &numbers, "obs"))
+                .collect();
+            let before = made(&stated[0].read, &numbers, "before.observation");
+            each.push(formula(
+                self.form,
+                &texts,
+                &Over {
+                    made: &observed,
+                    before: &before,
+                    bound: self.bound,
+                },
+            ));
+        }
+        Some(match each.len() {
+            1 => each.remove(0),
+            _ => each
+                .iter()
+                .map(|one| format!("({one})"))
+                .collect::<Vec<_>>()
+                .join(self.joined),
+        })
+    }
+}
+
+/// Each choice of a session of each member of `families`, by their places:
+/// the index of the session among its family's of each member, 0 of every
+/// other member. One choice where `families` is empty.
+fn choices(families: &[usize], sessions_of: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let mut all = vec![vec![0; sessions_of.len()]];
+    for &member in families {
+        all = all
+            .into_iter()
+            .flat_map(|chosen| {
+                (0..sessions_of[member].len()).map(move |session| {
+                    let mut next = chosen.clone();
+                    next[member] = session;
+                    next
+                })
+            })
+            .collect();
+    }
+    all
 }
 
 /// `expr`, a condition of a guarantee of a deployment, over the members'
@@ -2663,6 +3503,7 @@ fn made(read: &BTreeSet<usize>, record: &str) -> String {
 /// observation before a member's last (`<sce:step>`).
 fn condition(
     readers: &[Reader<'_>],
+    chosen: &[usize],
     place: &str,
     expr: &Expr,
     previous: bool,
@@ -2671,6 +3512,7 @@ fn condition(
 ) -> Option<String> {
     let mut scope = ProductScope {
         readers,
+        chosen,
         sends_read: 0,
         read: BTreeSet::new(),
         previous_allowed: previous,
@@ -2696,6 +3538,10 @@ fn condition(
 /// reads it (docs/adr/0214, D8): each member by its name.
 struct ProductScope<'a> {
     readers: &'a [Reader<'a>],
+    /// The session of each member the condition reads, by the member's
+    /// place: the index of the session among its family's, 0 of a member
+    /// that is one session (docs/adr/0214, the amendment of 2026-12-09, S6).
+    chosen: &'a [usize],
     /// How many `sent()` the condition has read: each binds a name of its
     /// own.
     sends_read: usize,
@@ -2725,12 +3571,13 @@ impl<'a> ProductScope<'a> {
         };
         self.read.insert(at);
         let reader = &readers[at];
+        let session = self.chosen.get(at).copied().unwrap_or(0);
         Ok(Observed {
             world: &reader.world,
             record: if self.inside_previous {
-                &reader.before
+                &reader.befores[session]
             } else {
-                &reader.record
+                &reader.records[session]
             },
             whose: &reader.whose,
         })
@@ -4180,7 +5027,7 @@ mod tests {
         );
         let names = ["server"];
         assert_eq!(
-            owed(&names, &[], &[], &product.links),
+            owed(&["server".to_string()], &names, &[], &[], &product.links),
             [
                 "no member's interpreter is starved",
                 "each delayed send of a member comes due",
@@ -4437,8 +5284,13 @@ mod tests {
     fn a_constant_of_the_links_model_the_product_gives_no_value_is_refused() {
         let documents = listen("listen_exploration.scxml");
         let product = write(&documents).expect("a product");
-        let owner = Instance::of(1, &product.members[0], &documents.members[0])
-            .expect("the member's instance");
+        let owner = Instance::of(
+            1,
+            (product.members[0].name.as_str(), None),
+            &product.members[0],
+            &documents.members[0],
+        )
+        .expect("the member's instance");
         let model = "---- MODULE LinkChannel ----\nCONSTANTS N, Extra\nVARIABLES inst\n====\n";
         match LinkInstance::of(1, &product.links[0], &owner, &documents.members, model) {
             Err(FormalError::NoTranslation { refusals, .. }) => {
@@ -4675,6 +5527,328 @@ mod tests {
                     true
                 ),
             ]
+        );
+    }
+
+    /// The family a member is read as and the one session it is named as,
+    /// where it is one.
+    type ReadAs = (Option<Family>, Option<&'static str>);
+
+    /// The problems `read` finds in `documents` read with their exploration
+    /// altered by `alter` and of the deployment `deployment` of the fixture,
+    /// or the family each member is held as.
+    fn families_read(
+        documents: &Documents,
+        deployment: &str,
+        alter: &dyn Fn(&mut ExplorationModel),
+    ) -> Result<Vec<ReadAs>, Vec<String>> {
+        let mut exploration = documents.exploration.clone();
+        alter(&mut exploration.model);
+        let deployed = fixture(deployment);
+        match read(
+            documents.properties.clone(),
+            exploration,
+            deployed.clone(),
+            &deployed,
+            crate::formal::document_model::Reading::default(),
+        ) {
+            Ok(read) => Ok(read
+                .members
+                .into_iter()
+                .map(|member| (member.family, member.one_of))
+                .collect()),
+            Err(Unread::Formal(FormalError::Declaration { problems, .. })) => Err(problems),
+            Err(other) => panic!("a declaration's problems or the documents, and not {other:?}"),
+        }
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S1: a member whose
+    /// exploration names how many sessions the product holds is a family of
+    /// that many where the deployment runs it as a keyed pool, and the one
+    /// session of D6, then exact, where the pool keys by nothing and one is
+    /// named; more than one of such a pool, or any of a machine that runs as
+    /// one session, is a problem of the declaration. Turns red if a family
+    /// is read of a machine that is one session or of a pool that keeps one,
+    /// a pool's key is read otherwise than its `key_from`, or a member that
+    /// names no sessions stops being named as the one session of its pool.
+    #[test]
+    fn a_family_is_of_a_pool_and_as_large_as_the_exploration_names() {
+        let holders = holders("holders_exploration.scxml");
+        let ledger_of = |count: Option<u32>| {
+            move |explored: &mut ExplorationModel| explored.members[2].sessions = count
+        };
+        assert_eq!(
+            families_read(&holders, "holders_pool_deploy.yaml", &ledger_of(Some(2))),
+            Ok(vec![
+                (None, None),
+                (None, None),
+                (
+                    Some(Family {
+                        sessions: 2,
+                        keyed: Keyed::Client
+                    }),
+                    None
+                ),
+            ])
+        );
+        assert_eq!(
+            families_read(&holders, "holders_pool_deploy.yaml", &ledger_of(None)),
+            Ok(vec![
+                (None, None),
+                (None, None),
+                (None, Some("session of the pool")),
+            ])
+        );
+        assert_eq!(
+            families_read(
+                &holders,
+                "holders_deploy.yaml",
+                &|explored: &mut ExplorationModel| { explored.members[0].sessions = Some(2) }
+            ),
+            Err(vec![
+                "the member `first` holds 2 sessions (`sessions`), and the deployment runs it as \
+                 one session: neither a pool (`sessions:`) nor an open machine (`instances: open`)"
+                    .to_string()
+            ])
+        );
+        let shelf = shelf("shelf_exploration.scxml");
+        let stock_of = |count: u32| {
+            move |explored: &mut ExplorationModel| explored.members[0].sessions = Some(count)
+        };
+        assert_eq!(
+            families_read(&shelf, "shelf_deploy.yaml", &stock_of(2)),
+            Err(vec![
+                "the member `stock` holds 2 sessions (`sessions`), and the pool keys its \
+                 sessions by nothing (`key_from: none`), so it keeps one"
+                    .to_string()
+            ])
+        );
+        assert_eq!(
+            families_read(&shelf, "shelf_deploy.yaml", &stock_of(1)),
+            Ok(vec![(None, None), (None, Some("session of the pool"))])
+        );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S2 to S5: a family is a
+    /// copy of the member's module for each session, dormant until an event
+    /// opens it at the least dormant index; a pool keyed by the client gives
+    /// each event to the session of the machine that sent it, and each
+    /// session sends on a wire of its own. Turns red if a copy is
+    /// instantiated under another module or over another copy's variables,
+    /// a dormant copy steps, an event is given to a session of another key,
+    /// a session's sends share a wire with another's, the search goes on
+    /// past the sessions the product holds, or the account of a run names a
+    /// session otherwise.
+    #[test]
+    fn a_pool_is_a_family_of_copies_each_given_the_events_of_its_key() {
+        let mut documents = holders("holders_exploration.scxml");
+        documents.members[2].family = Some(Family {
+            sessions: 2,
+            keyed: Keyed::Client,
+        });
+        let product = write(&documents).expect("a product");
+        assert_eq!(
+            product.sessions,
+            ["first", "second", "ledger[1]", "ledger[2]"]
+        );
+        assert_eq!(
+            product.legend(),
+            "the machines of the product: m1 is `first`, m2 is `second`, m3 is `ledger[1]`, \
+             m4 is `ledger[2]`"
+        );
+        let wire = |from: usize, to: usize, ordered: bool| Wire {
+            from,
+            to,
+            ordered,
+            durable: false,
+        };
+        assert_eq!(
+            product.wires,
+            [
+                wire(0, 2, true),
+                wire(1, 2, false),
+                wire(2, 0, false),
+                wire(2, 1, false),
+                wire(3, 0, false),
+                wire(3, 1, false)
+            ]
+        );
+        let text = &product.text;
+        for expected in [
+            "M3 == INSTANCE holders_ledgerMember3Properties WITH\n",
+            "M4 == INSTANCE holders_ledgerMember3Properties WITH\n",
+            "VARIABLE spent\n",
+            "VARIABLE f3\n\nSessions3 == 1..2\n",
+            "Ended3(p_j) ==\n    CASE p_j = 1 -> (m3_phase = \"end\")\n      [] p_j = 2 -> \
+             (m4_phase = \"end\")\n",
+            "Give3(p_j, p_e) ==\n    CASE p_j = 1 -> (M3!PArrive(p_e) /\\ UNCHANGED <<mvars4>>)\n      \
+             [] p_j = 2 -> (M4!PArrive(p_e) /\\ UNCHANGED <<mvars3>>)\n",
+            "THEN /\\ f3' = [f3 EXCEPT ![Least3] = <<p_k>>]\n",
+            "ELSE /\\ spent' = TRUE\n         /\\ UNCHANGED <<f3, mvars3, mvars4>>\n",
+            "Step3 ==\n    /\\ ~cut\n    /\\ ~spent\n    /\\ f3[1] # <<>>\n",
+            "Step4 ==\n    /\\ ~cut\n    /\\ ~spent\n    /\\ f3[2] # <<>>\n",
+            "![\"ledger[1]->first\"] = @ \\o SentTo(m3_told'.called, \"#first\")",
+            "![\"ledger[2]->first\"] = @ \\o SentTo(m4_told'.called, \"#first\")",
+            "Deliver1toFamily3 ==\n",
+            "/\\ Into3(Carried(wires[\"first->ledger\"][p_i]), \"first\")\n",
+            "/\\ Into3(Carried(wires[\"second->ledger\"][p_i]), \"second\")\n",
+            "Deliver4to2 ==\n",
+            "/\\ f3 = [p_j \\in Sessions3 |-> <<>>]\n    /\\ spent = FALSE\n",
+            "WithinSessions == ~spent\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        assert!(!text.contains("Deliver1to3 =="), "{text}");
+        // The ledger's environment gives it nothing in the product.
+        assert!(!text.contains("ArriveFamily3 =="), "{text}");
+        assert!(
+            product
+                .counted
+                .iter()
+                .any(|counted| counted.invariant == "WithinSessions"
+                    && counted.bound == "the most sessions a pool holds (`ledger`: 2)"),
+            "{:?}",
+            product.counted
+        );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S6: a guarantee that reads
+    /// a family is stated of each of its sessions, as their conjunction, and
+    /// a possibility as their disjunction; each statement reads the one
+    /// session's record alone. Turns red if a session goes unstated, a
+    /// statement reads another session's record, or a possibility must hold
+    /// of every session at once.
+    #[test]
+    fn a_guarantee_that_reads_a_family_is_stated_of_each_session() {
+        let mut documents = judged_by(
+            r#"<sce:guarantee>
+                <sce:always req="HOLDERS-1" cond="ledger.held"/>
+                <sce:possible req="HOLDERS-2" cond="ledger.held"/>
+            </sce:guarantee>"#,
+        );
+        documents.members[2].family = Some(Family {
+            sessions: 2,
+            keyed: Keyed::Client,
+        });
+        let product = write(&documents).expect("a product");
+        let text = &product.text;
+        for expected in [
+            "\\* HOLDERS-1\nGuarantee1 ==\n    ((m3_obs.made) => (m3_obs.data.held)) /\\ \
+             ((m4_obs.made) => (m4_obs.data.held))\n\n",
+            "Guarantee1Stronger1 ==\n    ((m3_obs.made) => (FALSE)) /\\ ((m4_obs.made) => \
+             (FALSE))\n\n",
+            "\\* HOLDERS-2\nGuarantee2 ==\n    (((m3_obs.made) /\\ (m3_obs.data.held))) \\/ \
+             (((m4_obs.made) /\\ (m4_obs.data.held)))\n\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S4 and S8: what a family
+    /// has no translation for yet is refused by name: a send to an open
+    /// machine, which names no instance; a journal kept by more than one
+    /// session; and a follower held as a family that reads no key from an
+    /// entry. Turns red if any of the three is judged as something it is
+    /// not.
+    #[test]
+    fn what_a_family_cannot_yet_be_given_is_refused_by_name() {
+        let mut opened = holders("holders_exploration.scxml");
+        opened.members[2].family = Some(Family {
+            sessions: 2,
+            keyed: Keyed::Opened,
+        });
+        let sent = |by: &str| {
+            format!(
+                "the member `{by}` sends `#ledger`, an open machine the product holds as a \
+                 family of instances, and names no instance of it: a send to an instance has \
+                 no translation until the instance route has (docs/adr/0214, the amendment of \
+                 2026-12-09, S4)"
+            )
+        };
+        assert_eq!(untranslated(&opened), [sent("first"), sent("second")]);
+
+        let mut kept = shelf("shelf_exploration.scxml");
+        kept.members[0].family = Some(Family {
+            sessions: 2,
+            keyed: Keyed::Client,
+        });
+        assert_eq!(
+            untranslated(&kept),
+            [
+                "the member `tally` follows the journal of `stock`, which the product holds as a \
+                 family of more than one session, each keeping a journal of its own: this has no \
+                 translation until the product instantiates JournalService with a stream for \
+                 each session (docs/adr/0214, the amendment of 2026-12-09, S8)"
+            ]
+        );
+
+        let mut unkeyed = shelf("shelf_exploration.scxml");
+        unkeyed.members[1].family = Some(Family {
+            sessions: 2,
+            keyed: Keyed::Client,
+        });
+        assert_eq!(
+            untranslated(&unkeyed),
+            [
+                "the member `tally` follows the journal of `stock` and is held as a family of \
+                 sessions that reads no key from an entry's data: an entry finds the session of \
+                 its key only in a pool keyed by a field of it (`sessions.key_from: \
+                 data.<field>`) (docs/adr/0214, the amendment of 2026-12-09, S8)"
+            ]
+        );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S4 and S8: a pool keyed by
+    /// a field reads each event's key from that field, so a follower of a
+    /// journal held as such a family takes each entry into the session of
+    /// its key; an event that carries no such field is a problem of the
+    /// declaration. Turns red if a key is read from another field or of an
+    /// event that does not carry it, an entry is given to a session without
+    /// its key, or an event with no key is taken.
+    #[test]
+    fn a_pool_keyed_by_a_field_takes_each_entry_into_the_session_of_its_key() {
+        let mut keyed = shelf("shelf_exploration.scxml");
+        keyed.members[1].family = Some(Family {
+            sessions: 2,
+            keyed: Keyed::Field("item".to_string()),
+        });
+        let product = write(&keyed).expect("a product");
+        assert_eq!(product.sessions, ["stock", "tally[1]", "tally[2]"]);
+        let text = &product.text;
+        for expected in [
+            "Key2(p_e) ==\n    CASE VariantTag(p_e) = \"Ev_shelf_2eadded\" -> \
+             VariantGetUnsafe(\"Ev_shelf_2eadded\", p_e).item\n      [] ",
+            "VariantTag(p_e) = \"Ev_shelf_2evoided\" -> VariantGetUnsafe(\"Ev_shelf_2evoided\", \
+             p_e).item\n\n",
+            "TakeFamily2of1 ==\n",
+            "/\\ Into2(Carried(Head(j1_carried)), Key2(Carried(Head(j1_carried))))\n",
+            "Deliver2to1 ==\n",
+            "Deliver3to1 ==\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+
+        let mut unkeyed = shelf("shelf_exploration.scxml");
+        unkeyed.members[1].family = Some(Family {
+            sessions: 2,
+            keyed: Keyed::Field("shelf".to_string()),
+        });
+        let problems = undeclared(&unkeyed);
+        let events: Vec<&str> = problems
+            .iter()
+            .filter_map(|problem| problem.strip_prefix("the event `"))
+            .filter_map(|rest| rest.split('`').next())
+            .collect();
+        assert_eq!(
+            events,
+            ["shelf.added", "shelf.removed", "shelf.voided"],
+            "{problems:?}"
+        );
+        assert!(
+            problems
+                .iter()
+                .all(|problem| problem.contains("by the field `shelf` of an event's data")),
+            "{problems:?}"
         );
     }
 }
