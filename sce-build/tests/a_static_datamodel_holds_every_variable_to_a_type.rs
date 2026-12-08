@@ -6664,10 +6664,15 @@ fn every_scenario_is_replayed_on_every_backend_that_lowers_its_machine() {
             .iter()
             .map(|(name, text)| (name.as_str(), text.as_str()))
             .collect();
+        // Each asked with what it needs to read the machine's imports
+        // (`check_in`): Go asked with no module path is refused for the path,
+        // whatever the machine holds, and would be read as a backend that does
+        // not lower it, so its driver would be held to no scenario of a machine
+        // that imports a document which imports another.
         let lowering: Vec<&str> = Language::ALL
             .iter()
             .map(|language| language.canonical_name())
-            .filter(|lang| run_beside(&["check", "-l", lang], &document, &siblings).0)
+            .filter(|lang| check_in(lang, &document, &siblings).0)
             .collect();
         // The Interpreter is no language `check` names, and it finds the scenarios
         // by scanning this directory (`AStaticDatamodelRunsLoweredUnderTheInterpreter
