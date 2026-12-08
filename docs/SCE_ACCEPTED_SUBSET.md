@@ -2096,7 +2096,9 @@ know" are different facts: the catch-all `<sce:default>` keeps the
 second, and a frame of a left-out arm is refused rather than read as the
 catch-all's body, which would misread it without an error (a
 `<sce:flag value=...>` constant is the value a body's `Default` holds and
-is not checked on decode). Because the refusal keeps the decode total, a
+is not checked on decode; a constant every frame holds, which a decode
+refuses any other value of, is `fixed`, SCE_FORGE.md §4.6 and
+docs/adr/0100 §3). Because the refusal keeps the decode total, a
 gated arm needs no catch-all.
 
 ```xml

@@ -396,6 +396,19 @@ value either, each for the reason the list gives.
   element: `codec/constraint-on-derived-element`, judged where the chain imports its entry codec, as the chain's
   continuation flag is.
 
+Amended 2026-12-08, decided while building the C11 step:
+
+- The C11 backend prints a fixed value in a codec it prints from its plan (ADR 0081), where a derived element is a
+  local of the encode and of the decode and no member of the struct. A codec whose plan holds a form the printer does
+  not lower keeps the template's encode (ADR 0081 §6), which reads every field off a member; such a codec that fixes a
+  value is refused by name, the element and the form named, until the printer lowers the form.
+- A field of an enum the document fixes is read and written as the enum's carrier and compared by its number, on C11
+  as on Rust: a number no variant declares is `FixedValueMismatch`, and the codec's header calls no conversion of the
+  enum for it.
+- A C11 value whose every field the document fixes declares the one member a value of no field declares (`char
+  _reserved`), since C11 admits no struct of no member; its decode reads the frame and holds it to each value.
+- The C status is `SCE_FORGE_CODEC_FIXED_VALUE_MISMATCH`, 28, after `SCE_FORGE_CODEC_INCONSISTENT_SOURCE`.
+
 A fixed byte string (Kaitai's `contents:`) is not decided here; no consumer needs one.
 
 ### 4. A chain that may be empty at the end of its scope (L4)
@@ -641,6 +654,14 @@ covered flag) with the retired one, the part of `codec_constraints.rs` that stat
 the plan's covered and dispatched bits, the fixtures `codec_variant_tag_except.scxml` (§1.5 without its refusals) and
 `codec_variant_dispatch_at_arm.scxml` with their byte cases, and Rust. Every other backend refuses both by name. The
 steps below then land the rest as written, each of them extending what the series built and not building it again.
+
+Amended 2026-12-08: §3 lands as a series of its own, as §1.1 and §1.2 did, since a consumer's frames hold constants
+its decode must hold them to. That series is steps 2 to 5 and 7 below restricted to `fixed`: its grammar and
+validators with the xsd and the AST, the model, the roles and the plan's derivation of a fixed element, the fixtures
+`codec_fixed.scxml`, `codec_fixed_other.scxml`, `codec_fixed_parent.scxml`, `codec_fixed_sync.scxml` and
+`codec_fixed_tagged.scxml` with their byte cases and reject vectors, `FixedValueMismatch` on the Rust and the C
+runtime, and the Rust and C11 printers. C++, Go, Kotlin, Python and Swift refuse a codec that fixes a value by name
+until their steps, and their runtimes declare the error then.
 
 1. **The predicate formula and wide flag inputs.** The model's predicate becomes a tree; the parser, the co-gating
    rule, `codec/predicate-operand-width`, the flag-input width and binding; the xsd, the AST (the predicate tree),
