@@ -2539,6 +2539,8 @@ func (p *RecordListParentPolicy) TracesEventData(event RecordListParentEvent) bo
 		return true
 	case RecordListParentEventRecordListPending:
 		return true
+	case RecordListParentEventRecordListRefused:
+		return true
 	case RecordListParentEventRecordListRegister:
 		return true
 	case RecordListParentEventRecordListRetire:
@@ -2548,6 +2550,8 @@ func (p *RecordListParentPolicy) TracesEventData(event RecordListParentEvent) bo
 	case RecordListParentEventRecordListRoom:
 		return true
 	case RecordListParentEventRecordListValue:
+		return true
+	case RecordListParentEventRecordListVerdict:
 		return true
 	case RecordListParentEventRecordListWithdraw:
 		return true

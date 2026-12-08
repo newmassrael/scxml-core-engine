@@ -1127,11 +1127,11 @@ impl RequestLifeObserve for Engine<RequestLifePolicy> {
         RequestLifeSnapshot {
             configuration: self.get_active_states(),
             data: RequestLifeData {
-                holder: policy.holder.clone(),
-                attempt: policy.attempt,
-                expires_at: policy.expires_at,
-                outcome: policy.outcome.clone(),
-                verdict: policy.verdict,
+                holder: policy.v_holder.clone(),
+                attempt: policy.v_attempt,
+                expires_at: policy.v_expires_at,
+                outcome: policy.v_outcome.clone(),
+                verdict: policy.v_verdict,
             },
             truncated: self.last_macrostep_truncated(),
         }
@@ -1334,23 +1334,23 @@ impl RequestLifePolicy {
         vec![
             (
                 "holder".to_string(),
-                ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.holder),
+                ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.v_holder),
             ),
             (
                 "attempt".to_string(),
-                ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.attempt),
+                ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.v_attempt),
             ),
             (
                 "expiresAt".to_string(),
-                ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.expires_at),
+                ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.v_expires_at),
             ),
             (
                 "outcome".to_string(),
-                ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.outcome),
+                ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.v_outcome),
             ),
             (
                 "verdict".to_string(),
-                ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.verdict),
+                ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.v_verdict),
             ),
         ]
     }
@@ -1465,27 +1465,27 @@ impl RequestLifePersist for Engine<RequestLifePolicy> {
                     init,
                     |policy| -> Result<(), ::sce_rust_runtime::saved_state::StateRefusal> {
                         ::sce_rust_runtime::saved_state::SavedValue::read_into(
-                            &mut policy.holder,
+                            &mut policy.v_holder,
                             saved.variable("holder")?,
                             "holder",
                         )?;
                         ::sce_rust_runtime::saved_state::SavedValue::read_into(
-                            &mut policy.attempt,
+                            &mut policy.v_attempt,
                             saved.variable("attempt")?,
                             "attempt",
                         )?;
                         ::sce_rust_runtime::saved_state::SavedValue::read_into(
-                            &mut policy.expires_at,
+                            &mut policy.v_expires_at,
                             saved.variable("expiresAt")?,
                             "expiresAt",
                         )?;
                         ::sce_rust_runtime::saved_state::SavedValue::read_into(
-                            &mut policy.outcome,
+                            &mut policy.v_outcome,
                             saved.variable("outcome")?,
                             "outcome",
                         )?;
                         ::sce_rust_runtime::saved_state::SavedValue::read_into(
-                            &mut policy.verdict,
+                            &mut policy.v_verdict,
                             saved.variable("verdict")?,
                             "verdict",
                         )?;
@@ -1557,15 +1557,15 @@ pub struct RequestLifeInvokeParams {
 
 pub struct RequestLifePolicy {
     /// W3C SCXML 5.2: the `holder` datamodel variable, published (`sce:direction="out"`).
-    holder: ::sce_rust_runtime::portable::SceString<64, SceStorage>,
+    v_holder: ::sce_rust_runtime::portable::SceString<64, SceStorage>,
     /// W3C SCXML 5.2: the `attempt` datamodel variable, published (`sce:direction="out"`).
-    attempt: u32,
+    v_attempt: u32,
     /// W3C SCXML 5.2: the `expiresAt` datamodel variable, published (`sce:direction="out"`).
-    expires_at: u64,
+    v_expires_at: u64,
     /// W3C SCXML 5.2: the `outcome` datamodel variable, published (`sce:direction="out"`).
-    outcome: ::sce_rust_runtime::portable::SceString<64, SceStorage>,
+    v_outcome: ::sce_rust_runtime::portable::SceString<64, SceStorage>,
     /// W3C SCXML 5.2: the `verdict` datamodel variable, published (`sce:direction="out"`).
-    verdict: RequestLifeVerdictEnum,
+    v_verdict: RequestLifeVerdictEnum,
     // W3C SCXML 5.10: the session's id (script engine, invoke tracking, the
     // saved state), bound when the machine is built and never empty
     // (docs/adr/0045): drawn, given by the host, or given by the parent.
@@ -1581,8 +1581,6 @@ pub struct RequestLifePolicy {
     // under no_std, so a machine is never instantiated as a child and this
     // identity is dead. Mirrors the `parent_external_queue` / `invoke` module gate.
     pub invoke_id: String,
-    // W3C SCXML 6.5: Child session ID for finalize origin matching.
-    pub child_session_id: String,
     // W3C SCXML C.1: the id of the session that invoked this one, whose
     // published location reaches it as `#_parent` does (docs/adr/0090);
     // empty for a session its host started.
@@ -1599,20 +1597,24 @@ impl RequestLifePolicy {
         // policy and aligned for it; each field is written exactly once, through
         // its own address, so no reference to memory not yet written is formed.
         unsafe {
-            ::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).holder), || {
-                ::sce_rust_runtime::portable::sce_text!(64, SceStorage, "")
-            });
-            ::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).attempt), || 0);
             ::sce_rust_runtime::place::put(
-                ::core::ptr::addr_of_mut!((*sce_policy).expires_at),
-                || 0,
-            );
-            ::sce_rust_runtime::place::put(
-                ::core::ptr::addr_of_mut!((*sce_policy).outcome),
+                ::core::ptr::addr_of_mut!((*sce_policy).v_holder),
                 || ::sce_rust_runtime::portable::sce_text!(64, SceStorage, ""),
             );
             ::sce_rust_runtime::place::put(
-                ::core::ptr::addr_of_mut!((*sce_policy).verdict),
+                ::core::ptr::addr_of_mut!((*sce_policy).v_attempt),
+                || 0,
+            );
+            ::sce_rust_runtime::place::put(
+                ::core::ptr::addr_of_mut!((*sce_policy).v_expires_at),
+                || 0,
+            );
+            ::sce_rust_runtime::place::put(
+                ::core::ptr::addr_of_mut!((*sce_policy).v_outcome),
+                || ::sce_rust_runtime::portable::sce_text!(64, SceStorage, ""),
+            );
+            ::sce_rust_runtime::place::put(
+                ::core::ptr::addr_of_mut!((*sce_policy).v_verdict),
                 || RequestLifeVerdictEnum::Unanswered,
             );
             ::sce_rust_runtime::place::put(
@@ -1631,34 +1633,27 @@ impl RequestLifePolicy {
             );
 
             ::sce_rust_runtime::place::put(
-                ::core::ptr::addr_of_mut!((*sce_policy).child_session_id),
-                || String::new(),
-            );
-
-            ::sce_rust_runtime::place::put(
                 ::core::ptr::addr_of_mut!((*sce_policy).parent_session_id),
                 || String::new(),
             );
         }
         let _every_field_is_listed = |sce_policy: &Self| {
             let Self {
-                holder: _,
+                v_holder: _,
 
-                attempt: _,
+                v_attempt: _,
 
-                expires_at: _,
+                v_expires_at: _,
 
-                outcome: _,
+                v_outcome: _,
 
-                verdict: _,
+                v_verdict: _,
 
                 session_id: _,
 
                 parent_external_queue: _,
 
                 invoke_id: _,
-
-                child_session_id: _,
 
                 parent_session_id: _,
             } = sce_policy;
@@ -1771,53 +1766,55 @@ impl RequestLifePolicy {
     /// that a variable declared after it whose initial value reads it reads the
     /// handed value (docs/adr/0098). Called before it initializes.
     pub fn accept_params(&mut self, handed: RequestLifeInvokeParams) {
-        self.holder = match handed.holder {
+        self.v_holder = match handed.holder {
             Some(value) => value,
             None => ::sce_rust_runtime::portable::sce_text!(64, SceStorage, ""),
         };
-        self.attempt = match handed.attempt {
+        self.v_attempt = match handed.attempt {
             Some(value) => value,
             None => 0,
         };
-        self.expires_at = match handed.expires_at {
+        self.v_expires_at = match handed.expires_at {
             Some(value) => value,
             None => 0,
         };
-        self.outcome = match handed.outcome {
+        self.v_outcome = match handed.outcome {
             Some(value) => value,
             None => ::sce_rust_runtime::portable::sce_text!(64, SceStorage, ""),
         };
-        ::sce_rust_runtime::place::assign(&mut self.verdict, || RequestLifeVerdictEnum::Unanswered);
+        ::sce_rust_runtime::place::assign(&mut self.v_verdict, || {
+            RequestLifeVerdictEnum::Unanswered
+        });
     }
 
     /// W3C SCXML 5.2: what the published `holder` datamodel variable
     /// holds now. Only the machine writes it.
     pub fn holder(&self) -> &str {
-        &self.holder
+        &self.v_holder
     }
 
     /// W3C SCXML 5.2: what the published `attempt` datamodel variable
     /// holds now. Only the machine writes it.
     pub fn attempt(&self) -> u32 {
-        self.attempt
+        self.v_attempt
     }
 
     /// W3C SCXML 5.2: what the published `expiresAt` datamodel variable
     /// holds now. Only the machine writes it.
     pub fn expires_at(&self) -> u64 {
-        self.expires_at
+        self.v_expires_at
     }
 
     /// W3C SCXML 5.2: what the published `outcome` datamodel variable
     /// holds now. Only the machine writes it.
     pub fn outcome(&self) -> &str {
-        &self.outcome
+        &self.v_outcome
     }
 
     /// W3C SCXML 5.2: what the published `verdict` datamodel variable
     /// holds now. Only the machine writes it.
     pub fn verdict(&self) -> RequestLifeVerdictEnum {
-        self.verdict
+        self.v_verdict
     }
 }
 
@@ -2342,33 +2339,33 @@ impl StatePolicy for RequestLifePolicy {
         match transition.0 {
             // completed, transition 0
             31 => {
-                matches!(sce_event_data, RequestLifeEventData::Publish(ev) if ev.holder == self.holder && ev.attempt == self.attempt && ev.bundle == self.outcome)
+                matches!(sce_event_data, RequestLifeEventData::Publish(ev) if ev.holder == self.v_holder && ev.attempt == self.v_attempt && ev.bundle == self.v_outcome)
             }
             // failed, transition 0
             32 => {
-                matches!(sce_event_data, RequestLifeEventData::Fail(ev) if ev.holder == self.holder && ev.attempt == self.attempt)
+                matches!(sce_event_data, RequestLifeEventData::Fail(ev) if ev.holder == self.v_holder && ev.attempt == self.v_attempt)
             }
             // interrupted, transition 0
             21 => {
-                matches!(sce_event_data, RequestLifeEventData::Heartbeat(ev) if ev.holder == self.holder && ev.attempt == self.attempt)
+                matches!(sce_event_data, RequestLifeEventData::Heartbeat(ev) if ev.holder == self.v_holder && ev.attempt == self.v_attempt)
             }
             // interrupted, transition 1
             22 => {
-                matches!(sce_event_data, RequestLifeEventData::Publish(ev) if ev.holder == self.holder && ev.attempt == self.attempt)
+                matches!(sce_event_data, RequestLifeEventData::Publish(ev) if ev.holder == self.v_holder && ev.attempt == self.v_attempt)
             }
             // interrupted, transition 2
             23 => {
-                matches!(sce_event_data, RequestLifeEventData::Fail(ev) if ev.holder == self.holder && ev.attempt == self.attempt)
+                matches!(sce_event_data, RequestLifeEventData::Fail(ev) if ev.holder == self.v_holder && ev.attempt == self.v_attempt)
             }
             // interrupted, transition 3
             24 => {
-                matches!(sce_event_data, RequestLifeEventData::Write(ev) if ev.holder == self.holder && ev.attempt == self.attempt)
+                matches!(sce_event_data, RequestLifeEventData::Write(ev) if ev.holder == self.v_holder && ev.attempt == self.v_attempt)
             }
             // request, transition 0
             0 => matches!(sce_event_data, RequestLifeEventData::Claim(ev) if !ev.offeredMatches),
             // request, transition 1
             1 => {
-                matches!(sce_event_data, RequestLifeEventData::Claim(ev) if !ev.laneOpen && (engine.is_active(RequestLifeState::Queued) || engine.is_active(RequestLifeState::Interrupted) && ev.resume || engine.is_active(RequestLifeState::Running) && self.expires_at <= ev.now && ev.resume))
+                matches!(sce_event_data, RequestLifeEventData::Claim(ev) if !ev.laneOpen && (engine.is_active(RequestLifeState::Queued) || engine.is_active(RequestLifeState::Interrupted) && ev.resume || engine.is_active(RequestLifeState::Running) && self.v_expires_at <= ev.now && ev.resume))
             }
             // request, transition 2
             2 => engine.is_active(RequestLifeState::Queued),
@@ -2380,33 +2377,33 @@ impl StatePolicy for RequestLifePolicy {
             4 => engine.is_active(RequestLifeState::Interrupted),
             // request, transition 5
             5 => {
-                matches!(sce_event_data, RequestLifeEventData::Claim(ev) if engine.is_active(RequestLifeState::Running) && self.expires_at <= ev.now && ev.resume)
+                matches!(sce_event_data, RequestLifeEventData::Claim(ev) if engine.is_active(RequestLifeState::Running) && self.v_expires_at <= ev.now && ev.resume)
             }
             // request, transition 6
             6 => {
-                matches!(sce_event_data, RequestLifeEventData::Claim(ev) if engine.is_active(RequestLifeState::Running) && self.expires_at <= ev.now)
+                matches!(sce_event_data, RequestLifeEventData::Claim(ev) if engine.is_active(RequestLifeState::Running) && self.v_expires_at <= ev.now)
             }
             // request, transition 7
             7 => engine.is_active(RequestLifeState::Running),
             // running, transition 0
             16 => {
-                matches!(sce_event_data, RequestLifeEventData::Heartbeat(ev) if ev.holder == self.holder && ev.attempt == self.attempt)
+                matches!(sce_event_data, RequestLifeEventData::Heartbeat(ev) if ev.holder == self.v_holder && ev.attempt == self.v_attempt)
             }
             // running, transition 1
             17 => {
-                matches!(sce_event_data, RequestLifeEventData::Publish(ev) if ev.holder == self.holder && ev.attempt == self.attempt)
+                matches!(sce_event_data, RequestLifeEventData::Publish(ev) if ev.holder == self.v_holder && ev.attempt == self.v_attempt)
             }
             // running, transition 2
             18 => {
-                matches!(sce_event_data, RequestLifeEventData::Fail(ev) if ev.holder == self.holder && ev.attempt == self.attempt)
+                matches!(sce_event_data, RequestLifeEventData::Fail(ev) if ev.holder == self.v_holder && ev.attempt == self.v_attempt)
             }
             // running, transition 3
             19 => {
-                matches!(sce_event_data, RequestLifeEventData::Write(ev) if ev.holder == self.holder && ev.attempt == self.attempt)
+                matches!(sce_event_data, RequestLifeEventData::Write(ev) if ev.holder == self.v_holder && ev.attempt == self.v_attempt)
             }
             // running, transition 4
             20 => {
-                matches!(sce_event_data, RequestLifeEventData::Normalize(ev) if self.expires_at <= ev.now)
+                matches!(sce_event_data, RequestLifeEventData::Normalize(ev) if self.v_expires_at <= ev.now)
             }
             _ => true,
         }
@@ -2554,7 +2551,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ok;
+            self.v_verdict = RequestLifeVerdictEnum::Ok;
         }
     }
 
@@ -2571,7 +2568,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ok;
+            self.v_verdict = RequestLifeVerdictEnum::Ok;
         }
     }
 
@@ -2588,7 +2585,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ended;
+            self.v_verdict = RequestLifeVerdictEnum::Ended;
         }
     }
 
@@ -2605,7 +2602,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ended;
+            self.v_verdict = RequestLifeVerdictEnum::Ended;
         }
     }
 
@@ -2622,7 +2619,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ended;
+            self.v_verdict = RequestLifeVerdictEnum::Ended;
         }
     }
 
@@ -2639,7 +2636,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ended;
+            self.v_verdict = RequestLifeVerdictEnum::Ended;
         }
     }
 
@@ -2656,7 +2653,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ended;
+            self.v_verdict = RequestLifeVerdictEnum::Ended;
         }
     }
 
@@ -2673,7 +2670,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Nothing;
+            self.v_verdict = RequestLifeVerdictEnum::Nothing;
         }
     }
 
@@ -2690,7 +2687,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ok;
+            self.v_verdict = RequestLifeVerdictEnum::Ok;
         }
     }
 
@@ -2713,7 +2710,7 @@ impl RequestLifePolicy {
             // W3C SCXML 5.3: <assign location="expiresAt">
             let sce_failed =
                 match (|| -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
-                    self.expires_at = sce_forge_runtime::algorithm::add::<u64>(ev.now, ev.ttl)?;
+                    self.v_expires_at = sce_forge_runtime::algorithm::add::<u64>(ev.now, ev.ttl)?;
                     Ok(())
                 })() {
                     Ok(()) => false,
@@ -2724,7 +2721,7 @@ impl RequestLifePolicy {
             }
 
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ok;
+            self.v_verdict = RequestLifeVerdictEnum::Ok;
         }
     }
 
@@ -2745,12 +2742,12 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="outcome">
-            self.outcome = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<64>(
+            self.v_outcome = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<64>(
                 &&ev.bundle[..],
             );
 
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ok;
+            self.v_verdict = RequestLifeVerdictEnum::Ok;
         }
     }
 
@@ -2767,7 +2764,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ok;
+            self.v_verdict = RequestLifeVerdictEnum::Ok;
         }
     }
 
@@ -2784,7 +2781,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ok;
+            self.v_verdict = RequestLifeVerdictEnum::Ok;
         }
     }
 
@@ -2801,7 +2798,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::NotHolder;
+            self.v_verdict = RequestLifeVerdictEnum::NotHolder;
         }
     }
 
@@ -2818,7 +2815,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::NotHolder;
+            self.v_verdict = RequestLifeVerdictEnum::NotHolder;
         }
     }
 
@@ -2835,7 +2832,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::NotHolder;
+            self.v_verdict = RequestLifeVerdictEnum::NotHolder;
         }
     }
 
@@ -2852,7 +2849,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::NotHolder;
+            self.v_verdict = RequestLifeVerdictEnum::NotHolder;
         }
     }
 
@@ -2869,7 +2866,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ok;
+            self.v_verdict = RequestLifeVerdictEnum::Ok;
         }
     }
 
@@ -2886,7 +2883,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ok;
+            self.v_verdict = RequestLifeVerdictEnum::Ok;
         }
     }
 
@@ -2903,7 +2900,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::WrongConnection;
+            self.v_verdict = RequestLifeVerdictEnum::WrongConnection;
         }
     }
 
@@ -2920,7 +2917,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::LaneFull;
+            self.v_verdict = RequestLifeVerdictEnum::LaneFull;
         }
     }
 
@@ -2941,14 +2938,14 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="holder">
-            self.holder = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<64>(
+            self.v_holder = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<64>(
                 &&ev.holder[..],
             );
 
             // W3C SCXML 5.3: <assign location="attempt">
             let sce_failed =
                 match (|| -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
-                    self.attempt = sce_forge_runtime::algorithm::add::<u32>(self.attempt, 1)?;
+                    self.v_attempt = sce_forge_runtime::algorithm::add::<u32>(self.v_attempt, 1)?;
                     Ok(())
                 })() {
                     Ok(()) => false,
@@ -2961,7 +2958,7 @@ impl RequestLifePolicy {
             // W3C SCXML 5.3: <assign location="expiresAt">
             let sce_failed =
                 match (|| -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
-                    self.expires_at = sce_forge_runtime::algorithm::add::<u64>(ev.now, ev.ttl)?;
+                    self.v_expires_at = sce_forge_runtime::algorithm::add::<u64>(ev.now, ev.ttl)?;
                     Ok(())
                 })() {
                     Ok(()) => false,
@@ -2972,7 +2969,7 @@ impl RequestLifePolicy {
             }
 
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ok;
+            self.v_verdict = RequestLifeVerdictEnum::Ok;
         }
     }
 
@@ -2993,14 +2990,14 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="holder">
-            self.holder = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<64>(
+            self.v_holder = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<64>(
                 &&ev.holder[..],
             );
 
             // W3C SCXML 5.3: <assign location="attempt">
             let sce_failed =
                 match (|| -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
-                    self.attempt = sce_forge_runtime::algorithm::add::<u32>(self.attempt, 1)?;
+                    self.v_attempt = sce_forge_runtime::algorithm::add::<u32>(self.v_attempt, 1)?;
                     Ok(())
                 })() {
                     Ok(()) => false,
@@ -3013,7 +3010,7 @@ impl RequestLifePolicy {
             // W3C SCXML 5.3: <assign location="expiresAt">
             let sce_failed =
                 match (|| -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
-                    self.expires_at = sce_forge_runtime::algorithm::add::<u64>(ev.now, ev.ttl)?;
+                    self.v_expires_at = sce_forge_runtime::algorithm::add::<u64>(ev.now, ev.ttl)?;
                     Ok(())
                 })() {
                     Ok(()) => false,
@@ -3024,7 +3021,7 @@ impl RequestLifePolicy {
             }
 
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ok;
+            self.v_verdict = RequestLifeVerdictEnum::Ok;
         }
     }
 
@@ -3041,7 +3038,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::NotResuming;
+            self.v_verdict = RequestLifeVerdictEnum::NotResuming;
         }
     }
 
@@ -3062,14 +3059,14 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="holder">
-            self.holder = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<64>(
+            self.v_holder = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<64>(
                 &&ev.holder[..],
             );
 
             // W3C SCXML 5.3: <assign location="attempt">
             let sce_failed =
                 match (|| -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
-                    self.attempt = sce_forge_runtime::algorithm::add::<u32>(self.attempt, 1)?;
+                    self.v_attempt = sce_forge_runtime::algorithm::add::<u32>(self.v_attempt, 1)?;
                     Ok(())
                 })() {
                     Ok(()) => false,
@@ -3082,7 +3079,7 @@ impl RequestLifePolicy {
             // W3C SCXML 5.3: <assign location="expiresAt">
             let sce_failed =
                 match (|| -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
-                    self.expires_at = sce_forge_runtime::algorithm::add::<u64>(ev.now, ev.ttl)?;
+                    self.v_expires_at = sce_forge_runtime::algorithm::add::<u64>(ev.now, ev.ttl)?;
                     Ok(())
                 })() {
                     Ok(()) => false,
@@ -3093,7 +3090,7 @@ impl RequestLifePolicy {
             }
 
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ok;
+            self.v_verdict = RequestLifeVerdictEnum::Ok;
         }
     }
 
@@ -3110,7 +3107,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::NotResuming;
+            self.v_verdict = RequestLifeVerdictEnum::NotResuming;
         }
     }
 
@@ -3127,7 +3124,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Held;
+            self.v_verdict = RequestLifeVerdictEnum::Held;
         }
     }
 
@@ -3144,7 +3141,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ended;
+            self.v_verdict = RequestLifeVerdictEnum::Ended;
         }
     }
 
@@ -3161,7 +3158,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Nothing;
+            self.v_verdict = RequestLifeVerdictEnum::Nothing;
         }
     }
 
@@ -3184,7 +3181,7 @@ impl RequestLifePolicy {
             // W3C SCXML 5.3: <assign location="expiresAt">
             let sce_failed =
                 match (|| -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
-                    self.expires_at = sce_forge_runtime::algorithm::add::<u64>(ev.now, ev.ttl)?;
+                    self.v_expires_at = sce_forge_runtime::algorithm::add::<u64>(ev.now, ev.ttl)?;
                     Ok(())
                 })() {
                     Ok(()) => false,
@@ -3195,7 +3192,7 @@ impl RequestLifePolicy {
             }
 
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ok;
+            self.v_verdict = RequestLifeVerdictEnum::Ok;
         }
     }
 
@@ -3216,12 +3213,12 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="outcome">
-            self.outcome = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<64>(
+            self.v_outcome = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<64>(
                 &&ev.bundle[..],
             );
 
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ok;
+            self.v_verdict = RequestLifeVerdictEnum::Ok;
         }
     }
 
@@ -3238,7 +3235,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ok;
+            self.v_verdict = RequestLifeVerdictEnum::Ok;
         }
     }
 
@@ -3255,7 +3252,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ok;
+            self.v_verdict = RequestLifeVerdictEnum::Ok;
         }
     }
 
@@ -3272,7 +3269,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = RequestLifeVerdictEnum::Ok;
+            self.v_verdict = RequestLifeVerdictEnum::Ok;
         }
     }
 }

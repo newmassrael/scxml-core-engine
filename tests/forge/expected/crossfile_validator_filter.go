@@ -19,7 +19,7 @@ type ValidationResult struct {
 // CrossfileValidatorFilter performs range, rate-of-change, and plausibility validation.
 type CrossfileValidatorFilter struct {
 	// Imported kinds (cross-file composition)
-	Smoother filter_low_pass.FilterLowPass
+	vSmoother filter_low_pass.FilterLowPass
 }
 
 // NewCrossfileValidatorFilter returns an initialized validator. Stateful imports
@@ -33,13 +33,18 @@ type CrossfileValidatorFilter struct {
 // this constructor existed.
 func NewCrossfileValidatorFilter() *CrossfileValidatorFilter {
 	return &CrossfileValidatorFilter{
-		Smoother: *filter_low_pass.NewFilterLowPass(),
+		vSmoother: *filter_low_pass.NewFilterLowPass(),
 	}
+}
+
+// Smoother answers the `smoother` the document imports, which the validator holds.
+func (sceSelf *CrossfileValidatorFilter) Smoother() *filter_low_pass.FilterLowPass {
+	return &sceSelf.vSmoother
 }
 
 // Validate checks all validation rules and returns the result.
 func (sceSelf *CrossfileValidatorFilter) Validate(rawSample float64, threshold float64) ValidationResult {
-	if !(sceSelf.Smoother.Update(rawSample) < threshold) {
+	if !(sceSelf.vSmoother.Update(rawSample) < threshold) {
 		return ValidationResult{Valid: false, Reason: "plausibility_failed"}
 	}
 	return ValidationResult{Valid: true, Reason: ""}

@@ -32,15 +32,15 @@ enum class Event {
 // ── Generated procedure state machine ───────────────────────────
 
 class ProcedureStartupCheck : ProcedureStateMachine<State, Event>() {
-    private var voltage: Float = 0.0f
-    private var temperature: Float = 0.0f
+    private var vVoltage: Float = 0.0f
+    private var vTemperature: Float = 0.0f
 
     fun setVoltage(value: Float) {
-        this.voltage = value
+        this.vVoltage = value
     }
 
     fun setTemperature(value: Float) {
-        this.temperature = value
+        this.vTemperature = value
     }
 
     override val noneEvent = Event.NONE
@@ -67,7 +67,7 @@ class ProcedureStartupCheck : ProcedureStateMachine<State, Event>() {
         when (state) {
             State.CheckVoltage -> {
                 if (event == Event.NONE) {
-                    if (voltage >= 11.5f && voltage <= 14.5f) return Triple(State.CheckTemp, 0, false)
+                    if (vVoltage >= 11.5f && vVoltage <= 14.5f) return Triple(State.CheckTemp, 0, false)
                 }
                 if (event == Event.NONE) {
                     return Triple(State.FailVoltage, 1, false)
@@ -75,7 +75,7 @@ class ProcedureStartupCheck : ProcedureStateMachine<State, Event>() {
             }
             State.CheckTemp -> {
                 if (event == Event.NONE) {
-                    if (temperature < 80.0f) return Triple(State.Success, 0, false)
+                    if (vTemperature < 80.0f) return Triple(State.Success, 0, false)
                 }
                 if (event == Event.NONE) {
                     return Triple(State.FailOvertemp, 1, false)

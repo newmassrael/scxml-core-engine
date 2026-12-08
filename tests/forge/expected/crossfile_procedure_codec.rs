@@ -62,10 +62,10 @@ type BoxedServiceHandler = Box<dyn Fn(&ProcedureServiceRequest) -> ProcedureServ
 // other items dead from the test binary's perspective.
 #[allow(dead_code)]
 pub struct CrossfileProcedureCodec {
-    ecu_addr: u32,
-    response: Vec<u8>,
+    v_ecu_addr: u32,
+    v_response: Vec<u8>,
     // Imported kinds (cross-file composition)
-    pub frame: CodecSimpleFrame,
+    v_frame: CodecSimpleFrame,
     service_handler: Option<BoxedServiceHandler>,
     done_data: BTreeMap<String, String>,
     pending_event_data: String,
@@ -80,9 +80,9 @@ pub struct CrossfileProcedureCodec {
 impl CrossfileProcedureCodec {
     pub fn new() -> Self {
         Self {
-            ecu_addr: 0,
-            response: Vec::new(),
-            frame: CodecSimpleFrame::new(),
+            v_ecu_addr: 0,
+            v_response: Vec::new(),
+            v_frame: CodecSimpleFrame::new(),
             service_handler: None,
             done_data: BTreeMap::new(),
             pending_event_data: String::new(),
@@ -97,7 +97,13 @@ impl CrossfileProcedureCodec {
     }
 
     pub fn set_ecu_addr(&mut self, value: u32) {
-        self.ecu_addr = value;
+        self.v_ecu_addr = value;
+    }
+
+    /// The `frame` the document imports, which the procedure holds.
+    #[allow(non_snake_case)]
+    pub fn frame(&mut self) -> &mut CodecSimpleFrame {
+        &mut self.v_frame
     }
 
     pub fn run_to_completion(&mut self) -> ProcedureRunResult {
@@ -148,8 +154,8 @@ impl ProcedurePolicy for CrossfileProcedureCodec {
                 let req = ProcedureServiceRequest {
                     service: "Diag".to_string(),
                     subfunc: None,
-                    addr: Some((self.ecu_addr).to_string()),
-                    payload: Some(self.frame.encode_to_vec()),
+                    addr: Some((self.v_ecu_addr).to_string()),
+                    payload: Some(self.v_frame.encode_to_vec()),
                 };
                 let resp = handler(&req);
                 let event = if resp.success { Event::Ok } else { Event::Fail };
@@ -189,7 +195,7 @@ impl ProcedurePolicy for CrossfileProcedureCodec {
                 if _scope_tmp.len() > 256 {
                     return Some(Event::ErrorExecution);
                 }
-                self.response = _scope_tmp;
+                self.v_response = _scope_tmp;
             }
         }
         None
@@ -206,10 +212,10 @@ impl ProcedurePolicy for CrossfileProcedureCodec {
 #[allow(dead_code)]
 pub fn execute(
     handler: impl Fn(&ProcedureServiceRequest) -> ProcedureServiceResponse + 'static,
-    ecu_addr: u32,
+    v_ecu_addr: u32,
 ) -> ProcedureRunResult {
     let mut sm = CrossfileProcedureCodec::new();
     sm.set_service_handler(handler);
-    sm.set_ecu_addr(ecu_addr);
+    sm.set_ecu_addr(v_ecu_addr);
     sm.run_to_completion()
 }

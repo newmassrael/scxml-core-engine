@@ -42,18 +42,18 @@ public final class CrossfileProcedureCodecMutate: ProcedureStateMachine {
     public var doneData: [String: String] = [:]
     public var pendingEventData = ""
 
-    private var msgId: UInt8 = 0
-    private var frame = CodecSimpleFrame()
+    private var vMsgId: UInt8 = 0
+    private var vFrame = CodecSimpleFrame()
 
-    /// The bytes `frame` writes, or `nil` when it refuses the values the procedure set.
+    /// The bytes `vFrame` writes, or `nil` when it refuses the values the procedure set.
     private func sceEncodeFrame() -> [UInt8]? {
-        encodeToBytes { try frame.encode(into: &$0) }
+        encodeToBytes { try vFrame.encode(into: &$0) }
     }
 
     public init() {}
 
     public func setMsgId(_ value: UInt8) {
-        self.msgId = value
+        self.vMsgId = value
     }
 
     public func initialState() -> State { .start }
@@ -109,7 +109,7 @@ public final class CrossfileProcedureCodecMutate: ProcedureStateMachine {
     public func executeTransitionActions(_ source: State, _ index: Int) -> Event? {
         if source == .start {
             if index == 0 {
-                frame.msgId = msgId
+                self.vFrame.msgId = vMsgId
             }
         }
         return nil
@@ -118,11 +118,11 @@ public final class CrossfileProcedureCodecMutate: ProcedureStateMachine {
     /// Runs a procedure over `serviceHandler` with the helpers and the inputs it names.
     public static func execute(
         _ serviceHandler: @escaping ProcedureServiceHandler,
-        _ msgId: UInt8
+        _ vMsgId: UInt8
     ) -> ProcedureRunResult {
         let sceMachine = CrossfileProcedureCodecMutate()
         sceMachine.serviceHandler = serviceHandler
-        sceMachine.setMsgId(msgId)
+        sceMachine.setMsgId(vMsgId)
         return sceMachine.runToCompletion()
     }
 }

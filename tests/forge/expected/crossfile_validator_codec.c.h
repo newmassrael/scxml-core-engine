@@ -24,13 +24,13 @@ typedef struct {
        map's `_st->{member}.{field}` expansion lands on a real slot and
        the C11 ImportLowering can prepend `&_st->{member}` for method
        dispatch (filter.update, future codec methods, ...). */
-    codec_simple_frame_t frame_;
+    codec_simple_frame_t v_frame;
 } crossfile_validator_codec_t;
 
 static inline crossfile_validator_codec_result_t crossfile_validator_codec_validate(crossfile_validator_codec_t *_st, uint8_t msg_id, uint16_t payload) {
     if (payload > 4095)
         return (crossfile_validator_codec_result_t){false, "payload_out_of_range"};
-    if (!(_st->frame_.msg_id == msg_id && _st->frame_.payload == payload))
+    if (!(_st->v_frame.msg_id == msg_id && _st->v_frame.payload == payload))
         return (crossfile_validator_codec_result_t){false, "plausibility_failed"};
     return (crossfile_validator_codec_result_t){true, ""};
 }

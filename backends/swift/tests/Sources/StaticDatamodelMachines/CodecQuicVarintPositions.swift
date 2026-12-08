@@ -211,7 +211,6 @@ public struct CodecQuicVarintPositions: Equatable, Sendable, CodecQuicVarintPosi
         var inner_piece = BytesSink()
         try CodecRepeatElem.encodeSource(source.inner, into: &inner_piece)
         let inner_bytes = inner_piece.bytes
-        if inner_bytes.count > 0xFFFFFFFF { throw CodecError.lengthOutOfRange }
         let inner_len_derived: UInt32 = UInt32(inner_bytes.count)
         if source.offset > 0x3FFFFFFFFFFFFFFF { throw CodecError.vleWidthOverflow }
         var frame: [UInt8] = []

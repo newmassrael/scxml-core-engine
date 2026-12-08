@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 9bebda41f4dba0fad90ba1c4263eb314bf0549e619f8bf197fb6238b5ff74af4
+// source-hash: ea60f4603695fbcea730564ebe3184bbf616df6653f92234b9eb563cbd10169c
 // source: ./
 
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
@@ -10756,7 +10756,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         let value = CodecEncodedLengthChecked(inner: CodecLengthShared(alpha: bound0, beta: bound1))
         var sink = BytesSink()
         try CodecEncodedLengthChecked.encodeSource(value, into: &sink)
-        let expected: [UInt8] = [0, 1, 0]
+        let expected: [UInt8] = [1, 0]
         #expect(sink.bytes == expected, "codec_encoded_length_checked source 0: the body of two empty byte strings is one byte long")
         var cursor = SceCursor(sink.bytes)
         let decoded = try CodecEncodedLengthChecked.decode(&cursor)
@@ -10769,7 +10769,7 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         let value = CodecEncodedLengthChecked(inner: CodecLengthShared(alpha: bound0, beta: bound1))
         var sink = BytesSink()
         try CodecEncodedLengthChecked.encodeSource(value, into: &sink)
-        let expected: [UInt8] = [0, 3, 1, 10, 11]
+        let expected: [UInt8] = [3, 1, 10, 11]
         #expect(sink.bytes == expected, "codec_encoded_length_checked source 1: the length is the count of the bytes the body encodes to")
         var cursor = SceCursor(sink.bytes)
         let decoded = try CodecEncodedLengthChecked.decode(&cursor)
@@ -10777,13 +10777,13 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(decoded.inner == value.inner, "codec_encoded_length_checked source 0: the decode presents another inner")
     }
     do {
-        let bound0 = try #require(BoundedBytes<CodecLengthShared.AlphaBound>([165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165]))
-        let bound1 = try #require(BoundedBytes<CodecLengthShared.BetaBound>([90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90]))
+        let bound0 = try #require(BoundedBytes<CodecLengthShared.AlphaBound>([165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165]))
+        let bound1 = try #require(BoundedBytes<CodecLengthShared.BetaBound>([90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90]))
         let value = CodecEncodedLengthChecked(inner: CodecLengthShared(alpha: bound0, beta: bound1))
         var sink = BytesSink()
         try CodecEncodedLengthChecked.encodeSource(value, into: &sink)
-        let expected: [UInt8] = [1, 1, 128, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90]
-        #expect(sink.bytes == expected, "codec_encoded_length_checked source 2: a body of 257 bytes: the length's high byte is set")
+        let expected: [UInt8] = [255, 127, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90]
+        #expect(sink.bytes == expected, "codec_encoded_length_checked source 2: a body of 255 bytes, the most the length's byte says")
         var cursor = SceCursor(sink.bytes)
         let decoded = try CodecEncodedLengthChecked.decode(&cursor)
         #expect(cursor.remaining == 0, "codec_encoded_length_checked source 2: the decode left bytes of the frame unread")
@@ -10799,6 +10799,16 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
             try CodecEncodedLengthChecked.encodeSource(value, into: &sink)
         }
         #expect(sink.bytes.isEmpty, "codec_encoded_length_checked refused 0: the encode wrote bytes before it refused")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecLengthShared.AlphaBound>([165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165, 165]))
+        let bound1 = try #require(BoundedBytes<CodecLengthShared.BetaBound>([90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90]))
+        let value = CodecEncodedLengthChecked(inner: CodecLengthShared(alpha: bound0, beta: bound1))
+        var sink = BytesSink()
+        #expect(throws: CodecError.lengthOutOfRange, "codec_encoded_length_checked refused 1: the encode did not answer length-out-of-range: a body of 257 bytes, past the 255 the length's byte says") {
+            try CodecEncodedLengthChecked.encodeSource(value, into: &sink)
+        }
+        #expect(sink.bytes.isEmpty, "codec_encoded_length_checked refused 1: the encode wrote bytes before it refused")
     }
 
 }
@@ -13664,6 +13674,292 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     }
 
 
+}
+
+// MARK: - codec: codec_fixed
+
+@Test func codecFixedMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecFixed.frameLength
+
+    do {
+        let value = CodecFixed(header: 20, payload: 5)
+        var sink = BytesSink()
+        try CodecFixed.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [20, 172, 2, 5]
+        #expect(sink.bytes == expected, "codec_fixed source 0: kind 0 and magic 0xA in the header, then version 300 as 0xAC 0x02")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecFixed.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_fixed source 0: the decode left bytes of the frame unread")
+        #expect(decoded.header == value.header, "codec_fixed source 0: the decode presents another header")
+        #expect(decoded.payload == value.payload, "codec_fixed source 1: the decode presents another payload")
+    }
+    do {
+        let value = CodecFixed(header: 52, payload: 255)
+        var sink = BytesSink()
+        try CodecFixed.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [52, 172, 2, 255]
+        #expect(sink.bytes == expected, "codec_fixed source 1: ack set beside the fixed bits of the header")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecFixed.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_fixed source 1: the decode left bytes of the frame unread")
+        #expect(decoded.header == value.header, "codec_fixed source 0: the decode presents another header")
+        #expect(decoded.payload == value.payload, "codec_fixed source 1: the decode presents another payload")
+    }
+
+
+    do {
+        var rejectCursor = SceCursor([22, 172, 2, 5])
+        #expect(throws: CodecError.fixedValueMismatch, "codec_fixed reject 0: header.magic reads 0xB, its lowest bit off the fixed 0xA") {
+            try CodecFixed.decode(&rejectCursor)
+        }
+        #expect(rejectCursor.remaining == 4, "codec_fixed reject 0: the refused decode moved the cursor")
+    }
+    do {
+        var rejectCursor = SceCursor([4, 172, 2, 5])
+        #expect(throws: CodecError.fixedValueMismatch, "codec_fixed reject 1: header.magic reads 0x2, its highest bit off the fixed 0xA") {
+            try CodecFixed.decode(&rejectCursor)
+        }
+        #expect(rejectCursor.remaining == 4, "codec_fixed reject 1: the refused decode moved the cursor")
+    }
+    do {
+        var rejectCursor = SceCursor([21, 172, 2, 5])
+        #expect(throws: CodecError.fixedValueMismatch, "codec_fixed reject 2: header.kind reads 1, and the document fixes 0") {
+            try CodecFixed.decode(&rejectCursor)
+        }
+        #expect(rejectCursor.remaining == 4, "codec_fixed reject 2: the refused decode moved the cursor")
+    }
+    do {
+        var rejectCursor = SceCursor([20, 173, 2, 5])
+        #expect(throws: CodecError.fixedValueMismatch, "codec_fixed reject 3: version reads 301, one bit off the fixed 300") {
+            try CodecFixed.decode(&rejectCursor)
+        }
+        #expect(rejectCursor.remaining == 4, "codec_fixed reject 3: the refused decode moved the cursor")
+    }
+}
+
+// MARK: - codec: codec_fixed_other
+
+@Test func codecFixedOtherMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecFixedOther.frameLength
+
+    do {
+        let value = CodecFixedOther(header: 1, code: 9)
+        var sink = BytesSink()
+        try CodecFixedOther.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 202, 254, 9]
+        #expect(sink.bytes == expected, "codec_fixed_other source 0: kind 1 in the header, then the marker 0xCAFE, most significant byte first")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecFixedOther.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_fixed_other source 0: the decode left bytes of the frame unread")
+        #expect(decoded.header == value.header, "codec_fixed_other source 0: the decode presents another header")
+        #expect(decoded.code == value.code, "codec_fixed_other source 1: the decode presents another code")
+    }
+    do {
+        let value = CodecFixedOther(header: 3, code: 255)
+        var sink = BytesSink()
+        try CodecFixedOther.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [3, 202, 254, 255]
+        #expect(sink.bytes == expected, "codec_fixed_other source 1: urgent set beside the fixed kind")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecFixedOther.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_fixed_other source 1: the decode left bytes of the frame unread")
+        #expect(decoded.header == value.header, "codec_fixed_other source 0: the decode presents another header")
+        #expect(decoded.code == value.code, "codec_fixed_other source 1: the decode presents another code")
+    }
+
+
+    do {
+        var rejectCursor = SceCursor([1, 202, 255, 9])
+        #expect(throws: CodecError.fixedValueMismatch, "codec_fixed_other reject 0: marker reads 0xCAFF, its lowest bit off the fixed 0xCAFE") {
+            try CodecFixedOther.decode(&rejectCursor)
+        }
+        #expect(rejectCursor.remaining == 4, "codec_fixed_other reject 0: the refused decode moved the cursor")
+    }
+    do {
+        var rejectCursor = SceCursor([1, 74, 254, 9])
+        #expect(throws: CodecError.fixedValueMismatch, "codec_fixed_other reject 1: marker reads 0x4AFE, its highest bit off the fixed 0xCAFE") {
+            try CodecFixedOther.decode(&rejectCursor)
+        }
+        #expect(rejectCursor.remaining == 4, "codec_fixed_other reject 1: the refused decode moved the cursor")
+    }
+    do {
+        var rejectCursor = SceCursor([0, 202, 254, 9])
+        #expect(throws: CodecError.fixedValueMismatch, "codec_fixed_other reject 2: header.kind reads 0, and the document fixes 1") {
+            try CodecFixedOther.decode(&rejectCursor)
+        }
+        #expect(rejectCursor.remaining == 4, "codec_fixed_other reject 2: the refused decode moved the cursor")
+    }
+}
+
+// MARK: - codec: codec_fixed_parent
+
+@Test func codecFixedParentMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecFixedParent.frameLength
+
+    do {
+        let value = CodecFixedParent(body: .codecFixed(CodecFixed(header: 20, payload: 5)))
+        var sink = BytesSink()
+        try CodecFixedParent.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [20, 172, 2, 5]
+        #expect(sink.bytes == expected, "codec_fixed_parent source 0: kind 0 names the arm of codec_fixed, whose frame is the whole frame")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecFixedParent.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_fixed_parent source 0: the decode left bytes of the frame unread")
+        #expect(decoded.body == value.body, "codec_fixed_parent source 0: the decode presents another body")
+    }
+    do {
+        let value = CodecFixedParent(body: .codecFixed(CodecFixed(header: 52, payload: 0)))
+        var sink = BytesSink()
+        try CodecFixedParent.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [52, 172, 2, 0]
+        #expect(sink.bytes == expected, "codec_fixed_parent source 1: the same arm with ack set")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecFixedParent.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_fixed_parent source 1: the decode left bytes of the frame unread")
+        #expect(decoded.body == value.body, "codec_fixed_parent source 0: the decode presents another body")
+    }
+    do {
+        let value = CodecFixedParent(body: .codecFixedOther(CodecFixedOther(header: 1, code: 9)))
+        var sink = BytesSink()
+        try CodecFixedParent.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 202, 254, 9]
+        #expect(sink.bytes == expected, "codec_fixed_parent source 2: kind 1 names the arm of codec_fixed_other")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecFixedParent.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_fixed_parent source 2: the decode left bytes of the frame unread")
+        #expect(decoded.body == value.body, "codec_fixed_parent source 0: the decode presents another body")
+    }
+
+
+    do {
+        var rejectCursor = SceCursor([22, 172, 2, 5])
+        #expect(throws: CodecError.fixedValueMismatch, "codec_fixed_parent reject 0: kind 0 names codec_fixed, whose magic reads 0xB and not 0xA") {
+            try CodecFixedParent.decode(&rejectCursor)
+        }
+        #expect(rejectCursor.remaining == 4, "codec_fixed_parent reject 0: the refused decode moved the cursor")
+    }
+    do {
+        var rejectCursor = SceCursor([20, 173, 2, 5])
+        #expect(throws: CodecError.fixedValueMismatch, "codec_fixed_parent reject 1: kind 0 names codec_fixed, whose version reads 301 and not 300") {
+            try CodecFixedParent.decode(&rejectCursor)
+        }
+        #expect(rejectCursor.remaining == 4, "codec_fixed_parent reject 1: the refused decode moved the cursor")
+    }
+    do {
+        var rejectCursor = SceCursor([1, 202, 255, 9])
+        #expect(throws: CodecError.fixedValueMismatch, "codec_fixed_parent reject 2: kind 1 names codec_fixed_other, whose marker reads 0xCAFF and not 0xCAFE") {
+            try CodecFixedParent.decode(&rejectCursor)
+        }
+        #expect(rejectCursor.remaining == 4, "codec_fixed_parent reject 2: the refused decode moved the cursor")
+    }
+}
+
+// MARK: - codec: codec_fixed_sync
+
+@Test func codecFixedSyncMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecFixedSync.frameLength
+
+    do {
+        let value = CodecFixedSync()
+        var sink = BytesSink()
+        try CodecFixedSync.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [165, 90, 2]
+        #expect(sink.bytes == expected, "codec_fixed_sync source 0: the value states nothing: sync 0xA55A, most significant byte first, then mode 2")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecFixedSync.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_fixed_sync source 0: the decode left bytes of the frame unread")
+        _ = decoded
+    }
+
+
+    do {
+        var rejectCursor = SceCursor([165, 91, 2])
+        #expect(throws: CodecError.fixedValueMismatch, "codec_fixed_sync reject 0: sync reads 0xA55B, its lowest bit off the fixed 0xA55A") {
+            try CodecFixedSync.decode(&rejectCursor)
+        }
+        #expect(rejectCursor.remaining == 3, "codec_fixed_sync reject 0: the refused decode moved the cursor")
+    }
+    do {
+        var rejectCursor = SceCursor([165, 90, 3])
+        #expect(throws: CodecError.fixedValueMismatch, "codec_fixed_sync reject 1: mode reads 3, another variant of the enum than the fixed 2") {
+            try CodecFixedSync.decode(&rejectCursor)
+        }
+        #expect(rejectCursor.remaining == 3, "codec_fixed_sync reject 1: the refused decode moved the cursor")
+    }
+    do {
+        var rejectCursor = SceCursor([165, 90, 16])
+        #expect(throws: CodecError.fixedValueMismatch, "codec_fixed_sync reject 2: mode reads 16, which no variant declares, and is held to the fixed 2 first") {
+            try CodecFixedSync.decode(&rejectCursor)
+        }
+        #expect(rejectCursor.remaining == 3, "codec_fixed_sync reject 2: the refused decode moved the cursor")
+    }
+}
+
+// MARK: - codec: codec_fixed_tagged
+
+@Test func codecFixedTaggedMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecFixedTagged.frameLength
+
+    do {
+        let value = CodecFixedTagged(body: .codecVariantSessionOpen(CodecVariantSessionOpen(version: 258)))
+        var sink = BytesSink()
+        try CodecFixedTagged.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [172, 2, 1, 1, 2]
+        #expect(sink.bytes == expected, "codec_fixed_tagged source 0: epoch 300 as 0xAC 0x02, then the open arm's tag and its body")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecFixedTagged.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_fixed_tagged source 0: the decode left bytes of the frame unread")
+        #expect(decoded.body == value.body, "codec_fixed_tagged source 0: the decode presents another body")
+    }
+    do {
+        let value = CodecFixedTagged(body: .codecVariantSessionClose(CodecVariantSessionClose(reason: 3)))
+        var sink = BytesSink()
+        try CodecFixedTagged.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [172, 2, 2, 3]
+        #expect(sink.bytes == expected, "codec_fixed_tagged source 1: the close arm after the same epoch")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecFixedTagged.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_fixed_tagged source 1: the decode left bytes of the frame unread")
+        #expect(decoded.body == value.body, "codec_fixed_tagged source 0: the decode presents another body")
+    }
+    do {
+        let bound0 = try #require(CodecFixedTaggedUnknownTag(0x7F))
+        let value = CodecFixedTagged(body: .default(tag: bound0, body: CodecVariantSessionClose(reason: 9)))
+        var sink = BytesSink()
+        try CodecFixedTagged.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [172, 2, 127, 9]
+        #expect(sink.bytes == expected, "codec_fixed_tagged source 2: a tag no arm names: the default arm keeps it, after the same epoch")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecFixedTagged.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_fixed_tagged source 2: the decode left bytes of the frame unread")
+        #expect(decoded.body == value.body, "codec_fixed_tagged source 0: the decode presents another body")
+    }
+
+
+    do {
+        var rejectCursor = SceCursor([173, 2, 1, 1, 2])
+        #expect(throws: CodecError.fixedValueMismatch, "codec_fixed_tagged reject 0: epoch reads 301, one bit off the fixed 300, ahead of the open arm") {
+            try CodecFixedTagged.decode(&rejectCursor)
+        }
+        #expect(rejectCursor.remaining == 5, "codec_fixed_tagged reject 0: the refused decode moved the cursor")
+    }
+    do {
+        var rejectCursor = SceCursor([44, 2, 3])
+        #expect(throws: CodecError.fixedValueMismatch, "codec_fixed_tagged reject 1: epoch reads 44 in one byte, ahead of the close arm") {
+            try CodecFixedTagged.decode(&rejectCursor)
+        }
+        #expect(rejectCursor.remaining == 3, "codec_fixed_tagged reject 1: the refused decode moved the cursor")
+    }
 }
 
 // MARK: - codec: codec_zenoh_decl_ext_keyexpr

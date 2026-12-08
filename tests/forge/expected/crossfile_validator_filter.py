@@ -17,9 +17,14 @@ class ValidationResult:
 class CrossfileValidatorFilter:
     def __init__(self) -> None:
         # Imported kinds (cross-file composition)
-        self.smoother: FilterLowPass = FilterLowPass()
+        self.v_smoother: FilterLowPass = FilterLowPass()
 
     def validate(self, raw_sample: float, threshold: float) -> ValidationResult:
-        if not (self.smoother.update(raw_sample) < threshold):
+        if not (self.v_smoother.update(raw_sample) < threshold):
             return ValidationResult(False, "plausibility_failed")
         return ValidationResult(True, "")
+
+    @property
+    def smoother(self) -> "FilterLowPass":
+        """The ``smoother`` the document imports, which the validator holds."""
+        return self.v_smoother

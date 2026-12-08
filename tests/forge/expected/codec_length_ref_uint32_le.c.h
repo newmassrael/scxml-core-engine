@@ -13,6 +13,7 @@
 #include "sce/text.h"
 
 #include "sce/forge/codec.h"
+#include "sce/forge/bytes.h"  /* the view the decode that borrows lends a byte string as, docs/adr/0111 */
 #include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 
 #define CODEC_LENGTH_REF_UINT32_LE_MIN_BYTES 4
@@ -53,6 +54,42 @@ static inline sce_forge_codec_status_t codec_length_ref_uint32_le_decode(sce_for
         if (4 + _n > _frame_len) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
         memcpy(out->payload, raw + 4, _n);
         out->payload_len = _n;
+        if (4 + _n > _consumed) _consumed = 4 + _n;
+    }
+    if (!sce_forge_cursor_advance(cursor, _consumed)) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+    return SCE_FORGE_CODEC_OK;
+}
+
+/* A value of the codec that owns no bytes (docs/adr/0111, amendment of
+ * 2026-12-08): the members of codec_length_ref_uint32_le_t, but the byte string is a view
+ * of the bytes it was decoded from, where they lie, and no array. It is good
+ * for as long as those bytes stand. It is read, and neither kept nor
+ * encoded: codec_length_ref_uint32_le_t is the value that owns its bytes. */
+typedef struct {
+    /* the bytes of the frame (sce:bit-size="length-ref"), where the cursor read them */
+    sce_forge_bytes_view_t payload;
+} codec_length_ref_uint32_le_borrowed_t;
+
+/* Decode the next frame from `cursor` as codec_length_ref_uint32_le_decode does, lending the
+ * byte string and copying none of it. The same frames are refused, each with
+ * the same status, and the cursor is moved by the same bytes; the one
+ * refusal it has none of is the capacity a deployment gives the byte
+ * string's array (docs/adr/0077 §7), as this value has no array. */
+static inline sce_forge_codec_status_t codec_length_ref_uint32_le_decode_borrowed(sce_forge_cursor_t *cursor, codec_length_ref_uint32_le_borrowed_t *out) {
+    size_t _frame_len = sce_forge_cursor_remaining(cursor);
+    if (_frame_len < CODEC_LENGTH_REF_UINT32_LE_MIN_BYTES) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+    const uint8_t *raw = sce_forge_cursor_peek(cursor, _frame_len);
+    if (raw == NULL) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+    size_t _consumed = CODEC_LENGTH_REF_UINT32_LE_MIN_BYTES;
+    const uint32_t _d_payload_len = raw[0] | ((uint32_t)raw[1] << 8) | ((uint32_t)raw[2] << 16) | ((uint32_t)raw[3] << 24);
+    {
+        if (_d_payload_len > 1024) {
+            return SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE;
+        }
+        size_t _n = (size_t)_d_payload_len;
+        if (4 + _n > _frame_len) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+        out->payload.data = raw + 4;
+        out->payload.len = _n;
         if (4 + _n > _consumed) _consumed = 4 + _n;
     }
     if (!sce_forge_cursor_advance(cursor, _consumed)) return SCE_FORGE_CODEC_NEED_MORE_BYTES;

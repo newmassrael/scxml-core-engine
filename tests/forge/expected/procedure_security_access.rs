@@ -64,12 +64,12 @@ type ComputeKeyHelper = Box<dyn Fn(&[u8]) -> Vec<u8>>;
 // other items dead from the test binary's perspective.
 #[allow(dead_code)]
 pub struct ProcedureSecurityAccess {
-    ecu_addr: u32,
-    seed: Vec<u8>,
-    max_retries: i32,
-    retry_count: i32,
+    v_ecu_addr: u32,
+    v_seed: Vec<u8>,
+    v_max_retries: i32,
+    v_retry_count: i32,
     service_handler: Option<BoxedServiceHandler>,
-    compute_key: ComputeKeyHelper,
+    v_compute_key: ComputeKeyHelper,
     done_data: BTreeMap<String, String>,
     pending_event_data: String,
 }
@@ -83,12 +83,12 @@ pub struct ProcedureSecurityAccess {
 impl ProcedureSecurityAccess {
     pub fn new() -> Self {
         Self {
-            ecu_addr: 0,
-            seed: Vec::new(),
-            max_retries: 3,
-            retry_count: 0,
+            v_ecu_addr: 0,
+            v_seed: Vec::new(),
+            v_max_retries: 3,
+            v_retry_count: 0,
             service_handler: None,
-            compute_key: Box::new(|_arg0| panic!("helper 'computeKey' not set — call set_compute_key() before run_to_completion()")),
+            v_compute_key: Box::new(|_arg0| panic!("helper 'computeKey' not set — call set_compute_key() before run_to_completion()")),
             done_data: BTreeMap::new(),
             pending_event_data: String::new(),
         }
@@ -102,11 +102,11 @@ impl ProcedureSecurityAccess {
     }
 
     pub fn set_compute_key(&mut self, f: impl Fn(&[u8]) -> Vec<u8> + 'static) {
-        self.compute_key = Box::new(f);
+        self.v_compute_key = Box::new(f);
     }
 
     pub fn set_ecu_addr(&mut self, value: u32) {
-        self.ecu_addr = value;
+        self.v_ecu_addr = value;
     }
 
     pub fn run_to_completion(&mut self) -> ProcedureRunResult {
@@ -157,7 +157,7 @@ impl ProcedurePolicy for ProcedureSecurityAccess {
                 let req = ProcedureServiceRequest {
                     service: "TesterPresent".to_string(),
                     subfunc: None,
-                    addr: Some((self.ecu_addr).to_string()),
+                    addr: Some((self.v_ecu_addr).to_string()),
                     payload: None,
                 };
                 let resp = handler(&req);
@@ -184,7 +184,7 @@ impl ProcedurePolicy for ProcedureSecurityAccess {
                     service: "SecurityAccess".to_string(),
                     subfunc: Some("0x02".to_string()),
                     addr: None,
-                    payload: Some((self.compute_key)(&self.seed)),
+                    payload: Some((self.v_compute_key)(&self.v_seed)),
                 };
                 let resp = handler(&req);
                 let event = if resp.success { Event::Ok } else { Event::Fail };
@@ -219,10 +219,10 @@ impl ProcedurePolicy for ProcedureSecurityAccess {
         if state == State::SendKey && event == Event::Fail {
             return Some((State::Retry, 1, false));
         }
-        if state == State::Retry && event == Event::None && (self.retry_count < self.max_retries) {
+        if state == State::Retry && event == Event::None && (self.v_retry_count < self.v_max_retries) {
             return Some((State::RequestSeed, 0, true));
         }
-        if state == State::Retry && event == Event::None && (self.retry_count >= self.max_retries) {
+        if state == State::Retry && event == Event::None && (self.v_retry_count >= self.v_max_retries) {
             return Some((State::Error, 1, false));
         }
         None
@@ -239,11 +239,11 @@ impl ProcedurePolicy for ProcedureSecurityAccess {
                 if _scope_tmp.len() > 64 {
                     return Some(Event::ErrorExecution);
                 }
-                self.seed = _scope_tmp;
+                self.v_seed = _scope_tmp;
             }
         }
         if source == State::Retry && tr_index == 0 {
-            self.retry_count = self.retry_count + 1;
+            self.v_retry_count = self.v_retry_count + 1;
         }
         None
     }
@@ -259,12 +259,12 @@ impl ProcedurePolicy for ProcedureSecurityAccess {
 #[allow(dead_code)]
 pub fn execute(
     handler: impl Fn(&ProcedureServiceRequest) -> ProcedureServiceResponse + 'static,
-    compute_key: impl Fn(&[u8]) -> Vec<u8> + 'static,
-    ecu_addr: u32,
+    v_compute_key: impl Fn(&[u8]) -> Vec<u8> + 'static,
+    v_ecu_addr: u32,
 ) -> ProcedureRunResult {
     let mut sm = ProcedureSecurityAccess::new();
     sm.set_service_handler(handler);
-    sm.set_compute_key(compute_key);
-    sm.set_ecu_addr(ecu_addr);
+    sm.set_compute_key(v_compute_key);
+    sm.set_ecu_addr(v_ecu_addr);
     sm.run_to_completion()
 }

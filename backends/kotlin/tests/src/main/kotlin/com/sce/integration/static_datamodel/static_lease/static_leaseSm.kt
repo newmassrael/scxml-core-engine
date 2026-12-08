@@ -55,15 +55,15 @@ class RecordingStaticLeaseActions : StaticLeaseActions {
         data object Hear : Call
     }
 
-    private val recorded = mutableListOf<Call>()
+    private val sceRecorded = mutableListOf<Call>()
 
     /** Every call so far, oldest first. */
     val calls: List<Call>
-        get() = recorded.toList()
+        get() = sceRecorded.toList()
 
     /** Forget the calls recorded so far. */
     fun clear() {
-        recorded.clear()
+        sceRecorded.clear()
     }
 
     private var inputHeardMs: ULong? = null
@@ -74,7 +74,7 @@ class RecordingStaticLeaseActions : StaticLeaseActions {
     }
 
     override fun hear() {
-        recorded += Call.Hear
+        sceRecorded += Call.Hear
     }
     override fun heardMs(): ULong =
         checkNotNull(inputHeardMs) {

@@ -12,12 +12,12 @@ data class ValidationResult(val valid: Boolean, val reason: String)
 class CrossfileValidatorCodec {
 
     // Imported kinds (cross-file composition)
-    private val frame: CodecSimpleFrame = CodecSimpleFrame()
+    private val vFrame: CodecSimpleFrame = CodecSimpleFrame()
 
     fun validate(msgId: UByte, payload: UShort): ValidationResult {
         if (payload.toInt() > 4095)
             return ValidationResult(false, "payload_out_of_range")
-        if (!(frame.msgId == msgId && frame.payload == payload))
+        if (!(this.vFrame.msgId == msgId && this.vFrame.payload == payload))
             return ValidationResult(false, "plausibility_failed")
         return ValidationResult(true, "")
     }

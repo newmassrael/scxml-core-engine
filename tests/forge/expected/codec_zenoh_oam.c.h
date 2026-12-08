@@ -20,7 +20,7 @@
 #include "codec_zenoh_ext_zbuf.h"
 
 #define CODEC_ZENOH_OAM_MIN_BYTES 1
-#define CODEC_ZENOH_OAM_MAX_BYTES 269
+#define CODEC_ZENOH_OAM_MAX_BYTES 1333
 
 /* RFC §synth-5-B variant primitive: tagged-union body for the codec's
  * tag-field suffix. `kind` discriminates the active arm; `default_tag`

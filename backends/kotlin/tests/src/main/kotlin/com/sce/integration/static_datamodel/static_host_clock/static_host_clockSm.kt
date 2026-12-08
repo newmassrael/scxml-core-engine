@@ -96,7 +96,7 @@ data class StaticHostClockZoneResult(
 interface StaticHostClockSceHostClockNowInvoker {
     /**
      * §scxml-6.4: begin `<invoke id="now">`. [token] names this start;
-     * a host that finishes later hands it back to `completeNow` (or
+     * a host that finishes later hands it back to `completeInvokeNow` (or
      * `completeHostInvoke`). Non-null completes the invocation now.
      */
     fun startNow(token: Long): StaticHostClockNowResult?
@@ -112,7 +112,7 @@ interface StaticHostClockSceHostClockNowInvoker {
 interface StaticHostClockSceHostClockZoneInvoker {
     /**
      * §scxml-6.4: begin `<invoke id="zone">`. [token] names this start;
-     * a host that finishes later hands it back to `completeZone` (or
+     * a host that finishes later hands it back to `completeInvokeZone` (or
      * `completeHostInvoke`). Non-null completes the invocation now.
      */
     fun startZone(token: Long): StaticHostClockZoneResult?
@@ -427,18 +427,18 @@ class StaticHostClockStateMachine(
      * Complete `<invoke id="now">`'s start [token] with its record —
      * `completeHostInvoke` with the record's JSON, so a stale or unknown token is
      * refused the same way (`false`). An owner-thread operation; from another
-     * thread, [postCompleteNow].
+     * thread, [postCompleteInvokeNow].
      */
-    fun completeNow(token: Long, result: StaticHostClockNowResult): Boolean =
+    fun completeInvokeNow(token: Long, result: StaticHostClockNowResult): Boolean =
         completeHostInvoke("sce-host-clock-now", "now", token, result.wire())
 
     /**
-     * [completeNow] from any thread: the completion is posted to this
+     * [completeInvokeNow] from any thread: the completion is posted to this
      * machine's `inbox`, and its owner applies it with `completeHostInvoke` at
      * its next macrostep boundary, where the token is checked. `true` when the
      * inbox took it.
      */
-    fun postCompleteNow(token: Long, result: StaticHostClockNowResult): Boolean =
+    fun postCompleteInvokeNow(token: Long, result: StaticHostClockNowResult): Boolean =
         inbox.post(
             com.sce.runtime.InboxInput.HostInvokeEnding(
                 sessionId = null,
@@ -482,18 +482,18 @@ class StaticHostClockStateMachine(
      * Complete `<invoke id="zone">`'s start [token] with its record —
      * `completeHostInvoke` with the record's JSON, so a stale or unknown token is
      * refused the same way (`false`). An owner-thread operation; from another
-     * thread, [postCompleteZone].
+     * thread, [postCompleteInvokeZone].
      */
-    fun completeZone(token: Long, result: StaticHostClockZoneResult): Boolean =
+    fun completeInvokeZone(token: Long, result: StaticHostClockZoneResult): Boolean =
         completeHostInvoke("sce-host-clock-zone", "zone", token, result.wire())
 
     /**
-     * [completeZone] from any thread: the completion is posted to this
+     * [completeInvokeZone] from any thread: the completion is posted to this
      * machine's `inbox`, and its owner applies it with `completeHostInvoke` at
      * its next macrostep boundary, where the token is checked. `true` when the
      * inbox took it.
      */
-    fun postCompleteZone(token: Long, result: StaticHostClockZoneResult): Boolean =
+    fun postCompleteInvokeZone(token: Long, result: StaticHostClockZoneResult): Boolean =
         inbox.post(
             com.sce.runtime.InboxInput.HostInvokeEnding(
                 sessionId = null,

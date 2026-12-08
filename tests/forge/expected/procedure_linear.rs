@@ -57,7 +57,7 @@ type BoxedServiceHandler = Box<dyn Fn(&ProcedureServiceRequest) -> ProcedureServ
 // other items dead from the test binary's perspective.
 #[allow(dead_code)]
 pub struct ProcedureLinear {
-    value: i32,
+    v_value: i32,
     service_handler: Option<BoxedServiceHandler>,
     done_data: BTreeMap<String, String>,
     pending_event_data: String,
@@ -72,7 +72,7 @@ pub struct ProcedureLinear {
 impl ProcedureLinear {
     pub fn new() -> Self {
         Self {
-            value: 0,
+            v_value: 0,
             service_handler: None,
             done_data: BTreeMap::new(),
             pending_event_data: String::new(),
@@ -87,7 +87,7 @@ impl ProcedureLinear {
     }
 
     pub fn set_value(&mut self, value: i32) {
-        self.value = value;
+        self.v_value = value;
     }
 
     pub fn run_to_completion(&mut self) -> ProcedureRunResult {
@@ -168,10 +168,10 @@ impl ProcedurePolicy for ProcedureLinear {
 #[allow(dead_code)]
 pub fn execute(
     handler: impl Fn(&ProcedureServiceRequest) -> ProcedureServiceResponse + 'static,
-    value: i32,
+    v_value: i32,
 ) -> ProcedureRunResult {
     let mut sm = ProcedureLinear::new();
     sm.set_service_handler(handler);
-    sm.set_value(value);
+    sm.set_value(v_value);
     sm.run_to_completion()
 }

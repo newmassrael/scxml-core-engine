@@ -67,12 +67,12 @@ public:
 
     /// Set the <sce:helper name="computeKey"> DI closure.
     void setComputeKey(std::function<std::vector<uint8_t>(const std::vector<uint8_t>&)> fn) {
-        computeKey_ = std::move(fn);
+        v_compute_key = std::move(fn);
     }
 
     /// Set input parameters before calling runToCompletion().
     void setEcuAddr(uint32_t value) {
-        ecuAddr_ = value;
+        v_ecu_addr = value;
     }
 
     /// Run the procedure to completion (blocking). Delegates to the
@@ -123,7 +123,7 @@ public:
                 if (serviceHandler_) {
                     SCE::Forge::ProcedureServiceRequest req;
                     req.service = "TesterPresent";
-                    req.addr = std::to_string(ecuAddr_);
+                    req.addr = std::to_string(v_ecu_addr);
                     auto resp = serviceHandler_(req);
                     return { resp.success ? Event::Ok : Event::Fail, resp.data };
                 }
@@ -146,7 +146,7 @@ public:
                     SCE::Forge::ProcedureServiceRequest req;
                     req.service = "SecurityAccess";
                     req.subfunc = std::string("0x02");
-                    req.payload = computeKey_(seed_);
+                    req.payload = v_compute_key(v_seed);
                     auto resp = serviceHandler_(req);
                     return { resp.success ? Event::Ok : Event::Fail, resp.data };
                 }
@@ -209,15 +209,15 @@ public:
                 }
                 return std::nullopt;
             case State::Retry:
-                // Eventless transition (guard: retryCount_ < maxRetries_)
+                // Eventless transition (guard: v_retry_count < v_max_retries)
                 if (event == Event::NONE) {
-                    if (retryCount_ < maxRetries_) {
+                    if (v_retry_count < v_max_retries) {
                         return std::make_tuple(State::RequestSeed, std::size_t{ 0 }, true);
                     }
                 }
-                // Eventless transition (guard: retryCount_ >= maxRetries_)
+                // Eventless transition (guard: v_retry_count >= v_max_retries)
                 if (event == Event::NONE) {
-                    if (retryCount_ >= maxRetries_) {
+                    if (v_retry_count >= v_max_retries) {
                         return std::make_tuple(State::Error, std::size_t{ 1 }, false);
                     }
                 }
@@ -243,13 +243,13 @@ public:
                     if (_scope_tmp.size() > 64) {
                         return Event::ErrorExecution;
                     }
-                    seed_ = std::move(_scope_tmp);
+                    v_seed = std::move(_scope_tmp);
                 }
             }
         }
         if (source == State::Retry) {
             if (trIndex == 0) {
-                retryCount_ = retryCount_ + 1;
+                v_retry_count = v_retry_count + 1;
             }
         }
         return std::nullopt;
@@ -267,10 +267,10 @@ public:
 
 private:
     // ── Datamodel members ────────────────────────────────────────
-    uint32_t ecuAddr_{};
-    std::vector<uint8_t> seed_{};
-    int32_t maxRetries_ = 3;
-    int32_t retryCount_ = 0;
+    uint32_t v_ecu_addr{};
+    std::vector<uint8_t> v_seed{};
+    int32_t v_max_retries = 3;
+    int32_t v_retry_count = 0;
 
     // ── Service handler (for <send sce:service>) ─────────────────
     SCE::Forge::ProcedureServiceHandler serviceHandler_;
@@ -278,7 +278,7 @@ private:
     // ── Helper DI closures (for <sce:helper> declarations) ───────
     // Default-initialised to fail-fast throwing lambdas; the user must call
     // the matching set*() setter before runToCompletion().
-    std::function<std::vector<uint8_t>(const std::vector<uint8_t>&)> computeKey_ = [](const std::vector<uint8_t>&) -> std::vector<uint8_t> { throw std::runtime_error("helper 'computeKey' not set — call setComputeKey() before runToCompletion()"); };
+    std::function<std::vector<uint8_t>(const std::vector<uint8_t>&)> v_compute_key = [](const std::vector<uint8_t>&) -> std::vector<uint8_t> { throw std::runtime_error("helper 'computeKey' not set — call setComputeKey() before runToCompletion()"); };
 
     // ── Done data storage ────────────────────────────────────────
     std::map<std::string, std::string> doneData_;
@@ -291,12 +291,12 @@ private:
 
 inline SCE::Forge::ProcedureRunResult execute(
     SCE::Forge::ProcedureServiceHandler handler,
-    std::function<std::vector<uint8_t>(const std::vector<uint8_t>&)> computeKey,
-    uint32_t ecuAddr) {
+    std::function<std::vector<uint8_t>(const std::vector<uint8_t>&)> v_compute_key,
+    uint32_t v_ecu_addr) {
     ProcedureSecurityAccess sm;
     sm.setServiceHandler(std::move(handler));
-    sm.setComputeKey(std::move(computeKey));
-    sm.setEcuAddr(ecuAddr);
+    sm.setComputeKey(std::move(v_compute_key));
+    sm.setEcuAddr(v_ecu_addr);
     return sm.runToCompletion();
 }
 

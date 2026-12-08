@@ -59,8 +59,8 @@ type BoxedServiceHandler = Box<dyn Fn(&ProcedureServiceRequest) -> ProcedureServ
 // other items dead from the test binary's perspective.
 #[allow(dead_code)]
 pub struct ProcedureDiamond {
-    sensor_value: u16,
-    mode: String,
+    v_sensor_value: u16,
+    v_mode: String,
     service_handler: Option<BoxedServiceHandler>,
     done_data: BTreeMap<String, String>,
     pending_event_data: String,
@@ -75,8 +75,8 @@ pub struct ProcedureDiamond {
 impl ProcedureDiamond {
     pub fn new() -> Self {
         Self {
-            sensor_value: 0,
-            mode: String::new(),
+            v_sensor_value: 0,
+            v_mode: String::new(),
             service_handler: None,
             done_data: BTreeMap::new(),
             pending_event_data: String::new(),
@@ -91,11 +91,11 @@ impl ProcedureDiamond {
     }
 
     pub fn set_sensor_value(&mut self, value: u16) {
-        self.sensor_value = value;
+        self.v_sensor_value = value;
     }
 
     pub fn set_mode(&mut self, value: &str) {
-        self.mode = value.to_string();
+        self.v_mode = value.to_string();
     }
 
     pub fn run_to_completion(&mut self) -> ProcedureRunResult {
@@ -146,16 +146,16 @@ impl ProcedurePolicy for ProcedureDiamond {
     }
 
     fn process_transition(&self, state: State, event: Event) -> Option<(State, usize, bool)> {
-        if state == State::Classify && event == Event::None && (self.sensor_value > 1000) {
+        if state == State::Classify && event == Event::None && (self.v_sensor_value > 1000) {
             return Some((State::HighPath, 0, false));
         }
-        if state == State::Classify && event == Event::None && (self.sensor_value > 500) {
+        if state == State::Classify && event == Event::None && (self.v_sensor_value > 500) {
             return Some((State::MidPath, 1, false));
         }
         if state == State::Classify && event == Event::None {
             return Some((State::LowPath, 2, false));
         }
-        if state == State::HighPath && event == Event::None && (self.mode == "strict") {
+        if state == State::HighPath && event == Event::None && (self.v_mode == "strict") {
             return Some((State::Reject, 0, false));
         }
         if state == State::HighPath && event == Event::None {
@@ -189,12 +189,12 @@ impl ProcedurePolicy for ProcedureDiamond {
 #[allow(dead_code)]
 pub fn execute(
     handler: impl Fn(&ProcedureServiceRequest) -> ProcedureServiceResponse + 'static,
-    sensor_value: u16,
-    mode: &str,
+    v_sensor_value: u16,
+    v_mode: &str,
 ) -> ProcedureRunResult {
     let mut sm = ProcedureDiamond::new();
     sm.set_service_handler(handler);
-    sm.set_sensor_value(sensor_value);
-    sm.set_mode(mode);
+    sm.set_sensor_value(v_sensor_value);
+    sm.set_mode(v_mode);
     sm.run_to_completion()
 }

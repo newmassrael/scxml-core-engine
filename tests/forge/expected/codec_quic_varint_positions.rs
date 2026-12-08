@@ -396,11 +396,10 @@ impl<S: CodecQuicVarintPositionsStorage> CodecQuicVarintPositionsIn<S> {
         _out
     }
 
-    /// Worst-case encoded byte count for this codec — the upper bound
-    /// against which `VecSink::new` reserves capacity in the
-    /// `encode_to_vec` facade, and the natural reserve hint for
-    /// caller-owned `SliceSink` allocations.
-    pub const MAX_ENCODED_BYTES: usize = 132;
+    /// The largest frame of this codec: no value encodes to more bytes.
+    /// What `encode_to_vec` reserves, and the size of a caller-owned
+    /// `SliceSink` that holds every frame.
+    pub const MAX_ENCODED_BYTES: usize = 142;
 
     /// Encode `self` into the caller-owned sink. Returns the value's refusal
     /// when the encoding cannot carry it (a length past its type, a list past
@@ -754,7 +753,7 @@ impl CodecQuicVarintPositionsWire {
             let _v = src.inner();
             super::codec_repeat_elem::CodecRepeatElemWire::size_of(_v)
         };
-        let _d_inner_len: u32 = u32::try_from(_s_inner).map_err(|_| CodecError::LengthOutOfRange)?;
+        let _d_inner_len: u32 = _s_inner as u32;
         let _d_kind: u32 = src.body().tag();
         if src.offset() > ::sce_forge_runtime::codec::QUIC_VARINT_MAX {
             return Err(CodecError::VleWidthOverflow);
@@ -791,7 +790,7 @@ impl CodecQuicVarintPositionsWire {
             let _v = src.inner();
             super::codec_repeat_elem::CodecRepeatElemWire::size_of(_v)
         };
-        let _d_inner_len: u32 = u32::try_from(_s_inner).map_err(|_| CodecError::LengthOutOfRange)?;
+        let _d_inner_len: u32 = _s_inner as u32;
         let _d_kind: u32 = src.body().tag();
         if src.offset() > ::sce_forge_runtime::codec::QUIC_VARINT_MAX {
             return Err(CodecError::VleWidthOverflow);
@@ -834,7 +833,7 @@ impl CodecQuicVarintPositionsWire {
             let _v = src.inner();
             super::codec_repeat_elem::CodecRepeatElemWire::size_of(_v)
         };
-        let _d_inner_len: u32 = u32::try_from(_s_inner).map_err(|_| CodecError::LengthOutOfRange)?;
+        let _d_inner_len: u32 = _s_inner as u32;
         let _d_kind: u32 = 1;
         if src.offset() > ::sce_forge_runtime::codec::QUIC_VARINT_MAX {
             return Err(CodecError::VleWidthOverflow);
@@ -868,7 +867,7 @@ impl CodecQuicVarintPositionsWire {
             let _v = src.inner();
             super::codec_repeat_elem::CodecRepeatElemWire::size_of(_v)
         };
-        let _d_inner_len: u32 = u32::try_from(_s_inner).map_err(|_| CodecError::LengthOutOfRange)?;
+        let _d_inner_len: u32 = _s_inner as u32;
         let _d_kind: u32 = 1;
         if src.offset() > ::sce_forge_runtime::codec::QUIC_VARINT_MAX {
             return Err(CodecError::VleWidthOverflow);
@@ -907,7 +906,7 @@ impl CodecQuicVarintPositionsWire {
             let _v = src.inner();
             super::codec_repeat_elem::CodecRepeatElemWire::size_of(_v)
         };
-        let _d_inner_len: u32 = u32::try_from(_s_inner).map_err(|_| CodecError::LengthOutOfRange)?;
+        let _d_inner_len: u32 = _s_inner as u32;
         let _d_kind: u32 = 16384;
         if src.offset() > ::sce_forge_runtime::codec::QUIC_VARINT_MAX {
             return Err(CodecError::VleWidthOverflow);
@@ -941,7 +940,7 @@ impl CodecQuicVarintPositionsWire {
             let _v = src.inner();
             super::codec_repeat_elem::CodecRepeatElemWire::size_of(_v)
         };
-        let _d_inner_len: u32 = u32::try_from(_s_inner).map_err(|_| CodecError::LengthOutOfRange)?;
+        let _d_inner_len: u32 = _s_inner as u32;
         let _d_kind: u32 = 16384;
         if src.offset() > ::sce_forge_runtime::codec::QUIC_VARINT_MAX {
             return Err(CodecError::VleWidthOverflow);
@@ -980,7 +979,7 @@ impl CodecQuicVarintPositionsWire {
             let _v = src.inner();
             super::codec_repeat_elem::CodecRepeatElemWire::size_of(_v)
         };
-        let _d_inner_len: u32 = u32::try_from(_s_inner).map_err(|_| CodecError::LengthOutOfRange)?;
+        let _d_inner_len: u32 = _s_inner as u32;
         let _d_kind: u32 = tag.get();
         if src.offset() > ::sce_forge_runtime::codec::QUIC_VARINT_MAX {
             return Err(CodecError::VleWidthOverflow);
@@ -1014,7 +1013,7 @@ impl CodecQuicVarintPositionsWire {
             let _v = src.inner();
             super::codec_repeat_elem::CodecRepeatElemWire::size_of(_v)
         };
-        let _d_inner_len: u32 = u32::try_from(_s_inner).map_err(|_| CodecError::LengthOutOfRange)?;
+        let _d_inner_len: u32 = _s_inner as u32;
         let _d_kind: u32 = tag.get();
         if src.offset() > ::sce_forge_runtime::codec::QUIC_VARINT_MAX {
             return Err(CodecError::VleWidthOverflow);

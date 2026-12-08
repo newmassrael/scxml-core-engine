@@ -126,15 +126,15 @@ public final class RecordingStaticHostDutyActions: StaticHostDutyActions {
     }
 
     public func noteEngaged() {
-        calls.append(.noteEngaged)
+        self.calls.append(.noteEngaged)
     }
 
     public func startKeepalive() {
-        calls.append(.startKeepalive)
+        self.calls.append(.startKeepalive)
     }
 
     public func stopKeepalive() {
-        calls.append(.stopKeepalive)
+        self.calls.append(.stopKeepalive)
     }
 }
 

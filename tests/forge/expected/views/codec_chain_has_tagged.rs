@@ -359,11 +359,10 @@ impl<S: CodecChainHasTaggedStorage> CodecChainHasTaggedIn<S> {
         }
     }
 
-    /// Worst-case encoded byte count for this codec — the upper bound
-    /// against which `VecSink::new` reserves capacity in the
-    /// `encode_to_vec` facade, and the natural reserve hint for
-    /// caller-owned `SliceSink` allocations.
-    pub const MAX_ENCODED_BYTES: usize = 14;
+    /// The largest frame of this codec: no value encodes to more bytes.
+    /// What `encode_to_vec` reserves, and the size of a caller-owned
+    /// `SliceSink` that holds every frame.
+    pub const MAX_ENCODED_BYTES: usize = 13;
 
     /// Encode `self` into the caller-owned sink. Every value has a frame
     /// (docs/adr/0065), so the only error is the sink's own:
@@ -1165,7 +1164,7 @@ impl<'a> CodecChainHasTaggedView<'a> {
 
     /// Worst-case encoded byte count for this codec, as
     /// [`CodecChainHasTaggedIn::MAX_ENCODED_BYTES`].
-    pub const MAX_ENCODED_BYTES: usize = 14;
+    pub const MAX_ENCODED_BYTES: usize = 13;
 
     /// Encode what this view says into the caller-owned sink: the bytes
     /// [`CodecChainHasTaggedIn::encode`] writes for the value [`Self::into_builder`]

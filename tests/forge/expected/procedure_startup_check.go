@@ -34,17 +34,17 @@ const (
 // ── Generated procedure policy ──────────────────────────────────
 
 type policy struct {
-	voltage	float32
-	temperature	float32
+	vVoltage	float32
+	vTemperature	float32
 	serviceHandler   forge.ServiceHandler
 	doneData         map[string]string
 	pendingEventData string
 }
 
-func newPolicy(handler forge.ServiceHandler, voltage float32, temperature float32) *policy {
+func newPolicy(handler forge.ServiceHandler, vVoltage float32, vTemperature float32) *policy {
 	return &policy{
-		voltage: voltage,
-		temperature: temperature,
+		vVoltage: vVoltage,
+		vTemperature: vTemperature,
 		serviceHandler: handler,
 		doneData:       make(map[string]string),
 	}
@@ -89,7 +89,7 @@ func (p *policy) ProcessTransition(s int, ev int) (int, int, bool, bool) {
 	switch s {
 	case stateCheckVoltage:
 		if ev == eventNone {
-			if p.voltage >= 11.5 && p.voltage <= 14.5 {
+			if p.vVoltage >= 11.5 && p.vVoltage <= 14.5 {
 				return stateCheckTemp, 0, false, true
 			}
 		}
@@ -98,7 +98,7 @@ func (p *policy) ProcessTransition(s int, ev int) (int, int, bool, bool) {
 		}
 	case stateCheckTemp:
 		if ev == eventNone {
-			if p.temperature < 80.0 {
+			if p.vTemperature < 80.0 {
 				return stateSuccess, 0, false, true
 			}
 		}
@@ -121,7 +121,7 @@ func (p *policy) ExecuteTransitionActions(source int, trIndex int) (int, bool) {
 // ── Convenience wrapper function ────────────────────────────────
 
 // Execute runs the procedure to completion.
-func Execute(handler forge.ServiceHandler, voltage float32, temperature float32) forge.ProcedureRunResult {
-	p := newPolicy(handler, voltage, temperature)
+func Execute(handler forge.ServiceHandler, vVoltage float32, vTemperature float32) forge.ProcedureRunResult {
+	p := newPolicy(handler, vVoltage, vTemperature)
 	return forge.RunProcedure(p)
 }

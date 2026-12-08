@@ -102,7 +102,7 @@ def encode_source(src: CodecQuicVarintPositionsSource, w: SceSink) -> None:
     off ``src`` and written where the codec's encode plan lays it out
     (docs/adr/0081). It derives ``count``, ``inner_len``, ``payload_len`` from what each measures, and never reads it off
     the source. It raises
-    :class:`LengthOutOfRange`, :class:`VleWidthOverflow` for a value no frame carries, before
+    :class:`VleWidthOverflow` for a value no frame carries, before
     it writes a byte to ``w``; a bounded sink raises
     :class:`BufferOverflow` where it has no room left."""
     _v_body = src.body
@@ -114,8 +114,6 @@ def encode_source(src: CodecQuicVarintPositionsSource, w: SceSink) -> None:
     _d_kind = _t_body
     _b_inner = bytearray()
     sce_codec_repeat_elem.encode_source(src.inner, BytearraySink(_b_inner))
-    if len(_b_inner) > 0xFFFFFFFF:
-        raise LengthOutOfRange("inner_len")
     _d_inner_len = len(_b_inner)
     if src.offset > 0x3FFFFFFFFFFFFFFF:
         raise VleWidthOverflow("offset")

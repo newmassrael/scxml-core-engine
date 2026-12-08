@@ -13,6 +13,7 @@
 #include "sce/text.h"
 
 #include "sce/forge/codec.h"
+#include "sce/forge/bytes.h"  /* the view the decode that borrows lends a byte string as, docs/adr/0111 */
 #include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 
 #define CODEC_TLV_ENTRY_MIN_BYTES 2
@@ -55,6 +56,44 @@ static inline sce_forge_codec_status_t codec_tlv_entry_decode(sce_forge_cursor_t
         if (2 + _n > _frame_len) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
         memcpy(out->entry_body, raw + 2, _n);
         out->entry_body_len = _n;
+        if (2 + _n > _consumed) _consumed = 2 + _n;
+    }
+    if (!sce_forge_cursor_advance(cursor, _consumed)) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+    return SCE_FORGE_CODEC_OK;
+}
+
+/* A value of the codec that owns no bytes (docs/adr/0111, amendment of
+ * 2026-12-08): the members of codec_tlv_entry_t, but the byte string is a view
+ * of the bytes it was decoded from, where they lie, and no array. It is good
+ * for as long as those bytes stand. It is read, and neither kept nor
+ * encoded: codec_tlv_entry_t is the value that owns its bytes. */
+typedef struct {
+    uint8_t entry_type;
+    /* the bytes of the frame (sce:bit-size="length-ref"), where the cursor read them */
+    sce_forge_bytes_view_t entry_body;
+} codec_tlv_entry_borrowed_t;
+
+/* Decode the next frame from `cursor` as codec_tlv_entry_decode does, lending the
+ * byte string and copying none of it. The same frames are refused, each with
+ * the same status, and the cursor is moved by the same bytes; the one
+ * refusal it has none of is the capacity a deployment gives the byte
+ * string's array (docs/adr/0077 §7), as this value has no array. */
+static inline sce_forge_codec_status_t codec_tlv_entry_decode_borrowed(sce_forge_cursor_t *cursor, codec_tlv_entry_borrowed_t *out) {
+    size_t _frame_len = sce_forge_cursor_remaining(cursor);
+    if (_frame_len < CODEC_TLV_ENTRY_MIN_BYTES) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+    const uint8_t *raw = sce_forge_cursor_peek(cursor, _frame_len);
+    if (raw == NULL) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+    size_t _consumed = CODEC_TLV_ENTRY_MIN_BYTES;
+    out->entry_type = raw[0];
+    const uint8_t _d_entry_len = raw[1];
+    {
+        if (_d_entry_len > 32) {
+            return SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE;
+        }
+        size_t _n = (size_t)_d_entry_len;
+        if (2 + _n > _frame_len) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+        out->entry_body.data = raw + 2;
+        out->entry_body.len = _n;
         if (2 + _n > _consumed) _consumed = 2 + _n;
     }
     if (!sce_forge_cursor_advance(cursor, _consumed)) return SCE_FORGE_CODEC_NEED_MORE_BYTES;

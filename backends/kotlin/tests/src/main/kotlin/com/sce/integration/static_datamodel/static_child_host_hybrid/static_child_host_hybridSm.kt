@@ -60,23 +60,23 @@ class RecordingStaticChildHostHybridActions(
         data object ActionsForWork0jStaticHostedSecond : Call
     }
 
-    private val recorded = mutableListOf<Call>()
+    private val sceRecorded = mutableListOf<Call>()
 
     /** Every call so far, oldest first. */
     val calls: List<Call>
-        get() = recorded.toList()
+        get() = sceRecorded.toList()
 
     /** Forget the calls recorded so far. */
     fun clear() {
-        recorded.clear()
+        sceRecorded.clear()
     }
 
     override fun actionsForWork0jStaticHostedFirst(): StaticHostedFirstActions {
-        recorded += Call.ActionsForWork0jStaticHostedFirst
+        sceRecorded += Call.ActionsForWork0jStaticHostedFirst
         return actionsForWork0jStaticHostedFirstSource()
     }
     override fun actionsForWork0jStaticHostedSecond(): StaticHostedSecondActions {
-        recorded += Call.ActionsForWork0jStaticHostedSecond
+        sceRecorded += Call.ActionsForWork0jStaticHostedSecond
         return actionsForWork0jStaticHostedSecondSource()
     }
 }

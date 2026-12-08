@@ -43,13 +43,13 @@ class CrossfileProcedureFilter(ProcedureStateMachine):
 
     def __init__(self) -> None:
         super().__init__()
-        self._raw_sample: float = 0.0
-        self._smoothed: float = 0.0
+        self.v_raw_sample: float = 0.0
+        self.v_smoothed: float = 0.0
         # Imported kinds (cross-file composition)
-        self.smoother: FilterLowPass = FilterLowPass()
+        self.v_smoother: FilterLowPass = FilterLowPass()
 
     def set_raw_sample(self, value: float) -> None:
-        self._raw_sample = value
+        self.v_raw_sample = value
 
     def _none_event(self) -> int:
         return Event.NONE
@@ -89,8 +89,13 @@ class CrossfileProcedureFilter(ProcedureStateMachine):
         # _process_transition.
         if source == State.Sample:
             if tr_index == 0:
-                self._smoothed = self.smoother.update(self._raw_sample)
+                self.v_smoothed = self.v_smoother.update(self.v_raw_sample)
         return None
+
+    @property
+    def smoother(self) -> "FilterLowPass":
+        """The ``smoother`` the document imports, which the procedure holds."""
+        return self.v_smoother
 
 
 # ── Convenience wrapper function ─────────────────────────────────

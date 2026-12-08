@@ -17,7 +17,7 @@
 #include "codec_zenoh_value_entry.h"
 
 #define CODEC_ZENOH_QUERY_VALUE_MIN_BYTES 0
-#define CODEC_ZENOH_QUERY_VALUE_MAX_BYTES 18446744073709551615
+#define CODEC_ZENOH_QUERY_VALUE_MAX_BYTES 4496
 
 typedef struct {
     /* RFC §synth-5-B B3 tlv-chain: fixed array of codec_zenoh_value_entry_t entries (max-depth 4) */

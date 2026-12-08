@@ -40,17 +40,17 @@ public final class ProcedureStartupCheck: ProcedureStateMachine {
     public var doneData: [String: String] = [:]
     public var pendingEventData = ""
 
-    private var voltage: Float = 0.0
-    private var temperature: Float = 0.0
+    private var vVoltage: Float = 0.0
+    private var vTemperature: Float = 0.0
 
     public init() {}
 
     public func setVoltage(_ value: Float) {
-        self.voltage = value
+        self.vVoltage = value
     }
 
     public func setTemperature(_ value: Float) {
-        self.temperature = value
+        self.vTemperature = value
     }
 
     public func initialState() -> State { .checkVoltage }
@@ -76,7 +76,7 @@ public final class ProcedureStartupCheck: ProcedureStateMachine {
     public func processTransition(_ state: State, _ event: Event) -> ProcedureTransition<State>? {
         if state == .checkVoltage {
             if event == .noEvent {
-                if voltage >= 11.5 && voltage <= 14.5 {
+                if vVoltage >= 11.5 && vVoltage <= 14.5 {
                     return ProcedureTransition(target: .checkTemp, index: 0, hasAssigns: false)
                 }
             }
@@ -86,7 +86,7 @@ public final class ProcedureStartupCheck: ProcedureStateMachine {
         }
         if state == .checkTemp {
             if event == .noEvent {
-                if temperature < 80.0 {
+                if vTemperature < 80.0 {
                     return ProcedureTransition(target: .success, index: 0, hasAssigns: false)
                 }
             }
@@ -106,13 +106,13 @@ public final class ProcedureStartupCheck: ProcedureStateMachine {
     /// Runs a procedure over `serviceHandler` with the helpers and the inputs it names.
     public static func execute(
         _ serviceHandler: @escaping ProcedureServiceHandler,
-        _ voltage: Float,
-        _ temperature: Float
+        _ vVoltage: Float,
+        _ vTemperature: Float
     ) -> ProcedureRunResult {
         let sceMachine = ProcedureStartupCheck()
         sceMachine.serviceHandler = serviceHandler
-        sceMachine.setVoltage(voltage)
-        sceMachine.setTemperature(temperature)
+        sceMachine.setVoltage(vVoltage)
+        sceMachine.setTemperature(vTemperature)
         return sceMachine.runToCompletion()
     }
 }

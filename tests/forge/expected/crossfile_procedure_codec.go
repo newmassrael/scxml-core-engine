@@ -38,18 +38,18 @@ const (
 // ── Generated procedure policy ──────────────────────────────────
 
 type policy struct {
-	ecuAddr	uint32
-	response	[]byte
+	vEcuAddr	uint32
+	vResponse	[]byte
 	// Imported kinds (cross-file composition)
-	Frame codec_simple_frame.CodecSimpleFrame
+	vFrame codec_simple_frame.CodecSimpleFrame
 	serviceHandler   forge.ServiceHandler
 	doneData         map[string]string
 	pendingEventData string
 }
 
-func newPolicy(handler forge.ServiceHandler, ecuAddr uint32) *policy {
+func newPolicy(handler forge.ServiceHandler, vEcuAddr uint32) *policy {
 	return &policy{
-		ecuAddr: ecuAddr,
+		vEcuAddr: vEcuAddr,
 		serviceHandler: handler,
 		doneData:       make(map[string]string),
 	}
@@ -84,11 +84,11 @@ func (p *policy) ExecuteEntryActions(s int) (int, string) {
 	switch s {
 	case stateSendRequest:
 		if p.serviceHandler != nil {
-			addrVal := fmt.Sprint(p.ecuAddr)
+			addrVal := fmt.Sprint(p.vEcuAddr)
 			req := forge.ProcedureServiceRequest{
 				Service: "Diag",
 				Addr: &addrVal,
-				Payload: p.Frame.EncodeToBytes(),
+				Payload: p.vFrame.EncodeToBytes(),
 			}
 			resp := p.serviceHandler(req)
 			if resp.Success {
@@ -134,7 +134,7 @@ func (p *policy) ExecuteTransitionActions(source int, trIndex int) (int, bool) {
 				if len(scopeTmp) > 256 {
 					return eventErrorExecution, true
 				}
-				p.response = scopeTmp
+				p.vResponse = scopeTmp
 			}
 		}
 	}
@@ -144,7 +144,7 @@ func (p *policy) ExecuteTransitionActions(source int, trIndex int) (int, bool) {
 // ── Convenience wrapper function ────────────────────────────────
 
 // Execute runs the procedure to completion.
-func Execute(handler forge.ServiceHandler, ecuAddr uint32) forge.ProcedureRunResult {
-	p := newPolicy(handler, ecuAddr)
+func Execute(handler forge.ServiceHandler, vEcuAddr uint32) forge.ProcedureRunResult {
+	p := newPolicy(handler, vEcuAddr)
 	return forge.RunProcedure(p)
 }

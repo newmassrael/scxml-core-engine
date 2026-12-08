@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 6c9a372b0ef5c6d3b7055e3f30a2f46464b1111cc714766b236fcba562e303c7
+// source-hash: cb656f3e20c92866acf63f7f0e7434680842099a7534898966258de45b967767
 // source: sce:std/link/refusal_reason.scxml
 // SCE-MAP: refusal_reason.scxml:17 :: _forge_body
 
@@ -25,22 +25,23 @@ public enum RefusalReason: UInt8, CaseIterable, Sendable {
     case undeclaredEnumValue = 7
     case capacityExceeded = 8
     case variantArmNotBuilt = 9
-    case cborMalformed = 10
-    case cborWrongType = 11
-    case cborDuplicateKey = 12
-    case cborUnknownVariant = 13
-    case cborUnionEntries = 14
-    case cborRequiredKeyMissing = 15
-    case cborWrongLength = 16
-    case cborTooDeep = 17
-    case cborOutOfRange = 18
-    case lineMalformed = 19
-    case lineRequiredMissing = 20
-    case lineTooMany = 21
-    case lineTooLong = 22
-    case lineBadEscape = 23
-    case lineBadValue = 24
-    case other = 25
+    case fixedValueMismatch = 10
+    case cborMalformed = 11
+    case cborWrongType = 12
+    case cborDuplicateKey = 13
+    case cborUnknownVariant = 14
+    case cborUnionEntries = 15
+    case cborRequiredKeyMissing = 16
+    case cborWrongLength = 17
+    case cborTooDeep = 18
+    case cborOutOfRange = 19
+    case lineMalformed = 20
+    case lineRequiredMissing = 21
+    case lineTooMany = 22
+    case lineTooLong = 23
+    case lineBadEscape = 24
+    case lineBadValue = 25
+    case other = 26
 
     /// The name the enum document declares for the value.
     public var declaredName: String {
@@ -55,6 +56,7 @@ public enum RefusalReason: UInt8, CaseIterable, Sendable {
         case .undeclaredEnumValue: return "undeclaredEnumValue"
         case .capacityExceeded: return "capacityExceeded"
         case .variantArmNotBuilt: return "variantArmNotBuilt"
+        case .fixedValueMismatch: return "fixedValueMismatch"
         case .cborMalformed: return "cborMalformed"
         case .cborWrongType: return "cborWrongType"
         case .cborDuplicateKey: return "cborDuplicateKey"
@@ -98,6 +100,7 @@ public enum RefusalReason: UInt8, CaseIterable, Sendable {
         case "undeclaredEnumValue": self = .undeclaredEnumValue
         case "capacityExceeded": self = .capacityExceeded
         case "variantArmNotBuilt": self = .variantArmNotBuilt
+        case "fixedValueMismatch": self = .fixedValueMismatch
         case "cborMalformed": self = .cborMalformed
         case "cborWrongType": self = .cborWrongType
         case "cborDuplicateKey": self = .cborDuplicateKey
@@ -122,11 +125,11 @@ public enum RefusalReason: UInt8, CaseIterable, Sendable {
 extension RefusalReason {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x6c9a372b0ef5c6d3
+    public static let sceDocumentDigest: UInt64 = 0xcb656f3e20c92866
 }
 
 /// The digest of the document this unit is generated from again, by name (docs/adr/0174):
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_RefusalReason_6c9a372b0ef5c6d3 {}
+public enum SceDocumentDigest_RefusalReason_cb656f3e20c92866 {}

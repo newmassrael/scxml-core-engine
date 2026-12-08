@@ -16,7 +16,7 @@
 import SceForgeRuntime
 
 public final class CrossfileValidatorCodec {
-    private let frame = CodecSimpleFrame()
+    private let vFrame = CodecSimpleFrame()
 
     public init() {}
 
@@ -24,7 +24,7 @@ public final class CrossfileValidatorCodec {
         if payload > 4095 {
             return SceForgeRuntime.ValidationResult(valid: false, reason: "payload_out_of_range")
         }
-        if !(frame.msgId == msgId && frame.payload == payload) {
+        if !(self.vFrame.msgId == msgId && self.vFrame.payload == payload) {
             return SceForgeRuntime.ValidationResult(valid: false, reason: "plausibility_failed")
         }
         return SceForgeRuntime.ValidationResult(valid: true, reason: "")

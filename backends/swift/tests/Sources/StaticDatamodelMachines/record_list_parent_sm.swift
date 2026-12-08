@@ -999,7 +999,7 @@ public final class RecordListParentPolicy: InvocablePolicy {
     /// delivery's data a run trace says.
     public func tracesEventData(_ event: RecordListParentEvent) -> Bool {
         switch event {
-        case .recordListClear, .recordListConfirm, .recordListConfirmed, .recordListEdit, .recordListJoin, .recordListPending, .recordListRegister, .recordListRetire, .recordListRole, .recordListRoom, .recordListValue, .recordListWithdraw:
+        case .recordListClear, .recordListConfirm, .recordListConfirmed, .recordListEdit, .recordListJoin, .recordListPending, .recordListRefused, .recordListRegister, .recordListRetire, .recordListRole, .recordListRoom, .recordListValue, .recordListVerdict, .recordListWithdraw:
             return true
         default:
             return false

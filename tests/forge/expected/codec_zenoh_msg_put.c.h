@@ -19,7 +19,7 @@
 #include "codec_zenoh_ext_entry.h"
 
 #define CODEC_ZENOH_MSG_PUT_MIN_BYTES 1
-#define CODEC_ZENOH_MSG_PUT_MAX_BYTES 34359739009
+#define CODEC_ZENOH_MSG_PUT_MAX_BYTES 2697
 
 typedef struct {
     uint8_t header;

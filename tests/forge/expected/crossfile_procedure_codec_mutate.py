@@ -48,12 +48,12 @@ class CrossfileProcedureCodecMutate(ProcedureStateMachine):
 
     def __init__(self) -> None:
         super().__init__()
-        self._msg_id: int = 0
+        self.v_msg_id: int = 0
         # Imported kinds (cross-file composition)
-        self.frame: CodecSimpleFrame = CodecSimpleFrame()
+        self.v_frame: CodecSimpleFrame = CodecSimpleFrame()
 
     def set_msg_id(self, value: int) -> None:
-        self._msg_id = value
+        self.v_msg_id = value
 
     def _none_event(self) -> int:
         return Event.NONE
@@ -78,7 +78,7 @@ class CrossfileProcedureCodecMutate(ProcedureStateMachine):
             if self._service_handler is not None:
                 req = ProcedureServiceRequest(
                     service="transport",
-                    payload=self.frame.encode_to_bytes(),
+                    payload=self.v_frame.encode_to_bytes(),
                 )
                 resp = self._service_handler(req)
                 event = Event.Ok if resp.success else Event.Fail
@@ -111,8 +111,13 @@ class CrossfileProcedureCodecMutate(ProcedureStateMachine):
         # _process_transition.
         if source == State.Start:
             if tr_index == 0:
-                self.frame.msg_id = self._msg_id
+                self.v_frame.msg_id = self.v_msg_id
         return None
+
+    @property
+    def frame(self) -> "CodecSimpleFrame":
+        """The ``frame`` the document imports, which the procedure holds."""
+        return self.v_frame
 
 
 # ── Convenience wrapper function ─────────────────────────────────

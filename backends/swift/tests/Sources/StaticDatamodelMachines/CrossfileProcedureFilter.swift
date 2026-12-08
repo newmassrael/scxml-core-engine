@@ -37,14 +37,14 @@ public final class CrossfileProcedureFilter: ProcedureStateMachine {
     public var doneData: [String: String] = [:]
     public var pendingEventData = ""
 
-    private var rawSample: Double = 0.0
-    private var smoothed: Double = 0.0
-    private let smoother = FilterLowPass()
+    private var vRawSample: Double = 0.0
+    private var vSmoothed: Double = 0.0
+    private let vSmoother = FilterLowPass()
 
     public init() {}
 
     public func setRawSample(_ value: Double) {
-        self.rawSample = value
+        self.vRawSample = value
     }
 
     public func initialState() -> State { .sample }
@@ -80,7 +80,7 @@ public final class CrossfileProcedureFilter: ProcedureStateMachine {
     public func executeTransitionActions(_ source: State, _ index: Int) -> Event? {
         if source == .sample {
             if index == 0 {
-                smoothed = smoother.update(rawSample)
+                vSmoothed = self.vSmoother.update(vRawSample)
             }
         }
         return nil
@@ -89,11 +89,11 @@ public final class CrossfileProcedureFilter: ProcedureStateMachine {
     /// Runs a procedure over `serviceHandler` with the helpers and the inputs it names.
     public static func execute(
         _ serviceHandler: @escaping ProcedureServiceHandler,
-        _ rawSample: Double
+        _ vRawSample: Double
     ) -> ProcedureRunResult {
         let sceMachine = CrossfileProcedureFilter()
         sceMachine.serviceHandler = serviceHandler
-        sceMachine.setRawSample(rawSample)
+        sceMachine.setRawSample(vRawSample)
         return sceMachine.runToCompletion()
     }
 }

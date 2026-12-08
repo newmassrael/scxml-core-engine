@@ -51,22 +51,22 @@ class RecordingStaticChildHostSceSynthInvokeWorkerActions : StaticChildHostSceSy
         data object Started : Call
     }
 
-    private val recorded = mutableListOf<Call>()
+    private val sceRecorded = mutableListOf<Call>()
 
     /** Every call so far, oldest first. */
     val calls: List<Call>
-        get() = recorded.toList()
+        get() = sceRecorded.toList()
 
     /** Forget the calls recorded so far. */
     fun clear() {
-        recorded.clear()
+        sceRecorded.clear()
     }
 
     override fun finished(steps: UInt) {
-        recorded += Call.Finished(steps)
+        sceRecorded += Call.Finished(steps)
     }
     override fun started() {
-        recorded += Call.Started
+        sceRecorded += Call.Started
     }
 }
 
@@ -83,9 +83,9 @@ private class TracedStaticChildHostSceSynthInvokeWorkerActions(
 ) : StaticChildHostSceSynthInvokeWorkerActions {
 
     override fun finished(steps: UInt) {
-        val arguments = LinkedHashMap<String, Any?>()
-        arguments["steps"] = SavedValues.of(steps)
-        sceTell("finished", Json.write(arguments))
+        val sceArguments = LinkedHashMap<String, Any?>()
+        sceArguments["steps"] = SavedValues.of(steps)
+        sceTell("finished", Json.write(sceArguments))
         sceHost.finished(steps)
     }
 

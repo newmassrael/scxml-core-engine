@@ -35,15 +35,15 @@ typedef enum {
 /* ── State struct (one instance per execute() call) ─────────────── */
 
 typedef struct {
-    uint32_t ecu_addr;
-    sce_forge_bytes_t seed;
-    int32_t max_retries;
-    int32_t retry_count;
+    uint32_t v_ecu_addr;
+    sce_forge_bytes_t v_seed;
+    int32_t v_max_retries;
+    int32_t v_retry_count;
     /* Service handler (set by execute()) */
     sce_forge_procedure_service_handler_t service_handler;
     void *service_handler_user_data;
-    /* Helper DI: <sce:helper name="compute_key"> (by-value args, no user_data) */
-    sce_forge_bytes_t (*compute_key)(sce_forge_bytes_t);
+    /* Helper DI: <sce:helper name="computeKey"> (by-value args, no user_data) */
+    sce_forge_bytes_t (*v_compute_key)(sce_forge_bytes_t);
     /* W3C SCXML 5.10: pending _event.data binding (bytes-typed). */
     sce_forge_bytes_t pending_event_data;
 } procedure_security_access_t;
@@ -76,7 +76,7 @@ static inline procedure_security_access_event_t procedure_security_access_execut
                 _req.service = "TesterPresent";
                 _req.has_addr = true;
                 char _addr[SCE_FORGE_DECIMAL_MAX];
-                _req.addr = sce_forge_decimal_u64(_addr, (uint64_t)(_st->ecu_addr));
+                _req.addr = sce_forge_decimal_u64(_addr, (uint64_t)(_st->v_ecu_addr));
                 sce_forge_procedure_service_response_t _resp =
                     _st->service_handler(&_req, _st->service_handler_user_data);
                 _st->pending_event_data = _resp.data;
@@ -104,7 +104,7 @@ static inline procedure_security_access_event_t procedure_security_access_execut
                 _req.has_subfunc = true;
                 _req.subfunc = "0x02";
                 _req.has_payload = true;
-                _req.payload = _st->compute_key(_st->seed);
+                _req.payload = _st->v_compute_key(_st->v_seed);
                 sce_forge_procedure_service_response_t _resp =
                     _st->service_handler(&_req, _st->service_handler_user_data);
                 _st->pending_event_data = _resp.data;
@@ -167,7 +167,7 @@ static inline bool procedure_security_access_process_transition(
             return false;
         case PROCEDURE_SECURITY_ACCESS_STATE_RETRY:
             if (_event == PROCEDURE_SECURITY_ACCESS_EVENT_NONE) {
-                if (_st->retry_count < _st->max_retries) {
+                if (_st->v_retry_count < _st->v_max_retries) {
                     *out_next = PROCEDURE_SECURITY_ACCESS_STATE_REQUEST_SEED;
                     *out_tr_index = 0;
                     *out_has_assigns = true;
@@ -175,7 +175,7 @@ static inline bool procedure_security_access_process_transition(
                 }
             }
             if (_event == PROCEDURE_SECURITY_ACCESS_EVENT_NONE) {
-                if (_st->retry_count >= _st->max_retries) {
+                if (_st->v_retry_count >= _st->v_max_retries) {
                     *out_next = PROCEDURE_SECURITY_ACCESS_STATE_ERROR;
                     *out_tr_index = 1;
                     *out_has_assigns = false;
@@ -200,13 +200,13 @@ static inline sce_forge_procedure_raise_t procedure_security_access_execute_tran
                     _r.event = PROCEDURE_SECURITY_ACCESS_EVENT_ERROR_EXECUTION;
                     return _r;
                 }
-                _st->seed = _scope_tmp;
+                _st->v_seed = _scope_tmp;
             }
         }
     }
     if (_source == PROCEDURE_SECURITY_ACCESS_STATE_RETRY) {
         if (_tr_index == 0) {
-            _st->retry_count = _st->retry_count + 1;
+            _st->v_retry_count = _st->v_retry_count + 1;
         }
     }
     return _r;
@@ -217,15 +217,15 @@ static inline sce_forge_procedure_raise_t procedure_security_access_execute_tran
 static inline sce_forge_procedure_run_result_t procedure_security_access_execute(
     sce_forge_procedure_service_handler_t _handler,
     void *_handler_user_data,
-    sce_forge_bytes_t (*compute_key)(sce_forge_bytes_t),
-    uint32_t ecu_addr) {
+    sce_forge_bytes_t (*v_compute_key)(sce_forge_bytes_t),
+    uint32_t v_ecu_addr) {
     procedure_security_access_t _st = {0};
     _st.service_handler = _handler;
     _st.service_handler_user_data = _handler_user_data;
-    _st.compute_key = compute_key;
-    _st.ecu_addr = ecu_addr;
-    _st.max_retries = 3;
-    _st.retry_count = 0;
+    _st.v_compute_key = v_compute_key;
+    _st.v_ecu_addr = v_ecu_addr;
+    _st.v_max_retries = 3;
+    _st.v_retry_count = 0;
 
     procedure_security_access_state_t _current = PROCEDURE_SECURITY_ACCESS_STATE_SEND_TESTER_PRESENT;
     procedure_security_access_event_t _event = procedure_security_access_execute_entry_actions(&_st, _current);

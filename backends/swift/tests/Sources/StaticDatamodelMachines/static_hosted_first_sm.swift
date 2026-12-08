@@ -117,7 +117,7 @@ public final class RecordingStaticHostedFirstActions: StaticHostedFirstActions {
     }
 
     public func firstRan() {
-        calls.append(.firstRan)
+        self.calls.append(.firstRan)
     }
 }
 

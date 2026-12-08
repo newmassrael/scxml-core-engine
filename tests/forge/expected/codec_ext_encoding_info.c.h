@@ -16,7 +16,7 @@
 #include "sce/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
 
 #define CODEC_EXT_ENCODING_INFO_MIN_BYTES 2
-#define CODEC_EXT_ENCODING_INFO_MAX_BYTES 71
+#define CODEC_EXT_ENCODING_INFO_MAX_BYTES 70
 
 #ifndef SCE_OPTIONAL_BYTES_64
 #define SCE_OPTIONAL_BYTES_64

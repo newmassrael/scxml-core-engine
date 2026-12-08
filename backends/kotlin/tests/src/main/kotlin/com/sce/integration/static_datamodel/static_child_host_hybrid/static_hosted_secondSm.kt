@@ -47,19 +47,19 @@ class RecordingStaticHostedSecondActions : StaticHostedSecondActions {
         data object SecondRan : Call
     }
 
-    private val recorded = mutableListOf<Call>()
+    private val sceRecorded = mutableListOf<Call>()
 
     /** Every call so far, oldest first. */
     val calls: List<Call>
-        get() = recorded.toList()
+        get() = sceRecorded.toList()
 
     /** Forget the calls recorded so far. */
     fun clear() {
-        recorded.clear()
+        sceRecorded.clear()
     }
 
     override fun secondRan() {
-        recorded += Call.SecondRan
+        sceRecorded += Call.SecondRan
     }
 }
 

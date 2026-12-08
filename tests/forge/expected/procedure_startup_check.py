@@ -46,14 +46,14 @@ class ProcedureStartupCheck(ProcedureStateMachine):
 
     def __init__(self) -> None:
         super().__init__()
-        self._voltage: float = 0.0
-        self._temperature: float = 0.0
+        self.v_voltage: float = 0.0
+        self.v_temperature: float = 0.0
 
     def set_voltage(self, value: float) -> None:
-        self._voltage = value
+        self.v_voltage = value
 
     def set_temperature(self, value: float) -> None:
-        self._temperature = value
+        self.v_temperature = value
 
     def _none_event(self) -> int:
         return Event.NONE
@@ -83,13 +83,13 @@ class ProcedureStartupCheck(ProcedureStateMachine):
     ) -> Optional[Tuple[int, int, bool]]:
         if state == State.CheckVoltage:
             if event == Event.NONE:
-                if self._voltage >= sce_algorithm.to_f32(11.5) and self._voltage <= sce_algorithm.to_f32(14.5):
+                if self.v_voltage >= sce_algorithm.to_f32(11.5) and self.v_voltage <= sce_algorithm.to_f32(14.5):
                     return (State.CheckTemp, 0, False)
             if event == Event.NONE:
                 return (State.FailVoltage, 1, False)
         if state == State.CheckTemp:
             if event == Event.NONE:
-                if self._temperature < sce_algorithm.to_f32(80.0):
+                if self.v_temperature < sce_algorithm.to_f32(80.0):
                     return (State.Success, 0, False)
             if event == Event.NONE:
                 return (State.FailOvertemp, 1, False)

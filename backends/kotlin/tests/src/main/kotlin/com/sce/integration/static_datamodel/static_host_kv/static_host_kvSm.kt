@@ -212,7 +212,7 @@ data class StaticHostKvWalkResult(
 interface StaticHostKvSceHostKvDeleteInvoker {
     /**
      * §scxml-6.4: begin `<invoke id="del">`. [token] names this start;
-     * a host that finishes later hands it back to `completeDel` (or
+     * a host that finishes later hands it back to `completeInvokeDel` (or
      * `completeHostInvoke`). Non-null completes the invocation now.
      */
     fun startDel(request: StaticHostKvDelRequest, token: Long): StaticHostKvDelResult?
@@ -228,7 +228,7 @@ interface StaticHostKvSceHostKvDeleteInvoker {
 interface StaticHostKvSceHostKvGetInvoker {
     /**
      * §scxml-6.4: begin `<invoke id="get">`. [token] names this start;
-     * a host that finishes later hands it back to `completeGet` (or
+     * a host that finishes later hands it back to `completeInvokeGet` (or
      * `completeHostInvoke`). Non-null completes the invocation now.
      */
     fun startGet(request: StaticHostKvGetRequest, token: Long): StaticHostKvGetResult?
@@ -244,7 +244,7 @@ interface StaticHostKvSceHostKvGetInvoker {
 interface StaticHostKvSceHostKvNextKeyInvoker {
     /**
      * §scxml-6.4: begin `<invoke id="walk">`. [token] names this start;
-     * a host that finishes later hands it back to `completeWalk` (or
+     * a host that finishes later hands it back to `completeInvokeWalk` (or
      * `completeHostInvoke`). Non-null completes the invocation now.
      */
     fun startWalk(request: StaticHostKvWalkRequest, token: Long): StaticHostKvWalkResult?
@@ -260,7 +260,7 @@ interface StaticHostKvSceHostKvNextKeyInvoker {
 interface StaticHostKvSceHostKvPutInvoker {
     /**
      * §scxml-6.4: begin `<invoke id="put">`. [token] names this start;
-     * a host that finishes later hands it back to `completePut` (or
+     * a host that finishes later hands it back to `completeInvokePut` (or
      * `completeHostInvoke`). Non-null completes the invocation now.
      */
     fun startPut(request: StaticHostKvPutRequest, token: Long): StaticHostKvPutResult?
@@ -276,7 +276,7 @@ interface StaticHostKvSceHostKvPutInvoker {
 interface StaticHostKvSceHostKvPutIfInvoker {
     /**
      * §scxml-6.4: begin `<invoke id="putif">`. [token] names this start;
-     * a host that finishes later hands it back to `completePutif` (or
+     * a host that finishes later hands it back to `completeInvokePutif` (or
      * `completeHostInvoke`). Non-null completes the invocation now.
      */
     fun startPutif(request: StaticHostKvPutifRequest, token: Long): StaticHostKvPutifResult?
@@ -825,18 +825,18 @@ class StaticHostKvStateMachine(
      * Complete `<invoke id="del">`'s start [token] with its record —
      * `completeHostInvoke` with the record's JSON, so a stale or unknown token is
      * refused the same way (`false`). An owner-thread operation; from another
-     * thread, [postCompleteDel].
+     * thread, [postCompleteInvokeDel].
      */
-    fun completeDel(token: Long, result: StaticHostKvDelResult): Boolean =
+    fun completeInvokeDel(token: Long, result: StaticHostKvDelResult): Boolean =
         completeHostInvoke("sce-host-kv-delete", "del", token, result.wire())
 
     /**
-     * [completeDel] from any thread: the completion is posted to this
+     * [completeInvokeDel] from any thread: the completion is posted to this
      * machine's `inbox`, and its owner applies it with `completeHostInvoke` at
      * its next macrostep boundary, where the token is checked. `true` when the
      * inbox took it.
      */
-    fun postCompleteDel(token: Long, result: StaticHostKvDelResult): Boolean =
+    fun postCompleteInvokeDel(token: Long, result: StaticHostKvDelResult): Boolean =
         inbox.post(
             com.sce.runtime.InboxInput.HostInvokeEnding(
                 sessionId = null,
@@ -883,18 +883,18 @@ class StaticHostKvStateMachine(
      * Complete `<invoke id="get">`'s start [token] with its record —
      * `completeHostInvoke` with the record's JSON, so a stale or unknown token is
      * refused the same way (`false`). An owner-thread operation; from another
-     * thread, [postCompleteGet].
+     * thread, [postCompleteInvokeGet].
      */
-    fun completeGet(token: Long, result: StaticHostKvGetResult): Boolean =
+    fun completeInvokeGet(token: Long, result: StaticHostKvGetResult): Boolean =
         completeHostInvoke("sce-host-kv-get", "get", token, result.wire())
 
     /**
-     * [completeGet] from any thread: the completion is posted to this
+     * [completeInvokeGet] from any thread: the completion is posted to this
      * machine's `inbox`, and its owner applies it with `completeHostInvoke` at
      * its next macrostep boundary, where the token is checked. `true` when the
      * inbox took it.
      */
-    fun postCompleteGet(token: Long, result: StaticHostKvGetResult): Boolean =
+    fun postCompleteInvokeGet(token: Long, result: StaticHostKvGetResult): Boolean =
         inbox.post(
             com.sce.runtime.InboxInput.HostInvokeEnding(
                 sessionId = null,
@@ -941,18 +941,18 @@ class StaticHostKvStateMachine(
      * Complete `<invoke id="walk">`'s start [token] with its record —
      * `completeHostInvoke` with the record's JSON, so a stale or unknown token is
      * refused the same way (`false`). An owner-thread operation; from another
-     * thread, [postCompleteWalk].
+     * thread, [postCompleteInvokeWalk].
      */
-    fun completeWalk(token: Long, result: StaticHostKvWalkResult): Boolean =
+    fun completeInvokeWalk(token: Long, result: StaticHostKvWalkResult): Boolean =
         completeHostInvoke("sce-host-kv-next-key", "walk", token, result.wire())
 
     /**
-     * [completeWalk] from any thread: the completion is posted to this
+     * [completeInvokeWalk] from any thread: the completion is posted to this
      * machine's `inbox`, and its owner applies it with `completeHostInvoke` at
      * its next macrostep boundary, where the token is checked. `true` when the
      * inbox took it.
      */
-    fun postCompleteWalk(token: Long, result: StaticHostKvWalkResult): Boolean =
+    fun postCompleteInvokeWalk(token: Long, result: StaticHostKvWalkResult): Boolean =
         inbox.post(
             com.sce.runtime.InboxInput.HostInvokeEnding(
                 sessionId = null,
@@ -1000,18 +1000,18 @@ class StaticHostKvStateMachine(
      * Complete `<invoke id="put">`'s start [token] with its record —
      * `completeHostInvoke` with the record's JSON, so a stale or unknown token is
      * refused the same way (`false`). An owner-thread operation; from another
-     * thread, [postCompletePut].
+     * thread, [postCompleteInvokePut].
      */
-    fun completePut(token: Long, result: StaticHostKvPutResult): Boolean =
+    fun completeInvokePut(token: Long, result: StaticHostKvPutResult): Boolean =
         completeHostInvoke("sce-host-kv-put", "put", token, result.wire())
 
     /**
-     * [completePut] from any thread: the completion is posted to this
+     * [completeInvokePut] from any thread: the completion is posted to this
      * machine's `inbox`, and its owner applies it with `completeHostInvoke` at
      * its next macrostep boundary, where the token is checked. `true` when the
      * inbox took it.
      */
-    fun postCompletePut(token: Long, result: StaticHostKvPutResult): Boolean =
+    fun postCompleteInvokePut(token: Long, result: StaticHostKvPutResult): Boolean =
         inbox.post(
             com.sce.runtime.InboxInput.HostInvokeEnding(
                 sessionId = null,
@@ -1059,18 +1059,18 @@ class StaticHostKvStateMachine(
      * Complete `<invoke id="putif">`'s start [token] with its record —
      * `completeHostInvoke` with the record's JSON, so a stale or unknown token is
      * refused the same way (`false`). An owner-thread operation; from another
-     * thread, [postCompletePutif].
+     * thread, [postCompleteInvokePutif].
      */
-    fun completePutif(token: Long, result: StaticHostKvPutifResult): Boolean =
+    fun completeInvokePutif(token: Long, result: StaticHostKvPutifResult): Boolean =
         completeHostInvoke("sce-host-kv-put-if", "putif", token, result.wire())
 
     /**
-     * [completePutif] from any thread: the completion is posted to this
+     * [completeInvokePutif] from any thread: the completion is posted to this
      * machine's `inbox`, and its owner applies it with `completeHostInvoke` at
      * its next macrostep boundary, where the token is checked. `true` when the
      * inbox took it.
      */
-    fun postCompletePutif(token: Long, result: StaticHostKvPutifResult): Boolean =
+    fun postCompleteInvokePutif(token: Long, result: StaticHostKvPutifResult): Boolean =
         inbox.post(
             com.sce.runtime.InboxInput.HostInvokeEnding(
                 sessionId = null,

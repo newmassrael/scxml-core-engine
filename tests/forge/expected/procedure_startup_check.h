@@ -61,10 +61,10 @@ public:
 
     /// Set input parameters before calling runToCompletion().
     void setVoltage(float value) {
-        voltage_ = value;
+        v_voltage = value;
     }
     void setTemperature(float value) {
-        temperature_ = value;
+        v_temperature = value;
     }
 
     /// Run the procedure to completion (blocking). Delegates to the
@@ -125,9 +125,9 @@ public:
     processTransition(State state, Event event) const {
         switch (state) {
             case State::CheckVoltage:
-                // Eventless transition (guard: voltage_ >= 11.5f && voltage_ <= 14.5f)
+                // Eventless transition (guard: v_voltage >= 11.5f && v_voltage <= 14.5f)
                 if (event == Event::NONE) {
-                    if (voltage_ >= 11.5f && voltage_ <= 14.5f) {
+                    if (v_voltage >= 11.5f && v_voltage <= 14.5f) {
                         return std::make_tuple(State::CheckTemp, std::size_t{ 0 }, false);
                     }
                 }
@@ -137,9 +137,9 @@ public:
                 }
                 return std::nullopt;
             case State::CheckTemp:
-                // Eventless transition (guard: temperature_ < 80.0f)
+                // Eventless transition (guard: v_temperature < 80.0f)
                 if (event == Event::NONE) {
-                    if (temperature_ < 80.0f) {
+                    if (v_temperature < 80.0f) {
                         return std::make_tuple(State::Success, std::size_t{ 0 }, false);
                     }
                 }
@@ -177,8 +177,8 @@ public:
 
 private:
     // ── Datamodel members ────────────────────────────────────────
-    float voltage_{};
-    float temperature_{};
+    float v_voltage{};
+    float v_temperature{};
 
     // ── Service handler (for <send sce:service>) ─────────────────
     SCE::Forge::ProcedureServiceHandler serviceHandler_;
@@ -194,12 +194,12 @@ private:
 
 inline SCE::Forge::ProcedureRunResult execute(
     SCE::Forge::ProcedureServiceHandler handler,
-    float voltage,
-    float temperature) {
+    float v_voltage,
+    float v_temperature) {
     ProcedureStartupCheck sm;
     sm.setServiceHandler(std::move(handler));
-    sm.setVoltage(voltage);
-    sm.setTemperature(temperature);
+    sm.setVoltage(v_voltage);
+    sm.setTemperature(v_temperature);
     return sm.runToCompletion();
 }
 

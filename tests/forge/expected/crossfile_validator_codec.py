@@ -17,11 +17,16 @@ class ValidationResult:
 class CrossfileValidatorCodec:
     def __init__(self) -> None:
         # Imported kinds (cross-file composition)
-        self.frame: CodecSimpleFrame = CodecSimpleFrame()
+        self.v_frame: CodecSimpleFrame = CodecSimpleFrame()
 
     def validate(self, msg_id: int, payload: int) -> ValidationResult:
         if payload > 4095:
             return ValidationResult(False, "payload_out_of_range")
-        if not (self.frame.msg_id == msg_id and self.frame.payload == payload):
+        if not (self.v_frame.msg_id == msg_id and self.v_frame.payload == payload):
             return ValidationResult(False, "plausibility_failed")
         return ValidationResult(True, "")
+
+    @property
+    def frame(self) -> "CodecSimpleFrame":
+        """The ``frame`` the document imports, which the validator holds."""
+        return self.v_frame

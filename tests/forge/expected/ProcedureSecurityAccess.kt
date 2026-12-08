@@ -36,20 +36,20 @@ enum class Event {
 // ── Generated procedure state machine ───────────────────────────
 
 class ProcedureSecurityAccess : ProcedureStateMachine<State, Event>() {
-    private var ecuAddr: UInt = 0u
-    private var seed: ByteArray = byteArrayOf()
-    private var maxRetries: Int = 3
-    private var retryCount: Int = 0
+    private var vEcuAddr: UInt = 0u
+    private var vSeed: ByteArray = byteArrayOf()
+    private var vMaxRetries: Int = 3
+    private var vRetryCount: Int = 0
 
     // <sce:helper> DI closures
-    private var computeKey: (ByteArray) -> ByteArray = { _arg0 -> error("helper 'computeKey' not set — call setComputeKey() before runToCompletion()") }
+    private var vComputeKey: (ByteArray) -> ByteArray = { _arg0 -> error("helper 'computeKey' not set — call setComputeKey() before runToCompletion()") }
 
     fun setComputeKey(fn: (ByteArray) -> ByteArray) {
-        this.computeKey = fn
+        this.vComputeKey = fn
     }
 
     fun setEcuAddr(value: UInt) {
-        this.ecuAddr = value
+        this.vEcuAddr = value
     }
 
     override val noneEvent = Event.NONE
@@ -70,7 +70,7 @@ class ProcedureSecurityAccess : ProcedureStateMachine<State, Event>() {
                 serviceHandler?.let { handler ->
                     val req = ProcedureServiceRequest(
                         service = "TesterPresent",
-                        addr = (ecuAddr).toString(),
+                        addr = (vEcuAddr).toString(),
                     )
                     val resp = handler(req)
                     return Pair(if (resp.success) Event.Ok else Event.Fail, resp.data)
@@ -91,7 +91,7 @@ class ProcedureSecurityAccess : ProcedureStateMachine<State, Event>() {
                     val req = ProcedureServiceRequest(
                         service = "SecurityAccess",
                         subfunc = "0x02",
-                        payload = computeKey(seed),
+                        payload = vComputeKey(vSeed),
                     )
                     val resp = handler(req)
                     return Pair(if (resp.success) Event.Ok else Event.Fail, resp.data)
@@ -136,10 +136,10 @@ class ProcedureSecurityAccess : ProcedureStateMachine<State, Event>() {
             }
             State.Retry -> {
                 if (event == Event.NONE) {
-                    if (retryCount < maxRetries) return Triple(State.RequestSeed, 0, true)
+                    if (vRetryCount < vMaxRetries) return Triple(State.RequestSeed, 0, true)
                 }
                 if (event == Event.NONE) {
-                    if (retryCount >= maxRetries) return Triple(State.Error, 1, false)
+                    if (vRetryCount >= vMaxRetries) return Triple(State.Error, 1, false)
                 }
             }
             else -> {}
@@ -158,13 +158,13 @@ class ProcedureSecurityAccess : ProcedureStateMachine<State, Event>() {
                     if (scopeTmp.size > 64) {
                         return Event.ErrorExecution
                     }
-                    seed = scopeTmp
+                    vSeed = scopeTmp
                 }
             }
         }
         if (source == State.Retry) {
             if (trIndex == 0) {
-                retryCount = retryCount + 1
+                vRetryCount = vRetryCount + 1
             }
         }
         return null

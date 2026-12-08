@@ -19,7 +19,7 @@ type ValidationResult struct {
 // CrossfileValidatorCodec performs range, rate-of-change, and plausibility validation.
 type CrossfileValidatorCodec struct {
 	// Imported kinds (cross-file composition)
-	Frame codec_simple_frame.CodecSimpleFrame
+	vFrame codec_simple_frame.CodecSimpleFrame
 }
 
 // NewCrossfileValidatorCodec returns an initialized validator. Stateful imports
@@ -36,12 +36,17 @@ func NewCrossfileValidatorCodec() *CrossfileValidatorCodec {
 	}
 }
 
+// Frame answers the `frame` the document imports, which the validator holds.
+func (sceSelf *CrossfileValidatorCodec) Frame() *codec_simple_frame.CodecSimpleFrame {
+	return &sceSelf.vFrame
+}
+
 // Validate checks all validation rules and returns the result.
 func (sceSelf *CrossfileValidatorCodec) Validate(msgId uint8, payload uint16) ValidationResult {
 	if payload > 4095 {
 		return ValidationResult{Valid: false, Reason: "payload_out_of_range"}
 	}
-	if !(sceSelf.Frame.MsgId() == msgId && sceSelf.Frame.Payload() == payload) {
+	if !(sceSelf.vFrame.MsgId() == msgId && sceSelf.vFrame.Payload() == payload) {
 		return ValidationResult{Valid: false, Reason: "plausibility_failed"}
 	}
 	return ValidationResult{Valid: true, Reason: ""}

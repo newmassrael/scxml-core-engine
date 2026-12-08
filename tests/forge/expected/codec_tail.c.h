@@ -13,6 +13,7 @@
 #include "sce/text.h"
 
 #include "sce/forge/codec.h"
+#include "sce/forge/bytes.h"  /* the view the decode that borrows lends a byte string as, docs/adr/0111 */
 #include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 
 #define CODEC_TAIL_MIN_BYTES 2
@@ -57,6 +58,45 @@ static inline sce_forge_codec_status_t codec_tail_decode(sce_forge_cursor_t *cur
         }
         memcpy(out->payload, raw + 2, _n);
         out->payload_len = _n;
+    }
+    if (!sce_forge_cursor_advance(cursor, _consumed)) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+    return SCE_FORGE_CODEC_OK;
+}
+
+/* A value of the codec that owns no bytes (docs/adr/0111, amendment of
+ * 2026-12-08): the members of codec_tail_t, but the byte string is a view
+ * of the bytes it was decoded from, where they lie, and no array. It is good
+ * for as long as those bytes stand. It is read, and neither kept nor
+ * encoded: codec_tail_t is the value that owns its bytes. */
+typedef struct {
+    uint8_t msg_id;
+    uint8_t status;
+    /* the bytes of the frame (sce:bit-size="tail"), where the cursor read them */
+    sce_forge_bytes_view_t payload;
+} codec_tail_borrowed_t;
+
+/* Decode the next frame from `cursor` as codec_tail_decode does, lending the
+ * byte string and copying none of it. The same frames are refused, each with
+ * the same status, and the cursor is moved by the same bytes; the one
+ * refusal it has none of is the capacity a deployment gives the byte
+ * string's array (docs/adr/0077 §7), as this value has no array. */
+static inline sce_forge_codec_status_t codec_tail_decode_borrowed(sce_forge_cursor_t *cursor, codec_tail_borrowed_t *out) {
+    size_t _frame_len = sce_forge_cursor_remaining(cursor);
+    if (_frame_len < CODEC_TAIL_MIN_BYTES) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+    const uint8_t *raw = sce_forge_cursor_peek(cursor, _frame_len);
+    if (raw == NULL) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+    size_t len = _frame_len;  /* alias for tail decode_expr */
+    (void)len;
+    size_t _consumed = _frame_len;
+    out->msg_id = raw[0];
+    out->status = raw[1];
+    {
+        size_t _n = _frame_len - 2;
+        if (!sce_forge_length_within_bound(_n, 32)) {
+            return SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE;
+        }
+        out->payload.data = raw + 2;
+        out->payload.len = _n;
     }
     if (!sce_forge_cursor_advance(cursor, _consumed)) return SCE_FORGE_CODEC_NEED_MORE_BYTES;
     return SCE_FORGE_CODEC_OK;

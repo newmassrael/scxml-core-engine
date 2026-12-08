@@ -1013,6 +1013,17 @@ func (p *StaticPayloadEnumUnimportedPolicy) GetEventFromName(name string) (Stati
 	return StaticPayloadEnumUnimportedEventNull, false
 }
 
+// TracesEventData is whether a run trace says the data of event
+// (docs/adr/0156, D17): an event whose data the document's model gives a type,
+// whose delivery's data the trace port says, and null of every other.
+func (p *StaticPayloadEnumUnimportedPolicy) TracesEventData(event StaticPayloadEnumUnimportedEvent) bool {
+	switch event {
+	case StaticPayloadEnumUnimportedEventRecordListRefused:
+		return true
+	}
+	return false
+}
+
 // GetStateName returns the string name of a state (W3C SCXML 3.3).
 func (p *StaticPayloadEnumUnimportedPolicy) GetStateName(state StaticPayloadEnumUnimportedState) string {
 	return state.String()

@@ -16,7 +16,7 @@
 #include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 
 #define CODEC_EXT_TIMESTAMP_MIN_BYTES 2
-#define CODEC_EXT_TIMESTAMP_MAX_BYTES 27
+#define CODEC_EXT_TIMESTAMP_MAX_BYTES 26
 
 typedef struct {
     uint64_t time;

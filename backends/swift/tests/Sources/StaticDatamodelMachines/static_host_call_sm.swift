@@ -120,11 +120,11 @@ public final class RecordingStaticHostCallActions: StaticHostCallActions {
     }
 
     public func showAttempts(_ count: UInt32, _ exhausted: Bool) {
-        calls.append(.showAttempts(count, exhausted))
+        self.calls.append(.showAttempts(count, exhausted))
     }
 
     public func showDue(_ day: Int32?, _ urgent: Bool?) {
-        calls.append(.showDue(day, urgent))
+        self.calls.append(.showDue(day, urgent))
     }
 }
 

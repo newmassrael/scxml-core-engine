@@ -39,26 +39,26 @@ const (
 // ── Generated procedure policy ──────────────────────────────────
 
 type policy struct {
-	ecuAddr	uint32
-	seed	[]byte
-	maxRetries	int32
-	retryCount	int32
+	vEcuAddr	uint32
+	vSeed	[]byte
+	vMaxRetries	int32
+	vRetryCount	int32
 	// <sce:helper> DI closures
-	computeKey func([]byte) []byte
+	vComputeKey func([]byte) []byte
 	serviceHandler   forge.ServiceHandler
 	doneData         map[string]string
 	pendingEventData string
 }
 
-func newPolicy(handler forge.ServiceHandler, computeKey func([]byte) []byte, ecuAddr uint32) *policy {
-	if computeKey == nil {
-		computeKey = func(_arg0 []byte) []byte { panic("helper 'computeKey' passed nil to Execute — pass a non-nil func([]byte) []byte argument") }
+func newPolicy(handler forge.ServiceHandler, vComputeKey func([]byte) []byte, vEcuAddr uint32) *policy {
+	if vComputeKey == nil {
+		vComputeKey = func(_arg0 []byte) []byte { panic("helper 'computeKey' passed nil to Execute — pass a non-nil func([]byte) []byte argument") }
 	}
 	return &policy{
-		ecuAddr: ecuAddr,
-		maxRetries: 3,
-		retryCount: 0,
-		computeKey: computeKey,
+		vEcuAddr: vEcuAddr,
+		vMaxRetries: 3,
+		vRetryCount: 0,
+		vComputeKey: vComputeKey,
 		serviceHandler: handler,
 		doneData:       make(map[string]string),
 	}
@@ -93,7 +93,7 @@ func (p *policy) ExecuteEntryActions(s int) (int, string) {
 	switch s {
 	case stateSendTesterPresent:
 		if p.serviceHandler != nil {
-			addrVal := fmt.Sprint(p.ecuAddr)
+			addrVal := fmt.Sprint(p.vEcuAddr)
 			req := forge.ProcedureServiceRequest{
 				Service: "TesterPresent",
 				Addr: &addrVal,
@@ -123,7 +123,7 @@ func (p *policy) ExecuteEntryActions(s int) (int, string) {
 			req := forge.ProcedureServiceRequest{
 				Service: "SecurityAccess",
 				Subfunc: &subfuncVal,
-				Payload: p.computeKey(p.seed),
+				Payload: p.vComputeKey(p.vSeed),
 			}
 			resp := p.serviceHandler(req)
 			if resp.Success {
@@ -164,12 +164,12 @@ func (p *policy) ProcessTransition(s int, ev int) (int, int, bool, bool) {
 		}
 	case stateRetry:
 		if ev == eventNone {
-			if p.retryCount < p.maxRetries {
+			if p.vRetryCount < p.vMaxRetries {
 				return stateRequestSeed, 0, true, true
 			}
 		}
 		if ev == eventNone {
-			if p.retryCount >= p.maxRetries {
+			if p.vRetryCount >= p.vMaxRetries {
 				return stateError, 1, false, true
 			}
 		}
@@ -190,13 +190,13 @@ func (p *policy) ExecuteTransitionActions(source int, trIndex int) (int, bool) {
 				if len(scopeTmp) > 64 {
 					return eventErrorExecution, true
 				}
-				p.seed = scopeTmp
+				p.vSeed = scopeTmp
 			}
 		}
 	}
 	if source == stateRetry {
 		if trIndex == 0 {
-			p.retryCount = p.retryCount + 1
+			p.vRetryCount = p.vRetryCount + 1
 		}
 	}
 	return 0, false
@@ -205,7 +205,7 @@ func (p *policy) ExecuteTransitionActions(source int, trIndex int) (int, bool) {
 // ── Convenience wrapper function ────────────────────────────────
 
 // Execute runs the procedure to completion.
-func Execute(handler forge.ServiceHandler, computeKey func([]byte) []byte, ecuAddr uint32) forge.ProcedureRunResult {
-	p := newPolicy(handler, computeKey, ecuAddr)
+func Execute(handler forge.ServiceHandler, vComputeKey func([]byte) []byte, vEcuAddr uint32) forge.ProcedureRunResult {
+	p := newPolicy(handler, vComputeKey, vEcuAddr)
 	return forge.RunProcedure(p)
 }

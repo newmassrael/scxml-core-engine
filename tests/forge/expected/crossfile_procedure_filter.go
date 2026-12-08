@@ -32,19 +32,19 @@ const (
 // ── Generated procedure policy ──────────────────────────────────
 
 type policy struct {
-	rawSample	float64
-	smoothed	float64
+	vRawSample	float64
+	vSmoothed	float64
 	// Imported kinds (cross-file composition)
-	Smoother filter_low_pass.FilterLowPass
+	vSmoother filter_low_pass.FilterLowPass
 	serviceHandler   forge.ServiceHandler
 	doneData         map[string]string
 	pendingEventData string
 }
 
-func newPolicy(handler forge.ServiceHandler, rawSample float64) *policy {
+func newPolicy(handler forge.ServiceHandler, vRawSample float64) *policy {
 	return &policy{
-		rawSample: rawSample,
-		Smoother: *filter_low_pass.NewFilterLowPass(),
+		vRawSample: vRawSample,
+		vSmoother: *filter_low_pass.NewFilterLowPass(),
 		serviceHandler: handler,
 		doneData:       make(map[string]string),
 	}
@@ -97,7 +97,7 @@ func (p *policy) ExecuteTransitionActions(source int, trIndex int) (int, bool) {
 	_ = trIndex
 	if source == stateSample {
 		if trIndex == 0 {
-			p.smoothed = p.Smoother.Update(p.rawSample)
+			p.vSmoothed = p.vSmoother.Update(p.vRawSample)
 		}
 	}
 	return 0, false
@@ -106,7 +106,7 @@ func (p *policy) ExecuteTransitionActions(source int, trIndex int) (int, bool) {
 // ── Convenience wrapper function ────────────────────────────────
 
 // Execute runs the procedure to completion.
-func Execute(handler forge.ServiceHandler, rawSample float64) forge.ProcedureRunResult {
-	p := newPolicy(handler, rawSample)
+func Execute(handler forge.ServiceHandler, vRawSample float64) forge.ProcedureRunResult {
+	p := newPolicy(handler, vRawSample)
 	return forge.RunProcedure(p)
 }

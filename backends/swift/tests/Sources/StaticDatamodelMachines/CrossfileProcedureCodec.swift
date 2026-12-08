@@ -42,19 +42,19 @@ public final class CrossfileProcedureCodec: ProcedureStateMachine {
     public var doneData: [String: String] = [:]
     public var pendingEventData = ""
 
-    private var ecuAddr: UInt32 = 0
-    private var response: [UInt8] = []
-    private var frame = CodecSimpleFrame()
+    private var vEcuAddr: UInt32 = 0
+    private var vResponse: [UInt8] = []
+    private var vFrame = CodecSimpleFrame()
 
-    /// The bytes `frame` writes, or `nil` when it refuses the values the procedure set.
+    /// The bytes `vFrame` writes, or `nil` when it refuses the values the procedure set.
     private func sceEncodeFrame() -> [UInt8]? {
-        encodeToBytes { try frame.encode(into: &$0) }
+        encodeToBytes { try vFrame.encode(into: &$0) }
     }
 
     public init() {}
 
     public func setEcuAddr(_ value: UInt32) {
-        self.ecuAddr = value
+        self.vEcuAddr = value
     }
 
     public func initialState() -> State { .sendRequest }
@@ -74,7 +74,7 @@ public final class CrossfileProcedureCodec: ProcedureStateMachine {
     public func executeEntryActions(_ state: State) -> (event: Event, data: String) {
         if state == .sendRequest {
             if let sceHandler = serviceHandler {
-                let sceRequest = ProcedureServiceRequest(service: "Diag", addr: String(ecuAddr), payload: sceEncodeFrame())
+                let sceRequest = ProcedureServiceRequest(service: "Diag", addr: String(vEcuAddr), payload: sceEncodeFrame())
                 let sceResponse = sceHandler(sceRequest)
                 return (sceResponse.success ? .ok : .fail, sceResponse.data)
             }
@@ -115,7 +115,7 @@ public final class CrossfileProcedureCodec: ProcedureStateMachine {
                     if sceValue.count > 256 {
                         return .errorExecution
                     }
-                    response = sceValue
+                    vResponse = sceValue
                 }
             }
         }
@@ -125,11 +125,11 @@ public final class CrossfileProcedureCodec: ProcedureStateMachine {
     /// Runs a procedure over `serviceHandler` with the helpers and the inputs it names.
     public static func execute(
         _ serviceHandler: @escaping ProcedureServiceHandler,
-        _ ecuAddr: UInt32
+        _ vEcuAddr: UInt32
     ) -> ProcedureRunResult {
         let sceMachine = CrossfileProcedureCodec()
         sceMachine.serviceHandler = serviceHandler
-        sceMachine.setEcuAddr(ecuAddr)
+        sceMachine.setEcuAddr(vEcuAddr)
         return sceMachine.runToCompletion()
     }
 }

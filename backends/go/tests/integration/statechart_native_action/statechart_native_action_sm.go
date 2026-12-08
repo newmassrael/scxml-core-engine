@@ -247,27 +247,27 @@ type tracedStatechartNativeActionActions struct {
 	tell func(name, arguments string)
 }
 
-func (a *tracedStatechartNativeActionActions) AppendFragmentPayload(payload []byte, offset uint32) {
-	arguments := sce.NewJSONObject()
-	arguments.Set("payload", sce.SavedWriteBytes(payload))
-	arguments.Set("offset", sce.SavedWriteUint32(offset))
-	a.tell("append_fragment_payload", sce.WriteJSON(arguments))
-	a.host.AppendFragmentPayload(payload, offset)
+func (sceTraced *tracedStatechartNativeActionActions) AppendFragmentPayload(payload []byte, offset uint32) {
+	sceArguments := sce.NewJSONObject()
+	sceArguments.Set("payload", sce.SavedWriteBytes(payload))
+	sceArguments.Set("offset", sce.SavedWriteUint32(offset))
+	sceTraced.tell("append_fragment_payload", sce.WriteJSON(sceArguments))
+	sceTraced.host.AppendFragmentPayload(payload, offset)
 }
 
-func (a *tracedStatechartNativeActionActions) OnAssemblingExit() {
-	a.tell("on_assembling_exit", "")
-	a.host.OnAssemblingExit()
+func (sceTraced *tracedStatechartNativeActionActions) OnAssemblingExit() {
+	sceTraced.tell("on_assembling_exit", "")
+	sceTraced.host.OnAssemblingExit()
 }
 
-func (a *tracedStatechartNativeActionActions) OnIdleEntry() {
-	a.tell("on_idle_entry", "")
-	a.host.OnIdleEntry()
+func (sceTraced *tracedStatechartNativeActionActions) OnIdleEntry() {
+	sceTraced.tell("on_idle_entry", "")
+	sceTraced.host.OnIdleEntry()
 }
 
-func (a *tracedStatechartNativeActionActions) ResetSlot() {
-	a.tell("reset_slot", "")
-	a.host.ResetSlot()
+func (sceTraced *tracedStatechartNativeActionActions) ResetSlot() {
+	sceTraced.tell("reset_slot", "")
+	sceTraced.host.ResetSlot()
 }
 
 // TellTraceCalls has the machine tell tell each act it hands its host from now

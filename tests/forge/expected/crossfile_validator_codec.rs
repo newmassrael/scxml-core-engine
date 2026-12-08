@@ -19,7 +19,8 @@ pub struct ValidationResult {
 
 pub struct CrossfileValidatorCodec {
     // Imported kinds (cross-file composition)
-    pub frame: CodecSimpleFrame,
+    #[allow(dead_code)]
+    v_frame: CodecSimpleFrame,
 }
 
 impl Default for CrossfileValidatorCodec {
@@ -31,8 +32,14 @@ impl Default for CrossfileValidatorCodec {
 impl CrossfileValidatorCodec {
     pub fn new() -> Self {
         Self {
-            frame: CodecSimpleFrame::new(),
+            v_frame: CodecSimpleFrame::new(),
         }
+    }
+
+    /// The `frame` the document imports, which the validator holds.
+    #[allow(dead_code, non_snake_case)]
+    pub fn frame(&mut self) -> &mut CodecSimpleFrame {
+        &mut self.v_frame
     }
 
     #[allow(
@@ -46,7 +53,7 @@ impl CrossfileValidatorCodec {
         if payload > 4095 {
             return ValidationResult { valid: false, reason: "payload_out_of_range".to_string() };
         }
-        if !(self.frame.msg_id == msg_id && self.frame.payload == payload) {
+        if !(self.v_frame.msg_id == msg_id && self.v_frame.payload == payload) {
             return ValidationResult { valid: false, reason: "plausibility_failed".to_string() };
         }
         ValidationResult { valid: true, reason: String::new() }

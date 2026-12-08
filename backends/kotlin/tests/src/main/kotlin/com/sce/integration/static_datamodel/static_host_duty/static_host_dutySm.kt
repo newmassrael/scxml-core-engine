@@ -53,27 +53,27 @@ class RecordingStaticHostDutyActions : StaticHostDutyActions {
         data object StopKeepalive : Call
     }
 
-    private val recorded = mutableListOf<Call>()
+    private val sceRecorded = mutableListOf<Call>()
 
     /** Every call so far, oldest first. */
     val calls: List<Call>
-        get() = recorded.toList()
+        get() = sceRecorded.toList()
 
     /** Forget the calls recorded so far. */
     fun clear() {
-        recorded.clear()
+        sceRecorded.clear()
     }
 
     override val realization: ActionRealization = ActionRealization.SIMULATES
 
     override fun noteEngaged() {
-        recorded += Call.NoteEngaged
+        sceRecorded += Call.NoteEngaged
     }
     override fun startKeepalive() {
-        recorded += Call.StartKeepalive
+        sceRecorded += Call.StartKeepalive
     }
     override fun stopKeepalive() {
-        recorded += Call.StopKeepalive
+        sceRecorded += Call.StopKeepalive
     }
 }
 

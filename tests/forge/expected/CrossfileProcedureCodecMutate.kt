@@ -35,13 +35,13 @@ enum class Event {
 // ── Generated procedure state machine ───────────────────────────
 
 class CrossfileProcedureCodecMutate : ProcedureStateMachine<State, Event>() {
-    private var msgId: UByte = 0.toUByte()
+    private var vMsgId: UByte = 0.toUByte()
 
     // Imported kinds (cross-file composition)
-    private val frame: CodecSimpleFrame = CodecSimpleFrame()
+    private val vFrame: CodecSimpleFrame = CodecSimpleFrame()
 
     fun setMsgId(value: UByte) {
-        this.msgId = value
+        this.vMsgId = value
     }
 
     override val noneEvent = Event.NONE
@@ -62,7 +62,7 @@ class CrossfileProcedureCodecMutate : ProcedureStateMachine<State, Event>() {
                 serviceHandler?.let { handler ->
                     val req = ProcedureServiceRequest(
                         service = "transport",
-                        payload = frame.encodeToByteArray(),
+                        payload = this.vFrame.encodeToByteArray(),
                     )
                     val resp = handler(req)
                     return Pair(if (resp.success) Event.Ok else Event.Fail, resp.data)
@@ -105,7 +105,7 @@ class CrossfileProcedureCodecMutate : ProcedureStateMachine<State, Event>() {
     override fun executeTransitionActions(source: State, trIndex: Int): Event? {
         if (source == State.Start) {
             if (trIndex == 0) {
-                frame.msgId = msgId
+                this.vFrame.msgId = vMsgId
             }
         }
         return null

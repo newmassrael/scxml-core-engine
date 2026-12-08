@@ -62,10 +62,10 @@ public:
 
     /// Set input parameters before calling runToCompletion().
     void setSensorValue(uint16_t value) {
-        sensorValue_ = value;
+        v_sensor_value = value;
     }
     void setMode(const std::string& value) {
-        mode_ = value;
+        v_mode = value;
     }
 
     /// Run the procedure to completion (blocking). Delegates to the
@@ -124,15 +124,15 @@ public:
     processTransition(State state, Event event) const {
         switch (state) {
             case State::Classify:
-                // Eventless transition (guard: sensorValue_ > 1000)
+                // Eventless transition (guard: v_sensor_value > 1000)
                 if (event == Event::NONE) {
-                    if (sensorValue_ > 1000) {
+                    if (v_sensor_value > 1000) {
                         return std::make_tuple(State::HighPath, std::size_t{ 0 }, false);
                     }
                 }
-                // Eventless transition (guard: sensorValue_ > 500)
+                // Eventless transition (guard: v_sensor_value > 500)
                 if (event == Event::NONE) {
-                    if (sensorValue_ > 500) {
+                    if (v_sensor_value > 500) {
                         return std::make_tuple(State::MidPath, std::size_t{ 1 }, false);
                     }
                 }
@@ -142,9 +142,9 @@ public:
                 }
                 return std::nullopt;
             case State::HighPath:
-                // Eventless transition (guard: mode_ == "strict")
+                // Eventless transition (guard: v_mode == "strict")
                 if (event == Event::NONE) {
-                    if (mode_ == "strict") {
+                    if (v_mode == "strict") {
                         return std::make_tuple(State::Reject, std::size_t{ 0 }, false);
                     }
                 }
@@ -194,8 +194,8 @@ public:
 
 private:
     // ── Datamodel members ────────────────────────────────────────
-    uint16_t sensorValue_{};
-    std::string mode_{};
+    uint16_t v_sensor_value{};
+    std::string v_mode{};
 
     // ── Service handler (for <send sce:service>) ─────────────────
     SCE::Forge::ProcedureServiceHandler serviceHandler_;
@@ -211,12 +211,12 @@ private:
 
 inline SCE::Forge::ProcedureRunResult execute(
     SCE::Forge::ProcedureServiceHandler handler,
-    uint16_t sensorValue,
-    const std::string& mode) {
+    uint16_t v_sensor_value,
+    const std::string& v_mode) {
     ProcedureDiamond sm;
     sm.setServiceHandler(std::move(handler));
-    sm.setSensorValue(sensorValue);
-    sm.setMode(mode);
+    sm.setSensorValue(v_sensor_value);
+    sm.setMode(v_mode);
     return sm.runToCompletion();
 }
 

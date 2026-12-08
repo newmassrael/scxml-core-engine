@@ -382,23 +382,23 @@ type tracedStaticHostDutyActions struct {
 	tell func(name, arguments string)
 }
 
-func (a *tracedStaticHostDutyActions) Realization() sce.ActionRealization {
-	return a.host.Realization()
+func (sceTraced *tracedStaticHostDutyActions) Realization() sce.ActionRealization {
+	return sceTraced.host.Realization()
 }
 
-func (a *tracedStaticHostDutyActions) NoteEngaged() {
-	a.tell("note_engaged", "")
-	a.host.NoteEngaged()
+func (sceTraced *tracedStaticHostDutyActions) NoteEngaged() {
+	sceTraced.tell("note_engaged", "")
+	sceTraced.host.NoteEngaged()
 }
 
-func (a *tracedStaticHostDutyActions) StartKeepalive() {
-	a.tell("start_keepalive", "")
-	a.host.StartKeepalive()
+func (sceTraced *tracedStaticHostDutyActions) StartKeepalive() {
+	sceTraced.tell("start_keepalive", "")
+	sceTraced.host.StartKeepalive()
 }
 
-func (a *tracedStaticHostDutyActions) StopKeepalive() {
-	a.tell("stop_keepalive", "")
-	a.host.StopKeepalive()
+func (sceTraced *tracedStaticHostDutyActions) StopKeepalive() {
+	sceTraced.tell("stop_keepalive", "")
+	sceTraced.host.StopKeepalive()
 }
 
 // TellTraceCalls has the machine tell tell each act it hands its host from now

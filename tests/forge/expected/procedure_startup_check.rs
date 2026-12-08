@@ -58,8 +58,8 @@ type BoxedServiceHandler = Box<dyn Fn(&ProcedureServiceRequest) -> ProcedureServ
 // other items dead from the test binary's perspective.
 #[allow(dead_code)]
 pub struct ProcedureStartupCheck {
-    voltage: f32,
-    temperature: f32,
+    v_voltage: f32,
+    v_temperature: f32,
     service_handler: Option<BoxedServiceHandler>,
     done_data: BTreeMap<String, String>,
     pending_event_data: String,
@@ -74,8 +74,8 @@ pub struct ProcedureStartupCheck {
 impl ProcedureStartupCheck {
     pub fn new() -> Self {
         Self {
-            voltage: 0.0,
-            temperature: 0.0,
+            v_voltage: 0.0,
+            v_temperature: 0.0,
             service_handler: None,
             done_data: BTreeMap::new(),
             pending_event_data: String::new(),
@@ -90,11 +90,11 @@ impl ProcedureStartupCheck {
     }
 
     pub fn set_voltage(&mut self, value: f32) {
-        self.voltage = value;
+        self.v_voltage = value;
     }
 
     pub fn set_temperature(&mut self, value: f32) {
-        self.temperature = value;
+        self.v_temperature = value;
     }
 
     pub fn run_to_completion(&mut self) -> ProcedureRunResult {
@@ -146,13 +146,13 @@ impl ProcedurePolicy for ProcedureStartupCheck {
     }
 
     fn process_transition(&self, state: State, event: Event) -> Option<(State, usize, bool)> {
-        if state == State::CheckVoltage && event == Event::None && (self.voltage >= 11.5 && self.voltage <= 14.5) {
+        if state == State::CheckVoltage && event == Event::None && (self.v_voltage >= 11.5 && self.v_voltage <= 14.5) {
             return Some((State::CheckTemp, 0, false));
         }
         if state == State::CheckVoltage && event == Event::None {
             return Some((State::FailVoltage, 1, false));
         }
-        if state == State::CheckTemp && event == Event::None && (self.temperature < 80.0) {
+        if state == State::CheckTemp && event == Event::None && (self.v_temperature < 80.0) {
             return Some((State::Success, 0, false));
         }
         if state == State::CheckTemp && event == Event::None {
@@ -180,12 +180,12 @@ impl ProcedurePolicy for ProcedureStartupCheck {
 #[allow(dead_code)]
 pub fn execute(
     handler: impl Fn(&ProcedureServiceRequest) -> ProcedureServiceResponse + 'static,
-    voltage: f32,
-    temperature: f32,
+    v_voltage: f32,
+    v_temperature: f32,
 ) -> ProcedureRunResult {
     let mut sm = ProcedureStartupCheck::new();
     sm.set_service_handler(handler);
-    sm.set_voltage(voltage);
-    sm.set_temperature(temperature);
+    sm.set_voltage(v_voltage);
+    sm.set_temperature(v_temperature);
     sm.run_to_completion()
 }

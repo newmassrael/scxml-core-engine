@@ -87,22 +87,22 @@ class RecordingStaticHostBytesActions : StaticHostBytesActions {
         data class TxFrame(val canId: UShort, val frame: List<Byte>) : Call
     }
 
-    private val recorded = mutableListOf<Call>()
+    private val sceRecorded = mutableListOf<Call>()
 
     /** Every call so far, oldest first. */
     val calls: List<Call>
-        get() = recorded.toList()
+        get() = sceRecorded.toList()
 
     /** Forget the calls recorded so far. */
     fun clear() {
-        recorded.clear()
+        sceRecorded.clear()
     }
 
     override fun showLabel(label: String) {
-        recorded += Call.ShowLabel(label)
+        sceRecorded += Call.ShowLabel(label)
     }
     override fun txFrame(canId: UShort, frame: ByteArray) {
-        recorded += Call.TxFrame(canId, frame.toList())
+        sceRecorded += Call.TxFrame(canId, frame.toList())
     }
 }
 
@@ -119,17 +119,17 @@ private class TracedStaticHostBytesActions(
 ) : StaticHostBytesActions {
 
     override fun showLabel(label: String) {
-        val arguments = LinkedHashMap<String, Any?>()
-        arguments["label"] = SavedValues.of(label)
-        sceTell("showLabel", Json.write(arguments))
+        val sceArguments = LinkedHashMap<String, Any?>()
+        sceArguments["label"] = SavedValues.of(label)
+        sceTell("showLabel", Json.write(sceArguments))
         sceHost.showLabel(label)
     }
 
     override fun txFrame(canId: UShort, frame: ByteArray) {
-        val arguments = LinkedHashMap<String, Any?>()
-        arguments["canId"] = SavedValues.of(canId)
-        arguments["frame"] = SavedValues.of(frame)
-        sceTell("txFrame", Json.write(arguments))
+        val sceArguments = LinkedHashMap<String, Any?>()
+        sceArguments["canId"] = SavedValues.of(canId)
+        sceArguments["frame"] = SavedValues.of(frame)
+        sceTell("txFrame", Json.write(sceArguments))
         sceHost.txFrame(canId, frame)
     }
 

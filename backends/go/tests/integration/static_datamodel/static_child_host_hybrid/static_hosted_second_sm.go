@@ -370,9 +370,9 @@ type tracedStaticHostedSecondActions struct {
 	tell func(name, arguments string)
 }
 
-func (a *tracedStaticHostedSecondActions) SecondRan() {
-	a.tell("second_ran", "")
-	a.host.SecondRan()
+func (sceTraced *tracedStaticHostedSecondActions) SecondRan() {
+	sceTraced.tell("second_ran", "")
+	sceTraced.host.SecondRan()
 }
 
 // TellTraceCalls has the machine tell tell each act it hands its host from now

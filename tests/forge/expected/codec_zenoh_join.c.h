@@ -16,7 +16,7 @@
 #include "sce/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
 
 #define CODEC_ZENOH_JOIN_MIN_BYTES 6
-#define CODEC_ZENOH_JOIN_MAX_BYTES 49
+#define CODEC_ZENOH_JOIN_MAX_BYTES 48
 
 /* The `s` group of codec_zenoh_join_t where `S` holds: the members present then
  * (docs/adr/0065 §6 R4). */

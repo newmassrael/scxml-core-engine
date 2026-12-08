@@ -131,12 +131,12 @@ public final class RecordingStaticChildHostHybridActions: StaticChildHostHybridA
     }
 
     public func actionsForWork0jStaticHostedFirst() -> any StaticHostedFirstActions {
-        calls.append(.actionsForWork0jStaticHostedFirst)
+        self.calls.append(.actionsForWork0jStaticHostedFirst)
         return actionsForWork0jStaticHostedFirstSource()
     }
 
     public func actionsForWork0jStaticHostedSecond() -> any StaticHostedSecondActions {
-        calls.append(.actionsForWork0jStaticHostedSecond)
+        self.calls.append(.actionsForWork0jStaticHostedSecond)
         return actionsForWork0jStaticHostedSecondSource()
     }
 }

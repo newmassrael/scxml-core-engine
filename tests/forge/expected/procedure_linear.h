@@ -60,7 +60,7 @@ public:
 
     /// Set input parameters before calling runToCompletion().
     void setValue(int32_t value) {
-        value_ = value;
+        v_value = value;
     }
 
     /// Run the procedure to completion (blocking). Delegates to the
@@ -163,7 +163,7 @@ public:
 
 private:
     // ── Datamodel members ────────────────────────────────────────
-    int32_t value_{};
+    int32_t v_value{};
 
     // ── Service handler (for <send sce:service>) ─────────────────
     SCE::Forge::ProcedureServiceHandler serviceHandler_;
@@ -179,10 +179,10 @@ private:
 
 inline SCE::Forge::ProcedureRunResult execute(
     SCE::Forge::ProcedureServiceHandler handler,
-    int32_t value) {
+    int32_t v_value) {
     ProcedureLinear sm;
     sm.setServiceHandler(std::move(handler));
-    sm.setValue(value);
+    sm.setValue(v_value);
     return sm.runToCompletion();
 }
 

@@ -627,7 +627,7 @@ impl ImportLifeObserve for Engine<ImportLifePolicy> {
         ImportLifeSnapshot {
             configuration: self.get_active_states(),
             data: ImportLifeData {
-                verdict: policy.verdict,
+                verdict: policy.v_verdict,
             },
             truncated: self.last_macrostep_truncated(),
         }
@@ -823,7 +823,7 @@ impl ImportLifePolicy {
     fn saved_variables(&self) -> Vec<(String, ::sce_rust_runtime::json::Value)> {
         vec![(
             "verdict".to_string(),
-            ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.verdict),
+            ::sce_rust_runtime::saved_state::SavedValue::to_saved(&self.v_verdict),
         )]
     }
 }
@@ -927,7 +927,7 @@ impl ImportLifePersist for Engine<ImportLifePolicy> {
                     init,
                     |policy| -> Result<(), ::sce_rust_runtime::saved_state::StateRefusal> {
                         ::sce_rust_runtime::saved_state::SavedValue::read_into(
-                            &mut policy.verdict,
+                            &mut policy.v_verdict,
                             saved.variable("verdict")?,
                             "verdict",
                         )?;
@@ -982,7 +982,7 @@ impl ::sce_rust_runtime::saved_state::PersistentPolicy for ImportLifePolicy {
 
 pub struct ImportLifePolicy {
     /// W3C SCXML 5.2: the `verdict` datamodel variable, published (`sce:direction="out"`).
-    verdict: ImportLifeVerdictEnum,
+    v_verdict: ImportLifeVerdictEnum,
     // W3C SCXML 5.10: the session's id (script engine, invoke tracking, the
     // saved state), bound when the machine is built and never empty
     // (docs/adr/0045): drawn, given by the host, or given by the parent.
@@ -998,8 +998,6 @@ pub struct ImportLifePolicy {
     // under no_std, so a machine is never instantiated as a child and this
     // identity is dead. Mirrors the `parent_external_queue` / `invoke` module gate.
     pub invoke_id: String,
-    // W3C SCXML 6.5: Child session ID for finalize origin matching.
-    pub child_session_id: String,
     // W3C SCXML C.1: the id of the session that invoked this one, whose
     // published location reaches it as `#_parent` does (docs/adr/0090);
     // empty for a session its host started.
@@ -1017,7 +1015,7 @@ impl ImportLifePolicy {
         // its own address, so no reference to memory not yet written is formed.
         unsafe {
             ::sce_rust_runtime::place::put(
-                ::core::ptr::addr_of_mut!((*sce_policy).verdict),
+                ::core::ptr::addr_of_mut!((*sce_policy).v_verdict),
                 || ImportLifeVerdictEnum::Unanswered,
             );
             ::sce_rust_runtime::place::put(
@@ -1036,26 +1034,19 @@ impl ImportLifePolicy {
             );
 
             ::sce_rust_runtime::place::put(
-                ::core::ptr::addr_of_mut!((*sce_policy).child_session_id),
-                || String::new(),
-            );
-
-            ::sce_rust_runtime::place::put(
                 ::core::ptr::addr_of_mut!((*sce_policy).parent_session_id),
                 || String::new(),
             );
         }
         let _every_field_is_listed = |sce_policy: &Self| {
             let Self {
-                verdict: _,
+                v_verdict: _,
 
                 session_id: _,
 
                 parent_external_queue: _,
 
                 invoke_id: _,
-
-                child_session_id: _,
 
                 parent_session_id: _,
             } = sce_policy;
@@ -1166,7 +1157,7 @@ impl ImportLifePolicy {
     /// W3C SCXML 5.2: what the published `verdict` datamodel variable
     /// holds now. Only the machine writes it.
     pub fn verdict(&self) -> ImportLifeVerdictEnum {
-        self.verdict
+        self.v_verdict
     }
 }
 
@@ -1659,7 +1650,7 @@ impl ImportLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ok;
+            self.v_verdict = ImportLifeVerdictEnum::Ok;
         }
     }
 
@@ -1676,7 +1667,7 @@ impl ImportLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ended;
+            self.v_verdict = ImportLifeVerdictEnum::Ended;
         }
     }
 
@@ -1693,7 +1684,7 @@ impl ImportLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ended;
+            self.v_verdict = ImportLifeVerdictEnum::Ended;
         }
     }
 
@@ -1710,7 +1701,7 @@ impl ImportLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ended;
+            self.v_verdict = ImportLifeVerdictEnum::Ended;
         }
     }
 
@@ -1727,7 +1718,7 @@ impl ImportLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Nothing;
+            self.v_verdict = ImportLifeVerdictEnum::Nothing;
         }
     }
 
@@ -1744,7 +1735,7 @@ impl ImportLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Moved;
+            self.v_verdict = ImportLifeVerdictEnum::Moved;
         }
     }
 
@@ -1761,7 +1752,7 @@ impl ImportLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Undecided;
+            self.v_verdict = ImportLifeVerdictEnum::Undecided;
         }
     }
 
@@ -1778,7 +1769,7 @@ impl ImportLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ok;
+            self.v_verdict = ImportLifeVerdictEnum::Ok;
         }
     }
 
@@ -1795,7 +1786,7 @@ impl ImportLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ok;
+            self.v_verdict = ImportLifeVerdictEnum::Ok;
         }
     }
 
@@ -1812,7 +1803,7 @@ impl ImportLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ok;
+            self.v_verdict = ImportLifeVerdictEnum::Ok;
         }
     }
 
@@ -1829,7 +1820,7 @@ impl ImportLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ok;
+            self.v_verdict = ImportLifeVerdictEnum::Ok;
         }
     }
 
@@ -1846,7 +1837,7 @@ impl ImportLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ok;
+            self.v_verdict = ImportLifeVerdictEnum::Ok;
         }
     }
 }
@@ -1877,84 +1868,84 @@ impl ImportLifePolicy {
     fn sce_content_0(&mut self) {
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Moved;
+            self.v_verdict = ImportLifeVerdictEnum::Moved;
         }
     }
 
     fn sce_content_1(&mut self) {
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Undecided;
+            self.v_verdict = ImportLifeVerdictEnum::Undecided;
         }
     }
 
     fn sce_content_2(&mut self) {
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ok;
+            self.v_verdict = ImportLifeVerdictEnum::Ok;
         }
     }
 
     fn sce_content_3(&mut self) {
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ok;
+            self.v_verdict = ImportLifeVerdictEnum::Ok;
         }
     }
 
     fn sce_content_4(&mut self) {
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ok;
+            self.v_verdict = ImportLifeVerdictEnum::Ok;
         }
     }
 
     fn sce_content_5(&mut self) {
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ok;
+            self.v_verdict = ImportLifeVerdictEnum::Ok;
         }
     }
 
     fn sce_content_6(&mut self) {
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ended;
+            self.v_verdict = ImportLifeVerdictEnum::Ended;
         }
     }
 
     fn sce_content_7(&mut self) {
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ended;
+            self.v_verdict = ImportLifeVerdictEnum::Ended;
         }
     }
 
     fn sce_content_8(&mut self) {
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ended;
+            self.v_verdict = ImportLifeVerdictEnum::Ended;
         }
     }
 
     fn sce_content_9(&mut self) {
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Nothing;
+            self.v_verdict = ImportLifeVerdictEnum::Nothing;
         }
     }
 
     fn sce_content_10(&mut self) {
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ok;
+            self.v_verdict = ImportLifeVerdictEnum::Ok;
         }
     }
 
     fn sce_content_11(&mut self) {
         'action_block: {
             // W3C SCXML 5.3: <assign location="verdict">
-            self.verdict = ImportLifeVerdictEnum::Ok;
+            self.v_verdict = ImportLifeVerdictEnum::Ok;
         }
     }
 

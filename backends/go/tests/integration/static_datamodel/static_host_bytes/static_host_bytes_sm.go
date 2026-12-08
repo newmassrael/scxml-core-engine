@@ -560,19 +560,19 @@ type tracedStaticHostBytesActions struct {
 	tell func(name, arguments string)
 }
 
-func (a *tracedStaticHostBytesActions) ShowLabel(label string) {
-	arguments := sce.NewJSONObject()
-	arguments.Set("label", sce.SavedWriteString(label))
-	a.tell("showLabel", sce.WriteJSON(arguments))
-	a.host.ShowLabel(label)
+func (sceTraced *tracedStaticHostBytesActions) ShowLabel(label string) {
+	sceArguments := sce.NewJSONObject()
+	sceArguments.Set("label", sce.SavedWriteString(label))
+	sceTraced.tell("showLabel", sce.WriteJSON(sceArguments))
+	sceTraced.host.ShowLabel(label)
 }
 
-func (a *tracedStaticHostBytesActions) TxFrame(canId uint16, frame []byte) {
-	arguments := sce.NewJSONObject()
-	arguments.Set("canId", sce.SavedWriteUint16(canId))
-	arguments.Set("frame", sce.SavedWriteBytes(frame))
-	a.tell("txFrame", sce.WriteJSON(arguments))
-	a.host.TxFrame(canId, frame)
+func (sceTraced *tracedStaticHostBytesActions) TxFrame(canId uint16, frame []byte) {
+	sceArguments := sce.NewJSONObject()
+	sceArguments.Set("canId", sce.SavedWriteUint16(canId))
+	sceArguments.Set("frame", sce.SavedWriteBytes(frame))
+	sceTraced.tell("txFrame", sce.WriteJSON(sceArguments))
+	sceTraced.host.TxFrame(canId, frame)
 }
 
 // TellTraceCalls has the machine tell tell each act it hands its host from now

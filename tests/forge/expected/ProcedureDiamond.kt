@@ -33,15 +33,15 @@ enum class Event {
 // ── Generated procedure state machine ───────────────────────────
 
 class ProcedureDiamond : ProcedureStateMachine<State, Event>() {
-    private var sensorValue: UShort = 0.toUShort()
-    private var mode: String = ""
+    private var vSensorValue: UShort = 0.toUShort()
+    private var vMode: String = ""
 
     fun setSensorValue(value: UShort) {
-        this.sensorValue = value
+        this.vSensorValue = value
     }
 
     fun setMode(value: String) {
-        this.mode = value
+        this.vMode = value
     }
 
     override val noneEvent = Event.NONE
@@ -67,10 +67,10 @@ class ProcedureDiamond : ProcedureStateMachine<State, Event>() {
         when (state) {
             State.Classify -> {
                 if (event == Event.NONE) {
-                    if (sensorValue > 1000.toUShort()) return Triple(State.HighPath, 0, false)
+                    if (vSensorValue > 1000.toUShort()) return Triple(State.HighPath, 0, false)
                 }
                 if (event == Event.NONE) {
-                    if (sensorValue > 500.toUShort()) return Triple(State.MidPath, 1, false)
+                    if (vSensorValue > 500.toUShort()) return Triple(State.MidPath, 1, false)
                 }
                 if (event == Event.NONE) {
                     return Triple(State.LowPath, 2, false)
@@ -78,7 +78,7 @@ class ProcedureDiamond : ProcedureStateMachine<State, Event>() {
             }
             State.HighPath -> {
                 if (event == Event.NONE) {
-                    if (mode == "strict") return Triple(State.Reject, 0, false)
+                    if (vMode == "strict") return Triple(State.Reject, 0, false)
                 }
                 if (event == Event.NONE) {
                     return Triple(State.Accept, 1, false)

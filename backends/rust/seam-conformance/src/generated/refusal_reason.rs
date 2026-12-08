@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c21c9ccdb8fbccbf9c7d136074028287c5abecbce3ed83ca550b83e5c9af8736
+// source-hash: 2ee4d022e28444064b7469ea3244b46ea41eac566e1b12b80475de06fc8b0c1c
 // source: refusal_reason.scxml
 #![doc = "SCE-MAP: refusal_reason.scxml:17 :: _forge_body"]
 // SCE-MAP: refusal_reason.scxml:17 :: _forge_body
@@ -11,7 +11,7 @@
 /// The digest of the document this unit is generated from (docs/adr/0174): a unit
 /// that names this one by its path is held to it where the two are compiled.
 #[allow(dead_code)]
-pub const SCE_DOCUMENT_DIGEST: u64 = 0xc21c9ccdb8fbccbf;
+pub const SCE_DOCUMENT_DIGEST: u64 = 0x2ee4d022e2844406;
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -27,22 +27,23 @@ pub enum RefusalReason {
     UndeclaredEnumValue = 7,
     CapacityExceeded = 8,
     VariantArmNotBuilt = 9,
-    CborMalformed = 10,
-    CborWrongType = 11,
-    CborDuplicateKey = 12,
-    CborUnknownVariant = 13,
-    CborUnionEntries = 14,
-    CborRequiredKeyMissing = 15,
-    CborWrongLength = 16,
-    CborTooDeep = 17,
-    CborOutOfRange = 18,
-    LineMalformed = 19,
-    LineRequiredMissing = 20,
-    LineTooMany = 21,
-    LineTooLong = 22,
-    LineBadEscape = 23,
-    LineBadValue = 24,
-    Other = 25,
+    FixedValueMismatch = 10,
+    CborMalformed = 11,
+    CborWrongType = 12,
+    CborDuplicateKey = 13,
+    CborUnknownVariant = 14,
+    CborUnionEntries = 15,
+    CborRequiredKeyMissing = 16,
+    CborWrongLength = 17,
+    CborTooDeep = 18,
+    CborOutOfRange = 19,
+    LineMalformed = 20,
+    LineRequiredMissing = 21,
+    LineTooMany = 22,
+    LineTooLong = 23,
+    LineBadEscape = 24,
+    LineBadValue = 25,
+    Other = 26,
 }
 
 #[allow(dead_code)]
@@ -66,22 +67,23 @@ impl RefusalReason {
             7 => Some(Self::UndeclaredEnumValue),
             8 => Some(Self::CapacityExceeded),
             9 => Some(Self::VariantArmNotBuilt),
-            10 => Some(Self::CborMalformed),
-            11 => Some(Self::CborWrongType),
-            12 => Some(Self::CborDuplicateKey),
-            13 => Some(Self::CborUnknownVariant),
-            14 => Some(Self::CborUnionEntries),
-            15 => Some(Self::CborRequiredKeyMissing),
-            16 => Some(Self::CborWrongLength),
-            17 => Some(Self::CborTooDeep),
-            18 => Some(Self::CborOutOfRange),
-            19 => Some(Self::LineMalformed),
-            20 => Some(Self::LineRequiredMissing),
-            21 => Some(Self::LineTooMany),
-            22 => Some(Self::LineTooLong),
-            23 => Some(Self::LineBadEscape),
-            24 => Some(Self::LineBadValue),
-            25 => Some(Self::Other),
+            10 => Some(Self::FixedValueMismatch),
+            11 => Some(Self::CborMalformed),
+            12 => Some(Self::CborWrongType),
+            13 => Some(Self::CborDuplicateKey),
+            14 => Some(Self::CborUnknownVariant),
+            15 => Some(Self::CborUnionEntries),
+            16 => Some(Self::CborRequiredKeyMissing),
+            17 => Some(Self::CborWrongLength),
+            18 => Some(Self::CborTooDeep),
+            19 => Some(Self::CborOutOfRange),
+            20 => Some(Self::LineMalformed),
+            21 => Some(Self::LineRequiredMissing),
+            22 => Some(Self::LineTooMany),
+            23 => Some(Self::LineTooLong),
+            24 => Some(Self::LineBadEscape),
+            25 => Some(Self::LineBadValue),
+            26 => Some(Self::Other),
             _ => None,
         }
     }
@@ -99,6 +101,7 @@ impl RefusalReason {
             Self::UndeclaredEnumValue => "undeclaredEnumValue",
             Self::CapacityExceeded => "capacityExceeded",
             Self::VariantArmNotBuilt => "variantArmNotBuilt",
+            Self::FixedValueMismatch => "fixedValueMismatch",
             Self::CborMalformed => "cborMalformed",
             Self::CborWrongType => "cborWrongType",
             Self::CborDuplicateKey => "cborDuplicateKey",

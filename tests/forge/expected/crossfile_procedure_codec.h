@@ -64,7 +64,7 @@ public:
 
     /// Set input parameters before calling runToCompletion().
     void setEcuAddr(uint32_t value) {
-        ecuAddr_ = value;
+        v_ecu_addr = value;
     }
 
     /// Run the procedure to completion (blocking). Delegates to the
@@ -115,8 +115,8 @@ public:
                 if (serviceHandler_) {
                     SCE::Forge::ProcedureServiceRequest req;
                     req.service = "Diag";
-                    req.addr = std::to_string(ecuAddr_);
-                    req.payload = frame_.encode_to_vec();
+                    req.addr = std::to_string(v_ecu_addr);
+                    req.payload = this->v_frame.encode_to_vec();
                     auto resp = serviceHandler_(req);
                     return { resp.success ? Event::Ok : Event::Fail, resp.data };
                 }
@@ -185,7 +185,7 @@ public:
                     if (_scope_tmp.size() > 256) {
                         return Event::ErrorExecution;
                     }
-                    response_ = std::move(_scope_tmp);
+                    v_response = std::move(_scope_tmp);
                 }
             }
         }
@@ -204,11 +204,11 @@ public:
 
 private:
     // ── Datamodel members ────────────────────────────────────────
-    uint32_t ecuAddr_{};
-    std::vector<uint8_t> response_{};
+    uint32_t v_ecu_addr{};
+    std::vector<uint8_t> v_response{};
 
     // ── Imported kind members (cross-file composition) ──────────
-    ::SCE::Generated::CodecSimpleFrame::CodecSimpleFrame frame_{};
+    ::SCE::Generated::CodecSimpleFrame::CodecSimpleFrame v_frame{};
 
     // ── Service handler (for <send sce:service>) ─────────────────
     SCE::Forge::ProcedureServiceHandler serviceHandler_;
@@ -224,10 +224,10 @@ private:
 
 inline SCE::Forge::ProcedureRunResult execute(
     SCE::Forge::ProcedureServiceHandler handler,
-    uint32_t ecuAddr) {
+    uint32_t v_ecu_addr) {
     CrossfileProcedureCodec sm;
     sm.setServiceHandler(std::move(handler));
-    sm.setEcuAddr(ecuAddr);
+    sm.setEcuAddr(v_ecu_addr);
     return sm.runToCompletion();
 }
 

@@ -459,8 +459,8 @@ impl<S: CodecZenohRequestStorage> CodecZenohRequestIn<S> {
 
     sce_forge_runtime::with_alloc! {
         /// Heap-backed convenience facade. It reserves nothing, since the
-        /// largest frame passes `u32` (docs/adr/0077 §7), and delegates to
-        /// `encode` over a
+        /// codec has no largest frame or one past `u32` (docs/adr/0077 §7), and
+        /// delegates to `encode` over a
         /// `VecSink`, and returns the freshly-encoded bytes: the encode refuses
         /// no value and the vector cannot run out of room. Callers targeting
         /// zero-alloc hot paths should call `encode` directly against a

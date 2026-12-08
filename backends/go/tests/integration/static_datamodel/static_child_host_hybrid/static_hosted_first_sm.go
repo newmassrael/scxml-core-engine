@@ -370,9 +370,9 @@ type tracedStaticHostedFirstActions struct {
 	tell func(name, arguments string)
 }
 
-func (a *tracedStaticHostedFirstActions) FirstRan() {
-	a.tell("first_ran", "")
-	a.host.FirstRan()
+func (sceTraced *tracedStaticHostedFirstActions) FirstRan() {
+	sceTraced.tell("first_ran", "")
+	sceTraced.host.FirstRan()
 }
 
 // TellTraceCalls has the machine tell tell each act it hands its host from now

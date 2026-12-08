@@ -90,7 +90,7 @@ data class StaticHostHttpFetchResult(
 interface StaticHostHttpSceHostHttpFetchInvoker {
     /**
      * §scxml-6.4: begin `<invoke id="fetch">`. [token] names this start;
-     * a host that finishes later hands it back to `completeFetch` (or
+     * a host that finishes later hands it back to `completeInvokeFetch` (or
      * `completeHostInvoke`). Non-null completes the invocation now.
      */
     fun startFetch(request: StaticHostHttpFetchRequest, token: Long): StaticHostHttpFetchResult?
@@ -436,18 +436,18 @@ class StaticHostHttpStateMachine(
      * Complete `<invoke id="fetch">`'s start [token] with its record —
      * `completeHostInvoke` with the record's JSON, so a stale or unknown token is
      * refused the same way (`false`). An owner-thread operation; from another
-     * thread, [postCompleteFetch].
+     * thread, [postCompleteInvokeFetch].
      */
-    fun completeFetch(token: Long, result: StaticHostHttpFetchResult): Boolean =
+    fun completeInvokeFetch(token: Long, result: StaticHostHttpFetchResult): Boolean =
         completeHostInvoke("sce-host-http-fetch", "fetch", token, result.wire())
 
     /**
-     * [completeFetch] from any thread: the completion is posted to this
+     * [completeInvokeFetch] from any thread: the completion is posted to this
      * machine's `inbox`, and its owner applies it with `completeHostInvoke` at
      * its next macrostep boundary, where the token is checked. `true` when the
      * inbox took it.
      */
-    fun postCompleteFetch(token: Long, result: StaticHostHttpFetchResult): Boolean =
+    fun postCompleteInvokeFetch(token: Long, result: StaticHostHttpFetchResult): Boolean =
         inbox.post(
             com.sce.runtime.InboxInput.HostInvokeEnding(
                 sessionId = null,

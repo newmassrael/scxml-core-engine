@@ -403,16 +403,16 @@ type tracedStaticChildHostSceSynthInvokeWorkerActions struct {
 	tell func(name, arguments string)
 }
 
-func (a *tracedStaticChildHostSceSynthInvokeWorkerActions) Finished(steps uint32) {
-	arguments := sce.NewJSONObject()
-	arguments.Set("steps", sce.SavedWriteUint32(steps))
-	a.tell("finished", sce.WriteJSON(arguments))
-	a.host.Finished(steps)
+func (sceTraced *tracedStaticChildHostSceSynthInvokeWorkerActions) Finished(steps uint32) {
+	sceArguments := sce.NewJSONObject()
+	sceArguments.Set("steps", sce.SavedWriteUint32(steps))
+	sceTraced.tell("finished", sce.WriteJSON(sceArguments))
+	sceTraced.host.Finished(steps)
 }
 
-func (a *tracedStaticChildHostSceSynthInvokeWorkerActions) Started() {
-	a.tell("started", "")
-	a.host.Started()
+func (sceTraced *tracedStaticChildHostSceSynthInvokeWorkerActions) Started() {
+	sceTraced.tell("started", "")
+	sceTraced.host.Started()
 }
 
 // TellTraceCalls has the machine tell tell each act it hands its host from now
