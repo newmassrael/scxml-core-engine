@@ -212,12 +212,24 @@ fn check_machine(args: &[&str], machine: &(tempfile::TempDir, PathBuf)) -> (bool
 }
 
 /// Every target a `sce-static` document is checked for, the Interpreter's own check first.
+///
+/// A check judges every document the statechart's imports reach as `generate
+/// --with-imports` generates it, and a Go document that imports another
+/// names its package by the module path the run is given: the schema whose
+/// record holds an enum field imports the enum. So Go is checked under one,
+/// as it is generated under one.
 const EVERY_TARGET: [&[&str]; 7] = [
     &["check"],
     &["check", "-l", "rust"],
     &["check", "-l", "kotlin"],
     &["check", "-l", "cpp"],
-    &["check", "-l", "go"],
+    &[
+        "check",
+        "-l",
+        "go",
+        "--go-module-prefix",
+        "example.test/generated",
+    ],
     &["check", "-l", "python"],
     &["check", "-l", "c11"],
 ];

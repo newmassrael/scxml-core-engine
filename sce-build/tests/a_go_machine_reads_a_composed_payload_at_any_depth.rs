@@ -325,6 +325,19 @@ fn a_send_writes_each_composed_field_by_its_name() {
     );
 }
 
+/// The check of a document for Go. It judges every document the statechart's
+/// imports reach as `generate --with-imports` generates it, and a Go document
+/// that imports another names its package by the module path the run is
+/// given: the batch schema imports its item and their enum, so the check is
+/// given one, as the generation is.
+const GO_CHECK: [&str; 5] = [
+    "check",
+    "-l",
+    "go",
+    "--go-module-prefix",
+    "example.test/generated",
+];
+
 /// `sce-codegen <args> <file>` over `document` written as `name` in a
 /// directory that holds `siblings` of `from`, and whether it succeeded, with
 /// what it said.
@@ -371,13 +384,7 @@ fn go_takes_the_read_the_copy_and_the_send() {
                 .expect("fixture"),
         ),
     ] {
-        let (ok, out) = run(
-            &["check", "-l", "go"],
-            &fixtures(),
-            &SIBLINGS,
-            name,
-            &document,
-        );
+        let (ok, out) = run(&GO_CHECK, &fixtures(), &SIBLINGS, name, &document);
         assert!(ok, "Go lowers {name}:\n{out}");
     }
 }
@@ -397,7 +404,7 @@ fn a_send_that_gives_a_first_revision_field_no_value_is_refused_on_go() {
     );
     assert_ne!(without_items, text, "the fixture gives `items` by its name");
     let (ok, out) = run(
-        &["check", "-l", "go"],
+        &GO_CHECK,
         &fixtures(),
         &SIBLINGS,
         "static_composed_send.scxml",
@@ -413,7 +420,7 @@ fn a_send_that_gives_a_first_revision_field_no_value_is_refused_on_go() {
     let without_late = text.replace("        <param name=\"late\" expr=\"late\"/>\n", "");
     assert_ne!(without_late, text, "the fixture gives `late` by its name");
     let (ok, out) = run(
-        &["check", "-l", "go"],
+        &GO_CHECK,
         &fixtures(),
         &SIBLINGS,
         "static_composed_send.scxml",
@@ -439,7 +446,7 @@ fn a_copy_that_may_pass_the_variables_bound_is_refused_on_go() {
          <assign location=\"small\" expr=\"_event.data.late\"/>",
     );
     let (ok, out) = run(
-        &["check", "-l", "go"],
+        &GO_CHECK,
         &fixtures(),
         &SIBLINGS,
         "batch_reader.scxml",
@@ -494,7 +501,7 @@ const SHAPES: [&str; 5] = [
 fn a_payload_that_holds_a_union_is_read_on_go() {
     let unions = repo_root().join("sce-build/tests/fixtures/union");
     let (ok, out) = run(
-        &["check", "-l", "go"],
+        &GO_CHECK,
         &unions,
         &SHAPES,
         "shapes_reader.scxml",

@@ -273,12 +273,24 @@ fn refusal_of(args: &[&str], document: &str) -> String {
 
 /// Every target a `sce-static` document is lowered for: the Interpreter's own
 /// check, each backend's, and a Rust generation, which writes the machine.
+///
+/// A check judges every document the statechart's imports reach as `generate
+/// --with-imports` generates it, and a Go document that imports another names
+/// its package by the module path the run is given: the batch schema imports
+/// its item and their enum. So Go is checked under one, as it is generated
+/// under one.
 const EVERY_TARGET: [&[&str]; 8] = [
     &["check"],
     &["check", "-l", "rust"],
     &["check", "-l", "kotlin"],
     &["check", "-l", "cpp"],
-    &["check", "-l", "go"],
+    &[
+        "check",
+        "-l",
+        "go",
+        "--go-module-prefix",
+        "example.test/generated",
+    ],
     &["check", "-l", "python"],
     &["check", "-l", "c11"],
     &["generate", "-l", "rust"],
