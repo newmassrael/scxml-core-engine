@@ -853,7 +853,7 @@
           "type": "object"
         },
         {
-          "description": "`<sce:while cond=\"...\" max-iter=\"N\">...</sce:while>` — counted loop. `max_iter = None` is allowed only when the `cond` expression bounds itself; the MCU-side `algorithm/while-unbounded` rejection is not implemented until a consumer needs it.",
+          "description": "`<sce:while cond=\"...\" max-iter=\"N\">...</sce:while>`: a loop of at most `max_iter` passes (docs/adr/0169, D2). The bound is a number, or in a generic an expression of its bound parameters (docs/adr/0192, D1), which each instance writes as its number (D4). `None` where the loop states none, which no model of the algorithm is written for.",
           "properties": {
             "body": {
               "items": {
@@ -865,11 +865,23 @@
               "type": "string"
             },
             "max_iter": {
-              "format": "uint32",
-              "minimum": 0.0,
-              "type": [
-                "integer",
-                "null"
+              "anyOf": [
+                {
+                  "anyOf": [
+                    {
+                      "format": "uint32",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    {
+                      "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
+                      "type": "string"
+                    }
+                  ]
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "stmt": {

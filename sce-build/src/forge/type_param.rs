@@ -1019,7 +1019,7 @@ pub(crate) fn hold_uses(
             if uses == Uses::TypesOnly {
                 continue;
             }
-            if sce_element && local == "bound-arg" && attr.name() == "bound" {
+            if holds_a_bound(local, sce_element, &attr) {
                 if let Ok(bound) = Bound::read(value) {
                     hold_expression(&bound, scope, &place)
                         .map_err(|refused| located(&node, doc_name, refused))?;
@@ -1091,6 +1091,20 @@ pub(crate) fn hold_uses(
         ));
     }
     Ok(())
+}
+
+/// Whether `attr`, on an element named `local` (an `sce:` one where
+/// `sce_element`), holds a bound written alone, as a type's bracket writes one:
+/// the `bound` of an `<sce:bound-arg>` (D3) and the `max-iter` of an
+/// `<sce:while>` (docs/adr/0169, D2), each a number or an expression of the
+/// document's bound parameters (docs/adr/0192, D1) that an instance writes as
+/// its number (D4).
+pub(crate) fn holds_a_bound(local: &str, sce_element: bool, attr: &roxmltree::Attribute) -> bool {
+    sce_element
+        && matches!(
+            (local, attr.name()),
+            ("bound-arg", "bound") | ("while", "max-iter")
+        )
 }
 
 /// `bound`, written at `place`, where it is an expression of bound parameters

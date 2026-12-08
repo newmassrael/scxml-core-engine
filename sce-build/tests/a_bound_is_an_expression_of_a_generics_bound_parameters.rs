@@ -22,7 +22,7 @@ use sce_build::forge::check_once::check_imports;
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, Located};
 use sce_build::forge::import_source::{imported, label_of, ImportFailure};
-use sce_build::forge::model::{ForgeDocument, ForgeImport, ParsedForge};
+use sce_build::forge::model::{AlgorithmStmt, ForgeDocument, ForgeImport, ParsedForge};
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::forge::pseudo::render;
 use sce_build::forge::unpseudo;
@@ -513,4 +513,160 @@ fn an_expression_whose_value_is_no_bound_refuses_the_instance_as_a_number() {
     let instance = read_import(dir.path(), &importer.imports[0])
         .unwrap_or_else(|refused| panic!("the instance at 2 is read: {refused:?}"));
     assert_eq!(field_type(&instance, "frame"), "string[1]");
+}
+
+/// The algorithm `chunks`: walks a byte string of `data_type` in groups of
+/// five, its outer loop of at most `bound` passes, with `declarations` at its
+/// root. Each `<sce:while>` is written on one row.
+fn chunks(declarations: &str, data_type: &str, bound: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="algorithm" name="chunks">
+{declarations}
+  <sce:signature>
+    <sce:param name="data" type="{data_type}"/>
+    <sce:return type="uint32"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="n" type="uint32" init="len(data)"/>
+    <sce:var name="i" type="uint32" init="0"/>
+    <sce:while cond="i &lt; n" max-iter="{bound}">
+      <sce:var name="k" type="uint32" init="0"/>
+      <sce:while cond="k &lt; 5 &amp;&amp; i &lt; n" max-iter="5">
+        <sce:assign target="i" expr="i + 1"/>
+        <sce:assign target="k" expr="k + 1"/>
+      </sce:while>
+    </sce:while>
+    <sce:return expr="i"/>
+  </sce:body>
+</scxml>
+"#
+    )
+}
+
+/// The `max-iter` of every `<sce:while>` of the algorithm `document`, the
+/// outer loop before the loops it holds.
+fn loop_bounds(document: &ForgeDocument) -> Vec<Option<Bound>> {
+    fn walk(body: &[AlgorithmStmt], into: &mut Vec<Option<Bound>>) {
+        for stmt in body {
+            if let AlgorithmStmt::While { body, max_iter, .. } = stmt {
+                into.push(max_iter.clone());
+                walk(body, into);
+            }
+        }
+    }
+    let ForgeDocument::Algorithm(model) = document else {
+        panic!("an algorithm, got {:?}", document.kind());
+    };
+    let mut bounds = Vec::new();
+    walk(&model.body, &mut bounds);
+    bounds
+}
+
+/// docs/adr/0169, D2 with D1 and D4 here: a loop's `max-iter` is a number
+/// or, in a generic, an expression of its bound parameters, read into its
+/// normal form, rendered in its bracket and read back, and written by each
+/// instance as its number: `($N + 4) / 5` at 32 is 7. Turns red if
+/// `type_param::holds_a_bound` leaves out `("while", "max-iter")`, where the
+/// instance keeps the expression, or if the parser reads the attribute as a
+/// number alone.
+#[test]
+fn a_loops_bound_of_the_bound_parameters_is_written_by_each_instance_as_its_number() {
+    let generic = chunks(
+        r#"  <sce:bound-param name="N"/>"#,
+        "bytes[$N]",
+        "($N + 4) / 5",
+    );
+    let document = parse(&generic).document;
+    let written = Bound::read("($N + 4) / 5").expect("a bound expression");
+    let bounds = loop_bounds(&document);
+    assert_eq!(bounds.len(), 2, "{bounds:?}");
+    let outer = bounds[0].as_ref().expect("the outer loop states its bound");
+    assert!(outer.expr.is_some(), "{outer:?}");
+    assert_eq!(outer.to_string(), written.to_string());
+    let inner = bounds[1].as_ref().expect("the inner loop states its bound");
+    assert_eq!((inner.max, inner.expr.is_none()), (5, true));
+
+    let rendered = render(&document).expect("the algorithm renders");
+    assert!(rendered.contains(&format!("max {written} ")), "{rendered}");
+    let read_back = unpseudo::parse(&rendered).expect("the rendering reads back");
+    assert_eq!(
+        unpseudo::ir_for_comparison(&read_back).expect("a model serialises"),
+        unpseudo::ir_for_comparison(&document).expect("a model serialises")
+    );
+
+    let dir = tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("chunks.scxml"), &generic).expect("write the generic");
+    let importer = parse(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="algorithm" name="caller">
+  <sce:import kind="algorithm" src="chunks.scxml" as="Chunks">
+    <sce:bound-arg name="N" bound="32"/>
+  </sce:import>
+  <sce:signature>
+    <sce:param name="data" type="bytes[32]"/>
+    <sce:return type="uint32"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="Chunks(data)"/>
+  </sce:body>
+</scxml>
+"#,
+    );
+    let instance = read_import(dir.path(), &importer.imports[0])
+        .unwrap_or_else(|refused| panic!("the instance is read: {refused:?}"));
+    assert!(instance.parameters.is_empty());
+    let numbers: Vec<(u32, bool)> = loop_bounds(&instance.document)
+        .into_iter()
+        .map(|bound| {
+            let bound = bound.expect("each loop states its bound");
+            (bound.max, bound.expr.is_none())
+        })
+        .collect();
+    assert_eq!(numbers, vec![(7, true), (5, true)]);
+}
+
+/// A loop's `max-iter` names only the document's own bound parameters, as a
+/// type's bracket does, and states no lower count: each refusal on the row of
+/// the loop. Turns red if `type_param::hold_uses` stops holding the attribute,
+/// where a `$N` no document declares is read, or if `read_iteration_bound`
+/// takes a bound with a lower count.
+#[test]
+fn a_loops_bound_names_only_the_documents_bound_parameters() {
+    let generic = r#"  <sce:bound-param name="N"/>"#;
+    for (declarations, data_type, bound, code) in [
+        (
+            "",
+            "bytes[64]",
+            "$N",
+            DiagnosticCode::TypeParamUnknownParameter,
+        ),
+        (
+            "",
+            "bytes[64]",
+            "2 * $N",
+            DiagnosticCode::BoundExprNoParameter,
+        ),
+        (
+            generic,
+            "bytes[$N]",
+            "$M",
+            DiagnosticCode::TypeParamUnknownParameter,
+        ),
+        (
+            generic,
+            "bytes[$N]",
+            "2..$N",
+            DiagnosticCode::ValidationAttributeRuleViolated,
+        ),
+    ] {
+        let text = chunks(declarations, data_type, bound);
+        assert_eq!(
+            code_of(&refused(&text)),
+            (code, line_of(&text, &format!(r#"max-iter="{bound}""#))),
+            "{bound}"
+        );
+    }
 }
