@@ -31,6 +31,12 @@
 # write it (docs/adr/0097), so a change to how the generator spells that text is
 # judged here too.
 #
+# A crate of its own holds a text codec (docs/adr/0163) read from the same tree:
+# the unit of the codec, the units of its type, and a host function that calls
+# the unit's `read` in a workspace on its stack (docs/adr/0208). It depends on
+# the runtime with the feature `grammar-text` and without `alloc`, so a binder
+# or an entry point that reaches the heap, or names `std`, does not compile.
+#
 # Usage (from repo root):  scripts/check_noalloc_codec.sh
 
 set -euo pipefail
@@ -130,6 +136,75 @@ echo "==> Compiling ${#CODECS[@]} borrowed scalar codecs and ${#ALGORITHMS[@]} t
 ( cd "$WORK" && cargo build --no-default-features )
 
 echo "OK: scalar + list-bearing (repeat / tlv-chain) codecs and the text algorithms compile no_std without alloc."
+
+# A text codec (docs/adr/0163): the unit of the codec, then every unit of the
+# type it reads into, each naming the others as siblings (`super::<name>`). The
+# host module is written here and not generated: it is the caller a consumer
+# with no allocator writes, and names the entry point, the workspace and the
+# value, and no site, plan or binder (docs/adr/0208).
+TEXT_CODEC_UNITS=(
+    codec_semver_text
+    semver_version
+    union_semver_identifier
+    enum_semver_identifier_kind
+    semver_numeric
+    semver_alphanumeric
+)
+TEXT_WORK="$REPO_ROOT/target/noalloc_text_codec_check"
+rm -rf "$TEXT_WORK"
+mkdir -p "$TEXT_WORK/src"
+cat > "$TEXT_WORK/Cargo.toml" <<EOF
+[package]
+name = "sce_noalloc_text_codec_check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+sce-forge-runtime = { path = "$RUNTIME", default-features = false, features = ["grammar-text"] }
+sce-portable-bytes = { path = "$PORTABLE", default-features = false }
+
+[features]
+alloc = ["sce-forge-runtime/alloc", "sce-portable-bytes/alloc"]
+
+[workspace]
+EOF
+{
+    echo '#![no_std]'
+    echo '#![allow(dead_code)]'
+    for u in "${TEXT_CODEC_UNITS[@]}"; do
+        echo "#[path = \"${u}.rs\"]"
+        echo "pub mod ${u};"
+        cp "$ALGORITHM_EXPECTED/${u}.rs" "$TEXT_WORK/src/${u}.rs"
+    done
+    echo 'pub mod host;'
+} > "$TEXT_WORK/src/lib.rs"
+cat > "$TEXT_WORK/src/host.rs" <<'EOF'
+//! A caller with no allocator: the workspace is a value on its stack, sized by
+//! the unit for the longest text the caller reads, and the version is held in
+//! the value itself.
+
+use crate::codec_semver_text::{read, workspace_bytes, Value, Workspace};
+use sce_forge_runtime::grammar::text::Code;
+use sce_portable_bytes::Inline;
+
+/// The longest text this caller reads, in bytes.
+const LONGEST: usize = 64;
+
+/// The major number of the version `text` is, or why the read was refused.
+pub fn major(text: &str) -> Result<u64, Code> {
+    let mut workspace = Workspace::<{ workspace_bytes(LONGEST) }>::new();
+    let version: Value<Inline> =
+        read(text, &mut workspace).map_err(|refusal| refusal.code())?;
+    Ok(version.major)
+}
+EOF
+
+echo "==> Compiling the ${#TEXT_CODEC_UNITS[@]} units of the text codec codec_semver_text and a host that calls its read, with --no-default-features (no_std, no alloc)"
+( cd "$TEXT_WORK" && cargo build --no-default-features )
+
+echo "OK: a text codec's unit and a caller of its read compile no_std without alloc."
+rm -rf "$TEXT_WORK"
 rm -rf "$WORK"
 
 # The views (`generate --views`, docs/adr/0049) are for the same tier: a view
