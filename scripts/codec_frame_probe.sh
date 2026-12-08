@@ -19,12 +19,23 @@
 # staticlib for thumbv7em-none-eabihf at the client's profile (opt-level s,
 # lto), disassembles it, and reads each entry point's frame from its prologue
 # (`push`, `vpush`, `sub sp`) with `tools/mcu_stack/worst_case_stack.py`, the
-# reader the MCU footprint gate uses. For each of the eight entry points it
+# reader the MCU footprint gate uses. For each of the nine entry points it
 # prints its own frame, the worst-case stack of the chain below it, and every
 # frame on that chain, and it refuses any of those frames that is not shorter
 # than one inline list of the codec. The length of a list is the probe's own
 # number: each `SCE_CODEC_FRAME_<SHAPE>_LIST` symbol is that many bytes, read
 # with `nm --print-size`.
+#
+# An encode writes a byte string from a run its sender may walk
+# (`FrameRun::walked`, docs/adr/0204), through a `&dyn RunWalk`: a call with
+# no callee in the disassembly. The stack below it is read all the same, with
+# no allowance guessed for it. The runtime makes that call in one function,
+# and the script states what it reaches (`--dyn`, the WALKED list below): every
+# `RunWalk::each` of the image, which hands each slice back to that write. The
+# probe holds a walker of its own, a chain of chunks, and encodes through it
+# (`sce_codec_frame_reply_walked_encode`), so the call has an implementation
+# to be followed into. A call through a pointer that the list does not state
+# still fails the run, naming its function.
 #
 # Two more entry points take a lent value into an owned one, the chain codec's
 # and the paired one's (`sce_codec_frame_<shape>_try_into_owned`). Each walks
@@ -86,11 +97,41 @@ CODECS=(
 # Each entry point as `<shape>:<operation>`, read from the probe's
 # `sce_codec_frame_<shape>_<operation>` and held to its
 # `SCE_CODEC_FRAME_<SHAPE>_LIST`: the three group shapes' lent decodes, and a
-# reply's lent decode and its encode, which share the reply's list, and the
-# three writes of a gated list (`Maybe`) generated code makes, held to the
-# list they write.
+# reply's lent decode, its encode and the encode of one of its entries from a
+# byte body its sender walks, which share the reply's list, and the three
+# writes of a gated list (`Maybe`) generated code makes, held to the list they
+# write.
 ENTRIES=(chain:decode_into placed:decode_into paired:decode_into reply:decode_into reply:encode
-         maybe:fill maybe:insert maybe:set)
+         reply:walked_encode maybe:fill maybe:insert maybe:set)
+# What a call through a walker reaches (docs/adr/0204, decision 8), as
+# `caller=callees` pairs of regular expressions over the names the
+# disassembly prints, each call followed into every function its callees name
+# and the worst of them taken.
+#
+# The runtime calls through a `&dyn RunWalk` on an encode in one function, the
+# write of a walked run, out of line and one copy for each sink: it reaches
+# every `RunWalk::each` of the image, the probe's walker among them. A walk's
+# `each` hands each slice to the closure it was given, and below these roots
+# the write of a walked run alone gives it one, so it reaches that write's
+# closure, which writes the slice into the sink.
+#
+# A run's own `each` (`FrameRun` is a walk too) calls on through a walker it
+# may hold; a cold body's write of a run reaches it (`cold::put_run`), and no
+# golden holds one. The second pair leaves it out, so a build that does reach
+# it is refused by name and not read short.
+#
+# A walked run keeps the length its walker answered where the run was made,
+# so no write of these goldens asks a walker for it. The entry point that
+# makes the walked run is where that length is asked, which the last pair
+# states for a build that leaves the ask a call through the walker.
+RUN_WALK='\sas\ssce_forge_runtime::table::layout::RunWalk>::'
+WALKED_WRITE='^sce_forge_runtime::bounded::write_walked::<.*>'
+A_RUN='sce_forge_runtime::table::layout::FrameRun\s'
+WALKED=(
+    --dyn "${WALKED_WRITE}\$=${RUN_WALK}each\$"
+    --dyn "^<(?!${A_RUN}).*${RUN_WALK}each\$=${WALKED_WRITE}::\{closure#[0-9]+\}\$"
+    --dyn "^sce_codec_frame_reply_walked_encode\$=${RUN_WALK}len\$"
+)
 # The shapes whose owned projection is read for the calls it reaches, each
 # `sce_codec_frame_<shape>_try_into_owned`, and the callees none may reach:
 # the bounds-check panic and a slice's index failures, whatever the release
@@ -198,7 +239,8 @@ for entry in "${ENTRIES[@]}"; do
         exit 1
     fi
     if ! python3 tools/mcu_stack/worst_case_stack.py "$WORK/disassembly" \
-        --root "$root" --min-functions 3 --report >"$report" 2>"$WORK/$root.err"; then
+        --root "$root" --min-functions 3 "${WALKED[@]}" --report \
+        >"$report" 2>"$WORK/$root.err"; then
         echo "codec_frame_probe: $root: the stack could not be read:" >&2
         cat "$WORK/$root.err" >&2
         exit 1
@@ -274,5 +316,5 @@ if (( refused || panicking )); then
     fi
     exit 1
 fi
-echo "codec_frame_probe: no frame of the four decodes, the encode and the writes of a gated list holds a whole list"
+echo "codec_frame_probe: no frame of the four decodes, the two encodes and the writes of a gated list holds a whole list"
 echo "codec_frame_probe: no owned projection reaches a bounds check"
