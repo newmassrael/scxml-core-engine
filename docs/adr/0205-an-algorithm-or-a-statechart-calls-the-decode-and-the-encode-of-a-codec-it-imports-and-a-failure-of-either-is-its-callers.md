@@ -174,3 +174,28 @@ Step 2, once ADR 0210 had moved the body of a Rust algorithm that returns a byte
    a destination, was not taken: no generated body holds a byte buffer in a byte string of its own, and a list
    already hands out its room as a destination (`BoundedList::tail`), which is how a working buffer of bytes would
    reach this sink if the language takes one.
+
+With ADR 0065 §6 R9, on 2026-12-08:
+
+3. **The most bytes of an encode is its codec's largest frame.** D2's "at most the codec's most encoded bytes" was
+   typed from `ImportContext::codec_max_bytes`, the figure a buffer of the codec is sized by (a generated
+   `MAX_ENCODED_BYTES`). That figure is no bound of a frame. It takes a default where a field states no bound, and
+   it ends the fixed fields at the last byte a `sce:byte` and a width reach, where in a codec written field by field
+   `sce:byte` is the field's place in the order: a `vle` of a `uint32` before two `uint64` at `sce:byte` 1 and 2
+   counts 15 bytes and encodes to 21. A judge that proves an append of the call within its buffer's bound (D4) would
+   prove a buffer of 16 bytes for that frame. The bound of the call is `codec_size::largest_encoded_bytes`, read off
+   `ImportContext::codec_largest_encoded_bytes` (`codec_call::most_encoded_bytes`): the number that is never below
+   a frame and that refuses where it cannot be sure. A codec with no largest frame states no bound on its encode, so
+   an append of it is proved within none and stands only beside the failure `capacity-exceeded` its algorithm
+   declares, as D4 says of every append. No codec a backend holds the value of is one today (D7: numbers of a fixed
+   size, a `vle` or a `quic-varint`), so no algorithm the build took is refused.
+
+   The figure a buffer is sized by is left as it is, and that it can be below a frame is its own defect, open:
+   `MAX_ENCODED_BYTES` of every backend, C11's `<CODEC>_MAX_BYTES` and the capacity its `encode` is documented by,
+   the reserve of a Go and a Rust encode, and the slot a link's `<sce:tx-pool>` is held to all read it. It is not
+   derived from the bound here because it is not the bound's number where it is right either: it counts a byte
+   string and a list at what a form stores of it (ADR 0077 section 7) where the bound counts what the protocol lets
+   a frame say, it has a second reading for a frame a decode accepts (a `vle` at its nine bytes), and
+   it answers a number where the bound refuses. Counting the fixed fields of a codec written field by field in turn
+   moves the constant of each such codec whose fixed fields are not written from byte 0 on with no byte between
+   them, in every generated tree.

@@ -676,9 +676,9 @@ tree, and the declarations it makes untrue are removed in the same commit, as §
     before a byte is written.
   - The figure a profile sizes a frame's storage by (`ImportContext::codec_max_bytes`, a generated
     `MAX_ENCODED_BYTES`) is another number and stays one. It takes a default where a field states no bound and it
-    saturates, so it is no bound of a frame, and the analysis does not read it. A reader that needs a bound and reads
-    that figure (the size an algorithm's call of an encode is judged by, ADR 0205) is to read the one above; that is
-    left to that reader's own landing.
+    saturates, so it is no bound of a frame, and the analysis does not read it. The one reader that needed a bound and
+    read that figure, the most bytes an algorithm's call of an encode answers, reads the one above (ADR 0205, "Decided
+    while building", 3).
 
 A source made of refined types cannot be refused, but the refinement leaves the trait shape alone. A consumer that
 implements `XSource` on its own type returns refined values from the same accessors.
