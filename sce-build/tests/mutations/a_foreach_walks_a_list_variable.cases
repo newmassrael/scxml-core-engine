@@ -53,8 +53,8 @@ PY
 # A name that is no code identifier is emitted verbatim.
 mutation_case "a loop variable is no code identifier" <<'PY'
 edit("sce-build/src/forge/static_datamodel.rs",
-     "            let why = if !crate::scxml_identifier::is_code_identifier(name) {\n",
-     "            let why = if false && !crate::scxml_identifier::is_code_identifier(name) {\n")
+     "            let why = if !crate::scxml_identifier::is_variable_identifier(name) {\n",
+     "            let why = if false && !crate::scxml_identifier::is_variable_identifier(name) {\n")
 PY
 
 # The item is not typed as the list's element: any use of it is accepted,

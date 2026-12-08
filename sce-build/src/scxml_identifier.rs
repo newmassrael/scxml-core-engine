@@ -136,6 +136,21 @@
 //! `Pascal` in Go and `camelCase` in Kotlin. The first version folded every
 //! name to snake_case and refused a const `DEFAULT` as C++'s `default` —
 //! measured by CI, 2026-09-26.
+//!
+//! # A fourth grammar: a variable of a static statechart
+//!
+//! A statechart under `datamodel="sce-static"` declares its variables by
+//! `<data id>`, and a variable's id is the code identifier with one narrowing
+//! more, [`Grammar::VariableIdentifier`]: it does not begin with `_`. SCXML
+//! keeps every name of that shape for the system variables of a session
+//! (`_event`, `_sessionid`, `_name`, `_ioprocessors`, `_x`) and says that a
+//! `<data>` declares none. A static document's expressions read `_event`
+//! and `_x` by those names on every backend, and the script engine the
+//! Interpreter runs the document on binds them, and what it keeps beside
+//! them, in the scope the variables are held in (docs/adr/0213, D11). So the
+//! narrowing is the document language's, asked where the document is read
+//! and answered alike for every backend. What a `<foreach>` of such a
+//! document binds is held to it too (`forge::static_datamodel`).
 
 use crate::forge::error::{ForgeError, Located, ValidationError};
 
@@ -164,6 +179,10 @@ pub enum Grammar {
     /// Only the names are this grammar's; a key is held to the expression
     /// grammar where the statement is judged.
     CodePlace,
+    /// The id of a variable of a statechart under `datamodel="sce-static"`:
+    /// a code identifier that does not begin with `_`, the names SCXML keeps
+    /// for the system variables of a session ([`is_variable_identifier`]).
+    VariableIdentifier,
 }
 
 /// Which pipeline reads the document, and so which grammar its `<data id>`
@@ -355,6 +374,23 @@ pub fn is_code_identifier(name: &str) -> bool {
     }
 }
 
+/// Whether `name` is the id a variable of a `datamodel="sce-static"`
+/// statechart may take: a code identifier that does not begin with `_`.
+///
+/// SCXML keeps a name that begins with `_` for the system variables of a
+/// session, and a `<data>` declares none of them. The narrowing is asked of
+/// the document, whichever backend is generated: an expression of the same
+/// document reads `_event` and `_x` by those names on every one, and the
+/// Interpreter's script engine holds a variable beside them, under its id.
+pub fn is_variable_identifier(name: &str) -> bool {
+    is_code_identifier(name) && !name.starts_with('_')
+}
+
+/// What a refusal under [`Grammar::VariableIdentifier`] reports in
+/// `expected`, and what the message of
+/// `validation/malformed-code-identifier` reads to say the rule it broke.
+pub const VARIABLE_IDENTIFIER: &str = "variable identifier";
+
 /// The production name a rejection reports in `expected`.
 ///
 /// A grammar production, not a repair candidate: `SCE_ERROR_CONTRACT.md` §3.2
@@ -374,6 +410,7 @@ fn production(grammar: Grammar) -> &'static str {
         Grammar::CodeIdentifier => "code identifier",
         Grammar::CodePath => "code identifier path",
         Grammar::CodePlace => "code identifier place",
+        Grammar::VariableIdentifier => VARIABLE_IDENTIFIER,
     }
 }
 
@@ -403,6 +440,7 @@ pub fn offending_token(grammar: Grammar, value: &str) -> Option<&str> {
             .split('.')
             .find(|segment| !is_code_identifier(segment)),
         Grammar::CodePlace => offending_place_token(value),
+        Grammar::VariableIdentifier => (!is_variable_identifier(value)).then_some(value),
     }
 }
 
@@ -487,16 +525,19 @@ fn closing_bracket(text: &str) -> Option<usize> {
 /// A `<data id>` is a code identifier wherever it names a field of generated
 /// code: in a forge document, and in a statechart whose data model is
 /// `sce-static` (docs/SCE_ACCEPTED_SUBSET.md §2.15) — judged by the nearest
-/// `<scxml>`, since an inline `<invoke>` document declares its own.
+/// `<scxml>`, since an inline `<invoke>` document declares its own. There it
+/// is a variable, and held to [`Grammar::VariableIdentifier`].
 fn grammar_of(dialect: Dialect, node: &roxmltree::Node, attr: &str) -> Option<Grammar> {
     let element = node.tag_name().name();
     let table = match node.tag_name().namespace() {
         Some(crate::model::SCXML_NAMESPACE) => {
-            if element == "data"
-                && attr == "id"
-                && (dialect == Dialect::Forge || declares_static_datamodel(node))
-            {
-                return Some(Grammar::CodeIdentifier);
+            if element == "data" && attr == "id" {
+                if dialect == Dialect::Forge {
+                    return Some(Grammar::CodeIdentifier);
+                }
+                if declares_static_datamodel(node) {
+                    return Some(Grammar::VariableIdentifier);
+                }
             }
             IDENTIFIER_ATTRIBUTES
         }
@@ -1188,10 +1229,12 @@ pub fn reject_malformed(
                 // forge procedure's state and final ids are `xs:ID` and still
                 // become the members of an enum (`spellings_of`), so a keyword
                 // is as much a name they cannot be.
-                let declares_code_name = grammar == Grammar::CodeIdentifier
-                    || (grammar == Grammar::Id
-                        && dialect == Dialect::Forge
-                        && matches!(node.tag_name().name(), "state" | "final"));
+                let declares_code_name = matches!(
+                    grammar,
+                    Grammar::CodeIdentifier | Grammar::VariableIdentifier
+                ) || (grammar == Grammar::Id
+                    && dialect == Dialect::Forge
+                    && matches!(node.tag_name().name(), "state" | "final"));
                 if declares_code_name {
                     // A keyword is not the only thing Python cannot take: a
                     // field is the generated class's attribute, a flag its
@@ -1258,15 +1301,16 @@ pub fn reject_malformed(
                     token,
                     expected,
                 },
-                Grammar::CodeIdentifier | Grammar::CodePath | Grammar::CodePlace => {
-                    ValidationError::MalformedCodeIdentifier {
-                        element,
-                        attr,
-                        value,
-                        token,
-                        expected,
-                    }
-                }
+                Grammar::CodeIdentifier
+                | Grammar::CodePath
+                | Grammar::CodePlace
+                | Grammar::VariableIdentifier => ValidationError::MalformedCodeIdentifier {
+                    element,
+                    attr,
+                    value,
+                    token,
+                    expected,
+                },
             };
             return Err(Located::new(
                 error.into(),
@@ -1370,6 +1414,93 @@ mod tests {
             offending_token(Grammar::EventDescriptors, "ok go*/Y"),
             Some("go*/Y")
         );
+    }
+
+    /// docs/adr/0213, D11: a variable of a static statechart is refused an id
+    /// that begins with `_`, the names SCXML keeps for the system variables,
+    /// on the row of its `<data>` and by the variable's own rule. A script
+    /// data model's `<data id>` and a forge document's are not this rule's,
+    /// and a child written in `<content>` is judged by the data model it
+    /// declares. Turns red where a static `<data id>` is held to the code
+    /// identifier alone, or where the narrowing is asked of every `<data id>`.
+    #[test]
+    fn a_static_variables_id_does_not_begin_with_an_underscore() {
+        for id in [
+            "_",
+            "__x",
+            "_x",
+            "_Count",
+            "_event",
+            "_sessionid",
+            "_name",
+            "_ioprocessors",
+        ] {
+            assert!(is_code_identifier(id), "{id}");
+            assert_eq!(
+                offending_token(Grammar::VariableIdentifier, id),
+                Some(id),
+                "{id}"
+            );
+        }
+        for id in ["x", "x_", "event", "count_max", "x1"] {
+            assert_eq!(
+                offending_token(Grammar::VariableIdentifier, id),
+                None,
+                "{id}"
+            );
+        }
+        assert_eq!(
+            offending_token(Grammar::VariableIdentifier, "raw-value"),
+            Some("raw-value")
+        );
+
+        const ROOT: &str = r#"xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0""#;
+        let refusal = |document: &str| -> Option<(String, Option<u32>)> {
+            let parsed = roxmltree::Document::parse(document).expect("a well-formed document");
+            let root = parsed.root_element();
+            reject_malformed(&root, "t", Dialect::of(&root))
+                .err()
+                .map(|refused| (refused.error.to_string(), refused.location.line))
+        };
+        let machine = |datamodel: &str, id: &str| {
+            format!(
+                "<scxml {ROOT} initial=\"s\" datamodel=\"{datamodel}\">\n<datamodel>\n\
+                 <data id=\"{id}\" sce:type=\"uint32\" expr=\"0\"/>\n</datamodel>\n\
+                 <state id=\"s\"/>\n</scxml>"
+            )
+        };
+        assert_eq!(
+            refusal(&machine("sce-static", "_event")),
+            Some((
+                "<data id=\"_event\">: '_event' is not a valid variable identifier — a variable \
+                 of a datamodel=\"sce-static\" document starts with an ASCII letter and continues \
+                 with ASCII letters, digits or '_': SCXML keeps a name that starts with '_' for \
+                 the system variables of a session"
+                    .to_string(),
+                Some(3)
+            ))
+        );
+        assert_eq!(refusal(&machine("sce-static", "event_")), None);
+        assert_eq!(refusal(&machine("ecmascript", "_private")), None);
+        let forge = format!(
+            "<scxml {ROOT} sce:kind=\"transform\">\n<datamodel>\n\
+             <data id=\"_raw\" sce:type=\"uint8\" sce:direction=\"in\"/>\n</datamodel>\n</scxml>"
+        );
+        assert_eq!(refusal(&forge), None);
+        let child = |datamodel: &str| {
+            format!(
+                "<scxml {ROOT} initial=\"s\" datamodel=\"ecmascript\">\n\
+                 <state id=\"s\"><invoke type=\"scxml\" id=\"kid\"><content>\n\
+                 <scxml {ROOT} initial=\"c\" datamodel=\"{datamodel}\">\n<datamodel>\n\
+                 <data id=\"_held\" sce:type=\"uint32\" expr=\"0\"/>\n</datamodel>\n\
+                 <state id=\"c\"/>\n</scxml>\n</content></invoke></state>\n</scxml>"
+            )
+        };
+        assert_eq!(
+            refusal(&child("sce-static")).map(|(_, line)| line),
+            Some(Some(5))
+        );
+        assert_eq!(refusal(&child("ecmascript")), None);
     }
 
     /// A forge procedure's `<state id>` is `xs:ID` and still the member of an enum

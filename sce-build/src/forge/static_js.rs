@@ -3817,8 +3817,10 @@ mod tests {
 
     /// The names this lowering, the library and the engine wrote in the
     /// script's scope before each was given a `$` (docs/adr/0213, D11), every
-    /// one of the shape a variable's id is.
-    const NAMES_ONCE_KEPT: [&str; 13] = [
+    /// one of the shape a variable's id is. The door the library answers
+    /// through was `__sceDequeued`, which is no variable's id: a name that
+    /// begins with `_` is SCXML's.
+    const NAMES_ONCE_KEPT: [&str; 12] = [
         "SceStatic",
         "SceStaticInstalled",
         "SceTurn",
@@ -3831,7 +3833,6 @@ mod tests {
         "sceElement",
         "sceCopied",
         "scePart",
-        "__sceDequeued",
     ];
 
     /// docs/adr/0213, D11: every name written into the script's scope beside
@@ -3855,7 +3856,7 @@ mod tests {
         }
         for kept in NAMES_ONCE_KEPT {
             assert!(
-                crate::scxml_identifier::is_code_identifier(kept),
+                crate::scxml_identifier::is_variable_identifier(kept),
                 "{kept} is no id a document could have declared"
             );
         }

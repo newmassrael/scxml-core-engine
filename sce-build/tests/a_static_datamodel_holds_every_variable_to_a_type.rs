@@ -7009,8 +7009,10 @@ fn machine_of_variables(ids: &[String]) -> String {
 /// The names the generator of `language` gives the type that holds a machine's
 /// variables (`sce_build::reader_names::machine_members`, read off its
 /// templates and runtime), and one name built on each fixed half, as the ids a
-/// document may declare. Left out are a spelling the grammar of a `<data id>`
-/// refuses and a reserved word of a language that spells the name bare
+/// document may declare. Left out are a spelling the grammar of a variable's
+/// id refuses (a member that begins with `_` among them, a name SCXML keeps
+/// for the system variables) and a reserved word of a language that spells
+/// the name bare
 /// (refused for every backend where the document is read). Which of them one
 /// document may declare together is the rule of docs/adr/0213, D9
 /// ([`documents_of_variables`], [`variables_the_folds_refuse`]).
@@ -7021,7 +7023,7 @@ fn generator_names_a_document_may_declare(language: Language) -> Vec<String> {
         .iter()
         .cloned()
         .chain(given.prefixes.iter().map(|prefix| format!("{prefix}x")))
-        .filter(|id| sce_build::scxml_identifier::is_code_identifier(id))
+        .filter(|id| sce_build::scxml_identifier::is_variable_identifier(id))
         .filter(|id| {
             sce_build::reader_names::reserved_in(id, &sce_build::scxml_identifier::STATIC_DATA)
                 .is_none()
@@ -7241,9 +7243,9 @@ fn every_backend_refuses_the_same_two_variables_for_their_folds() {
         refused.iter().any(|(_, beside)| beside.is_some()),
         "the generators give one name in two conventions: {refused:?}"
     );
-    // The pair the rule is named for, and a name no fold leaves a name of.
+    // The pair the rule is named for. No variable is refused alone: its id
+    // begins with a letter, so every fold of it is a name.
     refused.push(("count_max".to_string(), Some("countMax".to_string())));
-    refused.push(("__".to_string(), None));
     for (id, beside) in &refused {
         // The later declaration is the last `<data>`: line 5, or line 6 after
         // the id it is refused beside.
@@ -7277,6 +7279,55 @@ fn every_backend_refuses_the_same_two_variables_for_their_folds() {
             }
         }
     }
+}
+
+/// docs/adr/0213, D11: a name that begins with `_` is SCXML's, for the system
+/// variables of a session, and a static document declares no variable under
+/// one: the five the specification names, the two the script engine keeps
+/// beside them, and any other. The answer is the document's and not a
+/// backend's: `check` alone, `check` for every backend and the Interpreter's
+/// lowering refuse it under one code on the variable's own line. Turns red
+/// where a backend, or the lowering, takes such a variable.
+#[test]
+fn a_variable_named_as_the_system_names_is_refused_the_same_for_every_backend() {
+    for id in [
+        "_event",
+        "_sessionid",
+        "_name",
+        "_ioprocessors",
+        "_x",
+        "__eventData",
+        "_queueErrorEvent",
+        "_count",
+        "_",
+    ] {
+        let document = machine_of_variables(&[id.to_string()]);
+        let mut outputs = vec![
+            ("check".to_string(), run(&["check"], &document)),
+            ("lower".to_string(), run(&["lower"], &document)),
+        ];
+        for lang in emitting(ForgeKind::Statechart).map(|language| language.canonical_name()) {
+            outputs.push((format!("check -l {lang}"), check_in(lang, &document, &[])));
+        }
+        for (asked, (ok, out)) in &outputs {
+            assert!(!ok, "{asked} takes a variable named `{id}`:\n{out}");
+            assert_refused_at(out, "validation/malformed-code-identifier", 5);
+            assert!(
+                out.contains(&format!("'{id}' is not a valid variable identifier")),
+                "{asked}: the variable's own rule is the one said:\n{out}"
+            );
+        }
+    }
+    // The same spelling is a script engine's own name under a script data
+    // model, where the id is W3C's.
+    let (_, out) = run(
+        &["check"],
+        &doc("ecmascript", r#"<data id="_private" expr="0"/>"#),
+    );
+    assert!(
+        !out.contains("validation/malformed-code-identifier"),
+        "a script data model's id is not this rule's:\n{out}"
+    );
 }
 
 /// The rule is the static data model's: under a script data model a

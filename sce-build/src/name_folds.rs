@@ -558,24 +558,28 @@ mod tests {
         assert_eq!(swept(&child, Dialect::Statechart), Ok(()));
     }
 
-    /// A variable no fold leaves a name of. Turns red where the sweep keeps
-    /// only what [`Apart::take`] finds between two names.
+    /// An act no fold leaves a name of. A variable cannot be one: its id
+    /// begins with a letter (`scxml_identifier::is_variable_identifier`), so
+    /// each fold of it does. Turns red where the sweep keeps only what
+    /// [`Apart::take`] finds between two names.
     #[test]
-    fn a_variable_of_underscores_alone_is_refused() {
+    fn an_act_of_underscores_alone_is_refused() {
         let (message, line) = swept(
-            &variables(
-                "sce-static",
-                r#"<data id="__" sce:type="uint32" expr="0"/>"#,
-            ),
+            &acting("", r#"<sce:action name="__" effect="notice"/>"#),
             Dialect::Statechart,
         )
-        .expect_err("no reader, no member");
+        .expect_err("no method");
         assert_eq!(
             message,
-            "<data id=\"__\">: variable '__' is '' in camelCase, which is no name: a name begins \
-             with a letter once its leading underscores are dropped, so rename it"
+            "<sce:action name=\"__\">: host action '__' is '' in camelCase, which is no name: a \
+             name begins with a letter once its leading underscores are dropped, so rename it"
         );
         assert_eq!(line, Some(4));
+        for id in crate::name_folds::short_names() {
+            if crate::scxml_identifier::is_variable_identifier(&id) {
+                assert_eq!(folded(&[], &id), None, "`{id}`");
+            }
+        }
     }
 
     fn acting(imports: &str, acts: &str) -> String {
