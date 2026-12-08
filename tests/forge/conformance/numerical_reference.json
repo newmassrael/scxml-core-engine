@@ -51687,6 +51687,31 @@
         {"why": "kind 0 names codec_fixed, whose version reads 301 and not 300", "encoded": [20, 173, 2, 5], "error": "fixed-value-mismatch"},
         {"why": "kind 1 names codec_fixed_other, whose marker reads 0xCAFF and not 0xCAFE", "encoded": [1, 202, 255, 9], "error": "fixed-value-mismatch"}
       ]
+    },
+    "codec_fixed_sync": {
+      "fixture": "CodecFixedSync",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a codec whose every element the document fixes, one a field of an enum (docs/adr/0100 \u00a73): the value holds no member, the encode writes the frame from the document alone, and the decode holds mode to its number as it holds any fixed field.",
+      "sources": [
+        {"source": {}, "encoded": [165, 90, 2], "note": "the value states nothing: sync 0xA55A, most significant byte first, then mode 2"}
+      ],
+      "rejects": [
+        {"why": "sync reads 0xA55B, its lowest bit off the fixed 0xA55A", "encoded": [165, 91, 2], "error": "fixed-value-mismatch"},
+        {"why": "mode reads 3, another variant of the enum than the fixed 2", "encoded": [165, 90, 3], "error": "fixed-value-mismatch"},
+        {"why": "mode reads 16, which no variant declares, and is held to the fixed 2 first", "encoded": [165, 90, 16], "error": "fixed-value-mismatch"}
+      ]
+    },
+    "codec_fixed_tagged": {
+      "fixture": "CodecFixedTagged",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a fixed field ahead of a variant (docs/adr/0100 \u00a73): the value holds the arm alone, the encode writes the epoch before the arm's tag, and the decode holds the frame to it before it reads the tag.",
+      "sources": [
+        {"source": {"body": {"arm": "codec_variant_session_open", "body": {"version": 258}}}, "encoded": [172, 2, 1, 1, 2], "note": "epoch 300 as 0xAC 0x02, then the open arm's tag and its body"},
+        {"source": {"body": {"arm": "codec_variant_session_close", "body": {"reason": 3}}}, "encoded": [172, 2, 2, 3], "note": "the close arm after the same epoch"},
+        {"source": {"body": {"tag": 127, "body": {"reason": 9}}}, "encoded": [172, 2, 127, 9], "note": "a tag no arm names: the default arm keeps it, after the same epoch"}
+      ],
+      "rejects": [
+        {"why": "epoch reads 301, one bit off the fixed 300, ahead of the open arm", "encoded": [173, 2, 1, 1, 2], "error": "fixed-value-mismatch"},
+        {"why": "epoch reads 44 in one byte, ahead of the close arm", "encoded": [44, 2, 3], "error": "fixed-value-mismatch"}
+      ]
     }
   },
   "string_lookups": {

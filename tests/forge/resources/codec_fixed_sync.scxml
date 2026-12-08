@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0100 §3): a codec whose every element the
+     document fixes, one of them a field of an enum. Every frame is the same
+     three bytes, sync = 0xA55A and mode = programming (2). No form of the
+     value holds a member, so a source states nothing and the encode writes
+     the frame from the document alone.
+
+     The decode reads mode as the number the frame holds and holds it to 2 as
+     it holds any fixed field: another variant of the enum (3) and a number no
+     variant declares (16) are refused alike, as fixed-value-mismatch.
+
+     Wire shape:
+       sync  uint16 BE, fixed 0xA55A
+       mode  enum_session_state (uint8), fixed 2 (programming) -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_fixed_sync">
+  <sce:import src="enum_session_state.scxml" kind="enum" as="session"/>
+  <datamodel>
+    <sce:field id="sync" sce:type="uint16" sce:byte="0" sce:bit-size="16" sce:fixed="0xA55A"/>
+    <sce:field id="mode" sce:type="enum:session" sce:byte="2" sce:bit-size="8" sce:fixed="2"/>
+  </datamodel>
+</scxml>

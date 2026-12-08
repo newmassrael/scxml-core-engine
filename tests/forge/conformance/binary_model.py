@@ -5074,6 +5074,42 @@ FIXTURES = {
              "kind 1 names codec_fixed_other, whose marker reads 0xCAFF and not 0xCAFE"),
         ],
     ),
+    "codec_fixed_sync": Fixture(
+        [
+            ({}, "the value states nothing: sync 0xA55A, most significant byte first, then "
+                 "mode 2"),
+        ],
+        "a codec whose every element the document fixes, one a field of an enum "
+        "(docs/adr/0100 §3): the value holds no member, the encode writes the frame from the "
+        "document alone, and the decode holds mode to its number as it holds any fixed field.",
+        rejects=[
+            ([0xA5, 0x5B, 0x02], FIXED_VALUE_MISMATCH,
+             "sync reads 0xA55B, its lowest bit off the fixed 0xA55A"),
+            ([0xA5, 0x5A, 0x03], FIXED_VALUE_MISMATCH,
+             "mode reads 3, another variant of the enum than the fixed 2"),
+            ([0xA5, 0x5A, 0x10], FIXED_VALUE_MISMATCH,
+             "mode reads 16, which no variant declares, and is held to the fixed 2 first"),
+        ],
+    ),
+    "codec_fixed_tagged": Fixture(
+        [
+            ({"body": {"arm": "codec_variant_session_open", "body": {"version": 0x0102}}},
+             "epoch 300 as 0xAC 0x02, then the open arm's tag and its body"),
+            ({"body": {"arm": "codec_variant_session_close", "body": {"reason": 3}}},
+             "the close arm after the same epoch"),
+            ({"body": {"tag": 0x7F, "body": {"reason": 9}}},
+             "a tag no arm names: the default arm keeps it, after the same epoch"),
+        ],
+        "a fixed field ahead of a variant (docs/adr/0100 §3): the value holds the arm alone, "
+        "the encode writes the epoch before the arm's tag, and the decode holds the frame to "
+        "it before it reads the tag.",
+        rejects=[
+            ([0xAD, 0x02, 0x01, 0x01, 0x02], FIXED_VALUE_MISMATCH,
+             "epoch reads 301, one bit off the fixed 300, ahead of the open arm"),
+            ([0x2C, 0x02, 0x03], FIXED_VALUE_MISMATCH,
+             "epoch reads 44 in one byte, ahead of the close arm"),
+        ],
+    ),
 }
 
 
