@@ -295,6 +295,25 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "the machine settles again: violated" \
         "assumed and not discharged: <sce:arrival when=\"settled\"/>" \
         "ECHO-1 (<sce:always>): holds of the whole space"
+    # The volley's document declares no capacity for its external queue. As
+    # written, its two events at once are within the bound of the search and
+    # nothing is said of a capacity; as a deployment places it (--deploy),
+    # the capacity is the one the deployment's scheduler gives, a declared
+    # one, which the volley passes (one event) or fits (two).
+    judge_properties volley_properties.scxml volley_exploration.scxml 0 \
+        "every macrostep ends: holds of the whole space" \
+        "the machine settles again: holds of the whole space" \
+        "VOLLEY-1 (<sce:always>): holds of the whole space" \
+        "every property holds as judged"
+    PROPERTIES_FLAGS=(--deploy "$PROPERTIES/volley_tight_deploy.yaml")
+    judge_properties volley_properties.scxml volley_exploration.scxml 1 \
+        "the queues stay within their declared capacities: violated"
+    PROPERTIES_FLAGS=(--deploy "$PROPERTIES/volley_deploy.yaml")
+    judge_properties volley_properties.scxml volley_exploration.scxml 0 \
+        "the queues stay within their declared capacities: holds of the whole space" \
+        "VOLLEY-1 (<sce:always>): holds of the whole space" \
+        "every property holds as judged"
+    PROPERTIES_FLAGS=()
     judge_properties door_properties.scxml door_exploration.scxml 0 \
         "DOOR-1 (<sce:always>): holds within: the most events from outside (2) reached" \
         "every property holds as judged"
