@@ -24,7 +24,13 @@
 //! - `begin` answers an address and a flow id and nothing the host drew, and
 //!   each of its four refusals answers neither.
 //! - `finish` answers the claims of a verified token, and each of its
-//!   thirteen refusals from its cause, with no claim.
+//!   fourteen refusals from its cause, with no claim: a person who declined
+//!   is `declined`, and a refusal of the provider's own is
+//!   `provider_refused`, each by the code the provider answered.
+//! - A flow lives as long as its `begin` said, and a `begin` that asks for
+//!   no second or for more than an hour opens none.
+//! - `multi_factor` is read from the methods the token names, by the table
+//!   of docs/adr/0212, D4.
 //! - A flow is finished at most once; a refusal of the flow spends nothing,
 //!   and every other answer spends it; a flow id no begin answered is
 //!   `unknown_flow`.
@@ -67,7 +73,9 @@ const REDIRECT: &str = "https://app.example/callback";
 const KEY: &str = "key-2026";
 /// The host's wall clock as a run starts, in milliseconds since 1970.
 const T0: i64 = 1_800_000_000_000;
-/// How long the double's store keeps a flow.
+/// How long the benches ask a flow to live, in seconds.
+const LIFETIME_S: u32 = 600;
+/// That lifetime in milliseconds, the unit of the double's clock.
 const LIFETIME_MS: i64 = 600_000;
 /// The clock skew the double's host admits of a token.
 const SKEW_MS: i64 = 120_000;
@@ -95,6 +103,39 @@ fn toy_s256(verifier: &str) -> String {
         mixed = (mixed ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("{mixed:016x}")
+}
+
+/// Whether the methods a token names record more than one factor, by the
+/// table of docs/adr/0212, D4 (RFC 8176, section 2): the provider's own
+/// statement `mfa`, or methods of at least two of the classes knowledge,
+/// possession and inherence. A method of no class, and one the registry does
+/// not hold, counts for nothing.
+fn records_several_factors(methods: &[&str]) -> bool {
+    const KNOWLEDGE: &[&str] = &["pwd", "pin", "kba"];
+    const POSSESSION: &[&str] = &["hwk", "swk", "otp", "sms", "tel", "sc", "pop"];
+    const INHERENCE: &[&str] = &["face", "fpt", "iris", "retina", "vbm"];
+    let classes = [KNOWLEDGE, POSSESSION, INHERENCE]
+        .iter()
+        .filter(|class| methods.iter().any(|method| class.contains(method)))
+        .count();
+    methods.contains(&"mfa") || classes >= 2
+}
+
+/// The outcome of `finish` for the `error` an authentication response
+/// carries, by the table of docs/adr/0212, D5: the person did not complete
+/// the sign-in, the provider cannot serve now, the authentication asked for
+/// was not met, or, for every other code, the provider refused the request.
+fn outcome_of_error(error: &str) -> IdentityFinishOutcome {
+    match error {
+        "access_denied"
+        | "login_required"
+        | "consent_required"
+        | "interaction_required"
+        | "account_selection_required" => IdentityFinishOutcome::Declined,
+        "server_error" | "temporarily_unavailable" => IdentityFinishOutcome::ProviderUnreachable,
+        "unmet_authentication_requirements" => IdentityFinishOutcome::AuthenticationUnmet,
+        _ => IdentityFinishOutcome::ProviderRefused,
+    }
 }
 
 /// A person as the provider knows them.
@@ -144,6 +185,7 @@ struct Token {
     issued_ms: i64,
     expires_ms: i64,
     class: &'static str,
+    methods: Vec<&'static str>,
 }
 
 /// The provider, the other party: it authenticates a person for a request,
@@ -168,6 +210,8 @@ struct Provider {
     echoes_nonce: bool,
     /// The class of the authentication it records.
     class: &'static str,
+    /// The methods of the authentication it records.
+    methods: Vec<&'static str>,
     /// Whether it answers a token nobody can read.
     garbles: bool,
     grants: Vec<Grant>,
@@ -187,6 +231,7 @@ impl Provider {
             token_life_ms: 300_000,
             echoes_nonce: true,
             class: "password",
+            methods: vec!["pwd"],
             garbles: false,
             grants: Vec::new(),
             redeemed: 0,
@@ -243,20 +288,22 @@ impl Provider {
             issued_ms,
             expires_ms: issued_ms + self.token_life_ms,
             class: self.class,
+            methods: self.methods.clone(),
         };
         self.redeemed += 1;
         Some(token)
     }
 }
 
-/// The callback of a person who followed `address` and declined.
-fn declined(address: &str) -> String {
+/// The callback the provider sends a person who followed `address` back
+/// with when it answers the request with `error` and no code.
+fn sent_back_with(address: &str, error: &str) -> String {
     let state = query_value(address, "state").expect("the request carries a state");
-    format!("error=access_denied&state={state}")
+    format!("error={error}&state={state}")
 }
 
-/// A flow the host's store holds: its id, what the host drew for it, and
-/// when it was opened.
+/// A flow the host's store holds: its id, what the host drew for it, when it
+/// was opened, and how long its `begin` said it may live.
 #[derive(Debug, Clone)]
 struct Flow {
     id: String,
@@ -265,6 +312,7 @@ struct Flow {
     verifier: String,
     redirect: String,
     opened_ms: i64,
+    lifetime_ms: i64,
     spent: bool,
 }
 
@@ -326,7 +374,7 @@ impl Desk {
         let now = self.clock.get();
         self.flows
             .iter()
-            .filter(|flow| !flow.spent && now - flow.opened_ms <= LIFETIME_MS)
+            .filter(|flow| !flow.spent && now - flow.opened_ms <= flow.lifetime_ms)
             .count()
     }
 
@@ -343,8 +391,12 @@ impl IdentityWorld for Desk {
         &mut self,
         provider: &IdentityText64,
         redirect: &IdentityText2048,
+        lifetime_s: u32,
     ) -> IdentityBeginOutcome {
-        if provider.as_str().is_empty() || redirect.as_str().is_empty() {
+        if provider.as_str().is_empty()
+            || redirect.as_str().is_empty()
+            || !(1..=3600).contains(&lifetime_s)
+        {
             IdentityBeginOutcome::InvalidArgument
         } else if provider.as_str() != self.provider_id {
             IdentityBeginOutcome::UnknownProvider
@@ -359,7 +411,12 @@ impl IdentityWorld for Desk {
         }
     }
 
-    fn open(&mut self, _provider: &IdentityText64, redirect: &IdentityText2048) -> IdentityText64 {
+    fn open(
+        &mut self,
+        _provider: &IdentityText64,
+        redirect: &IdentityText2048,
+        lifetime_s: u32,
+    ) -> IdentityText64 {
         self.drawn += 1;
         let drawn = self.drawn;
         let id = format!("flow-{drawn}");
@@ -370,6 +427,7 @@ impl IdentityWorld for Desk {
             verifier: format!("verifier-{drawn}"),
             redirect: redirect.as_str().to_string(),
             opened_ms: self.clock.get(),
+            lifetime_ms: i64::from(lifetime_s) * 1000,
             spent: false,
         });
         text(&id)
@@ -414,7 +472,7 @@ impl IdentityWorld for Desk {
         if flow.spent {
             return IdentityFinishOutcome::FlowSpent;
         }
-        if now - flow.opened_ms > LIFETIME_MS {
+        if now - flow.opened_ms > flow.lifetime_ms {
             return IdentityFinishOutcome::FlowExpired;
         }
         if query_value(callback.as_str(), "state") != Some(flow.state.as_str()) {
@@ -441,8 +499,8 @@ impl IdentityWorld for Desk {
             .find(|flow| flow.id == flow_id.as_str())
             .expect("a claimed flow is in the store")
             .clone();
-        if query_value(callback.as_str(), "error").is_some() {
-            return IdentityFinishOutcome::ProviderRefused;
+        if let Some(error) = query_value(callback.as_str(), "error") {
+            return outcome_of_error(error);
         }
         let Some(code) = query_value(callback.as_str(), "code") else {
             return IdentityFinishOutcome::Malformed;
@@ -505,6 +563,10 @@ impl IdentityWorld for Desk {
     fn issued_ms(&mut self, _flow_id: &IdentityText64) -> i64 {
         self.verified().issued_ms
     }
+
+    fn multi_factor(&mut self, _flow_id: &IdentityText64) -> bool {
+        records_several_factors(&self.verified().methods)
+    }
 }
 
 /// A body that answers as the crate's does and then writes a subject into
@@ -519,8 +581,9 @@ impl<W: IdentityWorld> Identity<W> for Leaking {
         world: &mut W,
         provider: &IdentityText64,
         redirect: &IdentityText2048,
+        lifetime_s: u32,
     ) -> IdentityBegunPayload<Inline> {
-        Identity::begin(&mut HostIdentity, world, provider, redirect)
+        Identity::begin(&mut HostIdentity, world, provider, redirect, lifetime_s)
     }
 
     fn finish(
@@ -563,11 +626,23 @@ fn bench() -> Bench {
 }
 
 impl Bench {
-    /// `begin` for `provider` and `redirect`, which keeps its contract.
-    fn begin_at(&mut self, provider: &str, redirect: &str) -> IdentityBegunPayload<Inline> {
+    /// `begin` for `provider` and `redirect`, of a flow to live `lifetime_s`
+    /// seconds, which keeps its contract.
+    fn begin_with(
+        &mut self,
+        provider: &str,
+        redirect: &str,
+        lifetime_s: u32,
+    ) -> IdentityBegunPayload<Inline> {
         self.host
-            .begin(&text(provider), &text(redirect))
+            .begin(&text(provider), &text(redirect), lifetime_s)
             .expect("begin keeps its contract")
+    }
+
+    /// `begin` for `provider` and `redirect`, of a flow of the usual
+    /// lifetime.
+    fn begin_at(&mut self, provider: &str, redirect: &str) -> IdentityBegunPayload<Inline> {
+        self.begin_with(provider, redirect, LIFETIME_S)
     }
 
     /// `begin` for the provider and the redirect the host configures.
@@ -628,7 +703,8 @@ fn refused(answer: &IdentityFinishedPayload<Inline>, by: IdentityFinishOutcome) 
             && answer.email.as_str().is_empty()
             && !answer.email_verified
             && answer.name.as_str().is_empty()
-            && answer.issued_ms == 0,
+            && answer.issued_ms == 0
+            && !answer.multi_factor,
         "a refusal carries a claim: {answer:?}"
     );
 }
@@ -832,31 +908,83 @@ fn a_callback_of_another_state_is_a_mismatch_and_spends_nothing() {
     );
 }
 
-/// A person who declines at the provider is refused by the provider, and the
-/// flow is spent: the state matched, so the callback was this flow's answer.
-/// Red if the world reads an error of the provider as a malformed answer, or
-/// leaves a flow whose answer arrived to be finished again.
+/// A person who declines at the provider is `declined`, which is no refusal
+/// of the provider's own, and the flow is spent: the state matched, so the
+/// callback was this flow's answer. Red if the world reads a person's refusal
+/// as `provider_refused`, the alarm, or as a malformed answer, or leaves a
+/// flow whose answer arrived to be finished again.
 #[test]
-fn a_person_who_declines_is_refused_by_the_provider() {
+fn a_person_who_declines_is_declined_and_the_flow_is_spent() {
     let mut bench = bench();
     let begun = bench.begun();
-    let callback = declined(begun.address.as_str());
+    let callback = sent_back_with(begun.address.as_str(), "access_denied");
     let flow_id = begun.flow_id.as_str();
     refused(
         &bench.finish(flow_id, &callback),
-        IdentityFinishOutcome::ProviderRefused,
+        IdentityFinishOutcome::Declined,
     );
     refused(
         &bench.finish(flow_id, &callback),
         IdentityFinishOutcome::FlowSpent,
     );
+    assert_eq!(bench.desk().asked, 0, "nothing was asked of the provider");
+}
+
+/// Each `error` of an authentication response is the outcome the table of
+/// docs/adr/0212, D5 gives its code: the five that say the person did not
+/// complete the sign-in are `declined`; the two that say the provider cannot
+/// serve are `provider_unreachable`; and every other, a code no
+/// specification defines among them, is `provider_refused`. Red if a code
+/// moves between the quiet outcome and the alarm, or if a code the table does
+/// not name is read as anything but the alarm.
+#[test]
+fn an_error_of_the_provider_is_the_outcome_its_code_names() {
+    for (error, outcome) in [
+        ("access_denied", IdentityFinishOutcome::Declined),
+        ("login_required", IdentityFinishOutcome::Declined),
+        ("consent_required", IdentityFinishOutcome::Declined),
+        ("interaction_required", IdentityFinishOutcome::Declined),
+        (
+            "account_selection_required",
+            IdentityFinishOutcome::Declined,
+        ),
+        ("server_error", IdentityFinishOutcome::ProviderUnreachable),
+        (
+            "temporarily_unavailable",
+            IdentityFinishOutcome::ProviderUnreachable,
+        ),
+        ("invalid_request", IdentityFinishOutcome::ProviderRefused),
+        (
+            "unauthorized_client",
+            IdentityFinishOutcome::ProviderRefused,
+        ),
+        (
+            "unsupported_response_type",
+            IdentityFinishOutcome::ProviderRefused,
+        ),
+        ("invalid_scope", IdentityFinishOutcome::ProviderRefused),
+        (
+            "invalid_request_object",
+            IdentityFinishOutcome::ProviderRefused,
+        ),
+        ("a_code_of_tomorrow", IdentityFinishOutcome::ProviderRefused),
+    ] {
+        let mut bench = bench();
+        let begun = bench.begun();
+        let callback = sent_back_with(begun.address.as_str(), error);
+        let answer = bench.finish(begun.flow_id.as_str(), &callback);
+        assert_eq!(answer.outcome, outcome, "{error}");
+        refused(&answer, outcome);
+        assert_eq!(bench.desk().held(), 0, "{error}: the flow was spent");
+    }
 }
 
 /// A code the provider gave for one flow, sent back under the state of
-/// another, is refused by the provider: the verifier the host shows is the
-/// other flow's, and does not answer the code's challenge. Red if the host
-/// redeems a code with a verifier that is not the claimed flow's, or sends no
-/// challenge with its request.
+/// another, is refused by the provider, the alarm and not `declined`: the
+/// verifier the host shows is the other flow's, and does not answer the
+/// code's challenge. Red if the host redeems a code with a verifier that is
+/// not the claimed flow's, sends no challenge with its request, or reads the
+/// token endpoint's refusal as a person's.
 #[test]
 fn a_code_of_another_flow_is_refused_by_the_provider() {
     let mut bench = bench();
@@ -979,6 +1107,87 @@ fn an_authentication_below_what_is_asked_for_is_unmet() {
     assert_eq!(met.signed_in().outcome, IdentityFinishOutcome::Verified);
 }
 
+/// A flow lives as long as its `begin` said and no longer: one begun for a
+/// minute is expired a minute and a millisecond later, while one begun for
+/// an hour, in a store of the same clock, is still finished then. Red if the
+/// store keeps one lifetime for every flow, or does not keep the one `open`
+/// was given with the flow.
+#[test]
+fn a_flow_lives_as_long_as_its_begin_said() {
+    let mut bench = bench();
+    let brief = bench.begin_with(PROVIDER, REDIRECT, 60);
+    let long = bench.begin_with(PROVIDER, REDIRECT, 3600);
+    assert_eq!(brief.outcome, IdentityBeginOutcome::Begun);
+    assert_eq!(long.outcome, IdentityBeginOutcome::Begun);
+    let of_the_brief = bench.signs_in(&brief);
+    let of_the_long = bench.signs_in(&long);
+    bench.clock.set(T0 + 60_001);
+    assert_eq!(bench.desk().held(), 1, "the brief flow is held no longer");
+    refused(
+        &bench.finish(brief.flow_id.as_str(), &of_the_brief),
+        IdentityFinishOutcome::FlowExpired,
+    );
+    assert_eq!(
+        bench.finish(long.flow_id.as_str(), &of_the_long).outcome,
+        IdentityFinishOutcome::Verified
+    );
+}
+
+/// The lifetime of a flow is at least a second and at most an hour: a
+/// `begin` that asks for none, or for a second more than the ceiling, is an
+/// invalid argument and opens no flow, and one that asks for the ceiling is
+/// begun. Red if the world opens a flow of a lifetime the contract's ceiling
+/// excludes, or if the ceiling moves from 3600.
+#[test]
+fn a_lifetime_of_no_second_or_of_more_than_an_hour_is_an_invalid_argument() {
+    let mut bench = bench();
+    not_begun(
+        &bench.begin_with(PROVIDER, REDIRECT, 0),
+        IdentityBeginOutcome::InvalidArgument,
+    );
+    not_begun(
+        &bench.begin_with(PROVIDER, REDIRECT, 3601),
+        IdentityBeginOutcome::InvalidArgument,
+    );
+    assert_eq!(bench.desk().drawn, 0, "no flow was opened");
+    assert_eq!(
+        bench.begin_with(PROVIDER, REDIRECT, 3600).outcome,
+        IdentityBeginOutcome::Begun
+    );
+    assert_eq!(
+        bench.begin_with(PROVIDER, REDIRECT, 1).outcome,
+        IdentityBeginOutcome::Begun
+    );
+}
+
+/// `multi_factor` is read from the methods the token names, by the table of
+/// docs/adr/0212, D4: the provider's own statement, or methods of two classes
+/// of factor, and `false` wherever the table does not decide it. Red if two
+/// methods of one class, several channels, a method the registry does not
+/// hold or no method at all is read as a second factor, or if `mfa` or two
+/// classes are not.
+#[test]
+fn a_second_factor_is_read_from_the_methods_the_token_names() {
+    let cases: [(&[&'static str], bool); 9] = [
+        (&["pwd"], false),
+        (&["pwd", "otp"], true),
+        (&["mfa"], true),
+        (&["pwd", "mfa"], true),
+        (&["swk", "pin"], true),
+        (&["pwd", "kba"], false),
+        (&["otp", "sms"], false),
+        (&["pwd", "mca", "a-method-of-the-provider"], false),
+        (&[], false),
+    ];
+    for (methods, several) in cases {
+        let mut bench = bench();
+        bench.provider.borrow_mut().methods = methods.to_vec();
+        let answer = bench.signed_in();
+        assert_eq!(answer.outcome, IdentityFinishOutcome::Verified);
+        assert_eq!(answer.multi_factor, several, "{methods:?}");
+    }
+}
+
 /// A subject handed back with a refusal breaks the postcondition of `finish`
 /// that a refusal carries no claim, which the caller checks after the body
 /// ran. Red if the caller does not check a clause over the fields of the
@@ -1045,6 +1254,20 @@ fn run<T: Identity<Desk> + 'static>(
     (engine.terminal_state(), desk)
 }
 
+/// A token the host cannot read is no refusal of the provider's own: the
+/// machine ends in `refused`, its state for every refusal but the alarm. Red
+/// if the machine raises the alarm for a refusal other than
+/// `provider_refused`.
+#[test]
+fn the_machine_is_refused_without_alarm_by_another_refusal() {
+    let (ended, desk) = run(HostIdentity, |desk| {
+        desk.at_the_browser = Some(ada());
+        desk.provider.borrow_mut().garbles = true;
+    });
+    assert_eq!(ended, Some(LoginState::Refused));
+    assert_eq!(desk.asked, 1, "the provider was asked");
+}
+
 /// The machine begins a flow, the person at the browser signs in, and the
 /// machine finishes the flow with the callback she was sent back with and
 /// admits her by its own rule over the record. Red if the start site of
@@ -1080,13 +1303,15 @@ fn the_machine_holds_back_a_person_whose_email_is_not_verified() {
 }
 
 /// Nobody signed in, so the code the machine's callback carries is one the
-/// provider never gave: the provider refuses it, the machine reads the
-/// refusal as the completion's outcome and ends in `refused`. Red if a
-/// refusal the contract admits is taken for a breach.
+/// provider never gave: the provider refuses it, the machine reads
+/// `provider_refused` as the completion's outcome and ends in `alarmed`, its
+/// state for a refusal of the provider's own. Red if a refusal the contract
+/// admits is taken for a breach, or if the machine cannot tell the
+/// provider's refusal from the others.
 #[test]
-fn the_machine_is_refused_when_the_provider_refuses_the_code() {
+fn the_machine_raises_the_alarm_when_the_provider_refuses_the_code() {
     let (ended, desk) = run(HostIdentity, |_| {});
-    assert_eq!(ended, Some(LoginState::Refused));
+    assert_eq!(ended, Some(LoginState::Alarmed));
     assert_eq!(desk.asked, 1, "the provider was asked");
     assert_eq!(desk.held(), 0, "the flow was spent");
 }
