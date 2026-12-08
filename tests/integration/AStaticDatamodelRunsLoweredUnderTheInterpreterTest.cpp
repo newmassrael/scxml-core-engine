@@ -2548,5 +2548,30 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AChildSendsThroughThe
     std::filesystem::remove_all(dir, ec);
 }
 
+// A step's wait is its microseconds whichever member states it, by the one reading every C++
+// replay of a scenario shares (integration/ScenarioBytes.h): `advance_us` as written,
+// `advance_ms` a thousand to one and held at the largest count, nothing for a step that moves
+// no time, and a refusal for a step that states both. Red if `advance_us` is read as
+// milliseconds, or `advance_ms` as microseconds.
+TEST(AScenarioStepsWait, IsItsMicrosecondsFromEitherMember) {
+    using ::SCE::Tests::Scenario::stepWaitUs;
+    const std::uint64_t most = std::numeric_limits<std::uint64_t>::max();
+
+    const auto inUs = stepWaitUs(nlohmann::json{{"advance_us", 199999}});
+    ASSERT_TRUE(inUs.has_value());
+    EXPECT_EQ(std::uint64_t{199999}, *inUs);
+
+    const auto inMs = stepWaitUs(nlohmann::json{{"advance_ms", 5}});
+    ASSERT_TRUE(inMs.has_value());
+    EXPECT_EQ(std::uint64_t{5000}, *inMs);
+
+    const auto held = stepWaitUs(nlohmann::json{{"advance_ms", most}});
+    ASSERT_TRUE(held.has_value());
+    EXPECT_EQ(most, *held);
+
+    EXPECT_FALSE(stepWaitUs(nlohmann::json{{"event", "go"}}).has_value());
+    EXPECT_THROW(stepWaitUs(nlohmann::json{{"advance_ms", 1}, {"advance_us", 1000}}), std::invalid_argument);
+}
+
 }  // namespace Tests
 }  // namespace SCE
