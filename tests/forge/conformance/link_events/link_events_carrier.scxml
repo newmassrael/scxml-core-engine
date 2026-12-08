@@ -13,9 +13,9 @@
   alone are counted, and the length the header stated is kept of the last one
   asked.
 
-  The duty that forwards user data names its third argument `payload`: a
-  C11 host's operation takes its own state first, as `user_data`, which an
-  argument of that name would declare twice.
+  The duty that forwards user data names its third argument `user_data`, the
+  name a C11 host's table gives the state it hands back: the generator holds
+  its own names apart from the document's, so the two meet nowhere.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -45,7 +45,7 @@
       <sce:action name="forward" effect="duty">
         <sce:arg name="source" expr="_event.data.source"/>
         <sce:arg name="target" expr="_event.data.target"/>
-        <sce:arg name="payload" expr="_event.data.user_data"/>
+        <sce:arg name="user_data" expr="_event.data.user_data"/>
       </sce:action>
     </transition>
     <transition event="stop" target="stopped"/>
