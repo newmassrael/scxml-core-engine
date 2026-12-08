@@ -635,3 +635,60 @@ of it, refused at that observation with why (ADR 0190, D4).
   Mappings", TCS 82(2), 1991.
 - L. Lamport, "Specifying Systems", 2002, chapter 10 (composing specifications).
 - ADR 0115 D15, ADR 0156 D6, D8 and D17, ADR 0190 D4, ADR 0114 D1, ADR 0169 D3.
+
+## Amendment, 2026-12-09: a link a member imports is composed into the product
+
+A machine that imports a link (ADR 0111, D1) is told by the link's host of each instance it opens, of each frame an
+instance hands on, as the event of its row or as a refusal, and of each close. Judged alone, each of these is an
+event from outside under its exploration's names, in any order: a row of an instance after its `closed`, or before
+any open, is a run of the machine's environment that no host makes, and a property broken only by such a run is
+broken of no deployment. What a host may post, and in what order, is `docs/formal/LinkChannel.tla`'s, whose receive
+side (`Deliver`, `NoRowAfterClosed`, `NoCloseByRefusal`) states it as of this date. A violation of a product was
+said by TLC's account alone, which names actions and variables and no line of a document.
+
+- **One instance of the link's model for each import.** For each `<sce:import kind="link">` of a member whose link
+  names an `<sce:opened>`, the product holds the link as an instance of `LinkChannel.tla`
+  (`K<n> == INSTANCE LinkChannel WITH ...`, over variables `k<n>_...`), as it holds a journal a member follows
+  as one of `JournalService.tla` (D5). The module is compiled into the generator as that one is, and the judge
+  stages it beside the product's. A link that names no `<sce:opened>` enters an instance only by a dial, and the
+  model of a machine runs one session and refuses every `<invoke>` that calls no seam, a dial among them; its
+  events stay the member's environment's.
+- **What the host posts is the member's `Arrive`.** Each action below is one step of the link's model and the
+  member's `Arrive` of the event that step posts, and nothing else of the product moves:
+  - `Open<n>`: `HostOpen`, or `HostAccept` on one of its listeners where the link names them, and the arrival
+    of the link's `opened` event;
+  - `Hear<n>Row<r>`: `Deliver` of a frame as the event of the link's `r`-th row, and its arrival while the
+    instance is open; a frame of an instance that is closed is discarded and arrives nowhere;
+  - `Refuse<n>`, where the link declares `<sce:refused>`: `Deliver` of a refusal, and the arrival of its event;
+  - `End<n>`: `HostClose` for the peer or the host, and the arrival of the link's `closed` event.
+
+  The events are those the build reads from the import (`LinkKind`, its rows typed by
+  `crate::forge::link_rows::type_rows`, in the order the rows first name them), so the product names no event of a
+  link the build does not, and reads no row of the link document again.
+- **The data are the exploration's.** Each event a link posts arrives with a value the member's exploration names
+  for it, as an event of the environment does (D7). The handle an `opened` record or a row carries is such a
+  value, not the instance's own: the link's model keeps which instance each post is of, and a machine that tells
+  its instances apart by their handles is judged as though each handle the exploration names could be any
+  instance's. An event of a link that no transition of the member takes is posted to no one in the product, as the
+  exploration, which names only events the machine takes (ADR 0115, D15), gives it to no one alone; one a
+  transition takes that the exploration names no value for is a problem of the declaration, since no data are
+  assumed.
+- **The engine's two promises are parts of the product.** `DiscardStale` (a frame of an instance no longer held
+  is discarded) and `RefusalKeepsOpen` (a refusal is posted, and its instance stays open until a close) are
+  constants of the product's module, which every run of the judge gives `TRUE`. A configuration that gives one
+  `FALSE` is the product without that promise, which is how a test shows the run the promise rules out.
+- **The cutoff is the member's.** An instance's open is an arrival at the member, and so is each frame posted,
+  so the member's `most` (D7) bounds both: the link is given as many instances as the fewer of its capacity and
+  that `most`, and each instance hands on at most `most` frames. A frame of a closed instance, discarded, moves
+  nothing but the link's count of frames, so no behaviour within the `most` is cut. No count of its own is named.
+- **What is left out.** The machine's claim of a handle (`Claim`, `Unclaim`) is not composed: an instance no
+  transition claims is closed as unclaimed, and that close arrives as a `closed` with data the exploration names,
+  which `End<n>` gives already. The transmit side (`<send type="sce:link">`, ADR 0111, D3) stays an output of
+  the product, and a restore (ADR 0115, D4) is in no product.
+- **Progress.** The host of a link is owed nothing, as the environment is: it need never open, hand on or close,
+  and the judgement names it so.
+- **A violation is placed in the documents.** The run TLC reports of a product is read back step by step
+  (`Product::placed`): a step of a member at the lines of the transitions it took (its `told.fired`, each row the
+  line its `<transition>` is written on in the member's document), a step of a link at the line of the
+  `<sce:import>` that brings the link in, with the event it posted or why it posted none, and every other step by
+  its member alone. The verdict says it before TLC's account, which it keeps.
