@@ -600,26 +600,50 @@ languages. They are three kinds of name, and each is closed by a structure of it
   read, for `check` and for every lane alike. `_event`, `_sessionid`, `_name`, `_ioprocessors` and `_x` are
   therefore no variable, and neither is a name the processor may yet take. No tracked fixture declared one.
 
-**Still open (step 5c): the names the engine reads.** The lowering and the library are not the only text the
-script engine is handed. The engine composes script of its own while a document runs, and reads objects of the
-language in it by their names. Read from `sce/src/scripting` and `sce/include`; none was run:
+**The names the engine reads (step 5c).** The lowering and the library are not the only text the script
+engine is handed. The engine composes script of its own while a document runs, and read objects of the language
+in it by their names. Counted from `sce/src/scripting`, `sce/src/runtime` and `sce/include`, every text the
+engine evaluates that no document wrote, before this step:
 
-| Where | What it reads | When | A variable of that name |
+| Where | What it read | When | A variable of that name |
 |---|---|---|---|
 | `ScriptDialect::stringify`, `DataModelReadHelper::readJson` | `JSON.stringify(...)` | Each time a value that is no text is handed out: a `<log>`, a `<param>`, a host's read of a variable | `JSON`: the read fails |
-| `ScriptDialect::isArray` (`ForeachHelper`) | `(...) instanceof Array` | Each `<foreach>` | `Array`: the loop is refused |
-| `JSEngine::defineReadOnlyView`, `setupEventObject` | `new Proxy(...)`, `Object.defineProperty(...)` | When `_event` is built, on the first event bound | `Proxy`: `_event` is not built. `Object` is no variable (Kotlin's reader is `object`) |
-| The setters of the system variables | `console.log(...)`, `new Error(...)`, `String(...)` | A write of a system variable | None in a lowered document: the typed language writes no name that begins with `_` |
+| `ScriptDialect::isArray` (`ForeachHelper`, `ScriptResultUtils`) | `(...) instanceof Array` | A `<foreach>` over a value the engine does not hand back as an array | `Array`: the loop is refused |
+| `JSEngine::defineReadOnlyView`, `setupEventObject` | `new Proxy(...)`, `Object.defineProperty(...)`, `new Error(...)`, `String(...)`, `console.log(...)` | When `_event` is built, on the first event bound, and when a script writes `_event` or `_ioprocessors` | `Proxy`: `_event` is not built. `Object` is no `sce-static` variable (Kotlin's reader is `object`) |
+| The setters of the system variables (`setupSystemVariablesInternal`) | `Object.defineProperty(...)`, `console.log(...)`, `new Error(...)` | A write of a system variable | None in a lowered document: the typed language writes no name that begins with `_` |
+| `JSEngine::setupMathObject` | `Math` | Never: nothing called it | None |
 
-So three ids the rules accept (`JSON`, `Array`, `Proxy`) are lowered and are not held to what the generated
-lanes do with them. It is not closed here because the text is the engine's and not the lowering's, and it is
-not one engine's: the questions of `ScriptDialect` are spelled once for every engine behind `IScriptEngine`
-(`JSON.stringify` is the same text for the Lua engine), so holding the objects under a name with a `$` is a
-change to what that seam asks of an engine, and to text every ECMAScript document's run goes through, the W3C
-conformance suite among them. Two ways are open. (a) The engine takes the objects it reads when a session is
-created, as it installs `In`, under a name that holds a `$`, and its composed text reads them there; the seam's
-contract grows by that name. (b) The three names are refused, which the decision on (i) set aside ("nothing is
-refused for a name the language gives"). (a) is the one consistent with this record.
+So three ids the rules accept (`JSON`, `Array`, `Proxy`) were lowered and not held to what the generated lanes
+do with them, and a document under the `ecmascript` data model could declare every one of these names. Way (a)
+is taken, in the shape (i) gives the library; (b) would refuse names the language gives, which the decision on
+(i) set aside ("nothing is refused for a name the language gives").
+
+- **The engine takes the objects when a session is created.** QuickJS (`JSEngine::holdLanguageObjects`) reads
+  `JSON`, `Array`, `Object`, `Proxy`, `Error`, `String` and SCE's `console` where it installs `In` and
+  `console`, before any text of a document, and holds them as the members of `$SceEngine`, a frozen object
+  under a global no script can write.
+- **Its own script is a function of the objects it reads.** Each setup the engine evaluates (the read-only view,
+  `_event`, the system variables) names the objects it reads as parameters and is called with the held ones
+  (`JSEngine::withLanguageObjects`), so inside it each name is its own binding: in the setup, and in every
+  setter and trap it leaves behind.
+- **The seam answers where an engine holds them.** `IScriptEngine::heldLanguageObjects` is the name an engine
+  holds the objects under, empty for an engine that holds none, and `ScriptDialect::stringify` and `isArray`
+  take the engine they are asked of and read `JSON` and `Array` as members of that name:
+  `$SceEngine.JSON.stringify(x)` and `(x) instanceof $SceEngine.Array` for QuickJS. `readJson` asks through
+  the dialect.
+- The engine's other names in the scope (`_queueErrorEvent`, `_scxmlReadOnlyView`, `__eventData`, the stash
+  of the system variables, `_tempArray`) begin with `_`, which (iii) keeps from every `sce-static` variable;
+  what the engine asks at a door and of a turn holds a `$` since step 5. `setupMathObject` is removed.
+
+D8 holds for the text the Interpreter's engine composes as it does for the lowering's.
+
+**Left open: the Lua engine.** Under `LuaEngine` the composed text reads the Lua runtime's `JSON` and `_isArray`,
+and a variable is a Lua global of its id; a Lua name holds no `$`, so the engine answers no holder and a
+variable named `JSON` is read in place of the table. The generated lanes whose script engine is that runtime
+(the Kotlin, Swift and C11 helpers) compose `JSON.stringify` the same way. No lowered `sce-static` document runs
+there: the frontend's Lua emitter has no spelling for `$`, so lowered text runs under QuickJS alone. Closing
+it is a holder the Lua runtime reads by a name no variable can take, a change to the runtime every Lua-backed
+lane loads, and it is not made here.
 
 ## Considered and rejected
 
@@ -749,6 +773,11 @@ refused for a name the language gives"). (a) is the one consistent with this rec
   is lowered, where it was refused with `generate/unsupported-feature`.
 - **A local or a parameter of an algorithm named `Math` is lowered for the Interpreter**, where it was
   refused as a name "ECMAScript keeps".
+- **`IScriptEngine` has `heldLanguageObjects`, and `ScriptDialect::stringify` and `isArray` take the engine they
+  are asked of.** A host's own engine answers the name it holds the objects of its language under, or the empty
+  string where its composed text reads them by their names; a caller of the two questions hands the engine. A
+  consumer that matched the text QuickJS was asked (`JSON.stringify(x)`) matches `$SceEngine.JSON.stringify(x)`.
+  A session of QuickJS holds `$SceEngine`, which no `<data id>` can name.
 
 ## Order of work
 
@@ -761,7 +790,7 @@ refused for a name the language gives"). (a) is the one consistent with this rec
 | 4b | An enum's variants under the same rule, in place of the refusal each lane gave a union's cases | Landed |
 | 5 | The Interpreter: the variables apart from the names the lowering, the library and the engine put in the script's scope, which hold a `$`; the installing `<data>` under an id the document does not write; the two refusals by name removed (D11) | Landed |
 | 5b | The Interpreter: the variables apart from the names ECMAScript and the SCXML processor put in the same scope ("The Interpreter"): (i) the objects of the language and `In` read only as the library was handed them, by a first `<data>`; (ii) ECMAScript the eighth language `validation/reserved-code-identifier` asks; (iii) an id that begins with `_` no variable's | Landed |
-| 5c | The Interpreter: the objects of the language the engine's own script reads by name while a document runs (`JSON`, `Array`, `Proxy`), behind the script seam every engine answers ("The Interpreter", "Still open") | Left open |
+| 5c | The Interpreter: the objects of the language the engine's own script reads while a document runs (`JSON`, `Array`, `Proxy`), taken by QuickJS when a session is created and held under `$SceEngine`; the engine's setups are functions of the objects they read, called with the held ones; `IScriptEngine::heldLanguageObjects` says where an engine holds them, and the dialect's `stringify` and `isArray` read them there ("The Interpreter", "The names the engine reads"). The Lua engine's names are left open | Landed |
 | 6 | A forge Procedure on Rust: its data and helpers held under the variables' prefix, in the struct and among the parameters of `execute` (D10) | Landed |
 | 6b | A forge Procedure on C++, Go, Kotlin and C11 holds its data and helpers under the variables' prefix, as Rust does; Python's shift off a list and Swift's refusal by name are replaced by the same member; a procedure's data and helpers are one kind of D9 ("A forge Procedure") | Landed |
 | 6c | The unit of a stateful import a procedure or a validator holds is a member under the variables' prefix on all seven lanes, read through its holder; a host that named it by the alias (Rust, Python, a Go validator) reads it by a reader of that name (D1 form 3); an alias is a member of a procedure for D9; Swift's refusal by name is removed ("A forge Procedure", "A held import") | Landed |
@@ -901,6 +930,15 @@ The tests, each of which reads the generator's names from the generator:
   (`tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp`): the one of these that runs the
   engine. Variables named `SceStatic`, `SceStaticInstalled`, `SceTurn`, `sceWrote` and `sceOutcome` are
   counted, appended to and read back, with the library beside them.
+- `AComposedQuestionReadsTheObjectsTheEngineHolds` and `TheEnginesOwnScriptReadsTheObjectsItHolds`
+  (`tests/engine/ScriptLanguageSeamTest.cpp`): step 5c on QuickJS. With `JSON` and `Array` globals of the
+  session, the dialect's two questions answer and the bare one fails; with `Object`, `Proxy`, `Error`,
+  `String` and `console` globals before the system variables and the first event are set up, `_event` is
+  built and a write of `_sessionid` or `_event.name` is refused with the read-only variable's own error.
+- `AVariableMayBeNamedAsAnObjectTheEngineReads`
+  (`tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp`): step 5c run. Variables named
+  `JSON`, `Array`, `Proxy` and `console` are lowered and run; after an event `_event` reads, a list is read by
+  `readJson` and written as a `<log>` writes it, and the probe of a `<foreach>` answers.
 
 ## Amendment, 2026-12-09: the parameters of a host operation (D13)
 
