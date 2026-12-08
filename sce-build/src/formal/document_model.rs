@@ -2282,24 +2282,34 @@ impl StaticData {
             .iter()
             .filter(|(_, schema)| !schema.fields.is_empty())
             .map(|(event, schema)| {
-                // A field's type names the aliases of the schema's own
-                // document, which the record the document imports the schema
-                // as is read with.
-                let scope = model
+                // The record the document imports the schema as holds each
+                // field's type as the schema's own document writes it, with
+                // the scope that document's aliases are read in. The schema
+                // as the document holds it names a field's enum by the
+                // document's own name for the enum
+                // ([`crate::forge::event_schema_check::name_schema_enums`]),
+                // a name that scope does not hold, so a field is read from
+                // the record, type and scope together. A schema no record of
+                // the document is of is read in the document's own scope.
+                let record = model
                     .imported_type_scope
                     .records
                     .values()
-                    .find(|record| record.lineage.event == *event)
-                    .map_or(&model.imported_type_scope, |record| &record.scope);
-                let fields: Option<Vec<(String, Held)>> = schema
-                    .fields
-                    .iter()
-                    .map(|field| {
-                        let held = static_terms::held(&field.sce_type, scope).ok();
-                        held.filter(|_| is_tla_identifier(&field.id))
-                            .map(|held| (field.id.clone(), held))
-                    })
-                    .collect();
+                    .find(|record| record.lineage.event == *event);
+                let fields: Option<Vec<(String, Held)>> = match record {
+                    Some(record) => record
+                        .fields
+                        .iter()
+                        .map(|(id, ty)| held_field(id, ty, &record.scope))
+                        .collect(),
+                    None => schema
+                        .fields
+                        .iter()
+                        .map(|field| {
+                            held_field(&field.id, &field.sce_type, &model.imported_type_scope)
+                        })
+                        .collect(),
+                };
                 (event.clone(), fields)
             })
             .collect();
@@ -2324,6 +2334,21 @@ impl StaticData {
             _ => "UNIT".to_string(),
         }
     }
+}
+
+/// What the field `id` of an event's data holds, its type `ty` read in
+/// `scope`, the scope of the document that writes the type: nothing of a kind
+/// the model holds no value of, and nothing under a name TLA+ has no
+/// identifier of.
+fn held_field(
+    id: &str,
+    ty: &crate::forge::value_type::ValueType,
+    scope: &crate::forge::value_type::TypeScope,
+) -> Option<(String, Held)> {
+    static_terms::held(ty, scope)
+        .ok()
+        .filter(|_| is_tla_identifier(id))
+        .map(|held| (id.to_string(), held))
 }
 
 /// The events of `model` whose data its model holds (docs/adr/0156, D17):
@@ -15333,6 +15358,59 @@ topology:
             </scxml>"#,
         );
         assert!(events_with_data(&untyped).is_empty());
+    }
+
+    /// docs/adr/0156, D17 and docs/adr/0054: a field of an event's data that
+    /// holds an enum is held as that enum whatever the document itself names
+    /// the enum's document, since the field's type is read as the schema
+    /// writes it, in the scope of the schema's own imports. Turns red if a
+    /// document that does not import the enum, or imports it under a name of
+    /// its own, is given no data of the event, or the field is held as
+    /// anything but the enum's variants under the schema's alias.
+    #[test]
+    fn an_event_s_enum_field_is_held_as_its_schema_names_the_enum() {
+        let imports = [
+            "",
+            r#"<sce:import kind="enum" src="enum_signal_level.scxml" as="Level"/>"#,
+            r#"<sce:import kind="enum" src="enum_signal_level.scxml" as="SignalLevel"/>"#,
+        ];
+        for import in imports {
+            let document = static_fixture(&format!(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                        version="1.0" datamodel="sce-static" initial="a">
+                    {import}
+                    <sce:import kind="event-schema" src="event_batch_item.scxml" as="Item"/>
+                    <state id="a">
+                        <transition event="batch.item" target="b"/>
+                    </state>
+                    <final id="b"/>
+                </scxml>"#
+            ));
+            assert_eq!(
+                events_with_data(&document),
+                vec!["batch.item".to_string()],
+                "the document imports {import:?}"
+            );
+            let statics = StaticData::of(&document).expect("a document of the static data model");
+            let level = statics
+                .payloads
+                .get("batch.item")
+                .and_then(|fields| fields.as_ref())
+                .and_then(|fields| fields.iter().find(|(id, _)| id == "level"))
+                .map(|(_, held)| held.clone());
+            assert_eq!(
+                level,
+                Some(Held::Enum {
+                    alias: "SignalLevel".to_string(),
+                    variants: vec![
+                        ("low".to_string(), 0),
+                        ("high".to_string(), 1),
+                        ("critical".to_string(), 2),
+                    ],
+                }),
+                "the document imports {import:?}"
+            );
+        }
     }
 
     /// docs/adr/0156, D17: an argument of a host call that is a literal or the
