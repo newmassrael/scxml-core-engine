@@ -55,6 +55,7 @@ pub struct Generation {
     include_dirs: Vec<PathBuf>,
     input_root: Option<PathBuf>,
     deploy: Option<PathBuf>,
+    limits_file: Option<PathBuf>,
     limits: Vec<(String, u64)>,
     switches: Vec<&'static str>,
     arguments: Vec<OsString>,
@@ -71,6 +72,7 @@ impl Default for Generation {
             include_dirs: Vec::new(),
             input_root: None,
             deploy: None,
+            limits_file: None,
             limits: Vec::new(),
             switches: Vec::new(),
             arguments: Vec::new(),
@@ -191,6 +193,16 @@ impl Generation {
         self
     }
 
+    /// The file the limits of the build are read from (`--limits <file>`):
+    /// the one place a build of several commands writes the number of each
+    /// bound it moves. A [`Generation::limit`] is laid over the file's number
+    /// for its name. The file is among the files the run reads, so a build
+    /// script runs again when it changes.
+    pub fn limits_file(mut self, file: impl Into<PathBuf>) -> Self {
+        self.limits_file = Some(file.into());
+        self
+    }
+
     /// A limit the run is held to (`--limit <name>=<value>`).
     pub fn limit(mut self, name: &str, value: u64) -> Self {
         self.limits.push((name.to_string(), value));
@@ -261,6 +273,10 @@ impl Generation {
     /// flags (`--plan`, `--reads <file>`, `--check`) first.
     pub fn command_line(&self, output_dir: &Path, mode: &[OsString]) -> Vec<OsString> {
         let mut line: Vec<OsString> = mode.to_vec();
+        if let Some(file) = &self.limits_file {
+            line.push("--limits".into());
+            line.push(file.into());
+        }
         for (name, value) in &self.limits {
             line.push("--limit".into());
             line.push(format!("{name}={value}").into());
@@ -435,6 +451,7 @@ mod tests {
             .with_imports()
             .include_dir("fragments")
             .input_root(".")
+            .limits_file("build/limits.json")
             .limit("documents", 64)
             .views()
             .views()
@@ -445,6 +462,8 @@ mod tests {
             strings(&generation.command_line(Path::new("/out/sce"), &["--plan".into()])),
             [
                 "--plan",
+                "--limits",
+                "build/limits.json",
                 "--limit",
                 "documents=64",
                 "generate",

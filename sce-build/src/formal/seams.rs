@@ -47,7 +47,10 @@
 //! every run.
 //!
 //! An implementation names the limits its deployment builds it with (the
-//! amendment for the first seam written above another, item 4): its seam is
+//! amendment for the first seam written above another, item 4), or names
+//! none and is built at the limits of the run that reads the manifest, the
+//! ones a build writes once for every command (`--limits`; docs/adr/0050,
+//! the amendment of 2026-12-08): its seam is
 //! read under them, they are among the inputs its verdict is kept under, so a
 //! verdict reached at one number is never read for another, and the interface
 //! its body compiles against must be the seam generated under them. That is
@@ -126,7 +129,7 @@ const IMPLEMENTATION_KEYS: &[&str] = &[
 const C11_IMPLEMENTATION_KEYS: &[&str] =
     &["seam", "lane", "prefix", "file", "interface", "mutants"];
 /// The keys an implementation may leave out: `limits`, whose absence is the
-/// seam as written.
+/// seam at the limits of the run (`limits_of`).
 const OPTIONAL_KEYS: &[&str] = &["limits"];
 /// The keys an implementation of the lane `c11` may leave out beside them:
 /// `sources` and `include`, whose absence is no other file and no directory.
@@ -198,7 +201,8 @@ pub struct Implementation {
     pub mutants: Vec<Mutant>,
     /// The numbers its deployment builds the seam's units with, by the name of
     /// each bound they move (the amendment for the first seam written above
-    /// another, item 4); none for the seam as written.
+    /// another, item 4): its entry's, or the run's where the entry names
+    /// none (`limits_of`); none for the seam as written.
     pub limits: Limits,
 }
 
@@ -298,39 +302,23 @@ fn text_of(entry: &BTreeMap<String, Value>, key: &str) -> Option<String> {
 
 /// The limits of an implementation's entry (the amendment for the first seam
 /// written above another, item 4): its `limits`, a positive whole number that
-/// fits 32 bits by each name, as `sce-codegen --limit name=N` takes one, and
-/// none where it names none; or every reason it is no such object.
+/// fits 32 bits by each name, as `sce-codegen --limit name=N` takes one; or
+/// every reason it is no such object. An entry that names none is built at
+/// the limits of the run that reads the manifest (`--limits`, `--limit`;
+/// docs/adr/0050, the amendment of 2026-12-08), which a build writes once for
+/// every command: the seam as written where the run is given none. An entry
+/// that names its limits names them whole, and the run's are not laid under.
 fn limits_of(entry: &BTreeMap<String, Value>) -> Result<Limits, Vec<String>> {
     let Some(given) = entry.get("limits") else {
-        return Ok(Limits::none());
+        return Ok(crate::limits::current());
     };
     let Some(given) = given.as_object() else {
         return Err(vec![format!(
             "limits is {given}, and what it holds is the number of each bound it moves, by its name"
         )]);
     };
-    let mut limits = Limits::none();
-    let mut problems = Vec::new();
-    for (name, value) in given {
-        let taken = value
-            .as_u64()
-            .and_then(|number| u32::try_from(number).ok())
-            .filter(|number| *number > 0)
-            .ok_or_else(|| LimitError::BadNumber {
-                name: name.clone(),
-                value: value.to_string(),
-            })
-            .and_then(|number| std::mem::take(&mut limits).with(name, number));
-        match taken {
-            Ok(more) => limits = more,
-            Err(refused) => problems.push(refused.to_string()),
-        }
-    }
-    if problems.is_empty() {
-        Ok(limits)
-    } else {
-        Err(problems)
-    }
+    Limits::from_object(given)
+        .map_err(|refused| refused.iter().map(LimitError::to_string).collect())
 }
 
 /// The file of the module `module` of the library of the crate at `krate`, a
@@ -3594,6 +3582,37 @@ mod tests {
         assert_eq!(at(&[]).label(), NAME);
         assert_eq!(
             at(&["frame_max=2048", "burst=4"]).label(),
+            format!("{NAME} at burst=4 frame_max=2048")
+        );
+    }
+
+    /// docs/adr/0050, the amendment of 2026-12-08: an implementation that
+    /// names no limits is built at the limits of the run that reads the
+    /// manifest, and one that names its own is built at those, whole. Turns
+    /// red if an entry without `limits` is read as written under a run that is
+    /// given limits, or the run's are laid under the ones an entry names.
+    #[test]
+    fn an_implementation_that_names_no_limits_is_built_at_the_runs() {
+        let silent = parse(&example().to_string()).expect("a manifest");
+        let mut naming = example();
+        naming["implementations"][0]["limits"] = json!({"frame_max": 64});
+        let naming = parse(&naming.to_string()).expect("a manifest");
+        let mut as_written = example();
+        as_written["implementations"][0]["limits"] = json!({});
+        let as_written = parse(&as_written.to_string()).expect("a manifest");
+        let built_at = |manifest: &Manifest| implementations_of(manifest)[0].limits.words();
+        {
+            let _run = crate::limits::scope(&Limits::none());
+            assert!(built_at(&silent).is_empty());
+            assert_eq!(built_at(&naming), ["frame_max=64"]);
+        }
+        let run = Limits::parse(["burst=4", "frame_max=2048"]).expect("limits");
+        let _run = crate::limits::scope(&run);
+        assert_eq!(built_at(&silent), ["burst=4", "frame_max=2048"]);
+        assert_eq!(built_at(&naming), ["frame_max=64"]);
+        assert!(built_at(&as_written).is_empty());
+        assert_eq!(
+            implementations_of(&silent)[0].label(),
             format!("{NAME} at burst=4 frame_max=2048")
         );
     }

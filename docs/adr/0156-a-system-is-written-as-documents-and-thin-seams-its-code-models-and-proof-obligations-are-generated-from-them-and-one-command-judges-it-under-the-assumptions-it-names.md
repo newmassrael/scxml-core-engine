@@ -1593,6 +1593,7 @@ the lift alone refused each of them whole. Two devices of this record could carr
   | Input | `generate`, `check` | `model`, `formal obligations` | `formal properties`, `paths` | `formal quantities` |
   |---|---|---|---|---|
   | `--limit` | flag | flag | flag | flag |
+  | `--limits`, the build's limits file (ADR 0050) | flag | flag | flag | flag |
   | `--features` | flag | flag | the exploration's `<sce:machine features>` | the manifest's `features` |
   | `-I/--include-dir` | flag | flag, from 2026-12-08 | flag, from 2026-12-08 | flag, from 2026-12-08 |
   | `--host-processor` | flag | flag, from 2026-12-08 | flag, from 2026-12-08 | flag, from 2026-12-08 |

@@ -757,11 +757,13 @@ entries of ADR 0111 D6 ("Amendment, 2026-12-06: the build entry"), which take a 
 
 - **Cargo**: the `sce-codegen-build` crate as a build dependency. `Generation::new().document("<seam>.scxml")`, with
   `.with_imports()` so the enumerations it imports are generated beside it, `.output_dir(...)` under `OUT_DIR`,
-  `.limit(name, value)` for a named bound, then `.build()` and `write_module_declarations(...)`, whose file the crate
+  `.limit(name, value)` for a named bound or `.limits_file(file)` for the build's limits file, then `.build()` and
+  `write_module_declarations(...)`, whose file the crate
   includes. The language is Rust unless one is named, and a Rust run is written in the include form.
 - **CMake**: `sce_add_forge(TARGET <t> DOCUMENTS <seam>.scxml LANGUAGE c11 WITH_IMPORTS)` from `cmake/SCECodegen.cmake`,
   which adds the header to the target and its directory to the target's include path, with `LIMITS name=N` for a named
-  bound, each entry passed to every generation of the call as `--limit`. `LANGUAGE cpp` is refused for a seam, as
+  bound, each entry passed to every generation of the call as `--limit`, or `LIMITS_FILE file` for the build's limits
+  file, passed as `--limits`. `LANGUAGE cpp` is refused for a seam, as
   every backend but Rust and C11 refuses one.
 
 `tests/seam_consumer` is the worked example of both entries. Its statechart `documents/kiosk.scxml` imports the seam
@@ -1074,12 +1076,15 @@ badge's two entries:
 | `interface` | both | of a Rust body the module the seam's unit is (`crate::...`), of a C11 body the header |
 | `sources` | `c11`, optional | the other C files compiled with the body, whose functions the rule reads as the body's |
 | `include` | `c11`, optional | the directories its headers are searched in beside its own (`link_tx`'s C11 body names two) |
-| `limits` | both, optional | the numbers its deployment gives each named bound |
+| `limits` | both, optional | the numbers its deployment gives each named bound; absent, those of the run (`--limits`) |
 | `mutants` | both | the changes the judge must refuse, each `breaks`, `from`, `to`, and `in` where it is made in the seam |
 
 A key the judge does not know, or a key of the other lane, is refused. The interface must be the seam generated at the
 implementation's `limits`: its `source-hash` is compared with the one `generate` heads the unit with, and another is the
-manifest not as the tree, `formal/declaration` ("Amended for the first seam written above another", item 4).
+manifest not as the tree, `formal/declaration` ("Amended for the first seam written above another", item 4). A build
+that writes its limits once, in a limits file (`sce-codegen --limits FILE`, docs/adr/0050, "Amended: a build writes
+its limits once"), names no `limits` here and gives `formal seams` the file: an implementation that names none is
+judged at the limits of the run, and one that names its own is judged at those, whole.
 `statecharts` lists the statecharts the repository runs, whose uncovered premises the judge lists (section 6.4).
 
 **Mutants.** Each is a change of the body that breaks what a user relies on, and must be refused: by the condition, by

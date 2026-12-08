@@ -428,6 +428,16 @@ const GENERATE_FLAGS: &[FlagFacts] = &[
          measured by `a_limit_moves_every_bound_that_names_it`",
     ),
     f(
+        "--limits",
+        Reach::Verdict,
+        None,
+        "rust",
+        "names the file a build writes its limits in once, each read as \
+         `--limit` gives one and so moving a verdict as it does; global, so \
+         `check` carries it too — measured by \
+         `every_command_reads_the_limits_one_file_holds`",
+    ),
+    f(
         "--type-arg",
         Reach::Verdict,
         None,
@@ -877,6 +887,12 @@ const MODEL_FLAGS: &[(&str, ModelReach, &str)] = &[
          command (docs/adr/0050)",
     ),
     (
+        "--limits",
+        ModelReach::Statechart,
+        "the file the build writes those numbers in once, the command line's \
+         for every command (docs/adr/0050, the amendment of 2026-12-08)",
+    ),
+    (
         "--type-arg",
         ModelReach::Build,
         "names the instance of a generic document; a statechart declares no \
@@ -968,9 +984,9 @@ fn every_verdict_bearing_generate_flag_is_decided_for_the_model() {
 }
 
 /// Enough inputs must reach the comparison for a clean result to mean
-/// anything: the limits, the features, the fragment path, the two host
-/// declarations and the form of a refusal.
-const MIN_STATECHART_FLAGS: usize = 6;
+/// anything: the limits and their file, the features, the fragment path, the
+/// two host declarations and the form of a refusal.
+const MIN_STATECHART_FLAGS: usize = 7;
 
 /// A command that reads a statechart for its model is told everything that
 /// moves what the statechart is, or it answers about a machine nobody

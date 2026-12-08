@@ -502,6 +502,9 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         Why::Operator,
         &[
             ("load_deploy_config", 1),
+            // The limits file `--limits` names: the numbers the operator's
+            // build gives its bounds, read before any document is.
+            ("limits_of_run", 1),
             // The deployment `--deploy` names, looked at for whether a machine of it holds
             // strict identifiers before the reader that takes it for what it says reads it.
             ("identifiers_of", 1),

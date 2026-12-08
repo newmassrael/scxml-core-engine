@@ -394,7 +394,7 @@ endfunction()
 
 #[=============================================================================[
 sce_add_forge(TARGET target DOCUMENTS file.scxml... LANGUAGE c11|cpp [OUTPUT_DIR dir] [WITH_IMPORTS]
-              [LIMITS name=N...])
+              [LIMITS name=N...] [LIMITS_FILE file])
 
 Generates the code of forge documents (an algorithm, an event schema, an enum,
 a codec, a template, a seam ...) and adds it to target.
@@ -423,6 +423,12 @@ Arguments:
                 `string[label_max=8]` and what imports it move together, and
                 the numbers are part of each file's `source-hash` (optional;
                 without it each bound is the number its document wrote)
+  LIMITS_FILE - The limits file of the build (`sce-codegen --limits FILE`), the
+                one place a build of several commands writes those numbers:
+                every generation of the call is run with it, a LIMITS entry is
+                laid over its number for that name, and the file is among the
+                files each generation read, so an edit of it generates again
+                (optional)
 
 The files are the generator's to name, and its plan names them when the build
 is configured: the call names documents, never files.
@@ -442,7 +448,7 @@ Example:
   sce_add_forge(TARGET my_kiosk DOCUMENTS dispenser.scxml LANGUAGE c11 LIMITS label_max=16)
 #]=============================================================================]
 function(sce_add_forge)
-    cmake_parse_arguments(SCE "WITH_IMPORTS" "TARGET;LANGUAGE;OUTPUT_DIR" "DOCUMENTS;LIMITS" ${ARGN})
+    cmake_parse_arguments(SCE "WITH_IMPORTS" "TARGET;LANGUAGE;OUTPUT_DIR;LIMITS_FILE" "DOCUMENTS;LIMITS" ${ARGN})
 
     if(SCE_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR
@@ -499,6 +505,13 @@ function(sce_add_forge)
     foreach(_sce_limit IN LISTS SCE_LIMITS)
         list(APPEND _SCE_FORGE_LIMITS --limit "${_sce_limit}")
     endforeach()
+    # The limits file of the build (`--limits`) is given beside them, by its
+    # absolute path, since a generation is not run where the call is written;
+    # the generator lays each LIMITS entry over the file's number for its name.
+    if(SCE_LIMITS_FILE)
+        get_filename_component(_SCE_FORGE_LIMITS_FILE "${SCE_LIMITS_FILE}" ABSOLUTE)
+        list(APPEND _SCE_FORGE_LIMITS --limits "${_SCE_FORGE_LIMITS_FILE}")
+    endif()
 
     file(MAKE_DIRECTORY "${SCE_OUTPUT_DIR}")
     _sce_codegen_consumer_claim(_SCE_CLAIM "${SCE_OUTPUT_DIR}")

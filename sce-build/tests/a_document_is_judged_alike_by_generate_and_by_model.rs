@@ -22,6 +22,13 @@
 //! `--host-invoker`). Each is given to `check`, to `model` and to a formal
 //! judge, and the three refuse and take the same documents under it.
 //!
+//! A build of several commands writes its limits once, in a limits file each
+//! command is given (`--limits`; docs/adr/0050, the amendment of 2026-12-08),
+//! and the commands then judge as one build: the file's numbers reach each,
+//! the command line's are laid over them, and a model names each limit it is
+//! built with and its number, so two commands given different numbers do not
+//! pass for one build.
+//!
 //! The documents are written beside each other in a directory of their own,
 //! but for the fixtures of the static data model every lane runs, which are
 //! read where they are.
@@ -29,7 +36,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sce_build::formal::document_model::{read_document, Reading};
+use sce_build::formal::document_model::{read_document, write, Options, Reading};
 use sce_build::limits::Limits;
 use sce_build::parser::SCXMLParser;
 use tempfile::{tempdir, TempDir};
@@ -448,4 +455,162 @@ fn the_commands_judge_a_document_alike_under_each_input_of_their_command_line() 
             );
         }
     }
+}
+
+/// The limits file of a build in `dir`, whose `limits` are written as the
+/// members of a JSON object.
+fn limits_file(dir: &Path, limits: &str) -> String {
+    let path = dir.join("limits.json");
+    std::fs::write(&path, format!("{{\"v\": 1, \"limits\": {{{limits}}}}}\n"))
+        .expect("write the limits file");
+    path.to_string_lossy().into_owned()
+}
+
+/// What the build's file gives `drawn` and the names beside it, the limits
+/// of the command line laid over it, and what the refusal says of the
+/// argument, none where the document is taken: the file alone, the command
+/// line over the file in each direction, and a name of the file that no
+/// document of the run carries.
+const ONE_FILE: [(&str, &[&str], Option<&str>); 4] = [
+    (r#""drawn": 16"#, &[], None),
+    (
+        r#""drawn": 64"#,
+        &[],
+        Some("`payload`, a bytes[drawn=64] as this build bounds `drawn` (`--limit drawn=N`"),
+    ),
+    (r#""drawn": 64, "unread": 9"#, &["drawn=16"], None),
+    (
+        r#""drawn": 16"#,
+        &["drawn=64"],
+        Some("`payload`, a bytes[drawn=64] as this build bounds `drawn` (`--limit drawn=N`"),
+    ),
+];
+
+/// A build writes its limits once (docs/adr/0050, the amendment of
+/// 2026-12-08): `check`, `model` and `formal obligations` given one limits
+/// file judge the call as one build, taking the document where the file's
+/// number makes the argument fit and refusing it by the limit's name and the
+/// file's number where it does not, and a `--limit` of the command line is
+/// laid over the file's number for its name. Turns red if a command does not
+/// take `--limits`, reads the document without the file's numbers, or lets
+/// the file's number stand under the command line's.
+#[test]
+fn every_command_reads_the_limits_one_file_holds() {
+    for (written, given, refused_as) in ONE_FILE {
+        let (dir, path) = documents("drawn=256");
+        let inputs = ["--limits".to_string(), limits_file(dir.path(), written)];
+        for command in COMMANDS {
+            let (succeeded, said) = run_given(command, given, &inputs, &path);
+            assert!(
+                !said.contains("cli/usage"),
+                "{command:?} under {written} and {given:?}:\n{said}"
+            );
+            assert_eq!(
+                said.contains(PAST_THE_PARAMETER),
+                refused_as.is_some(),
+                "{command:?} under {written} and {given:?}:\n{said}"
+            );
+            if let Some(argument) = refused_as {
+                assert!(
+                    !succeeded && said.contains(argument),
+                    "{command:?} under {written} and {given:?}:\n{said}"
+                );
+            }
+        }
+    }
+}
+
+/// What is no limits file ends each command before it reads a document, with
+/// every reason at once: a file that is not there as a file that cannot be
+/// read, and one of another version that holds what is no limit name as a
+/// refusal of the command line. Turns red if a command reads its document
+/// under a file it could not read, or stops at the first reason.
+#[test]
+fn a_file_that_holds_no_limits_ends_every_command_with_its_reasons() {
+    let (dir, path) = documents("32");
+    let absent = dir
+        .path()
+        .join("absent.json")
+        .to_string_lossy()
+        .into_owned();
+    let other = dir.path().join("other.json");
+    std::fs::write(&other, r#"{"v": 2, "limits": {"Drawn": 16}}"#).expect("write the file");
+    let other = other.to_string_lossy().into_owned();
+    for command in COMMANDS {
+        let (succeeded, said) = run_given(
+            command,
+            &[],
+            &["--limits".to_string(), absent.clone()],
+            &path,
+        );
+        assert!(
+            !succeeded && first_code(&said).as_deref() == Some("cli/read-input"),
+            "{command:?} given a limits file that is not there:\n{said}"
+        );
+        let (succeeded, said) = run_given(
+            command,
+            &[],
+            &["--limits".to_string(), other.clone()],
+            &path,
+        );
+        assert!(
+            !succeeded && first_code(&said).as_deref() == Some("cli/usage"),
+            "{command:?} given a file of another version:\n{said}"
+        );
+        assert!(
+            said.contains("v is 2, and the version read is 1")
+                && said.contains("`Drawn` is not a limit name"),
+            "{command:?} does not give every reason:\n{said}"
+        );
+    }
+}
+
+/// A statechart that holds a map bounded by the limit `max_seats`.
+const SEATS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" initial="a" name="seats">
+  <datamodel>
+    <data id="seats" sce:type="map&lt;uint32, bool&gt;[max_seats=64]"/>
+  </datamodel>
+  <state id="a"/>
+</scxml>
+"#;
+
+/// Two commands that read one document under two sets of limits do not pass
+/// for one build: the model of each names, among the bounds a verdict that
+/// holds is said within, each limit it was built with and its number, the
+/// file's or the one the command line laid over it, and a model built as
+/// written names none. Turns red if the model stops naming a limit it took,
+/// names the file's number under a command line that moved it, or names one
+/// where no number was given.
+#[test]
+fn a_model_names_each_limit_it_is_built_with_and_its_number() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("seats.scxml");
+    std::fs::write(&path, SEATS).expect("write the statechart");
+    let shown = path.to_string_lossy().into_owned();
+    let bounds_under = |limits: &Limits| -> Vec<String> {
+        let _scope = sce_build::limits::scope(limits);
+        let model =
+            read_document(&shown, None, Reading::default()).expect("the statechart is read");
+        write(&model, &shown, Options::default())
+            .expect("a model")
+            .tables
+            .bounds
+            .into_iter()
+            .filter(|bound| bound.starts_with("the limit "))
+            .collect()
+    };
+    let file = Limits::from_file_text(r#"{"v": 1, "limits": {"max_seats": 2, "unread": 9}}"#)
+        .expect("a limits file");
+    assert_eq!(
+        bounds_under(&file),
+        ["the limit `max_seats` the model is built with (2)"]
+    );
+    let laid_over = file.overlaid(Limits::parse(["max_seats=3"]).expect("a limit"));
+    assert_eq!(
+        bounds_under(&laid_over),
+        ["the limit `max_seats` the model is built with (3)"]
+    );
+    assert!(bounds_under(&Limits::none()).is_empty());
 }

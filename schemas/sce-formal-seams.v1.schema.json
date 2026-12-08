@@ -169,7 +169,7 @@
         "minimum": 1,
         "maximum": 4294967295
       },
-      "description": "The numbers the deployment builds the seam's units with, by the name of each bound they move, as sce-codegen --limit name=N gives them (docs/adr/0170, the amendment for the first seam written above another, item 4). The judge reads the seam under them, keeps a verdict under them, so a verdict reached at one number is never read for another, and holds the interface to the seam generated under them. Absent, the seam is read as written."
+      "description": "The numbers the deployment builds the seam's units with, by the name of each bound they move, as sce-codegen --limit name=N gives them (docs/adr/0170, the amendment for the first seam written above another, item 4). The judge reads the seam under them, keeps a verdict under them, so a verdict reached at one number is never read for another, and holds the interface to the seam generated under them. An implementation that names them names them whole. Absent, the seam is read at the limits of the run that reads the manifest (sce-codegen --limits FILE, the file a build writes its limits in once: docs/adr/0050, the amendment of 2026-12-08, item 6), which are the seam as written where the run is given none."
     },
     "mutants": {
       "type": "array",

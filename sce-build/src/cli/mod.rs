@@ -188,6 +188,40 @@ static TOOLS_USED: std::sync::Mutex<BTreeSet<&'static str>> =
 /// `--format-style` file), for `--reads`.
 static ALSO_READ: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
+/// Installed once by `main`: the file the run's limits were read from
+/// (`--limits`). It is a file every generation of the run read
+/// ([`depfile_prerequisites`]), since its numbers are in the `source-hash` of
+/// every file the run writes.
+static LIMITS_FILE: OnceLock<PathBuf> = OnceLock::new();
+
+/// The limits a run builds with: those of the build's file (`--limits`),
+/// with each `--limit name=N` of the command line laid over them by its name
+/// (docs/adr/0050, the amendment of 2026-12-08). A file that cannot be read
+/// or is no limits file ends the run, with every reason it is none.
+fn limits_of_run(file: Option<&Path>, words: &[String]) -> crate::limits::Limits {
+    let given = match crate::limits::Limits::parse(words) {
+        Ok(limits) => limits,
+        Err(e) => cli_exit(CliError::Usage {
+            detail: format!("--limit: {e}"),
+        }),
+    };
+    let Some(file) = file else {
+        return given;
+    };
+    let text = fs::read_to_string(file).unwrap_or_else(|source| {
+        cli_exit(CliError::ReadInput {
+            path: file.display().to_string(),
+            source,
+        })
+    });
+    match crate::limits::Limits::from_file_text(&text) {
+        Ok(written) => written.overlaid(given),
+        Err(problems) => cli_exit(CliError::Usage {
+            detail: format!("--limits {}: {}", file.display(), problems.join("; ")),
+        }),
+    }
+}
+
 fn record_tool_used(tool: &'static str) {
     TOOLS_USED
         .lock()
@@ -2065,9 +2099,31 @@ SCE_ERROR_CONTRACT.md §10) rides there regardless of this flag.
     /// limits keeps the names it gives in one list and checks them against the
     /// documents (the repository's own do:
     /// `tests/a_limit_moves_every_bound_that_names_it.rs`).
-    /// Global — applies to every subcommand that reads a document.
+    /// Global — applies to every subcommand that reads a document. A build
+    /// of several commands writes its numbers once, in the file `--limits`
+    /// names, and a `--limit` beside it is laid over the file's number for
+    /// its name.
     #[arg(long = "limit", global = true, value_name = "NAME=N")]
     limit: Vec<String>,
+
+    /// Build with the limits FILE holds: the one place a build writes the
+    /// number of each bound it moves, given to every command of the build so
+    /// the command that generates a document and each command that judges it
+    /// read one list (docs/adr/0050, the amendment of 2026-12-08). A JSON
+    /// object of `v`, 1, and `limits`, the number by each name, as `--limit`
+    /// takes one (`schemas/sce-limits.v1.schema.json`), written
+    /// `{"v": 1, "limits": {"frame_max": 2048, "random_bytes": 16}}`.
+    ///
+    /// Each `--limit name=N` of the command line is laid over the file's
+    /// number for that name, and a name the file gives that no document of
+    /// the run carries moves nothing, so one file serves every command. The
+    /// file is among the files a run read (`--write-deps`, `--reads`): its
+    /// numbers are in the `source-hash` of every file written. A verdict of a
+    /// model names each limit it was reached under with its number, so two
+    /// commands given different numbers do not pass for one build. Global —
+    /// applies to every subcommand that reads a document.
+    #[arg(long = "limits", global = true, value_name = "FILE")]
+    limits_file: Option<PathBuf>,
 
     /// Give a type parameter of the generic document `generate` or
     /// `lower-algorithm` reads its argument: `--type-arg E=uint64`, the type
@@ -2103,8 +2159,9 @@ SCE_ERROR_CONTRACT.md §10) rides there regardless of this flag.
 /// (`properties`, `paths`, `quantities`, `obligations`). A model is of the
 /// machine as built (docs/adr/0156, D17), so a deployment that generates under
 /// one of these gives each of those commands the same one; the limits of the
-/// build are the command line's (`--limit`), and the features the model's own
-/// flag or its declaration's.
+/// build are the command line's (`--limits`, the file a build writes them in
+/// once, and `--limit`), and the features the model's own flag or its
+/// declaration's.
 ///
 /// One struct, so the commands cannot take different lists
 /// (`sce-build/tests/cli_check_generate_parity.rs` holds the list to the
@@ -5225,14 +5282,13 @@ pub fn main() {
         let _ = SOURCE_ROOT.set(p);
     }
     // The bounds this run builds with, for the whole run: every document it reads
-    // takes them (`crate::limits`).
-    let limits = match crate::limits::Limits::parse(&cli.limit) {
-        Ok(limits) => limits,
-        Err(e) => cli_exit(CliError::Usage {
-            detail: format!("--limit: {e}"),
-        }),
-    };
+    // takes them (`crate::limits`). The build's file gives them, and the
+    // command line's own are laid over it by name.
+    let limits = limits_of_run(cli.limits_file.as_deref(), &cli.limit);
     let _limits_scope = crate::limits::scope(&limits);
+    if let Some(file) = cli.limits_file {
+        let _ = LIMITS_FILE.set(file);
+    }
     // The arguments of the root document's parameters, for the whole run
     // (docs/adr/0166, D6), refused where no one document is generated.
     let arguments = match crate::forge::type_param::arguments_from_flags(
@@ -11069,6 +11125,11 @@ fn plain_absolute(path: &Path) -> PathBuf {
 /// one list for both.
 fn depfile_prerequisites(entry: &DepfileEntry) -> Vec<PathBuf> {
     let mut deps = entry.prerequisites.clone();
+
+    // The file the run's limits were read from (`--limits`): its numbers are
+    // in the `source-hash` of every file the run writes, so an edit of it
+    // moves each one.
+    deps.extend(LIMITS_FILE.get().cloned());
 
     // Drop anything this invocation wrote. Its own artefacts as well as
     // the side-effect writes: both are outputs of this build edge, and

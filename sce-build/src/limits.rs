@@ -27,6 +27,13 @@
 //! what the `source-hash` of the files it writes says (`forge::drift`), so a
 //! tree built larger cannot pass for the tree built as written.
 //!
+//! A build writes its numbers once, in a limits file every command of the
+//! build is given (`sce-codegen --limits FILE`, [`Limits::from_file_text`],
+//! `schemas/sce-limits.v1.schema.json`; docs/adr/0050, the amendment of
+//! 2026-12-08), so the command that generates a document and the command
+//! that judges it read one list. A `--limit name=N` of one command line is
+//! laid over the file's by its name ([`Limits::overlaid`]).
+//!
 //! The numbers a generator is given are kept for the thread that runs it, not
 //! for the process: the parsers that read a bound are many and deep, and a
 //! parameter to each would be a second way to say what one scope says; and a
@@ -40,6 +47,13 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The stability of the limits file (`SCE_WIRE_CONTRACTS.md`), which the
+/// header of `schemas/sce-limits.v1.schema.json` repeats.
+pub const LIMITS_SCHEMA_STATUS: &str = "pre-release";
+
+/// The version of the limits file [`Limits::from_file_text`] reads.
+const FILE_VERSION: u64 = 1;
 
 /// The numbers a deployment gave its named bounds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -134,6 +148,89 @@ impl Limits {
             limits = limits.with(name, number)?;
         }
         Ok(limits)
+    }
+
+    /// The limits a JSON object holds, a positive whole number that fits 32
+    /// bits by each name, as a limits file and an implementation of a seams
+    /// manifest write them; or every entry of it that is no limit.
+    pub fn from_object(
+        given: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Self, Vec<LimitError>> {
+        let mut limits = Self::none();
+        let mut refused = Vec::new();
+        for (name, value) in given {
+            let taken = value
+                .as_u64()
+                .and_then(|number| u32::try_from(number).ok())
+                .filter(|number| *number > 0)
+                .ok_or_else(|| LimitError::BadNumber {
+                    name: name.clone(),
+                    value: value.to_string(),
+                })
+                .and_then(|number| std::mem::take(&mut limits).with(name, number));
+            match taken {
+                Ok(more) => limits = more,
+                Err(error) => refused.push(error),
+            }
+        }
+        if refused.is_empty() {
+            Ok(limits)
+        } else {
+            Err(refused)
+        }
+    }
+
+    /// The limits of a limits file, the one place a build writes them
+    /// (`sce-codegen --limits FILE`, `schemas/sce-limits.v1.schema.json`;
+    /// docs/adr/0050, the amendment of 2026-12-08): a JSON object of `v`, the
+    /// version, and `limits`, the number of each bound by its name. Or every
+    /// reason `text` is no such file.
+    pub fn from_file_text(text: &str) -> Result<Self, Vec<String>> {
+        let value: serde_json::Value =
+            serde_json::from_str(text).map_err(|error| vec![format!("it is not JSON: {error}")])?;
+        let Some(file) = value.as_object() else {
+            return Err(vec![
+                "it is not a JSON object of `v` and `limits`".to_string()
+            ]);
+        };
+        let mut problems = Vec::new();
+        match file.get("v") {
+            Some(version) if version.as_u64() == Some(FILE_VERSION) => {}
+            Some(version) => problems.push(format!(
+                "v is {version}, and the version read is {FILE_VERSION}"
+            )),
+            None => problems.push("missing key v".to_string()),
+        }
+        for key in file.keys() {
+            if !matches!(key.as_str(), "v" | "limits") {
+                problems.push(format!("unknown key {key}"));
+            }
+        }
+        let mut limits = Self::none();
+        match file.get("limits").map(|given| (given, given.as_object())) {
+            None => problems.push("missing key limits".to_string()),
+            Some((given, None)) => problems.push(format!(
+                "limits is {given}, and what it holds is the number of each bound it moves, \
+                 by its name"
+            )),
+            Some((_, Some(given))) => match Self::from_object(given) {
+                Ok(written) => limits = written,
+                Err(refused) => problems.extend(refused.iter().map(LimitError::to_string)),
+            },
+        }
+        if problems.is_empty() {
+            Ok(limits)
+        } else {
+            Err(problems)
+        }
+    }
+
+    /// These limits with `over` laid on them: each name `over` gives takes its
+    /// number, and every other name keeps the one it has. How the limits of a
+    /// command line are laid on the build's file (`--limit` on `--limits`).
+    pub fn overlaid(mut self, over: Limits) -> Self {
+        self.values.extend(over.values);
+        self
     }
 
     pub fn is_empty(&self) -> bool {
@@ -423,5 +520,183 @@ mod tests {
         assert_eq!(one.canonical(), two.canonical());
         assert_eq!(one.canonical(), "a=1\nb=2\n");
         assert_eq!(one.words(), ["a=1", "b=2"]);
+    }
+
+    type Mutation = (&'static str, fn(&mut serde_json::Value));
+
+    fn schema() -> serde_json::Value {
+        serde_json::from_str(include_str!("../../schemas/sce-limits.v1.schema.json"))
+            .expect("the limits schema is JSON")
+    }
+
+    fn validator(schema: &serde_json::Value) -> jsonschema::JSONSchema {
+        jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft7)
+            .compile(schema)
+            .expect("the limits schema compiles")
+    }
+
+    /// A limits file the reader takes.
+    fn example() -> serde_json::Value {
+        serde_json::json!({"v": 1, "limits": {"frame_max": 2048, "room": 4}})
+    }
+
+    #[test]
+    fn schema_file_declares_status() {
+        assert_eq!(
+            schema()["x-sce-schema-status"].as_str(),
+            Some(LIMITS_SCHEMA_STATUS),
+            "schemas/sce-limits.v1.schema.json x-sce-schema-status disagrees with \
+             LIMITS_SCHEMA_STATUS; SCE_WIRE_CONTRACTS.md requires one commit to move both",
+        );
+    }
+
+    /// Turns red if a file the reader takes leaves its schema: a key renamed
+    /// on one side, the version moved on one side alone, or a file of no
+    /// limit refused by either.
+    #[test]
+    fn a_limits_file_validates_against_the_wire_schema() {
+        let schema = schema();
+        let validator = validator(&schema);
+        let file = example();
+        assert_eq!(
+            Limits::from_file_text(&file.to_string()),
+            Ok(Limits::parse(["frame_max=2048", "room=4"]).unwrap()),
+            "the control: the reader takes the file"
+        );
+        assert!(
+            validator.validate(&file).is_ok(),
+            "the schema admits the file"
+        );
+        assert_eq!(schema["properties"]["v"]["const"], serde_json::json!(1));
+        let none = serde_json::json!({"v": 1, "limits": {}});
+        assert_eq!(
+            Limits::from_file_text(&none.to_string()),
+            Ok(Limits::none())
+        );
+        assert!(
+            validator.validate(&none).is_ok(),
+            "the schema admits a file of no limit"
+        );
+    }
+
+    /// Turns red if the schema admits a file the reader refuses, or the
+    /// reader takes one the schema refuses: each case changes one thing of a
+    /// file both take.
+    #[test]
+    fn the_limits_schema_rejects_what_the_reader_refuses() {
+        let schema = schema();
+        let validator = validator(&schema);
+        let whole = example();
+        assert!(
+            validator.validate(&whole).is_ok()
+                && Limits::from_file_text(&whole.to_string()).is_ok(),
+            "the control file must be valid, or a refusal below shows nothing"
+        );
+        let cases: [Mutation; 12] = [
+            ("another version", |v| v["v"] = serde_json::json!(2)),
+            ("no version", |v| {
+                v.as_object_mut().expect("an object").remove("v");
+            }),
+            ("no limits", |v| {
+                v.as_object_mut().expect("an object").remove("limits");
+            }),
+            ("an unknown key", |v| v["deploy"] = serde_json::json!("x")),
+            ("limits that are a list", |v| {
+                v["limits"] = serde_json::json!(["frame_max=2048"])
+            }),
+            ("a number of zero", |v| {
+                v["limits"]["room"] = serde_json::json!(0)
+            }),
+            ("a number past 32 bits", |v| {
+                v["limits"]["room"] = serde_json::json!(4294967296u64)
+            }),
+            ("a number below zero", |v| {
+                v["limits"]["room"] = serde_json::json!(-1)
+            }),
+            ("a number with a fraction", |v| {
+                v["limits"]["room"] = serde_json::json!(2.5)
+            }),
+            ("a number written as a text", |v| {
+                v["limits"]["room"] = serde_json::json!("4")
+            }),
+            ("a name that begins with a capital", |v| {
+                v["limits"]["Room"] = serde_json::json!(4)
+            }),
+            ("a name that holds a hyphen", |v| {
+                v["limits"]["frame-max"] = serde_json::json!(4)
+            }),
+        ];
+        for (what, change) in cases {
+            let mut changed = whole.clone();
+            change(&mut changed);
+            assert!(
+                validator.validate(&changed).is_err(),
+                "the schema admits {what}"
+            );
+            assert!(
+                Limits::from_file_text(&changed.to_string()).is_err(),
+                "the reader takes {what}"
+            );
+        }
+        let list = serde_json::json!([]);
+        assert!(validator.validate(&list).is_err());
+        assert!(Limits::from_file_text(&list.to_string()).is_err());
+    }
+
+    /// Every reason a text is no limits file is given at once, each by what
+    /// it is: the version, a key the reader does not know, each entry that is
+    /// no limit. Turns red if the reader stops at the first, takes a file of
+    /// another version, or reads the words of the command line as a file.
+    #[test]
+    fn a_text_that_is_no_limits_file_is_refused_with_every_reason() {
+        assert_eq!(
+            Limits::from_file_text(r#"{"v": 2, "limit": {}, "limits": {"Room": 1, "hall": 0}}"#),
+            Err(vec![
+                "v is 2, and the version read is 1".to_string(),
+                "unknown key limit".to_string(),
+                LimitError::BadName("Room".into()).to_string(),
+                LimitError::BadNumber {
+                    name: "hall".into(),
+                    value: "0".into()
+                }
+                .to_string(),
+            ])
+        );
+        assert_eq!(
+            Limits::from_file_text(r#"{"limits": 3}"#),
+            Err(vec![
+                "missing key v".to_string(),
+                "limits is 3, and what it holds is the number of each bound it moves, by its \
+                 name"
+                    .to_string(),
+            ])
+        );
+        assert_eq!(
+            Limits::from_file_text(r#"{"v": 1}"#),
+            Err(vec!["missing key limits".to_string()])
+        );
+        assert_eq!(
+            Limits::from_file_text("[]"),
+            Err(vec![
+                "it is not a JSON object of `v` and `limits`".to_string()
+            ])
+        );
+        let words = Limits::from_file_text("frame_max=2048").expect_err("no JSON");
+        assert!(words[0].starts_with("it is not JSON: "), "{words:?}");
+    }
+
+    /// The limits of a command line are laid over the file's by name: a name
+    /// both give takes the command line's number, and each other name keeps
+    /// its own. Turns red if the file wins, or a name of either is dropped.
+    #[test]
+    fn the_command_line_is_laid_over_the_file_by_name() {
+        let file = Limits::parse(["frame_max=2048", "room=4"]).unwrap();
+        let line = Limits::parse(["room=9", "hall=3"]).unwrap();
+        assert_eq!(
+            file.clone().overlaid(line).words(),
+            ["frame_max=2048", "hall=3", "room=9"]
+        );
+        assert_eq!(file.clone().overlaid(Limits::none()), file);
     }
 }

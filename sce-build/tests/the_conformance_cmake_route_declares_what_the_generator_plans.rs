@@ -1673,6 +1673,47 @@ fn every_forge_generation_is_run_with_the_limits_of_its_call() {
     }
 }
 
+/// `sce_add_forge`'s `LIMITS_FILE` (docs/adr/0050, the amendment of
+/// 2026-12-08) is the limits file of the build, the one place its commands
+/// read their limits from: it reaches every generation the function declares
+/// as the `--limits` argument of the run, among the arguments the `LIMITS` of
+/// the call are given in, which the generator lays over the file's numbers.
+/// Red if the function stops reading `LIMITS_FILE`, or gives the file to the
+/// generator otherwise than as `--limits` among the arguments of each
+/// generation.
+#[test]
+fn every_forge_generation_is_run_with_the_limits_file_of_its_call() {
+    let files = tracked_cmake_files();
+    let (_, text) = files
+        .iter()
+        .find(|(path, _)| path == "cmake/SCECodegen.cmake")
+        .expect("cmake/SCECodegen.cmake is not tracked");
+    let code = cmake_code(text);
+    let forge = function_body(&code, "sce_add_forge");
+
+    let parsed = invocations(forge, "cmake_parse_arguments");
+    assert!(
+        parsed
+            .iter()
+            .any(|call| call.args.iter().any(|arg| unquoted(arg)
+                .split(';')
+                .any(|keyword| keyword == "LIMITS_FILE"))),
+        "sce_add_forge does not read LIMITS_FILE"
+    );
+    in_order(
+        forge,
+        &[
+            "if(SCE_LIMITS_FILE)",
+            "_SCE_FORGE_LIMITS --limits ",
+            "endif()",
+            "ARGS ${_SCE_FORGE_LIMITS}",
+        ],
+    )
+    .unwrap_or_else(|missing| {
+        panic!("sce_add_forge does not pass LIMITS_FILE to each generation as --limits: {missing}")
+    });
+}
+
 /// `sce_add_forge` (docs/adr/0111, D6) declares the forge documents a
 /// consumer names through the module: one generation of each document, or,
 /// WITH_IMPORTS, one generation of the set, which the module runs as

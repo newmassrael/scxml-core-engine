@@ -8195,7 +8195,13 @@ always had. The bound is still one bound on every backend a build is made for, a
 a build that moves it is a different machine, which holds more: two copies of one
 list that differ in it are not the same list, and a copy built with the smaller
 bound refuses a write the larger one took and never catches up. A deployment
-therefore gives every copy of a list the same numbers. Every backend takes a bound
+therefore gives every copy of a list the same numbers. A build of several commands
+writes them once, in a limits file each command is given
+(`sce-codegen --limits FILE`, the JSON object `{"v": 1, "limits": {"name": N}}` of
+`schemas/sce-limits.v1.schema.json`): the commands that generate, check and judge a
+document then read one list, a `--limit` beside the file is laid over the file's
+number for its name, and the file is among the files a generation read
+(docs/adr/0050, "Amended: a build writes its limits once"). Every backend takes a bound
 of any size, limited by the memory its target has and not by a stack
 (docs/adr/0082). An algorithm writes the list it returns into storage its caller
 holds. A C11 machine holds the storage of its calls and of its `<foreach>` copies in

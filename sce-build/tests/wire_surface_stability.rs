@@ -74,6 +74,7 @@ const JSON_SURFACES: &[&str] = &[
     "schemas/sce-discharge-record.v1.schema.json",
     "schemas/sce-obligations.v1.schema.json",
     "schemas/sce-formal-allowlist.v1.schema.json",
+    "schemas/sce-limits.v1.schema.json",
 ];
 
 const XSD_SURFACES: &[&str] = &["schemas/sce-forge.xsd", "schemas/sce-forge-ext.xsd"];
@@ -400,6 +401,11 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
         "an_allowlist_validates_against_the_wire_schema",
         "sce-build/src/formal/allowlist.rs",
     ),
+    (
+        "schemas/sce-limits.v1.schema.json",
+        "a_limits_file_validates_against_the_wire_schema",
+        "sce-build/src/limits.rs",
+    ),
 ];
 
 /// Negative-case coverage: `(surface, test fn, file declaring it)`.
@@ -594,6 +600,11 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
         "schemas/sce-formal-allowlist.v1.schema.json",
         "the_allowlist_schema_rejects_what_the_judge_refuses",
         "sce-build/src/formal/allowlist.rs",
+    ),
+    (
+        "schemas/sce-limits.v1.schema.json",
+        "the_limits_schema_rejects_what_the_reader_refuses",
+        "sce-build/src/limits.rs",
     ),
 ];
 
@@ -852,6 +863,13 @@ const ATTRIBUTION_EXEMPT: &[(&str, &str, &str)] = &[
          run of SCE, so there is no SCE run to stamp; the judge that reads it \
          is named by the revision the repository pins.",
         "formal allowlist manifest deliberately does",
+    ),
+    (
+        "schemas/sce-limits.v1.schema.json",
+        "written by hand by the repository that owns the build, never by a \
+         run of SCE, so there is no SCE run to stamp; the commands that read \
+         it are named by the revision the repository pins.",
+        "limits file deliberately does",
     ),
 ];
 

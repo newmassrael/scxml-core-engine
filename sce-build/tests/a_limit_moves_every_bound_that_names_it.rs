@@ -217,6 +217,79 @@ fn what_a_build_gives_the_name_is_what_the_files_it_writes_hold() {
     assert_eq!(hash(&machine_moved), hash(&again));
 }
 
+/// A build writes its limits once, in a file each of its commands is given
+/// (docs/adr/0050, the amendment of 2026-12-08): `--limits FILE` builds the
+/// tree the same numbers on the command line build, a `--limit` beside the
+/// file is laid over the file's number for its name, and the file is among
+/// the files the run read, so a build that keeps a run's answer makes it
+/// again when the file changes. Turns red if the file is not read, if the
+/// file's number wins over the command line's, or if a run given the file
+/// does not list it.
+#[test]
+fn a_limits_file_builds_what_the_same_limits_on_the_command_line_build() {
+    let (dir, path) = documents(&algorithm(4, ROOM), &machine(4, ROOM));
+    let file = dir.path().join("limits.json");
+    std::fs::write(&file, r#"{"v": 1, "limits": {"room": 7}}"#).expect("write the limits file");
+    let file = file.to_str().expect("utf-8").to_string();
+    // The machine a run given `given` writes, and each line of the list of
+    // what it read.
+    let produced = |given: &[&str]| -> (String, Vec<String>) {
+        let out = tempdir().expect("tempdir");
+        let reads = out.path().join("probe.reads");
+        let mut args: Vec<&str> = given.to_vec();
+        args.extend([
+            "--reads",
+            reads.to_str().expect("utf-8"),
+            "generate",
+            "-l",
+            "c",
+            "-o",
+            out.path().to_str().expect("utf-8"),
+        ]);
+        let (ok, text) = codegen(&args, &path);
+        assert!(ok, "{given:?}:\n{text}");
+        let machine = std::fs::read_to_string(out.path().join("probe_sm.h")).expect("the machine");
+        let read: Vec<String> = std::fs::read_to_string(&reads)
+            .expect("the list of what the run read")
+            .lines()
+            .map(str::to_string)
+            .collect();
+        (machine, read)
+    };
+    let hash = |text: &str| -> String {
+        text.lines()
+            .find(|line| line.contains("source-hash:"))
+            .expect("a header")
+            .to_string()
+    };
+    let (by_file, read_by_file) = produced(&["--limits", file.as_str()]);
+    let (by_line, read_by_line) = produced(&["--limit", "room=7"]);
+    assert!(
+        by_file.contains("data[7]") && !by_file.contains("data[4]"),
+        "the machine's list holds the seven the file gives:\n{by_file}"
+    );
+    assert_eq!(
+        hash(&by_file),
+        hash(&by_line),
+        "one set of numbers is one tree, wherever the build writes it"
+    );
+    assert!(
+        read_by_file.iter().any(|line| line == &file),
+        "the run does not list the limits file it read: {read_by_file:?}"
+    );
+    assert!(
+        !read_by_line.iter().any(|line| line == &file),
+        "a run given no limits file lists one: {read_by_line:?}"
+    );
+    let (laid_over, _) = produced(&["--limits", file.as_str(), "--limit", "room=9"]);
+    let (nine, _) = produced(&["--limit", "room=9"]);
+    assert!(
+        laid_over.contains("data[9]") && !laid_over.contains("data[7]"),
+        "the command line's nine is laid over the file's seven:\n{laid_over}"
+    );
+    assert_eq!(hash(&laid_over), hash(&nine));
+}
+
 /// A C11 machine holds the storage of its calls of algorithms and of its loops itself, in
 /// its `scratch`, and an algorithm writes its list into storage its caller holds
 /// (docs/adr/0082), so no bound is held on a stack and none is refused: the machine and

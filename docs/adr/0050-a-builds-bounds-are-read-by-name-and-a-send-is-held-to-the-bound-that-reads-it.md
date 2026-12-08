@@ -23,6 +23,9 @@
   and `optional<bytes[B]>` are held at `B`. The one analysis also bounds a number joined to a
   text by its type's longest text, and a call by the bound its callee declares on what it returns;
   a call whose callee declares none is held where it arrives, as before (section 4)
+- Amended (2026-12-08): a build writes its limits once, in a limits file every command of the
+  build is given (`sce-codegen --limits FILE`), with the command line's `--limit` laid over it by
+  name (section "Amended: a build writes its limits once")
 
 ## Context
 
@@ -153,3 +156,125 @@ text is held to a bound, on every backend and in the Interpreter alike.
   and narrows it by an assignment it writes.
 - Every committed tree of a machine that names a bound, and every committed schema unit with a
   bounded field, gains its constants.
+
+## Amended: a build writes its limits once (2026-12-08)
+
+### Context
+
+Section 1 makes the value of a bound "the build's", and gave the build one way to say it:
+`--limit name=N` on a command line. A build is more than one command line. It generates each lane
+(`generate`, `orchestrate`), checks (`check`), writes the models (`model`) and runs the formal
+judges, and each is a run of the program that has to be told the numbers again. A repository built
+on SCE gave `--limit random_bytes=16` in the script that generates and not in the one that judges:
+`model` refused a document `generate` took, and where it had not refused, the model would have
+been of a machine nobody builds. ADR 0156's amendment of the same day made every command read a
+document alike under one set of limits. It did not make the build hold one set.
+
+What carried the numbers, each for one route: the command line's `--limit`; `Generation::limit` of
+`sce-codegen-build`, for a build script; `LIMITS` of `sce_add_forge`, for CMake; the `arguments` of
+a tree's declaration (`tools/codegen/trees/*.toml`); and `limits` of an implementation in a seams
+manifest (ADR 0170, "Amended for the first seam written above another", item 4), which only the
+judge of seams reads. No one of them is read by every command. The `limits` a `deploy.yaml` gives
+a machine are another thing, the capacities a `<sce:capacity source="deploy">` reads, and a
+document set built with no deployment has none.
+
+### Decision
+
+1. **The limits file.** One JSON object, `v` and `limits`, the number of each bound by its name as
+   `--limit` takes one:
+
+   ```json
+   {"v": 1, "limits": {"frame_max": 2048, "random_bytes": 16}}
+   ```
+
+   It is written by the repository that owns the build and never by SCE
+   (`schemas/sce-limits.v1.schema.json`, `pre-release`; `SCE_WIRE_CONTRACTS.md`). Its one reader,
+   `Limits::from_file_text` in `crate::limits`, refuses a key it does not know, a file of another
+   `v`, a name that is no limit name and a number that is no positive whole number of 32 bits,
+   every problem at once (`cli/usage`); a file that cannot be read is `cli/read-input`. Either
+   ends the run before a document is read.
+2. **Every command of the build is given it.** `sce-codegen --limits FILE <command>`, global as
+   `--limit` is. The program resolves the limits of the run once, before any command
+   (`limits_of_run`), and they are in scope for the whole run as before (`crate::limits::scope`),
+   so nothing past the command line knows whether a number came from the file or from the line.
+   Each route that runs the program gives the same file: `Generation::limits_file`
+   (`sce-codegen-build`), `LIMITS_FILE` of `sce_add_forge`, a tree declaration's `arguments`.
+3. **The command line is laid over the file.** A `--limit name=N` beside `--limits` gives `name`
+   the number `N` for that run and leaves every other name the file's (`Limits::overlaid`): a
+   probe at another number, a lane built larger. Such a run is another build than the file's, and
+   item 7 is what shows it.
+4. **A name no document of a run carries moves nothing there**, as under `--limit`, so one file
+   serves a command that reads one document and a command that reads forty.
+5. **The file is an input of what a run writes.** The `source-hash` folds the limits of the run
+   whole (`forge::drift`), so the file's numbers are in every header as the command line's were,
+   and a tree generated under the file is the tree the same numbers on a command line generate.
+   The file is among the prerequisites of a generation (`--write-deps`) and the files it read
+   (`--reads`), so a build system and an action cache (ADR 0097) make the generation again when
+   the file changes.
+6. **An implementation of a seams manifest that names no `limits` is judged at the run's.**
+   Because the hash folds the limits whole, an interface generated under the build's file is
+   headed by a hash no subset of the file's names gives: a manifest that repeated the numbers by
+   implementation would be a second place to write them, and one that repeated only the names a
+   seam carries would be refused as the manifest not as the tree. So an entry with no `limits` is
+   read at the limits of the run that reads the manifest (`formal seams --limits FILE`), which
+   are none where the run is given none, as before. An entry that names `limits` names them
+   whole, and the run's are not laid under it: it says what numbers its interface was generated
+   at. This replaces "absent, the seam is read as written" of ADR 0170's item 4.
+7. **A build given other numbers does not pass for this one.** What shows a number is as it was,
+   and was read again for this amendment. A refusal that rests on a bound a name carries says the
+   name and the number this build gives it (`forge::expr::judge_bounded_argument`). A model lists
+   each limit it took, with its number, among the bounds a verdict that holds is said within
+   (`crate::limits::applied`; the verdict reads "holds within: the limit `drawn` the model is
+   built with (16) reached"), and a model built as written lists none. The `source-hash` of every
+   generated file differs, and the label of a seam's implementation carries its limits. So a
+   command given another number than the build's, by a `--limit` laid over the file or by no file
+   at all, answers in its own numbers.
+
+### Moving a build to the file
+
+The limits are written there once. A repository that gives `--limit` today:
+
+- writes the numbers of every `--limit` of its scripts into one limits file at its root;
+- gives `--limits <file>` to every `sce-codegen` command it runs, those that generate
+  (`generate`, `orchestrate`), those that check (`check`, and `verify`, which computes a tree's
+  `source-hash` again) and those that judge (`model`, each `formal` command), and takes the
+  `--limit` lists out; where a build script or CMake runs the program, `.limits_file(...)` and
+  `LIMITS_FILE` give it;
+- takes `limits` out of each implementation of its seams manifest whose numbers are the build's,
+  and gives `formal seams` the file;
+- generates again. The `source-hash` of a tree moves only where the file holds a name the old
+  command line of that tree did not give, since the hash folds the limits whole.
+
+### Not chosen
+
+- **Finding the file by walking up from the working directory**, as a compiler finds its project
+  file. A command could then not be run without it. But a checkout of SCE vendored under a
+  consumer's tree would run its own tests and gates under the consumer's numbers wherever the two
+  share a name (the standard documents name bounds), and no command line would say which file
+  moved an output. Every other input of a run is named on its command line, and the limits file
+  is too; what is left of "a command line can leave the file out" is answered by item 7.
+- **An environment variable that names the file.** The same ambient input by another road, and
+  absent from a build's recorded command lines.
+- **The words of the command line in a text file**, one `name=N` a line. One grammar, but no
+  version to refuse and no schema a repository's tools can hold the file to; the object is the
+  one a seams manifest already writes.
+- **The limits in `deploy.yaml`.** A deployment places machines. A library and a formal model are
+  built with limits and no deployment, and `model` reads none.
+
+### Tests
+
+`crate::limits`: `a_limits_file_validates_against_the_wire_schema`,
+`the_limits_schema_rejects_what_the_reader_refuses`,
+`a_text_that_is_no_limits_file_is_refused_with_every_reason`,
+`the_command_line_is_laid_over_the_file_by_name`.
+`sce-build/tests/a_document_is_judged_alike_by_generate_and_by_model.rs`:
+`every_command_reads_the_limits_one_file_holds` (`check`, `model` and `formal obligations` under
+one file and under the command line laid over it),
+`a_file_that_holds_no_limits_ends_every_command_with_its_reasons`,
+`a_model_names_each_limit_it_is_built_with_and_its_number` (item 7).
+`sce-build/tests/a_limit_moves_every_bound_that_names_it.rs`:
+`a_limits_file_builds_what_the_same_limits_on_the_command_line_build` (items 3 and 5).
+`formal::seams`: `an_implementation_that_names_no_limits_is_built_at_the_runs` (item 6).
+`sce-codegen-build`: `a_run_is_spelled_as_the_command_line_takes_it`;
+`sce-build/tests/the_conformance_cmake_route_declares_what_the_generator_plans.rs`:
+`every_forge_generation_is_run_with_the_limits_file_of_its_call`.

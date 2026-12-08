@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-limits.v1.schema.json",
+  "x-sce-schema-status": "pre-release",
+  "title": "SCE limits file (wire schema v1)",
+  "description": "The numbers one build gives its named bounds, written once (docs/adr/0050, the amendment of 2026-12-08): each bound a type names (`bytes[frame_max=64]`, `list<uint8>[room=4]`) takes the number its name is given here in place of the one its document wrote, wherever the name is written. Read by every command of `sce-codegen` given `--limits FILE` (sce-build/src/limits.rs, `Limits::from_file_text`), so the command that generates a document and each command that judges it read one list; a `--limit name=N` of one command line is laid over the file's number for that name. A name no document of a run carries moves nothing there, so one file serves every command of a build. The reader refuses a key it does not know, a file of another `v`, a name that is no limit name and a number that is no positive whole number of 32 bits, every problem at once, as `cli/usage`. Written by the repository that owns the build, never by SCE. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "type": "object",
+  "required": [
+    "v",
+    "limits"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "limits": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 4294967295
+      },
+      "description": "The number of each bound the build moves, by its name, as `sce-codegen --limit name=N` gives one: a lower-case letter, then lower-case letters, digits and underscores, and a positive whole number that fits 32 bits. Empty, every document is built as written."
+    }
+  }
+}

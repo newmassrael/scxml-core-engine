@@ -37,6 +37,10 @@
 - Amended 2026-12-08: ten decisions a C++ machine that calls a seam needed: the entry a seam's C11 header declares
   over each checked call, which the machine declares for itself and calls, its start site, the delivery of the
   outcome and an action's call (section "Amended for a C++ machine that calls a seam").
+- Amended by: ADR 0050 (2026-12-08, "Amended: a build writes its limits once", item 6): an implementation of the
+  seams manifest that names no `limits` is judged at the limits of the run that reads the manifest, the ones a build
+  writes once in its limits file, where item 4 of "Amended for the first seam written above another" read the seam
+  as written; an entry that names `limits` is judged at those, as before.
 - Amended by: ADR 0197 (2026-12-07): D5 clause 5's shared seam is declared, placed by the deployment and judged by
   linearizability to its contract module, by a monitor the generator writes or a body proved as ADR 0147 proves the
   door.
