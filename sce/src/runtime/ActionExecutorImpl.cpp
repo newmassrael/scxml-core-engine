@@ -1396,7 +1396,7 @@ namespace {
 
 /// docs/adr/0172, D2 and D3: the global a turn's sample is written into, and the one
 /// a document that takes a sample declares its inputs in. The lowering spells them
-/// the same (sce-build/src/forge/static_js.rs, `TURN_SAMPLE` and `TURN_INPUTS`).
+/// the same (sce-build/src/forge/static_js.rs, `turn_sample!` and `TURN_INPUTS`).
 constexpr const char *TURN_SAMPLE = "$SceTurn";
 constexpr const char *TURN_INPUTS = "$SceTurnInputs";
 
