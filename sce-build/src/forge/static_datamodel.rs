@@ -812,8 +812,10 @@ pub(crate) fn record_field_place(
 /// Each place `action` writes itself, as the element and the attribute that
 /// names it, and the place as written: what an `<assign>`, an `<sce:append>`,
 /// an `<sce:clear>`, an `<sce:render>` and an `<sce:lift>` replace, the id a
-/// `<send>` writes, the item and index a `<foreach>` binds, and the target and
-/// outcome of a map's `<sce:put>` and `<sce:remove>`. The one list the rules of
+/// `<send>` writes, the item and index a `<foreach>` binds, the target and
+/// outcome of a map's `<sce:put>` and `<sce:remove>`, and each result of a
+/// statement over a graph with the tables a `<sce:prune>` removes from
+/// ([`crate::forge::graph::written_places`]). The one list the rules of
 /// what a statement may write read: a value the deployment supplies
 /// (docs/adr/0109, D12) and a value held to the journal's facts
 /// (docs/adr/0114, D1).
@@ -856,7 +858,10 @@ pub(crate) fn places_written(action: &Action) -> Vec<(&'static str, &'static str
             ("<sce:remove>", "target", action.location.as_str()),
             ("<sce:remove>", "outcome", action.outcome.as_str()),
         ],
-        _ => Vec::new(),
+        // docs/adr/0165, D3: a statement over a graph writes each result it
+        // names, and a prune the tables of its graph; any other action writes
+        // nothing here.
+        _ => crate::forge::graph::written_places(action),
     }
 }
 

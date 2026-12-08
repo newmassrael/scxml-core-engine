@@ -691,6 +691,10 @@ impl<'m> Analysis<'m> {
             // or `error.execution` for a value it could not compute, and ends
             // the block (docs/adr/0111, D3).
             "sce_link_send" => Ok(Cost::ending(self.send_error())),
+            // A statement over a graph raises nothing: it holds no error path,
+            // the build having proven its expressions total and each result's
+            // bound where the document is read (docs/adr/0165, D3).
+            tag if crate::forge::graph::Search::of_action_type(tag).is_some() => Ok(Cost::NONE),
             // A test component's statements raise nothing: a verdict is the
             // component's own, and a timer's expiry is seen on a snapshot of
             // a later round, not on the internal queue

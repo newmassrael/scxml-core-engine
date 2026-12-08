@@ -1960,6 +1960,12 @@ fn reject_static_datamodel_in_unsupported_lang(
     if let Some(refused) = crate::forge::open_value_lanes::refusal_in_statechart(model, language) {
         return Err(refused);
     }
+    // A graph, or a statement over one, is refused by its name on a backend
+    // that lowers none (docs/adr/0165, D7), before anything of the maps the
+    // graph reads is asked of this backend.
+    if !crate::forge::codegen_matrix::GRAPH_BACKENDS.contains(&language) {
+        crate::forge::graph::unlowered(model, language.canonical_name())?;
+    }
     // A call that lends an imported algorithm a map is refused for the call on
     // a backend that lowers no algorithm's map, the one refusal every such lane
     // asks first (docs/adr/0108, D6 item 2), before anything of the maps the

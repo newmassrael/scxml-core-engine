@@ -14952,7 +14952,7 @@ fn read_test_vector_value(
 /// where it is absent, and each of the two spellings of each value the schema
 /// admits; anything else is refused rather than read as `false`, so a build
 /// without the schema cannot drop the declaration.
-fn read_boolean_attr(
+pub(crate) fn read_boolean_attr(
     node: &roxmltree::Node,
     doc_name: &str,
     element: &str,

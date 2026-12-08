@@ -437,6 +437,15 @@ pub struct Action {
     /// [`Self::action_type`]. `None` on every other action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_statement: Option<crate::test_component::TestStatement>,
+    /// The statement over a graph this action is (`<sce:reach>`,
+    /// `<sce:breadth-first>`, `<sce:shortest-paths>`,
+    /// `<sce:topological-order>`, `<sce:prune>`; docs/adr/0165, D3): the
+    /// graph it reads, its roots and each result it names. Which of the five
+    /// it is, is [`Self::action_type`]
+    /// ([`crate::forge::graph::Search::action_type`]). `None` on every other
+    /// action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph_statement: Option<GraphStatement>,
 
     /// `true` when a written `target` is a value the SCXML Event I/O
     /// Processor cannot address (§scxml-6.2.4) — decided by
@@ -1020,6 +1029,81 @@ pub struct Action {
     pub unresolved: Vec<UnresolvedMarker>,
 }
 
+/// A statement over a graph (docs/adr/0165, D3): the graph it reads, the roots
+/// its search starts from, and each result it names with the variable that
+/// result is written to whole. A `<sce:prune>` writes the graph's two tables
+/// besides.
+#[derive(Debug, Clone, Serialize, Default)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct GraphStatement {
+    /// `graph`: the id of the graph the statement reads.
+    pub graph: String,
+    /// `roots`: an expression of the key type of the graph's `nodes`, or the
+    /// name of a set of it. Empty where a `<sce:topological-order>` names
+    /// none, and orders every vertex.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub roots: String,
+    /// Each result the statement names, in the order its statement lists
+    /// them ([`crate::forge::graph::Search::results`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<GraphResult>,
+    /// The tables a `<sce:prune>` removes entries from, the `nodes` and the
+    /// `edges` of its graph as the document declares it: what the statement
+    /// writes beside its results, and what a `<foreach>` around it copies a
+    /// map for. Read from the declaration where the statement is parsed,
+    /// never authored on the statement, and so not serialized; empty for
+    /// every other statement, and for a prune that names no graph of the
+    /// document.
+    #[serde(skip)]
+    pub pruned: Vec<String>,
+}
+
+/// One result a statement over a graph names (docs/adr/0165, D3).
+#[derive(Debug, Clone, Serialize, Default)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct GraphResult {
+    /// The attribute that names it: `reached`, `hops`, `distance`,
+    /// `parent`, `first`, `via`, `rank`, `cycle`, `outcome` or `removed`.
+    pub name: String,
+    /// The variable the result is written to.
+    pub variable: String,
+}
+
+/// A graph, `<sce:graph id nodes edges tail head [weight] [symmetric]>` on the
+/// root of a `datamodel="sce-static"` statechart (docs/adr/0165, D1): a name
+/// for the relation the build reads off two of the document's map or set
+/// variables. It holds no value: each statement that names it reads its two
+/// tables where the statement runs.
+#[derive(Debug, Clone, Serialize, Default)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct GraphDecl {
+    /// `id`: the name the statements name the graph by.
+    pub id: String,
+    /// `nodes`: the map or set variable whose keys are the vertices.
+    pub nodes: String,
+    /// `edges`: the map or set variable each of whose entries is one arc.
+    pub edges: String,
+    /// `tail`: the vertex an entry's arc leaves, an expression over the entry
+    /// (`key`, and `row` for a map's value).
+    pub tail: String,
+    /// `head`: the vertex an entry's arc enters, as [`Self::tail`] is written.
+    pub head: String,
+    /// `weight`: the weight of an entry's arc, an expression over the entry
+    /// of an unsigned integer type. Empty for a graph that declares none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub weight: String,
+    /// `symmetric="true"`: each entry is two arcs, one each way.
+    pub symmetric: bool,
+    /// The `<sce:graph>` element's position, where a refusal of the graph is
+    /// placed. Not part of the IR.
+    #[serde(skip)]
+    pub source_location: Option<SourceLocation>,
+    /// The element's attributes as written and where, for a refusal placed on
+    /// one of them. Not part of the IR.
+    #[serde(skip)]
+    pub spellings: crate::attribute_spelling::AttributeSpellings,
+}
+
 /// One `<sce:set name expr>` of a `<sce:render>` (docs/adr/0087, section 3.1,
 /// item 6): the hole `name` of the template is given the value of `expr`.
 #[derive(Debug, Clone, Serialize, Default)]
@@ -1324,6 +1408,11 @@ impl Action {
             ],
             "raise" => &["event"],
             "sce_append" => &["location", "expr", "on_full", "limit", "outcome"],
+            "sce_reach"
+            | "sce_breadth_first"
+            | "sce_shortest_paths"
+            | "sce_topological_order"
+            | "sce_prune" => &["graph_statement"],
             "sce_call" => &["expr", "location"],
             "sce_clear" => &["location"],
             "sce_handle_end" => &["location"],
@@ -1405,7 +1494,7 @@ impl Action {
         }
     }
 
-    /// The twenty-two tags an `action_type` can hold, in the order the parser
+    /// The twenty-seven tags an `action_type` can hold, in the order the parser
     /// and the template branches list them. `sce_append` / `sce_clear` are a
     /// `sce-static` list's statements (`<sce:append>` / `<sce:clear>`), the
     /// second a map's too, `sce_put` / `sce_remove` a map's or a set's
@@ -1423,7 +1512,10 @@ impl Action {
     /// (`<sce:handle-end>`, docs/adr/0111, D3), `sce_link_send` the statement
     /// that sends one value over an instance of a link as one frame
     /// (`<send type="sce:link">`, docs/adr/0111, D3), which is no send of an
-    /// Event I/O Processor and so no `send`, and `sce_setverdict`,
+    /// Event I/O Processor and so no `send`, `sce_reach`,
+    /// `sce_breadth_first`, `sce_shortest_paths`, `sce_topological_order` and
+    /// `sce_prune` the statements over a graph (docs/adr/0165, D3,
+    /// [`crate::forge::graph::Search`]), and `sce_setverdict`,
     /// `sce_start_timer` and `sce_stop_timer` a test component's statements
     /// ([`crate::test_component::TestStatement::ACTION_TYPES`]), each prefixed
     /// so no reader mistakes it for an SCXML element's name.
@@ -1436,18 +1528,23 @@ impl Action {
         "native_action",
         "raise",
         "sce_append",
+        "sce_breadth_first",
         "sce_call",
         "sce_clear",
         "sce_handle_end",
         "sce_lift",
         "sce_link_send",
         "sce_print",
+        "sce_prune",
         "sce_put",
+        "sce_reach",
         "sce_remove",
         "sce_render",
         "sce_setverdict",
+        "sce_shortest_paths",
         "sce_start_timer",
         "sce_stop_timer",
+        "sce_topological_order",
         "script",
         "send",
     ];
@@ -5955,6 +6052,10 @@ pub struct SCXMLModel {
     /// document order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub views: Vec<HeldView>,
+    /// Each graph the document declares (docs/adr/0165, D1), in document
+    /// order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub graphs: Vec<GraphDecl>,
     /// The `<data>` declarations that get a typed read accessor, one entry
     /// per name. The clause is cited where the rule lives, on
     /// `analyzer::readable_variables`, which computes this.

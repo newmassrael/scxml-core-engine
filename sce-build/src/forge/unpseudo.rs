@@ -4267,6 +4267,7 @@ fn parse_statechart(
                 m.context_objects.push(c);
             }
             Some("data") => m.variables.push(parse_variable(line, &kids)?),
+            Some("graph") => m.graphs.push(parse_graph(line, &kids)?),
             Some("state") | Some("parallel") | Some("final") => {
                 // A state and every state written under it, in document
                 // order — the order `document_order` counts, parent
@@ -4289,6 +4290,42 @@ fn parse_statechart(
         }
     }
     Ok(m)
+}
+
+/// `graph <id>:`, a graph a statechart declares (docs/adr/0165, D1), and under
+/// it `nodes <table>`, `edges <table>`, `tail <expr>`, `head <expr>`, and
+/// where the document writes them `weight <expr>` and `symmetric`.
+fn parse_graph(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<crate::model::GraphDecl, ParseError> {
+    let id = line
+        .text
+        .strip_prefix("graph ")
+        .and_then(|rest| rest.strip_suffix(':'))
+        .filter(|id| !id.is_empty() && !id.contains(' '))
+        .ok_or_else(|| ParseError {
+            line: line.number,
+            why: format!("`{}` is not `graph <id>:`", line.text),
+        })?;
+    let mut g = crate::model::GraphDecl {
+        id: undo(id, line.number)?,
+        ..Default::default()
+    };
+    for k in kids {
+        match split_clause(k.text) {
+            ("nodes", v) => g.nodes = undo(v, k.number)?,
+            ("edges", v) => g.edges = undo(v, k.number)?,
+            ("tail", v) => g.tail = undo(v, k.number)?,
+            ("head", v) => g.head = undo(v, k.number)?,
+            ("weight", v) => g.weight = undo(v, k.number)?,
+            ("symmetric", "") => g.symmetric = true,
+            (other, _) => {
+                return Err(ParseError {
+                    line: k.number,
+                    why: format!("`{other}` is not a graph clause"),
+                })
+            }
+        }
+    }
+    Ok(g)
 }
 
 /// `host-handle <kind> capacity <n> [scope <k>] released <e>
@@ -5397,6 +5434,44 @@ fn parse_scxml_action_body(
                 }
             }
         }
+    } else if let Some((search, graph)) =
+        crate::forge::graph::Search::ALL
+            .into_iter()
+            .find_map(|search| {
+                // `<statement> <graph>:`, the graph one name with no space in it
+                // (docs/adr/0165, D3), so `reach = x`, an assignment to a variable
+                // named `reach`, is never read as this.
+                t.strip_prefix(search.element())
+                    .and_then(|rest| rest.strip_prefix(' '))
+                    .and_then(|rest| rest.strip_suffix(':'))
+                    .filter(|graph| !graph.is_empty() && !graph.contains(' '))
+                    .map(|graph| (search, graph))
+            })
+    {
+        a.action_type = search.action_type().to_string();
+        let mut statement = crate::model::GraphStatement {
+            graph: undo(graph, line.number)?,
+            ..Default::default()
+        };
+        for k in kids {
+            let (name, value) = split_clause(k.text);
+            let result = crate::forge::graph::ResultRole::of_attr(name)
+                .filter(|role| search.results().contains(role));
+            match (name, result) {
+                ("roots", _) => statement.roots = undo(value, k.number)?,
+                (_, Some(role)) => statement.results.push(crate::model::GraphResult {
+                    name: role.attr().to_string(),
+                    variable: undo(value, k.number)?,
+                }),
+                (other, None) => {
+                    return Err(ParseError {
+                        line: k.number,
+                        why: format!("`{other}` is not a {} clause", search.element()),
+                    })
+                }
+            }
+        }
+        a.graph_statement = Some(statement);
     } else if let Some((template, location)) = t.strip_prefix("render ").and_then(|rest| {
         // `render <template> into <location>`: each is one name with no space
         // in it (docs/adr/0087, section 3.1, item 6), so the keyword between

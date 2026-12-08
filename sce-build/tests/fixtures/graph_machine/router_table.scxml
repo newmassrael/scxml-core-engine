@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/adr/0165): a machine that keeps a router's
+  table. `routers` is the set of the routers it knows and `links` the map of
+  the links between them, each from the router `a` to the router `b` at a
+  weight. Three graphs name relations over those tables and hold no value:
+  `net` reads each link as one arc, `mesh` reads it both ways, and `family`
+  reads the map of parent pointers `parents`, one table that is vertices and
+  arcs at once, each entry the arc from its parent to its key.
+
+  A machine of the Rust lane alone, the lane that lowers a graph: it is
+  generated into the Rust tree by a generation of its own
+  (tools/codegen/trees/rust-static-datamodel.toml), and no scenario replays it.
+  backends/rust/scenarios/tests/graph.rs drives it.
+
+  `router.joined` puts a router and `link.up` a link, `link.down` takes a link
+  out, and `origin.moved` names the router every search starts from. A router
+  put is read by the `<sce:reach>` after it in its block; a link put raises
+  `topology.dirty`, whose transition reads it later in the same macrostep.
+  `topology.changed` removes what the origin no longer reaches and writes the
+  canonical shortest-path tree from it: each router's cost, its parent, the
+  first router after the origin on its path and the link its path enters it
+  by. `mesh.walked` writes the breadth-first tree over the links read both
+  ways, `order.asked` a topological order of the routers or the cycle that
+  leaves some without a place, and `trees.asked` the costs from every router
+  in turn, one search for each. `child.adopted` puts a parent pointer, and
+  `family.pruned` keeps the router it names and its descendants.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="routing" datamodel="sce-static" name="router_table">
+  <sce:import kind="event-schema" src="router_link.scxml" as="Link"/>
+  <sce:import kind="event-schema" src="router_link_up.scxml" as="LinkUp"/>
+  <sce:import kind="event-schema" src="router_link_down.scxml" as="LinkDown"/>
+  <sce:import kind="event-schema" src="router_joined.scxml" as="Joined"/>
+  <sce:import kind="event-schema" src="router_origin_moved.scxml" as="OriginMoved"/>
+  <sce:import kind="event-schema" src="router_child_adopted.scxml" as="ChildAdopted"/>
+  <sce:import kind="event-schema" src="router_family_pruned.scxml" as="FamilyPruned"/>
+  <sce:import kind="enum" src="sce:std/graph/order_outcome.scxml" as="OrderOutcome"/>
+  <datamodel>
+    <data id="origin" sce:type="uint32" expr="1"/>
+    <data id="routers" sce:type="set&lt;uint32&gt;[routers_max=8]"/>
+    <data id="links" sce:type="map&lt;uint32, record:Link&gt;[links_max=16]"/>
+    <data id="link" sce:type="record:Link">
+      <sce:set name="a" expr="0"/>
+      <sce:set name="b" expr="0"/>
+      <sce:set name="weight" expr="0"/>
+    </data>
+    <data id="parents" sce:type="map&lt;uint32, uint32&gt;[parents_max=8]"/>
+    <data id="seen" sce:type="set&lt;uint32&gt;[routers_max=8]"/>
+    <data id="hops" sce:type="map&lt;uint32, uint32&gt;[routers_max=8]"/>
+    <data id="cost" sce:type="map&lt;uint32, uint64&gt;[routers_max=8]"/>
+    <data id="up" sce:type="map&lt;uint32, uint32&gt;[routers_max=8]"/>
+    <data id="hop" sce:type="map&lt;uint32, uint32&gt;[routers_max=8]"/>
+    <data id="through" sce:type="map&lt;uint32, uint32&gt;[routers_max=8]"/>
+    <data id="rank" sce:type="map&lt;uint32, uint32&gt;[routers_max=8]"/>
+    <data id="ring" sce:type="list&lt;uint32&gt;[routers_max=8]"/>
+    <data id="order" sce:type="enum:OrderOutcome" expr="OrderOutcome.acyclic"/>
+    <data id="dropped" sce:type="uint32" expr="0"/>
+    <data id="trees" sce:type="map&lt;uint32, map&lt;uint32, uint64&gt;[routers_max=8]&gt;[routers_max=8]"/>
+  </datamodel>
+  <sce:graph id="net" nodes="routers" edges="links" tail="row.a" head="row.b"
+             weight="row.weight"/>
+  <sce:graph id="mesh" nodes="routers" edges="links" tail="row.a" head="row.b"
+             weight="row.weight" symmetric="true"/>
+  <sce:graph id="family" nodes="parents" edges="parents" tail="row" head="key"/>
+  <state id="routing">
+    <transition event="router.joined" type="internal">
+      <sce:put target="routers" key="_event.data.id"/>
+      <sce:reach graph="net" roots="origin" reached="seen"/>
+    </transition>
+    <transition event="link.up" type="internal">
+      <assign location="link.a" expr="_event.data.a"/>
+      <assign location="link.b" expr="_event.data.b"/>
+      <assign location="link.weight" expr="_event.data.weight"/>
+      <sce:put target="links" key="_event.data.key" expr="link"/>
+      <raise event="topology.dirty"/>
+    </transition>
+    <transition event="link.down" type="internal">
+      <sce:remove target="links" key="_event.data.key"/>
+      <raise event="topology.dirty"/>
+    </transition>
+    <transition event="topology.dirty" type="internal">
+      <sce:reach graph="net" roots="origin" reached="seen"/>
+    </transition>
+    <transition event="origin.moved" type="internal">
+      <assign location="origin" expr="_event.data.id"/>
+    </transition>
+    <transition event="topology.changed" type="internal">
+      <sce:prune graph="net" roots="origin" removed="dropped"/>
+      <sce:shortest-paths graph="net" roots="origin" distance="cost" parent="up" first="hop"
+                          via="through"/>
+    </transition>
+    <transition event="mesh.walked" type="internal">
+      <sce:breadth-first graph="mesh" roots="origin" hops="hops" parent="up" first="hop"
+                         via="through"/>
+    </transition>
+    <transition event="order.asked" type="internal">
+      <sce:topological-order graph="net" rank="rank" cycle="ring" outcome="order"/>
+    </transition>
+    <transition event="trees.asked" type="internal">
+      <sce:clear target="trees"/>
+      <foreach array="routers" item="start">
+        <sce:shortest-paths graph="net" roots="start" distance="cost"/>
+        <sce:put target="trees" key="start" expr="cost"/>
+      </foreach>
+    </transition>
+    <transition event="child.adopted" type="internal">
+      <sce:put target="parents" key="_event.data.child" expr="_event.data.parent"/>
+    </transition>
+    <transition event="family.pruned" type="internal">
+      <sce:prune graph="family" roots="_event.data.id" removed="dropped"/>
+    </transition>
+  </state>
+</scxml>

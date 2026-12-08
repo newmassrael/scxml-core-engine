@@ -440,7 +440,14 @@ impl Statement for Action {
             }
             "send" => into.write(&self.idlocation),
             "script" => into.anything(),
-            _ => {}
+            // A statement over a graph writes each result it names, and a
+            // prune the tables of its graph (docs/adr/0165, D3); any other
+            // action writes nothing here.
+            _ => {
+                for (_, _, place) in crate::forge::graph::written_places(self) {
+                    into.write(place);
+                }
+            }
         }
     }
 

@@ -3356,6 +3356,101 @@
   </xs:element>
 
   <!--
+    The statements over a graph a `sce-static` statechart declares
+    (docs/adr/0165, D3). `graph` names the `<sce:graph>`; `roots` is an
+    expression of the key type of the graph's `nodes`, or the name of a set of
+    it; every other attribute names the variable one result is written to,
+    whole, in the ascending order of its keys. A statement cannot fail: the
+    build proves each result fits its variable where the document is read
+    (`graph/result-bound-below-nodes`) and refuses a result of another type
+    (`graph/result-type-mismatch`), a result that is one of the statement's
+    inputs (`graph/result-aliases-input`) and a statement that names none
+    (`graph/no-result`).
+
+    `<sce:reach>` writes `reached`, a set of the vertices a walk from the roots
+    reaches.
+  -->
+  <xs:element name="reach">
+    <xs:complexType>
+      <xs:attribute name="graph" type="xs:string" use="required"/>
+      <xs:attribute name="roots" type="xs:string" use="required"/>
+      <xs:attribute name="reached" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!--
+    `<sce:breadth-first>` (docs/adr/0165, D3) reads every arc as one step:
+    `hops` is a map from each vertex reached to the fewest arcs from a root,
+    `parent` and `first` maps from each vertex reached that is no root to the
+    vertex before it on its path and to the first vertex after the root on it,
+    and `via` a map from each such vertex to the key of the entry of `edges`
+    its path enters it by.
+  -->
+  <xs:element name="breadth-first">
+    <xs:complexType>
+      <xs:attribute name="graph" type="xs:string" use="required"/>
+      <xs:attribute name="roots" type="xs:string" use="required"/>
+      <xs:attribute name="hops" type="xs:string"/>
+      <xs:attribute name="parent" type="xs:string"/>
+      <xs:attribute name="first" type="xs:string"/>
+      <xs:attribute name="via" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!--
+    `<sce:shortest-paths>` (docs/adr/0165, D3) reads each arc by the graph's
+    `weight`, and is refused over a graph that declares none
+    (`graph/unweighted`): `distance` is a map from each vertex reached to the
+    least weight of a path from a root, and `parent`, `first` and `via` are
+    those of the canonical shortest-path tree, every tie broken by the least
+    key.
+  -->
+  <xs:element name="shortest-paths">
+    <xs:complexType>
+      <xs:attribute name="graph" type="xs:string" use="required"/>
+      <xs:attribute name="roots" type="xs:string" use="required"/>
+      <xs:attribute name="distance" type="xs:string"/>
+      <xs:attribute name="parent" type="xs:string"/>
+      <xs:attribute name="first" type="xs:string"/>
+      <xs:attribute name="via" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!--
+    `<sce:topological-order>` (docs/adr/0165, D3) orders the vertices, or with
+    `roots` those reached from them, taking each time the least vertex that
+    has no arc from one not yet taken: `rank` is a map from each vertex taken
+    to its place in the order, `cycle` a list of the vertices of the cycle
+    that kept the rest from being taken, empty where every vertex was, and
+    `outcome` a variable of the standard enum
+    `sce:std/graph/order_outcome.scxml` (`acyclic`, `cyclic`).
+  -->
+  <xs:element name="topological-order">
+    <xs:complexType>
+      <xs:attribute name="graph" type="xs:string" use="required"/>
+      <xs:attribute name="roots" type="xs:string"/>
+      <xs:attribute name="rank" type="xs:string"/>
+      <xs:attribute name="cycle" type="xs:string"/>
+      <xs:attribute name="outcome" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!--
+    `<sce:prune>` (docs/adr/0165, D3) removes from the graph's `nodes` every
+    vertex the roots do not reach, and from its `edges` every entry one of
+    whose ends was removed, in place; with no root among the vertices it
+    empties both. `removed`, when written, is a `uint32` variable that takes
+    the count of vertices removed.
+  -->
+  <xs:element name="prune">
+    <xs:complexType>
+      <xs:attribute name="graph" type="xs:string" use="required"/>
+      <xs:attribute name="roots" type="xs:string" use="required"/>
+      <xs:attribute name="removed" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!--
     Read a text a `sce-static` statechart holds into a record of an imported
     event schema, or keep why it is not one (docs/adr/0087, section 2.1).
     `text` names a `string[N]` value; `schema` the alias of the event schema,
@@ -4128,6 +4223,40 @@
       <xs:attribute name="scope" type="xs:string"/>
       <xs:attribute name="released" type="xs:string" use="required"/>
       <xs:attribute name="delivery-ended" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- docs/adr/0165, D1: a graph, a name for the relation the build reads off
+       two of a `datamodel="sce-static"` document's map or set variables; a
+       direct child of the `<scxml>` root, after its `<datamodel>`. The keys
+       of `nodes` are the vertices and each entry of `edges` is one arc, from
+       the vertex `tail` gives to the one `head` gives, of the weight
+       `weight` gives where it is written: three expressions over the entry,
+       which read its key as `key` and, for a map, its value as `row`.
+       `symmetric="true"` reads each entry as two arcs, one each way. `nodes`
+       and `edges` may name one table. A graph holds no value: each statement
+       that names it reads the two tables as they are where it runs. The
+       build refuses a table that is no map or set (`graph/table-not-map`),
+       an end of another type than a key of `nodes`
+       (`graph/endpoint-type-mismatch`), a weight of no unsigned integer type
+       (`graph/weight-not-unsigned-integer`), an expression it cannot prove
+       total (`graph/expression-may-fail`) and a second graph of one name
+       (`graph/duplicate-graph`). -->
+  <xs:element name="graph">
+    <xs:complexType>
+      <xs:attribute name="id" use="required">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:pattern value="[A-Za-z_][A-Za-z0-9_]*"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
+      <xs:attribute name="nodes" type="xs:string" use="required"/>
+      <xs:attribute name="edges" type="xs:string" use="required"/>
+      <xs:attribute name="tail" type="xs:string" use="required"/>
+      <xs:attribute name="head" type="xs:string" use="required"/>
+      <xs:attribute name="weight" type="xs:string"/>
+      <xs:attribute name="symmetric" type="xs:boolean"/>
     </xs:complexType>
   </xs:element>
 

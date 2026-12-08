@@ -3134,6 +3134,19 @@ pub trait StaticTarget {
             .language()
             .is_some_and(|lang| ALGORITHM_MAP_ORDER_BACKENDS.contains(&lang))
     }
+    /// Whether this target lowers a graph and the statements over one
+    /// (docs/adr/0165, D7). A target that does not refuses the document that
+    /// holds one by the element's name ([`crate::forge::graph::unlowered`]),
+    /// before it reads the maps the document holds. A generated backend
+    /// answers by [`crate::forge::codegen_matrix::GRAPH_BACKENDS`]; the
+    /// Interpreter, which is no [`Language`], is on no such list and lowers
+    /// none.
+    fn lowers_graphs(&self) -> bool {
+        use crate::forge::codegen_matrix::GRAPH_BACKENDS;
+        self.expr_target()
+            .language()
+            .is_some_and(|lang| GRAPH_BACKENDS.contains(&lang))
+    }
     /// Which calls of an imported algorithm that returns a text or a byte
     /// string, or takes a byte string, this target lowers
     /// ([`StaticCallee::returned_text`], [`StaticCallee::lent_byte_string`]).
@@ -11850,6 +11863,12 @@ pub fn lower(
             ),
             value.source_location.clone(),
         ));
+    }
+    // docs/adr/0165, D7: a graph, or a statement over one, is refused by its
+    // name on a target that lowers none, before anything of the maps it reads
+    // is asked of the target; each lane's entry asks it first too.
+    if !target.lowers_graphs() {
+        crate::forge::graph::unlowered(model, target.name())?;
     }
     // docs/adr/0172, D3: read off the document as written, before the walk
     // rewrites any of it.

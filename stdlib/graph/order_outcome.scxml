@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/graph/order_outcome.scxml — what an <sce:topological-order> of a graph
+  found (docs/adr/0165, D2 and D3), written to the variable its `outcome` names:
+
+  - `acyclic`: every vertex the statement orders was taken, so `rank` holds
+    each of them and `cycle` is empty;
+  - `cyclic`: some vertex lies on a cycle or is reached from one, so `rank`
+    holds only the vertices taken before it and `cycle` holds the witness.
+
+  The statement raises nothing either way: a cycle is an answer, not a failure.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="order_outcome" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="acyclic" value="0"/>
+      <sce:variant name="cyclic" value="1"/>
+    </data>
+  </datamodel>
+</scxml>

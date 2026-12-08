@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!-- The router whose descendants router_table keeps in its map of parents, with
+     itself. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="router_family_pruned"
+       sce:event-name="family.pruned">
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

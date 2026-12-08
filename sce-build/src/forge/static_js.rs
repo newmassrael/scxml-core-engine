@@ -2105,7 +2105,13 @@ fn unsupported_action(action: &Action) -> Option<String> {
             "a <send type=\"{}\">",
             crate::forge::link_send::SEND_TYPE
         )),
-        other => Some(format!("a <{other}> action")),
+        // docs/adr/0165, D7: a document that holds a statement over a graph is
+        // refused whole, by the statement's name, before this walk
+        // (`crate::forge::graph::unlowered`).
+        other => Some(match crate::forge::graph::Search::of_action_type(other) {
+            Some(search) => format!("a {}", search.written()),
+            None => format!("a <{other}> action"),
+        }),
     }
 }
 

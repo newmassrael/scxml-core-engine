@@ -619,6 +619,21 @@ pub const ALGORITHM_MAP_BACKENDS: &[Language] = &[Language::Rust, Language::C11]
 /// comparison (`static_lowering::c11_ordered_map_type_decl`).
 pub const ALGORITHM_MAP_ORDER_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
 
+/// The backends that lower a graph and the statements over one
+/// (docs/adr/0165, D7): `<sce:graph>` and `<sce:reach>`,
+/// `<sce:breadth-first>`, `<sce:shortest-paths>`,
+/// `<sce:topological-order>` and `<sce:prune>`, each a call of the one
+/// library whose answer depends only on the contents of the graph's two
+/// tables. A backend joins this list in the change that gives it the library,
+/// held to the library's cases; a backend not listed refuses a document that
+/// holds a graph or a statement over one by the element's name
+/// (`generate/unsupported-feature`, [`crate::forge::graph::unlowered`]) where
+/// it renders the document, after the document was judged as it is on every
+/// backend and before the backend reads the document's maps. The Interpreter's
+/// ECMAScript lowering is no [`Language`] and is not listed: it refuses the
+/// same way (`StaticTarget::lowers_graphs`).
+pub const GRAPH_BACKENDS: &[Language] = &[];
+
 /// The backends on which a `sce-static` statechart calls an imported algorithm
 /// that returns a text or a byte string, `string[N]` or `bytes[N]`, or takes a
 /// byte string. A text or a byte string returned is taken whole by an

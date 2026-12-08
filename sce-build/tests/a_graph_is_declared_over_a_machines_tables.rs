@@ -1,0 +1,575 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! A graph is a name for the relation the build reads off two of a machine's
+//! tables (docs/adr/0165, D1), declared by one `<sce:graph>` on the document
+//! root, and five statements read it and write named variables whole (D3). The
+//! declaration and each statement reach the model, the page and the page's
+//! reader as the document wrote them; what the grammar cannot state is refused
+//! where the element is read.
+
+use sce_build::forge::error::{ForgeError, ValidationError, XmlError};
+use sce_build::forge::graph::{ResultRole, Search};
+use sce_build::forge::model::ForgeDocument;
+use sce_build::forge::page::{normalise_page, write_page, Word, EN, LEXICONS, SHAPES};
+use sce_build::forge::pseudo::{render, render_nodes, Deployment};
+use sce_build::model::{Action, GraphStatement, SCXMLModel};
+use sce_build::parser::SCXMLParser;
+use sce_build::scxml_semantic::ScxmlSemanticError;
+
+/// The tables every document here declares: the routers, a set of their
+/// numbers; the links, each from one router to another at a weight; the map of
+/// each router's parent; and a variable for every result a statement names.
+const TABLES: &str = r#"<data id="routers" sce:type="set&lt;uint32&gt;[routers_max=8]"/>
+    <data id="links" sce:type="map&lt;uint32, uint32&gt;[links_max=16]"/>
+    <data id="origin" sce:type="uint32" expr="1"/>
+    <data id="seen" sce:type="set&lt;uint32&gt;[routers_max=8]"/>
+    <data id="hops" sce:type="map&lt;uint32, uint32&gt;[routers_max=8]"/>
+    <data id="up" sce:type="map&lt;uint32, uint32&gt;[routers_max=8]"/>
+    <data id="hop" sce:type="map&lt;uint32, uint32&gt;[routers_max=8]"/>
+    <data id="through" sce:type="map&lt;uint32, uint32&gt;[routers_max=8]"/>
+    <data id="cost" sce:type="map&lt;uint32, uint64&gt;[routers_max=8]"/>
+    <data id="rank" sce:type="map&lt;uint32, uint32&gt;[routers_max=8]"/>
+    <data id="ring" sce:type="list&lt;uint32&gt;[routers_max=8]"/>
+    <data id="dropped" sce:type="uint32" expr="0"/>"#;
+
+/// The graphs the documents here declare: `net`, directed and weighted, each
+/// link from its key to its value at a weight of one more than its key; and
+/// `mesh`, the same links read both ways.
+const GRAPHS: &str = r#"<sce:graph id="net" nodes="routers" edges="links" tail="key" head="row"
+             weight="1"/>
+  <sce:graph id="mesh" nodes="routers" edges="links" tail="key" head="row"
+             symmetric="true"/>"#;
+
+/// A statechart of `datamodel` that declares `tables`, whose root carries
+/// `graphs` after them and whose one transition runs `statements`.
+fn document(datamodel: &str, tables: &str, graphs: &str, statements: &str) -> String {
+    let declared = if tables.is_empty() {
+        String::new()
+    } else {
+        format!("<datamodel>\n    {tables}\n  </datamodel>")
+    };
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="{datamodel}" initial="open" name="routes">
+  {declared}
+  {graphs}
+  <state id="open">
+    <transition event="topology.changed" type="internal">
+      {statements}
+    </transition>
+  </state>
+</scxml>"#
+    )
+}
+
+/// One statement of each kind, each naming every result its kind writes.
+const STATEMENTS: &str = r#"<sce:prune graph="net" roots="origin" removed="dropped"/>
+      <sce:reach graph="net" roots="origin" reached="seen"/>
+      <sce:breadth-first graph="mesh" roots="origin" hops="hops" parent="up" first="hop"
+                         via="through"/>
+      <sce:shortest-paths graph="net" roots="origin" distance="cost"/>
+      <sce:topological-order graph="net" rank="rank" cycle="ring"/>"#;
+
+fn parsed(graphs: &str, statements: &str) -> SCXMLModel {
+    SCXMLParser::new()
+        .parse_string(
+            &document("sce-static", TABLES, graphs, statements),
+            "routes",
+        )
+        .unwrap_or_else(|e| panic!("the document parses: {:?}", e.error))
+}
+
+/// The refusal of the document of `datamodel` that declares `tables`,
+/// carries `graphs` and runs `statements`.
+fn refusal(datamodel: &str, tables: &str, graphs: &str, statements: &str) -> ForgeError {
+    SCXMLParser::new()
+        .parse_string(&document(datamodel, tables, graphs, statements), "routes")
+        .expect_err("the document is refused")
+        .error
+}
+
+/// The statements of the document's one transition, in the order written.
+fn statements_of(model: &SCXMLModel) -> &[Action] {
+    &model.states["open"].transitions[0].actions
+}
+
+/// The statement `action` holds.
+fn statement(action: &Action) -> &GraphStatement {
+    action
+        .graph_statement
+        .as_ref()
+        .unwrap_or_else(|| panic!("<{}> holds a statement", action.action_type))
+}
+
+#[test]
+fn a_document_without_a_graph_declares_none() {
+    assert!(parsed("", "").graphs.is_empty());
+}
+
+/// A graph as the document writes it: `id`, `nodes`, `edges`, `tail`,
+/// `head`, `weight` and whether it is `symmetric`.
+type Written<'a> = (&'a str, &'a str, &'a str, &'a str, &'a str, &'a str, bool);
+
+#[test]
+fn each_graph_is_read_in_document_order_with_every_attribute() {
+    let model = parsed(GRAPHS, "");
+    let read: Vec<Written<'_>> = model
+        .graphs
+        .iter()
+        .map(|graph| {
+            (
+                graph.id.as_str(),
+                graph.nodes.as_str(),
+                graph.edges.as_str(),
+                graph.tail.as_str(),
+                graph.head.as_str(),
+                graph.weight.as_str(),
+                graph.symmetric,
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        vec![
+            ("net", "routers", "links", "key", "row", "1", false),
+            ("mesh", "routers", "links", "key", "row", "", true),
+        ]
+    );
+}
+
+/// A statement as the document writes it: which it is, its `graph`, its
+/// `roots`, and each result it names with the variable it is written to.
+type Stated<'a> = (Search, &'a str, &'a str, Vec<(&'a str, &'a str)>);
+
+#[test]
+fn each_statement_is_read_with_its_graph_its_roots_and_the_results_it_names() {
+    let model = parsed(GRAPHS, STATEMENTS);
+    let read: Vec<Stated<'_>> = statements_of(&model)
+        .iter()
+        .map(|action| {
+            let held = statement(action);
+            (
+                Search::of(action).expect("each is a statement over a graph"),
+                held.graph.as_str(),
+                held.roots.as_str(),
+                held.results
+                    .iter()
+                    .map(|result| (result.name.as_str(), result.variable.as_str()))
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        vec![
+            (Search::Prune, "net", "origin", vec![("removed", "dropped")]),
+            (Search::Reach, "net", "origin", vec![("reached", "seen")]),
+            (
+                Search::BreadthFirst,
+                "mesh",
+                "origin",
+                vec![
+                    ("hops", "hops"),
+                    ("parent", "up"),
+                    ("first", "hop"),
+                    ("via", "through")
+                ]
+            ),
+            (
+                Search::ShortestPaths,
+                "net",
+                "origin",
+                vec![("distance", "cost")]
+            ),
+            (
+                Search::TopologicalOrder,
+                "net",
+                "",
+                vec![("rank", "rank"), ("cycle", "ring")]
+            ),
+        ]
+    );
+}
+
+/// docs/adr/0165, D3: a statement is a writer of every result it names, and a
+/// prune of its graph's two tables, once where one table is both.
+#[test]
+fn a_statement_writes_its_results_and_a_prune_its_graphs_tables() {
+    let model = parsed(GRAPHS, STATEMENTS);
+    let written: Vec<Vec<(&str, &str, &str)>> = statements_of(&model)
+        .iter()
+        .map(sce_build::forge::graph::written_places)
+        .collect();
+    assert_eq!(
+        written,
+        vec![
+            vec![
+                ("<sce:prune>", "removed", "dropped"),
+                ("<sce:prune>", "graph", "routers"),
+                ("<sce:prune>", "graph", "links"),
+            ],
+            vec![("<sce:reach>", "reached", "seen")],
+            vec![
+                ("<sce:breadth-first>", "hops", "hops"),
+                ("<sce:breadth-first>", "parent", "up"),
+                ("<sce:breadth-first>", "first", "hop"),
+                ("<sce:breadth-first>", "via", "through"),
+            ],
+            vec![("<sce:shortest-paths>", "distance", "cost")],
+            vec![
+                ("<sce:topological-order>", "rank", "rank"),
+                ("<sce:topological-order>", "cycle", "ring"),
+            ],
+        ]
+    );
+
+    let one_table = parsed(
+        r#"<sce:graph id="tree" nodes="up" edges="up" tail="row" head="key"/>"#,
+        r#"<sce:prune graph="tree" roots="origin"/>"#,
+    );
+    assert_eq!(
+        sce_build::forge::graph::written_places(&statements_of(&one_table)[0]),
+        vec![("<sce:prune>", "graph", "up")],
+        "a table that is both is written once"
+    );
+}
+
+/// The element names, the action tags and the results each statement admits
+/// are one table ([`Search`]): every element reads back as its statement, and
+/// no result is admitted by a statement the record does not give it to.
+#[test]
+fn the_five_statements_are_named_once() {
+    for search in Search::ALL {
+        assert_eq!(Search::of_element(search.element()), Some(search));
+        assert_eq!(Search::of_action_type(search.action_type()), Some(search));
+        assert_eq!(search.written(), format!("<sce:{}>", search.element()));
+        assert!(
+            Action::TAGS.contains(&search.action_type()),
+            "{} is a tag an action holds",
+            search.action_type()
+        );
+        assert_eq!(
+            Action::authored_fields(search.action_type()),
+            ["graph_statement"]
+        );
+    }
+    for role in ResultRole::ALL {
+        assert_eq!(ResultRole::of_attr(role.attr()), Some(role));
+        let admitted_by: Vec<Search> = Search::ALL
+            .into_iter()
+            .filter(|search| search.results().contains(&role))
+            .collect();
+        let expected: &[Search] = match role {
+            ResultRole::Reached => &[Search::Reach],
+            ResultRole::Hops => &[Search::BreadthFirst],
+            ResultRole::Distance => &[Search::ShortestPaths],
+            ResultRole::Parent | ResultRole::First | ResultRole::Via => {
+                &[Search::BreadthFirst, Search::ShortestPaths]
+            }
+            ResultRole::Rank | ResultRole::Cycle | ResultRole::Outcome => {
+                &[Search::TopologicalOrder]
+            }
+            ResultRole::Removed => &[Search::Prune],
+        };
+        assert_eq!(admitted_by, expected, "{}", role.attr());
+    }
+}
+
+/// A graph is a relation over map or set variables, which exist under
+/// `datamodel="sce-static"` alone: under any other, the declaration and each
+/// statement are refused by name. The documents declare no table, so that
+/// nothing but the graph or the statement is there to refuse.
+#[test]
+fn a_graph_and_a_statement_are_refused_outside_the_static_datamodel() {
+    for (graphs, statements, construct) in [
+        (GRAPHS, "", "<sce:graph>"),
+        (
+            "",
+            r#"<sce:reach graph="net" roots="1" reached="seen"/>"#,
+            "<sce:reach>",
+        ),
+        ("", r#"<sce:prune graph="net" roots="1"/>"#, "<sce:prune>"),
+    ] {
+        match refusal("null", "", graphs, statements) {
+            ForgeError::Scxml(refused) => match *refused {
+                ScxmlSemanticError::StaticDatamodelRule {
+                    construct: named,
+                    datamodel,
+                    ..
+                } => assert_eq!(
+                    (named.as_str(), datamodel.as_str()),
+                    (construct, "null"),
+                    "{construct}"
+                ),
+                other => panic!("{construct}: refused as {other:?}"),
+            },
+            other => panic!("{construct}: refused as {other:?}"),
+        }
+    }
+}
+
+/// What the grammar requires of an element is refused by the schema where the
+/// schema is checked and by the reader where it is not; either way, never
+/// read as a graph of no tables or a search from no roots.
+#[test]
+fn a_graph_or_a_statement_that_leaves_out_what_it_is_read_by_is_refused() {
+    for (graphs, statements, element, attribute) in [
+        (
+            r#"<sce:graph id="net" nodes="routers" edges="links" tail="key"/>"#,
+            "",
+            "<sce:graph>",
+            "head",
+        ),
+        (
+            r#"<sce:graph id="net" edges="links" tail="key" head="row"/>"#,
+            "",
+            "<sce:graph>",
+            "nodes",
+        ),
+        (
+            GRAPHS,
+            r#"<sce:reach roots="origin" reached="seen"/>"#,
+            "<sce:reach>",
+            "graph",
+        ),
+        (
+            GRAPHS,
+            r#"<sce:shortest-paths graph="net" distance="cost"/>"#,
+            "<sce:shortest-paths>",
+            "roots",
+        ),
+    ] {
+        match refusal("sce-static", TABLES, graphs, statements) {
+            ForgeError::Validation(refused) => match *refused {
+                ValidationError::MissingAttribute {
+                    element: named,
+                    attr,
+                } => assert_eq!(
+                    (named.as_str(), attr.as_str()),
+                    (element, attribute),
+                    "{element} without {attribute}"
+                ),
+                other => panic!("{element} without {attribute}: refused as {other:?}"),
+            },
+            ForgeError::Xml(XmlError::SchemaValidation(_)) => {}
+            other => panic!("{element} without {attribute}: refused as {other:?}"),
+        }
+    }
+}
+
+/// A value the grammar states a rule for is refused by the schema where the
+/// schema is checked, and by the reader where it is not; either way, never
+/// read.
+#[test]
+fn a_graph_whose_id_is_no_identifier_is_refused() {
+    for id in ["1st", "two words", "a-b", ""] {
+        let graph = format!(
+            r#"<sce:graph id="{id}" nodes="routers" edges="links" tail="key" head="row"/>"#
+        );
+        match refusal("sce-static", TABLES, &graph, "") {
+            ForgeError::Validation(refused) => match *refused {
+                ValidationError::AttributeRuleViolated {
+                    element,
+                    attr,
+                    value,
+                    ..
+                } => assert_eq!(
+                    (element.as_str(), attr.as_str(), value.as_str()),
+                    ("<sce:graph>", "id", id)
+                ),
+                other => panic!("`{id}`: refused as {other:?}"),
+            },
+            ForgeError::Xml(XmlError::SchemaValidation(_)) => {}
+            other => panic!("`{id}`: refused as {other:?}"),
+        }
+    }
+    for id in ["net", "_net", "net_2", "N"] {
+        assert!(sce_build::forge::graph::is_graph_id(id), "{id}");
+    }
+}
+
+/// A result of another statement written on this one is refused, so that a
+/// build without the schema does not drop a result its author named.
+#[test]
+fn a_result_of_another_statement_is_refused_where_it_is_written() {
+    for (statement, element, attribute) in [
+        (
+            r#"<sce:reach graph="net" roots="origin" reached="seen" hops="hops"/>"#,
+            "<sce:reach>",
+            "hops",
+        ),
+        (
+            r#"<sce:breadth-first graph="net" roots="origin" distance="cost"/>"#,
+            "<sce:breadth-first>",
+            "distance",
+        ),
+        (
+            r#"<sce:prune graph="net" roots="origin" reached="seen"/>"#,
+            "<sce:prune>",
+            "reached",
+        ),
+    ] {
+        match refusal("sce-static", TABLES, GRAPHS, statement) {
+            ForgeError::Validation(refused) => match *refused {
+                ValidationError::AttributeRuleViolated {
+                    element: named,
+                    attr,
+                    ..
+                } => assert_eq!(
+                    (named.as_str(), attr.as_str()),
+                    (element, attribute),
+                    "{statement}"
+                ),
+                other => panic!("{statement}: refused as {other:?}"),
+            },
+            ForgeError::Xml(XmlError::SchemaValidation(_)) => {}
+            other => panic!("{statement}: refused as {other:?}"),
+        }
+    }
+}
+
+/// A `<sce:topological-order>` may leave its roots out, and then orders
+/// every vertex; no other statement may.
+#[test]
+fn only_a_topological_order_may_leave_its_roots_out() {
+    for search in Search::ALL {
+        assert_eq!(
+            search.roots_may_be_absent(),
+            search == Search::TopologicalOrder,
+            "{}",
+            search.element()
+        );
+    }
+    let model = parsed(
+        GRAPHS,
+        r#"<sce:topological-order graph="net" roots="origin" rank="rank"/>"#,
+    );
+    assert_eq!(statement(&statements_of(&model)[0]).roots, "origin");
+}
+
+/// The lines of `page` under the line `head`, each without its indent, as
+/// many as `count`.
+fn under<'a>(page: &'a str, head: &str, count: usize) -> Vec<&'a str> {
+    let lines: Vec<&str> = page.lines().map(str::trim).collect();
+    let at = lines
+        .iter()
+        .position(|line| *line == head)
+        .unwrap_or_else(|| panic!("no line `{head}` on the page:\n{page}"));
+    lines[at + 1..].iter().take(count).copied().collect()
+}
+
+#[test]
+fn every_graph_and_statement_is_on_the_page_and_reads_back_whole() {
+    let model = parsed(GRAPHS, STATEMENTS);
+    let page =
+        render(&ForgeDocument::Statechart(Box::new(model.clone()))).expect("the document renders");
+    let blocks: [(&str, &[&str]); 7] = [
+        (
+            "graph net:",
+            &[
+                "nodes routers",
+                "edges links",
+                "tail key",
+                "head row",
+                "weight 1",
+            ],
+        ),
+        (
+            "graph mesh:",
+            &[
+                "nodes routers",
+                "edges links",
+                "tail key",
+                "head row",
+                "symmetric",
+            ],
+        ),
+        ("prune net:", &["roots origin", "removed dropped"]),
+        ("reach net:", &["roots origin", "reached seen"]),
+        (
+            "breadth-first mesh:",
+            &[
+                "roots origin",
+                "hops hops",
+                "parent up",
+                "first hop",
+                "via through",
+            ],
+        ),
+        ("shortest-paths net:", &["roots origin", "distance cost"]),
+        ("topological-order net:", &["rank rank", "cycle ring"]),
+    ];
+    for (head, lines) in blocks {
+        assert_eq!(under(&page, head, lines.len()), lines, "{head}\n{page}");
+    }
+    let back = match sce_build::forge::unpseudo::parse(&page).expect("the page reads back") {
+        ForgeDocument::Statechart(back) => *back,
+        other => panic!("the page read back as {:?}", other.kind()),
+    };
+    assert_eq!(
+        serde_json::to_value(&back.graphs).expect("serializes"),
+        serde_json::to_value(&model.graphs).expect("serializes"),
+    );
+    let stated = |model: &SCXMLModel| -> Vec<serde_json::Value> {
+        statements_of(model)
+            .iter()
+            .map(|action| {
+                serde_json::json!({
+                    "type": action.action_type,
+                    "statement": serde_json::to_value(statement(action)).expect("serializes"),
+                })
+            })
+            .collect()
+    };
+    assert_eq!(stated(&back), stated(&model));
+}
+
+/// The default lexicon names each statement by its element, so the page and
+/// the document say one word; and the page in every shape and every lexicon is
+/// the canonical page under other words.
+#[test]
+fn a_statement_keeps_its_word_in_every_shape_and_lexicon() {
+    for (search, word) in [
+        (Search::Reach, Word::Reach),
+        (Search::BreadthFirst, Word::BreadthFirst),
+        (Search::ShortestPaths, Word::ShortestPaths),
+        (Search::TopologicalOrder, Word::TopologicalOrder),
+        (Search::Prune, Word::Prune),
+    ] {
+        assert_eq!((EN.word)(word), search.element());
+    }
+    assert_eq!(
+        (EN.word)(Word::Graph),
+        sce_build::forge::graph::GRAPH_ELEMENT
+    );
+
+    let document = ForgeDocument::Statechart(Box::new(parsed(GRAPHS, STATEMENTS)));
+    let canonical = render(&document).expect("the document renders");
+    let nodes = render_nodes(&document, &Deployment::default()).expect("the document renders");
+    for shape in SHAPES {
+        for lexicon in LEXICONS {
+            let page = write_page(&nodes, *shape, lexicon).unwrap_or_else(|refusal| {
+                panic!(
+                    "the {} shape writes the {} page: {refusal:?}",
+                    shape.name(),
+                    lexicon.name
+                )
+            });
+            let read = normalise_page(&page).unwrap_or_else(|refusal| {
+                panic!(
+                    "the {} page in the {} shape reads back: {refusal:?}\n{page}",
+                    lexicon.name,
+                    shape.name()
+                )
+            });
+            assert_eq!(
+                read,
+                canonical,
+                "the {} page in the {} shape",
+                lexicon.name,
+                shape.name()
+            );
+        }
+    }
+}
