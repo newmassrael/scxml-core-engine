@@ -7,13 +7,17 @@
 // each byte the character of that code point: a scenario is read into that spelling as it is read,
 // every value but its `deployment`, which is the text of a configuration file and is handed to the
 // machine's reader as it is. A replay then hands a step's data to the machine, and compares what it
-// holds, as the wire writes them, with no type in hand. Shared by every C++ engine that replays a
+// holds, as the wire writes them, with no type in hand. A step's wait is read as its microseconds,
+// whichever member states it (`stepWaitUs`). Shared by every C++ engine that replays a
 // scenario: the generated machine (static_scenarios/StaticScenarioReplay) and the Interpreter
 // (AStaticDatamodelRunsLoweredUnderTheInterpreterTest, StandardHostScenarioReplay.h).
 
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -93,6 +97,26 @@ inline nlohmann::json asReplayed(const nlohmann::json &scenario) {
         read[key] = key == "deployment" ? member : bytesAsWire(member);
     }
     return read;
+}
+
+/// The microseconds @p step moves its machine's clock on by, or nothing for a step that moves no
+/// time: its `advance_us`, or its `advance_ms` a thousand to one, held at the largest count
+/// (docs/adr/0134). A step states its wait once, so one that states both members is refused.
+inline std::optional<std::uint64_t> stepWaitUs(const nlohmann::json &step) {
+    const bool inMs = step.contains("advance_ms");
+    const bool inUs = step.contains("advance_us");
+    if (inMs && inUs) {
+        throw std::invalid_argument("the step states its wait twice, as `advance_ms` and as `advance_us`");
+    }
+    if (inUs) {
+        return step.at("advance_us").get<std::uint64_t>();
+    }
+    if (inMs) {
+        const auto ms = step.at("advance_ms").get<std::uint64_t>();
+        const std::uint64_t most = std::numeric_limits<std::uint64_t>::max();
+        return ms > most / 1000 ? most : ms * 1000;
+    }
+    return std::nullopt;
 }
 
 }  // namespace SCE::Tests::Scenario

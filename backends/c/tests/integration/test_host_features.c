@@ -28,6 +28,7 @@
 #include <string.h>
 
 #include "../require_started.h"
+#include "sce/clock.h"
 #include "sce/standard_host.h"
 #include "scenario_bytes.h"
 #include "static_host_clock_sm.h"
@@ -721,7 +722,8 @@ typedef struct {
     // Starts the machine with `registry` as its host invokers, on a manual clock.
     void (*start)(void *sm, const sce_host_invoker_registry_t *registry);
     bool (*raise)(void *sm, const char *event, const char *data);
-    void (*advance)(void *sm, uint64_t ms);
+    // Moves the machine's manual clock on by `us` microseconds.
+    void (*advance)(void *sm, uint64_t us);
     void (*settle)(void *sm);
     // The atomic state the machine is in, by its document name; NULL for none or several.
     const char *(*state)(const void *sm);
@@ -750,8 +752,8 @@ typedef struct {
     REQUIRE_STARTED(M##_init_with_clock_and_host_invokers((M##_t *)sm, sce_clock_manual(0u), registry), PASTED_START_OK)
 #define ADVANCE_PLAIN(M)                                                                                               \
     (void)sm;                                                                                                          \
-    (void)ms
-#define ADVANCE_SCHEDULED(M) M##_advance_time_ms((M##_t *)sm, ms)
+    (void)us
+#define ADVANCE_SCHEDULED(M) M##_advance_time_us((M##_t *)sm, us)
 #define SETTLE_PLAIN(M) M##_step((M##_t *)sm)
 #define SETTLE_SCHEDULED(M)                                                                                            \
     for (int round = 0; round < 5; ++round) {                                                                          \
@@ -778,7 +780,7 @@ typedef struct {
         M##_raise_external((M##_t *)sm, &meta);                                                                        \
         return true;                                                                                                   \
     }                                                                                                                  \
-    static void M##_advance(void *sm, uint64_t ms) {                                                                   \
+    static void M##_advance(void *sm, uint64_t us) {                                                                   \
         ADVANCE_##KIND(M);                                                                                             \
     }                                                                                                                  \
     static void M##_settle(void *sm) {                                                                                 \
@@ -1064,8 +1066,8 @@ static bool harness_raise(void *sm, const char *name, const char *data) {
     return true;
 }
 
-static void harness_advance(void *sm, uint64_t ms) {
-    static_model_harness_advance_time_ms((static_model_harness_t *)sm, ms);
+static void harness_advance(void *sm, uint64_t us) {
+    static_model_harness_advance_time_us((static_model_harness_t *)sm, us);
 }
 
 // A run may make its calls and take each completion within one event, a call a round.
@@ -1234,9 +1236,14 @@ static int replay(const machine_t *machine, const char *stem) {
         if (host != NULL) {
             bad |= rig_directives(&rig, host);
         }
-        const jn_t *advance = jn_get(step, "advance_ms");
-        if (advance != NULL) {
-            machine->advance(sm, (uint64_t)advance->i);
+        // One wait, in milliseconds or in microseconds, and stated once (docs/adr/0134).
+        const jn_t *wait_ms = jn_get(step, "advance_ms");
+        const jn_t *wait_us = jn_get(step, "advance_us");
+        if (wait_ms != NULL && wait_us != NULL) {
+            bad |= fail(stem, (int)n, note, "the step states its wait twice, as `advance_ms` and as `advance_us`", NULL,
+                        NULL);
+        } else if (wait_ms != NULL || wait_us != NULL) {
+            machine->advance(sm, wait_us != NULL ? (uint64_t)wait_us->i : sce_clock_us_of_ms((uint64_t)wait_ms->i));
             machine->settle(sm);
         }
         const jn_t *event = jn_get(step, "event");
@@ -1368,7 +1375,7 @@ static int run_sequence(const jn_t *table, const size_t *sequence, size_t length
         machine->settle(sm);
         const jn_t *then = jn_get(cls, "then");
         if (then != NULL && strcmp(then->s, "advance") == 0) {
-            machine->advance(sm, (uint64_t)jn_get(table, "deadline_ms")->i);
+            machine->advance(sm, sce_clock_us_of_ms((uint64_t)jn_get(table, "deadline_ms")->i));
             machine->settle(sm);
         } else if (then != NULL && strcmp(then->s, "leave") == 0) {
             (void)machine->raise(sm, jn_get(table, "leave")->s, NULL);
@@ -1608,7 +1615,7 @@ static int harness_run(const jn_t *table, const size_t *sequence, size_t length,
             bad = 1;
             break;
         }
-        harness_advance(sm, (uint64_t)jn_get(harness, "deadline_ms")->i);
+        harness_advance(sm, sce_clock_us_of_ms((uint64_t)jn_get(harness, "deadline_ms")->i));
         harness_settle(sm);
     }
     out->calls = sce_hf_start_count(rig.host);

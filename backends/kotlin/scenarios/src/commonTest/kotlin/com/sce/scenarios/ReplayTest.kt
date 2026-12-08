@@ -13,6 +13,7 @@ import com.sce.runtime.SavedState
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -33,7 +34,7 @@ class ReplayTest {
         var donedata = ""
         val events = mutableListOf<Pair<String, String>>()
         var ticks = 0
-        var advancedMs = 0L
+        var advancedUs = 0L
 
         fun save(): SavedState = SavedState("fake", configuration, current, variables)
 
@@ -43,7 +44,7 @@ class ReplayTest {
         }
     }
 
-    private fun replayOn(machine: Machine, scenario: String, advance: ((Long) -> Unit)? = null) =
+    private fun replayOn(machine: Machine, scenario: String, advanceUs: ((Long) -> Unit)? = null) =
         replay(
             parseScenario(scenario),
             send = machine::send,
@@ -51,7 +52,7 @@ class ReplayTest {
             save = machine::save,
             ended = { machine.ended },
             donedata = { machine.donedata },
-            advance = advance,
+            advanceUs = advanceUs,
         )
 
     private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
@@ -60,7 +61,7 @@ class ReplayTest {
      * Every member a step can state, held true: an event with its data, a wait, the
      * state, the active states in another order, an integer saved as its digits, a
      * real spelled two ways, a record holding both, and an end with its data. Red if
-     * the replay stops reading the step's `data`, stops calling `advance`, or holds
+     * the replay stops reading the step's `data`, stops calling `advanceUs`, or holds
      * the configuration in order rather than as a set.
      */
     @Test
@@ -95,10 +96,11 @@ class ReplayTest {
               {"note": "end", "event": "stop", "expect": {"ended": true, "donedata": {"b": 2, "a": 1}}}
             ]}
             """,
-            advance = { ms -> machine.advancedMs += ms },
+            advanceUs = { us -> machine.advancedUs += us },
         )
         assertEquals(listOf("go" to """{"n":2}""", "stop" to ""), machine.events)
-        assertEquals(1000L, machine.advancedMs)
+        // A wait of 1000 ms reaches the driver as its microseconds.
+        assertEquals(1_000_000L, machine.advancedUs)
         // Once before the first step, and once after each event.
         assertEquals(3, machine.ticks)
     }
@@ -256,14 +258,62 @@ class ReplayTest {
         assertTrue("records no host calls" in mismatch.what, mismatch.what)
     }
 
-    /** A wait with no clock to move fails the step. Red if the replay skips `advance_ms` without a driver. */
+    /**
+     * A wait with no clock to move fails the step, in either unit. Red if the replay
+     * skips `advance_ms` or `advance_us` without a driver.
+     */
     @Test
     fun aWaitFailsADriverWithNoClockToAdvance() {
+        for (member in listOf("advance_ms", "advance_us")) {
+            val mismatch = assertFailsWith<ScenarioMismatch> {
+                replayOn(Machine(), """{"steps": [{"note": "w", "$member": 5, "expect": {}}]}""")
+            }
+            assertEquals(0, mismatch.step)
+            assertEquals("w", mismatch.note)
+        }
+    }
+
+    /**
+     * docs/adr/0134: a step's wait reaches the driver as its microseconds, whichever
+     * member states it: `advance_us` as written, `advance_ms` a thousand to one. Red
+     * if `advance_us` is not read, or is handed on as milliseconds.
+     */
+    @Test
+    fun aWaitReachesTheDriverAsItsMicrosecondsFromEitherMember() {
+        val waits = mutableListOf<Long>()
+        replayOn(
+            Machine(),
+            """
+            {"machine": "fake", "steps": [
+              {"note": "short", "advance_us": 199999, "expect": {"state": "idle"}},
+              {"note": "the rest", "advance_us": 1, "expect": {"state": "idle"}},
+              {"note": "whole", "advance_ms": 2, "expect": {"state": "idle"}}
+            ]}
+            """,
+            advanceUs = { us -> waits += us },
+        )
+        assertEquals(listOf(199_999L, 1L, 2_000L), waits)
+        assertEquals(
+            Long.MAX_VALUE,
+            stepWaitUs(json("""{"advance_ms": 9223372036854775807}""").jsonObject),
+        )
+        assertNull(stepWaitUs(json("""{"event": "go"}""").jsonObject))
+    }
+
+    /** A step states its wait once. Red if a step that states both members is replayed by either. */
+    @Test
+    fun aWaitStatedInBothUnitsFailsTheStep() {
+        val waits = mutableListOf<Long>()
         val mismatch = assertFailsWith<ScenarioMismatch> {
-            replayOn(Machine(), """{"steps": [{"note": "w", "advance_ms": 5, "expect": {}}]}""")
+            replayOn(
+                Machine(),
+                """{"steps": [{"note": "w", "advance_ms": 1, "advance_us": 1000, "expect": {}}]}""",
+                advanceUs = { us -> waits += us },
+            )
         }
         assertEquals(0, mismatch.step)
-        assertEquals("w", mismatch.note)
+        assertTrue("states its wait twice" in mismatch.what, mismatch.what)
+        assertTrue(waits.isEmpty(), "the clock moved for a step that was refused")
     }
 
     /** A scenario with no steps judges nothing, so it fails. Red if an empty `steps` passes. */
@@ -368,12 +418,12 @@ class ReplayTest {
             tick = { machine.ticks++ },
             save = machine::save,
             ended = { machine.ended },
-            advance = { ms -> order += "advance $ms" },
+            advanceUs = { us -> order += "advance $us" },
             inputs = { name, value -> order += "input $name=$value" },
             start = { order += "start" },
         )
         assertEquals(
-            listOf("input heard_ms=0", "start", "input heard_ms=40", "advance 40", "event probe"),
+            listOf("input heard_ms=0", "start", "input heard_ms=40", "advance 40000", "event probe"),
             order,
         )
     }

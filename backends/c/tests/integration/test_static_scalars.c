@@ -4196,7 +4196,7 @@ int main(void) {
     bad |= static_send_event_scenario("static_send_event", 11);
     bad |= static_send_target_scenario("static_send_target", 10);
     bad |= static_send_type_scenario("static_send_type", 9);
-    bad |= static_send_delay_scenario("static_send_delay", 12);
+    bad |= static_send_delay_scenario("static_send_delay", 15);
     bad |= static_cancel_expr_scenario("static_cancel_expr", 16);
     bad |= static_send_idlocation_scenario("static_send_idlocation", 13);
     bad |= static_history_scenario("static_history", 17);

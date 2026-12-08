@@ -86,8 +86,8 @@ void replayScenario(const std::string &stem, const std::string &machineName,
     const auto settle = [&machine]() { settleMachine(machine); };
     settle();
     HostScenario::HostScenarioDriver driver;
-    driver.advance = [&](uint64_t ms) {
-        machine.advanceTimeMs(ms);
+    driver.advance = [&](uint64_t us) {
+        machine.advanceTimeUs(us);
         settle();
     };
     driver.raise = [&](const std::string &where, const std::string &event, const std::string &data) {

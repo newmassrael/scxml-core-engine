@@ -471,9 +471,9 @@ struct Rig {
 
 /// How one engine is driven through a scenario and read back. Each member is asked in
 /// the order a step is taken: the host's directives first, then `advance` for a step's
-/// `advance_ms`, then `raise` for its `event`, and then the expectations.
+/// `advance_ms` or `advance_us`, then `raise` for its `event`, and then the expectations.
 struct HostScenarioDriver {
-    /// Move the machine's time on by the milliseconds named, and run what fell due.
+    /// Move the machine's time on by the microseconds named, and run what fell due.
     std::function<void(uint64_t)> advance;
     /// Deliver the external event named, with the JSON text of the step's `data` (empty
     /// for none), and run it to completion. `where` names the step for a failure.
@@ -495,8 +495,9 @@ inline void replay(const json &scenario, Rig &rig, const HostScenarioDriver &dri
         if (step.contains("host")) {
             rig.directives(step.at("host"));
         }
-        if (step.contains("advance_ms")) {
-            driver.advance(step.at("advance_ms").get<uint64_t>());
+        // The step's wait, in whichever unit it states it, as its microseconds.
+        if (const auto wait = ::SCE::Tests::Scenario::stepWaitUs(step)) {
+            driver.advance(*wait);
         }
         if (step.contains("event")) {
             driver.raise(where, step.at("event").get<std::string>(),

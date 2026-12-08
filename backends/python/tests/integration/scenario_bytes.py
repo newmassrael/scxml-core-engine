@@ -9,13 +9,15 @@ each byte the character of that code point: a scenario is read into that
 spelling as it is read, every value but its ``deployment``, which is the text
 of a configuration file and is handed to the machine's reader as it is. A
 replay then hands a step's data to the machine, and compares what it holds, as
-the wire writes them, with no type in hand. Shared by the replays of the static
-scenarios and of the host feature scenarios.
+the wire writes them, with no type in hand. A step's wait is read as its
+microseconds, whichever member states it (``step_wait_us``). Shared by the
+replays of the static scenarios and of the host feature scenarios.
 """
 from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Optional
 
 _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 
@@ -51,6 +53,20 @@ def as_replayed(scenario: dict) -> dict:
     """``scenario`` as a replay reads it: every byte string it states outside
     its ``deployment`` written as the machine's wire writes one."""
     return {key: member if key == "deployment" else bytes_as_wire(member) for key, member in scenario.items()}
+
+
+def step_wait_us(step: dict) -> Optional[int]:
+    """The microseconds ``step`` moves its machine's clock on by, or ``None``
+    for a step that moves no time: its ``advance_us``, or its ``advance_ms`` a
+    thousand to one (docs/adr/0134). A step states its wait once, so one that
+    states both members is refused."""
+    if "advance_ms" in step and "advance_us" in step:
+        raise ValueError("the step states its wait twice, as advance_ms and as advance_us")
+    if "advance_us" in step:
+        return step["advance_us"]
+    if "advance_ms" in step:
+        return step["advance_ms"] * 1000
+    return None
 
 
 def read_scenario(path: Path) -> dict:

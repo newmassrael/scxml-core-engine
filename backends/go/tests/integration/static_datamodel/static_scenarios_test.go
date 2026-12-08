@@ -20,6 +20,7 @@ package static_datamodel
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -470,9 +471,10 @@ type machine struct {
 	// resolves is whether an event arriving under `name` reaches the machine at
 	// all, as the engine decides it (§scxml-3.12.1) — false is a name it drops.
 	resolves func(name string) bool
-	// advance moves the machine's time on by `ms` and runs what that made due:
-	// the machine runs on a manual clock, so a wait is the one a step names.
-	advance func(ms int64)
+	// advance moves the machine's time on by `us` microseconds and runs what that
+	// made due: the machine runs on a manual clock, so a wait is the one a step
+	// names, in whichever unit it states it (stepWaitUs).
+	advance func(us int64)
 	state   func() string
 	// configuration is every active state, a compound or a parallel one with the
 	// atomic ones below it, by the id the document gives it.
@@ -718,7 +720,7 @@ func prepareRouted[S interface {
 			settle()
 			return true
 		},
-		advance: engine.AdvanceTimeMs,
+		advance: engine.AdvanceTimeUs,
 		resolves: func(name string) bool {
 			_, ok := engine.ResolveEventByName(name)
 			return ok
@@ -794,6 +796,51 @@ func asJSON(t *testing.T, value any) any {
 	return out
 }
 
+// stepWaitUs is the microseconds a step moves its machine's clock on by, and
+// whether it moves any: its `advance_us`, or its `advance_ms` a thousand to one,
+// held at the largest count (docs/adr/0134). A step states its wait once, so one
+// that states both members is an error.
+func stepWaitUs(ms, us *int64) (int64, bool, error) {
+	const most = int64(^uint64(0) >> 1)
+	switch {
+	case ms != nil && us != nil:
+		return 0, false, errors.New("the step states its wait twice, as `advance_ms` and as `advance_us`")
+	case us != nil:
+		return *us, true, nil
+	case ms != nil:
+		if *ms > most/1000 {
+			return most, true, nil
+		}
+		return *ms * 1000, true, nil
+	}
+	return 0, false, nil
+}
+
+// A step's wait is its microseconds whichever member states it, none for a step
+// that moves no time, and an error for one that states both. Red if
+// `advance_us` is read as milliseconds, or `advance_ms` as microseconds.
+func TestAStepsWaitIsItsMicrosecondsFromEitherMember(t *testing.T) {
+	whole := func(n int64) *int64 { return &n }
+	for _, c := range []struct {
+		ms, us *int64
+		want   int64
+		waits  bool
+	}{
+		{nil, whole(199999), 199999, true},
+		{whole(5), nil, 5000, true},
+		{whole(int64(^uint64(0) >> 1)), nil, int64(^uint64(0) >> 1), true},
+		{nil, nil, 0, false},
+	} {
+		got, waits, err := stepWaitUs(c.ms, c.us)
+		if err != nil || got != c.want || waits != c.waits {
+			t.Errorf("stepWaitUs: got %d, %v, %v; want %d, %v", got, waits, err, c.want, c.waits)
+		}
+	}
+	if _, _, err := stepWaitUs(whole(1), whole(1000)); err == nil {
+		t.Error("a step that states its wait in both units was read")
+	}
+}
+
 // replay runs scenario `name` against `m`. Every step names an event (or none,
 // for the machine as started) and what it must hold afterwards. A name no event
 // of the machine matches is a misspelt step unless the step says it expects the
@@ -821,6 +868,7 @@ func replay(t *testing.T, name string, m machine) {
 			Event     *string         `json:"event"`
 			Invoke    *string         `json:"invoke"`
 			AdvanceMs *int64          `json:"advance_ms"`
+			AdvanceUs *int64          `json:"advance_us"`
 			Dropped   bool            `json:"dropped"`
 			Data      json.RawMessage `json:"data"`
 			Expect    struct {
@@ -881,8 +929,10 @@ func replay(t *testing.T, name string, m machine) {
 			m.restore()
 		}
 		give(where(), step.Inputs)
-		if step.AdvanceMs != nil {
-			m.advance(*step.AdvanceMs)
+		if us, waits, err := stepWaitUs(step.AdvanceMs, step.AdvanceUs); err != nil {
+			t.Fatalf("%s: %v", where(), err)
+		} else if waits {
+			m.advance(us)
 		}
 		if step.Event != nil {
 			data := ""
@@ -1944,7 +1994,7 @@ func TestARecordWhoseSchemaHoldsAListIsFilledAFieldAtATime(t *testing.T) {
 			_, ok := engine.ResolveEventByName(name)
 			return ok
 		},
-		advance: engine.AdvanceTimeMs,
+		advance: engine.AdvanceTimeUs,
 		state: func() string {
 			var atomic []string
 			for _, active := range engine.GetActiveStates() {
@@ -2001,7 +2051,7 @@ func TestALiftReadsATextIntoARecordThatHoldsAList(t *testing.T) {
 			_, ok := engine.ResolveEventByName(name)
 			return ok
 		},
-		advance: engine.AdvanceTimeMs,
+		advance: engine.AdvanceTimeUs,
 		state: func() string {
 			var atomic []string
 			for _, active := range engine.GetActiveStates() {
@@ -2071,7 +2121,7 @@ func staticUnion(t *testing.T) machine {
 			_, ok := engine.ResolveEventByName(name)
 			return ok
 		},
-		advance: engine.AdvanceTimeMs,
+		advance: engine.AdvanceTimeUs,
 		state: func() string {
 			var atomic []string
 			for _, active := range engine.GetActiveStates() {
@@ -2271,7 +2321,7 @@ func TestASendsTypeIsChosenAmongTheDeclaredProcessors(t *testing.T) {
 
 // The `delayexpr` of a <send> is a string computed from the machine's fields when
 // the send runs, and read as the CSS2 time it must be; the machine runs on a
-// manual clock, which the scenario's `advance_ms` steps move on.
+// manual clock, which the scenario's `advance_ms` and `advance_us` steps move on.
 func TestASendsDelayIsComputedWhenItRuns(t *testing.T) {
 	policy := static_send_delay.NewStaticSendDelayPolicy()
 	policy.SessionID = sce.GenerateSessionID()
@@ -2478,7 +2528,7 @@ func staticInvokeTree(t *testing.T) machine {
 			_, ok := engine.ResolveEventByName(name)
 			return ok
 		},
-		advance: engine.AdvanceTimeMs,
+		advance: engine.AdvanceTimeUs,
 		state: func() string {
 			var atomic []string
 			for _, state := range engine.GetActiveStates() {

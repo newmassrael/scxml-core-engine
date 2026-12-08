@@ -29,8 +29,9 @@ struct Machine {
     /// engine decides it (§scxml-3.12.1) — false is a name it drops.
     var resolves: (String) -> Bool
 
-    /// Moves the machine's time on by `ms` and runs what that made due: the machine
-    /// runs on a manual clock, so a wait is the one a step names.
+    /// Moves the machine's time on by `us` microseconds and runs what that made due: the
+    /// machine runs on a manual clock, so a wait is the one a step names, in whichever
+    /// unit it states it (`stepWait`).
     var advance: (Int64) -> Void
 
     /// The id the document gives the current state.
@@ -221,7 +222,7 @@ func drive<Policy: StatePolicy>(
             settle()
         },
         resolves: { engine.resolveEventByName($0) != nil },
-        advance: { engine.advanceTimeMs($0) },
+        advance: { engine.advanceTimeUs($0) },
         state: { policy.getStateName(engine.getCurrentState()) },
         configuration: { engine.getActiveStates().map { policy.getStateName($0) } },
         ended: { engine.isInFinalState },
@@ -367,6 +368,37 @@ private func giveInputs(_ given: JSONValue, _ machine: Machine) -> String? {
     return nil
 }
 
+/// The time a step moves its machine's clock on by (docs/adr/0134).
+enum StepWait: Equatable {
+    /// The step moves no time.
+    case unmoved
+    /// Its `advance_us`, or its `advance_ms` a thousand to one, held at the largest count.
+    case microseconds(Int64)
+    /// The step states both members: a wait is stated once.
+    case statedTwice
+}
+
+/// The wait `step` states, read from whichever member states it.
+func stepWait(_ step: JSONValue) -> StepWait {
+    func whole(_ member: String) -> Int64? {
+        if case .number(let text)? = step.member(member) {
+            return Int64(text)
+        }
+        return nil
+    }
+    switch (whole("advance_ms"), whole("advance_us")) {
+    case (nil, nil):
+        return .unmoved
+    case (.some, .some):
+        return .statedTwice
+    case (nil, .some(let us)):
+        return .microseconds(us)
+    case (.some(let ms), nil):
+        let (us, overflow) = ms.multipliedReportingOverflow(by: 1000)
+        return .microseconds(overflow ? Int64.max : us)
+    }
+}
+
 /// Fails the test that is replaying, at the line of the test that asked for it.
 private func record(_ message: String, _ at: SourceLocation) {
     _ = Issue.record(Comment(rawValue: message), sourceLocation: at)
@@ -460,8 +492,13 @@ func replay(
         if let given = step.member("inputs"), let failure = giveInputs(given, machine) {
             fail(failure)
         }
-        if case .number(let ms)? = step.member("advance_ms"), let by = Int64(ms) {
-            machine.advance(by)
+        switch stepWait(step) {
+        case .unmoved:
+            break
+        case .microseconds(let us):
+            machine.advance(us)
+        case .statedTwice:
+            fail("the step states its wait twice, as `advance_ms` and as `advance_us`")
         }
         if case .text(let event)? = step.member("event") {
             var data = ""

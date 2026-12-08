@@ -92,7 +92,9 @@ function whyNot(scenario, document) {
         if (pattern.test(document)) return why;
     }
     for (const step of scenario.steps) {
-        if ('advance_ms' in step) return 'a step that waits: the runner has no clock to move on';
+        if ('advance_ms' in step || 'advance_us' in step) {
+            return 'a step that waits: the runner has no clock to move on';
+        }
         for (const key of Object.keys(step.expect || {})) {
             if (!JUDGED.has(key)) return `an expectation of \`${key}\`, which this runner cannot observe`;
         }

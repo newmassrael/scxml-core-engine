@@ -470,10 +470,11 @@ static SCE_C_UNUSED const char *peers_sent(void *sm) {
     }
 
 // A machine whose delayed sends wait on a clock the scenario owns: it is started
-// on a manual one, and an `advance_ms` step moves it on and runs what came due.
+// on a manual one, and an `advance_ms` or an `advance_us` step moves it on, by its
+// microseconds, and runs what came due.
 #define STATIC_SCENARIO_TIMED(M, STATES, VARIABLES, TEXT, LISTS, RECORDS)                                              \
-    static bool M##_advance_clock(void *sm, int64_t ms) {                                                              \
-        M##_advance_time_ms((M##_t *)sm, (uint64_t)ms);                                                                \
+    static bool M##_advance_clock(void *sm, int64_t us) {                                                              \
+        M##_advance_time_us((M##_t *)sm, (uint64_t)us);                                                                \
         M##_run((M##_t *)sm);                                                                                          \
         return true;                                                                                                   \
     }                                                                                                                  \
@@ -488,8 +489,8 @@ static SCE_C_UNUSED const char *peers_sent(void *sm) {
 // states, so the first turn samples it; INPUT writes what the host holds for an input,
 // and HOST_CALLS answers what the host heard since it was last asked.
 #define STATIC_SCENARIO_SAMPLED_TIMED(M, STATES, VARIABLES, INIT, START, HOST_CALLS, INPUT)                            \
-    static bool M##_advance_clock(void *sm, int64_t ms) {                                                              \
-        M##_advance_time_ms((M##_t *)sm, (uint64_t)ms);                                                                \
+    static bool M##_advance_clock(void *sm, int64_t us) {                                                              \
+        M##_advance_time_us((M##_t *)sm, (uint64_t)us);                                                                \
         M##_run((M##_t *)sm);                                                                                          \
         return true;                                                                                                   \
     }                                                                                                                  \
@@ -510,8 +511,8 @@ static SCE_C_UNUSED const char *peers_sent(void *sm) {
         }                                                                                                              \
         REQUIRE_STARTED(M##_init_with_clock_and_host_processors(sm, sce_clock_manual(0u), &wiring), PASTED_START_OK);  \
     }                                                                                                                  \
-    static bool M##_advance_clock(void *sm, int64_t ms) {                                                              \
-        M##_advance_time_ms((M##_t *)sm, (uint64_t)ms);                                                                \
+    static bool M##_advance_clock(void *sm, int64_t us) {                                                              \
+        M##_advance_time_us((M##_t *)sm, (uint64_t)us);                                                                \
         M##_run((M##_t *)sm);                                                                                          \
         return true;                                                                                                   \
     }                                                                                                                  \

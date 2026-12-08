@@ -4849,8 +4849,9 @@ time, a bare number included, and an operation that fails are the argument error
 of W3C SCXML 6.2.4, so `error.execution` is raised and the message is not sent
 under some default wait. It takes no `delay` beside it. A machine that has one
 must be driven with `tick()`, as one with a written delay is
-(`scenarios/static_send_delay.json`, whose `advance_ms` steps move a manual clock;
-the Interpreter waits the time out, and C11 replays it as the others do). The text
+(`scenarios/static_send_delay.json`, whose `advance_ms` and `advance_us` steps move
+a manual clock, the last send held to the microsecond it is due; the Interpreter's
+replay moves its scheduler's logical clock, and C11 replays it as the others do). The text
 of a `delayexpr` is bounded by what the data model declares, as every text a
 machine holds is: one whose text has no bound (a call whose callee declares none
 on what it returns) is refused where it is written, as
@@ -10133,6 +10134,7 @@ first three of the six steps of
 | `data` | step | the event's payload as JSON, from which the machine lifts the typed fields its schema names; `null` is an absent value, and stands only for a field the schema declares `optional<T>` |
 | `dropped` | step | `true` when the step expects the machine to drop the event because none of its events matches the name |
 | `advance_ms` | step | moves the machine's manual clock on by that many milliseconds and runs what came due |
+| `advance_us` | step | the same wait written in microseconds, the unit a machine's clock counts and a delay is read to (docs/adr/0134): a step that holds a deadline to its microsecond states `199999` and then `1`. A step states its wait once, as one member or the other; both together are refused as `time-in-two-units`. Every driver moves its clock by the microseconds of either, so `"advance_ms": 5` and `"advance_us": 5000` are one step. The C11 table of the `c11-mcu` gate, whose image counts whole milliseconds, tables an `advance_us` that is a whole number of them and refuses one that is not |
 | `inputs` | step | what the machine's host holds for each input it names from this step on, as the scenario's `inputs` writes it, set before the step's event or time, so every turn the step opens reads it and every later one until a step sets another (docs/adr/0172, D4); it goes with an event, with time or with neither |
 | `restore` | step | `true`: before the step's event or time, the driver saves the machine, discards it, and restores it from the text on a machine built as the first was, with the driver's own registrations made on it again (docs/adr/0045). A restore is meant to change nothing a scenario can see, so every expected value is the one a run without it holds. The Rust driver runs it; a scenario that holds one drives a machine only Rust lowers until each other backend's format-2 step, and the Interpreter, which does not save, skips such a scenario and counts it |
 | `expect` | step | what the machine holds after the step, below; every step has one |
@@ -10145,8 +10147,8 @@ first three of the six steps of
 | `child_hosts` | expect | the hosts the machine's own host answered for its invoked children, and what each child asked of its host, in this step: one entry for each child whose host was asked for in this step or that called its host in it, oldest asked first, `{"invoke": <the id of the <invoke>>, "start": <how many children that invoke had started, this one included, from 1>, "candidate": <the stem of the document a hybrid <invoke> started, left out for an inline child>, "host_calls": [<the child's calls in this step, as `host_calls` writes them>]}`; a child asked for earlier that called nothing in this step has no entry, a step that states none is not judged on them, and they are not carried into the next. A child is told by its invoke and its start, so two entries of one step may not name the same child |
 | `sent` | expect | what the machine sent its Mesh peers in this step, oldest first: `{"target": <the peer as the document writes it, "#server">, "event": <the event's name>, "data": <the event's data, as JSON>}`, `data` left out when the send carried none; the start's sends belong to the first step, a step that states none is not judged on them, and they are not carried into the next. A send a child session made through its own router carries `"invoke"` (the path of invoke ids that started it, as a step's `invoke` writes it) and `"start"` (how many children that path had started, this one included, from 1); an entry without them is the machine's own |
 
-A step sends an event or moves time and does not do both: the drivers do not agree
-on which comes first, and no scenario needs it.
+A step sends an event or moves time (`advance_ms` or `advance_us`) and does not do
+both: the drivers do not agree on which comes first, and no scenario needs it.
 
 `null` is an absent value (docs/adr/0055, section 4), and a scenario states it only
 where the machine declares a value that may be absent: a field of the payload the
@@ -10939,7 +10941,8 @@ a record per problem (`path`, a JSON pointer into the file; `code`, one of
 `PROBLEM_CODES` in `sce-build/src/scenario_replay.rs`; `detail`). The problems are
 findings, as a set's are, and every one is reported at once: a member no driver of
 its dialect reads (a misspelt `hostcalls`), a member of the wrong kind, a step that
-sends an event and moves time in the dialect whose drivers disagree on the order,
+states its wait in both units (`advance_ms` and `advance_us`, `time-in-two-units`), a
+step that sends an event and moves time in the dialect whose drivers disagree on the order,
 an event's member on a step that sends none, a machine read after it ended, a send's
 target that is no peer, a child stated twice, a `sent` or a step's `invoke` in a
 scenario that runs its machine with no router (`"router": false`, docs/adr/0046),

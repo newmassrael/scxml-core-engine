@@ -1404,7 +1404,7 @@ class StaticScenarioTest {
                 tick = { sm.tick() },
                 save = { sm.save() },
                 ended = { sm.isInFinalState },
-                advance = { ms -> sm.advanceTimeMs(ms) },
+                advanceUs = { us -> sm.advanceTimeUs(us) },
                 hostCalls = {
                     val fresh =
                         host.calls.map { call ->
@@ -1430,7 +1430,8 @@ class StaticScenarioTest {
 
     // The `delayexpr` of a <send> is a string computed from the machine's fields
     // when the send runs, and read as the CSS2 time it must be; the machine runs
-    // on a manual clock, which the scenario's `advance_ms` steps move on.
+    // on a manual clock, which the scenario's `advance_ms` and `advance_us` steps
+    // move on.
     @Test
     fun staticSendDelayIsComputedWhenTheSendRuns() {
         val sm = StaticSendDelayStateMachine()
@@ -1443,7 +1444,7 @@ class StaticScenarioTest {
                 tick = { sm.tick() },
                 save = { sm.save() },
                 ended = { sm.isInFinalState },
-                advance = { ms -> sm.advanceTimeMs(ms) },
+                advanceUs = { us -> sm.advanceTimeUs(us) },
             )
         } finally {
             sm.cleanup()
@@ -1466,7 +1467,7 @@ class StaticScenarioTest {
                 tick = { sm.tick() },
                 save = { sm.save() },
                 ended = { sm.isInFinalState },
-                advance = { ms -> sm.advanceTimeMs(ms) },
+                advanceUs = { us -> sm.advanceTimeUs(us) },
             )
         } finally {
             sm.cleanup()
@@ -1489,7 +1490,7 @@ class StaticScenarioTest {
                 tick = { sm.tick() },
                 save = { sm.save() },
                 ended = { sm.isInFinalState },
-                advance = { ms -> sm.advanceTimeMs(ms) },
+                advanceUs = { us -> sm.advanceTimeUs(us) },
             )
         } finally {
             sm.cleanup()
@@ -1510,7 +1511,7 @@ class StaticScenarioTest {
                 tick = { sm.tick() },
                 save = { sm.save() },
                 ended = { sm.isInFinalState },
-                advance = { ms -> sm.advanceTimeMs(ms) },
+                advanceUs = { us -> sm.advanceTimeUs(us) },
             )
         } finally {
             sm.cleanup()
@@ -1533,7 +1534,7 @@ class StaticScenarioTest {
                 tick = { sm.tick() },
                 save = { sm.save() },
                 ended = { sm.isInFinalState },
-                advance = { ms -> sm.advanceTimeMs(ms) },
+                advanceUs = { us -> sm.advanceTimeUs(us) },
             )
         } finally {
             sm.cleanup()
@@ -2188,7 +2189,7 @@ class StaticScenarioTest {
                 tick = { sm.tick() },
                 save = { sm.save() },
                 ended = { sm.isInFinalState },
-                advance = { ms -> sm.advanceTimeMs(ms) },
+                advanceUs = { us -> sm.advanceTimeUs(us) },
                 sent = { sends.take() },
             )
         } finally {

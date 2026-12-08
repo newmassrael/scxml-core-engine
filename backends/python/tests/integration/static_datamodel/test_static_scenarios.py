@@ -49,7 +49,7 @@ from sce_runtime import (  # noqa: E402 -- path inserted above
 )
 from sce_runtime.saved_json import write_json  # noqa: E402 -- path inserted above
 
-from integration.scenario_bytes import read_scenario  # noqa: E402 -- path inserted above
+from integration.scenario_bytes import read_scenario, step_wait_us  # noqa: E402 -- path inserted above
 
 # The id a shared fixture's root session is given, and the moment on the wall clock
 # a scenario's `restore` step saves it at (docs/adr/0045, section 8).
@@ -516,8 +516,9 @@ def replay(
         # A step that moves the machine's time on, for a scenario of a delayed
         # send: the engine never reads a clock of its own, so a wait is the one
         # the step names.
-        if "advance_ms" in step:
-            engine.advance_time(step["advance_ms"])
+        wait_us = step_wait_us(step)
+        if wait_us is not None:
+            engine.advance_time_us(wait_us)
         event_name = step.get("event")
         if event_name is not None and "invoke" in step:
             # A peer's event for the running child of that invoke, handed to the
@@ -1121,9 +1122,20 @@ def test_a_sends_type_is_chosen_among_the_declared_processors() -> None:
 
 # The `delayexpr` of a `<send>` is a string computed from the machine's fields when
 # the send runs, and read as the CSS2 time it must be; the scenario's
-# `advance_ms` steps move the engine's time on.
+# `advance_ms` and `advance_us` steps move the engine's time on.
 def test_a_sends_delay_is_computed_when_it_runs() -> None:
     replay("static_send_delay")
+
+
+# A step's wait is its microseconds whichever member states it, none for a step
+# that moves no time, and a step that states both is refused. Red if
+# `advance_us` is read as milliseconds, or `advance_ms` as microseconds.
+def test_a_steps_wait_is_its_microseconds_from_either_member() -> None:
+    assert step_wait_us({"advance_us": 199999}) == 199999
+    assert step_wait_us({"advance_ms": 5}) == 5000
+    assert step_wait_us({"event": "go"}) is None
+    with pytest.raises(ValueError, match="states its wait twice"):
+        step_wait_us({"advance_ms": 1, "advance_us": 1000})
 
 
 # The `sendidexpr` of a `<cancel>` is a string computed from the machine's fields

@@ -55,7 +55,7 @@ from sce_host_features import (  # noqa: E402 -- paths inserted above
 )
 from sce_runtime import AnswerSchema, EventMetadata, saved_state_from_json  # noqa: E402
 
-from integration.scenario_bytes import read_scenario  # noqa: E402 -- paths inserted above
+from integration.scenario_bytes import read_scenario, step_wait_us  # noqa: E402 -- paths inserted above
 
 _SCENARIOS = _HERE.parents[4] / "tests" / "host_features" / "scenarios"
 _CLASSES = _HERE.parents[4] / "tests" / "host_features" / "model_outcome_classes.json"
@@ -268,8 +268,9 @@ def replay(machine: str, stem: Optional[str] = None, saved: bool = False) -> Non
         where = f"{stem} step {n}: {step.get('note', '')}"
         if "host" in step:
             rig.directives(step["host"])
-        if "advance_ms" in step:
-            engine.advance_time(step["advance_ms"])
+        wait_us = step_wait_us(step)
+        if wait_us is not None:
+            engine.advance_time_us(wait_us)
         event_name = step.get("event")
         if event_name is not None:
             event = policy.resolve_event_by_name(event_name)

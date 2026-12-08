@@ -1618,7 +1618,7 @@ fn static_timers_stop_cancels_the_send_its_id_names_and_no_other() {
 
 // The `delayexpr` of a <send> is a string computed from the machine's fields
 // when the send runs, and read as the CSS2 time it must be; the engine runs on a
-// manual clock, which the scenario's `advance_ms` steps move on.
+// manual clock, which the scenario's `advance_ms` and `advance_us` steps move on.
 #[test]
 fn static_send_delay_is_computed_when_the_send_runs() {
     on_a_stack_the_machine_fits(|| {

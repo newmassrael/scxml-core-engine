@@ -1820,6 +1820,23 @@ private func recordBytes() -> Machine {
     replay("static_send_delay", sendDelay())
 }
 
+// A step's wait is its microseconds whichever member states it, none for a step that
+// moves no time, and a step that states both is told apart. Red if `advance_us` is read
+// as milliseconds, or `advance_ms` as microseconds.
+@Test func aStepsWaitIsItsMicrosecondsFromEitherMember() throws {
+    let cases: [(String, StepWait)] = [
+        (#"{"advance_us": 199999}"#, .microseconds(199_999)),
+        (#"{"advance_ms": 5}"#, .microseconds(5_000)),
+        (#"{"advance_ms": 9223372036854775807}"#, .microseconds(Int64.max)),
+        (#"{"event": "go"}"#, .unmoved),
+        (#"{"advance_ms": 1, "advance_us": 1000}"#, .statedTwice),
+    ]
+    for (text, want) in cases {
+        let step = try parseJSON(text)
+        #expect(stepWait(step) == want, "\(text)")
+    }
+}
+
 @Test func aSendDeliversTheEventTheMachineNames() {
     replay("static_send_event", sendEvent())
 }

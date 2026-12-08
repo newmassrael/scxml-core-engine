@@ -312,8 +312,8 @@ fn replay_recording<P: StatePolicy>(
         // A step that moves the machine's time on, for a scenario of a delayed
         // send: the engine is handed a manual clock by its caller, so the wait
         // is the one the step names and not the one the test happened to take.
-        if let Some(ms) = step.get("advance_ms").and_then(Value::as_u64) {
-            engine.advance_time_ms(ms);
+        if let Some(us) = step_wait_us(step, &format!("step {n}")) {
+            engine.advance_time_us(us);
         }
         if let Some(event) = step.get("event").and_then(Value::as_str) {
             let data = step.get("data").map(Value::to_string).unwrap_or_default();
@@ -436,6 +436,20 @@ fn replay_recording<P: StatePolicy>(
             }
         }
     }
+}
+
+/// The microseconds `step` moves its machine's clock on by, or `None` for a step
+/// that moves no time: its `advance_us`, or its `advance_ms` a thousand to one,
+/// held at the largest count (docs/adr/0134). A step states its wait once, so one
+/// that states both members fails the replay, named by `at`.
+pub fn step_wait_us(step: &Value, at: &str) -> Option<u64> {
+    let ms = step.get("advance_ms").and_then(Value::as_u64);
+    let us = step.get("advance_us").and_then(Value::as_u64);
+    assert!(
+        ms.is_none() || us.is_none(),
+        "{at}: the step states its wait twice, as `advance_ms` and as `advance_us`"
+    );
+    us.or_else(|| ms.map(|ms| ms.saturating_mul(1_000)))
 }
 
 /// The scenario `text` as a driver replays it: every byte string it states outside
@@ -579,6 +593,29 @@ mod tests {
                               "pair": {"hex": "00", "more": 1}},
                               "expect": {"variables": {"frames": ["", "\u{e9}"]}}}]})
         );
+    }
+
+    /// A step's wait is its microseconds whichever member states it: `advance_us`
+    /// as written, `advance_ms` a thousand to one and held at the largest count,
+    /// and none for a step that moves no time.
+    #[test]
+    fn a_wait_is_read_as_microseconds_from_either_member() {
+        assert_eq!(
+            step_wait_us(&json!({"advance_us": 199_999}), "s"),
+            Some(199_999)
+        );
+        assert_eq!(step_wait_us(&json!({"advance_ms": 5}), "s"), Some(5_000));
+        assert_eq!(
+            step_wait_us(&json!({"advance_ms": u64::MAX}), "s"),
+            Some(u64::MAX)
+        );
+        assert_eq!(step_wait_us(&json!({"event": "go"}), "s"), None);
+    }
+
+    #[test]
+    #[should_panic(expected = "step 3: the step states its wait twice")]
+    fn a_wait_stated_in_both_units_fails_the_replay() {
+        step_wait_us(&json!({"advance_ms": 1, "advance_us": 1_000}), "step 3");
     }
 
     #[test]

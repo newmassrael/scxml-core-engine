@@ -109,11 +109,12 @@ typedef struct {
     // field with a fraction or an exponent, and a driver with no record that holds
     // a real may leave this unset.
     bool (*record_real)(void *sm, const char *name, size_t index, const char *field, double *out);
-    // Move the clock the machine measures its delayed sends from forward by `ms`,
-    // and run whatever that made due. A scenario states it as an `advance_ms`
-    // step, and a driver whose machine waits on no clock may leave this unset: a
-    // step that asks for it then fails.
-    bool (*advance)(void *sm, int64_t ms);
+    // Move the clock the machine measures its delayed sends from forward by `us`
+    // microseconds, and run whatever that made due. A scenario states it as an
+    // `advance_ms` or an `advance_us` step, and the replay hands on the wait of
+    // either as its microseconds (docs/adr/0134). A driver whose machine waits on
+    // no clock may leave this unset: a step that asks for it then fails.
+    bool (*advance)(void *sm, int64_t us);
     // How many states are active, a compound or a parallel one counted with the
     // atomic ones below it. A scenario states the set of them as `configuration`,
     // each named state active and no other, and a driver whose machine does not
@@ -1434,8 +1435,9 @@ static int sce_scenario_step_holding(sce_scenario_cursor_t *c, const sce_scenari
     char event[64] = "";
     bool has_event = false;
     bool has_data = false;
-    // The time the step moves the machine's clock on by, once its event is sent.
-    int64_t advance_ms = 0;
+    // The time the step moves the machine's clock on by, once its event is sent,
+    // in microseconds, whichever member states it.
+    int64_t advance_us = 0;
     bool has_advance = false;
     // The step expects the machine to drop its event, so that no event of the
     // machine matches the name. Without it, a name nothing matches is a misspelt
@@ -1481,9 +1483,23 @@ static int sce_scenario_step_holding(sce_scenario_cursor_t *c, const sce_scenari
                     return sce_scenario_fail(d, step, "`dropped` is not a bool");
                 }
                 dropped = want != 0;
-            } else if (strcmp(key, "advance_ms") == 0) {
-                if (!sce_scenario_number(c, &advance_ms) || advance_ms < 0) {
-                    return sce_scenario_fail(d, step, "`advance_ms` is not a time");
+            } else if (strcmp(key, "advance_ms") == 0 || strcmp(key, "advance_us") == 0) {
+                // One wait, in the unit its member names, and stated once.
+                const bool in_ms = strcmp(key, "advance_ms") == 0;
+                int64_t wait = 0;
+                if (has_advance) {
+                    return sce_scenario_fail(d, step,
+                                             "the step states its wait twice, as `advance_ms` and as `advance_us`");
+                }
+                if (!sce_scenario_number(c, &wait) || wait < 0) {
+                    return sce_scenario_fail(d, step,
+                                             in_ms ? "`advance_ms` is not a time" : "`advance_us` is not a time");
+                }
+                // A thousand microseconds a millisecond, held at the largest count.
+                if (in_ms) {
+                    advance_us = wait > INT64_MAX / 1000 ? INT64_MAX : wait * 1000;
+                } else {
+                    advance_us = wait;
                 }
                 has_advance = true;
             } else if (strcmp(key, "data") == 0) {
@@ -1571,7 +1587,7 @@ static int sce_scenario_step_holding(sce_scenario_cursor_t *c, const sce_scenari
         if (d->advance == NULL) {
             return sce_scenario_fail(d, step, "the machine waits on no clock a step could move");
         }
-        if (!d->advance(d->sm, advance_ms)) {
+        if (!d->advance(d->sm, advance_us)) {
             return sce_scenario_fail(d, step, "the machine's clock could not be moved");
         }
     }

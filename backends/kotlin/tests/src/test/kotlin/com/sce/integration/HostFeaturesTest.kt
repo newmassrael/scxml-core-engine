@@ -48,6 +48,7 @@ import com.sce.runtime.State
 import com.sce.runtime.StateMachineEngine
 import com.sce.runtime.TransitionTaken
 import com.sce.scenarios.parseScenario
+import com.sce.scenarios.stepWaitUs
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
@@ -272,8 +273,8 @@ class HostFeaturesTest {
                 val step = element.jsonObject
                 val note = stem + ": " + (step["note"]?.jsonPrimitive?.content ?: "")
                 step["host"]?.let { rig.directives(it.jsonObject) }
-                step["advance_ms"]?.let {
-                    sm.advanceTimeMs(it.jsonPrimitive.long)
+                stepWaitUs(step)?.let { us ->
+                    sm.advanceTimeUs(us)
                     sm.tick()
                 }
                 step["event"]?.jsonPrimitive?.content?.let { event ->

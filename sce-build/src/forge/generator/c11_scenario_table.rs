@@ -457,17 +457,42 @@ impl Table<'_> {
                 }
             }
         }
-        if let Some(advance) = step.get("advance_ms") {
-            let ms = advance
-                .as_u64()
-                .ok_or_else(|| format!("step {number}'s `advance_ms` is not a time"))?;
+        // The image's clock is the counter behind `_sce_clock_now_ms`, which counts
+        // whole milliseconds: a wait written in microseconds is tabled when it is a
+        // whole number of them, and one that is not is a step the target cannot make.
+        let time = |member: &str| -> Result<Option<u64>, String> {
+            step.get(member)
+                .map(|wait| {
+                    wait.as_u64()
+                        .ok_or_else(|| format!("step {number}'s `{member}` is not a time"))
+                })
+                .transpose()
+        };
+        let wait_ms = match (time("advance_ms")?, time("advance_us")?) {
+            (None, None) => None,
+            (Some(ms), None) => Some(ms),
+            (None, Some(us)) if us.is_multiple_of(1_000) => Some(us / 1_000),
+            (None, Some(us)) => {
+                return Err(format!(
+                    "step {number} moves the clock of `{sm}` by {us} microseconds, a part of a \
+                     millisecond, which the target cannot make: the image's clock counts whole \
+                     milliseconds"
+                ))
+            }
+            (Some(_), Some(_)) => {
+                return Err(format!(
+                    "step {number} states its wait twice, as `advance_ms` and as `advance_us`"
+                ))
+            }
+        };
+        if let Some(ms) = wait_ms {
             if !self.model.needs_event_scheduler_driving() {
                 return Err(format!(
                     "step {number} moves the clock of `{sm}`, which waits on none"
                 ));
             }
-            // The image's clock is the counter behind `_sce_clock_now_ms`; the
-            // machine reads it at its next tick and runs what that made due.
+            // The machine reads the counter at its next tick and runs what that
+            // made due.
             let _ = write!(
                 body,
                 "    sce_mcu_clock_advance(UINT64_C({ms}));\n    {sm}_tick(m);\n    {sm}_step(m);\n"
@@ -1083,6 +1108,17 @@ mod tests {
     /// The table of a committed scenario for its committed machine, both read
     /// from the fixtures every lane replays.
     fn table_of(document: &str, scenario: &str) -> C11ScenarioTable {
+        tabled(document, &committed(scenario)).expect("the scenario tables")
+    }
+
+    /// A committed scenario, as the JSON it is.
+    fn committed(scenario: &str) -> Value {
+        let text = std::fs::read_to_string(fixture(scenario)).expect("the scenario reads");
+        serde_json::from_str(&text).expect("the scenario is JSON")
+    }
+
+    /// The table of `scenario` for a committed machine, or why it has none.
+    fn tabled(document: &str, scenario: &Value) -> Result<C11ScenarioTable, String> {
         let document = fixture(document);
         let path = document.to_str().expect("a UTF-8 path");
         let mut model = crate::parser::SCXMLParser::new()
@@ -1090,8 +1126,6 @@ mod tests {
             .expect("the fixture parses");
         // As `sce-codegen scenario-table` reads it: analysed, as the generator does.
         crate::analyzer::analyze(&mut model, path);
-        let text = std::fs::read_to_string(fixture(scenario)).expect("the scenario reads");
-        let scenario: Value = serde_json::from_str(&text).expect("the scenario is JSON");
         let stem = document
             .file_stem()
             .and_then(|s| s.to_str())
@@ -1100,9 +1134,8 @@ mod tests {
             &model,
             stem,
             document.parent().expect("a directory"),
-            &scenario,
+            scenario,
         )
-        .expect("the scenario tables")
     }
 
     #[test]
@@ -1152,6 +1185,55 @@ mod tests {
         ] {
             assert!(table.source.contains(line), "{line}");
         }
+    }
+
+    /// A wait written in microseconds (docs/adr/0134) moves the image's clock when
+    /// it is a whole number of milliseconds, by that many: the counter behind
+    /// `_sce_clock_now_ms` counts those. A part of a millisecond is a step the
+    /// target cannot make, and a step that states both members states two waits.
+    #[test]
+    fn a_wait_in_microseconds_moves_the_image_s_clock_by_whole_milliseconds() {
+        let document = "tests/fixtures/no_std/plain_footprint_probe.scxml";
+        let with_wait = |wait: Value| {
+            let mut scenario = committed("../backends/c/mcu/scenarios/plain_footprint_probe.json");
+            let step = scenario["steps"][2]
+                .as_object_mut()
+                .expect("the step that waits 4 ms");
+            assert_eq!(step.remove("advance_ms"), Some(serde_json::json!(4)));
+            step.extend(wait.as_object().expect("an object").clone());
+            scenario
+        };
+        let whole = tabled(
+            document,
+            &with_wait(serde_json::json!({"advance_us": 4000})),
+        )
+        .expect("four thousand microseconds are four milliseconds");
+        assert!(
+            whole.source.contains("sce_mcu_clock_advance(UINT64_C(4));"),
+            "{}",
+            whole.source
+        );
+        let part = tabled(
+            document,
+            &with_wait(serde_json::json!({"advance_us": 4500})),
+        )
+        .expect_err("half a millisecond is no step of the image's clock");
+        assert!(
+            part.contains("4500 microseconds") && part.contains("whole milliseconds"),
+            "{part}"
+        );
+        let twice = tabled(
+            document,
+            &with_wait(serde_json::json!({"advance_ms": 4, "advance_us": 4000})),
+        )
+        .expect_err("a wait is stated once");
+        assert!(twice.contains("states its wait twice"), "{twice}");
+        let text = tabled(
+            document,
+            &with_wait(serde_json::json!({"advance_us": "4000"})),
+        )
+        .expect_err("a text is no time");
+        assert!(text.contains("`advance_us` is not a time"), "{text}");
     }
 
     #[test]
@@ -1326,6 +1408,11 @@ mod tests {
         let clock = serde_json::json!({"machine": "static_counter", "steps": [{"advance_ms": 1}]});
         let refused = render_c11_scenario_table(&model, "static_counter", dir, &clock)
             .expect_err("a machine with no delayed send has no clock to move");
+        assert!(refused.contains("waits on none"), "{refused}");
+        let clock =
+            serde_json::json!({"machine": "static_counter", "steps": [{"advance_us": 1000}]});
+        let refused = render_c11_scenario_table(&model, "static_counter", dir, &clock)
+            .expect_err("nor one to move by microseconds");
         assert!(refused.contains("waits on none"), "{refused}");
         let restore =
             serde_json::json!({"machine": "static_counter", "steps": [{"restore": true}]});

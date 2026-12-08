@@ -1,6 +1,6 @@
 {
   "machine": "static_host_http",
-  "about": "The HTTP exchange of docs/SCE_HOST_FEATURES.md, section 5, as a machine sees it through its host. An `http` directive sets what the transport answers: `status`, `headers` (name and value pairs, in order), `body` as text, `body_hex` as raw bytes, `body_repeat` as a text and a count, `fail` as a transport failure, or `hold`, which does not answer. `host_state.http` is what the transport was given, one entry for each exchange; `cancelled` is the operations the host was told to stop. Expected values are derived from the specification, not observed from a host.",
+  "about": "The HTTP exchange of docs/SCE_HOST_FEATURES.md, section 5, as a machine sees it through its host. An `http` directive sets what the transport answers: `status`, `headers` (name and value pairs, in order), `body` as text, `body_hex` as raw bytes, `body_repeat` as a text and a count, `fail` as a transport failure, or `hold`, which does not answer. `host_state.http` is what the transport was given, one entry for each exchange; `cancelled` is the operations the host was told to stop. The deadline of five seconds is held to its microsecond: the steps that wait state their time as `advance_us`, 4999999 and then 1. Expected values are derived from the specification, not observed from a host.",
   "steps": [
     { "note": "started: nothing has been fetched",
       "expect": { "state": "idle", "variables": { "outcome": "", "status": 0, "response_headers": "", "response_body": "" }, "host_invokes": [],
@@ -96,12 +96,12 @@
       "data": { "method": "GET", "url": "http://example.test/slow", "headers": "", "body": "" },
       "expect": { "state": "fetching", "host_state": { "cancelled": [] } } },
 
-    { "note": "just short of the deadline of five seconds it still waits",
-      "advance_ms": 4999,
+    { "note": "one microsecond short of the deadline of five seconds it still waits",
+      "advance_us": 4999999,
       "expect": { "state": "fetching" } },
 
     { "note": "at the deadline the machine is told, the host is told to stop, and the machine is back in idle",
-      "advance_ms": 1,
+      "advance_us": 1,
       "expect": { "state": "idle", "variables": { "outcome": "deadline" }, "host_state": { "cancelled": ["fetch"] } } }
   ]
 }

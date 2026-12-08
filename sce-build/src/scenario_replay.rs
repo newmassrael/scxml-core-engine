@@ -90,7 +90,11 @@ pub const TOP: &[&str] = &[
 /// `restore` saves the machine and restores it from the text before the step's
 /// event or time (docs/adr/0045). `inputs` is what the machine's host holds for
 /// each input it names from the step on, set before the step's event or time, so
-/// every turn the step opens reads it (docs/adr/0172, D4).
+/// every turn the step opens reads it (docs/adr/0172, D4). `advance_ms` and
+/// `advance_us` move the machine's manual clock on, by whole milliseconds or by
+/// whole microseconds, and run what came due: a step states its wait once, in the
+/// unit it is written in, and a driver moves its clock by the microseconds of
+/// either (docs/adr/0134).
 pub const STEP: &[&str] = &[
     "note",
     "restore",
@@ -100,6 +104,7 @@ pub const STEP: &[&str] = &[
     "dropped",
     "invoke",
     "advance_ms",
+    "advance_us",
     "expect",
 ];
 
@@ -143,8 +148,17 @@ pub const HOST_FEATURE_TOP: &[&str] = &["machine", "about", "steps"];
 
 /// The members of a step of a scenario of the standard host features
 /// ([`Dialect::HostFeatures`]): `host` sets what the reference host is like before
-/// the step, and a step may move time and then send an event, in that order.
-pub const HOST_FEATURE_STEP: &[&str] = &["note", "host", "advance_ms", "event", "data", "expect"];
+/// the step, and a step may move time and then send an event, in that order. Its
+/// time is `advance_ms` or `advance_us`, as a machine's step states it ([`STEP`]).
+pub const HOST_FEATURE_STEP: &[&str] = &[
+    "note",
+    "host",
+    "advance_ms",
+    "advance_us",
+    "event",
+    "data",
+    "expect",
+];
 
 /// The members of a step's `expect` in a scenario of the standard host features:
 /// what the host was asked to start in the step (`host_invokes`) and what it holds
@@ -244,6 +258,7 @@ pub const PROBLEM_CODES: &[&str] = &[
     "missing-member",
     "wrong-type",
     "no-steps",
+    "time-in-two-units",
     "event-and-time",
     "needs-an-event",
     "dropped-child-event",
@@ -609,10 +624,27 @@ fn step_problems(found: &mut Found, step: &Value, path: &str, dialect: Dialect) 
         "a whole number of milliseconds",
         Value::is_u64,
     );
+    found.typed(
+        step,
+        "advance_us",
+        path,
+        "a whole number of microseconds",
+        Value::is_u64,
+    );
+    // One wait, written once: a driver moves its clock by the microseconds of
+    // whichever member the step states, and two of them would be two waits or
+    // one, by the driver.
+    if step.contains_key("advance_ms") && step.contains_key("advance_us") {
+        found.push(
+            path,
+            "time-in-two-units",
+            "a step states its wait once, as `advance_ms` or as `advance_us`",
+        );
+    }
+    let moves_time = step.contains_key("advance_ms") || step.contains_key("advance_us");
     // The host-features drivers move time and then send the event, all of them;
     // the machine's drivers do not agree on an order.
-    if dialect == Dialect::Machine && step.contains_key("event") && step.contains_key("advance_ms")
-    {
+    if dialect == Dialect::Machine && step.contains_key("event") && moves_time {
         found.push(
             path,
             "event-and-time",
@@ -2050,6 +2082,11 @@ mod tests {
                 "`restore` is `true`, or left out",
             ),
             (step(json!({"event": "go", "advance_ms": 5})), "not both"),
+            (step(json!({"event": "go", "advance_us": 5})), "not both"),
+            (
+                step(json!({"advance_ms": 1, "advance_us": 1000})),
+                "states its wait once",
+            ),
             (
                 step(json!({"dropped": true})),
                 "`dropped` belongs to a step that sends an event",
@@ -2162,6 +2199,10 @@ mod tests {
                 "a whole number of milliseconds",
             ),
             (
+                step(json!({"advance_us": 0.5})),
+                "a whole number of microseconds",
+            ),
+            (
                 json!({"machine": "m", "steps": [{"expect": {"configuration": "idle"}}]}),
                 "an array of state ids",
             ),
@@ -2217,7 +2258,9 @@ mod tests {
             "machine": "static_host_kv",
             "steps": [
                 {"host": {"quota": 2}, "advance_ms": 5, "event": "put", "data": {"k": "a"},
-                 "expect": {"state": "idle", "host_invokes": [], "host_state": {"store": {}}}}
+                 "expect": {"state": "idle", "host_invokes": [], "host_state": {"store": {}}}},
+                {"advance_us": 5000, "event": "put", "data": {"k": "b"},
+                 "expect": {"state": "idle"}}
             ]
         });
         assert_eq!(Dialect::of(&fits), Dialect::HostFeatures);
@@ -2236,6 +2279,23 @@ mod tests {
         assert!(check(&machine_member)
             .unwrap_err()
             .contains("`expect` carries `sent`"));
+    }
+
+    /// A step states its wait in milliseconds or in microseconds, and once
+    /// (docs/adr/0134): either member alone moves time, and both together are two
+    /// spellings of one wait, refused at the step whatever the two numbers are.
+    #[test]
+    fn a_step_states_its_wait_once_in_either_unit() {
+        let fits = json!({"machine": "m", "steps": [
+            {"advance_ms": 5, "expect": {}},
+            {"advance_us": 5, "expect": {}}
+        ]});
+        assert_eq!(problems(&fits), Vec::new());
+        let twice = json!({"machine": "m", "steps": [
+            {"advance_ms": 5, "advance_us": 5000, "expect": {}}
+        ]});
+        assert_eq!(codes(&twice), vec!["time-in-two-units"]);
+        assert_eq!(problems(&twice)[0].path, "/steps/0");
     }
 
     /// A scenario run with no router (docs/adr/0046) is refused only what it could
@@ -2346,6 +2406,7 @@ mod tests {
             json!({"steps": [{"expect": {}}]}),
             json!({"machine": 3, "steps": [{"expect": {}}]}),
             json!({"machine": "m", "steps": []}),
+            json!({"machine": "m", "steps": [{"advance_ms": 1, "advance_us": 1, "expect": {}}]}),
             json!({"machine": "m", "steps": [{"event": "go", "advance_ms": 1, "expect": {}}]}),
             json!({"machine": "m", "steps": [{"data": {}, "expect": {}}]}),
             json!({"machine": "m", "steps": [{"event": "e", "invoke": "c", "dropped": true, "expect": {}}]}),

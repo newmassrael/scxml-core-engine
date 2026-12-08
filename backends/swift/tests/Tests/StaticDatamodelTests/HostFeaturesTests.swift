@@ -354,9 +354,14 @@ private func replayHost<Policy: StatePolicy>(
         if case .object(let directives)? = step.member("host") {
             rig.apply(directives, at: sourceLocation)
         }
-        if case .number(let text)? = step.member("advance_ms"), let ms = Int64(text) {
-            engine.advanceTimeMs(ms)
+        switch stepWait(step) {
+        case .unmoved:
+            break
+        case .microseconds(let us):
+            engine.advanceTimeUs(us)
             engine.tick()
+        case .statedTwice:
+            fail("\(label): the step states its wait twice, as `advance_ms` and as `advance_us`", sourceLocation)
         }
         if case .text(let event)? = step.member("event") {
             guard engine.resolveEventByName(event) != nil else {

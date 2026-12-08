@@ -45,6 +45,7 @@
 #include "common/SceClock.h"
 #include "core/StatePolicyConcepts.h"
 #include "core/TracePort.h"
+#include "integration/ScenarioBytes.h"
 #include "saved/SavedState.h"
 #include "static/StaticExecutionEngine.h"
 
@@ -233,7 +234,7 @@ public:
     /// refused where it is made.
     ///
     /// The machine runs on a manual clock, so a delayed send waits exactly the time a step
-    /// names (`advance_ms`) and not the time the test happened to take.
+    /// names (`advance_ms` or `advance_us`) and not the time the test happened to take.
     ///
     /// `inputs` is what the host holds for each input before the machine starts, which
     /// its first turn samples (docs/adr/0172, D2).
@@ -302,9 +303,9 @@ public:
         }
     }
 
-    /// The machine's time moves on by `ms`, and what that made due runs.
-    void advance(std::uint64_t ms) {
-        machine_->advanceTimeMs(ms);
+    /// The machine's time moves on by `us` microseconds, and what that made due runs.
+    void advance(std::uint64_t us) {
+        machine_->advanceTimeUs(us);
     }
 
     /// An event goes in, and the macrostep it starts runs to the end. `data` is the
@@ -445,8 +446,9 @@ template <typename Machine> void replay(const std::string &name, ::SCE::Core::Tr
         if (step.contains("inputs")) {
             machine.give(step["inputs"]);
         }
-        if (step.contains("advance_ms")) {
-            machine.advance(step["advance_ms"].get<std::uint64_t>());
+        // The step's wait, in whichever unit it states it, as its microseconds.
+        if (const auto wait = ::SCE::Tests::Scenario::stepWaitUs(step)) {
+            machine.advance(*wait);
         }
         if (step.contains("event")) {
             const auto event = step["event"].get<std::string>();

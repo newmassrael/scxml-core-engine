@@ -56,6 +56,23 @@ fun parseScenario(text: String): JsonObject = asReplayed(Json.parseToJsonElement
  */
 fun routed(scenario: JsonObject): Boolean = scenario["router"]?.jsonPrimitive?.booleanOrNull != false
 
+/** Why a step that states both `advance_ms` and `advance_us` is refused. */
+private const val WAIT_STATED_TWICE = "the step states its wait twice, as `advance_ms` and as `advance_us`"
+
+/**
+ * The microseconds [step] moves its machine's clock on by, or null for a step that
+ * moves no time: its `advance_us`, or its `advance_ms` a thousand to one, held at
+ * the largest count (docs/adr/0134). A step states its wait once.
+ *
+ * @throws IllegalArgumentException for a step that states both members.
+ */
+fun stepWaitUs(step: JsonObject): Long? {
+    val ms = step["advance_ms"]?.jsonPrimitive?.content?.toLong()
+    val us = step["advance_us"]?.jsonPrimitive?.content?.toLong()
+    require(ms == null || us == null) { WAIT_STATED_TWICE }
+    return us ?: ms?.let { if (it > Long.MAX_VALUE / 1000) Long.MAX_VALUE else it * 1000 }
+}
+
 /**
  * Replay [scenario] against a machine driven by [send] and [tick], read back with
  * [save] after every step, and asked whether it has [ended].
@@ -72,8 +89,9 @@ fun routed(scenario: JsonObject): Boolean = scenario["router"]?.jsonPrimitive?.b
  * - [save] is the machine's saved state, read after every step that does not
  *   end it. [ended] says whether it ended in a top-level `<final>`, and
  *   [donedata] is then the JSON the final's done event carries.
- * - [advance] moves the machine's manual clock on, for a step that names an
- *   `advance_ms`; a machine that runs on no manual clock gives none.
+ * - [advanceUs] moves the machine's manual clock on by the microseconds it is
+ *   handed, for a step that names an `advance_ms` or an `advance_us`
+ *   ([stepWaitUs]); a machine that runs on no manual clock gives none.
  * - [hostCalls], [childHosts] and [sent] read what the machine asked of its own
  *   host, of the hosts its children were given, and what it sent its Mesh peers,
  *   since each was last read, as a scenario writes them ([hostCall],
@@ -99,7 +117,7 @@ fun routed(scenario: JsonObject): Boolean = scenario["router"]?.jsonPrimitive?.b
  *   them. A driver that started its machine before the replay gives none.
  *
  * A step that states what the driver does not record (`host_calls` with no
- * [hostCalls], an `advance_ms` with no [advance], an `invoke` with no
+ * [hostCalls], an `advance_ms` or an `advance_us` with no [advanceUs], an `invoke` with no
  * [children], a `restore` with no [restore], `inputs` with no [inputs]) fails:
  * a step that judged nothing would pass. So does an `invoke` that names no
  * running child, a scenario that states `inputs` to a driver that started its
@@ -123,7 +141,7 @@ fun replay(
     save: () -> SavedState,
     ended: () -> Boolean,
     donedata: () -> String = { "" },
-    advance: ((Long) -> Unit)? = null,
+    advanceUs: ((Long) -> Unit)? = null,
     hostCalls: (() -> List<JsonElement>)? = null,
     childHosts: (() -> List<JsonElement>)? = null,
     sent: (() -> List<JsonElement>)? = null,
@@ -167,15 +185,19 @@ fun replay(
         // A step that moves the machine's time on, for a scenario of a delayed
         // send: the machine runs on a manual clock, so a wait is the one the
         // step names and not the one the caller happened to take.
-        step["advance_ms"]?.jsonPrimitive?.content?.let { ms ->
-            if (advance == null) {
+        if (step["advance_ms"] != null && step["advance_us"] != null) {
+            throw ScenarioMismatch(n, note, WAIT_STATED_TWICE)
+        }
+        val waitUs = stepWaitUs(step)
+        if (waitUs != null) {
+            if (advanceUs == null) {
                 throw ScenarioMismatch(
                     n,
                     note,
                     "this driver advances no manual clock, so it cannot hold a step to a wait",
                 )
             }
-            advance(ms.toLong())
+            advanceUs(waitUs)
         }
         // A step that restores: the driver saves the machine, discards it and
         // restores it from the text before the step's event or time, so a scenario

@@ -1,6 +1,6 @@
 {
   "machine": "static_send_delay",
-  "about": "The `delayexpr` of a <send> is a string computed from the machine's fields when the send runs, and read as the CSS2 time it must be: `wait + 'ms'` over a uint32 holding 100 is 100ms. A step with `advance_ms` moves the machine's time on by that many milliseconds before the machine is read; the margins are wide (nothing is due within a few milliseconds of a step's end) so an engine on a real clock reads the same answer as one on a manual clock. `slow` doubles the wait of the NEXT send, the one armed already keeps the wait it was armed with. `soon` is no CSS2 time and `huge` overflows the uint32, each raises error.execution and the message is not sent at all. Expected values are derived from the document, not observed from a backend.",
+  "about": "The `delayexpr` of a <send> is a string computed from the machine's fields when the send runs, and read as the CSS2 time it must be: `wait + 'ms'` over a uint32 holding 100 is 100ms. A step with `advance_ms` moves the machine's time on by that many milliseconds before the machine is read, and one with `advance_us` by that many microseconds: every engine replays this on a manual clock, and a delay's deadline is its own microseconds after the reading of the turn that armed it, so the last send, armed for 200ms, is still waiting 199999 microseconds later and delivered by the one microsecond after that. `slow` doubles the wait of the NEXT send, the one armed already keeps the wait it was armed with. `soon` is no CSS2 time and `huge` overflows the uint32, each raises error.execution and the message is not sent at all. Expected values are derived from the document, not observed from a backend.",
   "steps": [
     { "note": "nothing has been armed",
       "expect": { "state": "idle", "variables": { "wait": 100, "beats": 0, "refusals": 0 } } },
@@ -47,6 +47,18 @@
 
     { "note": "and that message is not delivered either",
       "advance_ms": 400,
-      "expect": { "variables": { "beats": 2, "refusals": 2 } } }
+      "expect": { "variables": { "beats": 2, "refusals": 2 } } },
+
+    { "note": "armed once more with the wait it holds: 200ms, which is 200000 microseconds",
+      "event": "arm",
+      "expect": { "variables": { "wait": 200, "beats": 2 } } },
+
+    { "note": "one microsecond short of the wait it is not due",
+      "advance_us": 199999,
+      "expect": { "variables": { "beats": 2, "refusals": 2 } } },
+
+    { "note": "the microsecond that completes the wait delivers it, once",
+      "advance_us": 1,
+      "expect": { "variables": { "beats": 3, "refusals": 2 } } }
   ]
 }

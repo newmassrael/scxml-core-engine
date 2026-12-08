@@ -586,8 +586,8 @@ fn replay_scenario<P: StatePolicy>(
         if let Some(directives) = step.get("host") {
             rig.directives(directives);
         }
-        if let Some(ms) = step.get("advance_ms").and_then(Value::as_u64) {
-            engine.advance_time_ms(ms);
+        if let Some(us) = sce_rust_scenarios::step_wait_us(step, &format!("{stem} step {n}")) {
+            engine.advance_time_us(us);
             settle(&mut engine);
         }
         if let Some(event) = step.get("event").and_then(Value::as_str) {

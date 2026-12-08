@@ -688,7 +688,7 @@ protected:
         if (routed) {
             machine->registerChildMeshRouters(children.factory());
         }
-        // The time a step's `advance_ms` moves is this scheduler's logical clock,
+        // The time a step's `advance_ms` or `advance_us` moves is this scheduler's logical clock,
         // not the wall: the scenario says how far time goes, and the delayed sends
         // that fall due in that span are released, with nothing waited out.
         const auto scheduler = makeScheduler(SchedulerMode::MANUAL);
@@ -716,8 +716,8 @@ protected:
             // A step that moves the machine's time on, for a scenario of a delayed
             // send: the scheduler's logical clock moves on by exactly that much and
             // what fell due in the span is delivered, in the order of its deadlines.
-            if (step.contains("advance_ms")) {
-                scheduler->advanceTime(std::chrono::milliseconds(step.at("advance_ms").get<int64_t>()));
+            if (const auto wait = ::SCE::Tests::Scenario::stepWaitUs(step)) {
+                scheduler->advanceTime(std::chrono::microseconds(static_cast<int64_t>(*wait)));
                 eventRaiser->processQueuedEvents();
             }
             if (step.contains("event")) {
@@ -1164,7 +1164,7 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, AnAppendDoesWhatItDec
 // the generated C++ engine runs them on, with the reference host registered on the
 // Interpreter as it is registered there (`SCE::StandardHost::serve`), and each scenario
 // read, its host set and judged by the replay the two engines share
-// (integration/StandardHostScenarioReplay.h). A step's `advance_ms` moves the
+// (integration/StandardHostScenarioReplay.h). A step's `advance_ms` or `advance_us` moves the
 // scheduler's logical clock, which the deadline of a host-run invocation is a moment
 // of, as the generated machine's clock is moved there.
 //
@@ -1229,8 +1229,8 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheStandardHostServes
         eventRaiser->processQueuedEvents();
 
         HostScenario::HostScenarioDriver driver;
-        driver.advance = [&](uint64_t ms) {
-            scheduler->advanceTime(std::chrono::milliseconds(static_cast<int64_t>(ms)));
+        driver.advance = [&](uint64_t us) {
+            scheduler->advanceTime(std::chrono::microseconds(static_cast<int64_t>(us)));
             eventRaiser->processQueuedEvents();
         };
         driver.raise = [&](const std::string &, const std::string &event, const std::string &data) {

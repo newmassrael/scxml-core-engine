@@ -559,7 +559,7 @@ was asked:
 | Member | What it says |
 |---|---|
 | `host` | directives applied before the step: `clock` (`utc_ms`, `monotonic_ms`, `zone_id`, `utc_offset_s`, each optional), `permission` (what the platform says), `user_decision` (what the user would choose if asked: `granted`, `denied`, `none`), `fail` (operation type to the failure code it fails with; an empty object ends them), `quota` (the most keys the store holds), `http` (what the transport answers: `status`, `headers` as name and value pairs, and `body` as text, `body_hex` as bytes or `body_repeat` as a text and a count; or `fail`, a transport failure; or `hold`, which does not answer), `model` (what the scripted provider is like, each member optional: `answers`, the answers it gives, one a start, in order, each `text` or `text_repeat` (a text and a count) with `finish` (`stop` when not written), replacing those not given yet; `constrained`, whether it decodes under a grammar; `name`, what it says answered; `context`, the most tokens a prompt and `max_tokens` may take together; `hold`, true for a provider that does not answer), `cose_keys` (the keys of sections 10 and 12, replacing those configured before: `sign`, a key id to the hexadecimal 32-byte seed of an Ed25519 key; `aead`, a key id to a hexadecimal 32-byte ChaCha20/Poly1305 key; `mac`, a key id to a hexadecimal HMAC-SHA-256 key of any length; `trust`, a trust set's name to the ids of `sign` keys of the same directive, whose public keys it holds; a table not named is empty, and the keys the host generated and derived are kept), `random` (hexadecimal bytes the host's random source gives next, before the operating system's: a draw, a generation, the naming key of the first derivation, a seal's nonce, and the audit log's pseudonymisation key and audit key at their first use take them in the order the host draws, section 13), `audit` (the streams of the audit log, replacing those kept before: `streams`, a stream's name to its `checkpoint_every`, its `retain_days` and, optionally, `personal`, `pseudonymised` or `clear`, section 15) |
-| `advance_ms` | moves the engine's manual clock on, which is how a deadline passes |
+| `advance_ms`, `advance_us` | moves the engine's manual clock on, by milliseconds or by microseconds, which is how a deadline passes; a step states one of them (docs/SCE_ACCEPTED_SUBSET.md §2.18, "A replay scenario"). `static_host_http.json` holds the five-second deadline to its microsecond: `4999999`, then `1` |
 | `event`, `data` | an external event and its payload |
 | `expect.state` | the atomic state the machine is in |
 | `expect.variables` | what the machine published |
@@ -641,7 +641,7 @@ The two C++ drivers read a scenario, set the host and judge it through one repla
 (`tests/integration/StandardHostScenarioReplay.h`); the Interpreter's runs the
 document `sce-codegen lower` makes of the machine, with the reference host registered
 on the `StateMachine` as it is on the generated engine (`SCE::StandardHost::serve`;
-docs/adr/0084, D7), and moves its scheduler's logical clock for `advance_ms`. The
+docs/adr/0084, D7), and moves its scheduler's logical clock for a step's wait. The
 lowering refuses a model's generation by name (docs/adr/0087, section 7.1), so the
 Interpreter's driver holds `static_host_model` and the reference harness
 `static_model_harness` to that refusal instead of replaying them. The Interpreter

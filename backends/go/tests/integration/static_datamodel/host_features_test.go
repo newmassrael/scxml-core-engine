@@ -345,8 +345,18 @@ func replayHostScenario[S interface {
 		if directives, ok := step["host"].(map[string]any); ok {
 			rig.directives(t, directives)
 		}
-		if ms, ok := step["advance_ms"].(float64); ok {
-			engine.AdvanceTimeMs(int64(ms))
+		// A wait in either unit, as the machine's replay reads one (stepWaitUs).
+		wait := func(member string) *int64 {
+			if number, ok := step[member].(float64); ok {
+				whole := int64(number)
+				return &whole
+			}
+			return nil
+		}
+		if us, waits, err := stepWaitUs(wait("advance_ms"), wait("advance_us")); err != nil {
+			t.Fatalf("step %d: %v", n, err)
+		} else if waits {
+			engine.AdvanceTimeUs(us)
 			settle()
 		}
 		if event, ok := step["event"].(string); ok {

@@ -78,7 +78,7 @@ generated machine. The optional ones:
 | Parameter | Give it when the machine | Usually |
 |---|---|---|
 | `donedata` | ends in a top-level `<final>` with `<donedata>` a step states | `{ sm.donedataAtFinal() }` |
-| `advance` | runs on a manual clock a step's `advance_ms` moves | `sm.clock = ManualClock(0)` before `initialize`, then `{ ms -> sm.advanceTimeMs(ms) }` |
+| `advanceUs` | runs on a manual clock a step's `advance_ms` or `advance_us` moves; the replay hands it the step's wait in microseconds, whichever member states it | `sm.clock = ManualClock(0)` before `initialize`, then `{ us -> sm.advanceTimeUs(us) }` |
 | `hostCalls` | performs `<sce:action>`s through a host a step states `host_calls` of | the generated `Recording<Machine>Actions`, each call turned into `hostCall(...)` and cleared |
 | `childHosts` | answers a host for each invoked child | a `ChildHosts`, each child's host made with `open(...)`; pass `childHosts::take` |
 | `sent` | sends to its Mesh peers (`<send target="#name">`) | a `RecordedSends` whose `router` is registered with `registerMeshRouter` before `initialize`; pass `{ sends.take() }` |
@@ -93,8 +93,9 @@ The first step the machine does not hold throws `ScenarioMismatch`, an
 (`what`) and, for a comparison, both sides as JSON (`expected`, `actual`). A test
 framework reports it as a failed assertion; a caller outside one catches it and
 reads the fields. A step that states what the driver does not record (`host_calls`
-with no `hostCalls`, an `advance_ms` with no `advance`) fails too: a step that
-judged nothing would pass.
+with no `hostCalls`, an `advance_ms` or an `advance_us` with no `advanceUs`) fails
+too: a step that judged nothing would pass. So does a step that states its wait in
+both units.
 
 The Rust and Go replays refuse an event name no event of the machine matches
 unless the step says `"dropped": true`. A Kotlin machine does not make that lookup

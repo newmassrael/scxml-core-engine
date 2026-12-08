@@ -147,8 +147,9 @@ fn in_a_frame_of_its_own(row: impl FnOnce()) {
 /// the names.
 ///
 /// A row marked `@ Manual` is replayed on a manual clock at zero, which the
-/// scenario's `advance_ms` steps move on: a scenario of a delayed send waits the
-/// time it names and not the time the replay happened to take. Every other row
+/// scenario's `advance_ms` and `advance_us` steps move on: a scenario of a
+/// delayed send waits the time it names and not the time the replay happened to
+/// take. Every other row
 /// keeps the clock the engine starts on, and that is the point of leaving it
 /// alone: on `wasm32-unknown-unknown` the engine's own default is host-owned
 /// time, and a replay that set a clock for every engine would never use it.
