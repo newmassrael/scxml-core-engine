@@ -2783,6 +2783,15 @@
         "machine": {
           "description": "The machine's name in the deployment, which a condition reads the member by.",
           "type": "string"
+        },
+        "sessions": {
+          "description": "How many sessions of the machine the product holds, where the deployment runs it as a keyed pool or an open machine (docs/adr/0214, the amendment of 2026-12-09, S1); none where the product holds the one session of D6.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [

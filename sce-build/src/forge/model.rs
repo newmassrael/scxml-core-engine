@@ -9620,6 +9620,12 @@ pub struct ExploredMember {
     /// document: the events and the values its environment gives it, and the
     /// most events that arrive at it.
     pub exploration: String,
+    /// How many sessions of the machine the product holds, where the
+    /// deployment runs it as a keyed pool or an open machine (docs/adr/0214,
+    /// the amendment of 2026-12-09, S1); none where the product holds the one
+    /// session of D6.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
 }
