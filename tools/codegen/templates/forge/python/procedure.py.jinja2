@@ -76,10 +76,13 @@ class {{ class_name }}(ProcedureStateMachine):
 
     def __init__(self) -> None:
         super().__init__()
-{# What the document names (a datum, a helper) is held as `v_<snake_case name>`,
-   the attribute a statechart's variable is held as; the attributes and the
-   methods the class and its base name themselves (`_service_handler`,
-   `_done_data`, `_is_final`) are never spelled so (docs/adr/0213, D1 and D5).
+{# What the document names (a datum, a helper, the alias of an import whose
+   unit the procedure holds) is held as `v_<snake_case name>`, the attribute a
+   statechart's variable is held as; the attributes and the methods the class
+   and its base name themselves (`_service_handler`, `_done_data`, `_is_final`)
+   are never spelled so (docs/adr/0213, D1 and D5). A held unit is read by a
+   property named as its alias, written last in the class where the class has
+   nothing of that name (D1 form 3).
    The setter keeps the author's name, which is what a host calls, and so does
    the parameter of `execute`, which a caller may name: one that is `handler`
    or `sm`, the two names the wrapper binds itself, takes one more `_`. #}
@@ -218,6 +221,13 @@ class {{ class_name }}(ProcedureStateMachine):
 {% endfor %}
         return None
 {% endif %}
+{% for r in import_readers %}
+
+    @property
+    def {{ r.name }}(self) -> "{{ r.type }}":
+        """The ``{{ r.name }}`` the document imports, which the procedure holds."""
+        return self.{{ r.member }}
+{% endfor %}
 
 
 # ── Convenience wrapper function ─────────────────────────────────

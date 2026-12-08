@@ -440,7 +440,9 @@ pub struct ImportContext {
     pub include_stmt: String,
     /// Whether this kind is stateful (needs member variable).
     pub is_stateful: bool,
-    /// Language-specific member variable name (e.g., "frame_" for C++).
+    /// The member a procedure or a validator holds the unit of a stateful
+    /// import in: the alias under the variables' prefix
+    /// ([`procedure_member`]), read through [`held_import`].
     pub member_name: String,
     /// Language-specific member type string (may differ from type_name for C++).
     pub member_type: String,
@@ -2155,18 +2157,12 @@ fn resolve_single_import(
     // kind whose model name == file stem — see [`forge_import_identity`]).
     let id = forge_import_identity(&stem, lang, is_stateful, options);
 
-    // Alias-derived instance field name: Cpp / C11 suffix the alias with
-    // `_`; Go exports a PascalCase field; the rest use the bare alias.
-    let member_name = match lang {
-        crate::generator::Language::Cpp | crate::generator::Language::C11 => {
-            format!("{}_", imp.alias)
-        }
-        crate::generator::Language::Go => filters::to_pascal_case(imp.alias.to_string()),
-        crate::generator::Language::Kotlin
-        | crate::generator::Language::Rust
-        | crate::generator::Language::Python
-        | crate::generator::Language::Swift => imp.alias.clone(),
-    };
+    // The instance a procedure or a validator holds for a stateful import is
+    // a member under the variables' prefix, as a procedure's datum is: the
+    // alias is a name the document gives, and no member a template or a
+    // runtime's base declares is spelled in that prefix (docs/adr/0213, D1
+    // form 1, D5 and D10).
+    let member_name = procedure_member(&imp.alias, *lang);
 
     // Go-only per-kind init expression for the procedure's `newPolicy()`
     // constructor. Empty when zero-value init is correct (codec is
@@ -33886,7 +33882,7 @@ fn render_validator(
     // Build the unified expression rename map. Validator host needs the
     // same per-language stateful-import wiring procedure host already
     // installs (`render_procedure_*` mirrors). Without it, the cpp
-    // template declares a `frame_{}` member but the plausibility
+    // template declares a `v_frame{}` member but the plausibility
     // expression references bare `frame.msgId` — undefined symbol at
     // compile time. The C11 template lacks the state struct for
     // stateful imports altogether; that gap is closed below + in
@@ -33894,41 +33890,26 @@ fn render_validator(
     //
     // Layering (mirrors procedure host's `owned_rename_map` build):
     //   1. Stateless imports → qualified-call replacement.
-    //   2. Stateful alias bare-Ident → per-language member access prefix
-    //      (cpp: `frame_`; rust/python: `self.frame`; go: `p.Frame`;
-    //      kotlin/c11: handled implicitly through field/method renames).
+    //   2. Stateful alias bare-Ident → the member the validator holds the
+    //      unit in, through the object that holds it ([`held_import`]).
     //   3. `stateful_import_method_renames` — per-language `alias.method`
     //      collapse for cpp/kotlin/rust/go/python; C11 routes methods
     //      through `expr::ImportLowering` instead and skips this map.
     //   4. `stateful_import_field_renames` — per-language `alias.field`
-    //      collapse for all six backends including C11
-    //      (`_st->frame_.msg_id`).
+    //      collapse for every backend including C11
+    //      (`_st->v_frame.msg_id`).
     //   5. Go: builtin-keyword escapes for input identifiers.
     let mut owned_renames = stateless_import_renames(imports);
-    // Per-language alias bare-Ident rewrite. The rename map's qualified
-    // key collapse handles `alias.field` and `alias.method` separately
-    // through entries 3-4; this entry catches the bare-alias case (e.g.
-    // a future `<sce:plausibility="frame == otherFrame"/>`). Following
-    // the procedure host pattern: cpp inserts `member_name`,
-    // rust/python prefix `self.`, go prefixes `p.`, kotlin's
-    // member_name == alias is identity, C11 has no procedure-style
-    // self-prefix since field/method renames already include the
-    // `_st->` indirection.
-    for imp in imports {
-        if !imp.is_stateful {
-            continue;
-        }
-        let alias_expansion: Option<String> = match lang {
-            Language::Cpp => Some(imp.member_name.clone()),
-            Language::Rust | Language::Python => Some(format!("self.{}", imp.member_name)),
-            Language::Go => Some(format!("{GO_FORGE_RECEIVER}.{}", imp.member_name)),
-            // The member is named as the alias, and a member of the validator's class is
-            // read by its name inside the class's own method.
-            Language::Kotlin | Language::C11 | Language::Swift => None,
-        };
-        if let Some(exp) = alias_expansion {
-            owned_renames.insert(imp.alias.as_str(), exp);
-        }
+    // The rename map's qualified key collapse handles `alias.field` and
+    // `alias.method` through entries 3-4; this entry is the alias read on
+    // its own. The member is not spelled as the alias on any backend, and
+    // `validate` takes the document's inputs under the names the document
+    // gave them, so every backend reads the member through its holder.
+    for imp in imports.iter().filter(|imp| imp.is_stateful) {
+        owned_renames.insert(
+            imp.alias.as_str(),
+            held_import(imp, lang, Some(GO_FORGE_RECEIVER)),
+        );
     }
     let validator_method_renames =
         stateful_import_method_renames(imports, &lang, Some(GO_FORGE_RECEIVER));
@@ -33977,7 +33958,7 @@ fn render_validator(
             };
             expr::ImportLowering {
                 alias: imp.alias.clone(),
-                prepended_arg: format!("&_st->{}", imp.member_name),
+                prepended_arg: format!("&{}", held_import(imp, Language::C11, None)),
                 methods,
             }
         })
@@ -34045,8 +34026,37 @@ fn render_validator(
         .map(|f| l.local_id(&f.id))
         .collect();
 
+    // A reader for each unit a Rust, a Python or a Go validator holds, where
+    // the type has nothing of the reader's name
+    // ([`readers_of_held_imports`]).
+    let import_readers = match lang {
+        Language::Rust => readers_of_held_imports(imports, |alias| {
+            (!RUST_VALIDATOR_FUNCTIONS.contains(&alias)).then(|| alias.to_string())
+        }),
+        Language::Go => readers_of_held_imports(imports, go_validator_reader),
+        Language::Python => {
+            let built: Vec<String> = rv
+                .rocs
+                .iter()
+                .map(|roc| l.prev_name(&roc.id))
+                .chain(
+                    imports
+                        .iter()
+                        .filter(|imp| imp.is_stateful)
+                        .map(|imp| imp.member_name.clone()),
+                )
+                .collect();
+            readers_of_held_imports(imports, |alias| {
+                (!python_class_has(alias, PYTHON_VALIDATOR_PUBLIC_METHODS, &built))
+                    .then(|| alias.to_string())
+            })
+        }
+        Language::Cpp | Language::Kotlin | Language::C11 | Language::Swift => Vec::new(),
+    };
+
     let mut ctx = l.base_context(&m.name);
     ctx.insert("params".into(), params.into());
+    ctx.insert("import_readers".into(), serde_json::json!(import_readers));
     ctx.insert("prev_vars".into(), serde_json::json!(prev_vars));
     ctx.insert("range_rules".into(), serde_json::json!(range_rules));
     ctx.insert("roc_rules".into(), serde_json::json!(roc_rules));
@@ -34068,7 +34078,7 @@ fn render_validator(
     //   - ROC fields exist (`prev_vars` non-empty), or
     //   - any cross-file stateful import is present (codec/filter/...) —
     //     those need a `_st->{member}` slot in the state struct so the
-    //     rename map's `_st->frame_.msg_id` expansion resolves and so the
+    //     rename map's `_st->v_frame.msg_id` expansion resolves and so the
     //     C11 ImportLowering can prepend `&_st->{member}` for method calls.
     if matches!(lang, Language::C11) {
         let snake = filters::to_snake_case(m.name.clone());
@@ -41554,14 +41564,18 @@ fn render_procedure_cpp(
             )
         })
         .collect();
-    // Add import alias renames: `frame` → `frame_` for C++ member access
+    // An alias read on its own is the member the class holds the unit in:
+    // `frame` → `this->v_frame` ([`held_import`]).
     for imp in imports {
         if imp.is_stateful {
-            owned_rename_map.insert(&imp.alias, imp.member_name.clone());
+            owned_rename_map.insert(
+                &imp.alias,
+                held_import(imp, crate::generator::Language::Cpp, None),
+            );
         }
     }
     // Method-level rename entries for stateful imports: `frame.encode` →
-    // `frame_.encode` (C++). Site-owned Vec keeps the qualified keys alive so
+    // `this->v_frame.encode_to_vec` (C++). Site-owned Vec keeps the qualified keys alive so
     // the `HashMap<&str, String>` can borrow them. See
     // `stateful_import_method_renames` for the rationale.
     let cpp_method_renames =
@@ -42034,9 +42048,17 @@ fn render_procedure_c_l2(
             ),
         );
     }
+    // An alias read on its own is the member the state struct holds the
+    // unit in ([`held_import`]).
+    for imp in imports.iter().filter(|imp| imp.is_stateful) {
+        owned_rename.insert(
+            imp.alias.as_str(),
+            held_import(imp, crate::generator::Language::C11, None),
+        );
+    }
     // Cross-file stateful-import field renames: `frame.msgId` →
-    // `_st->frame_.msg_id`. The matching method-call rewrite (e.g.
-    // `frame.encode()` → `codec_simple_frame_encode(&_st->frame_)`) flows
+    // `_st->v_frame.msg_id`. The matching method-call rewrite (e.g.
+    // `frame.encode()` → `codec_simple_frame_encode(&_st->v_frame)`) flows
     // through the C11 AST lowering, not this rename map — see
     // `stateful_import_method_renames` for the rationale.
     let import_field_renames =
@@ -42109,7 +42131,10 @@ fn render_procedure_c_l2(
             };
             expr::ImportLowering {
                 alias: imp.alias.clone(),
-                prepended_arg: format!("&_st->{}", imp.member_name),
+                prepended_arg: format!(
+                    "&{}",
+                    held_import(imp, crate::generator::Language::C11, None)
+                ),
                 methods,
             }
         })
@@ -42398,6 +42423,37 @@ fn stateless_import_renames(imports: &[ImportContext]) -> std::collections::Hash
         .collect()
 }
 
+/// How generated code of `language` reads the unit a procedure or a validator
+/// holds for the stateful import `imp`: its member
+/// ([`ImportContext::member_name`]) through the object that holds it.
+///
+/// The member is under the variables' prefix, which no member, parameter or
+/// local of a procedure's template is in. A validator's `validate` takes the
+/// document's inputs under the names the document gave them, and `vFrame` or
+/// `v_frame` is a name an input can have: read bare, the member would be the
+/// parameter on the backends whose methods read a member without its holder
+/// (C++, Kotlin, Swift). So every backend names the holder, and one function
+/// spells it for the alias read alone, its methods, its fields and a rebuild.
+///
+/// `go_receiver` is the name a Go method writes its receiver with where that
+/// is not a procedure's `p` (a validator's, [`GO_FORGE_RECEIVER`]); `None` is
+/// a procedure's, and no other language reads it.
+fn held_import(
+    imp: &ImportContext,
+    language: crate::generator::Language,
+    go_receiver: Option<&str>,
+) -> String {
+    use crate::generator::Language;
+    let member = &imp.member_name;
+    match language {
+        Language::Cpp => format!("this->{member}"),
+        Language::Kotlin => format!("this.{member}"),
+        Language::Rust | Language::Python | Language::Swift => format!("self.{member}"),
+        Language::Go => format!("{}.{member}", go_receiver.unwrap_or(GO_PROCEDURE_RECEIVER)),
+        Language::C11 => format!("_st->{member}"),
+    }
+}
+
 /// Compute method-level rename entries for every stateful import, so the
 /// expression rename pass can collapse `alias.method` Member nodes into a
 /// target-language-native call fragment.
@@ -42460,15 +42516,12 @@ fn stateful_import_method_renames(
             // method renames here, which is the correct signal.
             _ => &[],
         };
+        // The member through the object that holds it, as every backend
+        // reads it ([`held_import`]); the method is spelled as the unit
+        // of the imported kind spells it on that backend.
+        let held = held_import(imp, *language, Some(go_receiver));
         for method in methods {
             let qualified_key = format!("{}.{}", imp.alias, method);
-            // Per-language expansions mirror the member-access prefix
-            // each procedure template actually emits:
-            //   C++      `{member}_.method()`        no `this->`
-            //   Kotlin   `{member}.method()`         no prefix
-            //   Rust     `self.{member}.method()`    `self.`
-            //   Go       `p.{Member}.Method()`       `p.`, PascalCase
-            //   Python   `self.{member}.method()`    `self.`
             let expansion = match language {
                 generator::Language::Cpp => {
                     // RFC §synth-5-B item B1: Cpp codec's `encode` is the sink-based
@@ -42481,7 +42534,7 @@ fn stateful_import_method_renames(
                     } else {
                         method
                     };
-                    format!("{}.{}", imp.member_name, target_method)
+                    format!("{held}.{target_method}")
                 }
                 generator::Language::Kotlin => {
                     // RFC §synth-5-B item B1: Kotlin codec's `encode` is the
@@ -42492,7 +42545,7 @@ fn stateful_import_method_renames(
                     } else {
                         method
                     };
-                    format!("{}.{}", imp.member_name, target_method)
+                    format!("{held}.{target_method}")
                 }
                 generator::Language::Rust => {
                     // RFC §synth-5-B item B1: Rust codec's `encode` is the sink-based
@@ -42504,7 +42557,7 @@ fn stateful_import_method_renames(
                     } else {
                         method
                     };
-                    format!("self.{}.{}", imp.member_name, target_method)
+                    format!("{held}.{target_method}")
                 }
                 generator::Language::Python => {
                     // RFC §synth-5-B item B1: Python codec's `encode` is the
@@ -42515,7 +42568,7 @@ fn stateful_import_method_renames(
                     } else {
                         method
                     };
-                    format!("self.{}.{}", imp.member_name, target_method)
+                    format!("{held}.{target_method}")
                 }
                 generator::Language::Go => {
                     // RFC §synth-5-B item B1: Go codec's `Encode` is the sink-
@@ -42526,7 +42579,7 @@ fn stateful_import_method_renames(
                     } else {
                         filters::to_pascal_case(method.to_string())
                     };
-                    format!("{go_receiver}.{}.{}", imp.member_name, target_method)
+                    format!("{held}.{target_method}")
                 }
                 // C11 cannot express method-call lowering through a
                 // string rename: the kind's emit shape is a free
@@ -42542,15 +42595,14 @@ fn stateful_import_method_renames(
                 // stale entries that would silently shadow a future
                 // bare-Member usage (e.g. taking a method's address).
                 generator::Language::C11 => continue,
-                // A member of the validator's class, called by its name inside the class's
-                // own method; the unit of a filter names its method as the document does. A
-                // codec's `encode` writes into a sink and can refuse, so the class has a method
-                // of its own that answers the bytes, or none ([`swift_encode_helper`]).
+                // The unit of a filter names its method as the document does. A codec's
+                // `encode` writes into a sink and can refuse, so the class has a method of
+                // its own that answers the bytes, or none ([`swift_encode_helper`]).
                 generator::Language::Swift => {
                     if *method == "encode" {
-                        swift_encode_helper(&imp.member_name)
+                        swift_encode_helper(&imp.alias)
                     } else {
-                        format!("{}.{method}", imp.member_name)
+                        format!("{held}.{method}")
                     }
                 }
             };
@@ -42583,6 +42635,7 @@ fn stateful_import_field_renames(
         if !imp.is_stateful {
             continue;
         }
+        let held = held_import(imp, *language, Some(go_receiver));
         for (qualified_key, _) in &imp.member_field_types {
             // qualified_key is already `"alias.field"` (see lib.rs enrichment).
             // Extract the bare field name for per-language case conversion.
@@ -42600,21 +42653,20 @@ fn stateful_import_field_renames(
                 // is no member a reader names (`validate_and_enrich_imports`).
                 generator::Language::Cpp => match &imp.printed {
                     Some(printed) => {
-                        let Some(read) =
-                            printed.cpp_read(&imp.member_name, cpp_namespace_of(imp), field)
+                        let Some(read) = printed.cpp_read(&held, cpp_namespace_of(imp), field)
                         else {
                             continue;
                         };
                         read
                     }
-                    None => format!("{}.{}", imp.member_name, field),
+                    None => format!("{held}.{field}"),
                 },
                 generator::Language::Kotlin => {
-                    format!("{}.{}", imp.member_name, field)
+                    format!("{held}.{field}")
                 }
                 generator::Language::Rust => {
                     let snake_field = filters::to_snake_case(field.to_string());
-                    format!("self.{}.{}", imp.member_name, snake_field)
+                    format!("{held}.{snake_field}")
                 }
                 // A codec the Go printer prints presents each element through
                 // its method (docs/adr/0081 step 4), a byte string or a text
@@ -42624,37 +42676,29 @@ fn stateful_import_field_renames(
                 // ([`rebuilt_element_assign`]), not this read. A field no
                 // reader is answered is no member a reader names
                 // (`validate_and_enrich_imports`).
-                generator::Language::Go => {
-                    let held = format!("{go_receiver}.{}", imp.member_name);
-                    match &imp.printed {
-                        Some(printed) => {
-                            let Some(read) = printed.go_read(&held, field) else {
-                                continue;
-                            };
-                            read
-                        }
-                        None => format!("{held}.{}", filters::to_pascal_case(field.to_string())),
+                generator::Language::Go => match &imp.printed {
+                    Some(printed) => {
+                        let Some(read) = printed.go_read(&held, field) else {
+                            continue;
+                        };
+                        read
                     }
-                }
+                    None => format!("{held}.{}", filters::to_pascal_case(field.to_string())),
+                },
                 generator::Language::Python => {
                     let snake_field = filters::to_snake_case(field.to_string());
-                    format!("self.{}.{}", imp.member_name, snake_field)
+                    format!("{held}.{snake_field}")
                 }
                 // C11 dereferences the procedure's by-value codec member
                 // through the state-struct pointer (`_st->{member}`), and
                 // codec field ids are snake_cased at codec emit time
                 // (`LangCtx::codec_field_id` for C11) so the LHS spelling
-                // here must match (`msgId` → `msg_id`). This mirrors the
-                // Rust/Python field-rename arms, just with the
-                // pointer-deref prefix swapped in for the value-receiver
-                // form they use.
+                // here must match (`msgId` → `msg_id`).
                 generator::Language::C11 => {
                     let snake_field = filters::to_snake_case(field.to_string());
-                    format!("_st->{}.{}", imp.member_name, snake_field)
+                    format!("{held}.{snake_field}")
                 }
-                // A member of the validator's class, read by its name inside the class's own
-                // method, as Kotlin reads one.
-                generator::Language::Swift => format!("{}.{}", imp.member_name, field),
+                generator::Language::Swift => format!("{held}.{field}"),
             };
             out.push((qualified_key.clone(), expansion));
         }
@@ -43220,7 +43264,7 @@ fn rebuilt_element_assign(
         return Ok(None);
     }
     let rebuilt = if let ExprTarget::Go = target {
-        let held = format!("{GO_PROCEDURE_RECEIVER}.{}", imp.member_name);
+        let held = held_import(imp, crate::generator::Language::Go, None);
         // `package.Codec` is made by `package.MakeCodec`, its bounds named
         // in `package` after `Codec`.
         let (package, codec) = match imp.member_type.rsplit_once('.') {
@@ -43235,9 +43279,10 @@ fn rebuilt_element_assign(
             .go_rebuilt(&held, &make, package, codec, element, value)
             .map(|rebuilt| (held, rebuilt))
     } else {
+        let held = held_import(imp, crate::generator::Language::Cpp, None);
         printed
-            .cpp_rebuilt(&imp.member_name, &imp.member_type, element, value)
-            .map(|rebuilt| (imp.member_name.clone(), rebuilt))
+            .cpp_rebuilt(&held, &imp.member_type, element, value)
+            .map(|rebuilt| (held, rebuilt))
     };
     match rebuilt {
         Ok((held_in, rebuilt)) => Ok(Some(RebuiltAssign {
@@ -43664,6 +43709,14 @@ fn render_procedure_kotlin(
     let mut owned_rename: std::collections::HashMap<&str, String> =
         std::collections::HashMap::from([("_event.data", "pendingEventData".to_string())]);
     owned_rename.extend(member_renames.iter().map(|(k, v)| (*k, v.clone())));
+    // An alias read on its own is the property the class holds the unit in
+    // ([`held_import`]).
+    for imp in imports.iter().filter(|imp| imp.is_stateful) {
+        owned_rename.insert(
+            imp.alias.as_str(),
+            held_import(imp, generator::Language::Kotlin, None),
+        );
+    }
     let kotlin_method_renames =
         stateful_import_method_renames(imports, &generator::Language::Kotlin, None);
     for (k, v) in &kotlin_method_renames {
@@ -43759,27 +43812,6 @@ pub(crate) fn swift_procedure_case(pascal: &str) -> String {
     }
 }
 
-/// The members a generated procedure class has besides the ones an author names: those the
-/// runtime's `ProcedureStateMachine` requires and the class declares. An import the class holds
-/// under its alias would be a second declaration of one of them, which Swift does not take. A
-/// variable or a helper is held under the variables' prefix ([`procedure_member`]) and meets
-/// none.
-const SWIFT_PROCEDURE_MEMBERS: &[&str] = &[
-    "serviceHandler",
-    "doneData",
-    "pendingEventData",
-    "initialState",
-    "isFinal",
-    "finalStateName",
-    "executeEntryActions",
-    "processTransition",
-    "executeTransitionActions",
-    "runToCompletion",
-    "execute",
-    "maxIterations",
-    "init",
-];
-
 /// What of the procedure `m`, whose imports are `imports`, the Swift backend does not lower
 /// yet, described for a refusal by name (`generate/unsupported-feature`); `None` for one it
 /// writes.
@@ -43789,10 +43821,11 @@ const SWIFT_PROCEDURE_MEMBERS: &[&str] = &[
 /// member the class would hold, and another kind is not a function a procedure calls; each is
 /// named. A state or an event is a case of an enumeration nested in the class, so a name Swift
 /// reserves is refused and not escaped, and two events that become one case are refused and not
-/// merged (two states that do are refused when the document is validated). A variable or a helper
-/// is a property of the class under the spelling of [`procedure_member`], which no member the
-/// class has for itself takes, and two of them that would be one property or share a setter are
-/// refused when the document is validated ([`crate::name_folds`]).
+/// merged (two states that do are refused when the document is validated). A variable, a helper
+/// or the unit of an import the class holds is a property of the class under the spelling of
+/// [`procedure_member`], which no member the class has for itself takes, and two of them that
+/// would be one property or share a setter are refused when the document is validated
+/// ([`crate::name_folds`]).
 pub(crate) fn swift_procedure_unlowered(
     m: &ProcedureModel,
     imports: &[ImportContext],
@@ -43868,26 +43901,6 @@ pub(crate) fn swift_procedure_unlowered(
             events.insert(case, event.to_string());
         }
     }
-
-    // An import the class holds is a property beside the variables, so its alias is no name the
-    // class has for a member or holds a variable in.
-    let taken: Vec<String> = m
-        .inputs
-        .iter()
-        .map(|f| f.id.as_str())
-        .chain(m.internals.iter().map(|f| f.id.as_str()))
-        .chain(m.helpers.iter().map(|h| h.name.as_str()))
-        .map(|name| procedure_member(name, Language::Swift))
-        .collect();
-    for import in imports.iter().filter(|import| import.is_stateful) {
-        let alias = swift_local_spelling(&import.member_name);
-        if SWIFT_PROCEDURE_MEMBERS.contains(&alias.as_str()) || taken.contains(&alias) {
-            return Some(format!(
-                "the <sce:import as=\"{}\">, named for a variable, a helper or a member the class has",
-                import.alias
-            ));
-        }
-    }
     None
 }
 
@@ -43906,8 +43919,12 @@ fn swift_procedure_refusal(m: &ProcedureModel, construct: &str) -> String {
 /// A Swift codec's `encode(into:)` writes into a sink and throws, which an expression cannot do,
 /// so the procedure wraps it once (`SceForgeRuntime.encodeToBytes`); the answer is an optional
 /// payload, which the service request already takes, so a refusal sends no payload.
-fn swift_encode_helper(member: &str) -> String {
-    format!("sceEncode{}", filters::to_pascal_case(member.to_string()))
+///
+/// Named from the alias, which ends it, behind a half no property of the class begins with (a
+/// datum, a helper or a held unit is `v<Pascal>`): the method of one import is not the method of
+/// another, and is no member a document names.
+fn swift_encode_helper(alias: &str) -> String {
+    format!("sceEncode{}", filters::to_pascal_case(alias.to_string()))
 }
 
 /// A procedure as a Swift class that adopts the runtime's `ProcedureStateMachine`: the states
@@ -43991,8 +44008,8 @@ fn render_procedure_swift(
     // `_event.data` is the property the runtime protocol holds, a variable and a helper are the
     // properties that hold them ([`procedure_member`]), and the alias of an imported function is
     // the call its unit spells.
-    // A held unit is read by its alias: the method a filter or a codec is called by, and the field of
-    // a codec a procedure sets, are members of the class, written as the member is.
+    // A held unit is the property that holds it ([`held_import`]): the method a filter or a codec
+    // is called by, and the field of a codec a procedure sets, are read through that property.
     let method_renames = stateful_import_method_renames(imports, &generator::Language::Swift, None);
     let field_renames = stateful_import_field_renames(imports, &generator::Language::Swift, None);
     let mut owned_rename: std::collections::HashMap<&str, String> =
@@ -44004,6 +44021,12 @@ fn render_procedure_swift(
         owned_rename.insert(h.name.as_str(), procedure_member(&h.name, Language::Swift));
     }
     owned_rename.extend(stateless_import_renames(imports));
+    for import in imports.iter().filter(|import| import.is_stateful) {
+        owned_rename.insert(
+            import.alias.as_str(),
+            held_import(import, Language::Swift, None),
+        );
+    }
     for (key, expansion) in method_renames.iter().chain(&field_renames) {
         owned_rename.insert(key.as_str(), expansion.clone());
     }
@@ -44048,12 +44071,12 @@ fn render_procedure_swift(
         .map(|import| {
             let codec = import.kind == "codec";
             serde_json::json!({
-                "name": swift_local_spelling(&import.member_name),
+                "name": import.member_name,
                 "type": import.member_type,
                 // A filter is a class and is shared by whoever holds it; a codec is a value the
                 // procedure sets the fields of.
                 "mutable": codec,
-                "encode_helper": codec.then(|| swift_encode_helper(&import.member_name)),
+                "encode_helper": codec.then(|| swift_encode_helper(&import.alias)),
             })
         })
         .collect();
@@ -44116,11 +44139,14 @@ fn render_procedure_rust(
             )
         })
         .collect();
-    // Add import alias renames: `frame` → `self.frame` for Rust member access
+    // Add import alias renames: `frame` → `self.v_frame` for Rust member access
     let mut owned_rename_with_event = owned_rename;
     for imp in imports {
         if imp.is_stateful {
-            owned_rename_with_event.insert(&imp.alias, format!("self.{}", imp.member_name));
+            owned_rename_with_event.insert(
+                &imp.alias,
+                held_import(imp, generator::Language::Rust, None),
+            );
         }
     }
     owned_rename_with_event.insert("_event.data", "self.pending_event_data".to_string());
@@ -44288,7 +44314,10 @@ fn render_procedure_rust(
     // Add import alias renames to payload map
     for imp in imports {
         if imp.is_stateful {
-            owned_payload_rename.insert(&imp.alias, format!("self.{}", imp.member_name));
+            owned_payload_rename.insert(
+                &imp.alias,
+                held_import(imp, generator::Language::Rust, None),
+            );
         }
     }
     // Method-level rename entries for stateful imports (same Rust expansion
@@ -44344,6 +44373,20 @@ fn render_procedure_rust(
 
     // Cross-file imports
     let (has_imports, all_imports, stateful_imports) = build_template_imports(imports);
+    // A reader for each unit the struct holds, where the struct has no
+    // function of the alias's name: its own, or a setter the document names.
+    let setters: Vec<String> = m
+        .inputs
+        .iter()
+        .map(|f| &f.id)
+        .chain(m.helpers.iter().map(|h| &h.name))
+        .map(|name| format!("set_{}", filters::to_snake_case(name.clone())))
+        .collect();
+    let import_readers = readers_of_held_imports(imports, |alias| {
+        let taken = RUST_PROCEDURE_FUNCTIONS.contains(&alias)
+            || setters.iter().any(|setter| setter == alias);
+        (!taken).then(|| alias.to_string())
+    });
 
     let ctx = minijinja::context! {
         struct_name => &pascal,
@@ -44372,6 +44415,7 @@ fn render_procedure_rust(
         has_imports => has_imports,
         imports => stateful_imports,
         all_imports => all_imports,
+        import_readers => minijinja::Value::from_serialize(&import_readers),
     };
 
     Ok(tmpl.render(ctx).map_err(generator::render_error)?)
@@ -44413,19 +44457,20 @@ fn render_procedure_go(
             )
         })
         .collect();
-    // Add import alias renames: `frame` → `p.Frame` for Go struct field access
+    // Add import alias renames: `frame` → `p.vFrame` for Go struct field access
     let mut owned_rename_with_event = owned_rename;
     for imp in imports {
         if imp.is_stateful {
-            owned_rename_with_event.insert(&imp.alias, format!("p.{}", imp.member_name));
+            owned_rename_with_event
+                .insert(&imp.alias, held_import(imp, generator::Language::Go, None));
         }
     }
     owned_rename_with_event.insert("_event.data", "p.pendingEventData".to_string());
     // Method-level rename entries for stateful imports. Go is the only
     // language whose codec methods are PascalCase exports (`Encode` /
     // `Decode`), so this is the load-bearing consumer for the helper: the
-    // existing byte golden `p.Frame.encode()` fails to compile and must
-    // become `p.Frame.Encode()`.
+    // spelling `p.vFrame.encode()` fails to compile and must be
+    // `p.vFrame.EncodeToBytes()`.
     let go_method_renames = stateful_import_method_renames(imports, &generator::Language::Go, None);
     for (k, v) in &go_method_renames {
         owned_rename_with_event.insert(k.as_str(), v.clone());
@@ -44663,11 +44708,14 @@ fn render_procedure_python(
             )
         })
         .collect();
-    // Add import alias renames: `frame` → `self.frame` for Python member access
+    // Add import alias renames: `frame` → `self.v_frame` for Python member access
     let mut owned_rename_with_event = owned_rename;
     for imp in imports {
         if imp.is_stateful {
-            owned_rename_with_event.insert(&imp.alias, format!("self.{}", imp.member_name));
+            owned_rename_with_event.insert(
+                &imp.alias,
+                held_import(imp, generator::Language::Python, None),
+            );
         }
     }
     owned_rename_with_event.insert("_event.data", "self._pending_event_data".to_string());
@@ -44821,6 +44869,34 @@ fn render_procedure_python(
 
     // Cross-file imports
     let (has_imports, all_imports, stateful_imports) = build_template_imports(imports);
+    // A reader for each unit the class holds, where the class has nothing
+    // of the alias's name: an attribute a datum, a helper or a unit is held
+    // in, or a setter the document names.
+    let built: Vec<String> = m
+        .inputs
+        .iter()
+        .map(|f| &f.id)
+        .chain(m.internals.iter().map(|f| &f.id))
+        .chain(m.helpers.iter().map(|h| &h.name))
+        .map(|name| procedure_member(name, crate::generator::Language::Python))
+        .chain(
+            imports
+                .iter()
+                .filter(|imp| imp.is_stateful)
+                .map(|imp| imp.member_name.clone()),
+        )
+        .chain(
+            m.inputs
+                .iter()
+                .map(|f| &f.id)
+                .chain(m.helpers.iter().map(|h| &h.name))
+                .map(|name| format!("set_{}", filters::to_snake_case(name.clone()))),
+        )
+        .collect();
+    let import_readers = readers_of_held_imports(imports, |alias| {
+        (!python_class_has(alias, PYTHON_PROCEDURE_PUBLIC_METHODS, &built))
+            .then(|| alias.to_string())
+    });
 
     let ctx = minijinja::context! {
         class_name => &pascal,
@@ -44841,6 +44917,7 @@ fn render_procedure_python(
         has_imports => has_imports,
         imports => stateful_imports,
         all_imports => all_imports,
+        import_readers => minijinja::Value::from_serialize(&import_readers),
     };
 
     Ok(tmpl.render(ctx).map_err(generator::render_error)?)
@@ -54457,7 +54534,7 @@ pub const CPP_RESERVED_NAMES: &[&str] = &[
 /// [`CPP_RESERVED_NAMES`], one under the generator's own prefix (`sce_failure_`,
 /// `sce_keys`; `SCE_FORGE_…_H`, an include guard, which a macro of that name
 /// would expand), or one that already ends in `_`, the spelling of a member of a
-/// generated class (`alarm_`, `smoother_`, `impl_`).
+/// generated class (`alarm_`, `prevSpeed_`, `impl_`).
 ///
 /// One function for the declaration, every read and every call, and a SHIFT like
 /// the other backends': a name whose stem (the name without its trailing
@@ -54670,6 +54747,107 @@ pub fn procedure_wrapper_param(id: &str, language: crate::generator::Language) -
         Language::Kotlin => Some(kotlin_procedure_wrapper_param(id)),
         Language::Rust | Language::Cpp | Language::C11 | Language::Go | Language::Swift => None,
     }
+}
+
+/// The functions a generated Rust procedure has besides the setters its
+/// document's inputs and helpers name: those of its own `impl`, of `Default`
+/// and of the runtime's `ProcedurePolicy`. No reader of a held import is
+/// written under one of these names ([`readers_of_held_imports`]). Read off
+/// the template by `a_reader_is_withheld_for_every_function_a_unit_has`.
+pub const RUST_PROCEDURE_FUNCTIONS: &[&str] = &[
+    "default",
+    "done_data",
+    "execute_entry_actions",
+    "execute_transition_actions",
+    "final_state_name",
+    "initial_state",
+    "is_final",
+    "new",
+    "none_event",
+    "process_transition",
+    "run_to_completion",
+    "set_pending_event_data",
+    "set_service_handler",
+];
+
+/// The functions a generated Rust validator has, as
+/// [`RUST_PROCEDURE_FUNCTIONS`] are a procedure's; read off the template by
+/// the same test.
+pub const RUST_VALIDATOR_FUNCTIONS: &[&str] = &["default", "new", "validate"];
+
+/// The methods a generated Python procedure class has that do not begin with
+/// `_`, besides the setters its document names: those of the runtime's
+/// `ProcedureStateMachine`. Compared with the base class by
+/// `the_names_a_generated_procedure_keeps_for_itself_are_the_ones_its_output_shows`.
+pub const PYTHON_PROCEDURE_PUBLIC_METHODS: &[&str] = &["run_to_completion", "set_service_handler"];
+
+/// The method a generated Python validator class has that does not begin
+/// with `_`; read off the template by
+/// `a_reader_is_withheld_for_every_function_a_unit_has`.
+pub const PYTHON_VALIDATOR_PUBLIC_METHODS: &[&str] = &["validate"];
+
+/// The method a generated Go validator has; read off the template by
+/// `a_reader_is_withheld_for_every_function_a_unit_has`.
+pub const GO_VALIDATOR_METHODS: &[&str] = &["Validate"];
+
+/// The method a host reads the unit `alias` of a generated Go validator by:
+/// the alias in PascalCase, as the exported field was spelled. `None` where
+/// that is the validator's own method, or no exported name (an alias of
+/// underscores and digits alone has no capital to begin with). A field of the
+/// struct begins with no capital (`prev…`, `v…`), so no field has the name.
+fn go_validator_reader(alias: &str) -> Option<String> {
+    let name = filters::to_pascal_case(alias.to_string());
+    let exported = name.starts_with(|first: char| first.is_ascii_uppercase());
+    (exported && !GO_VALIDATOR_METHODS.contains(&name.as_str())).then_some(name)
+}
+
+/// The readers a host reads the units a generated procedure or validator
+/// holds by, on a backend where a host named the unit by its alias while the
+/// member was spelled so: a Rust struct's public field and a Python class's
+/// attribute (as written), and a Go validator's exported field (PascalCase).
+/// The member is under the variables' prefix now, and the reader, named as
+/// the member was, answers it (docs/adr/0213, D1 form 3). `reader` spells it
+/// for an alias, or answers `None` where the type has that name for
+/// something else already: the reader is the host's, and no function of the
+/// type is replaced for it.
+///
+/// Elsewhere a host never named the unit by its alias and no reader is
+/// written: it is a private member (a C++, Kotlin or Swift procedure, a Kotlin
+/// or Swift validator), a field of an unexported type (a Go procedure), a
+/// local of the function that runs the procedure (C11), or a field of a
+/// struct the host declares, which it reads as the member is spelled (a C++
+/// or C11 validator).
+fn readers_of_held_imports(
+    imports: &[ImportContext],
+    reader: impl Fn(&str) -> Option<String>,
+) -> Vec<serde_json::Value> {
+    imports
+        .iter()
+        .filter(|imp| imp.is_stateful)
+        .filter_map(|imp| {
+            let name = reader(&imp.alias)?;
+            Some(serde_json::json!({
+                "alias": imp.alias,
+                "name": name,
+                "member": imp.member_name,
+                "type": imp.member_type,
+            }))
+        })
+        .collect()
+}
+
+/// Whether a generated Python class has the name `alias` for something of its
+/// own, so that a property of that name would replace it: a name that begins
+/// with `_` (every method and attribute the template and the runtime's base
+/// give the class but `public` is spelled so, and so is each `__x__` name of
+/// Python's), one of `public`, one of `built` (the attributes and the setters
+/// spelled from the document's names), or `property`, which the class body
+/// calls to make each reader.
+fn python_class_has(alias: &str, public: &[&str], built: &[String]) -> bool {
+    alias.starts_with('_')
+        || alias == "property"
+        || public.contains(&alias)
+        || built.iter().any(|name| name == alias)
 }
 
 /// W1 symbol-name SSOT for one field of a transform holder's outputs
@@ -60846,7 +61024,7 @@ mod tests {
         let mut import = import_with_enum_qualified("smoother", "");
         import.kind = "filter".to_string();
         import.is_stateful = true;
-        import.member_name = "Smoother".to_string();
+        import.member_name = procedure_member("smoother", generator::Language::Go);
         let renames = stateful_import_method_renames(
             std::slice::from_ref(&import),
             &generator::Language::Go,
@@ -60856,7 +61034,7 @@ mod tests {
             renames,
             vec![(
                 "smoother.update".to_string(),
-                format!("{GO_FORGE_RECEIVER}.Smoother.Update")
+                format!("{GO_FORGE_RECEIVER}.vSmoother.Update")
             )]
         );
         let procedure = stateful_import_method_renames(
@@ -60864,7 +61042,7 @@ mod tests {
             &generator::Language::Go,
             None,
         );
-        assert_eq!(procedure[0].1, "p.Smoother.Update");
+        assert_eq!(procedure[0].1, "p.vSmoother.Update");
     }
 
     // ── looks_like_int ───────────────────────────────────────
@@ -61209,7 +61387,7 @@ mod tests {
         let opts = crate::ForgeCompileOptions::default();
         let ctx = resolve_single_import(&imp, &crate::generator::Language::Cpp, &opts);
         assert!(ctx.is_stateful);
-        assert_eq!(ctx.member_name, "frame_");
+        assert_eq!(ctx.member_name, "v_frame");
         assert_eq!(
             ctx.member_type,
             "::SCE::Generated::SimpleCodec::SimpleCodec"
@@ -61922,12 +62100,16 @@ for src in sys.argv[1:]:
         }
     }
 
-    /// The procedure template of `language`, by the name the tree knows it
-    /// under, and its code: comments and literals blanked, each `{{ … }}` a
-    /// mark no identifier holds (so a name the template only begins or ends
-    /// is read as the half it writes) and each `{% … %}` a space.
-    fn procedure_template_code(language: crate::generator::Language) -> (&'static str, String) {
-        let stem = format!("forge/{}/procedure.", language.forge_template_subdir());
+    /// The template `language` writes a unit of `kind` from (`procedure`,
+    /// `validator`), by the name the tree knows it under, and its code:
+    /// comments and literals blanked, each `{{ … }}` a mark no identifier
+    /// holds (so a name the template only begins or ends is read as the half
+    /// it writes) and each `{% … %}` a space.
+    fn unit_template_code(
+        kind: &str,
+        language: crate::generator::Language,
+    ) -> (&'static str, String) {
+        let stem = format!("forge/{}/{kind}.", language.forge_template_subdir());
         let templates = crate::template_registry::scope_of("");
         let own: Vec<(&'static str, &'static str)> = templates
             .into_iter()
@@ -61936,7 +62118,7 @@ for src in sys.argv[1:]:
         assert_eq!(
             own.len(),
             1,
-            "{language:?} writes a procedure from one template: {:?}",
+            "{language:?} writes a {kind} from one template: {:?}",
             own.iter().map(|(name, _)| *name).collect::<Vec<_>>()
         );
         let (name, text) = own[0];
@@ -61981,7 +62163,7 @@ for src in sys.argv[1:]:
                 ["serviceHandler", "doneData", "sceMachine"],
             ),
         ] {
-            let (template, code) = procedure_template_code(language);
+            let (template, code) = unit_template_code("procedure", language);
             let names: std::collections::BTreeSet<&str> =
                 word.find_iter(&code).map(|name| name.as_str()).collect();
             for name in fixed {
@@ -61990,21 +62172,205 @@ for src in sys.argv[1:]:
                     "{template}: `{name}` was not read off the template: {names:?}"
                 );
             }
-            let snake = procedure_member("a", language) == "v_a";
-            let held: Vec<&&str> = names
-                .iter()
-                .filter(|name| match name.strip_prefix('v') {
-                    Some(rest) if snake => rest.starts_with('_'),
-                    Some(rest) => {
-                        rest.starts_with(|c: char| c.is_ascii_uppercase() || c.is_ascii_digit())
-                    }
-                    None => false,
-                })
-                .collect();
+            let held = names_in_the_variables_prefix(&names, language);
             assert!(
                 held.is_empty(),
                 "{template} names {held:?} in the prefix a document's names are held under"
             );
+        }
+    }
+
+    /// The names of `names` that are spelled as `language` holds a name of the
+    /// document: `v_…` (Rust, C++, C11, Python) or `v` and a capital or a
+    /// digit (Kotlin, Go, Swift).
+    fn names_in_the_variables_prefix<'a>(
+        names: &std::collections::BTreeSet<&'a str>,
+        language: crate::generator::Language,
+    ) -> Vec<&'a str> {
+        let snake = procedure_member("a", language) == "v_a";
+        names
+            .iter()
+            .copied()
+            .filter(|name| match name.strip_prefix('v') {
+                Some(rest) if snake => rest.starts_with('_'),
+                Some(rest) => {
+                    rest.starts_with(|c: char| c.is_ascii_uppercase() || c.is_ascii_digit())
+                }
+                None => false,
+            })
+            .collect()
+    }
+
+    /// docs/adr/0213, D5 and D10: no validator template writes a name of its
+    /// own in the prefix the unit of an import is held under, so the member of
+    /// an alias is never a member, a parameter or a local the template
+    /// declares. Turns red where a template names something in the prefix,
+    /// and where the scan stops reading a template's code.
+    #[test]
+    fn no_validator_template_names_anything_in_the_variables_prefix() {
+        use crate::generator::Language;
+        let word = regex::Regex::new(r"[A-Za-z_][A-Za-z0-9_]*").expect("a fixed pattern");
+        for (language, fixed) in [
+            (Language::Rust, ["validate", "ValidationResult"]),
+            (Language::Cpp, ["validate", "ValidationResult"]),
+            (Language::Kotlin, ["validate", "ValidationResult"]),
+            (Language::Go, ["Validate", "ValidationResult"]),
+            (Language::Python, ["validate", "ValidationResult"]),
+            (Language::C11, ["valid", "_st"]),
+            (Language::Swift, ["validate", "SceForgeRuntime"]),
+        ] {
+            let (template, code) = unit_template_code("validator", language);
+            let names: std::collections::BTreeSet<&str> =
+                word.find_iter(&code).map(|name| name.as_str()).collect();
+            for name in fixed {
+                assert!(
+                    names.contains(name),
+                    "{template}: `{name}` was not read off the template: {names:?}"
+                );
+            }
+            let held = names_in_the_variables_prefix(&names, language);
+            assert!(
+                held.is_empty(),
+                "{template} names {held:?} in the prefix the unit of an import is held under"
+            );
+        }
+    }
+
+    /// docs/adr/0213, D10: the unit of a stateful import is held under the
+    /// spelling a procedure's datum is, on every backend, and read through
+    /// the object that holds it. Turns red where `resolve_single_import`
+    /// spells the member from the alias another way, or where a backend reads
+    /// it without its holder.
+    #[test]
+    fn a_held_import_is_a_member_under_the_prefix_read_through_its_holder() {
+        use crate::generator::Language;
+        let imp = stateful_import();
+        let opts = crate::ForgeCompileOptions::default();
+        for (language, procedure, validator) in [
+            (Language::Rust, "self.v_frame", "self.v_frame"),
+            (Language::Cpp, "this->v_frame", "this->v_frame"),
+            (Language::Kotlin, "this.vFrame", "this.vFrame"),
+            (Language::Go, "p.vFrame", "sceSelf.vFrame"),
+            (Language::Python, "self.v_frame", "self.v_frame"),
+            (Language::C11, "_st->v_frame", "_st->v_frame"),
+            (Language::Swift, "self.vFrame", "self.vFrame"),
+        ] {
+            let ctx = resolve_single_import(&imp, &language, &opts);
+            assert_eq!(
+                ctx.member_name,
+                procedure_member(&imp.alias, language),
+                "{language:?}"
+            );
+            assert_eq!(held_import(&ctx, language, None), procedure, "{language:?}");
+            assert_eq!(
+                held_import(&ctx, language, Some(GO_FORGE_RECEIVER)),
+                validator,
+                "{language:?}"
+            );
+        }
+    }
+
+    /// A Go validator's reader is the alias in PascalCase, and is not written
+    /// where that is `Validate` or no exported name. Turns red where the
+    /// reader of `validate` is written (a second method `Validate`), and
+    /// where an alias with no letter to capitalise is given a method of no
+    /// name.
+    #[test]
+    fn a_go_validators_reader_is_an_exported_name_the_validator_has_not() {
+        assert_eq!(go_validator_reader("frame").as_deref(), Some("Frame"));
+        assert_eq!(go_validator_reader("low_pass").as_deref(), Some("LowPass"));
+        assert_eq!(go_validator_reader("validate"), None);
+        assert_eq!(go_validator_reader("Validate"), None);
+        assert_eq!(go_validator_reader("__"), None);
+        assert_eq!(go_validator_reader("_9"), None);
+    }
+
+    /// A property of a Python class is not written under a name the class
+    /// has: one that begins with `_`, a method of the class that does not,
+    /// an attribute or a setter spelled from the document's names, or
+    /// `property` itself. Turns red where one of the four is dropped, and a
+    /// property then replaces what the class had under the name.
+    #[test]
+    fn a_python_property_is_withheld_for_every_name_the_class_has() {
+        let built = vec!["v_msg_id".to_string(), "set_msg_id".to_string()];
+        let public = PYTHON_PROCEDURE_PUBLIC_METHODS;
+        for taken in [
+            "_done_data",
+            "__init__",
+            "property",
+            "run_to_completion",
+            "set_service_handler",
+            "v_msg_id",
+            "set_msg_id",
+        ] {
+            assert!(python_class_has(taken, public, &built), "{taken}");
+        }
+        for free in ["frame", "msg_id", "validate", "done_data"] {
+            assert!(!python_class_has(free, public, &built), "{free}");
+        }
+        assert!(python_class_has(
+            "validate",
+            PYTHON_VALIDATOR_PUBLIC_METHODS,
+            &[]
+        ));
+    }
+
+    /// The functions a reader of a held unit is withheld for are the ones the
+    /// templates define: every `fn` of the Rust procedure's and validator's
+    /// `impl` blocks that the template names itself, every method of the Go
+    /// validator, and every method of a Python class that does not begin
+    /// with `_` (a Python procedure's are its base's, and the template adds
+    /// none). Turns red where a template gains a function, which a reader of
+    /// that name would then define a second time or replace.
+    #[test]
+    fn a_reader_is_withheld_for_every_function_a_unit_has() {
+        use crate::generator::Language;
+        let listed = |names: &[&'static str]| -> std::collections::BTreeSet<&'static str> {
+            names.iter().copied().collect()
+        };
+        // A function of an `impl` block is indented; one of the module is
+        // not. A name a `{{ … }}` begins or ends is the document's.
+        let rust_fn = regex::Regex::new(r"(?m)^[ \t]+(?:pub )?fn ([A-Za-z_][A-Za-z0-9_]*)(.)")
+            .expect("a fixed pattern");
+        let go_method =
+            regex::Regex::new(r"\) ([A-Za-z_][A-Za-z0-9_]*)(.)").expect("a fixed pattern");
+        let python_def = regex::Regex::new(r"(?m)^[ \t]+def ([A-Za-z_][A-Za-z0-9_]*)(.)")
+            .expect("a fixed pattern");
+        for (kind, language, pattern, expected) in [
+            ("procedure", Language::Python, &python_def, listed(&[])),
+            (
+                "validator",
+                Language::Python,
+                &python_def,
+                listed(PYTHON_VALIDATOR_PUBLIC_METHODS),
+            ),
+            (
+                "procedure",
+                Language::Rust,
+                &rust_fn,
+                listed(RUST_PROCEDURE_FUNCTIONS),
+            ),
+            (
+                "validator",
+                Language::Rust,
+                &rust_fn,
+                listed(RUST_VALIDATOR_FUNCTIONS),
+            ),
+            (
+                "validator",
+                Language::Go,
+                &go_method,
+                listed(GO_VALIDATOR_METHODS),
+            ),
+        ] {
+            let (template, code) = unit_template_code(kind, language);
+            let defined: std::collections::BTreeSet<&str> = pattern
+                .captures_iter(&code)
+                .filter(|caps| &caps[2] == "(")
+                .map(|caps| caps.get(1).expect("a name").as_str())
+                .filter(|name| !(matches!(language, Language::Python) && name.starts_with('_')))
+                .collect();
+            assert_eq!(defined, expected, "{template}");
         }
     }
 
@@ -62014,7 +62380,7 @@ for src in sys.argv[1:]:
     /// more name, which a parameter named for it would then meet.
     #[test]
     fn a_parameter_a_caller_may_name_is_none_the_wrapper_binds_itself() {
-        let (template, code) = procedure_template_code(crate::generator::Language::Kotlin);
+        let (template, code) = unit_template_code("procedure", crate::generator::Language::Kotlin);
         let wrapper = code
             .split_once("\nfun execute(")
             .unwrap_or_else(|| panic!("{template} writes no wrapper"))

@@ -54,7 +54,9 @@ public final class {{ class_name }}: ProcedureStateMachine {
    `execute` under the same spelling, which a caller does not write; the members
    the class names itself (`serviceHandler`, `doneData`, `pendingEventData`) and
    the locals of its functions are never spelled so (docs/adr/0213, D1 and D5).
-   The setter keeps the author's name, which is what a host calls. #}
+   The setter keeps the author's name, which is what a host calls. The unit of
+   an import the procedure holds is a property of the same spelling, from the
+   import's alias. #}
 {% for f in input_fields %}
     private var {{ f.member }}: {{ f.swift_type }} = {{ f.default_value }}
 {% endfor %}

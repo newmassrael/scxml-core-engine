@@ -88,8 +88,8 @@ void a_validator_reads_the_numbers_the_frame_carries() {
     const std::vector<Leaf> entries{leaf, leaf};
     const std::string note = "abc";
     ::SCE::Generated::PrintedCodecCheck::PrintedCodecCheck check;
-    check.env_ = Envelope(0x01, ::SCE::Forge::Text<16>::make(note).value(), leaf, std::optional<Leaf>(leaf),
-                          ::SCE::Forge::List<Leaf, 3>::make(entries).value());
+    check.v_env = Envelope(0x01, ::SCE::Forge::Text<16>::make(note).value(), leaf, std::optional<Leaf>(leaf),
+                           ::SCE::Forge::List<Leaf, 3>::make(entries).value());
     CHECK(check.validate(2, 3).valid, "two entries and a note of three bytes are what the value derives");
     CHECK(!check.validate(1, 3).valid, "one entry is not what the value derives");
     CHECK(!check.validate(2, 4).valid, "a note of four bytes is not what the value derives");

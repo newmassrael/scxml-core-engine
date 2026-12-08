@@ -1126,7 +1126,8 @@ Every other C++ codec is unchanged until the landing that moves it.
 - `decode` is unchanged.
 - A generated document that imports such a codec moves with it at regeneration: a validator's or procedure's
   expression reads `frame_.msgId()`, and a procedure's `<assign location="frame.msgId">` makes the value again,
-  `frame_ = CodecSimpleFrame(msgId_, frame_.length(), frame_.payload())`. The document does not change.
+  `frame_ = CodecSimpleFrame(msgId_, frame_.length(), frame_.payload())`. The document does not change. (The
+  member is `this->v_frame` and the datum `v_msg_id` since ADR 0213, steps 6b and 6c.)
 
 ## A printed C++ codec holds a byte string to its bound as a type, and its derived length leaves the value (ADR 0081 step 4)
 
@@ -6960,3 +6961,42 @@ Landing: the commits before the one that adds this section. No document that fix
   `sce:quantity` or beside `sce:present-if`. `codec/constraint-on-derived-element`: an element another declaration
   derives (a length or count field, a variant's tag or a flag it covers, a dispatched flag, the flag a chain ends on
   and what a chain tells its entries apart by), and a `sce:present-if` that reads a fixed flag.
+
+## A procedure or a validator holds the unit of an import under `v_`, and a host reads it by its alias (ADR 0213, step 6c)
+
+Landing: the commit that adds this section. Every generated procedure and validator that imports a codec or a
+filter changes text on all seven backends; a consumer that commits one generates it again. No diagnostic code is
+added.
+
+The unit a procedure or a validator holds for `<sce:import kind="codec" src="..." as="frame"/>` (or a filter) was a
+member spelled from the alias, beside the members the generated type has for itself. It is a member under the
+prefix a variable is held under (`v_frame` on Rust, C++, C11 and Python, `vFrame` on Kotlin, Go and Swift), and
+what a host wrote to reach it is:
+
+| Backend | Kind | Before | Now |
+|---|---|---|---|
+| Rust | procedure, validator | `sm.frame.msg_id = 7;` and `let id = sm.frame.msg_id;` (a public field) | `sm.frame().msg_id = 7;` and `let id = sm.frame().msg_id;` (`pub fn frame(&mut self) -> &mut CodecSimpleFrame`) |
+| Python | procedure, validator | `sm.frame.msg_id = 7` | unchanged: `frame` is a property. `sm.frame = other` is `sm.v_frame = other` |
+| Go | validator | `v.Frame.MsgId()`, `v.Frame = other` (an exported field) | `v.Frame().MsgId()`, `*v.Frame() = other` (`func (v *X) Frame() *T`) |
+| C++ | validator | `v.frame_ = other;` (a member of the `struct`) | `v.v_frame = other;` |
+| C11 | validator | `state.frame_` (a member of the state the host declares) | `state.v_frame` |
+
+- **Nothing else could name the unit**: it is a private member of a C++, Kotlin or Swift procedure and of a
+  Kotlin or Swift validator, a field of the unexported `policy` of a Go procedure, and a local of the function
+  that runs a C11 procedure.
+- **The Rust reader borrows the procedure or the validator mutably.** A host that read the field through a shared
+  reference holds the unit mutably now, as `run_to_completion` and `validate` already ask.
+- **No reader is written under a name the generated type has for something else**: on Rust a function of the
+  struct (`new`, `default`, `validate`, `run_to_completion`, `done_data`, a setter `set_<input>` and the rest of
+  `sce_build::forge::generator::RUST_PROCEDURE_FUNCTIONS` and `RUST_VALIDATOR_FUNCTIONS`); on Python a name that
+  begins with `_`, `validate`, `run_to_completion`, `set_service_handler`, `property`, or an attribute or a setter
+  spelled from the document's own names; on a Go validator `Validate`. On Go and Python a document that imported
+  under such an alias did not build or lost the method. On Rust it built, the public field standing beside the
+  function, and its host has no name for the unit now: import under another alias.
+- **A procedure whose import's alias and whose datum or helper a fold spells alike is refused**
+  (`validation/folded-code-identifier`, as two variables are): `<sce:import as="Frame">` beside
+  `<data id="frame">`. Both are members of the one record now. Rename one.
+- **Swift generates a procedure whose import's alias is a member of its class or the property of a datum**, where
+  it answered `generate/unsupported-feature`. A consumer that matched that text no longer sees it.
+- No tracked document is read otherwise: of the 28 tracked procedures and validators, 13 import, under the aliases
+  `frame`, `env` and `smoother` for the kinds that keep state.

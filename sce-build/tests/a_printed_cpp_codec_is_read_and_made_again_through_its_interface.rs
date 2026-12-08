@@ -113,15 +113,15 @@ fn an_assign_makes_the_value_again_from_the_elements_it_presents() {
     // their declaration order; `note_len` and `m`, which the encode derives,
     // are not handed, and the gated body is handed on as the value holds it.
     let rebuilt = format!(
-        "env_ = {};",
+        "this->v_env = {};",
         made_by(
             ENVELOPE,
             &[
                 "v_hdr",
-                "env_.note()",
-                "env_.required()",
-                "env_.optional()",
-                "env_.items()"
+                "this->v_env.note()",
+                "this->v_env.required()",
+                "this->v_env.optional()",
+                "this->v_env.items()"
             ]
         )
     );
@@ -130,7 +130,7 @@ fn an_assign_makes_the_value_again_from_the_elements_it_presents() {
         "the assign to `env.hdr` is not the rebuild from the presented elements \
          `{rebuilt}`:\n{cpp}"
     );
-    for derived in ["env_.note_len()", "env_.m()"] {
+    for derived in ["this->v_env.note_len()", "this->v_env.m()"] {
         assert!(
             !cpp.contains(derived),
             "the rebuild reads `{derived}`, a number the encode derives and the value \
@@ -145,7 +145,8 @@ fn an_assigned_text_is_made_into_its_bounded_value_or_raises_an_error() {
     // The note is held first, made by `make` of the type the accessor presents
     // it as, which views it, and a refusal raises `error.execution` before the
     // value is made again.
-    let made = "const auto _sce_made = std::decay_t<decltype(env_.note())>::make(_sce_value);";
+    let made =
+        "const auto _sce_made = std::decay_t<decltype(this->v_env.note())>::make(_sce_value);";
     let at = cpp
         .find(made)
         .unwrap_or_else(|| panic!("the note is not made by its bounded type's `make`:\n{cpp}"));
@@ -154,15 +155,15 @@ fn an_assigned_text_is_made_into_its_bounded_value_or_raises_an_error() {
         .find("return Event::ErrorExecution;")
         .expect("a note past its bound raises `error.execution`");
     let rebuilt = format!(
-        "env_ = {};",
+        "this->v_env = {};",
         made_by(
             ENVELOPE,
             &[
-                "env_.hdr()",
+                "this->v_env.hdr()",
                 "*_sce_made",
-                "env_.required()",
-                "env_.optional()",
-                "env_.items()"
+                "this->v_env.required()",
+                "this->v_env.optional()",
+                "this->v_env.items()"
             ]
         )
     );
@@ -185,15 +186,15 @@ fn an_assigned_text_is_made_into_its_bounded_value_or_raises_an_error() {
 #[test]
 fn a_derived_number_is_read_as_the_encode_derives_it() {
     let procedure = fixture("printed_codec_rebuild");
-    let read = format!("{ENVELOPE_NS}::wire_note_len(env_)");
+    let read = format!("{ENVELOPE_NS}::wire_note_len(this->v_env)");
     assert!(
         procedure.contains(&read),
         "the procedure does not read `env.note_len` as the encode derives it `{read}`:\n{procedure}"
     );
     let validator = fixture("printed_codec_check");
     for read in [
-        format!("{ENVELOPE_NS}::wire_m(env_)"),
-        format!("{ENVELOPE_NS}::wire_note_len(env_)"),
+        format!("{ENVELOPE_NS}::wire_m(this->v_env)"),
+        format!("{ENVELOPE_NS}::wire_note_len(this->v_env)"),
     ] {
         assert!(
             validator.contains(&read),
@@ -201,7 +202,7 @@ fn a_derived_number_is_read_as_the_encode_derives_it() {
         );
     }
     assert!(
-        !validator.contains("env_.m()") && !validator.contains("env_.note_len()"),
+        !validator.contains("this->v_env.m()") && !validator.contains("this->v_env.note_len()"),
         "the validator reads a derived number by an accessor the value does not have:\n{validator}"
     );
 }
@@ -257,12 +258,12 @@ fn a_length_the_value_states_is_read_as_the_frame_carries_it() {
     )
     .expect("a procedure over a codec whose value states a length generates");
     assert!(
-        cpp.contains("::SCE::Generated::CodecLengthStated::wire_span_len(cs_)"),
+        cpp.contains("::SCE::Generated::CodecLengthStated::wire_span_len(this->v_cs)"),
         "the stated length is not read as the frame carries it:\n{cpp}"
     );
     // The value presents the length it states, so it is assigned as an element.
     assert!(
-        cpp.contains("cs_ = ::SCE::Generated::CodecLengthStated::CodecLengthStated(cs_.flags(), v_n, cs_.alpha(), cs_.beta());"),
+        cpp.contains("this->v_cs = ::SCE::Generated::CodecLengthStated::CodecLengthStated(this->v_cs.flags(), v_n, this->v_cs.alpha(), this->v_cs.beta());"),
         "the stated length is not assigned by the rebuild from the presented elements:\n{cpp}"
     );
 }
@@ -304,11 +305,11 @@ fn a_group_is_handed_whole_and_its_members_are_no_members_of_the_value() {
     )
     .expect("an assign to an element beside a group generates");
     let start = cpp
-        .find("g_ = ::SCE::Generated::CodecGroupEnum::CodecGroupEnum(v_f, g_.")
+        .find("this->v_g = ::SCE::Generated::CodecGroupEnum::CodecGroupEnum(v_f, this->v_g.")
         .unwrap_or_else(|| panic!("the group is not handed whole after the flags:\n{cpp}"));
     let call = &cpp[start..start + cpp[start..].find(';').expect("the statement ends")];
     assert!(
-        !call.contains("g_.state()") && !call.contains("g_.attempts()"),
+        !call.contains("this->v_g.state()") && !call.contains("this->v_g.attempts()"),
         "the rebuild reads a member of the group by an accessor the value does not have: {call}"
     );
     for member in ["state", "attempts"] {

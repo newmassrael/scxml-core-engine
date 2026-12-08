@@ -74,7 +74,8 @@ const (
    `newPolicy` and of `Execute` under the same spelling; the fields and the
    bindings the template names itself (`serviceHandler`, `doneData`,
    `pendingEventData`, `handler`, `p`) are never spelled so (docs/adr/0213,
-   D1 and D5). #}
+   D1 and D5). The unit of an import the procedure holds is a field of the
+   same spelling, from the import's alias. #}
 type policy struct {
 {% for f in input_fields %}
 	{{ f.member }}	{{ f.go_type }}

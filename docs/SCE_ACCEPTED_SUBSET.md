@@ -1680,6 +1680,24 @@ import for it. Go refuses an unused import outright, and the backends
 must agree on what a document depends on, so the question is answered
 once for all of them (`sce-build/src/forge/import_use.rs`).
 
+A procedure or a validator that imports a kind that keeps state (a
+codec, a filter) holds one unit of it, as a member under the prefix a
+statechart's variable is held under on the same backend (docs/adr/0213,
+D10): `v_<snake_case alias>` in Rust, C++, C11 and Python,
+`v<PascalCase alias>` in Kotlin, Go and Swift. No member the generated
+type has for itself is spelled in that prefix, so an alias may be any
+name: `doneData`, `service_handler` and `validate` are aliases like
+`frame`. In a procedure the alias is one of its members with its data
+and helpers, so an alias and a datum a fold spells alike are refused
+(§2.14.2). A host that named the unit by its alias reads it by a reader
+of that name: `sm.frame()` on Rust (`&mut` of the unit), the property
+`sm.frame` on Python, `v.Frame()` on a Go validator. The reader is not
+written under a name the type has for something else (a function of
+the Rust struct, a name of the Python class, the Go validator's
+`Validate`). A C++ and a C11 validator are a `struct` and a state the
+host declares, and the unit is their member `v_<snake_case alias>`.
+Elsewhere the unit is private to the generated type.
+
 **Name references between documents must resolve.** `<sce:import>` is
 the path-based route; a `sce:kind="link"` document also names sibling
 documents by *name*, and those names are joined against the build:
@@ -4408,7 +4426,7 @@ the scope of that use. The generator's own locals were plain names (`events` in
 an observer, `delta` in a validator's rate-of-change check, the `KEYS` and
 `VALUES` of a lookup, the axis tables and `VALUES` member of an interpolation)
 and are now under `sce_`. A name ending in `_` is the spelling of a member of a
-generated class (`alarm_`, `smoother_`, `impl_`), so an input called that read
+generated class (`alarm_`, `prevSpeed_`, `impl_`), so an input called that read
 the member's `double` or `bool` instead of itself. And a name that begins `SCE_`
 was a macro of an include guard (`SCE_FORGE_…_H`). An author's name is spelled
 by one function (`cpp_local_spelling`) for the declaration, every read and every
@@ -4782,7 +4800,7 @@ The kinds of name the rule holds, and where two of a kind meet:
 | host action | `<sce:action name>` of a statechart that imports no seam | one machine; a name written at several calls is one action |
 | argument | `<sce:arg name>` | the one `<sce:action>` it is given to |
 | import alias | `<sce:import as>`, in a statechart and in a forge document | one document |
-| procedure member | `<data id>` and `<sce:helper name>` of a procedure | one procedure; a datum and a helper are compared with each other, being members of one class |
+| procedure member | `<data id>`, `<sce:helper name>` and `<sce:import as>` of a procedure | one procedure; a datum, a helper and the unit of an import are compared with each other, being members of one class. An alias is an import alias as well, and is asked as both |
 | enum variant | `<sce:variant name>` of an enum document | one enum, whichever `<data>` holds the variant |
 
 Two names of two kinds are not compared: a variable and a host action of

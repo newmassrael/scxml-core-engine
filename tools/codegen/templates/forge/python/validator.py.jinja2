@@ -73,3 +73,14 @@ class {{ struct_name }}:
         self.{{ pv.name }} = {{ pv.id }}
 {% endfor %}
         return ValidationResult(True, "")
+{% for r in import_readers %}
+{# The unit of an import the validator holds is the attribute
+   `v_<snake_case alias>`, under the variables' prefix (docs/adr/0213, D1 and
+   D5), and a host reads it by a property named as the alias, written last in
+   the class where the class has nothing of that name (D1 form 3). #}
+
+    @property
+    def {{ r.name }}(self) -> "{{ r.type }}":
+        """The ``{{ r.name }}`` the document imports, which the validator holds."""
+        return self.{{ r.member }}
+{% endfor %}

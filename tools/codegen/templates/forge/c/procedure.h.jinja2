@@ -72,7 +72,9 @@ static inline sce_forge_bytes_t {{ w.wrapper_encode }}(const {{ w.codec_struct_t
    the member a statechart's variable is held as, and is a parameter of the
    execute function under the same spelling; the members and the bindings the
    template names itself (`service_handler`, `pending_event_data`, `_st`,
-   `_handler`) are never spelled so (docs/adr/0213, D1 and D5). #}
+   `_handler`) are never spelled so (docs/adr/0213, D1 and D5). The unit of an
+   import the procedure holds is a member of the same spelling, from the
+   import's alias. #}
 typedef struct {
 {% for f in input_fields %}
     {{ f.c_type }} {{ f.member }};

@@ -580,7 +580,7 @@ pub struct StaticListReturn {
 /// The alias itself maps to `Unknown` because our type lattice cannot
 /// represent a genuine struct type; downstream emitters must consult the
 /// rename map to turn the alias Ident into a target-language member access
-/// (e.g. `self.frame_`, `p.Frame`, `frame_` — one per language).
+/// (e.g. `self.v_frame`, `p.vFrame`, `this->v_frame` — one per language).
 ///
 /// The inference pass in [`crate::forge::expr::infer_types`] looks up these
 /// qualified keys via its Member branch: when it sees

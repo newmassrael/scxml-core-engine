@@ -53,7 +53,9 @@ enum class Event {
    are never spelled so (docs/adr/0213, D1 and D5). The setter keeps the
    author's name, which is what a host calls, and so does the parameter of
    `execute`, which a caller may name: one that is `handler` or `sm`, the two
-   names the wrapper binds itself, takes one more `_`. #}
+   names the wrapper binds itself, takes one more `_`. The unit of an import
+   the procedure holds is a property of the same spelling, from the import's
+   alias. #}
 class {{ class_name }} : ProcedureStateMachine<State, Event>() {
 {% for f in input_fields %}
     private var {{ f.member }}: {{ f.kt_type }} = {{ f.default_value }}

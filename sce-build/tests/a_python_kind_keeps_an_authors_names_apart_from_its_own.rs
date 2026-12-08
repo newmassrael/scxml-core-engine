@@ -333,13 +333,16 @@ fn the_names_generated_python_of_the_kinds_reaches_for_are_all_escaped() {
 /// themselves, read off the committed output and the runtime base class: the
 /// members the class and its base own (the methods the template and the base
 /// define and the attributes the base sets, as they are stored), the names the
-/// wrapper binds besides its author's parameters, and the public setters of
-/// the base.
+/// wrapper binds besides its author's parameters, the public setters of the
+/// base, and what a class has under a name that does not begin with `_` (the
+/// base's methods and attributes, and a method of the generated class that is
+/// neither a setter named for the document's name nor the property a unit of
+/// an import is read by).
 const DERIVE_PROCEDURE: &str = r#"
 import ast, glob, json, re, sys
 
 KIND = re.compile(r'sce:kind="procedure"')
-members, wrapper, setters = set(), set(), set()
+members, wrapper, setters, public = set(), set(), set(), set()
 
 base = ast.parse(open(sys.argv[2], encoding="utf-8").read())
 for cls in [n for n in ast.walk(base) if isinstance(n, ast.ClassDef) and n.name == "ProcedureStateMachine"]:
@@ -352,6 +355,18 @@ for cls in [n for n in ast.walk(base) if isinstance(n, ast.ClassDef) and n.name 
         elif (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
               and node.value.id == "self" and not node.attr.startswith("__")):
             members.add(node.attr)
+            if not node.attr.startswith("_") and isinstance(node.ctx, ast.Store):
+                public.add(node.attr)
+    for node in cls.body:
+        if isinstance(node, ast.FunctionDef) and not node.name.startswith("_"):
+            public.add(node.name)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            public.add(node.target.id)
+        elif isinstance(node, ast.Assign):
+            public.update(t.id for t in node.targets if isinstance(t, ast.Name))
+
+def is_property(fn):
+    return any(isinstance(d, ast.Name) and d.id == "property" for d in fn.decorator_list)
 
 procedures = 0
 for path in sorted(glob.glob(sys.argv[1] + "/*.py")):
@@ -364,6 +379,9 @@ for path in sorted(glob.glob(sys.argv[1] + "/*.py")):
         for node in cls.body:
             if isinstance(node, ast.FunctionDef) and not node.name.startswith("__"):
                 members.add(node.name)
+            if (isinstance(node, ast.FunctionDef) and not node.name.startswith("_")
+                    and not node.name.startswith("set_") and not is_property(node)):
+                public.add(node.name)
     for fn in [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "execute"]:
         wrapper.add(fn.args.args[0].arg)
         for node in ast.walk(fn):
@@ -371,7 +389,8 @@ for path in sorted(glob.glob(sys.argv[1] + "/*.py")):
                 wrapper.add(node.id)
 
 print(json.dumps({"procedures": procedures, "members": sorted(members),
-                  "wrapper": sorted(wrapper), "setters": sorted(setters)}))
+                  "wrapper": sorted(wrapper), "setters": sorted(setters),
+                  "public": sorted(n for n in public if not n.startswith("_"))}))
 "#;
 
 /// The names a procedure class and its wrapper keep for themselves are the ones
@@ -379,7 +398,11 @@ print(json.dumps({"procedures": procedures, "members": sorted(members),
 /// author's datum or helper is stored under (`self.v_<name>`), so no author's
 /// name is a member the class owns; a template that binds one more name in the
 /// wrapper, or a base class that gains a setter, fails here with the name, and
-/// the behavioural test below runs each as the author's name.
+/// the behavioural test below runs each as the author's name. What the class
+/// has under a name without a leading `_` is what the property a held import
+/// is read by is withheld for (docs/adr/0213, D1 form 3): a base class or a
+/// template that gains such a method fails here, where a property of an alias
+/// of that name would replace it.
 #[test]
 fn the_names_a_generated_procedure_keeps_for_itself_are_the_ones_its_output_shows() {
     if !require_python() {
@@ -444,6 +467,12 @@ fn the_names_a_generated_procedure_keeps_for_itself_are_the_ones_its_output_show
         names("setters"),
         listed(sce_build::reader_names::PYTHON_PROCEDURE_SETTERS),
         "PYTHON_PROCEDURE_SETTERS is not the set of setters the procedure base class defines"
+    );
+    assert_eq!(
+        names("public"),
+        listed(sce_build::forge::generator::PYTHON_PROCEDURE_PUBLIC_METHODS),
+        "PYTHON_PROCEDURE_PUBLIC_METHODS is not what a procedure class has under a name \
+         without a leading `_`"
     );
 }
 
