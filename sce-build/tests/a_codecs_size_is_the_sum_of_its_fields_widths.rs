@@ -24,9 +24,10 @@ fn resource_dir() -> PathBuf {
         .join("tests/forge/resources")
 }
 
-/// The Rust the resource codec `name` generates, its imports among it, every
-/// file joined.
-fn rust_of(name: &str) -> String {
+/// The Rust the resource codec `name` generates under `options`, every file
+/// of its unit joined. A codec it imports is no part of that unit: its own
+/// document generates it.
+fn rust_with(name: &str, options: &ForgeCompileOptions) -> String {
     let path = resource_dir().join(format!("{name}.scxml"));
     let source = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("{} is readable: {e}", path.display()));
@@ -35,7 +36,7 @@ fn rust_of(name: &str) -> String {
         DocumentLabel::symmetric(name),
         Language::Rust,
         &resource_dir(),
-        &ForgeCompileOptions::default(),
+        options,
     )
     .unwrap_or_else(|e| panic!("{name} generates for Rust: {e}"))
     .files
@@ -43,6 +44,11 @@ fn rust_of(name: &str) -> String {
     .map(|(_, code)| code)
     .collect::<Vec<_>>()
     .join("\n")
+}
+
+/// [`rust_with`] under the options a build has by default.
+fn rust_of(name: &str) -> String {
+    rust_with(name, &ForgeCompileOptions::default())
 }
 
 /// The words of `text`, each separated by one space.
@@ -85,12 +91,17 @@ fn function<'c>(code: &'c str, head: &str) -> &'c str {
     &code[at - start.min(at)..at + end + 6]
 }
 
+/// The constant size of `codec_zenoh_close`, one byte, as [`flat`] words.
+const CLOSE_SIZE: &str = "pub fn size_of<S: CodecZenohCloseForm + ?Sized>(src: &S) -> usize { \
+                          let _ = src; 1 }";
+
 /// A codec whose one field is a byte has the size one, a constant the plan
-/// states, inlined into whatever measures it.
+/// states, which whatever measures it folds. A build that does not ask its
+/// writes inlined marks no function so (docs/adr/0061), the size among them.
 ///
 /// Turns red where `constant_size` of `rust_source.rs` stops folding a
 /// codec every width of which is fixed, or `size_functions` stops printing
-/// the constant it finds.
+/// the constant it finds, or marks it inline whatever the build asks.
 #[test]
 fn a_codec_of_fixed_fields_has_a_constant_size() {
     let code = rust_of("codec_zenoh_close");
@@ -98,9 +109,31 @@ fn a_codec_of_fixed_fields_has_a_constant_size() {
     let size = function(wire, "    pub fn size_of<");
     assert_eq!(
         flat(size),
-        "#[inline(always)] pub fn size_of<S: CodecZenohCloseForm + ?Sized>(src: &S) -> usize { \
-         let _ = src; 1 }",
+        CLOSE_SIZE,
         "the size of codec_zenoh_close is not the constant 1:\n{size}"
+    );
+}
+
+/// A constant size carries the attribute every function that writes carries
+/// (docs/adr/0200, D3): `#[inline(always)]` where the build asks every write
+/// inlined (`inline_encode`, docs/adr/0061), and the function is otherwise
+/// the one a build that does not ask prints.
+///
+/// Turns red where the constant of `size_functions` in `rust_source.rs`
+/// stops taking `write_attribute` of the build's `inline_encode`.
+#[test]
+fn a_constant_size_is_inlined_where_the_build_asks_every_write_inlined() {
+    let options = ForgeCompileOptions {
+        inline_encode: true,
+        ..ForgeCompileOptions::default()
+    };
+    let code = rust_with("codec_zenoh_close", &options);
+    let wire = wire_impl(&code, "CodecZenohCloseWire");
+    let size = function(wire, "    pub fn size_of<");
+    assert_eq!(
+        flat(size),
+        format!("#[inline(always)] {CLOSE_SIZE}"),
+        "the constant size of codec_zenoh_close is not marked inline:\n{size}"
     );
 }
 
@@ -293,15 +326,16 @@ fn a_size_binds_the_flags_a_parent_sets_where_it_reads_them() {
 
 /// A codec a parent sets a flag of has `size_of_in`, which takes the flags,
 /// and `size_of` is it with none set; a chain that writes each entry with
-/// the flag that says another follows sizes each entry with that flag.
+/// the flag that says another follows sizes each entry with that flag. The
+/// entry is printed by its own document and the chain by the carrier's.
 ///
 /// Turns red where `size_functions` of `rust_source.rs` stops printing
 /// `size_of_in`, or the list of `streamed` sizes a chain's entries by
 /// `size_of` where the write hands them the flag.
 #[test]
 fn a_chain_sizes_each_entry_with_the_flag_it_writes_it_with() {
-    let code = rust_of("codec_chain_prev_carrier");
-    let entry = wire_impl(&code, "CodecChainPrevEntryWire");
+    let entry_code = rust_of("codec_chain_prev_entry");
+    let entry = wire_impl(&entry_code, "CodecChainPrevEntryWire");
     let size = flat(function(entry, "    pub fn size_of<"));
     assert!(
         size.contains("Self::size_of_in(src, &CodecChainPrevEntryOverrides::default())"),
@@ -313,6 +347,7 @@ fn a_chain_sizes_each_entry_with_the_flag_it_writes_it_with() {
             && sized_in.contains("over.header_z"),
         "the entry's size_of_in does not take the flags its prologue folds:\n{sized_in}"
     );
+    let code = rust_of("codec_chain_prev_carrier");
     let carrier = flat(wire_impl(&code, "CodecChainPrevCarrierWire"));
     assert!(
         carrier.contains("CodecChainPrevEntryWire::size_of_in(&_e, &")
