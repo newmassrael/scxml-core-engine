@@ -976,6 +976,81 @@ fn an_entry_carries_a_value_that_may_be_absent_as_a_flag_and_a_value() {
     }
 }
 
+/// An entry carries a list of a count of integers an operation takes as its
+/// elements and their count, and one of texts as the characters of each and
+/// their count (docs/adr/0170, the amendment for a value that may be absent):
+/// the struct the seam's header holds a list in is the header's, and a C++
+/// machine names none of it. The entry fills the struct the checked call
+/// takes element by element, a text through the function that fills its
+/// buffer, no further than the count given or the struct's bound, and lends
+/// it. An operation over a list of any other element, or that answers a
+/// list, is a checked call and has no entry. Red if the struct crosses the
+/// entry, if the entry writes past the bound on a count a caller gave it, if
+/// the count it holds is not the count it copied, or if an entry is written
+/// over a list it cannot carry.
+#[test]
+fn an_entry_carries_a_list_of_a_count_as_its_elements_and_their_count() {
+    let body = r#"  <sce:operation name="admit" result="uint8">
+    <sce:param name="levels" type="list&lt;uint32&gt;[8]"/>
+    <sce:param name="labels" type="list&lt;string[16]&gt;[4]"/>
+    <sce:param name="slot" type="uint16"/>
+  </sce:operation>
+  <sce:operation name="flagged" result="uint8">
+    <sce:param name="flags" type="list&lt;bool&gt;[4]"/>
+  </sce:operation>
+  <sce:operation name="known" result="list&lt;uint32&gt;[8]"/>"#;
+    let source = probe(body, Language::C11).unwrap_or_else(|why| panic!("{why}"));
+    let admit = "int probe_enter_admit(struct probe_caller *sce_seam_caller, const uint32_t \
+                 *levels, size_t sce_seam_len_levels, const char *const *labels, size_t \
+                 sce_seam_len_labels, uint16_t slot, uint8_t *sce_seam_out, const char \
+                 **sce_seam_clause, uint64_t *sce_seam_within_us, uint64_t *sce_seam_took_us)";
+    let declared = format!("{admit};");
+    let defined = format!("{admit} {{");
+    holds_in_order(
+        &source,
+        &[
+            " * A list of a count of integers an operation takes crosses as its elements and",
+            declared.as_str(),
+            defined.as_str(),
+            "    probe_uint32_list_8_t sce_seam_held_levels;",
+            "    sce_seam_clear(&sce_seam_held_levels, sizeof(sce_seam_held_levels));",
+            "    for (size_t sce_seam_at_levels = 0u; sce_seam_at_levels < sce_seam_len_levels && \
+             sce_seam_at_levels < 8u; ++sce_seam_at_levels) {",
+            "        sce_seam_held_levels.items[sce_seam_at_levels] = levels[sce_seam_at_levels];",
+            "        sce_seam_held_levels.len = sce_seam_at_levels + 1u;",
+            "    }",
+            "    probe_string_16_list_4_t sce_seam_held_labels;",
+            "    sce_seam_clear(&sce_seam_held_labels, sizeof(sce_seam_held_labels));",
+            "    for (size_t sce_seam_at_labels = 0u; sce_seam_at_labels < sce_seam_len_labels && \
+             sce_seam_at_labels < 4u; ++sce_seam_at_labels) {",
+            "        sce_seam_held_labels.items[sce_seam_at_labels] = \
+             sce_static_string_16_of(labels[sce_seam_at_labels]);",
+            "        sce_seam_held_labels.len = sce_seam_at_labels + 1u;",
+            "    }",
+            "    uint8_t sce_seam_answer;",
+            "    if (!probe_call_admit(sce_seam_caller, &sce_seam_held_levels, \
+             &sce_seam_held_labels, slot, &sce_seam_answer, &sce_seam_fault)) {",
+            "    *sce_seam_out = sce_seam_answer;",
+        ],
+    );
+    for operation in ["flagged", "known"] {
+        assert!(
+            source.contains(&format!("static inline bool probe_call_{operation}("))
+                && !source.contains(&format!("probe_enter_{operation}")),
+            "`{operation}` is a checked call and has no entry:\n{source}"
+        );
+    }
+    let plain = probe(
+        r#"  <sce:operation name="count" result="uint8"/>"#,
+        Language::C11,
+    )
+    .unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        !plain.contains("A list of a count of integers an operation takes"),
+        "a header of no entry over a list says nothing of one:\n{plain}"
+    );
+}
+
 /// A name an entry takes is refused where the document's meets it, as the
 /// checked call's is: an operation whose own function is spelled as the entry
 /// of another, and a parameter spelled as a place the entry answers through.

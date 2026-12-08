@@ -418,8 +418,8 @@ header is generated beside the machine's or onto its include path (section 4.2).
 - A call carries `bool`, the fixed-width integers, an enumeration, a byte string and a text, each as a parameter and
   as the result, at the seam's bound. It converts nothing between a text and a byte string: a text the machine
   computes, given for a byte-string parameter, is refused ("Amended for a call that carries a byte string and a
-  text", items 2 and 3). A handle and a fixed array are not carried, and neither is a list of a count yet: a call of
-  an operation that takes or answers one is refused on the call.
+  text", items 2 and 3). A handle and a fixed array are not carried: a call of an operation that takes or answers
+  one is refused on the call.
 - A call carries a `bool` or an integer that may be absent as a parameter, and a `bool`, an integer or a text that
   may be absent as the result or a field of the record an operation answers ("Amended 2026-12-08: a seam takes a
   value that may be absent and a list of a count", item 7). The argument is an expression of the optional type
@@ -427,6 +427,12 @@ header is generated beside the machine's or onto its include path (section 4.2).
   operation the typed value, and one whose evaluation can fail is refused, so the document assigns it to a variable
   first. A text that may be absent given as a parameter, and a byte string or an enumeration that may be absent,
   are refused on the call in words of their own.
+- A call carries a list of a count of fixed-width integers or of texts as a parameter (the same amendment, item 7).
+  A list is no value an expression reads, so the argument names the list variable that holds it
+  (`<param name="acr" expr="wanted"/>`), whose element, text bound and count are each within the parameter's; a
+  variable that may hold more, an expression and a name of no list variable are refused on the call. The list is no
+  field of the request: each start site copies the variable into the form the seam takes a list in and lends the
+  copy. A list an operation answers and a list of any other element are refused on the call in words of their own.
 - An operation that answers a record is carried field by field: its completion holds the record's fields,
   `_event.data.<field>`, each of the field's type and an enumeration's in the statechart's own, in place of
   `_event.data.result` (ADR 0170, "Amended 2026-12-07: the host features are standard seams", item 6).
@@ -1481,11 +1487,14 @@ lists the premises it can see (section 6.4), and the records name the rest.
   `link_lend` and no receive seam; `Link::poll` and `rx` stay hand-written until a receive seam declares them (ADR 0170,
   "Amended in order step 3", item 12). The receive coupling, the typed carriage inside the C11 core, and the drive and
   the ask of the door are ADR 0111 order steps 5 to 7.
-- **A call that carries a list, and the values that may be absent a call does not carry.** A seam takes a list and
-  each check of a body holds one, but a statechart's call carries none yet, nor a fixed array; of the values that may
-  be absent it carries a `bool` and an integer, and a text where an operation answers one, and no other (section
-  3.2). No body's rule admits building a list (a constructor of the bounded list, `push`), only reading, copying and
-  passing one ("Amended 2026-12-08: a seam takes a value that may be absent and a list of a count", items 6 and 7).
+- **The lists and the values that may be absent a call does not carry.** A seam takes a list and each check of a
+  body holds one, and a statechart's call carries one of fixed-width integers or of texts as a parameter: a list an
+  operation answers, a list of any other element and a fixed array are not carried; of the values that may be
+  absent it carries a `bool` and an integer, and a text where an operation answers one, and no other (section 3.2).
+  The document model of a call refuses a list by name (section 7), so a statechart whose call takes one has no
+  model yet. No body's rule admits building a list (a constructor of the bounded list, `push`), only reading,
+  copying and passing one ("Amended 2026-12-08: a seam takes a value that may be absent and a list of a count",
+  items 6 and 7).
 - **A C11 seam above another.** A C11 machine calls a seam through the checked caller of the seam's header, and a
   C++ machine through the entries the header declares over it (section 3.5). A seam above another is generated for
   Rust alone: the world of a C11 seam does not answer the checked caller of a seam below, and the CBMC harness does

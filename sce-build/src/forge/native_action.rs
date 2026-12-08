@@ -846,7 +846,7 @@ fn check_static_placement(
         // imports a seam calls every act through one, and such a call is no
         // operation of the machine's host, so it registers no signature.
         if !host.seams.is_empty() {
-            return check_seam_action(action, ctx, host.seams, diag_label);
+            return check_seam_action(action, ctx, host.scope, host.seams, diag_label);
         }
         let sig = static_signature(action, host, ctx, diag_label)?;
         return register_signature(action, sig, signatures, diag_label);
@@ -923,11 +923,14 @@ fn check_static_block(
 /// `<alias>.<operation>`, an operation of no result of a seam the document
 /// imports, whose every parameter one `<sce:arg name>` gives, held to the
 /// parameter's type where it is written, and whose evaluation cannot fail (one
-/// that can is assigned to a variable first). Each refusal is
+/// that can is assigned to a variable first). A parameter that is a list of a
+/// count is given the name of a list variable of `scope` whose type fits it
+/// ([`crate::forge::seam_call::list_argument`]). Each refusal is
 /// `validation/seam-call`.
 fn check_seam_action(
     action: &Action,
     ctx: &crate::forge::types::TypeCtx<'_>,
+    scope: &crate::forge::type_ctx::StaticScope,
     seams: &BTreeMap<String, crate::forge::seam_call::ImportedSeam>,
     diag_label: &str,
 ) -> Result<(), Located<ForgeError>> {
@@ -1005,6 +1008,14 @@ fn check_seam_action(
             .find(|(name, _)| *name == arg.name)
             .map(|(_, ty)| ty)
             .expect("held: every argument names a parameter");
+        // A list is no value an expression reads: its argument names the list
+        // variable that holds it, which is judged as that name and no
+        // expression.
+        if matches!(ty, crate::forge::value_type::ValueType::List { .. }) {
+            crate::forge::seam_call::list_argument(scope, &arg.expr, &arg.name, ty)
+                .map_err(|why| refuse(at_arg(arg).as_ref(), &arg.expr, why))?;
+            continue;
+        }
         let place = |refusal: crate::forge::expr::Refusal| {
             crate::forge::error::Located::in_file(
                 crate::forge::expression_site::ExpressionSite::new(
@@ -3254,14 +3265,15 @@ impl CallRendering<'_> {
     /// imports whose parameters are `params`, each lowered into its parameter's
     /// type for this pass's backend, in the operation's order, and whether one
     /// reads the payload of the event the action's transition takes: the one
-    /// rule a seam's argument is lowered by, whichever lane writes the call.
+    /// rule a seam's argument is lowered by, whichever lane writes the call
+    /// ([`crate::forge::seam_call::lower_argument`]).
     fn seam_arguments(
         &self,
         action: &Action,
         params: &[(String, crate::forge::value_type::ValueType)],
         binding: Option<&PayloadBinding>,
         proven: &crate::forge::narrowing::Facts,
-    ) -> (Vec<crate::forge::static_lowering::StaticArgument>, bool) {
+    ) -> (Vec<crate::forge::seam_call::SeamArgument>, bool) {
         let static_scope = self
             .static_scope
             .expect("validated: a seam is imported under sce-static alone");
@@ -3275,7 +3287,7 @@ impl CallRendering<'_> {
                     .iter()
                     .find(|arg| arg.name == *param)
                     .expect("validated: an argument gives every parameter");
-                let lowered = crate::forge::static_lowering::lower_static_argument_as(
+                let lowered = crate::forge::seam_call::lower_argument(
                     static_scope,
                     event,
                     arg,
@@ -3426,6 +3438,15 @@ impl CallRendering<'_> {
                     "let {local}: {held_in} = {held_in}::within::<{bound}>(&{}); ",
                     lowered.text
                 ));
+                args.push(format!("&{local}"));
+                continue;
+            }
+            // A list of a count is copied from the list variable the argument
+            // names into the seam's own type of it, and lent (the amendment
+            // for a value that may be absent).
+            if let Some(list) = &act.listed[position] {
+                held.push_str(&list.held(&local, &lowered.text));
+                held.push(' ');
                 args.push(format!("&{local}"));
                 continue;
             }

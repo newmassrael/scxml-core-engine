@@ -1997,7 +1997,7 @@ value that may be absent".
    integers, an enumeration, a byte string, a text and a record of them (the amendment that makes the host features
    standard seams, item 6). Of the values that may be absent it carries a `bool` and an integer as a parameter, and a
    `bool`, an integer and a text as the result or as a field of the record an operation answers, on each lane a call
-   is generated for.
+   is generated for. Of the lists of a count it carries one of fixed-width integers and one of texts, as a parameter.
 
    - **A parameter.** The `<param>` or the `<sce:arg>` is an expression of the optional type: a variable of it, `null`,
      or a present value, which is lifted as an assignment to an optional variable lifts one (ADR 0055, section 2). It
@@ -2022,13 +2022,35 @@ value that may be absent".
    by nothing. The C++ machine holds the argument as a `std::optional<T>` for the call, and fills a field of the
    completion only where the entry answered a value that is present.
 
+   - **A list of a count.** A list is no value an expression reads (ADR 0055), so the `<param>` or the `<sce:arg>`
+     names the list variable that holds it, whole (`<param name="acr" expr="wanted"/>`), and anything else, an
+     expression or a name of no list variable, is `validation/seam-call`. The variable's type fits the parameter's by
+     the relation every copy of a composed value is held to (ADR 0086, section 5.1): the same element, a text's
+     bound and the count each at most the parameter's. A variable that may hold more is refused where the call is
+     written, so the copy a start site makes cuts nothing and checks nothing at run time. As a value that may be
+     absent, the list is no field of the request: the start site copies the variable into the form the seam takes a
+     list in and lends the copy.
+
+   | | A list of integers | A list of texts |
+   |---|---|---|
+   | Rust | `&BoundedList<T, N, Inline>`, made by `BoundedList::widened` | the same of the seam's text type, each text made by `SceString::widened` |
+   | C11 | the header's `<seam>_<elem>_list_<N>_t` by its address, filled element by element | the same, each text through the function that fills its buffer |
+   | C++, through the entry | `const T *<p>, size_t sce_seam_len_<p>` | `const char *const *<p>, size_t sce_seam_len_<p>` |
+
+   The entry fills the struct the checked call takes element by element, no further than the count given or the
+   struct's bound. The C++ machine copies the integers into a `std::vector<T>` for the call and hands over the
+   characters of each text of the list variable, which no statement writes while the call is made.
+
    What a call still owes is refused on the call. Three values that may be absent are refused in words of their own
    ("of the values that may be absent a call carries a bool and an integer, and a text where an operation answers
    one"): a text given as a parameter, since C11 lifts a text into the struct that holds one in no expression and an
    argument is one; a byte string either way, whose count no writer of a C11 completion holds to its bound; and an
-   enumeration either way, which a machine holds in a type of its own and no lane crosses where it may be absent. A
-   list and a fixed array are refused by the refusal that names what a call carries: a list joins as the parameter a
-   list variable gives. An operation that takes or answers a value no entry carries has a checked call and no entry.
+   enumeration either way, which a machine holds in a type of its own and no lane crosses where it may be absent. Two
+   lists of a count are refused in words of their own too ("of the lists of a count a call carries one of fixed-width
+   integers and one of texts, where an operation takes one"): a list an operation answers, since a completion holds
+   a list on no lane yet, and a list of any other element (`bool`, a byte string, an enumeration), which joins with
+   the first seam that takes one. A fixed array is refused by the refusal that names what a call carries. An
+   operation that takes or answers a value no entry carries has a checked call and no entry.
    The document model of a call that takes or answers a value that may be absent refuses it by name, as it refuses
    every value it holds no domain of.
 8. **Refusals.** No code is added. A type a seam does not take is `validation/seam-type-unbounded`, which lists the
@@ -2039,9 +2061,9 @@ value that may be absent".
    `validation/attribute-rule-violated`, as before. The forge AST export gains the literal `null` among a seam field's
    initial values (`apis/forge-ast.v1.schema.json`, `pre-release` in SCE_WIRE_CONTRACTS.md, additive).
 
-**Progress (2026-12-08).** Items 1 to 6 and 8 are in the generator, and of item 7 the values that may be absent it
-names: a call carries no list yet. The calls are held by `sce-build/tests/a_statechart_calls_a_seam.rs` (the seam
-`meter` there) and the entries by `a_seam_generates_its_interface_in_rust_and_c11.rs`. The fixture of items 1 to 6
+**Progress (2026-12-08).** Items 1 to 8 are in the generator. The calls of item 7 are held by
+`sce-build/tests/a_statechart_calls_a_seam.rs` (the seam `meter` there for a value that may be absent, `roster`
+for a list) and the entries by `a_seam_generates_its_interface_in_rust_and_c11.rs`. The fixture of items 1 to 6
 is `sce-build/tests/fixtures/seam/inquiry.scxml`, which writes each
 type at every place a seam takes it and a contract of every word that reads them. Each reader's test file under
 `sce-build/tests` holds what it makes of the fixture: `a_seam_is_read_as_its_operations_world_and_contracts.rs`,

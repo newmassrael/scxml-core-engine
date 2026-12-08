@@ -3635,7 +3635,11 @@ parameter is no field of the call's request: the start site hands the
 operation the typed value, and an argument whose evaluation can fail is
 `validation/seam-call`. A text that may be absent given as a parameter, and
 a byte string or an enumeration that may be absent, are refused on the call,
-`validation/seam-call`; so is a list.
+`validation/seam-call`. A call carries a list of a count (`list<T>[N]`) of
+fixed-width integers or of texts as a parameter, given by the name of a list
+variable whose element, text bound and count are each within the
+parameter's; any other argument, a list an operation answers and a list of
+any other element are `validation/seam-call`.
 
 Amended by: ADR 0212: a sign-in through an identity provider is the standard
 seam `sce:std/auth/identity.scxml`. A statechart imports it and the two

@@ -71,7 +71,8 @@ mod seam_verus;
 mod seam_world;
 pub(crate) use seam_interface::{
     seam_breach_max_len, seam_c_call, seam_c_caller_tag, seam_c_caller_type, seam_c_entry,
-    seam_c_sequence, seam_caller_names, seam_sequence_type, EntryCrossing, SEAM_C_NO_FAULT,
+    seam_c_list, seam_c_sequence, seam_caller_names, seam_sequence_type, EntryCrossing, SeamCList,
+    SEAM_C_NO_FAULT,
 };
 mod source_notation;
 mod swift_codec;

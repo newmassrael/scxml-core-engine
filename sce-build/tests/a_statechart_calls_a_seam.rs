@@ -65,6 +65,12 @@
 //!   operation answers; a text that may be absent given as a parameter and a
 //!   byte string that may be absent are refused in words of their own (the
 //!   amendment for a value that may be absent).
+//! - A call carries a list of a count of integers or of texts as a parameter,
+//!   given by the name of a list variable whose type fits the parameter's and
+//!   a field of no request: each lane copies it into the form the seam takes
+//!   it in and lends it. Any other argument, a list of another element and a
+//!   list an operation answers are refused as `validation/seam-call` (the
+//!   amendment for a value that may be absent).
 //!
 //! Each document is written beside the seam it imports, since an import resolves
 //! through sibling files, the path the CLI takes. The accepted case comes first:
@@ -623,7 +629,8 @@ fn what_a_call_cannot_be_is_refused_on_the_call() {
             r#" type="sce:seam" id="reserve" sce:operation="stock.marks""#,
             "",
             "a call carries bool, the fixed-width integers, an enumeration, a byte string \
-             and a text, a bool or an integer that may be absent, and a record of them an \
+             and a text, a bool or an integer that may be absent, a list of a count of \
+             integers or of texts an operation takes, and a record of the values an \
              operation answers, field by field: a handle is the world's alone, and a fixed \
              array joins",
         ),
@@ -2369,5 +2376,321 @@ fn the_cpp_machine_hands_a_value_that_may_be_absent_as_a_flag_and_a_value() {
     assert!(
         !read.contains("meter_enter_named") && !read.contains("meter_enter_tagged"),
         "an operation over a value no entry carries has none:\n{read}"
+    );
+}
+
+/// A seam whose operations carry a list of a count: `admit` takes one of
+/// `uint32` and one of `string[16]` beside a `uint16` and answers a `uint8`;
+/// `post`, an effect, takes one of `string[16]`; `flagged` takes one of
+/// `bool`, and `known` answers one, neither of which a call carries.
+const ROSTER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="roster">
+  <sce:operation name="admit" result="uint8">
+    <sce:param name="levels" type="list&lt;uint32&gt;[8]"/>
+    <sce:param name="labels" type="list&lt;string[16]&gt;[4]"/>
+    <sce:param name="slot" type="uint16"/>
+  </sce:operation>
+  <sce:operation name="post">
+    <sce:param name="labels" type="list&lt;string[16]&gt;[4]"/>
+  </sce:operation>
+  <sce:operation name="flagged" result="uint8">
+    <sce:param name="flags" type="list&lt;bool&gt;[4]"/>
+  </sce:operation>
+  <sce:operation name="known" result="list&lt;uint32&gt;[8]"/>
+</scxml>
+"#;
+
+/// The documents every case of [`roster_caller`] is written beside.
+const BESIDE_ROSTER: &[(&str, &str)] = &[("roster.scxml", ROSTER)];
+
+/// The `<param>`s of a call of `roster.admit` that give each list parameter
+/// the list variable `levels` and `labels` name, and the slot.
+fn admitted(levels: &str, labels: &str) -> String {
+    format!(
+        r#"
+      <param name="levels" expr="{levels}"/>
+      <param name="labels" expr="{labels}"/>
+      <param name="slot" expr="slot"/>"#
+    )
+}
+
+/// An action that calls `roster.post` with the argument `labels`.
+fn post(labels: &str) -> String {
+    format!(
+        r#"<sce:action name="roster.post" effect="notice"><sce:arg name="labels" expr="{labels}"/></sce:action>"#
+    )
+}
+
+/// A `sce-static` statechart that imports [`ROSTER`] as `roster`, of a
+/// `list<uint32>[4]` `ranks` and a `list<string[8]>[4]` `known`, each within
+/// the bounds of the parameter it is given to; a `list<uint32>[16]` `wide` and
+/// a `list<string[32]>[4]` `lengthy`, each past them; a `list<bool>[4]`
+/// `flags`; a `uint16` `slot` and a `uint8` `seen`. In its state `asking`
+/// it runs `action` as it enters, calls `roster.<operation>` with the
+/// `<param>`s `params`, and takes the result of the completion into `seen`.
+fn roster_caller(operation: &str, params: &str, action: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="asking" datamodel="sce-static" name="caller">
+  <sce:import kind="seam" src="roster.scxml" as="roster"/>
+  <datamodel>
+    <data id="ranks" sce:type="list&lt;uint32&gt;[4]"/>
+    <data id="known" sce:type="list&lt;string[8]&gt;[4]"/>
+    <data id="wide" sce:type="list&lt;uint32&gt;[16]"/>
+    <data id="lengthy" sce:type="list&lt;string[32]&gt;[4]"/>
+    <data id="flags" sce:type="list&lt;bool&gt;[4]"/>
+    <data id="slot" sce:type="uint16" expr="2"/>
+    <data id="seen" sce:type="uint8" expr="0"/>
+  </datamodel>
+  <state id="asking">
+    <onentry>
+      {action}
+    </onentry>
+    <invoke type="sce:seam" id="call" sce:operation="roster.{operation}">{params}
+    </invoke>
+    <transition event="done.invoke.call" target="answered">
+      <assign location="seen" expr="_event.data.result"/>
+    </transition>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="answered"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>
+"#
+    )
+}
+
+/// The amendment for a value that may be absent: a call carries a list of a
+/// count of integers or of texts into an operation, an invocation's parameter
+/// as an action's, given by the name of a list variable whose element and
+/// bound fit the parameter's. Red if `seam_call::carried` refuses such a
+/// list, or if the judge of either form reads the name as an expression,
+/// which a list variable is none of.
+#[test]
+fn a_call_carries_a_list_of_a_count_into_an_operation() {
+    let (ok, out) = run_beside(
+        BESIDE_ROSTER,
+        &["check", "-l", "rust"],
+        &roster_caller("admit", &admitted("ranks", "known"), &post("known")),
+    );
+    assert!(
+        ok,
+        "roster.admit and roster.post are each given a list:\n{out}"
+    );
+}
+
+/// The amendment for a value that may be absent: a list parameter is given
+/// the name of a list variable that fits it, and nothing else. A value that is
+/// no list, a list of more elements than the parameter holds, one of longer
+/// texts and one of another element are each refused on the call, an
+/// invocation's as an action's, saying which; a list of `bool` and a list an
+/// operation answers are refused by the rule of what a call carries. Red if
+/// `seam_call::list_argument` stops holding the variable's type to the
+/// parameter's, so that the copy a site makes could not compile or would cut
+/// a list, or if `carried` admits a list a lane hands over no value of.
+#[test]
+fn a_list_parameter_is_given_a_list_variable_that_fits_it_or_refused() {
+    for (params, action, said) in [
+        (
+            admitted("slot", "known"),
+            String::new(),
+            "by the name of the list variable that holds it whole: 'slot' names none",
+        ),
+        (
+            admitted("wide", "known"),
+            String::new(),
+            "which may hold more than",
+        ),
+        (
+            admitted("ranks", "lengthy"),
+            String::new(),
+            "which may hold more than",
+        ),
+        (
+            admitted("known", "known"),
+            String::new(),
+            "where a uint32 is expected",
+        ),
+        (
+            admitted("ranks", "known"),
+            post("slot"),
+            "by the name of the list variable that holds it whole: 'slot' names none",
+        ),
+        (
+            admitted("ranks", "known"),
+            post("lengthy"),
+            "which may hold more than",
+        ),
+    ] {
+        let (ok, out) = run_beside(
+            BESIDE_ROSTER,
+            &["check", "-l", "rust"],
+            &roster_caller("admit", &params, &action),
+        );
+        assert!(
+            !ok && out.contains("\"code\":\"validation/seam-call\"") && out.contains(said),
+            "roster.admit with{params} and {action} is refused with `{said}`:\n{out}"
+        );
+    }
+    for (operation, params) in [
+        (
+            "flagged",
+            r#"
+      <param name="flags" expr="flags"/>"#,
+        ),
+        ("known", ""),
+    ] {
+        let (ok, out) = run_beside(
+            BESIDE_ROSTER,
+            &["check", "-l", "rust"],
+            &roster_caller(operation, params, ""),
+        );
+        assert!(
+            !ok && out.contains("\"code\":\"validation/seam-call\"")
+                && out.contains(
+                    "of the lists of a count a call carries one of fixed-width integers and \
+                     one of texts, where an operation takes one"
+                ),
+            "roster.{operation} is refused by the rule of a list of a count:\n{out}"
+        );
+    }
+}
+
+/// The amendment for a value that may be absent: the Rust start site copies
+/// each list variable into the seam's own type of the list, a text through
+/// the seam's type of one, and lends the copy; the request holds the
+/// parameters that are no list, and an action copies and lends alike. Red if
+/// the site reads a list back from the request, which holds no field of one,
+/// or passes the machine's own list, whose bound and storage are not the
+/// seam's.
+#[test]
+fn the_rust_machine_copies_a_list_into_the_seams_type_and_lends_it() {
+    let code = generated_rust_beside(
+        BESIDE_ROSTER,
+        &[],
+        &roster_caller("admit", &admitted("ranks", "known"), &post("known")),
+    )
+    .expect("the Rust machine is written");
+    let home = "::sce_rust_runtime::portable";
+    let names = format!("{home}::BoundedList<super::roster::RosterText16, 4, {home}::Inline>");
+    for needle in [
+        format!(
+            "let seam_arg_levels: {home}::BoundedList<u32, 8, {home}::Inline> = \
+             {home}::BoundedList::widened(&self.ranks);"
+        ),
+        format!(
+            "let seam_arg_labels: {names} = {home}::BoundedList::widened_map(&self.known, \
+             super::roster::RosterText16::widened);"
+        ),
+        "self.actions.roster().admit(&seam_arg_levels, &seam_arg_labels, \
+         ::sce_rust_runtime::request_field(&request, \"slot\"))"
+            .to_string(),
+        "pub slot: u16,".to_string(),
+        format!(
+            "let sce_arg_0: {names} = {home}::BoundedList::widened_map(&self.known, \
+             super::roster::RosterText16::widened);"
+        ),
+        "match self.actions.roster().post(&sce_arg_0)".to_string(),
+    ] {
+        assert!(
+            code.contains(&needle),
+            "the machine writes `{needle}`:\n{code}"
+        );
+    }
+    assert!(
+        !code.contains("pub levels:")
+            && !code.contains("pub labels:")
+            && !code.contains("request_field(&request, \"levels\")"),
+        "the request holds no field of a list handed over in its own type:\n{code}"
+    );
+}
+
+/// The amendment for a value that may be absent: the C11 machine fills the
+/// struct the seam's header holds a list in from the list variable, element
+/// by element up to the count the variable holds, a text through the function
+/// that fills its buffer, and passes the struct by its address, an
+/// invocation's as an action's. Red if the struct is passed by value, which
+/// the seam's function does not take, if the site copies the machine's own
+/// struct, whose members and bound are not the seam's, or if it reads past
+/// the count the variable holds.
+#[test]
+fn the_c11_machine_fills_the_seams_list_from_its_variable_and_lends_it() {
+    let code = generated_c11_beside(
+        BESIDE_ROSTER,
+        &roster_caller("admit", &admitted("ranks", "known"), &post("known")),
+    )
+    .expect("the C11 machine is written");
+    for needle in [
+        "    roster_uint32_list_8_t sce_arg_0 = { .len = 0u }; for (size_t sce_at_0 = 0u; \
+         sce_at_0 < sm->policy.v_ranks.len && sce_at_0 < 8u; ++sce_at_0) { \
+         sce_arg_0.items[sce_at_0] = sm->policy.v_ranks.data[sce_at_0]; \
+         sce_arg_0.len = sce_at_0 + 1u; }",
+        "    roster_string_16_list_4_t sce_arg_1 = { .len = 0u }; for (size_t sce_at_1 = 0u; \
+         sce_at_1 < sm->policy.v_known.len && sce_at_1 < 4u; ++sce_at_1) { \
+         sce_arg_1.items[sce_at_1] = sce_static_string_16_of(sm->policy.v_known.data[sce_at_1].data); \
+         sce_arg_1.len = sce_at_1 + 1u; }",
+        "    const uint16_t sce_arg_2 = ",
+        "const bool sce_kept = roster_call_admit(sm->actions.roster(sm->actions.user_data), \
+         &sce_arg_0, &sce_arg_1, sce_arg_2, &sce_result, &sce_fault);",
+        "{ roster_string_16_list_4_t sce_arg_0 = { .len = 0u }; for (size_t sce_at_0 = 0u; ",
+        "if (!roster_call_post(sm->actions.roster(sm->actions.user_data), &sce_arg_0, \
+         &sce_fault)) { raise_seam_breach(sm, &sce_fault); return; } }",
+    ] {
+        assert!(
+            code.contains(needle),
+            "the machine writes `{needle}`:\n{code}"
+        );
+    }
+}
+
+/// The amendment for a value that may be absent: the C++ machine hands an
+/// entry a list of integers as its elements and their count, copied out of
+/// the list variable, and a list of texts as the characters of each and their
+/// count, an invocation's as an action's; the machine declares the entry of
+/// each operation that has one, and an operation over a list no entry carries
+/// has none. Red if the machine hands over the elements of a temporary, a
+/// count that is not the list's, or declares an entry over a list of `bool`
+/// or one that answers a list.
+#[test]
+fn the_cpp_machine_hands_a_list_over_as_its_elements_and_their_count() {
+    let code = generated_cpp_beside(
+        BESIDE_ROSTER,
+        &roster_caller("admit", &admitted("ranks", "known"), &post("known")),
+    )
+    .expect("the C++ machine is written");
+    for needle in [
+        "int roster_enter_admit(struct roster_caller *sce_seam_caller, const uint32_t *levels, \
+         size_t sce_seam_len_levels, const char *const *labels, size_t sce_seam_len_labels, \
+         uint16_t slot, uint8_t *sce_seam_out, ",
+        "int roster_enter_post(struct roster_caller *sce_seam_caller, const char *const *labels, \
+         size_t sce_seam_len_labels, ",
+        "const std::vector<uint32_t> sce_arg_0(v_ranks.begin(), v_ranks.end());",
+        "std::vector<const char *> sce_arg_1; for (const auto &sce_item : v_known) \
+         { sce_arg_1.push_back(sce_item.inner().c_str()); }",
+        "const int sce_kind = ::roster_enter_admit(actions_->roster(), sce_arg_0.data(), \
+         sce_arg_0.size(), sce_arg_1.data(), sce_arg_1.size(), sce_arg_2, &sce_out_result, \
+         &sce_clause, &sce_within_us, &sce_took_us);",
+        "std::vector<const char *> sce_arg_0; for (const auto &sce_item : v_known) \
+         { sce_arg_0.push_back(sce_item.inner().c_str()); }",
+        "const int sce_kind = ::roster_enter_post(actions_->roster(), sce_arg_0.data(), \
+         sce_arg_0.size(), &sce_clause, &sce_within_us, &sce_took_us);",
+    ] {
+        assert!(
+            code.contains(needle),
+            "the machine writes `{needle}`:\n{code}"
+        );
+    }
+    assert_eq!(
+        entry_declarations(&code, "roster").len(),
+        2,
+        "admit and post have an entry each:\n{code}"
+    );
+    assert!(
+        !code.contains("roster_enter_flagged") && !code.contains("roster_enter_known"),
+        "an operation over a list no entry carries has none:\n{code}"
     );
 }

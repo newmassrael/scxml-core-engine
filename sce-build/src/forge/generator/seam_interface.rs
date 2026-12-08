@@ -798,6 +798,34 @@ pub(crate) fn seam_c_sequence(m: &SeamModel, ty: &ValueType) -> Option<(String, 
     }
 }
 
+/// The struct the header of the seam `m` holds a list of a count in, as a C11
+/// machine that passes one names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SeamCList {
+    /// The struct's type, `<seam>_<element>_list_<N>_t`.
+    pub ty: String,
+    /// The most elements it holds.
+    pub bound: u32,
+    /// For a list of texts, the function that fills the buffer of one
+    /// element from its characters ([`seam_c_sequence`]); `None` for a list
+    /// of numbers, each copied as it is.
+    pub of: Option<String>,
+}
+
+/// The struct the header of the seam `m` holds a list of a count of `ty` in
+/// ([`CNames::value`]); `None` for a value of any other type, a fixed array
+/// among them.
+pub(crate) fn seam_c_list(m: &SeamModel, ty: &ValueType) -> Option<SeamCList> {
+    match ty {
+        TypeOf::List { elem, max } if !fixed(max) => Some(SeamCList {
+            ty: CNames::of(m).list(elem, max.max),
+            bound: max.max,
+            of: seam_c_sequence(m, elem).map(|(_, of)| of),
+        }),
+        _ => None,
+    }
+}
+
 /// How a value crosses an entry of a seam's C11 header (docs/adr/0170, the
 /// amendment for a C++ machine that calls a seam), in a type C and C++ spell
 /// alike: what the header that defines an entry and the machine that declares
@@ -824,6 +852,14 @@ pub(crate) enum EntryCrossing {
     /// present, then the buffer and the bytes it holds, as a text's. No entry
     /// takes one ([`Self::given`]).
     AbsentText,
+    /// A list of a count of integers, each in the type named, where it is
+    /// taken: its elements and their count. No entry answers one
+    /// ([`Self::answers`]).
+    Listed(&'static str),
+    /// A list of a count of texts, where it is taken: the characters of
+    /// each, ended by a NUL, and their count. No entry answers one
+    /// ([`Self::answers`]).
+    ListedTexts,
 }
 
 impl EntryCrossing {
@@ -834,9 +870,18 @@ impl EntryCrossing {
             && (matches!(scalar, SceType::Bool) || scalar.int_value_range().is_some())
     }
 
+    /// Whether `scalar` is a fixed-width integer: what a list of a count an
+    /// entry takes holds, beside a text. A `bool` is none: a C++ machine
+    /// holds a list of them in a `std::vector<bool>`, which lends no array
+    /// of `bool`.
+    pub(crate) fn integer(scalar: &SceType) -> bool {
+        !matches!(scalar, SceType::Bool) && Self::plain(scalar)
+    }
+
     /// How a value of `ty` crosses; `None` for a type no entry carries: a
-    /// fixed array, which no statechart holds a value of, and a value that
-    /// may be absent of any element but a `bool`, an integer and a text.
+    /// fixed array, which no statechart holds a value of, a value that may
+    /// be absent of any element but a `bool`, an integer and a text, and a
+    /// list of a count of any element but an integer and a text.
     pub(crate) fn of(ty: &ValueType) -> Option<Self> {
         Some(match ty {
             TypeOf::Scalar(SceType::Enum(_)) => Self::Number,
@@ -846,6 +891,11 @@ impl EntryCrossing {
             TypeOf::Optional { elem } => match &**elem {
                 TypeOf::Scalar(scalar) if Self::plain(scalar) => Self::Absent(c_type(scalar)),
                 TypeOf::Text { .. } => Self::AbsentText,
+                _ => return None,
+            },
+            TypeOf::List { elem, max } if !fixed(max) => match &**elem {
+                TypeOf::Scalar(scalar) if Self::integer(scalar) => Self::Listed(c_type(scalar)),
+                TypeOf::Text { .. } => Self::ListedTexts,
                 _ => return None,
             },
             _ => return None,
@@ -860,6 +910,13 @@ impl EntryCrossing {
         !matches!(self, Self::AbsentText)
     }
 
+    /// Whether an entry answers a value that crosses so: every form but a
+    /// list of a count, which an entry takes and never answers, since a call
+    /// carries one into an operation alone.
+    fn answers(self) -> bool {
+        !matches!(self, Self::Listed(_) | Self::ListedTexts)
+    }
+
     /// The parameters an entry takes a value named `ident` by.
     fn taken(self, ident: &str) -> String {
         match self {
@@ -870,6 +927,10 @@ impl EntryCrossing {
             Self::Absent(ty) => format!("bool {}, {ty} {ident}", entry_has(ident)),
             Self::AbsentText => {
                 unreachable!("no entry takes a text that may be absent (EntryShape::of)")
+            }
+            Self::Listed(ty) => format!("const {ty} *{ident}, size_t {}", entry_len(ident)),
+            Self::ListedTexts => {
+                format!("const char *const *{ident}, size_t {}", entry_len(ident))
             }
         }
     }
@@ -885,12 +946,15 @@ impl EntryCrossing {
             Self::Text => format!("char *{out}, size_t {cap}"),
             Self::Absent(ty) => format!("bool *{has}, {ty} *{out}"),
             Self::AbsentText => format!("bool *{has}, char *{out}, size_t {cap}"),
+            Self::Listed(_) | Self::ListedTexts => {
+                unreachable!("no entry answers a list of a count (EntryShape::of)")
+            }
         }
     }
 }
 
 /// The parameter of an entry that carries the count of the bytes of the byte
-/// string `ident`.
+/// string `ident`, or of the elements of the list of a count `ident`.
 fn entry_len(ident: &str) -> String {
     format!("sce_seam_len_{ident}")
 }
@@ -941,8 +1005,9 @@ struct EntryShape<'m> {
 impl<'m> EntryShape<'m> {
     /// The shape of the entry of `op`, a record it answers read from
     /// `records`; `None` for an operation that takes or answers a value no
-    /// entry carries ([`EntryCrossing::of`]), or takes one an entry only
-    /// answers ([`EntryCrossing::given`]), which has none.
+    /// entry carries ([`EntryCrossing::of`]), takes one an entry only
+    /// answers ([`EntryCrossing::given`]), or answers one an entry only
+    /// takes ([`EntryCrossing::answers`]), which has none.
     fn of(op: &'m SeamOperation, records: &'m BTreeMap<String, ResultRecord>) -> Option<Self> {
         let params = op
             .params
@@ -964,7 +1029,20 @@ impl<'m> EntryShape<'m> {
                 None => vec![(None, EntryCrossing::of(result.value()?)?)],
             },
         };
-        Some(Self { params, answers })
+        answers
+            .iter()
+            .all(|(_, crossing)| crossing.answers())
+            .then_some(Self { params, answers })
+    }
+
+    /// Whether the entry takes a list of a count.
+    fn carries_list(&self) -> bool {
+        self.params.iter().any(|(_, crossing)| {
+            matches!(
+                crossing,
+                EntryCrossing::Listed(_) | EntryCrossing::ListedTexts
+            )
+        })
     }
 
     /// Whether a value that may be absent crosses the entry, as a parameter
@@ -2298,6 +2376,14 @@ pub(super) fn render_seam_c11(
             .any(|entry| entry["absent"].as_bool() == Some(true))
             .into(),
     );
+    // Whether an entry takes a list of a count, likewise.
+    ctx.insert(
+        "entries_carry_list".into(),
+        entry_items
+            .iter()
+            .any(|entry| entry["list"].as_bool() == Some(true))
+            .into(),
+    );
     ctx.insert("entry_items".into(), serde_json::json!(entry_items));
     l.render(env, "seam", ctx)
 }
@@ -2514,6 +2600,7 @@ fn c_entry_item(
     global.take(&function, format!("the entry of {what}"))?;
     let held = |ident: &str| format!("sce_seam_held_{ident}");
     let view = |ident: &str| format!("sce_seam_view_{ident}");
+    let at = |ident: &str| format!("sce_seam_at_{ident}");
     // Every name of the function's own is held before a parameter of the
     // document is taken, so one that meets any of them is refused.
     let mut scope = Scope::new(m, Language::C11);
@@ -2534,7 +2621,11 @@ fn c_entry_item(
         scope.hold(&view(ident), "the view of an argument's bytes".to_string());
         scope.hold(
             &entry_len(ident),
-            "the count of an argument's bytes".to_string(),
+            "the count of an argument's bytes or elements".to_string(),
+        );
+        scope.hold(
+            &at(ident),
+            "the place of an element of an argument".to_string(),
         );
         scope.hold(
             &entry_has(ident),
@@ -2598,6 +2689,32 @@ fn c_entry_item(
             (EntryCrossing::AbsentText, _) => {
                 unreachable!("no entry takes a text that may be absent (EntryShape::of)")
             }
+            // A list of a count is held in the struct the operation takes it
+            // in, filled element by element, a text through the function that
+            // fills its buffer: the count it holds is the count copied, which
+            // is the count given, since the machine that calls the entry
+            // proved its list fits the parameter's bound.
+            (EntryCrossing::Listed(_) | EntryCrossing::ListedTexts, _) => {
+                let Some(TypeOf::List { elem, max }) = param.sce_type.value() else {
+                    unreachable!("a list of a count crosses as one (EntryCrossing::of)")
+                };
+                let (held, at) = (held(ident), at(ident));
+                let element = match seam_c_sequence(m, elem) {
+                    Some((_, of)) => format!("{of}({ident}[{at}])"),
+                    None => format!("{ident}[{at}]"),
+                };
+                body.push(format!("{} {held};", names.slot(l, &param.sce_type)));
+                body.push(format!("sce_seam_clear(&{held}, sizeof({held}));"));
+                body.push(format!(
+                    "for (size_t {at} = 0u; {at} < {} && {at} < {}u; ++{at}) {{",
+                    entry_len(ident),
+                    max.max
+                ));
+                body.push(format!("    {held}.items[{at}] = {element};"));
+                body.push(format!("    {held}.len = {at} + 1u;"));
+                body.push("}".to_string());
+                arguments.push_str(&format!(", &{held}"));
+            }
         }
     }
     if let Some(result) = &op.result {
@@ -2644,6 +2761,9 @@ fn c_entry_item(
                 "*{has} = {answered}.present; sce_seam_copy_text({out}, {cap}, \
                  {answered}.value.data, sizeof({answered}.value.data) - 1u);"
             ),
+            EntryCrossing::Listed(_) | EntryCrossing::ListedTexts => {
+                unreachable!("no entry answers a list of a count (EntryShape::of)")
+            }
         });
     }
     body.push("return (int)SCE_SEAM_FAULT_NONE;".to_string());
@@ -2657,5 +2777,6 @@ fn c_entry_item(
         "prototype": shape.prototype(&function, &names.caller_struct()),
         "body": body,
         "absent": shape.carries_absent(),
+        "list": shape.carries_list(),
     }))
 }

@@ -243,6 +243,12 @@ static inline bool {{ item.function }}({{ caller_type }} *sce_seam_caller{{ item
  * it is present and its characters; an operation over any other value that may
  * be absent has no entry.
 {% endif %}
+{% if entries_carry_list %}
+ * A list of a count of integers an operation takes crosses as its elements and
+ * their count, and one of texts as the characters of each and their count; an
+ * operation over a list of any other element, or that answers a list, has no
+ * entry.
+{% endif %}
  *
  * An entry answers how its call broke the operation's contract, a value of
  * sce_seam_fault_kind_t as an int: SCE_SEAM_FAULT_NONE with the operation's
