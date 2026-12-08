@@ -10,12 +10,12 @@
 //! declaration alone, the encode plan writes it and holds no element of it,
 //! and no refusal of the encode names it; an element another declaration
 //! derives takes no fixed value, a field a gate decides takes none, and a chain
-//! tells its entries apart by nothing its entry fixes. The Rust and the C++
-//! printer write the value, hold a frame to it and give no form a member of
-//! it, and so do the C11, the Go and the Kotlin printer for a codec each
-//! prints from its plan, refusing by name one whose plan it does not lower;
-//! every other backend refuses a codec that fixes a value by name until it
-//! prints one.
+//! tells its entries apart by nothing its entry fixes. The Rust, the C++ and
+//! the Python printer write the value, hold a frame to it and give no form a
+//! member of it, and so do the C11, the Go and the Kotlin printer for a codec
+//! each prints from its plan, refusing by name one whose plan it does not
+//! lower; the Swift backend refuses a codec that fixes a value by name until
+//! it prints one.
 
 mod common;
 
@@ -533,16 +533,22 @@ fn a_backend_that_prints_no_fixed_value_refuses_it_by_name() {
     let only_field = r#"<sce:field id="start" sce:type="uint8" sce:byte="0" sce:bit-size="8" sce:fixed="0x7E"/>
     <sce:field id="payload" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>"#;
     for &lang in Language::ALL {
-        // Rust and C++ print a fixed value
+        // Rust, C++ and Python print a fixed value
         // (`a_rust_decode_holds_a_frame_to_each_fixed_value`,
-        // `a_cpp_decode_holds_a_frame_to_each_fixed_value`), and C11, Go and
-        // Kotlin one of a codec each prints from its plan, which both of
+        // `a_cpp_decode_holds_a_frame_to_each_fixed_value`,
+        // `a_python_decode_holds_a_frame_to_each_fixed_value`), and C11, Go
+        // and Kotlin one of a codec each prints from its plan, which both of
         // these are (`a_c11_decode_holds_a_frame_to_each_fixed_value`,
         // `a_go_decode_holds_a_frame_to_each_fixed_value`,
         // `a_kotlin_decode_holds_a_frame_to_each_fixed_value`).
         if matches!(
             lang,
-            Language::Rust | Language::C11 | Language::Cpp | Language::Go | Language::Kotlin
+            Language::Rust
+                | Language::C11
+                | Language::Cpp
+                | Language::Go
+                | Language::Kotlin
+                | Language::Python
         ) {
             continue;
         }
@@ -3114,6 +3120,378 @@ fn a_kotlin_program_reads_and_writes_frames_of_fixed_values() {
         .arg("-cp")
         .arg(&jar)
         .arg("DriverKt")
+        .output()
+        .expect("the driver runs");
+    assert!(
+        ran.status.success(),
+        "the driver's checks hold:\n{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+/// The Python module the codec fixture `name` generates.
+fn python_module(name: &str) -> String {
+    let path = resources().join(format!("{name}.scxml"));
+    sce_build::compile_forge_file(&path, Language::Python, &[], &options(Language::Python))
+        .unwrap_or_else(|e| panic!("{name} generates for Python: {:?}", e.error))
+        .files
+        .into_iter()
+        .find(|(file, _)| *file == format!("{name}.py"))
+        .map(|(_, text)| text)
+        .unwrap_or_else(|| panic!("{name} generates a module of its own"))
+}
+
+/// The statement a Python decode holds a frame to a fixed value by: it raises
+/// for one in which `differs` holds.
+fn python_held(differs: &str) -> String {
+    format!("        if {differs}:\n            raise FixedValueMismatch()\n")
+}
+
+/// Turns red where `derived_whole` of the Python printer leaves a fixed field
+/// an element the value presents, or `build_flag_ctx` gives a fixed flag an
+/// accessor.
+#[test]
+fn no_attribute_of_a_python_value_holds_a_fixed_element() {
+    let text = python_module("codec_fixed");
+    for absent in [
+        "    version: ",
+        "def version(self)",
+        "def kind(self)",
+        "def magic(self)",
+        "def set_kind(",
+        "def set_magic(",
+    ] {
+        assert!(!text.contains(absent), "{absent:?} is in:\n{text}");
+    }
+    // What the value states keeps its attributes: the carrier, the flag that
+    // is its own, and the field after the fixed one.
+    for present in [
+        "    @property\n    def header(self) -> CodecFixedHeaderInt: ...\n",
+        "    @property\n    def payload(self) -> CodecFixedPayloadInt: ...\n",
+        "    def ack(self) -> bool:\n",
+        "    def set_ack(self, v: bool) -> None:\n",
+    ] {
+        assert!(text.contains(present), "{present:?} is not in:\n{text}");
+    }
+
+    let other = python_module("codec_fixed_other");
+    for absent in [
+        "    marker: ",
+        "def marker(self)",
+        "def kind(self)",
+        "def set_kind(",
+    ] {
+        assert!(!other.contains(absent), "{absent:?} is in:\n{other}");
+    }
+    let presented = "    @property\n    def code(self) -> CodecFixedOtherCodeInt: ...\n";
+    assert!(other.contains(presented), "{other}");
+}
+
+/// Turns red where the Python template drops `fixed_check` after a read, the
+/// generator binds the check to another local than the read binds, or
+/// `fixed_check_stmt` compares another mask or value, or where the module
+/// does not import the error it raises (`has_fixed_values`). The three shapes
+/// of a decode each hold one: a streamed layout, a layout at declared bytes
+/// and the fields ahead of a variant.
+#[test]
+fn a_python_decode_holds_a_frame_to_each_fixed_value() {
+    // A streamed layout: the carrier's fixed flags in one comparison, kind 0
+    // at bit 0 and magic 0xA at bits 1 to 4, and the VLE by its value.
+    let text = python_module("codec_fixed");
+    for held in [
+        python_held("(f_header & 0x1F) != 0x14"),
+        python_held("f_version != 0x12C"),
+    ] {
+        assert!(text.contains(&held), "{held:?} is not in:\n{text}");
+    }
+    // A layout whose fields lie at their declared bytes.
+    let other = python_module("codec_fixed_other");
+    for held in [
+        python_held("(f_header & 0x1) != 0x1"),
+        python_held("f_marker != 0xCAFE"),
+    ] {
+        assert!(other.contains(&held), "{held:?} is not in:\n{other}");
+    }
+    // The fields ahead of a variant, read before its tag.
+    let tagged = python_module("codec_fixed_tagged");
+    let held = python_held("f_epoch != 0x12C");
+    assert!(tagged.contains(&held), "{held:?} is not in:\n{tagged}");
+    assert!(!tagged.contains("def epoch(self)"), "{tagged}");
+    // Each names the error class its decode raises, and a codec that fixes
+    // nothing does not.
+    let imported = "import BytearraySink, CodecError, FixedValueMismatch, ";
+    for module in [&text, &other, &tagged] {
+        assert!(
+            module.contains(imported),
+            "{imported:?} is not in:\n{module}"
+        );
+    }
+    let plain = python_module("codec_flags_basic");
+    assert!(!plain.contains("FixedValueMismatch"), "{plain}");
+}
+
+/// Turns red where the Python encode stops deriving a fixed field from its
+/// declaration (the `Derive::Fixed` arm of a field in `encode_source`), or
+/// stops folding a fixed flag into its carrier over the bits the source
+/// presents (the arm of a flag).
+#[test]
+fn a_python_encode_writes_each_fixed_value_whatever_its_source_presents() {
+    let text = python_module("codec_fixed");
+    for written in [
+        "    _d_version = 0x12C\n",
+        // kind 0 at bit 0, then magic 0xA at bits 1 to 4.
+        "    _c_header = (_c_header & ~0x1) | ((0x0 & 0x1) << 0)\n",
+        "    _c_header = (_c_header & ~0x1E) | ((0xA & 0xF) << 1)\n",
+    ] {
+        assert!(text.contains(written), "{written:?} is not in:\n{text}");
+    }
+    let other = python_module("codec_fixed_other");
+    for written in [
+        "    _d_marker = 0xCAFE\n",
+        "    _c_header = (_c_header & ~0x1) | ((0x1 & 0x1) << 0)\n",
+    ] {
+        assert!(other.contains(written), "{written:?} is not in:\n{other}");
+    }
+    let tagged = python_module("codec_fixed_tagged");
+    assert!(tagged.contains("    _d_epoch = 0x12C\n"), "{tagged}");
+}
+
+/// Turns red where a Python value made by default leaves a carrier's fixed
+/// bits clear (`flag_default_carrier_value`, which asks a flag's constant).
+#[test]
+fn a_python_default_holds_the_bits_the_document_fixes() {
+    let text = python_module("codec_fixed");
+    let made = "    header: CodecFixedHeaderInt = 0x14\n";
+    assert!(text.contains(made), "{made:?} is not in:\n{text}");
+    let other = python_module("codec_fixed_other");
+    let made = "    header: CodecFixedOtherHeaderInt = 0x01\n";
+    assert!(other.contains(made), "{made:?} is not in:\n{other}");
+}
+
+/// Turns red where a fixed field of an enum is read through the enum's
+/// conversion and not as its carrier (`fixed_field_as_read`), where the
+/// module imports the enum it names nowhere (`enum_import_unnamed`) or the
+/// error only an enum's conversion raises (`has_closed_enum_fields`), or
+/// where a Python value of fixed elements alone declares a field.
+#[test]
+fn a_python_codec_of_fixed_elements_alone_declares_no_field_and_names_no_enum() {
+    let text = python_module("codec_fixed_sync");
+    for present in [
+        "    _d_sync = 0xA55A\n",
+        "    _d_mode = 0x2\n",
+        // The number is written as it is, through no conversion of the enum.
+        "    w.write_u8(_d_mode & 0xFF)\n",
+        "        value = cls(\n        )\n",
+    ] {
+        assert!(text.contains(present), "{present:?} is not in:\n{text}");
+    }
+    for held in [
+        python_held("f_sync != 0xA55A"),
+        python_held("f_mode != 0x2"),
+    ] {
+        assert!(text.contains(&held), "{held:?} is not in:\n{text}");
+    }
+    for absent in [
+        "enum_session_state",
+        "raise UndeclaredEnumValue(",
+        ", UndeclaredEnumValue\n",
+        "from_underlying(",
+        "to_underlying()",
+        "    sync: ",
+        "    mode: ",
+    ] {
+        assert!(!text.contains(absent), "{absent:?} is in:\n{text}");
+    }
+    // A codec that holds a value of the enum still names it, and the error
+    // its conversion raises.
+    let named = python_module("codec_enum_fields");
+    for present in ["enum_session_state", ", UndeclaredEnumValue\n"] {
+        assert!(named.contains(present), "{present:?} is not in:\n{named}");
+    }
+}
+
+/// The package the generated modules of the Python driver are in: they
+/// import each other relatively.
+const PYTHON_PACKAGE: &str = "fx";
+
+/// A Python program over the generated modules of the fixed-value fixtures:
+/// what each value's encode writes and what each decode answers.
+const PYTHON_DRIVER: &str = r#"# What each value's encode writes and what each decode answers, over the
+# generated modules of the fixed-value fixtures.
+import sys
+
+from sce_forge_runtime.codec import BytearraySink, FixedValueMismatch, SceCursor
+
+from fx.codec_fixed import CodecFixed
+from fx.codec_fixed import encode_source as encode_fixed
+from fx.codec_fixed_other import CodecFixedOther
+from fx.codec_fixed_parent import CodecFixedParent
+from fx.codec_fixed_sync import CodecFixedSync
+from fx.codec_fixed_tagged import CodecFixedTagged
+
+failed = False
+
+
+def hold(held, what):
+    global failed
+    if not held:
+        print("FAIL: " + what)
+        failed = True
+
+
+def mismatches(codec, frame):
+    """Whether the decode of `codec` refuses `frame` for a fixed value it does
+    not hold."""
+    try:
+        codec.decode(SceCursor(bytes(frame)))
+    except FixedValueMismatch:
+        return True
+    return False
+
+
+def round_trips(codec, frame):
+    """Whether the decode of `codec` reads `frame` whole and its value encodes
+    to it."""
+    cursor = SceCursor(bytes(frame))
+    value = codec.decode(cursor)
+    return cursor.remaining() == 0 and value.encode_to_bytes() == bytes(frame)
+
+
+class Presented:
+    """A source of codec_fixed that is no value of its class."""
+
+    def __init__(self, header, payload):
+        self.header = header
+        self.payload = payload
+
+
+# A streamed layout. Whatever the carrier holds in the bits the document
+# fixes, the encode writes kind 0 and magic 0xA there, and keeps the value's
+# own flag; the fixed VLE follows, of which the value presents no element.
+for carrier in (0x00, 0x3F, 0x20, 0x1F):
+    made = CodecFixed(header=carrier, payload=0x05)
+    frame = bytes([(carrier & 0x20) | 0x14, 0xAC, 0x02, 0x05])
+    hold(made.encode_to_bytes() == frame,
+         "codec_fixed writes its fixed flags and its fixed field whatever the value holds")
+    back = CodecFixed.decode(SceCursor(frame))
+    hold(back.header == frame[0] and back.payload == 0x05, "codec_fixed reads the frame it wrote")
+    out = bytearray()
+    encode_fixed(Presented(carrier, 0x05), BytearraySink(out))
+    hold(bytes(out) == frame, "codec_fixed writes its fixed values whatever a source presents")
+hold(CodecFixed().header == 0x14, "a codec_fixed made by default presents the fixed bits")
+hold(CodecFixed().encode_to_bytes() == bytes([0x14, 0xAC, 0x02, 0x00]),
+     "a codec_fixed made by default writes the fixed bits")
+hold(mismatches(CodecFixed, [0x16, 0xAC, 0x02, 0x05]), "magic 0xB is refused")
+hold(mismatches(CodecFixed, [0x04, 0xAC, 0x02, 0x05]), "magic 0x2 is refused")
+hold(mismatches(CodecFixed, [0x15, 0xAC, 0x02, 0x05]), "kind 1 is refused")
+hold(mismatches(CodecFixed, [0x14, 0xAD, 0x02, 0x05]), "version 301 is refused")
+
+# A layout whose fields lie at their declared bytes.
+for carrier in (0x00, 0x03, 0x02):
+    made = CodecFixedOther(header=carrier, code=0x09)
+    frame = bytes([(carrier & 0x02) | 0x01, 0xCA, 0xFE, 0x09])
+    hold(made.encode_to_bytes() == frame,
+         "codec_fixed_other writes its fixed flag and its marker whatever the value holds")
+    hold(round_trips(CodecFixedOther, frame), "codec_fixed_other reads the frame it wrote")
+hold(mismatches(CodecFixedOther, [0x01, 0xCA, 0xFF, 0x09]), "marker 0xCAFF is refused")
+hold(mismatches(CodecFixedOther, [0x01, 0x4A, 0xFE, 0x09]), "marker 0x4AFE is refused")
+hold(mismatches(CodecFixedOther, [0x00, 0xCA, 0xFE, 0x09]), "kind 0 is refused")
+
+# Every element fixed, one a field of an enum: the value presents no element,
+# and its frame is the document's.
+hold(CodecFixedSync() == CodecFixedSync(), "codec_fixed_sync has one value")
+hold(CodecFixedSync().encode_to_bytes() == bytes([0xA5, 0x5A, 0x02]),
+     "codec_fixed_sync writes the frame its document states")
+hold(round_trips(CodecFixedSync, [0xA5, 0x5A, 0x02]), "codec_fixed_sync reads its one frame")
+hold(mismatches(CodecFixedSync, [0xA5, 0x5B, 0x02]), "sync 0xA55B is refused")
+hold(mismatches(CodecFixedSync, [0xA5, 0x5A, 0x03]), "another variant is refused")
+hold(mismatches(CodecFixedSync, [0xA5, 0x5A, 0x10]),
+     "a number no variant declares is held to the fixed value")
+
+# A fixed field ahead of a variant: the frame is held to it before the tag is
+# read, and it is written before the arm's tag.
+hold(round_trips(CodecFixedTagged, [0xAC, 0x02, 0x01, 0x01, 0x02]),
+     "codec_fixed_tagged reads and writes its epoch before a named arm")
+hold(round_trips(CodecFixedTagged, [0xAC, 0x02, 0x7F, 0x09]),
+     "codec_fixed_tagged reads and writes its epoch before the catch-all")
+hold(mismatches(CodecFixedTagged, [0xAD, 0x02, 0x01, 0x01, 0x02]), "epoch 301 is refused")
+hold(mismatches(CodecFixedTagged, [0x2C, 0x02, 0x03]), "epoch 44 is refused")
+
+# A peek-byte parent: the arm its first byte names is held to that arm's
+# fixed elements, and the arm's own encode writes the tag.
+hold(round_trips(CodecFixedParent, [0x14, 0xAC, 0x02, 0x05]),
+     "codec_fixed_parent reads and writes the arm kind 0 names")
+hold(round_trips(CodecFixedParent, [0x01, 0xCA, 0xFE, 0x09]),
+     "codec_fixed_parent reads and writes the arm kind 1 names")
+hold(mismatches(CodecFixedParent, [0x16, 0xAC, 0x02, 0x05]),
+     "the arm kind 0 names refuses another magic")
+hold(mismatches(CodecFixedParent, [0x01, 0xCA, 0xFF, 0x09]),
+     "the arm kind 1 names refuses another marker")
+hold(CodecFixedParent().encode_to_bytes() == bytes([0x14, 0xAC, 0x02, 0x00]),
+     "a codec_fixed_parent made by default writes the fixed bits of the arm it holds")
+
+sys.exit(1 if failed else 0)
+"#;
+
+/// A program over the generated modules runs under `-W error`: each value's
+/// encode writes the fixed values whatever the value or a source of its own
+/// holds, and each decode raises for a frame that holds another. Skipped
+/// where no `python3` is on the path.
+///
+/// Turns red where a module of a fixed-value fixture stops importing (an
+/// enum's module the package does not hold, an error class the module raises
+/// and does not import), where the Python template drops a decode's check,
+/// or where the Python encode writes what its source presents in place of a
+/// fixed value.
+#[test]
+fn a_python_program_reads_and_writes_frames_of_fixed_values() {
+    let Some(python) = sce_build::toolchain::require_or_skip(
+        "python3",
+        "run a Python program over the codecs of fixed values",
+    ) else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let package = dir.path().join(PYTHON_PACKAGE);
+    std::fs::create_dir_all(&package).expect("make the Python package");
+    std::fs::write(package.join("__init__.py"), "").expect("write __init__.py");
+    // The enum codec_fixed_sync imports is not generated: its module names
+    // nothing of it.
+    for name in [
+        "codec_variant_session_open",
+        "codec_variant_session_close",
+        "codec_fixed",
+        "codec_fixed_other",
+        "codec_fixed_parent",
+        "codec_fixed_sync",
+        "codec_fixed_tagged",
+    ] {
+        let path = resources().join(format!("{name}.scxml"));
+        let output =
+            sce_build::compile_forge_file(&path, Language::Python, &[], &options(Language::Python))
+                .unwrap_or_else(|e| panic!("{name} generates for Python: {:?}", e.error));
+        for (file, text) in output.files {
+            let path = std::path::Path::new(&file);
+            if path.extension().and_then(|e| e.to_str()) != Some("py") {
+                continue;
+            }
+            std::fs::write(
+                package.join(path.file_name().expect("a generated file has a name")),
+                text,
+            )
+            .expect("write a generated module");
+        }
+    }
+    std::fs::write(dir.path().join("driver.py"), PYTHON_DRIVER).expect("write the driver");
+    let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../backends/python/forge-runtime")
+        .canonicalize()
+        .expect("the Python runtime is in the tree");
+    let ran = std::process::Command::new(python)
+        .args(["-W", "error", "driver.py"])
+        .env("PYTHONPATH", runtime)
+        .current_dir(dir.path())
         .output()
         .expect("the driver runs");
     assert!(

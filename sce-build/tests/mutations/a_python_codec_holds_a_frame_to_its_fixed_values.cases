@@ -1,0 +1,192 @@
+# Mutation cases for "a Python codec holds a frame to the values its document
+# fixes" (docs/adr/0100 §3).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_python_codec_holds_a_frame_to_its_fixed_values.cases`.
+#
+# A codec states the one value every frame holds in a flag (`fixed`) or in a
+# whole field (`sce:fixed`). The Python decode raises `FixedValueMismatch` for a
+# frame that holds another, where it reads the element; the encode over any
+# source writes the value whatever the source presents; a value made by
+# default holds the fixed bits of a carrier; the value holds no attribute of
+# a field fixed whole, and a module names neither an enum whose every field
+# is fixed nor an error it does not raise. Every Python codec is printed from
+# its plan, so there is no encode beside the printer's to keep a fixed value
+# out of.
+#
+# The oracle is
+# `sce-build/tests/a_fixed_value_is_written_checked_and_presented_by_no_one.rs`:
+# a Python program run under `-W error` over the generated modules of the
+# `codec_fixed*` fixtures, which encodes values and sources whose carriers
+# hold other bits than the fixed ones and decodes frames one bit off each
+# fixed value (`a_python_program_reads_and_writes_frames_of_fixed_values`),
+# beside the tests that read the printed text, and the census of the codecs
+# the Python backend prints. Each case takes the check off one shape of the
+# decode (fields at their declared bytes: `codec_fixed_other`,
+# `codec_fixed_sync`; a streamed layout: `codec_fixed`; the fields ahead of a
+# variant: `codec_fixed_tagged`), weakens it, or takes the value out of the
+# encode, of the default or of the module's imports.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --test a_fixed_value_is_written_checked_and_presented_by_no_one --test a_python_codec_is_printed_from_its_plan_once_it_lowers_every_form
+mutation_targets tools/codegen/templates/forge/python/codec.py.jinja2
+mutation_targets sce-build/src/forge/generator.rs
+mutation_targets sce-build/src/forge/generator/python_source.rs
+mutation_oracles sce-build/tests/a_fixed_value_is_written_checked_and_presented_by_no_one.rs
+mutation_oracles sce-build/tests/a_python_codec_is_printed_from_its_plan_once_it_lowers_every_form.rs
+
+# The positional decode reads a fixed field and a carrier and compares neither.
+# Killed by the text of codec_fixed_other and codec_fixed_sync, and by their
+# frames one bit off.
+mutation_case "a Python decode of fields at their bytes holds none to its fixed value" <<'PY'
+edit("tools/codegen/templates/forge/python/codec.py.jinja2",
+     r'''{%- if field.fixed_check is defined %}
+
+        {{ field.fixed_check }}
+{%- endif %}
+{% endmacro %}''',
+     r'''{% endmacro %}''')
+PY
+
+# The streamed decode of a codec with no variant. Killed by the text of
+# codec_fixed and by its frames one bit off.
+mutation_case "a Python streamed decode holds no field to its fixed value" <<'PY'
+edit("tools/codegen/templates/forge/python/codec.py.jinja2",
+     r'''{% if field.fixed_check is defined %}
+        {{ field.fixed_check }}
+{% endif %}
+{% endif %}
+{% endfor %}
+{# A refinement a printed codec holds a list in''',
+     r'''{% endif %}
+{% endfor %}
+{# A refinement a printed codec holds a list in''')
+PY
+
+# The fields a streamed decode reads ahead of a variant's tag. Killed by the
+# text of codec_fixed_tagged and by its frames whose epoch is another number.
+mutation_case "a Python decode ahead of a variant holds no field to its fixed value" <<'PY'
+edit("tools/codegen/templates/forge/python/codec.py.jinja2",
+     r'''{% if field.fixed_check is defined %}
+        {{ field.fixed_check }}
+{% endif %}
+{% endif %}
+{% endfor %}
+{% if variant.has_peek_byte %}''',
+     r'''{% endif %}
+{% endfor %}
+{% if variant.has_peek_byte %}''')
+PY
+
+# A carrier of two fixed flags is compared on the lowest bit alone. Killed by
+# the frame of codec_fixed whose magic is 0xB.
+mutation_case "a Python carrier is held to one of its fixed flags alone" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''                format!("({read} {and} 0x{mask:X}{suffix}) != 0x{value:X}{suffix}")''',
+     r'''                format!("({read} {and} 0x{:X}{suffix}) != 0x{:X}{suffix}", mask & 0x1, value & 0x1)''')
+PY
+
+# Every frame the document states is refused and the one beside it is read.
+# Killed by the frames whose fixed field is one more than its value (version
+# 301, marker 0xCAFF, sync 0xA55B, epoch 301).
+mutation_case "a Python field fixed whole is held to the number beside its value" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''        Some(value) => format!("{read} != 0x{value:X}{suffix}"),''',
+     r'''        Some(value) => format!("{read} != 0x{:X}{suffix}", value ^ 0x1),''')
+PY
+
+# The generator hands the Python template no check. Killed by the text of
+# each decode and by every frame one bit off.
+mutation_case "the generator prints no check of a Python decode" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''        Language::Python => Some(format!("if {differs}:\n            {raise}")),''',
+     r'''        Language::Python => None,''')
+PY
+
+# The module raises the error and does not import it, so a frame one bit off
+# is answered with a NameError. Killed by the import line the text tests read
+# and by every frame one bit off.
+mutation_case "a Python module raises a fixed value mismatch it does not import" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''            .any(|f| f.fixed.is_some() || f.flags.iter().any(|fl| fl.fixed.is_some()))''',
+     r'''            .any(|f| f.fixed.is_some() && f.flags.iter().any(|fl| fl.fixed.is_some()))''')
+PY
+
+# Killed by the frames the driver compares: a carrier that holds every bit
+# set is written with its fixed flags as the document states them, and here
+# with them clear.
+mutation_case "the Python encode writes zero in a carrier's fixed bits" <<'PY'
+edit("sce-build/src/forge/generator/python_source.rs",
+     r'''                    "{c} = ({c} & ~0x{mask:X}) | ((0x{value:X} & 0x{width_mask:X}) << {bit})\n"
+                ));''',
+     r'''                    "{c} = ({c} & ~0x{mask:X}) | ((0x{:X} & 0x{width_mask:X}) << {bit})\n",
+                    value & 0
+                ));''')
+PY
+
+# Killed by the frames the driver compares: the fixed field holds the number
+# beside the one the document states.
+mutation_case "the Python encode writes another number for a field fixed whole" <<'PY'
+edit("sce-build/src/forge/generator/python_source.rs",
+     r'''                out.push_str(&format!("    _d_{} = 0x{value:X}\n", l.codec_field_id(id)));''',
+     r'''                out.push_str(&format!("    _d_{} = 0x{:X}\n", l.codec_field_id(id), value ^ 1));''')
+PY
+
+# A fixed field of an enum is written through the enum's conversion, which the
+# number its local holds does not have. Killed by the text of
+# codec_fixed_sync, which names no conversion, and where the driver writes its
+# frame.
+mutation_case "the Python encode writes a fixed field of an enum through its conversion" <<'PY'
+edit("sce-build/src/forge/generator/python_source.rs",
+     r'''                let written_as = fixed_field_as_read(l, field);
+                for byte in encode_whole_field_read_as(&written_as, endian, &read(field), l) {''',
+     r'''                for byte in encode_whole_field_read_as(field, endian, &read(field), l) {''')
+PY
+
+# The module imports the module of an enum whose every field the document
+# fixes, which it names nowhere. Killed by the text of codec_fixed_sync, and
+# where the driver imports it: its package holds no such module.
+mutation_case "a Python module imports an enum it names nowhere" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''    if kotlin_printed.is_some() || python_printed.is_some() {''',
+     r'''    if kotlin_printed.is_some() {''')
+PY
+
+# The module imports the error only an enum's conversion raises, for a field
+# it reads as a number. Killed by the text of codec_fixed_sync.
+mutation_case "a Python module of a fixed enum field imports the enum's refusal" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''            .any(|f| match &fixed_field_as_read(&l, f).sce_type {''',
+     r'''            .any(|f| match &f.sce_type {''')
+PY
+
+# A value made by default holds zero in a carrier's fixed bits, so the frame
+# of a default is one its own decode refuses. Killed by
+# `a_python_default_holds_the_bits_the_document_fixes` and by the driver's
+# default values.
+mutation_case "a Python default leaves a carrier's fixed bits clear" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''                let any_declared_value = f.flags.iter().any(|fl| fl.constant().is_some());''',
+     r'''                let any_declared_value = f.flags.iter().any(|fl| fl.value.is_some());''')
+PY
+
+# The printer names a fixed value a form it does not lower, so every codec
+# that fixes one is refused. Killed by every test that reads a fixture's
+# module, and by the census, which lists the five among the printed.
+mutation_case "the Python printer lowers no fixed value" <<'PY'
+edit("sce-build/src/forge/generator/python_source.rs",
+     r'''            (ElementId::Field(_) | ElementId::Flag { .. }, Derive::Fixed { .. }) => {}
+            (element, _) => forms.push(format!(''',
+     r'''            (element, _) => forms.push(format!(''')
+PY
+
+# A field fixed whole is no number the encode derives, so the printer names
+# it a field it cannot read and refuses its codec. Killed as the case above
+# is.
+mutation_case "the Python printer derives no field the document fixes" <<'PY'
+edit("sce-build/src/forge/generator/python_source.rs",
+     r'''        if let (ElementId::Field(id), Derive::VariantTag | Derive::Fixed { .. }) =''',
+     r'''        if let (ElementId::Field(id), Derive::VariantTag) =''')
+PY

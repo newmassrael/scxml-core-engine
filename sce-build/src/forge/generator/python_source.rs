@@ -232,6 +232,10 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
             // The flag a chain's entry is closed by, which the walk of the
             // chain sets on each entry as it writes it.
             (ElementId::Flag { .. }, Derive::ChainContinuation) => {}
+            // docs/adr/0100 §3: the one value the document fixes, whole in a
+            // field the value holds no attribute of, or in a flag of a carrier
+            // the value presents whole.
+            (ElementId::Field(_) | ElementId::Flag { .. }, Derive::Fixed { .. }) => {}
             (element, _) => forms.push(format!(
                 "element '{element}': an element the encode derives other than a length, \
                  a presence flag, a group's flag or a variant's tag"
@@ -352,12 +356,15 @@ fn derived_numbers(plan: &EncodePlan<'_>) -> BTreeSet<String> {
 }
 
 /// The fields of `plan` the encode derives whole, each written as its local
-/// `_d_<field>`: a number, or the tag of the arm of the variant the value
-/// holds.
+/// `_d_<field>`: a number, the tag of the arm of the variant the value
+/// holds, or the one value the document fixes the field to (docs/adr/0100
+/// §3).
 fn derived_whole(plan: &EncodePlan<'_>) -> BTreeSet<String> {
     let mut whole = derived_numbers(plan);
     for derived in &plan.derivations {
-        if let (ElementId::Field(id), Derive::VariantTag) = (&derived.element, &derived.by) {
+        if let (ElementId::Field(id), Derive::VariantTag | Derive::Fixed { .. }) =
+            (&derived.element, &derived.by)
+        {
             whole.insert(id.clone());
         }
     }
@@ -2578,6 +2585,22 @@ fn encode_source(
             }
             // Set by the walk of the chain that holds the entry, not here.
             (ElementId::Flag { .. }, Derive::ChainContinuation) => {}
+            // docs/adr/0100 §3: the one value the document fixes, whatever the
+            // source presents. A field fixed whole is the number its frame
+            // holds, an enum's as its carrier ([`fixed_field_as_read`]), which
+            // the writes below read as they read a derived number.
+            (ElementId::Field(id), Derive::Fixed { value }) => {
+                out.push_str(&format!("    _d_{} = 0x{value:X}\n", l.codec_field_id(id)));
+            }
+            // A fixed flag is folded into its carrier over the bits the source
+            // presents there, as any derived flag is.
+            (ElementId::Flag { field, flag }, Derive::Fixed { value }) => {
+                let (mask, width_mask, bit) = flag_masks(plan, field, flag);
+                let c = format!("_c_{}", l.codec_field_id(field));
+                folds.entry(field.clone()).or_default().push(format!(
+                    "{c} = ({c} & ~0x{mask:X}) | ((0x{value:X} & 0x{width_mask:X}) << {bit})\n"
+                ));
+            }
             _ => unreachable!("`unlowered` prints no other derivation"),
         }
     }
@@ -2796,17 +2819,29 @@ fn encode_source(
         out.push_str("    _w = w\n    _frame = bytearray()\n    w = BytearraySink(_frame)\n");
     }
     let endian = plan.model.default_endian;
+    // docs/adr/0100 §3: a field the document fixes is written as the number
+    // its local holds, an enum's as its carrier ([`fixed_field_as_read`]):
+    // every other field is written as its own type.
     for write in &plan.program {
         match write {
             Write::Whole(field) => {
-                for byte in encode_whole_field_read_as(field, endian, &read(field), l) {
+                let written_as = fixed_field_as_read(l, field);
+                for byte in encode_whole_field_read_as(&written_as, endian, &read(field), l) {
                     out.push_str(&format!("    w.write_u8({byte})\n"));
                 }
             }
             Write::Byte { pieces, .. } => {
+                let written_as: Vec<_> = pieces
+                    .iter()
+                    .map(|(field, piece)| (fixed_field_as_read(l, field), *piece))
+                    .collect();
+                let pieces: Vec<(&CodecField, Piece)> = written_as
+                    .iter()
+                    .map(|(field, piece)| (field.as_ref(), *piece))
+                    .collect();
                 out.push_str(&format!(
                     "    w.write_u8({})\n",
-                    encode_byte_read_by(pieces, l, &read)
+                    encode_byte_read_by(&pieces, l, &read)
                 ));
             }
             Write::Tail { field, pad } => {
@@ -2823,6 +2858,7 @@ fn encode_source(
                 ));
             }
             Write::Streamed { field, guard, list } => {
+                let written_as = fixed_field_as_read(l, field);
                 let body = match &field.bit_size {
                     BitSize::Fixed { .. } => {
                         assert!(
@@ -2831,7 +2867,7 @@ fn encode_source(
                             field.id,
                             STREAMED_WHOLE
                         );
-                        encode_whole_field_read_as(field, endian, &read(field), l)
+                        encode_whole_field_read_as(&written_as, endian, &read(field), l)
                             .iter()
                             .map(|byte| format!("    w.write_u8({byte})\n"))
                             .collect::<String>()
@@ -2844,7 +2880,7 @@ fn encode_source(
                             .unwrap_or_else(|| {
                                 unreachable!("`{}`: {}", field.id, EVERY_VLE_WRITTEN)
                             });
-                        let value = l.codec_carrier_expr(&field.sce_type, &read(field));
+                        let value = l.codec_carrier_expr(&written_as.sce_type, &read(field));
                         format!(
                             "    {}\n",
                             varint_encode_block(&value, varint, l.lang).trim()

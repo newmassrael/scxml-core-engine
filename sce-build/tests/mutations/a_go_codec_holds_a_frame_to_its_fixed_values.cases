@@ -169,10 +169,12 @@ edit("sce-build/src/forge/generator.rs",
         Language::Kotlin => {
             |m, imports| kotlin_source::unlowered(&CodecPlan::of(m, imports), imports)
         }
-        // Rust and C++ lower a codec's plan whole; every other backend prints''',
+        // Rust, C++ and Python lower a codec's plan whole; Swift prints no
+        // fixed value, which `own_fixed_value_refusal` refuses.''',
      r'''        Language::Go => |_, _| None,
         Language::Kotlin => {
             |m, imports| kotlin_source::unlowered(&CodecPlan::of(m, imports), imports)
         }
-        // Rust and C++ lower a codec's plan whole; every other backend prints''')
+        // Rust, C++ and Python lower a codec's plan whole; Swift prints no
+        // fixed value, which `own_fixed_value_refusal` refuses.''')
 PY

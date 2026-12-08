@@ -17094,6 +17094,12 @@ fn render_codec(
                     crate::generator::Language::Kotlin if kotlin_printed.is_some() => {
                         fixed_check_stmt(lang, &read_as, &l.codec_field_decode_local(&f.id))
                     }
+                    // A Python decode, of a codec the printer prints as every
+                    // one it generates is, binds every field to a local of its
+                    // own, a number where the frame fixes it.
+                    crate::generator::Language::Python => {
+                        fixed_check_stmt(lang, &read_as, &l.codec_field_decode_local(&f.id))
+                    }
                     _ => None,
                 };
                 if let Some(check) = fixed_check {
@@ -19005,10 +19011,23 @@ fn render_codec(
         "has_closed_enum_fields".into(),
         m.fields
             .iter()
-            .any(|f| match &f.sce_type {
+            // docs/adr/0100 §3: a field the document fixes is read as its
+            // enum's carrier and held to one number, so no conversion of the
+            // enum refuses it.
+            .any(|f| match &fixed_field_as_read(&l, f).sce_type {
                 SceType::Enum(r) => !l.enum_import(&r.alias).is_open,
                 _ => false,
             })
+            .into(),
+    );
+    // Whether a decode of the codec holds its frame to a value the document
+    // fixes (docs/adr/0100 §3), which the Python module imports the error
+    // class of.
+    ctx.insert(
+        "has_fixed_values".into(),
+        m.fields
+            .iter()
+            .any(|f| f.fixed.is_some() || f.flags.iter().any(|fl| fl.fixed.is_some()))
             .into(),
     );
     ctx.insert("has_tail_fields".into(), m.has_tail_fields().into());
@@ -20310,10 +20329,10 @@ fn render_codec(
             l.insert_imports(&mut ctx, &named);
         }
     }
-    // docs/adr/0100 §3: a Kotlin codec printed from its plan does not import
-    // an enum whose every field the document fixes, which its file names
-    // nowhere (`enum_import_unnamed`).
-    if kotlin_printed.is_some() {
+    // docs/adr/0100 §3: a Kotlin or a Python codec printed from its plan does
+    // not import an enum whose every field the document fixes, which its file
+    // names nowhere (`enum_import_unnamed`).
+    if kotlin_printed.is_some() || python_printed.is_some() {
         let named: Vec<ImportContext> = imports
             .iter()
             .filter(|i| !(i.kind == "enum" && enum_import_unnamed(m, &i.alias)))
@@ -27179,8 +27198,8 @@ fn cpp_flag_default_init(field: &CodecField) -> String {
 /// (docs/adr/0100 §3), which the unit reads and writes as the enum's carrier
 /// ([`fixed_field_as_read`]) and no form of the value holds. Its import line
 /// would bring in a module the unit does not use, which Rust warns of and Go
-/// refuses, and which would have a Kotlin file need a package it names nothing
-/// of.
+/// refuses, and which would have a Kotlin file or a Python module need a
+/// package it names nothing of.
 fn enum_import_unnamed(m: &CodecModel, alias: &str) -> bool {
     let mut typed = m
         .fields
@@ -27222,7 +27241,8 @@ fn fixed_field_as_read<'f>(l: &LangCtx, field: &'f CodecField) -> std::borrow::C
 /// a gated field no fixed value. The Rust reader records the refusal and
 /// reads on (docs/adr/0128), so a frame that ended before the element keeps
 /// that verdict; a C11, a C++, a Go and a Kotlin decode answer the refusal
-/// where they read the element, as they answer every other.
+/// where they read the element, as they answer every other, and a Python
+/// decode raises it there.
 fn fixed_check_stmt(
     lang: crate::generator::Language,
     field: &CodecField,
@@ -27266,7 +27286,8 @@ fn fixed_check_stmt(
         Language::Rust => Some(format!("if {differs} {{\n            {raise}\n        }}")),
         Language::C11 | Language::Cpp | Language::Kotlin => Some(format!("if ({differs}) {raise}")),
         Language::Go => Some(format!("if {differs} {{\n\t\t{raise}\n\t}}")),
-        Language::Python | Language::Swift => None,
+        Language::Python => Some(format!("if {differs}:\n            {raise}")),
+        Language::Swift => None,
     }
 }
 
@@ -32542,19 +32563,20 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
 /// Whether the backend of `lang` prints a fixed value (docs/adr/0100 §3): an
 /// element the document fixes, which the encode writes from the declaration,
 /// the decode holds a frame to, and no member of the backend's value holds.
-/// The Rust and the C++ printer print one, and the C11, the Go and the Kotlin
-/// printer in the encode each prints from a codec's plan, refusing by name a
-/// codec whose plan it does not lower ([`fixed_value_unprinted`]); every other
-/// backend refuses a codec that fixes a value by name until its step of the
-/// record's landing order.
+/// The Rust, the C++ and the Python printer print one, and the C11, the Go and
+/// the Kotlin printer in the encode each prints from a codec's plan, refusing
+/// by name a codec whose plan it does not lower ([`fixed_value_unprinted`]);
+/// the Swift backend refuses a codec that fixes a value by name until its step
+/// of the record's landing order.
 pub(crate) fn prints_fixed_value(lang: crate::generator::Language) -> bool {
     match lang {
         crate::generator::Language::Rust
         | crate::generator::Language::C11
         | crate::generator::Language::Cpp
         | crate::generator::Language::Go
-        | crate::generator::Language::Kotlin => true,
-        crate::generator::Language::Python | crate::generator::Language::Swift => false,
+        | crate::generator::Language::Kotlin
+        | crate::generator::Language::Python => true,
+        crate::generator::Language::Swift => false,
     }
 }
 
@@ -32595,8 +32617,8 @@ fn fixed_value_unprinted(
         Language::Kotlin => {
             |m, imports| kotlin_source::unlowered(&CodecPlan::of(m, imports), imports)
         }
-        // Rust and C++ lower a codec's plan whole; every other backend prints
-        // no fixed value, which `own_fixed_value_refusal` refuses.
+        // Rust, C++ and Python lower a codec's plan whole; Swift prints no
+        // fixed value, which `own_fixed_value_refusal` refuses.
         Language::Rust | Language::Cpp | Language::Python | Language::Swift => return None,
     };
     let construct = own_fixed_value_refusal(lang, m)?;

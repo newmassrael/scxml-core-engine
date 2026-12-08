@@ -141,14 +141,8 @@ PY
 # where the driver compiles: its build holds no such package.
 mutation_case "a Kotlin file imports an enum it names nowhere" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     r'''    if kotlin_printed.is_some() {
-        let named: Vec<ImportContext> = imports
-            .iter()
-            .filter(|i| !(i.kind == "enum" && enum_import_unnamed(m, &i.alias)))''',
-     r'''    if kotlin_printed.is_some() {
-        let named: Vec<ImportContext> = imports
-            .iter()
-            .filter(|i| !(i.kind == "enum" && i.alias.is_empty()))''')
+     r'''    if kotlin_printed.is_some() || python_printed.is_some() {''',
+     r'''    if python_printed.is_some() {''')
 PY
 
 # A value of fixed elements alone is declared a data class of no property,
@@ -188,7 +182,9 @@ edit("sce-build/src/forge/generator.rs",
      r'''        Language::Kotlin => {
             |m, imports| kotlin_source::unlowered(&CodecPlan::of(m, imports), imports)
         }
-        // Rust and C++ lower a codec's plan whole; every other backend prints''',
+        // Rust, C++ and Python lower a codec's plan whole; Swift prints no
+        // fixed value, which `own_fixed_value_refusal` refuses.''',
      r'''        Language::Kotlin => |_, _| None,
-        // Rust and C++ lower a codec's plan whole; every other backend prints''')
+        // Rust, C++ and Python lower a codec's plan whole; Swift prints no
+        // fixed value, which `own_fixed_value_refusal` refuses.''')
 PY

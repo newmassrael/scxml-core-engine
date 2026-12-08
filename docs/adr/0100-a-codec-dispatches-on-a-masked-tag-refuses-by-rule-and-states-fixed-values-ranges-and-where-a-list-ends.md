@@ -436,6 +436,19 @@ Amended 2026-12-09, decided while building the Kotlin step:
 - The error is the object `CodecError.FixedValueMismatch`, which a decode answers in `Decoded.Refused` where it reads
   the element.
 
+Amended 2026-12-09, decided while building the Python step:
+
+- The Python backend prints a fixed value in every codec it generates, as C++ does: each Python codec is printed from
+  its plan or refused for a form of it, so no encode beside the printer's could write a fixed element off a member.
+- A decode compares the number it read, a carrier masked to its fixed flags first, and raises `FixedValueMismatch`,
+  a subclass of the runtime's `CodecError`, where it reads the element. A module imports the class only where its
+  decode raises it, as it imports every other error class.
+- A Python value whose every field the document fixes is a dataclass of no field. Two of them are equal, as two
+  values of a dataclass that hold the same are.
+- The module of a codec whose fixed fields alone name an enum imports neither the enum's module nor
+  `UndeclaredEnumValue`: it reads and writes such a field as the enum's carrier, and a package that holds the
+  codec's module alone holds no module of the enum.
+
 A fixed byte string (Kaitai's `contents:`) is not decided here; no consumer needs one.
 
 ### 4. A chain that may be empty at the end of its scope (L4)
@@ -687,8 +700,8 @@ its decode must hold them to. That series is steps 2 to 7 below restricted to `f
 and validators with the xsd and the AST, the model, the roles and the plan's derivation of a fixed element, the
 fixtures `codec_fixed.scxml`, `codec_fixed_other.scxml`, `codec_fixed_parent.scxml`, `codec_fixed_sync.scxml` and
 `codec_fixed_tagged.scxml` with their byte cases and reject vectors, `FixedValueMismatch` on the Rust, the C, the
-C++, the Go and the Kotlin runtime, and the Rust, C11, C++, Go and Kotlin printers. Python and Swift refuse a codec
-that fixes a value by name until their steps, and their runtimes declare the error then.
+C++, the Go, the Kotlin and the Python runtime, and the Rust, C11, C++, Go, Kotlin and Python printers. Swift refuses
+a codec that fixes a value by name until its step, and its runtime declares the error then.
 
 1. **The predicate formula and wide flag inputs.** The model's predicate becomes a tree; the parser, the co-gating
    rule, `codec/predicate-operand-width`, the flag-input width and binding; the xsd, the AST (the predicate tree),
