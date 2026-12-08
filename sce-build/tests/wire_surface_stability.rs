@@ -65,6 +65,7 @@ const JSON_SURFACES: &[&str] = &[
     "schemas/sce-formal-seams.v1.schema.json",
     "schemas/sce-formal-traces.v1.schema.json",
     "schemas/sce-observed-run.v1.schema.json",
+    "schemas/sce-event-run.v1.schema.json",
     "schemas/sce-formal-toolchain.v1.schema.json",
     "schemas/sce-formal-verdicts.v1.schema.json",
     "schemas/sce-formal-quantities.v1.schema.json",
@@ -355,6 +356,11 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
         "sce-build/src/observed_run.rs",
     ),
     (
+        "schemas/sce-event-run.v1.schema.json",
+        "every_line_of_an_event_run_the_reader_reads_validates_against_the_wire_schema",
+        "sce-build/src/formal/event_run.rs",
+    ),
+    (
         "schemas/sce-formal-toolchain.v1.schema.json",
         "the_pinned_toolchain_validates_against_the_wire_schema",
         "sce-build/tests/formal_surfaces_are_held_to_their_wire_schemas.rs",
@@ -543,6 +549,11 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
         "schemas/sce-observed-run.v1.schema.json",
         "the_observed_run_schema_rejects_what_the_reader_refuses",
         "sce-build/src/observed_run.rs",
+    ),
+    (
+        "schemas/sce-event-run.v1.schema.json",
+        "the_event_run_schema_rejects_what_the_reader_refuses",
+        "sce-build/src/formal/event_run.rs",
     ),
     (
         "schemas/sce-formal-toolchain.v1.schema.json",
@@ -794,6 +805,14 @@ const ATTRIBUTION_EXEMPT: &[(&str, &str, &str)] = &[
          observed the run is named in `observer`, and the judge that reads it \
          is named by the revision the repository pins.",
         "observed run deliberately does",
+    ),
+    (
+        "schemas/sce-event-run.v1.schema.json",
+        "written by a repository's recorder or by hand, a line an event, \
+         never by a run of SCE, so there is no SCE run to stamp; the header \
+         says what the recorder knew, and the judge that reads the run is \
+         named by the revision the repository pins.",
+        "event run deliberately does",
     ),
     (
         "schemas/sce-formal-toolchain.v1.schema.json",

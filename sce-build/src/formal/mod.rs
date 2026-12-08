@@ -115,6 +115,7 @@ mod document_index;
 pub mod document_jani;
 pub mod document_model;
 pub mod error;
+pub mod event_run;
 pub mod houdini;
 pub mod inductive;
 pub mod isolation;
