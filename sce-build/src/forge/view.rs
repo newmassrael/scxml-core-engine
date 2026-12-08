@@ -36,7 +36,7 @@ pub(crate) mod rust;
 
 mod build;
 mod relations;
-mod scope;
+pub(crate) mod scope;
 
 use std::path::{Path, PathBuf};
 

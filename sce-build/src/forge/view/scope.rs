@@ -60,13 +60,48 @@ pub(super) enum RowType {
 }
 
 /// An expression typed in a scope, and what the build proved of it.
-pub(super) struct Judged {
-    pub(super) tree: TypedExpr,
+pub(crate) struct Judged {
+    pub(crate) tree: TypedExpr,
     /// Why it may fail, where it may.
-    pub(super) may_fail: Option<String>,
+    pub(crate) may_fail: Option<String>,
     /// The most bytes of the text it denotes, where it is a text the build
     /// bounds.
-    pub(super) text_bound: Option<u64>,
+    pub(crate) text_bound: Option<u64>,
+}
+
+/// `text` typed in `ctx` against `expected`, its optional values read only
+/// where the build proves them present (docs/adr/0055), with why it may fail
+/// where it may (docs/adr/0133, D1): the one judgement of an expression that
+/// has no `error.execution` to raise.
+fn typed_total(
+    text: &str,
+    ctx: &TypeCtx<'_>,
+    expected: Expected,
+) -> Result<(TypedExpr, Option<String>), Refusal> {
+    let tree = expr::judged(text, ctx, expected)?;
+    expr::judge_narrowed_use(text, ctx, expected)?;
+    let proven = int_ranges::proven_operations(&tree, ctx);
+    let may_fail = first_failure(&tree, &proven, text);
+    Ok((tree, may_fail))
+}
+
+/// `text` judged total in `ctx`, a scope another judge holds, as
+/// [`Scope::judge`] judges an expression of a view in its own: what a graph's
+/// `tail`, `head` and `weight` and a statement's roots are held to in a
+/// statechart's scope (docs/adr/0165, D1 and D3).
+pub(crate) fn judged_in(
+    text: &str,
+    ctx: &TypeCtx<'_>,
+    expected: Expected,
+) -> Result<Judged, Refusal> {
+    let text = text.trim();
+    let (tree, may_fail) = typed_total(text, ctx, expected)?;
+    let text_bound = crate::forge::text_bound::text_bound(&tree, ctx).bounded();
+    Ok(Judged {
+        tree,
+        may_fail,
+        text_bound,
+    })
 }
 
 impl Scope {
@@ -251,10 +286,7 @@ impl Scope {
     pub(super) fn judge(&self, text: &str, expected: Expected) -> Result<Judged, Refusal> {
         let text = text.trim();
         let ctx = self.ctx();
-        let tree = expr::judged(text, &ctx, expected)?;
-        expr::judge_narrowed_use(text, &ctx, expected)?;
-        let proven = int_ranges::proven_operations(&tree, &ctx);
-        let may_fail = first_failure(&tree, &proven, text);
+        let (tree, may_fail) = typed_total(text, &ctx, expected)?;
         let text_bound = match tree.ty {
             InferredType::Optional(OptionalElem::Str) => expr::dotted_path(&tree)
                 .and_then(|path| self.text_of(&path))
@@ -348,7 +380,7 @@ fn first_failure(node: &TypedExpr, proven: &ProvenOperations, text: &str) -> Opt
 }
 
 /// The integers a value of `ty` may be, through an optional value.
-pub(super) fn value_range(ty: InferredType) -> Option<(i128, i128)> {
+pub(crate) fn value_range(ty: InferredType) -> Option<(i128, i128)> {
     match ty {
         InferredType::Int { signed, bits }
         | InferredType::Optional(OptionalElem::Number(NumericBaseType::Int { signed, bits })) => {
@@ -389,7 +421,7 @@ fn int_range(signed: bool, bits: u8) -> (i128, i128) {
 /// an integer the place's type does not hold every value of, or a text longer
 /// than the place's bound or of no bound the build proves (docs/adr/0133, D1
 /// items 4 and 5).
-pub(super) fn store_failure(judged: &Judged, place: &ValueType) -> Option<String> {
+pub(crate) fn store_failure(judged: &Judged, place: &ValueType) -> Option<String> {
     let held = match place {
         ValueType::Optional { elem } => elem.as_ref(),
         other => other,

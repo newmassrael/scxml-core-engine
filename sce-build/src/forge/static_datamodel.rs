@@ -26,6 +26,8 @@ use crate::forge::types::{InferredType, TypeCtx};
 use crate::model::{Action, Datamodel, DoneDataParam, Invoke, Param, SCXMLModel, Variable};
 use crate::scxml_semantic::ScxmlSemanticError;
 
+mod graph;
+
 /// `ctx` with `facts` the subjects proven present where an expression of it is
 /// read (docs/adr/0055): `ctx` itself when they are the ones it holds, so a
 /// document that tests no optional value judges in the context it was given.
@@ -404,6 +406,7 @@ pub fn check(
             .filter(|import| import.kind == crate::forge::model::ForgeKind::Codec)
             .map(|import| import.alias.clone())
             .collect(),
+        graphs: Default::default(),
     };
     // Every record variable's fields, readable everywhere; a transition adds
     // its payload to these.
@@ -523,6 +526,9 @@ pub fn check(
         )?;
         judge.string_start(var)?;
     }
+    // docs/adr/0165, D1: each graph is judged once, in the scope of the
+    // variables, before any statement that names it.
+    judge.judge_graphs(&plain, model)?;
     judge.actions(&plain, &model.global_scripts, "")?;
 
     let blocks = model.content_blocks();
@@ -1762,6 +1768,10 @@ struct Judge<'a> {
     /// the encode of one is refused by name where an expression is judged
     /// (docs/adr/0205, D7).
     codec_aliases: std::collections::BTreeSet<String>,
+    /// What the judge proved of each graph the document declares
+    /// (docs/adr/0165, D1), in document order: what a statement that names
+    /// one is judged against.
+    graphs: std::cell::RefCell<Vec<graph::JudgedGraph>>,
 }
 
 /// The documents that read the payload of a `<send>` of this document, where the
@@ -8009,7 +8019,14 @@ impl<'a> Judge<'a> {
             // The body is judged in the scope the loop's variables are added
             // to, so nothing below it is asked of this one.
             "foreach" => return self.foreach(ctx, action, state),
-            _ => {}
+            // docs/adr/0165, D3: a statement over a graph, judged against the
+            // graph it names; any other action is judged by what lies inside
+            // it.
+            other => {
+                if let Some(search) = crate::forge::graph::Search::of_action_type(other) {
+                    self.graph_statement(ctx, action, search)?;
+                }
+            }
         }
         // Everything nested inside, through the model's one definition of
         // what lies inside an action. An `<elseif>`'s condition travels with

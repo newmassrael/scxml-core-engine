@@ -1,0 +1,39 @@
+# Mutation cases for "a result of a statement over a graph holds an entry for
+# every vertex, so its bound is at least the bound of the graph's nodes"
+# (docs/adr/0165, D6; `graph/result-bound-below-nodes`).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_graph_result_holds_the_bound_of_its_nodes.cases`.
+#
+# A statement's lowering holds no error path (docs/adr/0133, D1): it writes a
+# result whole into a variable the judge proved wide enough, and a search over
+# a table of eight routers may reach all eight. The judge is
+# `a_result_whose_bound_is_below_its_graphs_nodes_is_refused`, which holds
+# both sides: a set of four named as the result of a search over eight is
+# refused by the code, and a set of eight named over a graph of four is
+# accepted. The mutants take the decision away, or read it backwards:
+#
+#   the bound of a result is not compared with the bound of the nodes;
+#   the bound of the nodes is held to the result's, the order read backwards.
+#
+# Anchors are literal slices of the source; an edit that moves one is reported
+# INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --test a_graph_is_declared_over_a_machines_tables
+mutation_targets sce-build/src/forge/static_datamodel/graph.rs
+mutation_oracles sce-build/tests/a_graph_is_declared_over_a_machines_tables.rs
+
+mutation_case "the bound of a result is not compared with the bound of the nodes" <<'PY'
+edit("sce-build/src/forge/static_datamodel/graph.rs",
+     "                if !holds_every_vertex(bound, &graph.nodes_bound) {",
+     "                if false && !holds_every_vertex(bound, &graph.nodes_bound) {")
+PY
+
+# The order has a value and a place: every vertex is a value the result is the
+# place of. Read backwards, a set of four holds a search over eight, and a set
+# of eight is refused a search over four.
+mutation_case "the bound of the nodes is held to the result's, the order read backwards" <<'PY'
+edit("sce-build/src/forge/static_datamodel/graph.rs",
+     "    bound_order(nodes, result, &|_| 1) == BoundOrder::Fits",
+     "    bound_order(result, nodes, &|_| 1) == BoundOrder::Fits")
+PY
