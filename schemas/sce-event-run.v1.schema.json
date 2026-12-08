@@ -1,0 +1,177 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-event-run.v1.schema.json",
+  "x-sce-schema-status": "pre-release",
+  "title": "SCE event run (wire schema v1)",
+  "description": "One line of an event run (docs/adr/0211, D8): a run of code that is no SCXML document's, as the events its recorder kept, judged by `sce-codegen formal traces` a behaviour of a model a person wrote, through the map module a traces manifest's `events` entry names. An event run is a file of JSON Lines, and this schema is of one line of it: the first line is the header, every other line one event, and the places of a run count its events from 0, the header left out. A file is not one JSON value, so that the first line is the header, that no line is empty and that a run holds at least one event are what the reader checks and this schema cannot state. A value is a text of printable ASCII, a whole number of 32 bits signed written with no fraction and no exponent, a boolean, a list or an object of values; the judge writes an object as a record of TLA+ and a list as a sequence, so a key is an identifier of TLA+ and no word TLA+ keeps, and an object of no field and a list of no item are one value there. `null` is no value: a field that has none is left out. Written by the repository's recorder or by hand, never by SCE. Authoritative reader is sce-build/src/formal/event_run.rs. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "oneOf": [
+    {
+      "$ref": "#/definitions/header"
+    },
+    {
+      "$ref": "#/definitions/event"
+    }
+  ],
+  "definitions": {
+    "name": {
+      "type": "string",
+      "allOf": [
+        {
+          "pattern": "^[0-9_]*[A-Za-z][A-Za-z0-9_]*$"
+        },
+        {
+          "not": {
+            "pattern": "^(WF|SF)_"
+          }
+        },
+        {
+          "not": {
+            "enum": [
+              "ACTION",
+              "ACTIONS",
+              "ASSUME",
+              "ASSUMPTION",
+              "AXIOM",
+              "BOOLEAN",
+              "BY",
+              "CASE",
+              "CHOOSE",
+              "CONSTANT",
+              "CONSTANTS",
+              "COROLLARY",
+              "DEF",
+              "DEFINE",
+              "DEFS",
+              "DOMAIN",
+              "ELSE",
+              "ENABLED",
+              "EXCEPT",
+              "EXTENDS",
+              "FALSE",
+              "HAVE",
+              "HIDE",
+              "IF",
+              "IN",
+              "INSTANCE",
+              "LAMBDA",
+              "LEMMA",
+              "LET",
+              "LOCAL",
+              "MODULE",
+              "NEW",
+              "OBVIOUS",
+              "OMITTED",
+              "ONLY",
+              "OTHER",
+              "PICK",
+              "PROOF",
+              "PROPOSITION",
+              "PROVE",
+              "QED",
+              "RECURSIVE",
+              "STATE",
+              "STATES",
+              "STRING",
+              "SUBSET",
+              "SUFFICES",
+              "TAKE",
+              "TEMPORAL",
+              "THEN",
+              "THEOREM",
+              "TRUE",
+              "UNCHANGED",
+              "UNION",
+              "USE",
+              "VARIABLE",
+              "VARIABLES",
+              "WITH",
+              "WITNESS"
+            ]
+          }
+        }
+      ],
+      "description": "A name TLA+ reads as a record's field or a constant: letters, digits and underscores of ASCII, at least one letter, not the prefix of a fairness, and no word TLA+ keeps."
+    },
+    "value": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^[ -~]*$"
+        },
+        {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/value"
+          }
+        },
+        {
+          "$ref": "#/definitions/record"
+        }
+      ],
+      "description": "A text of printable ASCII, an integer TLC holds, a boolean, a list of values or a record of them."
+    },
+    "record": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/definitions/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/definitions/value"
+      },
+      "description": "Values by the names of a record's fields."
+    },
+    "header": {
+      "type": "object",
+      "required": [
+        "v",
+        "lost"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The version of this format."
+        },
+        "lost": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many events the recorder could not keep. The judge refuses a run that lost one: a gap may hide the event that breaks the model."
+        },
+        "constants": {
+          "$ref": "#/definitions/record",
+          "description": "What the recorder knew before the run started, by the names of constants the map module or a module it reads declares. What depends on the run is computed from its events by the map module."
+        }
+      },
+      "description": "The first line of an event run."
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "event"
+      ],
+      "propertyNames": {
+        "$ref": "#/definitions/name"
+      },
+      "properties": {
+        "event": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[ -~]*$",
+          "description": "The kind of the event, which the map module reads to choose the step it is and which an altered run names."
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/definitions/value"
+      },
+      "description": "One event: its kind, and whatever fields the kind has."
+    }
+  }
+}

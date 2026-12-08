@@ -228,12 +228,19 @@ repository's recorder or by hand, never by SCE.
 - The first line is the header: `{"v": 1, "lost": 0}`, perhaps with `"constants": {"Name": value, ...}`. `lost` is
   how many events the recorder could not keep. A run that lost one judges nothing and is refused as a declaration:
   a gap may hide the event that breaks the model.
-- Every other line is one event, an object with `"event"`, its kind, and whatever fields the kind has. The places
-  of a run count its events from 0, the header left out.
-- A value is a string, an integer TLC holds (32 bits, signed), a boolean, a list or an object of values. The judge
-  writes each into the trace module by its structure: an object as a record, a list as a sequence. A key is written
-  as a record's field, so it is an identifier of TLA+ and no reserved word. `null` and a number with a fraction are
-  no value: a field that has none is left out.
+- Every other line is one event, an object with `"event"`, its kind, and whatever fields the kind has. The places of a
+  run count its events from 0, the header left out. No line is empty, and a run of no event shows nothing and is
+  refused.
+- A value is a string of printable ASCII (the characters a module of TLA+ is written in), an integer TLC holds (32
+  bits, signed, written with no fraction and no exponent), a boolean, a list or an object of values. The judge writes
+  each into the trace module by its structure: an object as a record, a list as a sequence, and either with nothing in
+  it as the function of no argument, which is one value in TLA+. A key is written as a record's field, so it is an
+  identifier of TLA+ and no word TLA+ keeps. `null` and a number with a fraction are no value: a field that has none
+  is left out.
+
+The schema is of one line, a file of JSON Lines being no one JSON value: that the first line is the header and that no
+line is empty are the reader's to hold. The words TLA+ keeps are stated in the judge and, since a schema imports
+nothing, in the schema, and a test holds the two lists equal.
 
 A header's constants are what the recorder knows before the run starts. What depends on the run is computed from
 its events by the map module (D9), in TLA+.
@@ -300,10 +307,11 @@ The declarations of an event run are those of every other kind of run.
 ### D13. The surfaces
 
 `schemas/sce-event-run.v1.schema.json` is added, `pre-release`, with its status constant beside its reader
-(`sce-build/src/event_run.rs`) and a row of `SCE_WIRE_CONTRACTS.md`. The traces manifest's `events` is an addition
-the `pre-release` surface takes without a `v` bump, as `observed`, `doors` and `links` were. The models
-manifest's shape does not change; what a `property` beside others means does (D4), and what `refines` may name
-(D14), and its schema says both.
+(`sce-build/src/formal/event_run.rs`) and a row of `SCE_WIRE_CONTRACTS.md`. The reader is in the judge's module and
+not beside the run trace's and the observed run's: SCE writes no event run, a runtime reads none, and the judge is its
+one reader. The traces manifest's `events` is an addition the `pre-release` surface takes without a `v` bump, as
+`observed`, `doors` and `links` were. The models manifest's shape does not change; what a `property` beside others
+means does (D4), and what `refines` may name (D14), and its schema says both.
 
 ### D14. What a model refines is any other module of the manifest, and `abstract` says only that a module has no run
 
@@ -417,7 +425,7 @@ Each step lands with a test that fails without it.
    landing (`regen-formal-models`), not by this change.
 4. D7: `traces::cursor`, with the door's and the link's modules written through it, their text unchanged.
 5. D14: the rules of `refines` and `abstract` in `models.rs`.
-6. D8: `event_run.rs`, its schema and its registry row.
+6. D8: `formal/event_run.rs`, its schema and its registry row.
 7. D9 to D12: `traces::events`, the manifest's schema, the fixture `sce-build/tests/fixtures/formal_events` (two
    services composed, a map module, an accepted run of two sessions with its altered runs, and two controls), and
    the gate.

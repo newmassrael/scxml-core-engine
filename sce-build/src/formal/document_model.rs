@@ -174,7 +174,7 @@ pub(super) const TAKEN_MODULE_NAMES: [&str; 15] = [
 ];
 
 /// The words TLA+ keeps, which no name of a module or a field may be.
-const TLA_WORDS: [&str; 59] = [
+pub(super) const TLA_WORDS: [&str; 59] = [
     "ACTION",
     "ACTIONS",
     "ASSUME",
