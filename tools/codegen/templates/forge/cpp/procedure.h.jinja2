@@ -84,7 +84,7 @@ public:
 {% for h in helper_fields %}
     /// Set the <sce:helper name="{{ h.id }}"> DI closure.
     void set{{ h.setter_name }}({{ h.function_type }} fn) {
-        {{ h.member_name }} = std::move(fn);
+        {{ h.member }} = std::move(fn);
     }
 {% endfor %}
 {% endif %}
@@ -92,7 +92,7 @@ public:
     /// Set input parameters before calling runToCompletion().
 {% for f in input_fields %}
     void set{{ f.setter_name }}({{ f.cpp_param_type }} value) {
-        {{ f.id }}_ = value;
+        {{ f.member }} = value;
     }
 {% endfor %}
 
@@ -297,12 +297,18 @@ public:
     }
 
 private:
+{# What the document names (a datum, a helper) is held as `v_<snake_case name>`,
+   the member a statechart's variable is held as, and is a parameter of
+   `execute` under the same spelling; the members and the bindings the template
+   names itself (`serviceHandler_`, `doneData_`, `pendingEventData_`, `handler`,
+   `sm`) are never spelled so (docs/adr/0213, D1 and D5). The setter keeps the
+   author's name, which is what a host calls. #}
     // ── Datamodel members ────────────────────────────────────────
 {% for f in input_fields %}
-    {{ f.cpp_type }} {{ f.id }}_{};
+    {{ f.cpp_type }} {{ f.member }}{};
 {% endfor %}
 {% for f in internal_fields %}
-    {{ f.cpp_type }} {{ f.id }}_{% if f.default_value %} = {{ f.default_value }}{% else %}{}{% endif %};
+    {{ f.cpp_type }} {{ f.member }}{% if f.default_value %} = {{ f.default_value }}{% else %}{}{% endif %};
 {% endfor %}
 {% if has_imports %}
 
@@ -320,7 +326,7 @@ private:
     // Default-initialised to fail-fast throwing lambdas; the user must call
     // the matching set*() setter before runToCompletion().
 {% for h in helper_fields %}
-    {{ h.function_type }} {{ h.member_name }} = {{ h.default_impl }};
+    {{ h.function_type }} {{ h.member }} = {{ h.default_impl }};
 {% endfor %}
 
 {% endif %}
@@ -335,15 +341,15 @@ private:
 
 inline SCE::Forge::ProcedureRunResult execute(
     SCE::Forge::ProcedureServiceHandler handler{% for h in helper_fields %},
-    {{ h.function_type }} {{ h.id }}{% endfor %}{% for f in input_fields %},
-    {{ f.cpp_param_type }} {{ f.id }}{% endfor %}) {
+    {{ h.function_type }} {{ h.member }}{% endfor %}{% for f in input_fields %},
+    {{ f.cpp_param_type }} {{ f.member }}{% endfor %}) {
     {{ class_name }} sm;
     sm.setServiceHandler(std::move(handler));
 {% for h in helper_fields %}
-    sm.set{{ h.setter_name }}(std::move({{ h.id }}));
+    sm.set{{ h.setter_name }}(std::move({{ h.member }}));
 {% endfor %}
 {% for f in input_fields %}
-    sm.set{{ f.setter_name }}({{ f.id }});
+    sm.set{{ f.setter_name }}({{ f.member }});
 {% endfor %}
     return sm.runToCompletion();
 }

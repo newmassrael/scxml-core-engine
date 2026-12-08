@@ -15899,7 +15899,7 @@ mod tests {
             "cap violation path must raise Event::ErrorExecution; full source:\n{body}",
         );
         assert!(
-            body.contains("seed_ = std::move(_scope_tmp)"),
+            body.contains("v_seed = std::move(_scope_tmp)"),
             "successful path must std::move into the slot; full source:\n{body}",
         );
     }

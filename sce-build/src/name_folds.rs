@@ -35,8 +35,9 @@
 //! **A kind and a scope, not a document.** Two names meet only where the
 //! document declares them side by side: the variables of one machine, the
 //! acts of one machine, the arguments of one act, the aliases of one
-//! document's imports, the variants of one enum ([`KINDS`]). A variable and an
-//! act of one spelling are two kinds, and an input beside an act is held by
+//! document's imports, the variants of one enum, the data and the helpers of
+//! one procedure ([`KINDS`]). A variable and an act of one spelling are two
+//! kinds, and an input beside an act is held by
 //! [`crate::forge::declared_names::reject_input_named_as_an_act`].
 //!
 //! What the rule does not hold has a rule of its own, and the table of
@@ -168,6 +169,9 @@ pub enum Declared {
     /// enumerator. A codec's `<sce:variant>` states its framing and names
     /// none.
     InAnEnum,
+    /// A forge document of the procedure kind, whose `<data id>` and
+    /// `<sce:helper name>` are the members of one generated record.
+    InAProcedure,
     /// Every document.
     Anywhere,
 }
@@ -177,32 +181,39 @@ pub enum Declared {
 pub struct Kind {
     /// What a message calls one.
     pub noun: &'static str,
-    /// The attribute that declares one.
-    pub row: Row,
+    /// The attributes that declare one: more than one where the names two
+    /// elements declare are held side by side.
+    pub rows: &'static [Row],
     pub scope: Scope,
     pub declared: Declared,
 }
 
 impl Kind {
     fn declares(&self, node: &roxmltree::Node, attr: &str, dialect: Dialect) -> bool {
-        node.tag_name().namespace() == Some(self.row.ns.uri())
-            && node.tag_name().name() == self.row.element
-            && attr == self.row.attr
-            && match self.declared {
-                Declared::UnderTheStaticDataModel => {
-                    dialect == Dialect::Statechart
-                        && crate::scxml_identifier::declares_static_datamodel(node)
-                }
-                Declared::WhereActsAreNamed => {
-                    dialect == Dialect::Statechart && !crate::scxml_identifier::imports_a_seam(node)
-                }
-                Declared::InAnEnum => owning_scxml(node).is_some_and(|scxml| {
-                    scxml.attribute((crate::forge::model::SCE_NAMESPACE, "kind"))
-                        == Some(crate::forge::model::ForgeKind::Enum.as_attr())
-                }),
-                Declared::Anywhere => true,
+        self.rows.iter().any(|row| {
+            node.tag_name().namespace() == Some(row.ns.uri())
+                && node.tag_name().name() == row.element
+                && attr == row.attr
+        }) && match self.declared {
+            Declared::UnderTheStaticDataModel => {
+                dialect == Dialect::Statechart
+                    && crate::scxml_identifier::declares_static_datamodel(node)
             }
+            Declared::WhereActsAreNamed => {
+                dialect == Dialect::Statechart && !crate::scxml_identifier::imports_a_seam(node)
+            }
+            Declared::InAnEnum => is_of_kind(node, crate::forge::model::ForgeKind::Enum),
+            Declared::InAProcedure => is_of_kind(node, crate::forge::model::ForgeKind::Procedure),
+            Declared::Anywhere => true,
+        }
     }
+}
+
+/// Whether the `<scxml>` that owns `node` is a forge document of `kind`.
+fn is_of_kind(node: &roxmltree::Node, kind: crate::forge::model::ForgeKind) -> bool {
+    owning_scxml(node).is_some_and(|scxml| {
+        scxml.attribute((crate::forge::model::SCE_NAMESPACE, "kind")) == Some(kind.as_attr())
+    })
 }
 
 /// Every kind of name the rule holds, with where two of the kind meet.
@@ -214,45 +225,48 @@ impl Kind {
 /// alias is in the name of the type a machine holds an enum or a record in
 /// (`<Machine><Pascal>Enum`), and an enum's variant is an enumerator
 /// (PascalCase in Rust, C++ and Go, `UPPER_SNAKE` in Kotlin, Python and C11,
-/// camelCase in Swift) and a case of every union over the enum.
+/// camelCase in Swift) and a case of every union over the enum, and a datum
+/// or a helper of a procedure is a member of its record (`v_<snake>`,
+/// `v<Pascal>`) and names the setter a host calls (`set_<snake>`,
+/// `set<Pascal>`).
 pub const KINDS: &[Kind] = &[
     Kind {
         noun: "variable",
-        row: Row {
+        rows: &[Row {
             ns: Ns::Scxml,
             element: "data",
             attr: "id",
-        },
+        }],
         scope: Scope::Document,
         declared: Declared::UnderTheStaticDataModel,
     },
     Kind {
         noun: "host action",
-        row: Row {
+        rows: &[Row {
             ns: Ns::Sce,
             element: "action",
             attr: "name",
-        },
+        }],
         scope: Scope::Document,
         declared: Declared::WhereActsAreNamed,
     },
     Kind {
         noun: "argument",
-        row: Row {
+        rows: &[Row {
             ns: Ns::Sce,
             element: "arg",
             attr: "name",
-        },
+        }],
         scope: Scope::Holder,
         declared: Declared::WhereActsAreNamed,
     },
     Kind {
         noun: "import alias",
-        row: Row {
+        rows: &[Row {
             ns: Ns::Sce,
             element: "import",
             attr: "as",
-        },
+        }],
         scope: Scope::Document,
         declared: Declared::Anywhere,
     },
@@ -260,13 +274,32 @@ pub const KINDS: &[Kind] = &[
     // author's layout, and the enumerators are one type's.
     Kind {
         noun: "enum variant",
-        row: Row {
+        rows: &[Row {
             ns: Ns::Sce,
             element: "variant",
             attr: "name",
-        },
+        }],
         scope: Scope::Document,
         declared: Declared::InAnEnum,
+    },
+    // A datum and a helper are members of one record and parameters of the
+    // one function that builds it, so the two elements declare one kind.
+    Kind {
+        noun: "procedure member",
+        rows: &[
+            Row {
+                ns: Ns::Scxml,
+                element: "data",
+                attr: "id",
+            },
+            Row {
+                ns: Ns::Sce,
+                element: "helper",
+                attr: "name",
+            },
+        ],
+        scope: Scope::Document,
+        declared: Declared::InAProcedure,
     },
 ];
 
@@ -679,5 +712,63 @@ mod tests {
         );
         assert_eq!(line, Some(4));
         assert_eq!(swept(&document("codec"), Dialect::Forge), Ok(()));
+    }
+
+    fn procedure(kind: &str, members: &str) -> String {
+        format!(
+            "<scxml {ROOT} sce:kind=\"{kind}\" name=\"pair\" initial=\"s\">\n{members}\n\
+             <final id=\"s\"/>\n</scxml>"
+        )
+    }
+
+    /// A datum and a helper of one procedure are members of one record, and
+    /// the same two elements in a document of another kind are not. Turns red
+    /// where a procedure's `<data id>` or its `<sce:helper name>` is left out
+    /// of the kind, where the two are asked as two kinds, or where the kind of
+    /// the document is not asked.
+    #[test]
+    fn two_members_of_one_procedure_are_refused_whichever_element_declares_them() {
+        let data = r#"<datamodel><data id="x1" sce:type="int32" sce:direction="in"/>
+<data id="x_1" sce:type="int32" sce:direction="internal"/></datamodel>"#;
+        let (message, line) =
+            swept(&procedure("procedure", data), Dialect::Forge).expect_err("one member, two data");
+        assert_eq!(
+            message,
+            "<data id=\"x_1\">: procedure member 'x_1' and procedure member 'x1' are two names \
+             of this document, and both are 'x1' in camelCase: names of one kind are told apart \
+             in snake_case, camelCase and PascalCase whichever language is generated, so rename \
+             one of them"
+        );
+        assert_eq!(line, Some(3));
+        let helper = r#"<datamodel><data id="seedKey" sce:type="int32" sce:direction="in"/></datamodel>
+<sce:helper name="SeedKey" returns="int32"/>"#;
+        let (message, line) = swept(&procedure("procedure", helper), Dialect::Forge)
+            .expect_err("one member, a datum and a helper");
+        assert!(
+            message.starts_with(
+                "<sce:helper name=\"SeedKey\">: procedure member 'SeedKey' and procedure member \
+                 'seedKey' are two names of this document, and both are 'seed_key' in snake_case"
+            ),
+            "{message}"
+        );
+        assert_eq!(line, Some(3));
+        let apart = r#"<datamodel><data id="seed" sce:type="int32" sce:direction="in"/></datamodel>
+<sce:helper name="seedKey" returns="int32"/>"#;
+        assert_eq!(
+            swept(&procedure("procedure", apart), Dialect::Forge),
+            Ok(())
+        );
+        for other in ["validator", "condition"] {
+            assert_eq!(
+                swept(&procedure(other, data), Dialect::Forge),
+                Ok(()),
+                "{other}"
+            );
+            assert_eq!(
+                swept(&procedure(other, helper), Dialect::Forge),
+                Ok(()),
+                "{other}"
+            );
+        }
     }
 }

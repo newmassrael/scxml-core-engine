@@ -4514,14 +4514,16 @@ checked as Python writes it. The Python oracle now reports a case whose source
 does not parse as a case, where it stopped the run without saying which.
 
 A procedure and a timer are classes, and an author's names meet different
-names there. A procedure stores each input, internal and helper as
+names there. A procedure stored each input, internal and helper as
 `self._<name>` on a subclass of `ProcedureStateMachine`, so an input called
 `is_final` hid the method `run_to_completion` calls (`self._is_final(state)`,
 a call on a bool), one called `done_data` replaced the dictionary a `donedata`
 writes and one called `service_handler` replaced the handler. The storage is
-private, so it is spelled under the same shift as a local (`is_final_`) when the
-name is one the class or its base owns (`PYTHON_PROCEDURE_MEMBERS`), and
-nothing is refused for it. The generated `execute(handler, …)` wrapper binds
+private, so it is spelled `self.v_<snake_case name>`, the attribute a
+statechart's variable is held as (docs/adr/0213, D10): no attribute or method
+of the class or its base begins `v_`, and nothing is refused for it. (It was
+shifted off a list of the class's own names before, `is_final_`; the list is
+gone with the shift.) The generated `execute(handler, …)` wrapper binds
 `handler` and `sm` itself, so an input called either was a duplicate argument
 or was overwritten by the machine, and its parameters are spelled under the
 same shift (`PYTHON_PROCEDURE_WRAPPER_NAMES`). One name cannot be kept apart:
@@ -4535,8 +4537,9 @@ of the class's own can meet them, and the same oracle runs it against a
 recording timer and handler and compares what they were asked. A transition's
 `ok` and `fail` are not names an author chooses: they are the two answers a
 service gives, which the generated code wires to `Event.Ok` and `Event.Fail`.
-The three lists are read off the committed output and the runtime's base class
-by `the_names_a_generated_procedure_keeps_for_itself_are_the_ones_its_output_shows`.
+The two lists, and that no member of the class or its base is spelled in the
+prefix, are read off the committed output and the runtime's base class by
+`the_names_a_generated_procedure_keeps_for_itself_are_the_ones_its_output_shows`.
 
 On Rust a procedure is a struct whose fields are the template's
 (`service_handler`, `done_data`, `pending_event_data`) beside one for each
@@ -4550,9 +4553,27 @@ parameters; the template names nothing so spelled, and nothing is refused for
 it. The setter a host calls keeps the author's name (`set_<snake_case name>`).
 `a_procedure_takes_every_name_its_template_gives_as_a_name_of_the_document`
 reads the template's names off the template and gives each to a procedure as
-a datum, an input and a helper. C++, Go, Kotlin and C11 still write a datum
-beside members of the template's own (`doneData_`, `doneData`,
-`pending_event_data`), which the same record lists as open.
+a datum, an input and a helper.
+
+Every other backend holds them the same way, under the prefix its statechart's
+variable has: `v_<snake_case name>` in C++, C11 and Python, `v<PascalCase
+name>` in Kotlin, Go and Swift. Before, C++ wrote a datum `doneData` as a
+second `doneData_` of the class, Go an input `handler` as a second parameter of
+`newPolicy`, Kotlin a datum `serviceHandler` as a property that hid the base's,
+C11 an input `current` as the local its decision tree walks with, and Swift
+refused a variable named for a member of the class. The member is the
+parameter of the function that builds the procedure where a caller gives it by
+position (C++, Go, C11, Swift); where a caller may name it (Kotlin, Python) the
+parameter keeps the author's spelling, shifted off the two names the wrapper
+binds itself (`handler`, `sm`; `KOTLIN_PROCEDURE_WRAPPER_NAMES`,
+`PYTHON_PROCEDURE_WRAPPER_NAMES`). The setter keeps the author's name on every
+backend that has one. Two members of one procedure that a fold spells as one
+(`seedKey` beside `seed_key`, a datum beside a helper) are refused where the
+document is read (§2.14.2).
+`a_procedure_holds_what_its_document_names_under_the_variables_prefix` gives a
+procedure every name its backend's template writes as a datum, an input and a
+helper, and holds the generated code to the catalog procedure's with the
+member, the setter and the named parameter exchanged and no other name moved.
 
 Two of an author's own names that a backend spells as one are a different
 fault: `minRpm` beside `min_rpm` is two names in the document and one
@@ -4761,6 +4782,7 @@ The kinds of name the rule holds, and where two of a kind meet:
 | host action | `<sce:action name>` of a statechart that imports no seam | one machine; a name written at several calls is one action |
 | argument | `<sce:arg name>` | the one `<sce:action>` it is given to |
 | import alias | `<sce:import as>`, in a statechart and in a forge document | one document |
+| procedure member | `<data id>` and `<sce:helper name>` of a procedure | one procedure; a datum and a helper are compared with each other, being members of one class |
 | enum variant | `<sce:variant name>` of an enum document | one enum, whichever `<data>` holds the variant |
 
 Two names of two kinds are not compared: a variable and a host action of

@@ -76,11 +76,18 @@ class {{ class_name }}(ProcedureStateMachine):
 
     def __init__(self) -> None:
         super().__init__()
+{# What the document names (a datum, a helper) is held as `v_<snake_case name>`,
+   the attribute a statechart's variable is held as; the attributes and the
+   methods the class and its base name themselves (`_service_handler`,
+   `_done_data`, `_is_final`) are never spelled so (docs/adr/0213, D1 and D5).
+   The setter keeps the author's name, which is what a host calls, and so does
+   the parameter of `execute`, which a caller may name: one that is `handler`
+   or `sm`, the two names the wrapper binds itself, takes one more `_`. #}
 {% for f in input_fields %}
-        self._{{ f.member }}: {{ f.py_type }} = {{ f.default_value }}
+        self.{{ f.member }}: {{ f.py_type }} = {{ f.default_value }}
 {% endfor %}
 {% for f in internal_fields %}
-        self._{{ f.member }}: {{ f.py_type }} = {{ f.default_value }}
+        self.{{ f.member }}: {{ f.py_type }} = {{ f.default_value }}
 {% endfor %}
 {% if has_imports %}
         # Imported kinds (cross-file composition)
@@ -94,18 +101,18 @@ class {{ class_name }}(ProcedureStateMachine):
         # raise RuntimeError with the helper name + setter name baked in.
         # Matches the Rust / C++ / Go / Kotlin fail-fast rationale.
 {% for h in helper_fields %}
-        self._{{ h.member }}: {{ h.callable_type }} = {{ h.default_impl }}
+        self.{{ h.member }}: {{ h.callable_type }} = {{ h.default_impl }}
 {% endfor %}
 {% endif %}
 
 {% for h in helper_fields %}
     def {{ h.setter_name }}(self, fn: {{ h.callable_type }}) -> None:
-        self._{{ h.member }} = fn
+        self.{{ h.member }} = fn
 
 {% endfor %}
 {% for f in input_fields %}
     def set_{{ f.snake_id }}(self, value: {{ f.py_type }}) -> None:
-        self._{{ f.member }} = value
+        self.{{ f.member }} = value
 
 {% endfor %}
     def _none_event(self) -> int:

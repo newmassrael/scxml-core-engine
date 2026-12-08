@@ -311,7 +311,7 @@ fn assert_each_name_is_declared_once(code: &str, why: &str) {
 
 /// A datum and a helper are held under the prefix, read and written there,
 /// and set by the name their author gave. Turns red where
-/// `rust_procedure_member` spells a member as the snake_case name alone.
+/// `procedure_member` spells a Rust member as the snake_case name alone.
 #[test]
 fn a_procedure_holds_what_its_document_names_under_the_variables_prefix() {
     let code = generated("procedure_security_access");

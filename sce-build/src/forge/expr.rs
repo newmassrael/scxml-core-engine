@@ -7439,7 +7439,7 @@ pub(crate) fn dotted_path(node: &TypedExpr) -> Option<String> {
 ///
 /// Handles two cases:
 /// 1. Bare `Ident` nodes: renamed via the `renames` map
-///    (e.g., `retryCount` → `retryCount_`).
+///    (e.g., `retryCount` → `v_retry_count`).
 /// 2. `Member` chains over an identifier (`x.prop`, `x.a.b`): if the full
 ///    dotted path is in `renames`, the entire Member node collapses to a
 ///    single `Raw` (e.g., `_event.data` → `pendingEventData_`).

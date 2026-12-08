@@ -130,11 +130,12 @@ sees.
   that breaks it is refused where it is read, for every lane and for none, as `validation/folded-code-identifier`
   with the two names, the fold and the shared spelling in its message and a rename as its repair. "Two names a
   fold makes equal" below has the two ways weighed, the kinds of name it holds and the names other rules hold.
-- **D10. A forge Procedure on Rust holds what its document names as a machine holds a variable.** A datum and a
-  helper are `v_<snake_case name>` in the procedure's struct and among the parameters of `execute`
-  (`forge::generator::rust_procedure_member`, held to `StaticTarget::field_name` by a test), the template names
-  nothing so spelled, and the setter a host calls keeps the author's name. "A forge Procedure" below has what
-  was reached and what the other lanes do.
+- **D10. A forge Procedure holds what its document names as a machine holds a variable, on every lane.** A datum
+  and a helper are the member a statechart's variable is on that lane (`v_<snake_case name>` on Rust, C++,
+  Python and C11, `v<PascalCase name>` on Kotlin, Go and Swift; `forge::generator::procedure_member`, held to
+  `StaticTarget::field_name` by a test), in the procedure's record and among the parameters a caller gives by
+  position. No template names anything so spelled. The setter a host calls and the parameter a host may name
+  keep the author's name. "A forge Procedure" below has what was reached on each lane.
 - **D11. Under the Interpreter a variable keeps its id, and every other name written into the script's scope
   holds a `$`.** The library, the turn's sample, the function the engine asks at an event's door and every name
   the lowering binds are spelled with a character no id has, and the `<data>` that installs the library takes
@@ -208,6 +209,7 @@ What a document names, and the rule that keeps two of each apart:
 | A host action: `<sce:action name>` where no seam is imported | the methods of one host interface. `doIt` beside `do_it` was one method declared twice on a snake_case lane, and an overload nobody wrote on C++, Kotlin and Swift where the arguments differed: the table of signatures is keyed by the name as written | **D9**, scope the owning `<scxml>`; a name at several calls is one action |
 | An argument: `<sce:arg name>` | the parameters of one method | **D9**, scope the `<sce:action>` |
 | An import's alias: `<sce:import as>` | the types a machine names from it (`<Machine><Alias>Enum`, `<Machine><Alias>Record`, C11's `<machine>_record_<alias>_t`). The aliases of a document are one namespace whatever each imports, as the refusal of one alias written twice has it | **D9**, scope the document |
+| A member of a procedure: `<data id>` and `<sce:helper name>` of a forge procedure | the members of one record (`v_<snake_case name>`, `v<PascalCase name>`, D10), the parameters of the function that builds it and the setters a host calls (`set_<snake_case name>`, `set<PascalCase name>`). A datum and a helper are one kind: both are members of the one record. `seedKey` beside `seed_key` is refused before this rule is asked, by the table of `forge/declared_names.rs` (`validation/colliding-code-identifier`: Python's named parameter is the snake_case fold, the one column that table still claims for a procedure's member). `x1` beside `x_1` is one member `vX1` and one setter `setX1` on the PascalCase lanes and two parameters to Python; only Swift refused it, when Swift was generated | **D9**, scope the procedure, for what the table does not claim |
 | An enum's variant: `<sce:variant name>` of an enum document | the enumerators of one type (PascalCase on Rust, C++ and Go, `UPPER_SNAKE` on Kotlin, Python and C11, camelCase on Swift) and the cases of every union over the enum. An exact duplicate stays `validation/enum-variant-duplicate-name`. A pair a fold joins passed `check`; the enum's own unit declared one enumerator twice, and each lane's union refused the pair in its own words where a union held the enum | **D9**, scope the enum, whichever `<data>` holds the variant. The refusals of a union's cases are removed |
 | A state, a history state, an event | the members of the state and event types | `scxml/generated-name-collision` (section 2.14.1), by each lane's own spelling |
 | An invoke's id | the fields a parent builds from it | `model::invoke_identifier`: injective, so nothing is refused. Against the members a lane fixes, and against each other: "What a lane builds from an invoke's id" |
@@ -219,7 +221,9 @@ What a document names, and the rule that keeps two of each apart:
 | A `<data id>` under a script data model | the script engine's globals, as written | the engine tells every spelling apart |
 
 Measured before the rule existed, over the 2,344 tracked `.scxml` documents: asked of 1,556 variables, 192 host
-actions, 26 arguments, 1,653 import aliases and the 383 variants of 91 enums, it refuses none.
+actions, 26 arguments, 1,653 import aliases and the 383 variants of 91 enums, it refuses none. The ten tracked
+procedures declare 25 data and helpers between them, and no two of one procedure share a fold (read from the
+documents, the folds computed beside the generator and not by it).
 
 **What the rule replaced.** Eight places asked, lane by lane, whether two cases of a union were one name: the
 unit of a union on each of the seven lanes (`render_union_*` of `forge/generator.rs`: "the cases `dot` and `Dot`
@@ -262,22 +266,55 @@ reaches the input's. `declared_names.rs` no longer claims a spelling for Rust in
 members: the fold is the same behind a prefix its measurement cannot see, as a state's is on Go and C11, and the
 pair `seedKey` beside `seed_key` is refused for every lane as before, by the lanes that are measured.
 
-**The other lanes, read from the templates and not compiled:**
+**The other lanes (step 6b).** Read from the templates before the move, and not compiled:
 
-| Lane | A datum `doneData`, `pendingEventData`, `serviceHandler` | State |
+| Lane | A datum `doneData`, `pendingEventData`, `serviceHandler` was | Is |
 |---|---|---|
-| Rust | `v_done_data`, beside `done_data` | Separate (D10) |
-| Python | `self._done_data_`, shifted from the class's own by a list a test derives (`PYTHON_PROCEDURE_MEMBERS`) | Separate, by a list |
-| Swift | refused when Swift is generated (`SWIFT_PROCEDURE_MEMBERS`, `generate/unsupported-feature`) | Refused, for one lane |
-| C++ | `doneData_`, the member the template declares for the done data; `serviceHandler_` and `pendingEventData_` likewise | **Shared** |
-| Go | `doneData`, a field of `policy` beside the template's `doneData`, `serviceHandler` and `pendingEventData` | **Shared** |
-| Kotlin | `private var doneData`, in a class whose base holds `doneData`, `serviceHandler` and `pendingEventData` | **Shared** |
-| C11 | `pending_event_data` and `service_handler`, members of the state struct beside the template's | **Shared** |
+| Rust | a second `done_data` of the struct | `v_done_data` (step 6) |
+| Python | `self._done_data_`, shifted from the class's own by a list a test derived (`PYTHON_PROCEDURE_MEMBERS`) | `self.v_done_data`; the list and the shift are removed |
+| Swift | refused when Swift was generated (`generate/unsupported-feature`, "the name of a member the class has") | `private var vDoneData`; the refusal is removed |
+| C++ | `doneData_`, the member the template declares for the done data; `serviceHandler_` and `pendingEventData_` likewise | `v_done_data` |
+| Go | `doneData`, a field of `policy` beside the template's `doneData`, `serviceHandler` and `pendingEventData` | `vDoneData` |
+| Kotlin | `private var doneData`, in a class whose base holds `doneData`, `serviceHandler` and `pendingEventData` | `private var vDoneData` |
+| C11 | `pending_event_data` and `service_handler`, members of the state struct beside the template's; an input `current` of a decision tree, the local the function walks with | `_st->v_done_data`; the parameter `v_current` |
 
-The four shared lanes are step 6b. The same move closes each (the member under the lane's prefix, the host's
-names kept), and each changes that lane's committed procedure output; Kotlin's `execute` takes its inputs by
-names a caller may write, so its parameters are the host's and stay the author's. Python's shift and Swift's
-refusal then have nothing left to do and go with it.
+One function spells the member for all seven (`forge::generator::procedure_member`), and
+`a_procedure_holds_a_name_as_a_static_machine_holds_a_variable` holds it to the member a statechart's variable
+has on the same lane. What each lane does with the other names a document's name reaches:
+
+| Lane | The parameter of the function that builds the procedure | The setter a host calls |
+|---|---|---|
+| Rust | `v_<snake>`: `execute(handler, …)` is called by position | `set_<snake>`, as it was |
+| C++ | `v_<snake>`: by position. It was the name as written, so an input `handler` or `sm` met the function's own | `set<Pascal>`, as it was |
+| Go | `v<Pascal>` in `newPolicy` and `Execute`: by position. It was the name as written, beside `handler` and the local `p` | none: the values are handed to `Execute` |
+| C11 | `v_<snake>`: by position. It was the snake_case name, beside the function's `_st` and `current` | none: the values are handed to the execute function |
+| Swift | `_ v<Pascal>`: the parameters have no label, so a caller writes none | `set<Pascal>`, as it was |
+| Kotlin | the name as written: a caller may name an argument, so it is the host's (D1 form 3). `handler` and `sm` are what the wrapper binds itself, and an input of either name is written with a `_` after it (`KOTLIN_PROCEDURE_WRAPPER_NAMES`); before, it was a parameter declared twice or the machine | `set<Pascal>`, as it was |
+| Python | the snake_case name, shifted off `handler` and `sm` (`PYTHON_PROCEDURE_WRAPPER_NAMES`), as it was | `set_<snake>`, as it was |
+
+Two refusals Swift gave for itself are gone with the move. A variable or a helper named for a member of the
+class is now a property of its own. Two variables that share a setter (`x1` beside `x_1`) share a member on every
+PascalCase lane, so the pair is D9's, refused where the document is read and for every lane. What Swift still
+asks is whether the alias of a held import is a member of the class or the property of a datum, which is step
+6c.
+
+An internal datum's initial value is written where the record is built, and it can read another datum only
+where one is in reach there. Three lanes had one in reach and keep it, each by the renames that reach it: a
+Kotlin property is initialised from the properties declared before it, Go's `newPolicy` holds an input and a
+helper as its parameters, and C11's execute function has stored the inputs, the helpers and the internals before
+it in its state (before, C11 read the input only where its id was already snake_case).
+`an_initial_value_reads_an_input_where_the_backend_holds_it` pins the three. On Rust, C++, Python and Swift an
+initial value that names another datum is written as the document wrote it, which nothing declares there; it
+did not compile or run before this step either, `check` passes it, and it is recorded here because it was read,
+not because a name causes it.
+
+**Still shared, a setter.** A setter is the host's name and keeps the author's spelling, so an input or a helper
+named for a setter the class has still meets it. `service_handler` is refused for every lane
+(`validation/reserved-code-identifier`, the rule Python's setter put there). `pendingEventData` is not: the C++
+template declares `setPendingEventData(std::string)` beside the input's `setPendingEventData(<its type>)` (an
+overload, or one function defined twice where the input is text), and Rust keeps the two apart as above. No
+document of the catalog declares one. It is not a member and is not moved by this step; refusing the name for
+every lane is the same rule with one more row, and is recorded here as open.
 
 A stateful import (a codec, a filter) is a public member of the struct under its alias, `pub <alias>`, on
 every kind that holds one, so an alias `done_data` is a field declared twice there too. It is the host's name
@@ -541,6 +578,23 @@ refused for a name the language gives"). (a) is the one consistent with this rec
   `child_<id>_active`, `child_<id>_invoke_id` and `child_<id>_directory`. The child itself is still
   `sm->child_<id>`. A C11 machine is a build output, so only a host that read one of the three members by name
   changes; one test of the repository did.
+- **A generated procedure holds its data and helpers under the variables' prefix on every lane** (D10, step 6b).
+  The members were private, so a host that calls the setters, or `execute` by position, changes nothing. What a
+  host or a test could have written and now writes differently: a C++, Go, C11 or Swift caller cannot name a
+  positional parameter, so none there; a Python test that read `machine._<name>` reads `machine.v_<name>`; a
+  Kotlin caller that passed an input named `handler` or `sm` by name (such a document did not compile) writes
+  `handler_` or `sm_`. The committed procedure output of C++, Go, Kotlin, C11, Python and Swift is generated
+  again.
+- **A procedure with two data or helpers a fold spells alike is refused where the document is read** (D9), for
+  every lane, and so is one a fold leaves no name of. A pair snake_case joins was refused already
+  (`validation/colliding-code-identifier`). A pair only PascalCase joins (`x1` beside `x_1`) was two inputs of
+  one setter `setX1` on C++ and Kotlin, was refused by Swift alone, and generated on Rust, Go, Python and C11,
+  whose spellings kept the two apart; it is refused for those four as well now, as two variables of a
+  statechart are. No tracked procedure declares one. Rename one.
+- **Swift takes a procedure variable or helper named for a member of its class** (`doneData`, `serviceHandler`,
+  `isFinal`), where it was refused with `generate/unsupported-feature` ("the name of a member the class has"). The
+  refusal of two variables that share a setter is gone from Swift too: such a pair is refused for every lane, as
+  above. A consumer that matched either text no longer sees it.
 - **An enum with two variants a fold spells alike is refused where the enum is read**, for every lane. Before, it
   generated a unit that declared one enumerator twice on the lanes whose convention joined the two (`dot` and
   `Dot`: every lane but Swift), and a union over it was refused at generation with
@@ -587,7 +641,7 @@ refused for a name the language gives"). (a) is the one consistent with this rec
 | 5b | The Interpreter: the variables apart from the names ECMAScript and the SCXML processor put in the same scope ("The Interpreter"): (i) the objects of the language and `In` read only as the library was handed them, by a first `<data>`; (ii) ECMAScript the eighth language `validation/reserved-code-identifier` asks; (iii) an id that begins with `_` no variable's | Landed |
 | 5c | The Interpreter: the objects of the language the engine's own script reads by name while a document runs (`JSON`, `Array`, `Proxy`), behind the script seam every engine answers ("The Interpreter", "Still open") | Left open |
 | 6 | A forge Procedure on Rust: its data and helpers held under the variables' prefix, in the struct and among the parameters of `execute` (D10) | Landed |
-| 6b | A forge Procedure on C++, Go, Kotlin and C11 writes a datum beside members of the template's own ("A forge Procedure") | Left open |
+| 6b | A forge Procedure on C++, Go, Kotlin and C11 holds its data and helpers under the variables' prefix, as Rust does; Python's shift off a list and Swift's refusal by name are replaced by the same member; a procedure's data and helpers are one kind of D9 ("A forge Procedure") | Landed |
 | 6c | A stateful import of a forge document is a public member under its alias on every kind that holds one (a procedure, a validator), beside the template's members | Left open |
 | 7 | The Rust `<assign>` and `<send idlocation>` arms, and the Kotlin `<assign>` arm, that wrote the location as a member of the machine where it has no script engine and no lowered statement: reached by no document, and removed ("The arms nothing reached") | Landed |
 | 8 | The names every lane builds from an invoke's id for the machine that holds the invoke (`child_<id>` and its like), against the lane's fixed members and against each other: read for all seven, and C11's three names that went on behind the id are written with the id last ("What a lane builds from an invoke's id") | Landed |
@@ -627,8 +681,25 @@ The tests, each of which reads the generator's names from the generator:
   local the Rust procedure template writes, read off the template, is given to a catalog procedure as an
   internal datum, as an input and as a helper; each is refused by name before generation or generates a struct,
   an `impl` and an `execute` that declare each name once. `the_procedure_template_names_nothing_in_the_variables_prefix`
-  (the same file) is D5 for that template, and `a_rust_procedure_holds_a_name_as_a_static_machine_holds_a_variable`
-  (`forge/generator.rs`) holds the two spellings of the prefix to each other.
+  (the same file) is D5 for that template.
+- `a_cpp_procedure_takes_every_name_its_template_gives` and its five like, for Go, Kotlin, C11, Python and Swift
+  (`sce-build/tests/a_procedure_holds_what_its_document_names_under_the_variables_prefix.rs`): step 6b. Every
+  identifier the lane's procedure template writes in its code, read off the template, and the names the
+  runtime's base holds are given to a catalog procedure as an internal datum, as an input and as a helper, and
+  to a decision tree as an input. Each is refused where the document is validated, or generates code whose
+  identifiers are the catalog procedure's, as often, with the member, the setter and the named parameter of the
+  one name exchanged. The `…_holds_its_data_and_helpers_under_the_prefix` tests of the same file read the
+  spellings off a catalog procedure, and `an_initial_value_reads_an_input_where_the_backend_holds_it` the three
+  lanes whose initial value reaches an input.
+  `a_procedure_holds_a_name_as_a_static_machine_holds_a_variable`,
+  `no_procedure_template_names_anything_in_the_variables_prefix`,
+  `no_backend_holds_two_procedure_members_the_folds_keep_apart_in_one`,
+  `a_named_parameter_is_shifted_off_the_names_the_wrapper_binds` and
+  `a_parameter_a_caller_may_name_is_none_the_wrapper_binds_itself` (`forge/generator.rs`): the member against
+  `StaticTarget::field_name` on all seven lanes, D5 for each lane's template, D9 the other way round, and the two
+  wrappers. `two_members_of_one_procedure_are_refused_whichever_element_declares_them` (`name_folds.rs`) and
+  `two_variables_that_would_share_a_setter_are_refused_when_the_document_is_validated`
+  (`sce-build/tests/a_swift_procedure_unit.rs`): the rule on a procedure's members.
 - `a_name_built_from_an_invokes_id_ends_in_the_id_behind_a_half_of_its_own` (`reader_names.rs`) and
   `a_c11_machine_holds_invokes_whose_ids_differ_by_a_word_the_generator_writes`
   (`sce-build/tests/a_static_datamodel_holds_every_variable_to_a_type.rs`): step 8. The first reads every

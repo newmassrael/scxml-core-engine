@@ -345,7 +345,7 @@ fn a_procedure_makes_a_printed_codec_again_and_a_validator_reads_it_by_method() 
     holds(
         "crossfile_procedure_codec_mutate",
         &procedure,
-        &["p.Frame = codec_simple_frame.MakeCodecSimpleFrame(p.msgId, p.Frame.Length(), p.Frame.Payload())"],
+        &["p.Frame = codec_simple_frame.MakeCodecSimpleFrame(p.vMsgId, p.Frame.Length(), p.Frame.Payload())"],
     );
     holds_none(
         "crossfile_procedure_codec_mutate",
@@ -715,7 +715,7 @@ fn a_procedure_makes_a_byte_string_of_a_printed_codec_within_its_bound() {
         &procedure,
         &[
             "\t\"github.com/newmassrael/sce-forge-runtime/codec\"\n",
-            "sceValue := p.blob\n",
+            "sceValue := p.vBlob\n",
             "sceMade, err := codec.MakeBytes[codec_length_ref.CodecLengthRefPayloadBound](sceValue)\n",
             "\t\t\t\tif err != nil {\n\t\t\t\t\treturn eventErrorExecution, true\n\t\t\t\t}\n",
             "p.Frame = codec_length_ref.MakeCodecLengthRef(p.Frame.MsgId(), sceMade)\n",
@@ -743,7 +743,7 @@ fn a_procedure_hands_an_integer_of_a_printed_codec_as_it_is() {
     holds(
         name,
         &procedure,
-        &["p.Frame = codec_length_ref.MakeCodecLengthRef(p.n, p.Frame.Payload())\n"],
+        &["p.Frame = codec_length_ref.MakeCodecLengthRef(p.vN, p.Frame.Payload())\n"],
     );
     holds_none(
         name,

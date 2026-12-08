@@ -49,11 +49,17 @@ public final class {{ class_name }}: ProcedureStateMachine {
     public var doneData: [String: String] = [:]
     public var pendingEventData = ""
 
+{# What the document names (a variable, a helper) is held as `v<PascalCase name>`,
+   the property a statechart's variable is held as, and is a parameter of
+   `execute` under the same spelling, which a caller does not write; the members
+   the class names itself (`serviceHandler`, `doneData`, `pendingEventData`) and
+   the locals of its functions are never spelled so (docs/adr/0213, D1 and D5).
+   The setter keeps the author's name, which is what a host calls. #}
 {% for f in input_fields %}
-    private var {{ f.id }}: {{ f.swift_type }} = {{ f.default_value }}
+    private var {{ f.member }}: {{ f.swift_type }} = {{ f.default_value }}
 {% endfor %}
 {% for f in internal_fields %}
-    private var {{ f.id }}: {{ f.swift_type }} = {{ f.default_value }}
+    private var {{ f.member }}: {{ f.swift_type }} = {{ f.default_value }}
 {% endfor %}
 {% for imp in member_imports %}
     private {{ "var" if imp.mutable else "let" }} {{ imp.name }} = {{ imp.type }}()
@@ -69,7 +75,7 @@ public final class {{ class_name }}: ProcedureStateMachine {
 
     // <sce:helper> DI closures: each fails fast until the host sets it.
 {% for h in helper_fields %}
-    private var {{ h.id }}: {{ h.function_type }} = {{ h.default_impl }}
+    private var {{ h.member }}: {{ h.function_type }} = {{ h.default_impl }}
 {% endfor %}
 {% endif %}
 
@@ -77,13 +83,13 @@ public final class {{ class_name }}: ProcedureStateMachine {
 {% for h in helper_fields %}
 
     public func set{{ h.setter_name }}(_ fn: @escaping {{ h.function_type }}) {
-        self.{{ h.id }} = fn
+        self.{{ h.member }} = fn
     }
 {% endfor %}
 {% for f in input_fields %}
 
     public func set{{ f.setter_name }}(_ value: {{ f.swift_type }}) {
-        self.{{ f.id }} = value
+        self.{{ f.member }} = value
     }
 {% endfor %}
 
@@ -178,17 +184,17 @@ public final class {{ class_name }}: ProcedureStateMachine {
     /// Runs a procedure over `serviceHandler` with the helpers and the inputs it names.
     public static func execute(
         _ serviceHandler: @escaping ProcedureServiceHandler{% for h in helper_fields %},
-        _ {{ h.id }}: @escaping {{ h.function_type }}{% endfor %}{% for f in input_fields %},
-        _ {{ f.id }}: {{ f.swift_type }}{% endfor %}
+        _ {{ h.member }}: @escaping {{ h.function_type }}{% endfor %}{% for f in input_fields %},
+        _ {{ f.member }}: {{ f.swift_type }}{% endfor %}
 
     ) -> ProcedureRunResult {
         let sceMachine = {{ class_name }}()
         sceMachine.serviceHandler = serviceHandler
 {% for h in helper_fields %}
-        sceMachine.set{{ h.setter_name }}({{ h.id }})
+        sceMachine.set{{ h.setter_name }}({{ h.member }})
 {% endfor %}
 {% for f in input_fields %}
-        sceMachine.set{{ f.setter_name }}({{ f.id }})
+        sceMachine.set{{ f.setter_name }}({{ f.member }})
 {% endfor %}
         return sceMachine.runToCompletion()
     }

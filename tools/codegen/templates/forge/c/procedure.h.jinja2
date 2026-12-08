@@ -68,12 +68,17 @@ static inline sce_forge_bytes_t {{ w.wrapper_encode }}(const {{ w.codec_struct_t
 {% endif %}
 /* ── State struct (one instance per execute() call) ─────────────── */
 
+{# What the document names (a datum, a helper) is held as `v_<snake_case name>`,
+   the member a statechart's variable is held as, and is a parameter of the
+   execute function under the same spelling; the members and the bindings the
+   template names itself (`service_handler`, `pending_event_data`, `_st`,
+   `_handler`) are never spelled so (docs/adr/0213, D1 and D5). #}
 typedef struct {
 {% for f in input_fields %}
-    {{ f.c_type }} {{ f.id }};
+    {{ f.c_type }} {{ f.member }};
 {% endfor %}
 {% for f in internal_fields %}
-    {{ f.c_type }} {{ f.id }};
+    {{ f.c_type }} {{ f.member }};
 {% endfor %}
 {% if has_imports %}
     /* Imported kind members (cross-file composition).
@@ -89,7 +94,7 @@ typedef struct {
     void *service_handler_user_data;
 {% for h in helper_fields %}
     /* Helper DI: <sce:helper name="{{ h.id }}"> (by-value args, no user_data) */
-    {{ h.return_type }} (*{{ h.id }})({{ h.params_type }});
+    {{ h.return_type }} (*{{ h.member }})({{ h.params_type }});
 {% endfor %}
     /* W3C SCXML 5.10: pending _event.data binding (bytes-typed). */
     sce_forge_bytes_t pending_event_data;
@@ -245,20 +250,20 @@ static inline sce_forge_procedure_raise_t {{ snake }}_execute_transition_actions
 static inline sce_forge_procedure_run_result_t {{ execute_func }}(
     sce_forge_procedure_service_handler_t _handler,
     void *_handler_user_data{% for h in helper_fields %},
-    {{ h.return_type }} (*{{ h.id }})({{ h.params_type }}){% endfor %}{% for f in input_fields %},
+    {{ h.return_type }} (*{{ h.member }})({{ h.params_type }}){% endfor %}{% for f in input_fields %},
     {{ f.c_param }}{% endfor %}) {
     {{ state_struct }} _st = {0};
     _st.service_handler = _handler;
     _st.service_handler_user_data = _handler_user_data;
 {% for h in helper_fields %}
-    _st.{{ h.id }} = {{ h.id }};
+    _st.{{ h.member }} = {{ h.member }};
 {% endfor %}
 {% for f in input_fields %}
-    _st.{{ f.id }} = {{ f.id }};
+    _st.{{ f.member }} = {{ f.member }};
 {% endfor %}
 {% for f in internal_fields %}
 {% if f.default_value %}
-    _st.{{ f.id }} = {{ f.default_value }};
+    _st.{{ f.member }} = {{ f.default_value }};
 {% endif %}
 {% endfor %}
 
@@ -327,7 +332,7 @@ static inline {{ result_typedef }} {{ execute_func }}({{ params }}) {
     /* Some L1 procedures (e.g. unconditional pipelines) ignore an input;
        silence -Wunused-parameter without losing the named slot in the
        public ABI. Emitting unconditionally keeps the template branch-free. */
-    (void){{ f.id }};
+    (void){{ f.member }};
 {% endfor %}
     {{ state_typedef }} current = {{ initial_state_enum }};
 

@@ -117,7 +117,7 @@ fn an_assign_makes_the_value_again_from_the_elements_it_presents() {
         made_by(
             ENVELOPE,
             &[
-                "hdr_",
+                "v_hdr",
                 "env_.note()",
                 "env_.required()",
                 "env_.optional()",
@@ -262,7 +262,7 @@ fn a_length_the_value_states_is_read_as_the_frame_carries_it() {
     );
     // The value presents the length it states, so it is assigned as an element.
     assert!(
-        cpp.contains("cs_ = ::SCE::Generated::CodecLengthStated::CodecLengthStated(cs_.flags(), n_, cs_.alpha(), cs_.beta());"),
+        cpp.contains("cs_ = ::SCE::Generated::CodecLengthStated::CodecLengthStated(cs_.flags(), v_n, cs_.alpha(), cs_.beta());"),
         "the stated length is not assigned by the rebuild from the presented elements:\n{cpp}"
     );
 }
@@ -304,7 +304,7 @@ fn a_group_is_handed_whole_and_its_members_are_no_members_of_the_value() {
     )
     .expect("an assign to an element beside a group generates");
     let start = cpp
-        .find("g_ = ::SCE::Generated::CodecGroupEnum::CodecGroupEnum(f_, g_.")
+        .find("g_ = ::SCE::Generated::CodecGroupEnum::CodecGroupEnum(v_f, g_.")
         .unwrap_or_else(|| panic!("the group is not handed whole after the flags:\n{cpp}"));
     let call = &cpp[start..start + cpp[start..].find(';').expect("the statement ends")];
     assert!(
