@@ -73,6 +73,10 @@ pub mod slot_order;
 // of a buffer pool, of a link table or of a door's table crosses an interface
 // by (docs/adr/0154, D2, and docs/adr/0111, D4, as amended 2026-12-05).
 pub mod slot_index;
+// A frame held in the slot of a pool that lends it: the hold of a lent slot as
+// a value, and a byte string and a text of the frame that each hold the slot
+// they lie in (docs/adr/0111, D4, as amended 2026-12-09).
+pub mod frame;
 // The stated layouts of the storages of a list, a byte string and a text, and
 // the operations that write them, generic over nothing but the element's
 // layout (docs/adr/0180, D2).
@@ -85,6 +89,7 @@ pub mod raw;
 /// by this path.
 pub use sce_decimal as decimal;
 
+pub use frame::{FrameBytes, FrameHold, FramePool, FrameText};
 /// A collection's storage on the heap ([`map::Heap`]), beside [`Inline`] in one
 /// build.
 #[cfg(feature = "alloc")]
