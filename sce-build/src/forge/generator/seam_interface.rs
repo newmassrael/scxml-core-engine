@@ -812,26 +812,97 @@ pub(crate) fn seam_c_names(m: &SeamModel) -> SeamCNames {
 /// implementation (docs/adr/0170, the amendment of order step 6, item 7).
 const SEALED_MODULE: &str = "sce_sealed";
 
+/// The word a breach names a precondition by, before its condition.
+const REQUIRES: &str = "requires";
+
+/// The word a breach names a postcondition by, before its condition.
+const ENSURES: &str = "ensures";
+
+/// What a call of one operation is held to where a machine makes it
+/// (docs/adr/0170, the amendment of order step 6, item 5), in no language: the
+/// preconditions checked before the body runs and the postconditions checked
+/// after it, each a clause of the document that reads only the operation's
+/// parameters, its result and the seam's enumerations, in the order the
+/// document writes them; and the time the operation returns within. Every
+/// lane's checked caller lowers these clauses into its own language
+/// ([`super::seam_contract::Translator`]), so no lane decides for itself which
+/// clause a call checks.
+pub(super) struct CheckedCall<'m> {
+    /// The operation called.
+    pub(super) operation: &'m SeamOperation,
+    /// The preconditions checked before the body runs.
+    pub(super) requires: Vec<&'m ContractClause>,
+    /// The postconditions checked after it returned in time.
+    pub(super) ensures: Vec<&'m ContractClause>,
+}
+
+impl CheckedCall<'_> {
+    /// The microseconds the operation's `<sce:returns within>` allows a call,
+    /// measured by the deployment's clock; `None` for an operation that
+    /// declares none.
+    pub(super) fn within_us(&self) -> Option<u64> {
+        self.operation.returns_within_us
+    }
+}
+
+/// A clause as a breach of it names it, the `clause` of `error.seam.contract`
+/// on every lane: `word`, [`REQUIRES`] or [`ENSURES`], then the condition on
+/// one line, as the document writes it.
+pub(super) fn breach_clause(word: &str, clause: &ContractClause) -> String {
+    format!("{word} {}", super::seam_contract::quoted(clause))
+}
+
 /// The operations of `m` as a machine calls them (the amendment of order
-/// step 6, item 7), each as the checked caller writes it: its parameters, its
-/// result, the clauses checked before and after the body runs and the time it
-/// returns within. Every operation is one: its parameters and its result are
-/// values, since a handle stands only in a world call (the amendment of order
-/// step 2, item 2), and the parser refuses one anywhere else.
+/// step 6, item 7), each with the clauses its call checks. Every operation is
+/// one: its parameters and its result are values, since a handle stands only
+/// in a world call (the amendment of order step 2, item 2), and the parser
+/// refuses one anywhere else. A clause that reads the abstract state or the
+/// world, after the call or inside `old`, or applies a function of the world,
+/// is the body's proof's (D4), and no call checks it: `translator`, of any
+/// language, answers which a clause is.
+pub(super) fn checked_calls<'m>(
+    m: &'m SeamModel,
+    translator: &super::seam_contract::Translator<'_>,
+) -> Result<Vec<CheckedCall<'m>>, ForgeError> {
+    let state_names: std::collections::BTreeSet<&str> =
+        m.state.iter().map(|f| f.name.as_str()).collect();
+    let at_the_call = |clauses: &'m [ContractClause], params: &[SeamParam]| {
+        let mut checked = Vec::new();
+        for clause in clauses {
+            if !translator.reads_a_field(clause, &state_names, params)? {
+                checked.push(clause);
+            }
+        }
+        Ok::<_, ForgeError>(checked)
+    };
+    m.operations
+        .iter()
+        .map(|operation| {
+            Ok(CheckedCall {
+                operation,
+                requires: at_the_call(&operation.requires, &operation.params)?,
+                ensures: at_the_call(&operation.ensures, &operation.params)?,
+            })
+        })
+        .collect()
+}
+
+/// The checked calls of `m` ([`checked_calls`]) as the Rust checked caller
+/// writes each: its parameters, its result, the clauses checked before and
+/// after the body runs, each in Rust, and the time it returns within.
 fn caller_items(
     m: &SeamModel,
     l: &LangCtx,
     names: &RustNames,
 ) -> Result<Vec<serde_json::Value>, ForgeError> {
-    use super::seam_contract::{param_shapes, quoted, Reading, Shape, Translator};
+    use super::seam_contract::{param_shapes, Reading, Shape, Translator};
     let enum_aliases: std::collections::BTreeSet<String> =
         m.enum_aliases().into_iter().map(str::to_string).collect();
     let translator = Translator::new(m, l, &enum_aliases);
-    let state_names: std::collections::BTreeSet<&str> =
-        m.state.iter().map(|f| f.name.as_str()).collect();
     let no_fields = BTreeMap::new();
     let mut items = Vec::new();
-    for op in &m.operations {
+    for call in checked_calls(m, &translator)? {
+        let op = call.operation;
         let what = format!("the operation `{}`", op.name);
         let mut scope = Scope::new(m, Language::Rust);
         for (local, role) in [
@@ -844,27 +915,22 @@ fn caller_items(
         }
         let shapes = param_shapes(&op.params, &mut scope, &what)?;
         let spelled = names.params(l, &op.params, &mut Scope::new(m, Language::Rust), &what)?;
-        let checked = |clauses: &[ContractClause], word: &str, result: Option<Shape>| {
+        let lowered = |clauses: &[&ContractClause], word: &str, result: Option<Shape>| {
             let reading = Reading::at_the_call(shapes.clone(), result, &no_fields);
-            let mut checks = Vec::new();
-            for clause in clauses {
-                // A clause that reads the abstract state or the world, after
-                // the call or inside `old`, is the body's proof's (D4), and is
-                // not checked at the call.
-                if translator.reads_a_field(clause, &state_names, &op.params)? {
-                    continue;
-                }
-                checks.push(serde_json::json!({
-                    "rust": translator.condition(clause, &reading)?,
-                    "clause": format!("{:?}", format!("{word} {}", quoted(clause))),
-                }));
-            }
-            Ok::<_, ForgeError>(checks)
+            clauses
+                .iter()
+                .map(|clause| {
+                    Ok(serde_json::json!({
+                        "rust": translator.condition(clause, &reading)?,
+                        "clause": format!("{:?}", breach_clause(word, clause)),
+                    }))
+                })
+                .collect::<Result<Vec<_>, ForgeError>>()
         };
-        let requires = checked(&op.requires, "requires", None)?;
-        let ensures = checked(
-            &op.ensures,
-            "ensures",
+        let requires = lowered(&call.requires, REQUIRES, None)?;
+        let ensures = lowered(
+            &call.ensures,
+            ENSURES,
             op.result
                 .as_ref()
                 .map(|ty| Shape::of_result(ty, &names.records, Language::Rust)),
@@ -874,7 +940,7 @@ fn caller_items(
                 "The operation `{}`, checked at the call: a breach of a clause that \
                  reads only its parameters and its result{} is a [`{}`].",
                 op.name,
-                if op.returns_within_us.is_some() {
+                if call.within_us().is_some() {
                     ", or a return later than it is due,"
                 } else {
                     ""
@@ -896,7 +962,7 @@ fn caller_items(
                 .map_or_else(|| "()".to_string(), |ty| names.slot(l, ty)),
             "requires": requires,
             "ensures": ensures,
-            "within_us": op.returns_within_us,
+            "within_us": call.within_us(),
         }));
     }
     Ok(items)
