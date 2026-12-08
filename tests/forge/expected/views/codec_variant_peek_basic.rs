@@ -437,13 +437,17 @@ impl CodecVariantPeekBasicWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecVariantPeekBasicForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecVariantPeekBasicForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        _n += match src.body() {
+            CodecVariantPeekBasicVariantForm::CodecPeekArmA(_b) => super::codec_peek_arm_a::CodecPeekArmAWire::size_of(_b),
+            CodecVariantPeekBasicVariantForm::CodecPeekArmB(_b) => super::codec_peek_arm_b::CodecPeekArmBWire::size_of(_b),
+        };
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -464,12 +468,15 @@ impl CodecVariantPeekBasicWire {
     }
 
     /// The bytes [`Self::write_codec_peek_arm_a`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_peek_arm_a(src: &CodecVariantPeekBasicEnvelopeParts, body: &super::codec_peek_arm_a::CodecPeekArmAParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_peek_arm_a(src, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let mut _n: usize = 0;
+        _n += super::codec_peek_arm_a::CodecPeekArmAWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -490,12 +497,15 @@ impl CodecVariantPeekBasicWire {
     }
 
     /// The bytes [`Self::write_codec_peek_arm_b`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_peek_arm_b(src: &CodecVariantPeekBasicEnvelopeParts, body: &super::codec_peek_arm_b::CodecPeekArmBParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_peek_arm_b(src, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let mut _n: usize = 0;
+        _n += super::codec_peek_arm_b::CodecPeekArmBWire::size_of(body);
+        _n
     }
 }
 
@@ -504,6 +514,11 @@ impl<S: CodecVariantPeekBasicForm + ?Sized> ::sce_forge_runtime::codec::SourceWr
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecVariantPeekBasicForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 
@@ -598,13 +613,8 @@ pub trait CodecVariantPeekBasicHook<'f>: super::codec_peek_arm_a::CodecPeekArmAH
         site: ::sce_forge_runtime::codec::ChainSite,
         refused: ::sce_forge_runtime::codec::RefusedEntry,
     ) -> bool {
-        if <Self as super::codec_peek_arm_a::CodecPeekArmAHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        if <Self as super::codec_peek_arm_b::CodecPeekArmBHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        false
+        <Self as super::codec_peek_arm_a::CodecPeekArmAHook<'f>>::table_refused(self, entry, site, refused)
+            || <Self as super::codec_peek_arm_b::CodecPeekArmBHook<'f>>::table_refused(self, entry, site, refused)
     }
 }
 
@@ -960,6 +970,63 @@ impl<'f> CodecVariantPeekBasicRecords<'f> {
             0u8 => Some(CodecVariantPeekBasicRecord::CodecPeekArmA(self.0.record())),
             1u8 => Some(CodecVariantPeekBasicRecord::CodecPeekArmB(self.0.record())),
             _ => None,
+        }
+    }
+}
+
+// ── Dispatch (ADR 0202) ──────────────────────────────────────────────
+// A frame of `CodecVariantPeekBasic` read as the arm its tag names: that arm's view
+// is read from where the frame starts and handed to the arm's method, so the
+// stack under the read holds that arm's view and no other.
+
+/// What a read of a frame of `CodecVariantPeekBasic` hands the arm its tag names to
+/// (docs/adr/0202): one method per arm, handed the arm's view, read whole, and
+/// the hook each chain entry of it was shown to. What the method answers is
+/// what [`CodecVariantPeekBasicView::dispatch_with`] answers.
+#[allow(dead_code)]
+pub trait CodecVariantPeekBasicVisitor<'f, H = ()> {
+    /// What each method answers.
+    type Out;
+
+    /// The frame is the arm `CodecPeekArmA`: its view, read whole.
+    fn visit_codec_peek_arm_a(&mut self, view: CodecPeekArmAView, hook: &mut H) -> Self::Out;
+
+    /// The frame is the arm `CodecPeekArmB`: its view, read whole.
+    fn visit_codec_peek_arm_b(&mut self, view: CodecPeekArmBView, hook: &mut H) -> Self::Out;
+}
+
+#[allow(dead_code)]
+impl CodecVariantPeekBasicView {
+    /// Read the frame at `cursor` as the arm its tag names and hand that arm's
+    /// view to the arm's method of `visitor` (docs/adr/0202), every chain entry
+    /// admitted: [`Self::dispatch_with`] with `()` as the hook.
+    pub fn dispatch<'f, V: CodecVariantPeekBasicVisitor<'f>>(cursor: &mut SceCursor<'f>, visitor: &mut V) -> Result<V::Out, CodecError> {
+        Self::dispatch_with(cursor, &mut (), visitor)
+    }
+
+    /// Read the frame at `cursor` as the arm its tag names, each chain entry
+    /// shown to `hook` as it is read, and hand that arm's view and `hook` to
+    /// the arm's method of `visitor` (docs/adr/0202): its answer is the answer.
+    /// The cursor moves past the frame where the arm's view was read whole,
+    /// as a decode moves it; a frame the arm's read refuses is answered with
+    /// its refusal, no method is handed it, and the cursor stays where the
+    /// frame starts.
+    pub fn dispatch_with<'f, H: CodecVariantPeekBasicHook<'f>, V: CodecVariantPeekBasicVisitor<'f, H>>(cursor: &mut SceCursor<'f>, hook: &mut H, visitor: &mut V) -> Result<V::Out, CodecError> {
+        let _peek = cursor.peek_u8()?;
+        match _peek & 0x01 {
+            0u8 => {
+                let view = cursor.read_frame(|reader| CodecPeekArmAView::read_with(reader, hook))?;
+                Ok(visitor.visit_codec_peek_arm_a(view, hook))
+            }
+            1u8 => {
+                let view = cursor.read_frame(|reader| CodecPeekArmBView::read_with(reader, hook))?;
+                Ok(visitor.visit_codec_peek_arm_b(view, hook))
+            }
+            // Build-time `codec/variant-arm-unreachable` proves the arm set
+            // covers the tag domain without a default, so no tag read from its
+            // bits reaches here; a tag outside the arms is a value the tag's
+            // set does not hold, refused as the decode refuses it.
+            _ => Err(CodecError::UndeclaredEnumValue),
         }
     }
 }

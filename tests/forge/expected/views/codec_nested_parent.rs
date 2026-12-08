@@ -510,13 +510,25 @@ impl CodecNestedParentWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecNestedParentForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecNestedParentForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _k_body_list: usize = src.body_list().len();
+        let _p_hdr_has_opt_0: bool = src.optional_body().is_some();
+        let _d_m: u8 = _k_body_list as u8;
+        let _c_hdr: u8 = (src.hdr() & !0x1) | u8::from(_p_hdr_has_opt_0);
+        _n += 2;
+        _n += super::codec_nested_body::CodecNestedBodyWire::size_of(src.required_body());
+        if let Some(_v) = src.optional_body() {
+            _n += super::codec_nested_body::CodecNestedBodyWire::size_of(_v);
+        }
+        for _e in src.body_list() {
+            _n += super::codec_nested_body::CodecNestedBodyWire::size_of(&_e);
+        }
+        _n
     }
 }
 
@@ -525,6 +537,11 @@ impl<S: CodecNestedParentForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecNestedParentForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 
@@ -610,10 +627,7 @@ pub trait CodecNestedParentHook<'f>: super::codec_nested_body::CodecNestedBodyHo
         site: ::sce_forge_runtime::codec::ChainSite,
         refused: ::sce_forge_runtime::codec::RefusedEntry,
     ) -> bool {
-        if <Self as super::codec_nested_body::CodecNestedBodyHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        false
+        <Self as super::codec_nested_body::CodecNestedBodyHook<'f>>::table_refused(self, entry, site, refused)
     }
 }
 

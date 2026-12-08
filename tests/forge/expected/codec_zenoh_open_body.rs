@@ -451,13 +451,28 @@ impl CodecZenohOpenBodyWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecZenohOpenBodyForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecZenohOpenBodyForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let a: u8 = u8::from(!CodecZenohOpenBodyForm::cookie(src).is_some());
+        let _n_d_cookie_len_0: usize = match src.cookie() {
+            Some(_v) => _v.len(),
+            None => 0,
+        };
+        let _f_d_cookie_len: Option<usize> = if src.cookie().is_some() { Some(_n_d_cookie_len_0) } else { None };
+        let _d_cookie_len: u64 = ::sce_forge_runtime::codec::widen_usize(_f_d_cookie_len.unwrap_or(0));
+        _n += ::sce_forge_runtime::codec::vle_width(src.lease(), 64);
+        _n += ::sce_forge_runtime::codec::vle_width(src.initial_sn(), 64);
+        if (a & 0x1) == 0 {
+            _n += ::sce_forge_runtime::codec::vle_width(_d_cookie_len, 64);
+        }
+        if let Some(_v) = src.cookie() {
+            _n += _v.len();
+        }
+        _n
     }
 }
 
@@ -466,6 +481,11 @@ impl<S: CodecZenohOpenBodyForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecZenohOpenBodyForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

@@ -422,13 +422,20 @@ impl CodecZenohFrameWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecZenohFrameForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    pub fn size_of<S: CodecZenohFrameForm + ?Sized>(src: &S) -> usize {
+        src.lowered(Self::size_parts)
+    }
+
+    /// The bytes the parts writer writes for the parts `src`.
+    #[allow(unused_variables, unused_assignments)]
+    fn size_parts(src: &CodecZenohFrameParts<'_>) -> usize {
+        let mut _n: usize = 0;
+        _n += ::sce_forge_runtime::codec::vle_width(src.sn(), 64);
+        _n += src.payload().len();
+        _n
     }
 }
 
@@ -437,6 +444,11 @@ impl<S: CodecZenohFrameForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S>
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecZenohFrameForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

@@ -796,13 +796,30 @@ impl CodecZenohOamWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecZenohOamForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecZenohOamForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _k_extensions: usize = src.extensions().map_or(0, |_l| _l.len());
+        let _d_header_enc: u8 = src.body().tag();
+        let _p_header_z_0: bool = src.extensions().is_some();
+        let _c_header: u8 = (((src.header() & !0x60) | (_d_header_enc << 5)) & !0x80) | (u8::from(_p_header_z_0) << 7);
+        _n += 1;
+        _n += ::sce_forge_runtime::codec::vle_width(u64::from(src.id()), 16);
+        if let Some(_v) = src.extensions() {
+            for (_i, _e) in _v.enumerate() {
+                _n += super::codec_zenoh_ext_entry::CodecZenohExtEntryWire::size_of_in(&_e, &super::codec_zenoh_ext_entry::CodecZenohExtEntryOverrides::header_z(_i + 1 < _k_extensions));
+            }
+        }
+        _n += match src.body() {
+            CodecZenohOamVariantForm::CodecZenohExtUnit(_b) => super::codec_zenoh_ext_unit::CodecZenohExtUnitWire::size_of(_b),
+            CodecZenohOamVariantForm::CodecZenohExtZint(_b) => super::codec_zenoh_ext_zint::CodecZenohExtZintWire::size_of(_b),
+            CodecZenohOamVariantForm::CodecZenohExtZbuf(_b) => super::codec_zenoh_ext_zbuf::CodecZenohExtZbufWire::size_of(_b),
+            CodecZenohOamVariantForm::Default { body: _b, .. } => super::codec_zenoh_ext_unit::CodecZenohExtUnitWire::size_of(_b),
+        };
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -833,12 +850,25 @@ impl CodecZenohOamWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_ext_unit`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_ext_unit(src: &CodecZenohOamEnvelopeParts<'_>, body: &super::codec_zenoh_ext_unit::CodecZenohExtUnitParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_ext_unit(src, body, &mut _c);
-        _c.len()
+        let mut _n: usize = 0;
+        let _k_extensions: usize = src.extensions().map_or(0, |_l| _l.len());
+        let _d_header_enc: u8 = 0;
+        let _p_header_z_0: bool = src.extensions().is_some();
+        let _c_header: u8 = (((src.header() & !0x60) | (_d_header_enc << 5)) & !0x80) | (u8::from(_p_header_z_0) << 7);
+        _n += 1;
+        _n += ::sce_forge_runtime::codec::vle_width(u64::from(src.id()), 16);
+        if let Some(_v) = src.extensions() {
+            for (_i, _e) in _v.enumerate() {
+                _n += super::codec_zenoh_ext_entry::CodecZenohExtEntryWire::size_of_in(&_e, &super::codec_zenoh_ext_entry::CodecZenohExtEntryOverrides::header_z(_i + 1 < _k_extensions));
+            }
+        }
+        _n += super::codec_zenoh_ext_unit::CodecZenohExtUnitWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -869,12 +899,25 @@ impl CodecZenohOamWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_ext_zint`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_ext_zint(src: &CodecZenohOamEnvelopeParts<'_>, body: &super::codec_zenoh_ext_zint::CodecZenohExtZintParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_ext_zint(src, body, &mut _c);
-        _c.len()
+        let mut _n: usize = 0;
+        let _k_extensions: usize = src.extensions().map_or(0, |_l| _l.len());
+        let _d_header_enc: u8 = 1;
+        let _p_header_z_0: bool = src.extensions().is_some();
+        let _c_header: u8 = (((src.header() & !0x60) | (_d_header_enc << 5)) & !0x80) | (u8::from(_p_header_z_0) << 7);
+        _n += 1;
+        _n += ::sce_forge_runtime::codec::vle_width(u64::from(src.id()), 16);
+        if let Some(_v) = src.extensions() {
+            for (_i, _e) in _v.enumerate() {
+                _n += super::codec_zenoh_ext_entry::CodecZenohExtEntryWire::size_of_in(&_e, &super::codec_zenoh_ext_entry::CodecZenohExtEntryOverrides::header_z(_i + 1 < _k_extensions));
+            }
+        }
+        _n += super::codec_zenoh_ext_zint::CodecZenohExtZintWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -905,12 +948,25 @@ impl CodecZenohOamWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_ext_zbuf`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_ext_zbuf(src: &CodecZenohOamEnvelopeParts<'_>, body: &super::codec_zenoh_ext_zbuf::CodecZenohExtZbufParts<'_>) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_ext_zbuf(src, body, &mut _c);
-        _c.len()
+        let mut _n: usize = 0;
+        let _k_extensions: usize = src.extensions().map_or(0, |_l| _l.len());
+        let _d_header_enc: u8 = 2;
+        let _p_header_z_0: bool = src.extensions().is_some();
+        let _c_header: u8 = (((src.header() & !0x60) | (_d_header_enc << 5)) & !0x80) | (u8::from(_p_header_z_0) << 7);
+        _n += 1;
+        _n += ::sce_forge_runtime::codec::vle_width(u64::from(src.id()), 16);
+        if let Some(_v) = src.extensions() {
+            for (_i, _e) in _v.enumerate() {
+                _n += super::codec_zenoh_ext_entry::CodecZenohExtEntryWire::size_of_in(&_e, &super::codec_zenoh_ext_entry::CodecZenohExtEntryOverrides::header_z(_i + 1 < _k_extensions));
+            }
+        }
+        _n += super::codec_zenoh_ext_zbuf::CodecZenohExtZbufWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -941,12 +997,25 @@ impl CodecZenohOamWire {
     }
 
     /// The bytes [`Self::write_default`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_default(src: &CodecZenohOamEnvelopeParts<'_>, tag: CodecZenohOamUnknownTag, body: &super::codec_zenoh_ext_unit::CodecZenohExtUnitParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_default(src, tag, body, &mut _c);
-        _c.len()
+        let mut _n: usize = 0;
+        let _k_extensions: usize = src.extensions().map_or(0, |_l| _l.len());
+        let _d_header_enc: u8 = tag.get();
+        let _p_header_z_0: bool = src.extensions().is_some();
+        let _c_header: u8 = (((src.header() & !0x60) | (_d_header_enc << 5)) & !0x80) | (u8::from(_p_header_z_0) << 7);
+        _n += 1;
+        _n += ::sce_forge_runtime::codec::vle_width(u64::from(src.id()), 16);
+        if let Some(_v) = src.extensions() {
+            for (_i, _e) in _v.enumerate() {
+                _n += super::codec_zenoh_ext_entry::CodecZenohExtEntryWire::size_of_in(&_e, &super::codec_zenoh_ext_entry::CodecZenohExtEntryOverrides::header_z(_i + 1 < _k_extensions));
+            }
+        }
+        _n += super::codec_zenoh_ext_unit::CodecZenohExtUnitWire::size_of(body);
+        _n
     }
 }
 
@@ -955,6 +1024,11 @@ impl<S: CodecZenohOamForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> f
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecZenohOamForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 
@@ -1067,19 +1141,10 @@ pub trait CodecZenohOamHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f, super
         site: ::sce_forge_runtime::codec::ChainSite,
         refused: ::sce_forge_runtime::codec::RefusedEntry,
     ) -> bool {
-        if <Self as super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_ext_unit::CodecZenohExtUnitHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_ext_zint::CodecZenohExtZintHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_ext_zbuf::CodecZenohExtZbufHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        false
+        <Self as super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f>>::table_refused(self, entry, site, refused)
+            || <Self as super::codec_zenoh_ext_unit::CodecZenohExtUnitHook<'f>>::table_refused(self, entry, site, refused)
+            || <Self as super::codec_zenoh_ext_zint::CodecZenohExtZintHook<'f>>::table_refused(self, entry, site, refused)
+            || <Self as super::codec_zenoh_ext_zbuf::CodecZenohExtZbufHook<'f>>::table_refused(self, entry, site, refused)
     }
 }
 

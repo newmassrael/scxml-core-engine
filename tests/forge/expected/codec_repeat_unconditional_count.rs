@@ -549,13 +549,33 @@ impl CodecRepeatUnconditionalCountWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecRepeatUnconditionalCountForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecRepeatUnconditionalCountForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let (_m_links, _m_weights) = match src.options_h() {
+            CodecRepeatUnconditionalCountOptionsH::H { links_weights } => { let (links, weights) = links_weights.into_parts(); (Some(links), Some(weights)) }
+            CodecRepeatUnconditionalCountOptionsH::NotH { links } => (Some(links), None),
+        };
+        let _k_links: usize = _m_links.clone().map_or(0, |_l| _l.len());
+        let _k_weights: usize = _m_weights.clone().map_or(0, |_l| _l.len());
+        let _p_options_h_0: bool = _m_weights.clone().is_some();
+        let _d_links_len: u8 = _k_links as u8;
+        let _c_options: u8 = (src.options() & !0x1) | u8::from(_p_options_h_0);
+        _n += 2;
+        if let Some(_v) = _m_links.clone() {
+            for _e in _v {
+                _n += super::codec_repeat_elem::CodecRepeatElemWire::size_of(&_e);
+            }
+        }
+        if let Some(_v) = _m_weights.clone() {
+            for _e in _v {
+                _n += super::codec_repeat_elem::CodecRepeatElemWire::size_of(&_e);
+            }
+        }
+        _n
     }
 }
 
@@ -564,6 +584,11 @@ impl<S: CodecRepeatUnconditionalCountForm + ?Sized> ::sce_forge_runtime::codec::
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecRepeatUnconditionalCountForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

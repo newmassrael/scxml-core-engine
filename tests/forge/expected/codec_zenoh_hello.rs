@@ -551,13 +551,30 @@ impl CodecZenohHelloWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecZenohHelloForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecZenohHelloForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let l: u8 = u8::from(CodecZenohHelloForm::locators(src).is_some());
+        let _k_locators: usize = src.locators().map_or(0, |_l| _l.len());
+        let _n_d_cbyte_zid_len_m1_0: usize = src.zid().len() - 1;
+        let _f_d_num_locators: Option<usize> = if src.locators().is_some() { Some(_k_locators) } else { None };
+        let _d_num_locators: u64 = ::sce_forge_runtime::codec::widen_usize(_f_d_num_locators.unwrap_or(0));
+        let _v_cbyte_zid_len_m1: u8 = _n_d_cbyte_zid_len_m1_0 as u8;
+        let _c_cbyte: u8 = (src.cbyte() & !0xF0) | (_v_cbyte_zid_len_m1 << 4);
+        _n += 2;
+        _n += src.zid().len();
+        if (l & 0x1) != 0 {
+            _n += ::sce_forge_runtime::codec::vle_width(_d_num_locators, 64);
+        }
+        if let Some(_v) = src.locators() {
+            for _e in _v {
+                _n += super::codec_zenoh_locator::CodecZenohLocatorWire::size_of(&_e);
+            }
+        }
+        _n
     }
 }
 
@@ -566,6 +583,11 @@ impl<S: CodecZenohHelloForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S>
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecZenohHelloForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 
@@ -651,10 +673,7 @@ pub trait CodecZenohHelloHook<'f>: super::codec_zenoh_locator::CodecZenohLocator
         site: ::sce_forge_runtime::codec::ChainSite,
         refused: ::sce_forge_runtime::codec::RefusedEntry,
     ) -> bool {
-        if <Self as super::codec_zenoh_locator::CodecZenohLocatorHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        false
+        <Self as super::codec_zenoh_locator::CodecZenohLocatorHook<'f>>::table_refused(self, entry, site, refused)
     }
 }
 

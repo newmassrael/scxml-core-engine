@@ -472,13 +472,20 @@ impl CodecVariantDispatchWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecVariantDispatchForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecVariantDispatchForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _d_msg_id: u8 = src.body().tag();
+        _n += 1;
+        _n += match src.body() {
+            CodecVariantDispatchVariantForm::CodecVariantSessionOpen(_b) => super::codec_variant_session_open::CodecVariantSessionOpenWire::size_of(_b),
+            CodecVariantDispatchVariantForm::CodecVariantSessionClose(_b) => super::codec_variant_session_close::CodecVariantSessionCloseWire::size_of(_b),
+            CodecVariantDispatchVariantForm::Default { body: _b, .. } => super::codec_variant_session_close::CodecVariantSessionCloseWire::size_of(_b),
+        };
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -501,12 +508,17 @@ impl CodecVariantDispatchWire {
     }
 
     /// The bytes [`Self::write_codec_variant_session_open`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_variant_session_open(src: &CodecVariantDispatchEnvelopeParts, body: &super::codec_variant_session_open::CodecVariantSessionOpenParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_variant_session_open(src, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let mut _n: usize = 0;
+        let _d_msg_id: u8 = 1;
+        _n += 1;
+        _n += super::codec_variant_session_open::CodecVariantSessionOpenWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -529,12 +541,17 @@ impl CodecVariantDispatchWire {
     }
 
     /// The bytes [`Self::write_codec_variant_session_close`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_variant_session_close(src: &CodecVariantDispatchEnvelopeParts, body: &super::codec_variant_session_close::CodecVariantSessionCloseParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_variant_session_close(src, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let mut _n: usize = 0;
+        let _d_msg_id: u8 = 2;
+        _n += 1;
+        _n += super::codec_variant_session_close::CodecVariantSessionCloseWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -557,12 +574,17 @@ impl CodecVariantDispatchWire {
     }
 
     /// The bytes [`Self::write_default`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_default(src: &CodecVariantDispatchEnvelopeParts, tag: CodecVariantDispatchUnknownTag, body: &super::codec_variant_session_close::CodecVariantSessionCloseParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_default(src, tag, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let mut _n: usize = 0;
+        let _d_msg_id: u8 = tag.get();
+        _n += 1;
+        _n += super::codec_variant_session_close::CodecVariantSessionCloseWire::size_of(body);
+        _n
     }
 }
 
@@ -571,6 +593,11 @@ impl<S: CodecVariantDispatchForm + ?Sized> ::sce_forge_runtime::codec::SourceWri
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecVariantDispatchForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

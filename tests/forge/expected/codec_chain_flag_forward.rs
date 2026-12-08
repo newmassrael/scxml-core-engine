@@ -488,13 +488,22 @@ impl CodecChainFlagForwardWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecChainFlagForwardForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecChainFlagForwardForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _k_entries: usize = src.entries().map_or(0, |_l| _l.len());
+        let _p_head_e_0: bool = src.entries().is_some();
+        let _c_head: u8 = (src.head() & !0x1) | u8::from(_p_head_e_0);
+        _n += 1;
+        if let Some(_v) = src.entries() {
+            for (_i, _e) in _v.into_iter().enumerate() {
+                _n += super::codec_chain_flag_entry::CodecChainFlagEntryWire::size_of_in(&_e, &super::codec_chain_flag_entry::CodecChainFlagEntryOverrides::header_z(_i + 1 < _k_entries));
+            }
+        }
+        _n
     }
 }
 
@@ -503,6 +512,11 @@ impl<S: CodecChainFlagForwardForm + ?Sized> ::sce_forge_runtime::codec::SourceWr
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecChainFlagForwardForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

@@ -494,13 +494,32 @@ impl CodecRepeatFlagGatedWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecRepeatFlagGatedForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecRepeatFlagGatedForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _k_entries: usize = src.entries().map_or(0, |_l| _l.len());
+        let _n_d_head_w_0: usize = src.entries().map_or(0, |_l| usize::from(_l.start()));
+        let _f_d_head_w: Option<usize> = if src.entries().is_some() { Some(_n_d_head_w_0) } else { None };
+        let _p_head_l_0: bool = src.entries().is_some();
+        let _f_d_count: Option<usize> = if src.entries().is_some() { Some(_k_entries) } else { None };
+        let _d_count: u8 = _f_d_count.unwrap_or(0) as u8;
+        let mut _c_head: u8 = (src.head() & !0x2) | (u8::from(_p_head_l_0) << 1);
+        if let Some(_n) = _f_d_head_w {
+            _c_head = (_c_head & !0x1) | (_n as u8);
+        }
+        _n += 1;
+        if (_c_head & 0x2) != 0 {
+            _n += 1;
+        }
+        if let Some(_v) = src.entries() {
+            for _e in _v {
+                _n += super::codec_chain_flag_entry::CodecChainFlagEntryWire::size_of(&_e);
+            }
+        }
+        _n
     }
 }
 
@@ -509,6 +528,11 @@ impl<S: CodecRepeatFlagGatedForm + ?Sized> ::sce_forge_runtime::codec::SourceWri
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecRepeatFlagGatedForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

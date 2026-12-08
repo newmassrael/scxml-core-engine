@@ -366,13 +366,20 @@ impl CodecPeekArmBWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecPeekArmBForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[inline]
+    pub fn size_of<S: CodecPeekArmBForm + ?Sized>(src: &S) -> usize {
+        Self::size_of_in(src, &CodecPeekArmBOverrides::default())
+    }
+
+    /// [`Self::size_of`] with the flags a parent sets in place of the
+    /// ones `src` holds, the size of `write_printed_in`.
+    pub fn size_of_in<S: CodecPeekArmBForm + ?Sized>(src: &S, over: &CodecPeekArmBOverrides) -> usize {
+        let _ = src;
+        let _ = over;
+        3
     }
 }
 
@@ -381,6 +388,11 @@ impl<S: CodecPeekArmBForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> f
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecPeekArmBForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

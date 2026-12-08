@@ -16,6 +16,12 @@ fn test_vector_codec_fixed_after_lengthref_l30() {
         "<sce:test-vector> at SCXML L30: encode produced {:?}, expected {:?}",
         encoded, expected
     );
+    let sized = CodecFixedAfterLengthrefWire::size_of(&actual);
+    assert_eq!(
+        sized, encoded.len(),
+        "<sce:test-vector> at SCXML L30: size_of said {} bytes, encode wrote {}",
+        sized, encoded.len()
+    );
     let mut cursor = SceCursor::new(expected);
     let decoded = CodecFixedAfterLengthref::decode(&mut cursor)
         .expect("<sce:test-vector> at SCXML L30: decode failed");
@@ -93,6 +99,12 @@ fn test_vector_codec_fixed_after_lengthref_l37() {
         "<sce:test-vector> at SCXML L37: encode produced {:?}, expected {:?}",
         encoded, expected
     );
+    let sized = CodecFixedAfterLengthrefWire::size_of(&actual);
+    assert_eq!(
+        sized, encoded.len(),
+        "<sce:test-vector> at SCXML L37: size_of said {} bytes, encode wrote {}",
+        sized, encoded.len()
+    );
     let mut cursor = SceCursor::new(expected);
     let decoded = CodecFixedAfterLengthref::decode(&mut cursor)
         .expect("<sce:test-vector> at SCXML L37: decode failed");
@@ -169,6 +181,12 @@ fn test_vector_codec_fixed_after_lengthref_l44() {
         encoded.as_slice(), expected,
         "<sce:test-vector> at SCXML L44: encode produced {:?}, expected {:?}",
         encoded, expected
+    );
+    let sized = CodecFixedAfterLengthrefWire::size_of(&actual);
+    assert_eq!(
+        sized, encoded.len(),
+        "<sce:test-vector> at SCXML L44: size_of said {} bytes, encode wrote {}",
+        sized, encoded.len()
     );
     let mut cursor = SceCursor::new(expected);
     let decoded = CodecFixedAfterLengthref::decode(&mut cursor)

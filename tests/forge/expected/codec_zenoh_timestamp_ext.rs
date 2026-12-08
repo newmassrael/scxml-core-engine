@@ -362,7 +362,7 @@ impl CodecZenohTimestampExtWire {
     pub fn write_printed<S: CodecZenohTimestampExtForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         let _s_ts: usize = {
             let _v = src.ts();
-            { let mut _c = ::sce_forge_runtime::codec::CountSink::new(); let Ok(()) = super::codec_zenoh_timestamp::CodecZenohTimestampForm::write_form(_v, &mut _c); _c.len() }
+            super::codec_zenoh_timestamp::CodecZenohTimestampWire::size_of(_v)
         };
         let _d_ext_size: u64 = ::sce_forge_runtime::codec::widen_usize(_s_ts);
         w.write_vle_u64(_d_ext_size)?;
@@ -370,13 +370,20 @@ impl CodecZenohTimestampExtWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecZenohTimestampExtForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecZenohTimestampExtForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _s_ts: usize = {
+            let _v = src.ts();
+            super::codec_zenoh_timestamp::CodecZenohTimestampWire::size_of(_v)
+        };
+        let _d_ext_size: u64 = ::sce_forge_runtime::codec::widen_usize(_s_ts);
+        _n += ::sce_forge_runtime::codec::vle_width(_d_ext_size, 64);
+        _n += super::codec_zenoh_timestamp::CodecZenohTimestampWire::size_of(src.ts());
+        _n
     }
 }
 
@@ -385,6 +392,11 @@ impl<S: CodecZenohTimestampExtForm + ?Sized> ::sce_forge_runtime::codec::SourceW
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecZenohTimestampExtForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

@@ -97,6 +97,49 @@ static inline sce_forge_codec_status_t codec_variant_peek_basic_decode(sce_forge
     return SCE_FORGE_CODEC_OK;
 }
 
+/* What codec_variant_peek_basic_dispatch hands the arm a frame's tag names to
+ * (docs/adr/0202): one function per arm, handed the context the dispatch is
+ * given and the body its decode read whole, whose status is the dispatch's.
+ * Every arm's function is set. */
+typedef struct {
+    sce_forge_codec_status_t (*visit_codec_peek_arm_a)(void *ctx, const codec_peek_arm_a_t *body);
+    sce_forge_codec_status_t (*visit_codec_peek_arm_b)(void *ctx, const codec_peek_arm_b_t *body);
+} codec_variant_peek_basic_visitor_t;
+
+/* Read the frame at `cursor` as the arm its tag names and hand that arm's
+ * body to the arm's function of `visitor`, with `ctx` (docs/adr/0202): its
+ * status is the answer. `cursor` advances past the frame where the arm's
+ * body was decoded whole; a frame the arm's decode refuses answers the
+ * decode's status, no function is handed it, and `cursor` stays where the
+ * frame starts. The body lives in this call's frame: a function that keeps
+ * any of it copies it. */
+static inline sce_forge_codec_status_t codec_variant_peek_basic_dispatch(sce_forge_cursor_t *cursor, const codec_variant_peek_basic_visitor_t *visitor, void *ctx) {
+    const uint8_t *_peek_raw = sce_forge_cursor_peek(cursor, 1);
+    if (_peek_raw == NULL) {
+        return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+    }
+    const uint8_t _peek = _peek_raw[0];
+    switch ((uint8_t)((_peek >> 0) & (uint8_t)0x01)) {
+        case 0: {
+            codec_peek_arm_a_t _arm;
+            const sce_forge_codec_status_t _arm_st = codec_peek_arm_a_decode(cursor, &_arm);
+            if (_arm_st != SCE_FORGE_CODEC_OK) return _arm_st;
+            return visitor->visit_codec_peek_arm_a(ctx, &_arm);
+        }
+        case 1: {
+            codec_peek_arm_b_t _arm;
+            const sce_forge_codec_status_t _arm_st = codec_peek_arm_b_decode(cursor, &_arm);
+            if (_arm_st != SCE_FORGE_CODEC_OK) return _arm_st;
+            return visitor->visit_codec_peek_arm_b(ctx, &_arm);
+        }
+        default: {
+            /* codec/variant-arm-unreachable proves every tag names an arm, so
+             * no frame reaches here. */
+            return SCE_FORGE_CODEC_UNDECLARED_ENUM_VALUE;
+        }
+    }
+}
+
 /* The arm of the variant a source of codec_variant_peek_basic_t presents (docs/adr/0081
  * §2): which arm it is, the tag the catch-all holds, and the arm's body,
  * a source of the arm's codec in the member `kind` names. */

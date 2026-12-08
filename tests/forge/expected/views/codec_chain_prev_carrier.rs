@@ -517,13 +517,21 @@ impl CodecChainPrevCarrierWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecChainPrevCarrierForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecChainPrevCarrierForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _k_entries: usize = src.entries().len();
+        let _n_d_head_t_0: usize = usize::from(src.entries().start().0);
+        let _v_head_t: u8 = _n_d_head_t_0 as u8;
+        let _c_head: u8 = (src.head() & !0x1) | _v_head_t;
+        _n += 1;
+        for (_i, _e) in src.entries().into_iter().enumerate() {
+            _n += super::codec_chain_prev_entry::CodecChainPrevEntryWire::size_of_in(&_e, &super::codec_chain_prev_entry::CodecChainPrevEntryOverrides::header_z(_i + 1 < _k_entries));
+        }
+        _n
     }
 }
 
@@ -532,6 +540,11 @@ impl<S: CodecChainPrevCarrierForm + ?Sized> ::sce_forge_runtime::codec::SourceWr
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecChainPrevCarrierForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 
@@ -617,10 +630,7 @@ pub trait CodecChainPrevCarrierHook<'f>: ::sce_forge_runtime::codec::ChainHook<'
         site: ::sce_forge_runtime::codec::ChainSite,
         refused: ::sce_forge_runtime::codec::RefusedEntry,
     ) -> bool {
-        if <Self as super::codec_chain_prev_entry::CodecChainPrevEntryHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        false
+        <Self as super::codec_chain_prev_entry::CodecChainPrevEntryHook<'f>>::table_refused(self, entry, site, refused)
     }
 }
 

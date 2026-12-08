@@ -660,13 +660,49 @@ impl CodecChainHasEnvelopeWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecChainHasEnvelopeForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecChainHasEnvelopeForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let (_m_extensions, _m_slices, _m_payload) = match src.extensions_has_0x2() {
+            CodecChainHasEnvelopeExtensionsHas0x2::Has0x2 { extensions, slices } => (Some(extensions.into_inner()), Some(slices), None),
+            CodecChainHasEnvelopeExtensionsHas0x2::NotHas0x2 { extensions, payload } => (extensions.map(|_e| _e.into_inner()), None, Some(payload)),
+        };
+        let _k_extensions: usize = _m_extensions.clone().map_or(0, |_l| _l.len());
+        let _k_slices: usize = _m_slices.clone().map_or(0, |_l| _l.len());
+        let _p_header_e_0: bool = _m_extensions.clone().is_some();
+        let _n_d_payload_len_0: usize = match _m_payload {
+            Some(_v) => _v.len(),
+            None => 0,
+        };
+        let _f_d_payload_len: Option<usize> = if _m_payload.is_some() { Some(_n_d_payload_len_0) } else { None };
+        let _d_payload_len: u64 = ::sce_forge_runtime::codec::widen_usize(_f_d_payload_len.unwrap_or(0));
+        let _f_d_slice_count: Option<usize> = if _m_slices.clone().is_some() { Some(_k_slices) } else { None };
+        let _d_slice_count: u32 = _f_d_slice_count.unwrap_or(0) as u32;
+        let _c_header: u8 = (src.header() & !0x80) | (u8::from(_p_header_e_0) << 7);
+        _n += 1;
+        if let Some(_v) = _m_extensions.clone() {
+            for (_i, _e) in _v.enumerate() {
+                _n += super::codec_zenoh_ext_entry::CodecZenohExtEntryWire::size_of_in(&_e, &super::codec_zenoh_ext_entry::CodecZenohExtEntryOverrides::header_z(_i + 1 < _k_extensions));
+            }
+        }
+        if !matches!(src.extensions_has_0x2(), CodecChainHasEnvelopeExtensionsHas0x2::Has0x2 { .. }) {
+            _n += ::sce_forge_runtime::codec::vle_width(_d_payload_len, 64);
+        }
+        if let Some(_v) = _m_payload {
+            _n += _v.len();
+        }
+        if matches!(src.extensions_has_0x2(), CodecChainHasEnvelopeExtensionsHas0x2::Has0x2 { .. }) {
+            _n += ::sce_forge_runtime::codec::vle_width(u64::from(_d_slice_count), 32);
+        }
+        if let Some(_v) = _m_slices.clone() {
+            for _e in _v {
+                _n += super::codec_chain_has_slice::CodecChainHasSliceWire::size_of(&_e);
+            }
+        }
+        _n
     }
 }
 
@@ -675,6 +711,11 @@ impl<S: CodecChainHasEnvelopeForm + ?Sized> ::sce_forge_runtime::codec::SourceWr
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecChainHasEnvelopeForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

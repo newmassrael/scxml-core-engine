@@ -419,13 +419,17 @@ impl CodecZenohUndeclQueryableWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecZenohUndeclQueryableForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecZenohUndeclQueryableForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        _n += ::sce_forge_runtime::codec::vle_width(u64::from(src.id()), 32);
+        if let Some(_v) = src.ext_keyexpr() {
+            _n += super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprWire::size_of(_v);
+        }
+        _n
     }
 }
 
@@ -434,6 +438,11 @@ impl<S: CodecZenohUndeclQueryableForm + ?Sized> ::sce_forge_runtime::codec::Sour
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecZenohUndeclQueryableForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 
@@ -519,10 +528,7 @@ pub trait CodecZenohUndeclQueryableHook<'f>: super::codec_zenoh_decl_ext_keyexpr
         site: ::sce_forge_runtime::codec::ChainSite,
         refused: ::sce_forge_runtime::codec::RefusedEntry,
     ) -> bool {
-        if <Self as super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        false
+        <Self as super::codec_zenoh_decl_ext_keyexpr::CodecZenohDeclExtKeyexprHook<'f>>::table_refused(self, entry, site, refused)
     }
 }
 

@@ -505,13 +505,30 @@ impl CodecZenohDeclExtKeyexprInnerWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecZenohDeclExtKeyexprInnerForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[inline]
+    pub fn size_of<S: CodecZenohDeclExtKeyexprInnerForm + ?Sized>(src: &S) -> usize {
+        Self::size_of_in(src, &CodecZenohDeclExtKeyexprInnerOverrides::default())
+    }
+
+    /// [`Self::size_of`] with the flags a parent sets in place of the
+    /// ones `src` holds, the size of `write_printed_in`.
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of_in<S: CodecZenohDeclExtKeyexprInnerForm + ?Sized>(src: &S, over: &CodecZenohDeclExtKeyexprInnerOverrides) -> usize {
+        let mut _n: usize = 0;
+        let _p_inner_header_n_0: bool = src.suffix().is_some();
+        let mut _c_inner_header: u8 = (src.inner_header() & !0x1) | u8::from(_p_inner_header_n_0);
+        if let Some(_o) = over.inner_header_m {
+            _c_inner_header = (_c_inner_header & !0x2) | (u8::from(_o) << 1);
+        }
+        _n += 1;
+        _n += ::sce_forge_runtime::codec::vle_width(src.id(), 64);
+        if let Some(_v) = src.suffix() {
+            _n += _v.len();
+        }
+        _n
     }
 }
 
@@ -520,6 +537,11 @@ impl<S: CodecZenohDeclExtKeyexprInnerForm + ?Sized> ::sce_forge_runtime::codec::
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecZenohDeclExtKeyexprInnerForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

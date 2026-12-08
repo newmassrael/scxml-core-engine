@@ -490,7 +490,7 @@ impl CodecZenohDeclExtKeyexprWire {
     pub fn write_printed_in<S: CodecZenohDeclExtKeyexprForm + ?Sized, K: SceSink>(src: &S, w: &mut K, over: &CodecZenohDeclExtKeyexprOverrides) -> Result<(), K::Error> {
         let _s_inner: usize = {
             let _v = src.inner();
-            { let mut _c = ::sce_forge_runtime::codec::CountSink::new(); let Ok(()) = super::codec_zenoh_decl_ext_keyexpr_inner::CodecZenohDeclExtKeyexprInnerForm::write_form(_v, &mut _c); _c.len() }
+            super::codec_zenoh_decl_ext_keyexpr_inner::CodecZenohDeclExtKeyexprInnerWire::size_of(_v)
         };
         let _d_total_length: u64 = ::sce_forge_runtime::codec::widen_usize(_s_inner);
         let mut _c_outer_header: u8 = src.outer_header();
@@ -506,13 +506,35 @@ impl CodecZenohDeclExtKeyexprWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecZenohDeclExtKeyexprForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[inline]
+    pub fn size_of<S: CodecZenohDeclExtKeyexprForm + ?Sized>(src: &S) -> usize {
+        Self::size_of_in(src, &CodecZenohDeclExtKeyexprOverrides::default())
+    }
+
+    /// [`Self::size_of`] with the flags a parent sets in place of the
+    /// ones `src` holds, the size of `write_printed_in`.
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of_in<S: CodecZenohDeclExtKeyexprForm + ?Sized>(src: &S, over: &CodecZenohDeclExtKeyexprOverrides) -> usize {
+        let mut _n: usize = 0;
+        let _s_inner: usize = {
+            let _v = src.inner();
+            super::codec_zenoh_decl_ext_keyexpr_inner::CodecZenohDeclExtKeyexprInnerWire::size_of(_v)
+        };
+        let _d_total_length: u64 = ::sce_forge_runtime::codec::widen_usize(_s_inner);
+        let mut _c_outer_header: u8 = src.outer_header();
+        if let Some(_o) = over.outer_header_m {
+            _c_outer_header = (_c_outer_header & !0x10) | (u8::from(_o) << 4);
+        }
+        if let Some(_o) = over.outer_header_z {
+            _c_outer_header = (_c_outer_header & !0x80) | (u8::from(_o) << 7);
+        }
+        _n += 1;
+        _n += ::sce_forge_runtime::codec::vle_width(_d_total_length, 64);
+        _n += super::codec_zenoh_decl_ext_keyexpr_inner::CodecZenohDeclExtKeyexprInnerWire::size_of(src.inner());
+        _n
     }
 }
 
@@ -521,6 +543,11 @@ impl<S: CodecZenohDeclExtKeyexprForm + ?Sized> ::sce_forge_runtime::codec::Sourc
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecZenohDeclExtKeyexprForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 
@@ -606,10 +633,7 @@ pub trait CodecZenohDeclExtKeyexprHook<'f>: super::codec_zenoh_decl_ext_keyexpr_
         site: ::sce_forge_runtime::codec::ChainSite,
         refused: ::sce_forge_runtime::codec::RefusedEntry,
     ) -> bool {
-        if <Self as super::codec_zenoh_decl_ext_keyexpr_inner::CodecZenohDeclExtKeyexprInnerHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        false
+        <Self as super::codec_zenoh_decl_ext_keyexpr_inner::CodecZenohDeclExtKeyexprInnerHook<'f>>::table_refused(self, entry, site, refused)
     }
 }
 

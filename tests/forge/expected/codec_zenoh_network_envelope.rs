@@ -694,13 +694,23 @@ impl CodecZenohNetworkEnvelopeWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecZenohNetworkEnvelopeForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecZenohNetworkEnvelopeForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        _n += match src.body() {
+            CodecZenohNetworkEnvelopeVariantForm::CodecZenohInterest(_b) => super::codec_zenoh_interest::CodecZenohInterestWire::size_of(_b),
+            CodecZenohNetworkEnvelopeVariantForm::CodecZenohResponseFinal(_b) => super::codec_zenoh_response_final::CodecZenohResponseFinalWire::size_of(_b),
+            CodecZenohNetworkEnvelopeVariantForm::CodecZenohResponse(_b) => super::codec_zenoh_response::CodecZenohResponseWire::size_of(_b),
+            CodecZenohNetworkEnvelopeVariantForm::CodecZenohRequest(_b) => super::codec_zenoh_request::CodecZenohRequestWire::size_of(_b),
+            CodecZenohNetworkEnvelopeVariantForm::CodecZenohPush(_b) => super::codec_zenoh_push::CodecZenohPushWire::size_of(_b),
+            CodecZenohNetworkEnvelopeVariantForm::CodecZenohDeclare(_b) => super::codec_zenoh_declare::CodecZenohDeclareWire::size_of(_b),
+            CodecZenohNetworkEnvelopeVariantForm::CodecZenohOam(_b) => super::codec_zenoh_oam::CodecZenohOamWire::size_of(_b),
+            CodecZenohNetworkEnvelopeVariantForm::Default { body: _b, .. } => super::codec_zenoh_oam::CodecZenohOamWire::size_of(_b),
+        };
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -721,12 +731,15 @@ impl CodecZenohNetworkEnvelopeWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_interest`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_interest(src: &CodecZenohNetworkEnvelopeEnvelopeParts, body: &super::codec_zenoh_interest::CodecZenohInterestParts<'_>) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_interest(src, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let mut _n: usize = 0;
+        _n += super::codec_zenoh_interest::CodecZenohInterestWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -747,12 +760,15 @@ impl CodecZenohNetworkEnvelopeWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_response_final`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_response_final(src: &CodecZenohNetworkEnvelopeEnvelopeParts, body: &super::codec_zenoh_response_final::CodecZenohResponseFinalParts<'_>) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_response_final(src, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let mut _n: usize = 0;
+        _n += super::codec_zenoh_response_final::CodecZenohResponseFinalWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -773,12 +789,15 @@ impl CodecZenohNetworkEnvelopeWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_response`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_response(src: &CodecZenohNetworkEnvelopeEnvelopeParts, body: &super::codec_zenoh_response::CodecZenohResponseParts<'_>) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_response(src, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let mut _n: usize = 0;
+        _n += super::codec_zenoh_response::CodecZenohResponseWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -799,12 +818,15 @@ impl CodecZenohNetworkEnvelopeWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_request`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_request(src: &CodecZenohNetworkEnvelopeEnvelopeParts, body: &super::codec_zenoh_request::CodecZenohRequestParts<'_>) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_request(src, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let mut _n: usize = 0;
+        _n += super::codec_zenoh_request::CodecZenohRequestWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -825,12 +847,15 @@ impl CodecZenohNetworkEnvelopeWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_push`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_push(src: &CodecZenohNetworkEnvelopeEnvelopeParts, body: &super::codec_zenoh_push::CodecZenohPushParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_push(src, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let mut _n: usize = 0;
+        _n += super::codec_zenoh_push::CodecZenohPushWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -851,12 +876,15 @@ impl CodecZenohNetworkEnvelopeWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_declare`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_declare(src: &CodecZenohNetworkEnvelopeEnvelopeParts, body: &super::codec_zenoh_declare::CodecZenohDeclareParts<'_>) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_declare(src, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let mut _n: usize = 0;
+        _n += super::codec_zenoh_declare::CodecZenohDeclareWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -877,12 +905,15 @@ impl CodecZenohNetworkEnvelopeWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_oam`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_oam(src: &CodecZenohNetworkEnvelopeEnvelopeParts, body: &super::codec_zenoh_oam::CodecZenohOamParts<'_>) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_oam(src, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let mut _n: usize = 0;
+        _n += super::codec_zenoh_oam::CodecZenohOamWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -904,12 +935,16 @@ impl CodecZenohNetworkEnvelopeWire {
     }
 
     /// The bytes [`Self::write_default`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_default(src: &CodecZenohNetworkEnvelopeEnvelopeParts, tag: CodecZenohNetworkEnvelopeUnknownTag, body: &super::codec_zenoh_oam::CodecZenohOamParts<'_>) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_default(src, tag, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let _ = tag;
+        let mut _n: usize = 0;
+        _n += super::codec_zenoh_oam::CodecZenohOamWire::size_of(body);
+        _n
     }
 }
 
@@ -918,6 +953,11 @@ impl<S: CodecZenohNetworkEnvelopeForm + ?Sized> ::sce_forge_runtime::codec::Sour
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecZenohNetworkEnvelopeForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 
@@ -1057,28 +1097,13 @@ pub trait CodecZenohNetworkEnvelopeHook<'f>: super::codec_zenoh_interest::CodecZ
         site: ::sce_forge_runtime::codec::ChainSite,
         refused: ::sce_forge_runtime::codec::RefusedEntry,
     ) -> bool {
-        if <Self as super::codec_zenoh_interest::CodecZenohInterestHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_response_final::CodecZenohResponseFinalHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_response::CodecZenohResponseHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_request::CodecZenohRequestHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_push::CodecZenohPushHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_declare::CodecZenohDeclareHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_oam::CodecZenohOamHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        false
+        <Self as super::codec_zenoh_interest::CodecZenohInterestHook<'f>>::table_refused(self, entry, site, refused)
+            || <Self as super::codec_zenoh_response_final::CodecZenohResponseFinalHook<'f>>::table_refused(self, entry, site, refused)
+            || <Self as super::codec_zenoh_response::CodecZenohResponseHook<'f>>::table_refused(self, entry, site, refused)
+            || <Self as super::codec_zenoh_request::CodecZenohRequestHook<'f>>::table_refused(self, entry, site, refused)
+            || <Self as super::codec_zenoh_push::CodecZenohPushHook<'f>>::table_refused(self, entry, site, refused)
+            || <Self as super::codec_zenoh_declare::CodecZenohDeclareHook<'f>>::table_refused(self, entry, site, refused)
+            || <Self as super::codec_zenoh_oam::CodecZenohOamHook<'f>>::table_refused(self, entry, site, refused)
     }
 }
 
@@ -1588,6 +1613,101 @@ impl<'f> CodecZenohNetworkEnvelopeRecords<'f> {
             30u8 => Some(CodecZenohNetworkEnvelopeRecord::CodecZenohDeclare(self.0.record())),
             31u8 => Some(CodecZenohNetworkEnvelopeRecord::CodecZenohOam(self.0.record())),
             _ => None,
+        }
+    }
+}
+
+// ── Dispatch (ADR 0202) ──────────────────────────────────────────────
+// A frame of `CodecZenohNetworkEnvelope` read as the arm its tag names: that arm's view
+// is read from where the frame starts and handed to the arm's method, so the
+// stack under the read holds that arm's view and no other.
+
+/// What a read of a frame of `CodecZenohNetworkEnvelope` hands the arm its tag names to
+/// (docs/adr/0202): one method per arm, handed the arm's view, read whole, and
+/// the hook each chain entry of it was shown to. What the method answers is
+/// what [`CodecZenohNetworkEnvelopeView::dispatch_with`] answers.
+#[allow(dead_code)]
+pub trait CodecZenohNetworkEnvelopeVisitor<'f, H = ()> {
+    /// What each method answers.
+    type Out;
+
+    /// The frame is the arm `CodecZenohInterest`: its view, read whole.
+    fn visit_codec_zenoh_interest(&mut self, view: CodecZenohInterestView<'f>, hook: &mut H) -> Self::Out;
+
+    /// The frame is the arm `CodecZenohResponseFinal`: its view, read whole.
+    fn visit_codec_zenoh_response_final(&mut self, view: CodecZenohResponseFinalView<'f>, hook: &mut H) -> Self::Out;
+
+    /// The frame is the arm `CodecZenohResponse`: its view, read whole.
+    fn visit_codec_zenoh_response(&mut self, view: CodecZenohResponseView<'f>, hook: &mut H) -> Self::Out;
+
+    /// The frame is the arm `CodecZenohRequest`: its view, read whole.
+    fn visit_codec_zenoh_request(&mut self, view: CodecZenohRequestView<'f>, hook: &mut H) -> Self::Out;
+
+    /// The frame is the arm `CodecZenohPush`: its view, read whole.
+    fn visit_codec_zenoh_push(&mut self, view: CodecZenohPushView, hook: &mut H) -> Self::Out;
+
+    /// The frame is the arm `CodecZenohDeclare`: its view, read whole.
+    fn visit_codec_zenoh_declare(&mut self, view: CodecZenohDeclareView<'f>, hook: &mut H) -> Self::Out;
+
+    /// The frame is the arm `CodecZenohOam`: its view, read whole.
+    fn visit_codec_zenoh_oam(&mut self, view: CodecZenohOamView<'f>, hook: &mut H) -> Self::Out;
+
+    /// The frame's tag, `tag`, is one no arm names: the view of the catch-all,
+    /// read whole.
+    fn other(&mut self, tag: CodecZenohNetworkEnvelopeUnknownTag, view: CodecZenohOamView<'f>, hook: &mut H) -> Self::Out;
+}
+
+#[allow(dead_code)]
+impl<'a> CodecZenohNetworkEnvelopeView<'a> {
+    /// Read the frame at `cursor` as the arm its tag names and hand that arm's
+    /// view to the arm's method of `visitor` (docs/adr/0202), every chain entry
+    /// admitted: [`Self::dispatch_with`] with `()` as the hook.
+    pub fn dispatch<'f, V: CodecZenohNetworkEnvelopeVisitor<'f>>(cursor: &mut SceCursor<'f>, visitor: &mut V) -> Result<V::Out, CodecError> {
+        Self::dispatch_with(cursor, &mut (), visitor)
+    }
+
+    /// Read the frame at `cursor` as the arm its tag names, each chain entry
+    /// shown to `hook` as it is read, and hand that arm's view and `hook` to
+    /// the arm's method of `visitor` (docs/adr/0202): its answer is the answer.
+    /// The cursor moves past the frame where the arm's view was read whole,
+    /// as a decode moves it; a frame the arm's read refuses is answered with
+    /// its refusal, no method is handed it, and the cursor stays where the
+    /// frame starts.
+    pub fn dispatch_with<'f, H: CodecZenohNetworkEnvelopeHook<'f>, V: CodecZenohNetworkEnvelopeVisitor<'f, H>>(cursor: &mut SceCursor<'f>, hook: &mut H, visitor: &mut V) -> Result<V::Out, CodecError> {
+        let _peek = cursor.peek_u8()?;
+        match _peek & 0x1F {
+            25u8 => {
+                let view = cursor.read_frame(|reader| CodecZenohInterestView::read_with(reader, hook))?;
+                Ok(visitor.visit_codec_zenoh_interest(view, hook))
+            }
+            26u8 => {
+                let view = cursor.read_frame(|reader| CodecZenohResponseFinalView::read_with(reader, hook))?;
+                Ok(visitor.visit_codec_zenoh_response_final(view, hook))
+            }
+            27u8 => {
+                let view = cursor.read_frame(|reader| CodecZenohResponseView::read_with(reader, hook))?;
+                Ok(visitor.visit_codec_zenoh_response(view, hook))
+            }
+            28u8 => {
+                let view = cursor.read_frame(|reader| CodecZenohRequestView::read_with(reader, hook))?;
+                Ok(visitor.visit_codec_zenoh_request(view, hook))
+            }
+            29u8 => {
+                let view = cursor.read_frame(|reader| CodecZenohPushView::read_with(reader, hook))?;
+                Ok(visitor.visit_codec_zenoh_push(view, hook))
+            }
+            30u8 => {
+                let view = cursor.read_frame(|reader| CodecZenohDeclareView::read_with(reader, hook))?;
+                Ok(visitor.visit_codec_zenoh_declare(view, hook))
+            }
+            31u8 => {
+                let view = cursor.read_frame(|reader| CodecZenohOamView::read_with(reader, hook))?;
+                Ok(visitor.visit_codec_zenoh_oam(view, hook))
+            }
+            other => {
+                let view = cursor.read_frame(|reader| CodecZenohOamView::read_with(reader, hook))?;
+                Ok(visitor.other(CodecZenohNetworkEnvelopeUnknownTag(other), view, hook))
+            }
         }
     }
 }

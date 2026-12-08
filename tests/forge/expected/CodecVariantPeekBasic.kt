@@ -25,6 +25,16 @@ sealed class CodecVariantPeekBasicVariant {
     data class CodecPeekArmB(val body: com.sce.generated.codec_peek_arm_b.CodecPeekArmBSource) : CodecVariantPeekBasicVariant()
 }
 
+/// What [CodecVariantPeekBasic.dispatch] hands the arm a frame's tag names to
+/// (docs/adr/0202): one method per arm, handed the body its decode read whole.
+/// What the method answers is what the dispatch answers.
+interface CodecVariantPeekBasicVisitor<R> {
+    /// The body of the arm `CodecPeekArmA`.
+    fun visitCodecPeekArmA(body: com.sce.generated.codec_peek_arm_a.CodecPeekArmA): R
+    /// The body of the arm `CodecPeekArmB`.
+    fun visitCodecPeekArmB(body: com.sce.generated.codec_peek_arm_b.CodecPeekArmB): R
+}
+
 /// The elements a value of [CodecVariantPeekBasic] presents, which its encode reads
 /// (docs/adr/0081 §2): any object that presents them is a source of it, which
 /// [CodecVariantPeekBasic.encodeSource] writes. The encode derives every other element
@@ -126,6 +136,32 @@ data class CodecVariantPeekBasic(
                     body = body
                 )
             )
+        }
+
+        /// Read the frame at `cursor` as the arm its tag names and hand that
+        /// arm's body to the arm's method of `visitor` (docs/adr/0202): what it
+        /// answers is the value. The cursor moves past the frame where the
+        /// arm's body was decoded whole; a frame the arm's decode refuses is
+        /// `Decoded.Refused` with its kind, no method is handed it, and the
+        /// cursor stays where the frame starts.
+        fun <R> dispatch(cursor: SceCursor, visitor: CodecVariantPeekBasicVisitor<R>): Decoded<R> {
+            val _peekRaw = cursor.peekSlice(1) ?: return Decoded.Refused(CodecError.NeedMoreBytes)
+        val _peek: UByte = _peekRaw[0].toUByte()
+            return when (((_peek.toInt() shr 0) and 0x01)) {
+                0 -> {
+                    val _arm = com.sce.generated.codec_peek_arm_a.CodecPeekArmA.decode(cursor).valueOr { _refused -> return _refused }
+                    Decoded.Ok(visitor.visitCodecPeekArmA(_arm))
+                }
+                1 -> {
+                    val _arm = com.sce.generated.codec_peek_arm_b.CodecPeekArmB.decode(cursor).valueOr { _refused -> return _refused }
+                    Decoded.Ok(visitor.visitCodecPeekArmB(_arm))
+                }
+                else -> {
+                    // codec/variant-arm-unreachable proves every tag names an
+                    // arm, so no frame reaches here.
+                    error("codec/variant-arm-unreachable admitted a tag no arm names")
+                }
+            }
         }
     }
 }

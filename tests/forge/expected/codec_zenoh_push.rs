@@ -541,13 +541,20 @@ impl CodecZenohPushWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecZenohPushForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecZenohPushForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = src.body().tag();
+        let _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
+        _n += 1;
+        _n += match src.body() {
+            CodecZenohPushVariantForm::CodecZenohPushBody(_b) => super::codec_zenoh_push_body::CodecZenohPushBodyWire::size_of(_b),
+            CodecZenohPushVariantForm::Default { body: _b, .. } => super::codec_zenoh_push_body::CodecZenohPushBodyWire::size_of(_b),
+        };
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -570,12 +577,17 @@ impl CodecZenohPushWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_push_body`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_push_body(src: &CodecZenohPushEnvelopeParts, body: &super::codec_zenoh_push_body::CodecZenohPushBodyParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_push_body(src, body, &mut _c);
-        _c.len()
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = 29;
+        let _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
+        _n += 1;
+        _n += super::codec_zenoh_push_body::CodecZenohPushBodyWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -598,12 +610,17 @@ impl CodecZenohPushWire {
     }
 
     /// The bytes [`Self::write_default`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_default(src: &CodecZenohPushEnvelopeParts, tag: CodecZenohPushUnknownTag, body: &super::codec_zenoh_push_body::CodecZenohPushBodyParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_default(src, tag, body, &mut _c);
-        _c.len()
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = tag.get();
+        let _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
+        _n += 1;
+        _n += super::codec_zenoh_push_body::CodecZenohPushBodyWire::size_of(body);
+        _n
     }
 }
 
@@ -612,6 +629,11 @@ impl<S: CodecZenohPushForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> 
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecZenohPushForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 
@@ -697,10 +719,7 @@ pub trait CodecZenohPushHook<'f>: super::codec_zenoh_push_body::CodecZenohPushBo
         site: ::sce_forge_runtime::codec::ChainSite,
         refused: ::sce_forge_runtime::codec::RefusedEntry,
     ) -> bool {
-        if <Self as super::codec_zenoh_push_body::CodecZenohPushBodyHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        false
+        <Self as super::codec_zenoh_push_body::CodecZenohPushBodyHook<'f>>::table_refused(self, entry, site, refused)
     }
 }
 

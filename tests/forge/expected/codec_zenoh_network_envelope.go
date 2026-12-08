@@ -138,6 +138,92 @@ func DecodeCodecZenohNetworkEnvelope(cursor *codec.SceCursor) (*CodecZenohNetwor
 	}, nil
 }
 
+// CodecZenohNetworkEnvelopeVisitor is what DispatchCodecZenohNetworkEnvelope hands the arm a frame's
+// tag names to (docs/adr/0202): one method per arm, handed the body its decode
+// read whole. What the method answers is what DispatchCodecZenohNetworkEnvelope answers.
+type CodecZenohNetworkEnvelopeVisitor[R any] interface {
+	// VisitCodecZenohInterest is handed the body of the arm CodecZenohInterest.
+	VisitCodecZenohInterest(body *codec_zenoh_interest.CodecZenohInterest) R
+	// VisitCodecZenohResponseFinal is handed the body of the arm CodecZenohResponseFinal.
+	VisitCodecZenohResponseFinal(body *codec_zenoh_response_final.CodecZenohResponseFinal) R
+	// VisitCodecZenohResponse is handed the body of the arm CodecZenohResponse.
+	VisitCodecZenohResponse(body *codec_zenoh_response.CodecZenohResponse) R
+	// VisitCodecZenohRequest is handed the body of the arm CodecZenohRequest.
+	VisitCodecZenohRequest(body *codec_zenoh_request.CodecZenohRequest) R
+	// VisitCodecZenohPush is handed the body of the arm CodecZenohPush.
+	VisitCodecZenohPush(body *codec_zenoh_push.CodecZenohPush) R
+	// VisitCodecZenohDeclare is handed the body of the arm CodecZenohDeclare.
+	VisitCodecZenohDeclare(body *codec_zenoh_declare.CodecZenohDeclare) R
+	// VisitCodecZenohOam is handed the body of the arm CodecZenohOam.
+	VisitCodecZenohOam(body *codec_zenoh_oam.CodecZenohOam) R
+	// Other is handed a tag no arm names and the body of the catch-all.
+	Other(tag uint8, body *codec_zenoh_oam.CodecZenohOam) R
+}
+
+// DispatchCodecZenohNetworkEnvelope reads the frame at cursor as the arm its tag names and
+// hands that arm's body to the arm's method of visitor (docs/adr/0202): its answer
+// is the answer. The cursor moves past the frame where the arm's body was
+// decoded whole; a frame the arm's decode refuses returns its error, no method
+// is handed it, and the cursor stays where the frame starts.
+func DispatchCodecZenohNetworkEnvelope[R any](cursor *codec.SceCursor, visitor CodecZenohNetworkEnvelopeVisitor[R]) (R, error) {
+	var none R
+	_peekSlice, err := cursor.PeekSlice(1)
+	if err != nil {
+		return none, err
+	}
+	_peek := _peekSlice[0]
+	switch uint8((_peek >> 0) & 0x1F) {
+	case 25:
+		body, err := codec_zenoh_interest.DecodeCodecZenohInterest(cursor)
+		if err != nil {
+			return none, err
+		}
+		return visitor.VisitCodecZenohInterest(body), nil
+	case 26:
+		body, err := codec_zenoh_response_final.DecodeCodecZenohResponseFinal(cursor)
+		if err != nil {
+			return none, err
+		}
+		return visitor.VisitCodecZenohResponseFinal(body), nil
+	case 27:
+		body, err := codec_zenoh_response.DecodeCodecZenohResponse(cursor)
+		if err != nil {
+			return none, err
+		}
+		return visitor.VisitCodecZenohResponse(body), nil
+	case 28:
+		body, err := codec_zenoh_request.DecodeCodecZenohRequest(cursor)
+		if err != nil {
+			return none, err
+		}
+		return visitor.VisitCodecZenohRequest(body), nil
+	case 29:
+		body, err := codec_zenoh_push.DecodeCodecZenohPush(cursor)
+		if err != nil {
+			return none, err
+		}
+		return visitor.VisitCodecZenohPush(body), nil
+	case 30:
+		body, err := codec_zenoh_declare.DecodeCodecZenohDeclare(cursor)
+		if err != nil {
+			return none, err
+		}
+		return visitor.VisitCodecZenohDeclare(body), nil
+	case 31:
+		body, err := codec_zenoh_oam.DecodeCodecZenohOam(cursor)
+		if err != nil {
+			return none, err
+		}
+		return visitor.VisitCodecZenohOam(body), nil
+	default:
+		body, err := codec_zenoh_oam.DecodeCodecZenohOam(cursor)
+		if err != nil {
+			return none, err
+		}
+		return visitor.Other(uint8((_peek >> 0) & 0x1F), body), nil
+	}
+}
+
 // Encode writes the CodecZenohNetworkEnvelope into the caller-owned sink.
 // Returns nil on success; codec.ErrBufferOverflow from a bounded sink
 // when the destination has insufficient remaining capacity; growable

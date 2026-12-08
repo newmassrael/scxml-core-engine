@@ -589,13 +589,39 @@ impl CodecZenohQueryWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecZenohQueryForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecZenohQueryForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _k_extensions: usize = src.extensions().map_or(0, |_l| _l.len());
+        let _p_header_c_0: bool = src.consolidation().is_some();
+        let _p_header_p_0: bool = src.parameters().is_some();
+        let _p_header_z_0: bool = src.extensions().is_some();
+        let _n_d_parameters_len_0: usize = match src.parameters() {
+            Some(_v) => _v.len(),
+            None => 0,
+        };
+        let _f_d_parameters_len: Option<usize> = if src.parameters().is_some() { Some(_n_d_parameters_len_0) } else { None };
+        let _d_parameters_len: u64 = ::sce_forge_runtime::codec::widen_usize(_f_d_parameters_len.unwrap_or(0));
+        let _c_header: u8 = (((((src.header() & !0x20) | (u8::from(_p_header_c_0) << 5)) & !0x40) | (u8::from(_p_header_p_0) << 6)) & !0x80) | (u8::from(_p_header_z_0) << 7);
+        _n += 1;
+        if let Some(_v) = src.consolidation() {
+            _n += 1;
+        }
+        if (_c_header & 0x40) != 0 {
+            _n += ::sce_forge_runtime::codec::vle_width(_d_parameters_len, 64);
+        }
+        if let Some(_v) = src.parameters() {
+            _n += _v.len();
+        }
+        if let Some(_v) = src.extensions() {
+            for _e in _v {
+                _n += super::codec_zenoh_ext_entry::CodecZenohExtEntryWire::size_of(&_e);
+            }
+        }
+        _n
     }
 }
 
@@ -604,6 +630,11 @@ impl<S: CodecZenohQueryForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S>
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecZenohQueryForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 
@@ -689,10 +720,7 @@ pub trait CodecZenohQueryHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f, sup
         site: ::sce_forge_runtime::codec::ChainSite,
         refused: ::sce_forge_runtime::codec::RefusedEntry,
     ) -> bool {
-        if <Self as super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        false
+        <Self as super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f>>::table_refused(self, entry, site, refused)
     }
 }
 

@@ -610,13 +610,49 @@ impl CodecZenohInterestBodyWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecZenohInterestBodyForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[inline]
+    pub fn size_of<S: CodecZenohInterestBodyForm + ?Sized>(src: &S) -> usize {
+        Self::size_of_in(src, &CodecZenohInterestBodyOverrides::default())
+    }
+
+    /// [`Self::size_of`] with the flags a parent sets in place of the
+    /// ones `src` holds, the size of `write_printed_in`.
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of_in<S: CodecZenohInterestBodyForm + ?Sized>(src: &S, over: &CodecZenohInterestBodyOverrides) -> usize {
+        let mut _n: usize = 0;
+        let _p_header_restricted_0: bool = src.keyexpr().is_some();
+        let _n_d_header_n_0: usize = src.keyexpr().map_or(0, |_b| usize::from(super::codec_zenoh_wireexpr::CodecZenohWireexprWire::input_n(_b)));
+        let _f_d_header_n: Option<usize> = if src.keyexpr().is_some() { Some(_n_d_header_n_0) } else { None };
+        let mut _c_header: u8 = (src.header() & !0x10) | (u8::from(_p_header_restricted_0) << 4);
+        if let Some(_n) = _f_d_header_n {
+            _c_header = (_c_header & !0x20) | ((_n as u8) << 5);
+        }
+        if let Some(_o) = over.header_keyexprs {
+            _c_header = (_c_header & !0x1) | u8::from(_o);
+        }
+        if let Some(_o) = over.header_subscribers {
+            _c_header = (_c_header & !0x2) | (u8::from(_o) << 1);
+        }
+        if let Some(_o) = over.header_queryables {
+            _c_header = (_c_header & !0x4) | (u8::from(_o) << 2);
+        }
+        if let Some(_o) = over.header_tokens {
+            _c_header = (_c_header & !0x8) | (u8::from(_o) << 3);
+        }
+        if let Some(_o) = over.header_m {
+            _c_header = (_c_header & !0x40) | (u8::from(_o) << 6);
+        }
+        if let Some(_o) = over.header_aggregate {
+            _c_header = (_c_header & !0x80) | (u8::from(_o) << 7);
+        }
+        _n += 1;
+        if let Some(_v) = src.keyexpr() {
+            _n += super::codec_zenoh_wireexpr::CodecZenohWireexprWire::size_of(_v);
+        }
+        _n
     }
 }
 
@@ -625,6 +661,11 @@ impl<S: CodecZenohInterestBodyForm + ?Sized> ::sce_forge_runtime::codec::SourceW
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecZenohInterestBodyForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 
@@ -710,10 +751,7 @@ pub trait CodecZenohInterestBodyHook<'f>: super::codec_zenoh_wireexpr::CodecZeno
         site: ::sce_forge_runtime::codec::ChainSite,
         refused: ::sce_forge_runtime::codec::RefusedEntry,
     ) -> bool {
-        if <Self as super::codec_zenoh_wireexpr::CodecZenohWireexprHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        false
+        <Self as super::codec_zenoh_wireexpr::CodecZenohWireexprHook<'f>>::table_refused(self, entry, site, refused)
     }
 }
 

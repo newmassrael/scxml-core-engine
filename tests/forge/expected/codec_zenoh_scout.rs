@@ -472,13 +472,27 @@ impl CodecZenohScoutWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecZenohScoutForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecZenohScoutForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _p_cbyte_i_0: bool = src.zid().is_some();
+        let _n_d_cbyte_zid_len_m1_0: usize = match src.zid() {
+            Some(_v) => _v.len() - 1,
+            None => 0,
+        };
+        let _f_d_cbyte_zid_len_m1: Option<usize> = if src.zid().is_some() { Some(_n_d_cbyte_zid_len_m1_0) } else { None };
+        let mut _c_cbyte: u8 = (src.cbyte() & !0x8) | (u8::from(_p_cbyte_i_0) << 3);
+        if let Some(_n) = _f_d_cbyte_zid_len_m1 {
+            _c_cbyte = (_c_cbyte & !0xF0) | ((_n as u8) << 4);
+        }
+        _n += 2;
+        if let Some(_v) = src.zid() {
+            _n += _v.len();
+        }
+        _n
     }
 }
 
@@ -487,6 +501,11 @@ impl<S: CodecZenohScoutForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S>
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecZenohScoutForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

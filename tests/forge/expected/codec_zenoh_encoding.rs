@@ -455,13 +455,28 @@ impl CodecZenohEncodingWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecZenohEncodingForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecZenohEncodingForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _p_packed_id_has_schema_0: bool = src.schema().is_some();
+        let _n_d_schema_len_0: usize = match src.schema() {
+            Some(_v) => _v.len(),
+            None => 0,
+        };
+        let _f_d_schema_len: Option<usize> = if src.schema().is_some() { Some(_n_d_schema_len_0) } else { None };
+        let _d_schema_len: u64 = ::sce_forge_runtime::codec::widen_usize(_f_d_schema_len.unwrap_or(0));
+        let _c_packed_id: u32 = (src.packed_id() & !0x1) | u32::from(_p_packed_id_has_schema_0);
+        _n += ::sce_forge_runtime::codec::vle_width(u64::from(_c_packed_id), 32);
+        if (_c_packed_id & 0x1) != 0 {
+            _n += ::sce_forge_runtime::codec::vle_width(_d_schema_len, 64);
+        }
+        if let Some(_v) = src.schema() {
+            _n += _v.into_inner().len();
+        }
+        _n
     }
 }
 
@@ -470,6 +485,11 @@ impl<S: CodecZenohEncodingForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecZenohEncodingForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

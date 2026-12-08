@@ -486,13 +486,33 @@ impl CodecExtEncodingInfoWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecExtEncodingInfoForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecExtEncodingInfoForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let (_m_schema, _m_schema_size) = match src.combined_id_has_schema() {
+            CodecExtEncodingInfoCombinedIdHasSchema::HasSchema { schema } => (Some(schema), None),
+            CodecExtEncodingInfoCombinedIdHasSchema::NotHasSchema { schema_size } => (None, Some(schema_size)),
+        };
+        let _p_combined_id_has_schema_0: bool = _m_schema.is_some();
+        let _n_d_schema_size_0: usize = match _m_schema {
+            Some(_v) => _v.len(),
+            None => 0,
+        };
+        let _f_d_schema_size: Option<usize> = if _m_schema.is_some() { Some(_n_d_schema_size_0) } else { None };
+        let _d_schema_size: u8 = match _f_d_schema_size {
+            Some(_n) => _n as u8,
+            None => _m_schema_size.unwrap_or_default(),
+        };
+        let _c_combined_id: u32 = (src.combined_id() & !0x1) | u32::from(_p_combined_id_has_schema_0);
+        _n += ::sce_forge_runtime::codec::vle_width(u64::from(_c_combined_id), 32);
+        _n += 1;
+        if let Some(_v) = _m_schema {
+            _n += _v.len();
+        }
+        _n
     }
 }
 
@@ -501,6 +521,11 @@ impl<S: CodecExtEncodingInfoForm + ?Sized> ::sce_forge_runtime::codec::SourceWri
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecExtEncodingInfoForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

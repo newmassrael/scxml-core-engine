@@ -495,13 +495,21 @@ impl CodecChainPrevTailWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecChainPrevTailForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecChainPrevTailForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _k_entries: usize = src.entries().len();
+        let _n_d_head_t_0: usize = usize::from(src.entries().start().0);
+        let _v_head_t: u8 = _n_d_head_t_0 as u8;
+        let _c_head: u8 = (src.head() & !0x1) | _v_head_t;
+        _n += 1;
+        for _e in src.entries() {
+            _n += super::codec_chain_prev_entry::CodecChainPrevEntryWire::size_of(&_e);
+        }
+        _n
     }
 }
 
@@ -510,6 +518,11 @@ impl<S: CodecChainPrevTailForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecChainPrevTailForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

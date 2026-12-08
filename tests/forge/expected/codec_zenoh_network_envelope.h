@@ -231,6 +231,63 @@ struct CodecZenohNetworkEnvelope {
         return _decoded;
     }
 
+    /// Read the frame at `cursor` as the arm its tag names and hand that arm's
+    /// body to the arm's method of `visitor` (docs/adr/0202): its answer, of the
+    /// type `Visitor::Out`, is the value. `visitor` has one method per arm,
+    /// `visit_<arm>(Body&&)`, and `other(tag, Body&&)` for a tag no arm
+    /// names, handed the body of the catch-all. The cursor advances past
+    /// the frame where the arm's body was decoded whole; a frame the arm's
+    /// decode refuses answers the `CodecError` that refused it, no method is
+    /// handed it, and the cursor stays where the frame starts.
+    template <class Visitor>
+    static ::SCE::Forge::Decoded<typename Visitor::Out> dispatch(::SCE::Forge::SceCursor& cursor, Visitor& visitor) {
+        const std::uint8_t* _peek_raw = cursor.peek_slice(1);
+        if (_peek_raw == nullptr) return ::SCE::Forge::CodecError::NeedMoreBytes;
+        const std::uint8_t _peek = _peek_raw[0];
+        switch (static_cast<uint8_t>((_peek >> 0) & static_cast<uint8_t>(0x1F))) {
+            case 25: {
+                auto _arm = ::SCE::Generated::CodecZenohInterest::CodecZenohInterest::decode(cursor);
+                if (!_arm.has_value()) return _arm.error();
+                return visitor.visit_codec_zenoh_interest(std::move(*_arm));
+            }
+            case 26: {
+                auto _arm = ::SCE::Generated::CodecZenohResponseFinal::CodecZenohResponseFinal::decode(cursor);
+                if (!_arm.has_value()) return _arm.error();
+                return visitor.visit_codec_zenoh_response_final(std::move(*_arm));
+            }
+            case 27: {
+                auto _arm = ::SCE::Generated::CodecZenohResponse::CodecZenohResponse::decode(cursor);
+                if (!_arm.has_value()) return _arm.error();
+                return visitor.visit_codec_zenoh_response(std::move(*_arm));
+            }
+            case 28: {
+                auto _arm = ::SCE::Generated::CodecZenohRequest::CodecZenohRequest::decode(cursor);
+                if (!_arm.has_value()) return _arm.error();
+                return visitor.visit_codec_zenoh_request(std::move(*_arm));
+            }
+            case 29: {
+                auto _arm = ::SCE::Generated::CodecZenohPush::CodecZenohPush::decode(cursor);
+                if (!_arm.has_value()) return _arm.error();
+                return visitor.visit_codec_zenoh_push(std::move(*_arm));
+            }
+            case 30: {
+                auto _arm = ::SCE::Generated::CodecZenohDeclare::CodecZenohDeclare::decode(cursor);
+                if (!_arm.has_value()) return _arm.error();
+                return visitor.visit_codec_zenoh_declare(std::move(*_arm));
+            }
+            case 31: {
+                auto _arm = ::SCE::Generated::CodecZenohOam::CodecZenohOam::decode(cursor);
+                if (!_arm.has_value()) return _arm.error();
+                return visitor.visit_codec_zenoh_oam(std::move(*_arm));
+            }
+            default: {
+                auto _arm = ::SCE::Generated::CodecZenohOam::CodecZenohOam::decode(cursor);
+                if (!_arm.has_value()) return _arm.error();
+                return visitor.other(static_cast<uint8_t>((_peek >> 0) & static_cast<uint8_t>(0x1F)), std::move(*_arm));
+            }
+        }
+    }
+
 
     /// Encode `self` into the caller-owned sink. Returns
     /// `CodecError::BufferOverflow` from a bounded sink when the

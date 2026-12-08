@@ -416,13 +416,17 @@ impl CodecVariantPeekBasicWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecVariantPeekBasicForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecVariantPeekBasicForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        _n += match src.body() {
+            CodecVariantPeekBasicVariantForm::CodecPeekArmA(_b) => super::codec_peek_arm_a::CodecPeekArmAWire::size_of(_b),
+            CodecVariantPeekBasicVariantForm::CodecPeekArmB(_b) => super::codec_peek_arm_b::CodecPeekArmBWire::size_of(_b),
+        };
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -443,12 +447,15 @@ impl CodecVariantPeekBasicWire {
     }
 
     /// The bytes [`Self::write_codec_peek_arm_a`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_peek_arm_a(src: &CodecVariantPeekBasicEnvelopeParts, body: &super::codec_peek_arm_a::CodecPeekArmAParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_peek_arm_a(src, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let mut _n: usize = 0;
+        _n += super::codec_peek_arm_a::CodecPeekArmAWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -469,12 +476,15 @@ impl CodecVariantPeekBasicWire {
     }
 
     /// The bytes [`Self::write_codec_peek_arm_b`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_peek_arm_b(src: &CodecVariantPeekBasicEnvelopeParts, body: &super::codec_peek_arm_b::CodecPeekArmBParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_peek_arm_b(src, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let mut _n: usize = 0;
+        _n += super::codec_peek_arm_b::CodecPeekArmBWire::size_of(body);
+        _n
     }
 }
 
@@ -483,6 +493,11 @@ impl<S: CodecVariantPeekBasicForm + ?Sized> ::sce_forge_runtime::codec::SourceWr
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecVariantPeekBasicForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

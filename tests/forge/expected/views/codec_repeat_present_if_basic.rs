@@ -473,13 +473,27 @@ impl CodecRepeatPresentIfBasicWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecRepeatPresentIfBasicForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecRepeatPresentIfBasicForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _k_elems: usize = src.elems().map_or(0, |_l| _l.len());
+        let _p_carrier_has_list_0: bool = src.elems().is_some();
+        let _f_d_num_elems: Option<usize> = if src.elems().is_some() { Some(_k_elems) } else { None };
+        let _d_num_elems: u8 = _f_d_num_elems.unwrap_or(0) as u8;
+        let _c_carrier: u8 = (src.carrier() & !0x1) | u8::from(_p_carrier_has_list_0);
+        _n += 1;
+        if (_c_carrier & 0x1) != 0 {
+            _n += 1;
+        }
+        if let Some(_v) = src.elems() {
+            for _e in _v {
+                _n += super::codec_repeat_elem::CodecRepeatElemWire::size_of(&_e);
+            }
+        }
+        _n
     }
 }
 
@@ -488,6 +502,11 @@ impl<S: CodecRepeatPresentIfBasicForm + ?Sized> ::sce_forge_runtime::codec::Sour
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecRepeatPresentIfBasicForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 
@@ -573,10 +592,7 @@ pub trait CodecRepeatPresentIfBasicHook<'f>: super::codec_repeat_elem::CodecRepe
         site: ::sce_forge_runtime::codec::ChainSite,
         refused: ::sce_forge_runtime::codec::RefusedEntry,
     ) -> bool {
-        if <Self as super::codec_repeat_elem::CodecRepeatElemHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        false
+        <Self as super::codec_repeat_elem::CodecRepeatElemHook<'f>>::table_refused(self, entry, site, refused)
     }
 }
 

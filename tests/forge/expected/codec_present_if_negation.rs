@@ -314,13 +314,19 @@ impl CodecPresentIfNegationWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecPresentIfNegationForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecPresentIfNegationForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _p_flags_absent_seq_0: bool = !src.seq().is_some();
+        let _c_flags: u8 = (src.flags() & !0x1) | u8::from(_p_flags_absent_seq_0);
+        _n += 1;
+        if let Some(_v) = src.seq() {
+            _n += 2;
+        }
+        _n
     }
 }
 
@@ -329,6 +335,11 @@ impl<S: CodecPresentIfNegationForm + ?Sized> ::sce_forge_runtime::codec::SourceW
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecPresentIfNegationForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

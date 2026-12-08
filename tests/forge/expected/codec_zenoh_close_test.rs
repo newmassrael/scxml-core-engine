@@ -13,6 +13,12 @@ fn test_vector_codec_zenoh_close_l27() {
         "<sce:test-vector> at SCXML L27: encode produced {:?}, expected {:?}",
         encoded, expected
     );
+    let sized = CodecZenohCloseWire::size_of(&actual);
+    assert_eq!(
+        sized, encoded.len(),
+        "<sce:test-vector> at SCXML L27: size_of said {} bytes, encode wrote {}",
+        sized, encoded.len()
+    );
     let mut cursor = SceCursor::new(expected);
     let decoded = CodecZenohClose::decode(&mut cursor)
         .expect("<sce:test-vector> at SCXML L27: decode failed");
@@ -37,6 +43,12 @@ fn test_vector_codec_zenoh_close_l30() {
         encoded.as_slice(), expected,
         "<sce:test-vector> at SCXML L30: encode produced {:?}, expected {:?}",
         encoded, expected
+    );
+    let sized = CodecZenohCloseWire::size_of(&actual);
+    assert_eq!(
+        sized, encoded.len(),
+        "<sce:test-vector> at SCXML L30: size_of said {} bytes, encode wrote {}",
+        sized, encoded.len()
     );
     let mut cursor = SceCursor::new(expected);
     let decoded = CodecZenohClose::decode(&mut cursor)
@@ -63,6 +75,12 @@ fn test_vector_codec_zenoh_close_l33() {
         "<sce:test-vector> at SCXML L33: encode produced {:?}, expected {:?}",
         encoded, expected
     );
+    let sized = CodecZenohCloseWire::size_of(&actual);
+    assert_eq!(
+        sized, encoded.len(),
+        "<sce:test-vector> at SCXML L33: size_of said {} bytes, encode wrote {}",
+        sized, encoded.len()
+    );
     let mut cursor = SceCursor::new(expected);
     let decoded = CodecZenohClose::decode(&mut cursor)
         .expect("<sce:test-vector> at SCXML L33: decode failed");
@@ -87,6 +105,12 @@ fn test_vector_codec_zenoh_close_l36() {
         encoded.as_slice(), expected,
         "<sce:test-vector> at SCXML L36: encode produced {:?}, expected {:?}",
         encoded, expected
+    );
+    let sized = CodecZenohCloseWire::size_of(&actual);
+    assert_eq!(
+        sized, encoded.len(),
+        "<sce:test-vector> at SCXML L36: size_of said {} bytes, encode wrote {}",
+        sized, encoded.len()
     );
     let mut cursor = SceCursor::new(expected);
     let decoded = CodecZenohClose::decode(&mut cursor)

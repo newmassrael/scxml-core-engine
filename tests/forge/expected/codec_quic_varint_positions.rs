@@ -749,7 +749,7 @@ impl CodecQuicVarintPositionsWire {
         let _d_count: u8 = _k_items as u8;
         let _s_inner: usize = {
             let _v = src.inner();
-            { let mut _c = ::sce_forge_runtime::codec::CountSink::new(); let Ok(()) = super::codec_repeat_elem::CodecRepeatElemForm::write_form(_v, &mut _c); _c.len() }
+            super::codec_repeat_elem::CodecRepeatElemWire::size_of(_v)
         };
         let _d_inner_len: u32 = u32::try_from(_s_inner).map_err(|_| CodecError::LengthOutOfRange)?;
         let _d_kind: u32 = src.body().tag();
@@ -774,13 +774,41 @@ impl CodecQuicVarintPositionsWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecQuicVarintPositionsForm + ?Sized>(src: &S) -> Result<usize, CodecError> {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        Self::write_printed(src, &mut _c)?;
-        Ok(_c.len())
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecQuicVarintPositionsForm + ?Sized>(src: &S) -> Result<usize, CodecError> {
+        let mut _n: usize = 0;
+        let _k_items: usize = src.items().len();
+        let _n_d_payload_len_0: usize = src.payload().len();
+        let _d_payload_len: u16 = _n_d_payload_len_0 as u16;
+        let _d_count: u8 = _k_items as u8;
+        let _s_inner: usize = {
+            let _v = src.inner();
+            super::codec_repeat_elem::CodecRepeatElemWire::size_of(_v)
+        };
+        let _d_inner_len: u32 = u32::try_from(_s_inner).map_err(|_| CodecError::LengthOutOfRange)?;
+        let _d_kind: u32 = src.body().tag();
+        if src.offset() > ::sce_forge_runtime::codec::QUIC_VARINT_MAX {
+            return Err(CodecError::VleWidthOverflow);
+        }
+        _n += ::sce_forge_runtime::codec::quic_varint_len(src.offset());
+        _n += ::sce_forge_runtime::codec::quic_varint_len(u64::from(_d_payload_len));
+        _n += src.payload().len();
+        _n += ::sce_forge_runtime::codec::quic_varint_len(u64::from(_d_count));
+        for _e in src.items() {
+            _n += super::codec_repeat_elem::CodecRepeatElemWire::size_of(&_e);
+        }
+        _n += ::sce_forge_runtime::codec::quic_varint_len(u64::from(_d_inner_len));
+        _n += super::codec_repeat_elem::CodecRepeatElemWire::size_of(src.inner());
+        _n += ::sce_forge_runtime::codec::quic_varint_len(u64::from(_d_kind));
+        _n += match src.body() {
+            CodecQuicVarintPositionsVariantForm::CodecVariantSessionOpen(_b) => super::codec_variant_session_open::CodecVariantSessionOpenWire::size_of(_b),
+            CodecQuicVarintPositionsVariantForm::CodecVariantSessionClose(_b) => super::codec_variant_session_close::CodecVariantSessionCloseWire::size_of(_b),
+            CodecQuicVarintPositionsVariantForm::Default { body: _b, .. } => super::codec_variant_session_close::CodecVariantSessionCloseWire::size_of(_b),
+        };
+        Ok(_n)
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -801,7 +829,7 @@ impl CodecQuicVarintPositionsWire {
         let _d_count: u8 = _k_items as u8;
         let _s_inner: usize = {
             let _v = src.inner();
-            { let mut _c = ::sce_forge_runtime::codec::CountSink::new(); let Ok(()) = super::codec_repeat_elem::CodecRepeatElemForm::write_form(_v, &mut _c); _c.len() }
+            super::codec_repeat_elem::CodecRepeatElemWire::size_of(_v)
         };
         let _d_inner_len: u32 = u32::try_from(_s_inner).map_err(|_| CodecError::LengthOutOfRange)?;
         let _d_kind: u32 = 1;
@@ -823,12 +851,37 @@ impl CodecQuicVarintPositionsWire {
     }
 
     /// The bytes [`Self::write_codec_variant_session_open`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_variant_session_open(src: &CodecQuicVarintPositionsEnvelopeParts<'_>, body: &super::codec_variant_session_open::CodecVariantSessionOpenParts) -> Result<usize, CodecError> {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        Self::write_codec_variant_session_open(src, body, &mut _c)?;
-        Ok(_c.len())
+        let mut _n: usize = 0;
+        let _k_items: usize = src.items().len();
+        let _n_d_payload_len_0: usize = src.payload().len();
+        let _d_payload_len: u16 = _n_d_payload_len_0 as u16;
+        let _d_count: u8 = _k_items as u8;
+        let _s_inner: usize = {
+            let _v = src.inner();
+            super::codec_repeat_elem::CodecRepeatElemWire::size_of(_v)
+        };
+        let _d_inner_len: u32 = u32::try_from(_s_inner).map_err(|_| CodecError::LengthOutOfRange)?;
+        let _d_kind: u32 = 1;
+        if src.offset() > ::sce_forge_runtime::codec::QUIC_VARINT_MAX {
+            return Err(CodecError::VleWidthOverflow);
+        }
+        _n += ::sce_forge_runtime::codec::quic_varint_len(src.offset());
+        _n += ::sce_forge_runtime::codec::quic_varint_len(u64::from(_d_payload_len));
+        _n += src.payload().len();
+        _n += ::sce_forge_runtime::codec::quic_varint_len(u64::from(_d_count));
+        for _e in src.items() {
+            _n += super::codec_repeat_elem::CodecRepeatElemWire::size_of(&_e);
+        }
+        _n += ::sce_forge_runtime::codec::quic_varint_len(u64::from(_d_inner_len));
+        _n += super::codec_repeat_elem::CodecRepeatElemWire::size_of(src.inner());
+        _n += ::sce_forge_runtime::codec::quic_varint_len(u64::from(_d_kind));
+        _n += super::codec_variant_session_open::CodecVariantSessionOpenWire::size_of(body);
+        Ok(_n)
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -849,7 +902,7 @@ impl CodecQuicVarintPositionsWire {
         let _d_count: u8 = _k_items as u8;
         let _s_inner: usize = {
             let _v = src.inner();
-            { let mut _c = ::sce_forge_runtime::codec::CountSink::new(); let Ok(()) = super::codec_repeat_elem::CodecRepeatElemForm::write_form(_v, &mut _c); _c.len() }
+            super::codec_repeat_elem::CodecRepeatElemWire::size_of(_v)
         };
         let _d_inner_len: u32 = u32::try_from(_s_inner).map_err(|_| CodecError::LengthOutOfRange)?;
         let _d_kind: u32 = 16384;
@@ -871,12 +924,37 @@ impl CodecQuicVarintPositionsWire {
     }
 
     /// The bytes [`Self::write_codec_variant_session_close`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_variant_session_close(src: &CodecQuicVarintPositionsEnvelopeParts<'_>, body: &super::codec_variant_session_close::CodecVariantSessionCloseParts) -> Result<usize, CodecError> {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        Self::write_codec_variant_session_close(src, body, &mut _c)?;
-        Ok(_c.len())
+        let mut _n: usize = 0;
+        let _k_items: usize = src.items().len();
+        let _n_d_payload_len_0: usize = src.payload().len();
+        let _d_payload_len: u16 = _n_d_payload_len_0 as u16;
+        let _d_count: u8 = _k_items as u8;
+        let _s_inner: usize = {
+            let _v = src.inner();
+            super::codec_repeat_elem::CodecRepeatElemWire::size_of(_v)
+        };
+        let _d_inner_len: u32 = u32::try_from(_s_inner).map_err(|_| CodecError::LengthOutOfRange)?;
+        let _d_kind: u32 = 16384;
+        if src.offset() > ::sce_forge_runtime::codec::QUIC_VARINT_MAX {
+            return Err(CodecError::VleWidthOverflow);
+        }
+        _n += ::sce_forge_runtime::codec::quic_varint_len(src.offset());
+        _n += ::sce_forge_runtime::codec::quic_varint_len(u64::from(_d_payload_len));
+        _n += src.payload().len();
+        _n += ::sce_forge_runtime::codec::quic_varint_len(u64::from(_d_count));
+        for _e in src.items() {
+            _n += super::codec_repeat_elem::CodecRepeatElemWire::size_of(&_e);
+        }
+        _n += ::sce_forge_runtime::codec::quic_varint_len(u64::from(_d_inner_len));
+        _n += super::codec_repeat_elem::CodecRepeatElemWire::size_of(src.inner());
+        _n += ::sce_forge_runtime::codec::quic_varint_len(u64::from(_d_kind));
+        _n += super::codec_variant_session_close::CodecVariantSessionCloseWire::size_of(body);
+        Ok(_n)
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -897,7 +975,7 @@ impl CodecQuicVarintPositionsWire {
         let _d_count: u8 = _k_items as u8;
         let _s_inner: usize = {
             let _v = src.inner();
-            { let mut _c = ::sce_forge_runtime::codec::CountSink::new(); let Ok(()) = super::codec_repeat_elem::CodecRepeatElemForm::write_form(_v, &mut _c); _c.len() }
+            super::codec_repeat_elem::CodecRepeatElemWire::size_of(_v)
         };
         let _d_inner_len: u32 = u32::try_from(_s_inner).map_err(|_| CodecError::LengthOutOfRange)?;
         let _d_kind: u32 = tag.get();
@@ -919,12 +997,37 @@ impl CodecQuicVarintPositionsWire {
     }
 
     /// The bytes [`Self::write_default`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_default(src: &CodecQuicVarintPositionsEnvelopeParts<'_>, tag: CodecQuicVarintPositionsUnknownTag, body: &super::codec_variant_session_close::CodecVariantSessionCloseParts) -> Result<usize, CodecError> {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        Self::write_default(src, tag, body, &mut _c)?;
-        Ok(_c.len())
+        let mut _n: usize = 0;
+        let _k_items: usize = src.items().len();
+        let _n_d_payload_len_0: usize = src.payload().len();
+        let _d_payload_len: u16 = _n_d_payload_len_0 as u16;
+        let _d_count: u8 = _k_items as u8;
+        let _s_inner: usize = {
+            let _v = src.inner();
+            super::codec_repeat_elem::CodecRepeatElemWire::size_of(_v)
+        };
+        let _d_inner_len: u32 = u32::try_from(_s_inner).map_err(|_| CodecError::LengthOutOfRange)?;
+        let _d_kind: u32 = tag.get();
+        if src.offset() > ::sce_forge_runtime::codec::QUIC_VARINT_MAX {
+            return Err(CodecError::VleWidthOverflow);
+        }
+        _n += ::sce_forge_runtime::codec::quic_varint_len(src.offset());
+        _n += ::sce_forge_runtime::codec::quic_varint_len(u64::from(_d_payload_len));
+        _n += src.payload().len();
+        _n += ::sce_forge_runtime::codec::quic_varint_len(u64::from(_d_count));
+        for _e in src.items() {
+            _n += super::codec_repeat_elem::CodecRepeatElemWire::size_of(&_e);
+        }
+        _n += ::sce_forge_runtime::codec::quic_varint_len(u64::from(_d_inner_len));
+        _n += super::codec_repeat_elem::CodecRepeatElemWire::size_of(src.inner());
+        _n += ::sce_forge_runtime::codec::quic_varint_len(u64::from(_d_kind));
+        _n += super::codec_variant_session_close::CodecVariantSessionCloseWire::size_of(body);
+        Ok(_n)
     }
 }
 
@@ -933,6 +1036,11 @@ impl<S: CodecQuicVarintPositionsForm + ?Sized> ::sce_forge_runtime::codec::Sourc
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), CodecError> where CodecError: From<K::Error> {
         <S as CodecQuicVarintPositionsForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Self::size_of(src)
     }
 }
 

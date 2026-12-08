@@ -148,6 +148,87 @@ static inline sce_forge_codec_status_t codec_zenoh_network_envelope_decode(sce_f
     return SCE_FORGE_CODEC_OK;
 }
 
+/* What codec_zenoh_network_envelope_dispatch hands the arm a frame's tag names to
+ * (docs/adr/0202): one function per arm, handed the context the dispatch is
+ * given and the body its decode read whole, whose status is the dispatch's.
+ * Every arm's function is set. `other` is handed a tag no arm names and
+ * the body of the catch-all. */
+typedef struct {
+    sce_forge_codec_status_t (*visit_codec_zenoh_interest)(void *ctx, const codec_zenoh_interest_t *body);
+    sce_forge_codec_status_t (*visit_codec_zenoh_response_final)(void *ctx, const codec_zenoh_response_final_t *body);
+    sce_forge_codec_status_t (*visit_codec_zenoh_response)(void *ctx, const codec_zenoh_response_t *body);
+    sce_forge_codec_status_t (*visit_codec_zenoh_request)(void *ctx, const codec_zenoh_request_t *body);
+    sce_forge_codec_status_t (*visit_codec_zenoh_push)(void *ctx, const codec_zenoh_push_t *body);
+    sce_forge_codec_status_t (*visit_codec_zenoh_declare)(void *ctx, const codec_zenoh_declare_t *body);
+    sce_forge_codec_status_t (*visit_codec_zenoh_oam)(void *ctx, const codec_zenoh_oam_t *body);
+    sce_forge_codec_status_t (*other)(void *ctx, uint8_t tag, const codec_zenoh_oam_t *body);
+} codec_zenoh_network_envelope_visitor_t;
+
+/* Read the frame at `cursor` as the arm its tag names and hand that arm's
+ * body to the arm's function of `visitor`, with `ctx` (docs/adr/0202): its
+ * status is the answer. `cursor` advances past the frame where the arm's
+ * body was decoded whole; a frame the arm's decode refuses answers the
+ * decode's status, no function is handed it, and `cursor` stays where the
+ * frame starts. The body lives in this call's frame: a function that keeps
+ * any of it copies it. */
+static inline sce_forge_codec_status_t codec_zenoh_network_envelope_dispatch(sce_forge_cursor_t *cursor, const codec_zenoh_network_envelope_visitor_t *visitor, void *ctx) {
+    const uint8_t *_peek_raw = sce_forge_cursor_peek(cursor, 1);
+    if (_peek_raw == NULL) {
+        return SCE_FORGE_CODEC_NEED_MORE_BYTES;
+    }
+    const uint8_t _peek = _peek_raw[0];
+    switch ((uint8_t)((_peek >> 0) & (uint8_t)0x1F)) {
+        case 25: {
+            codec_zenoh_interest_t _arm;
+            const sce_forge_codec_status_t _arm_st = codec_zenoh_interest_decode(cursor, &_arm);
+            if (_arm_st != SCE_FORGE_CODEC_OK) return _arm_st;
+            return visitor->visit_codec_zenoh_interest(ctx, &_arm);
+        }
+        case 26: {
+            codec_zenoh_response_final_t _arm;
+            const sce_forge_codec_status_t _arm_st = codec_zenoh_response_final_decode(cursor, &_arm);
+            if (_arm_st != SCE_FORGE_CODEC_OK) return _arm_st;
+            return visitor->visit_codec_zenoh_response_final(ctx, &_arm);
+        }
+        case 27: {
+            codec_zenoh_response_t _arm;
+            const sce_forge_codec_status_t _arm_st = codec_zenoh_response_decode(cursor, &_arm);
+            if (_arm_st != SCE_FORGE_CODEC_OK) return _arm_st;
+            return visitor->visit_codec_zenoh_response(ctx, &_arm);
+        }
+        case 28: {
+            codec_zenoh_request_t _arm;
+            const sce_forge_codec_status_t _arm_st = codec_zenoh_request_decode(cursor, &_arm);
+            if (_arm_st != SCE_FORGE_CODEC_OK) return _arm_st;
+            return visitor->visit_codec_zenoh_request(ctx, &_arm);
+        }
+        case 29: {
+            codec_zenoh_push_t _arm;
+            const sce_forge_codec_status_t _arm_st = codec_zenoh_push_decode(cursor, &_arm);
+            if (_arm_st != SCE_FORGE_CODEC_OK) return _arm_st;
+            return visitor->visit_codec_zenoh_push(ctx, &_arm);
+        }
+        case 30: {
+            codec_zenoh_declare_t _arm;
+            const sce_forge_codec_status_t _arm_st = codec_zenoh_declare_decode(cursor, &_arm);
+            if (_arm_st != SCE_FORGE_CODEC_OK) return _arm_st;
+            return visitor->visit_codec_zenoh_declare(ctx, &_arm);
+        }
+        case 31: {
+            codec_zenoh_oam_t _arm;
+            const sce_forge_codec_status_t _arm_st = codec_zenoh_oam_decode(cursor, &_arm);
+            if (_arm_st != SCE_FORGE_CODEC_OK) return _arm_st;
+            return visitor->visit_codec_zenoh_oam(ctx, &_arm);
+        }
+        default: {
+            codec_zenoh_oam_t _arm;
+            const sce_forge_codec_status_t _arm_st = codec_zenoh_oam_decode(cursor, &_arm);
+            if (_arm_st != SCE_FORGE_CODEC_OK) return _arm_st;
+            return visitor->other(ctx, (uint8_t)((_peek >> 0) & (uint8_t)0x1F), &_arm);
+        }
+    }
+}
+
 /* The arm of the variant a source of codec_zenoh_network_envelope_t presents (docs/adr/0081
  * §2): which arm it is, the tag the catch-all holds, and the arm's body,
  * a source of the arm's codec in the member `kind` names. */

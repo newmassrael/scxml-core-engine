@@ -313,13 +313,19 @@ impl CodecPresentIfVleWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecPresentIfVleForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecPresentIfVleForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _p_flags_has_id_0: bool = src.optional_id().is_some();
+        let _c_flags: u8 = (src.flags() & !0x1) | u8::from(_p_flags_has_id_0);
+        _n += 1;
+        if let Some(_v) = src.optional_id() {
+            _n += ::sce_forge_runtime::codec::vle_width(_v, 64);
+        }
+        _n
     }
 }
 
@@ -328,6 +334,11 @@ impl<S: CodecPresentIfVleForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecPresentIfVleForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

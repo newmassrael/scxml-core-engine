@@ -453,13 +453,17 @@ impl CodecZenohQueryValueWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecZenohQueryValueForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecZenohQueryValueForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _k_exts: usize = src.exts().len();
+        for (_i, _e) in src.exts().into_iter().enumerate() {
+            _n += super::codec_zenoh_value_entry::CodecZenohValueEntryWire::size_of_in(&_e, &super::codec_zenoh_value_entry::CodecZenohValueEntryOverrides::header_z(_i + 1 < _k_exts));
+        }
+        _n
     }
 }
 
@@ -468,6 +472,11 @@ impl<S: CodecZenohQueryValueForm + ?Sized> ::sce_forge_runtime::codec::SourceWri
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecZenohQueryValueForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 
@@ -553,10 +562,7 @@ pub trait CodecZenohQueryValueHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f
         site: ::sce_forge_runtime::codec::ChainSite,
         refused: ::sce_forge_runtime::codec::RefusedEntry,
     ) -> bool {
-        if <Self as super::codec_zenoh_value_entry::CodecZenohValueEntryHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        false
+        <Self as super::codec_zenoh_value_entry::CodecZenohValueEntryHook<'f>>::table_refused(self, entry, site, refused)
     }
 }
 

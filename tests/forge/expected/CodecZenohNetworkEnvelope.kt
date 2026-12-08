@@ -37,6 +37,28 @@ sealed class CodecZenohNetworkEnvelopeVariant {
     data class Default(val tag: CodecZenohNetworkEnvelopeUnknownTag, val body: com.sce.generated.codec_zenoh_oam.CodecZenohOamSource) : CodecZenohNetworkEnvelopeVariant()
 }
 
+/// What [CodecZenohNetworkEnvelope.dispatch] hands the arm a frame's tag names to
+/// (docs/adr/0202): one method per arm, handed the body its decode read whole.
+/// What the method answers is what the dispatch answers.
+interface CodecZenohNetworkEnvelopeVisitor<R> {
+    /// The body of the arm `CodecZenohInterest`.
+    fun visitCodecZenohInterest(body: com.sce.generated.codec_zenoh_interest.CodecZenohInterest): R
+    /// The body of the arm `CodecZenohResponseFinal`.
+    fun visitCodecZenohResponseFinal(body: com.sce.generated.codec_zenoh_response_final.CodecZenohResponseFinal): R
+    /// The body of the arm `CodecZenohResponse`.
+    fun visitCodecZenohResponse(body: com.sce.generated.codec_zenoh_response.CodecZenohResponse): R
+    /// The body of the arm `CodecZenohRequest`.
+    fun visitCodecZenohRequest(body: com.sce.generated.codec_zenoh_request.CodecZenohRequest): R
+    /// The body of the arm `CodecZenohPush`.
+    fun visitCodecZenohPush(body: com.sce.generated.codec_zenoh_push.CodecZenohPush): R
+    /// The body of the arm `CodecZenohDeclare`.
+    fun visitCodecZenohDeclare(body: com.sce.generated.codec_zenoh_declare.CodecZenohDeclare): R
+    /// The body of the arm `CodecZenohOam`.
+    fun visitCodecZenohOam(body: com.sce.generated.codec_zenoh_oam.CodecZenohOam): R
+    /// A tag no arm names, and the body of the catch-all.
+    fun other(tag: CodecZenohNetworkEnvelopeUnknownTag, body: com.sce.generated.codec_zenoh_oam.CodecZenohOam): R
+}
+
 /// The tag the catch-all arm of [CodecZenohNetworkEnvelope]'s variant holds: one the bits
 /// the tag is read from hold and no arm names, held to that where a value of
 /// it is made (docs/adr/0065 §6 R3, docs/adr/0081 §2), so the catch-all a value
@@ -187,6 +209,51 @@ data class CodecZenohNetworkEnvelope(
                     body = body
                 )
             )
+        }
+
+        /// Read the frame at `cursor` as the arm its tag names and hand that
+        /// arm's body to the arm's method of `visitor` (docs/adr/0202): what it
+        /// answers is the value. The cursor moves past the frame where the
+        /// arm's body was decoded whole; a frame the arm's decode refuses is
+        /// `Decoded.Refused` with its kind, no method is handed it, and the
+        /// cursor stays where the frame starts.
+        fun <R> dispatch(cursor: SceCursor, visitor: CodecZenohNetworkEnvelopeVisitor<R>): Decoded<R> {
+            val _peekRaw = cursor.peekSlice(1) ?: return Decoded.Refused(CodecError.NeedMoreBytes)
+        val _peek: UByte = _peekRaw[0].toUByte()
+            return when (((_peek.toInt() shr 0) and 0x1F)) {
+                25 -> {
+                    val _arm = com.sce.generated.codec_zenoh_interest.CodecZenohInterest.decode(cursor).valueOr { _refused -> return _refused }
+                    Decoded.Ok(visitor.visitCodecZenohInterest(_arm))
+                }
+                26 -> {
+                    val _arm = com.sce.generated.codec_zenoh_response_final.CodecZenohResponseFinal.decode(cursor).valueOr { _refused -> return _refused }
+                    Decoded.Ok(visitor.visitCodecZenohResponseFinal(_arm))
+                }
+                27 -> {
+                    val _arm = com.sce.generated.codec_zenoh_response.CodecZenohResponse.decode(cursor).valueOr { _refused -> return _refused }
+                    Decoded.Ok(visitor.visitCodecZenohResponse(_arm))
+                }
+                28 -> {
+                    val _arm = com.sce.generated.codec_zenoh_request.CodecZenohRequest.decode(cursor).valueOr { _refused -> return _refused }
+                    Decoded.Ok(visitor.visitCodecZenohRequest(_arm))
+                }
+                29 -> {
+                    val _arm = com.sce.generated.codec_zenoh_push.CodecZenohPush.decode(cursor).valueOr { _refused -> return _refused }
+                    Decoded.Ok(visitor.visitCodecZenohPush(_arm))
+                }
+                30 -> {
+                    val _arm = com.sce.generated.codec_zenoh_declare.CodecZenohDeclare.decode(cursor).valueOr { _refused -> return _refused }
+                    Decoded.Ok(visitor.visitCodecZenohDeclare(_arm))
+                }
+                31 -> {
+                    val _arm = com.sce.generated.codec_zenoh_oam.CodecZenohOam.decode(cursor).valueOr { _refused -> return _refused }
+                    Decoded.Ok(visitor.visitCodecZenohOam(_arm))
+                }
+                else -> {
+                    val _arm = com.sce.generated.codec_zenoh_oam.CodecZenohOam.decode(cursor).valueOr { _refused -> return _refused }
+                    Decoded.Ok(visitor.other(CodecZenohNetworkEnvelopeUnknownTag.of(((_peek.toInt() shr 0) and 0x1F).toUByte()) ?: error("a tag no arm names is one CodecZenohNetworkEnvelopeUnknownTag holds"), _arm))
+                }
+            }
         }
     }
 }

@@ -95,6 +95,44 @@ def encode_source(src: CodecZenohNetworkEnvelopeSource, w: SceSink) -> None:
         sce_codec_zenoh_oam.encode_source(_v_body.body, w)
 
 
+class CodecZenohNetworkEnvelopeVisitor(Protocol):
+    """What :meth:`CodecZenohNetworkEnvelope.dispatch` hands the arm a frame's tag names
+    to (docs/adr/0202): one method per arm, handed the body its decode read
+    whole. What the method returns is what the dispatch returns."""
+
+    def visit_codec_zenoh_interest(self, body: CodecZenohInterest) -> object:
+        """The body of the arm ``CodecZenohInterest``."""
+        ...
+
+    def visit_codec_zenoh_response_final(self, body: CodecZenohResponseFinal) -> object:
+        """The body of the arm ``CodecZenohResponseFinal``."""
+        ...
+
+    def visit_codec_zenoh_response(self, body: CodecZenohResponse) -> object:
+        """The body of the arm ``CodecZenohResponse``."""
+        ...
+
+    def visit_codec_zenoh_request(self, body: CodecZenohRequest) -> object:
+        """The body of the arm ``CodecZenohRequest``."""
+        ...
+
+    def visit_codec_zenoh_push(self, body: CodecZenohPush) -> object:
+        """The body of the arm ``CodecZenohPush``."""
+        ...
+
+    def visit_codec_zenoh_declare(self, body: CodecZenohDeclare) -> object:
+        """The body of the arm ``CodecZenohDeclare``."""
+        ...
+
+    def visit_codec_zenoh_oam(self, body: CodecZenohOam) -> object:
+        """The body of the arm ``CodecZenohOam``."""
+        ...
+
+    def other(self, tag: int, body: CodecZenohOam) -> object:
+        """A tag no arm names, and the body of the catch-all."""
+        ...
+
+
 @dataclass
 class CodecZenohNetworkEnvelope:
     body: CodecZenohNetworkEnvelopeVariant = field(default_factory=lambda: sce_codec_zenoh_oam.CodecZenohOam())
@@ -147,6 +185,31 @@ class CodecZenohNetworkEnvelope:
         return cls(
             body=body,
         )
+
+    @staticmethod
+    def dispatch(cursor: SceCursor, visitor: CodecZenohNetworkEnvelopeVisitor) -> object:
+        """Read the frame at ``cursor`` as the arm its tag names and hand that
+        arm's body to the arm's method of ``visitor`` (docs/adr/0202): what it
+        returns is returned. The cursor advances past the frame where the
+        arm's body was decoded whole; a frame the arm's decode refuses raises
+        the ``CodecError`` that names the refusal, no method is handed it, and
+        the cursor stays where the frame starts."""
+        _peek = cursor.peek_slice(1)[0]
+        if ((_peek >> 0) & 0x1F) == 25:
+            return visitor.visit_codec_zenoh_interest(CodecZenohInterest.decode(cursor))
+        elif ((_peek >> 0) & 0x1F) == 26:
+            return visitor.visit_codec_zenoh_response_final(CodecZenohResponseFinal.decode(cursor))
+        elif ((_peek >> 0) & 0x1F) == 27:
+            return visitor.visit_codec_zenoh_response(CodecZenohResponse.decode(cursor))
+        elif ((_peek >> 0) & 0x1F) == 28:
+            return visitor.visit_codec_zenoh_request(CodecZenohRequest.decode(cursor))
+        elif ((_peek >> 0) & 0x1F) == 29:
+            return visitor.visit_codec_zenoh_push(CodecZenohPush.decode(cursor))
+        elif ((_peek >> 0) & 0x1F) == 30:
+            return visitor.visit_codec_zenoh_declare(CodecZenohDeclare.decode(cursor))
+        elif ((_peek >> 0) & 0x1F) == 31:
+            return visitor.visit_codec_zenoh_oam(CodecZenohOam.decode(cursor))
+        return visitor.other(((_peek >> 0) & 0x1F), CodecZenohOam.decode(cursor))
 
     def encode(self, w: SceSink) -> None:
         """RFC §synth-5-B encode-side primary: write ``self`` into the

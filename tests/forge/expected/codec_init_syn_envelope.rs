@@ -513,13 +513,25 @@ impl CodecInitSynEnvelopeWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecInitSynEnvelopeForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecInitSynEnvelopeForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = src.body().tag();
+        let _n_d_header_s_arm: usize = match src.body() {
+            CodecInitSynEnvelopeVariantForm::CodecInitSynBody(_b) => usize::from(super::codec_init_syn_body::CodecInitSynBodyWire::input_s(_b)),
+            CodecInitSynEnvelopeVariantForm::Default { body: _b, .. } => usize::from(super::codec_init_syn_body::CodecInitSynBodyWire::input_s(_b)),
+        };
+        let _v_header_s: u8 = _n_d_header_s_arm as u8;
+        let _c_header: u8 = (((src.header() & !0x1F) | _d_header_mid) & !0x40) | (_v_header_s << 6);
+        _n += 1;
+        _n += match src.body() {
+            CodecInitSynEnvelopeVariantForm::CodecInitSynBody(_b) => super::codec_init_syn_body::CodecInitSynBodyWire::size_of(_b),
+            CodecInitSynEnvelopeVariantForm::Default { body: _b, .. } => super::codec_init_syn_body::CodecInitSynBodyWire::size_of(_b),
+        };
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -544,12 +556,19 @@ impl CodecInitSynEnvelopeWire {
     }
 
     /// The bytes [`Self::write_codec_init_syn_body`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_init_syn_body(src: &CodecInitSynEnvelopeEnvelopeParts, body: &super::codec_init_syn_body::CodecInitSynBodyParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_init_syn_body(src, body, &mut _c);
-        _c.len()
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = 1;
+        let _n_d_header_s_arm: usize = usize::from(super::codec_init_syn_body::CodecInitSynBodyWire::input_s(body));
+        let _v_header_s: u8 = _n_d_header_s_arm as u8;
+        let _c_header: u8 = (((src.header() & !0x1F) | _d_header_mid) & !0x40) | (_v_header_s << 6);
+        _n += 1;
+        _n += super::codec_init_syn_body::CodecInitSynBodyWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -574,12 +593,19 @@ impl CodecInitSynEnvelopeWire {
     }
 
     /// The bytes [`Self::write_default`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_default(src: &CodecInitSynEnvelopeEnvelopeParts, tag: CodecInitSynEnvelopeUnknownTag, body: &super::codec_init_syn_body::CodecInitSynBodyParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_default(src, tag, body, &mut _c);
-        _c.len()
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = tag.get();
+        let _n_d_header_s_arm: usize = usize::from(super::codec_init_syn_body::CodecInitSynBodyWire::input_s(body));
+        let _v_header_s: u8 = _n_d_header_s_arm as u8;
+        let _c_header: u8 = (((src.header() & !0x1F) | _d_header_mid) & !0x40) | (_v_header_s << 6);
+        _n += 1;
+        _n += super::codec_init_syn_body::CodecInitSynBodyWire::size_of(body);
+        _n
     }
 }
 
@@ -588,6 +614,11 @@ impl<S: CodecInitSynEnvelopeForm + ?Sized> ::sce_forge_runtime::codec::SourceWri
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecInitSynEnvelopeForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

@@ -362,7 +362,7 @@ impl CodecZenohSourceInfoExtWire {
     pub fn write_printed<S: CodecZenohSourceInfoExtForm + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         let _s_info: usize = {
             let _v = src.info();
-            { let mut _c = ::sce_forge_runtime::codec::CountSink::new(); let Ok(()) = super::codec_zenoh_source_info::CodecZenohSourceInfoForm::write_form(_v, &mut _c); _c.len() }
+            super::codec_zenoh_source_info::CodecZenohSourceInfoWire::size_of(_v)
         };
         let _d_ext_size: u64 = ::sce_forge_runtime::codec::widen_usize(_s_info);
         w.write_vle_u64(_d_ext_size)?;
@@ -370,13 +370,20 @@ impl CodecZenohSourceInfoExtWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecZenohSourceInfoExtForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecZenohSourceInfoExtForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _s_info: usize = {
+            let _v = src.info();
+            super::codec_zenoh_source_info::CodecZenohSourceInfoWire::size_of(_v)
+        };
+        let _d_ext_size: u64 = ::sce_forge_runtime::codec::widen_usize(_s_info);
+        _n += ::sce_forge_runtime::codec::vle_width(_d_ext_size, 64);
+        _n += super::codec_zenoh_source_info::CodecZenohSourceInfoWire::size_of(src.info());
+        _n
     }
 }
 
@@ -385,6 +392,11 @@ impl<S: CodecZenohSourceInfoExtForm + ?Sized> ::sce_forge_runtime::codec::Source
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecZenohSourceInfoExtForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

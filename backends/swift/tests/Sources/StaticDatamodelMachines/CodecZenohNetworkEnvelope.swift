@@ -98,6 +98,30 @@ public protocol CodecZenohNetworkEnvelopeSource {
     var body: CodecZenohNetworkEnvelopeArms<CodecZenohInterest_Arm, CodecZenohResponseFinal_Arm, CodecZenohResponse_Arm, CodecZenohRequest_Arm, CodecZenohPush_Arm, CodecZenohDeclare_Arm, CodecZenohOam_Arm, Default_Arm> { get }
 }
 
+/// What `CodecZenohNetworkEnvelope.dispatch(_:_:)` hands the arm a frame's tag names to (docs/adr/0202):
+/// one method per arm, handed the body its decode read whole. What the method answers is what the
+/// dispatch answers.
+public protocol CodecZenohNetworkEnvelopeVisitor {
+    /// What each method answers.
+    associatedtype Out
+    /// The body of the arm `codecZenohInterest`.
+    mutating func visitCodecZenohInterest(_ body: CodecZenohInterest) -> Out
+    /// The body of the arm `codecZenohResponseFinal`.
+    mutating func visitCodecZenohResponseFinal(_ body: CodecZenohResponseFinal) -> Out
+    /// The body of the arm `codecZenohResponse`.
+    mutating func visitCodecZenohResponse(_ body: CodecZenohResponse) -> Out
+    /// The body of the arm `codecZenohRequest`.
+    mutating func visitCodecZenohRequest(_ body: CodecZenohRequest) -> Out
+    /// The body of the arm `codecZenohPush`.
+    mutating func visitCodecZenohPush(_ body: CodecZenohPush) -> Out
+    /// The body of the arm `codecZenohDeclare`.
+    mutating func visitCodecZenohDeclare(_ body: CodecZenohDeclare) -> Out
+    /// The body of the arm `codecZenohOam`.
+    mutating func visitCodecZenohOam(_ body: CodecZenohOam) -> Out
+    /// A tag no arm names, and the body of the catch-all.
+    mutating func other(tag: CodecZenohNetworkEnvelopeUnknownTag, body: CodecZenohOam) -> Out
+}
+
 /// The frame this codec lays on the wire: 1 field(s) of integers, each at its
 /// byte offset and in its byte order. A value, so a host that reads one holds a copy.
 public struct CodecZenohNetworkEnvelope: Equatable, Sendable, CodecZenohNetworkEnvelopeSource {
@@ -172,6 +196,34 @@ public struct CodecZenohNetworkEnvelope: Equatable, Sendable, CodecZenohNetworkE
         }
         cursor = reader
         return CodecZenohNetworkEnvelope(body: body)
+    }
+
+    /// Reads the frame at the cursor as the arm its tag names and hands that arm's body to the
+    /// arm's method of `visitor` (docs/adr/0202): what it answers is the answer. The cursor moves
+    /// past the frame where the arm's body was decoded whole; a frame the arm's decode refuses
+    /// throws the `CodecError` that refused it, no method is handed it, and the cursor stays where
+    /// the frame starts.
+    public static func dispatch<V: CodecZenohNetworkEnvelopeVisitor>(_ cursor: inout SceCursor, _ visitor: inout V) throws(CodecError) -> V.Out {
+        let reader = cursor
+        let body_tag = try (reader.peekInteger(UInt8.self, at: 0, .big) >> 0) & 0x1F
+        switch body_tag {
+        case 0x19:
+            return visitor.visitCodecZenohInterest(try CodecZenohInterest.decode(&cursor))
+        case 0x1A:
+            return visitor.visitCodecZenohResponseFinal(try CodecZenohResponseFinal.decode(&cursor))
+        case 0x1B:
+            return visitor.visitCodecZenohResponse(try CodecZenohResponse.decode(&cursor))
+        case 0x1C:
+            return visitor.visitCodecZenohRequest(try CodecZenohRequest.decode(&cursor))
+        case 0x1D:
+            return visitor.visitCodecZenohPush(try CodecZenohPush.decode(&cursor))
+        case 0x1E:
+            return visitor.visitCodecZenohDeclare(try CodecZenohDeclare.decode(&cursor))
+        case 0x1F:
+            return visitor.visitCodecZenohOam(try CodecZenohOam.decode(&cursor))
+        default:
+            return visitor.other(tag: CodecZenohNetworkEnvelopeUnknownTag(admitted: UInt8(truncatingIfNeeded: body_tag)), body: try CodecZenohOam.decode(&cursor))
+        }
     }
 
     /// Writes the frame of `source` to `sink` in one write, printed from the codec's encode plan

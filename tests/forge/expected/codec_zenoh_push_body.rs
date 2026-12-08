@@ -544,13 +544,21 @@ impl CodecZenohPushBodyWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecZenohPushBodyForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecZenohPushBodyForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = src.body().tag();
+        let _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
+        _n += 1;
+        _n += match src.body() {
+            CodecZenohPushBodyVariantForm::CodecZenohPut(_b) => super::codec_zenoh_put::CodecZenohPutWire::size_of(_b),
+            CodecZenohPushBodyVariantForm::CodecZenohDel(_b) => super::codec_zenoh_del::CodecZenohDelWire::size_of(_b),
+            CodecZenohPushBodyVariantForm::Default { body: _b, .. } => super::codec_zenoh_put::CodecZenohPutWire::size_of(_b),
+        };
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -573,12 +581,17 @@ impl CodecZenohPushBodyWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_put`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_put(src: &CodecZenohPushBodyEnvelopeParts, body: &super::codec_zenoh_put::CodecZenohPutParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_put(src, body, &mut _c);
-        _c.len()
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = 1;
+        let _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
+        _n += 1;
+        _n += super::codec_zenoh_put::CodecZenohPutWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -601,12 +614,17 @@ impl CodecZenohPushBodyWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_del`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_del(src: &CodecZenohPushBodyEnvelopeParts, body: &super::codec_zenoh_del::CodecZenohDelParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_del(src, body, &mut _c);
-        _c.len()
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = 2;
+        let _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
+        _n += 1;
+        _n += super::codec_zenoh_del::CodecZenohDelWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -629,12 +647,17 @@ impl CodecZenohPushBodyWire {
     }
 
     /// The bytes [`Self::write_default`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_default(src: &CodecZenohPushBodyEnvelopeParts, tag: CodecZenohPushBodyUnknownTag, body: &super::codec_zenoh_put::CodecZenohPutParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_default(src, tag, body, &mut _c);
-        _c.len()
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = tag.get();
+        let _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
+        _n += 1;
+        _n += super::codec_zenoh_put::CodecZenohPutWire::size_of(body);
+        _n
     }
 }
 
@@ -643,6 +666,11 @@ impl<S: CodecZenohPushBodyForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecZenohPushBodyForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 
@@ -737,13 +765,8 @@ pub trait CodecZenohPushBodyHook<'f>: super::codec_zenoh_put::CodecZenohPutHook<
         site: ::sce_forge_runtime::codec::ChainSite,
         refused: ::sce_forge_runtime::codec::RefusedEntry,
     ) -> bool {
-        if <Self as super::codec_zenoh_put::CodecZenohPutHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        if <Self as super::codec_zenoh_del::CodecZenohDelHook<'f>>::table_refused(self, entry, site, refused) {
-            return true;
-        }
-        false
+        <Self as super::codec_zenoh_put::CodecZenohPutHook<'f>>::table_refused(self, entry, site, refused)
+            || <Self as super::codec_zenoh_del::CodecZenohDelHook<'f>>::table_refused(self, entry, site, refused)
     }
 }
 

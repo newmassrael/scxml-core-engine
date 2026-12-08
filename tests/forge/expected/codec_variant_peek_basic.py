@@ -48,6 +48,20 @@ def encode_source(src: CodecVariantPeekBasicSource, w: SceSink) -> None:
         sce_codec_peek_arm_b.encode_source(_v_body, w)
 
 
+class CodecVariantPeekBasicVisitor(Protocol):
+    """What :meth:`CodecVariantPeekBasic.dispatch` hands the arm a frame's tag names
+    to (docs/adr/0202): one method per arm, handed the body its decode read
+    whole. What the method returns is what the dispatch returns."""
+
+    def visit_codec_peek_arm_a(self, body: CodecPeekArmA) -> object:
+        """The body of the arm ``CodecPeekArmA``."""
+        ...
+
+    def visit_codec_peek_arm_b(self, body: CodecPeekArmB) -> object:
+        """The body of the arm ``CodecPeekArmB``."""
+        ...
+
+
 @dataclass
 class CodecVariantPeekBasic:
     body: CodecVariantPeekBasicVariant = field(default_factory=lambda: sce_codec_peek_arm_a.CodecPeekArmA())
@@ -86,6 +100,23 @@ class CodecVariantPeekBasic:
         return cls(
             body=body,
         )
+
+    @staticmethod
+    def dispatch(cursor: SceCursor, visitor: CodecVariantPeekBasicVisitor) -> object:
+        """Read the frame at ``cursor`` as the arm its tag names and hand that
+        arm's body to the arm's method of ``visitor`` (docs/adr/0202): what it
+        returns is returned. The cursor advances past the frame where the
+        arm's body was decoded whole; a frame the arm's decode refuses raises
+        the ``CodecError`` that names the refusal, no method is handed it, and
+        the cursor stays where the frame starts."""
+        _peek = cursor.peek_slice(1)[0]
+        if ((_peek >> 0) & 0x01) == 0:
+            return visitor.visit_codec_peek_arm_a(CodecPeekArmA.decode(cursor))
+        elif ((_peek >> 0) & 0x01) == 1:
+            return visitor.visit_codec_peek_arm_b(CodecPeekArmB.decode(cursor))
+        # codec/variant-arm-unreachable proves every tag names an arm, so no
+        # frame reaches here.
+        raise AssertionError("codec/variant-arm-unreachable admitted a tag no arm names")
 
     def encode(self, w: SceSink) -> None:
         """RFC §synth-5-B encode-side primary: write ``self`` into the

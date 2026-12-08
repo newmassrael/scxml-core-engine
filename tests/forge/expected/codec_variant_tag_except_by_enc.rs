@@ -596,13 +596,19 @@ impl CodecVariantTagExceptByEncWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecVariantTagExceptByEncForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecVariantTagExceptByEncForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        _n += match src.body() {
+            CodecVariantTagExceptByEncVariantForm::CodecVariantTagExceptUnit(_b) => super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitWire::size_of(_b),
+            CodecVariantTagExceptByEncVariantForm::CodecVariantTagExceptQos(_b) => super::codec_variant_tag_except_qos::CodecVariantTagExceptQosWire::size_of(_b),
+            CodecVariantTagExceptByEncVariantForm::CodecVariantTagExceptTimestamp(_b) => super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampWire::size_of(_b),
+            CodecVariantTagExceptByEncVariantForm::Default { body: _b, .. } => super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitWire::size_of(_b),
+        };
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -623,12 +629,15 @@ impl CodecVariantTagExceptByEncWire {
     }
 
     /// The bytes [`Self::write_codec_variant_tag_except_unit`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_variant_tag_except_unit(src: &CodecVariantTagExceptByEncEnvelopeParts, body: &super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_variant_tag_except_unit(src, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let mut _n: usize = 0;
+        _n += super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -649,12 +658,15 @@ impl CodecVariantTagExceptByEncWire {
     }
 
     /// The bytes [`Self::write_codec_variant_tag_except_qos`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_variant_tag_except_qos(src: &CodecVariantTagExceptByEncEnvelopeParts, body: &super::codec_variant_tag_except_qos::CodecVariantTagExceptQosParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_variant_tag_except_qos(src, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let mut _n: usize = 0;
+        _n += super::codec_variant_tag_except_qos::CodecVariantTagExceptQosWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -675,12 +687,15 @@ impl CodecVariantTagExceptByEncWire {
     }
 
     /// The bytes [`Self::write_codec_variant_tag_except_timestamp`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_variant_tag_except_timestamp(src: &CodecVariantTagExceptByEncEnvelopeParts, body: &super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampParts<'_>) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_variant_tag_except_timestamp(src, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let mut _n: usize = 0;
+        _n += super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -702,12 +717,16 @@ impl CodecVariantTagExceptByEncWire {
     }
 
     /// The bytes [`Self::write_default`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_default(src: &CodecVariantTagExceptByEncEnvelopeParts, tag: CodecVariantTagExceptByEncUnknownTag, body: &super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_default(src, tag, body, &mut _c);
-        _c.len()
+        let _ = src;
+        let _ = tag;
+        let mut _n: usize = 0;
+        _n += super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitWire::size_of(body);
+        _n
     }
 }
 
@@ -716,6 +735,11 @@ impl<S: CodecVariantTagExceptByEncForm + ?Sized> ::sce_forge_runtime::codec::Sou
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecVariantTagExceptByEncForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

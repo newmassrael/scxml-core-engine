@@ -722,13 +722,36 @@ impl CodecVariantTagExceptPlainWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecVariantTagExceptPlainForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[inline]
+    pub fn size_of<S: CodecVariantTagExceptPlainForm + ?Sized>(src: &S) -> usize {
+        Self::size_of_in(src, &CodecVariantTagExceptPlainOverrides::default())
+    }
+
+    /// [`Self::size_of`] with the flags a parent sets in place of the
+    /// ones `src` holds, the size of `write_printed_in`.
+    pub fn size_of_in<S: CodecVariantTagExceptPlainForm + ?Sized>(src: &S, over: &CodecVariantTagExceptPlainOverrides) -> usize {
+        src.lowered(|_p| Self::size_parts(_p, over))
+    }
+
+    /// The bytes the parts writer writes for the parts `src`.
+    #[allow(unused_variables, unused_assignments)]
+    fn size_parts(src: &CodecVariantTagExceptPlainParts<'_>, over: &CodecVariantTagExceptPlainOverrides) -> usize {
+        let mut _n: usize = 0;
+        let _d_header: u8 = src.body().tag();
+        let mut _c_header: u8 = (src.header() & !0x7F) | _d_header;
+        if let Some(_o) = over.header_z {
+            _c_header = (_c_header & !0x80) | (u8::from(_o) << 7);
+        }
+        _n += 1;
+        _n += match src.body() {
+            CodecVariantTagExceptPlainVariantForm::CodecVariantTagExceptQos(_b) => super::codec_variant_tag_except_qos::CodecVariantTagExceptQosWire::size_of(_b),
+            CodecVariantTagExceptPlainVariantForm::CodecVariantTagExceptTimestamp(_b) => super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampWire::size_of(_b),
+            CodecVariantTagExceptPlainVariantForm::Default { body: _b, .. } => super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitWire::size_of(_b),
+        };
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -754,12 +777,12 @@ impl CodecVariantTagExceptPlainWire {
     }
 
     /// The bytes [`Self::write_codec_variant_tag_except_qos`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_variant_tag_except_qos(src: &CodecVariantTagExceptPlainEnvelopeParts, body: &super::codec_variant_tag_except_qos::CodecVariantTagExceptQosParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_variant_tag_except_qos(src, body, &mut _c);
-        _c.len()
+        Self::size_parts(&CodecVariantTagExceptPlainParts { header: src.header, body: CodecVariantTagExceptPlainPartsBody::CodecVariantTagExceptQos(body.clone()) }, &CodecVariantTagExceptPlainOverrides::default())
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -785,12 +808,12 @@ impl CodecVariantTagExceptPlainWire {
     }
 
     /// The bytes [`Self::write_codec_variant_tag_except_timestamp`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_variant_tag_except_timestamp(src: &CodecVariantTagExceptPlainEnvelopeParts, body: &super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampParts<'_>) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_variant_tag_except_timestamp(src, body, &mut _c);
-        _c.len()
+        Self::size_parts(&CodecVariantTagExceptPlainParts { header: src.header, body: CodecVariantTagExceptPlainPartsBody::CodecVariantTagExceptTimestamp(body.clone()) }, &CodecVariantTagExceptPlainOverrides::default())
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -816,12 +839,12 @@ impl CodecVariantTagExceptPlainWire {
     }
 
     /// The bytes [`Self::write_default`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_default(src: &CodecVariantTagExceptPlainEnvelopeParts, tag: CodecVariantTagExceptPlainUnknownTag, body: &super::codec_variant_tag_except_unit::CodecVariantTagExceptUnitParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_default(src, tag, body, &mut _c);
-        _c.len()
+        Self::size_parts(&CodecVariantTagExceptPlainParts { header: src.header, body: CodecVariantTagExceptPlainPartsBody::Default { tag, body: body.clone() } }, &CodecVariantTagExceptPlainOverrides::default())
     }
 }
 
@@ -830,6 +853,11 @@ impl<S: CodecVariantTagExceptPlainForm + ?Sized> ::sce_forge_runtime::codec::Sou
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecVariantTagExceptPlainForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

@@ -47,6 +47,18 @@ public protocol CodecVariantPeekBasicSource {
     var body: CodecVariantPeekBasicArms<CodecPeekArmA_Arm, CodecPeekArmB_Arm> { get }
 }
 
+/// What `CodecVariantPeekBasic.dispatch(_:_:)` hands the arm a frame's tag names to (docs/adr/0202):
+/// one method per arm, handed the body its decode read whole. What the method answers is what the
+/// dispatch answers.
+public protocol CodecVariantPeekBasicVisitor {
+    /// What each method answers.
+    associatedtype Out
+    /// The body of the arm `codecPeekArmA`.
+    mutating func visitCodecPeekArmA(_ body: CodecPeekArmA) -> Out
+    /// The body of the arm `codecPeekArmB`.
+    mutating func visitCodecPeekArmB(_ body: CodecPeekArmB) -> Out
+}
+
 /// The frame this codec lays on the wire: 1 field(s) of integers, each at its
 /// byte offset and in its byte order. A value, so a host that reads one holds a copy.
 public struct CodecVariantPeekBasic: Equatable, Sendable, CodecVariantPeekBasicSource {
@@ -91,6 +103,22 @@ public struct CodecVariantPeekBasic: Equatable, Sendable, CodecVariantPeekBasicS
         }
         cursor = reader
         return CodecVariantPeekBasic(body: body)
+    }
+
+    /// Reads the frame at the cursor as the arm its tag names and hands that arm's body to the
+    /// arm's method of `visitor` (docs/adr/0202): what it answers is the answer. The cursor moves
+    /// past the frame where the arm's body was decoded whole; a frame the arm's decode refuses
+    /// throws the `CodecError` that refused it, no method is handed it, and the cursor stays where
+    /// the frame starts.
+    public static func dispatch<V: CodecVariantPeekBasicVisitor>(_ cursor: inout SceCursor, _ visitor: inout V) throws(CodecError) -> V.Out {
+        let reader = cursor
+        let body_tag = try (reader.peekInteger(UInt8.self, at: 0, .big) >> 0) & 0x1
+        switch body_tag {
+        case 0x0:
+            return visitor.visitCodecPeekArmA(try CodecPeekArmA.decode(&cursor))
+        default:
+            return visitor.visitCodecPeekArmB(try CodecPeekArmB.decode(&cursor))
+        }
     }
 
     /// Writes the frame of `source` to `sink` in one write, printed from the codec's encode plan

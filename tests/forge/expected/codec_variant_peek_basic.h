@@ -156,6 +156,37 @@ struct CodecVariantPeekBasic {
         return _decoded;
     }
 
+    /// Read the frame at `cursor` as the arm its tag names and hand that arm's
+    /// body to the arm's method of `visitor` (docs/adr/0202): its answer, of the
+    /// type `Visitor::Out`, is the value. `visitor` has one method per arm,
+    /// `visit_<arm>(Body&&)`. The cursor advances past
+    /// the frame where the arm's body was decoded whole; a frame the arm's
+    /// decode refuses answers the `CodecError` that refused it, no method is
+    /// handed it, and the cursor stays where the frame starts.
+    template <class Visitor>
+    static ::SCE::Forge::Decoded<typename Visitor::Out> dispatch(::SCE::Forge::SceCursor& cursor, Visitor& visitor) {
+        const std::uint8_t* _peek_raw = cursor.peek_slice(1);
+        if (_peek_raw == nullptr) return ::SCE::Forge::CodecError::NeedMoreBytes;
+        const std::uint8_t _peek = _peek_raw[0];
+        switch (static_cast<uint8_t>((_peek >> 0) & static_cast<uint8_t>(0x01))) {
+            case 0: {
+                auto _arm = ::SCE::Generated::CodecPeekArmA::CodecPeekArmA::decode(cursor);
+                if (!_arm.has_value()) return _arm.error();
+                return visitor.visit_codec_peek_arm_a(std::move(*_arm));
+            }
+            case 1: {
+                auto _arm = ::SCE::Generated::CodecPeekArmB::CodecPeekArmB::decode(cursor);
+                if (!_arm.has_value()) return _arm.error();
+                return visitor.visit_codec_peek_arm_b(std::move(*_arm));
+            }
+            default: {
+                // codec/variant-arm-unreachable proves every tag names an arm,
+                // so no frame reaches here.
+                return ::SCE::Forge::CodecError::UndeclaredEnumValue;
+            }
+        }
+    }
+
     /// Worst-case encoded byte count for this codec — the upper bound
     /// against which `VectorSink::new` reserves capacity in the
     /// `encode_to_vec` facade, and the natural reserve hint for

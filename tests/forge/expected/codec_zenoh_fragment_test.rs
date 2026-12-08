@@ -14,6 +14,12 @@ fn test_vector_codec_zenoh_fragment_l35() {
         "<sce:test-vector> at SCXML L35: encode produced {:?}, expected {:?}",
         encoded, expected
     );
+    let sized = CodecZenohFragmentWire::size_of(&actual);
+    assert_eq!(
+        sized, encoded.len(),
+        "<sce:test-vector> at SCXML L35: size_of said {} bytes, encode wrote {}",
+        sized, encoded.len()
+    );
     let mut cursor = SceCursor::new(expected);
     let decoded = CodecZenohFragment::decode(&mut cursor)
         .expect("<sce:test-vector> at SCXML L35: decode failed");
@@ -72,6 +78,12 @@ fn test_vector_codec_zenoh_fragment_l39() {
         encoded.as_slice(), expected,
         "<sce:test-vector> at SCXML L39: encode produced {:?}, expected {:?}",
         encoded, expected
+    );
+    let sized = CodecZenohFragmentWire::size_of(&actual);
+    assert_eq!(
+        sized, encoded.len(),
+        "<sce:test-vector> at SCXML L39: size_of said {} bytes, encode wrote {}",
+        sized, encoded.len()
     );
     let mut cursor = SceCursor::new(expected);
     let decoded = CodecZenohFragment::decode(&mut cursor)
@@ -132,6 +144,12 @@ fn test_vector_codec_zenoh_fragment_l43() {
         "<sce:test-vector> at SCXML L43: encode produced {:?}, expected {:?}",
         encoded, expected
     );
+    let sized = CodecZenohFragmentWire::size_of(&actual);
+    assert_eq!(
+        sized, encoded.len(),
+        "<sce:test-vector> at SCXML L43: size_of said {} bytes, encode wrote {}",
+        sized, encoded.len()
+    );
     let mut cursor = SceCursor::new(expected);
     let decoded = CodecZenohFragment::decode(&mut cursor)
         .expect("<sce:test-vector> at SCXML L43: decode failed");
@@ -190,6 +208,12 @@ fn test_vector_codec_zenoh_fragment_l47() {
         encoded.as_slice(), expected,
         "<sce:test-vector> at SCXML L47: encode produced {:?}, expected {:?}",
         encoded, expected
+    );
+    let sized = CodecZenohFragmentWire::size_of(&actual);
+    assert_eq!(
+        sized, encoded.len(),
+        "<sce:test-vector> at SCXML L47: size_of said {} bytes, encode wrote {}",
+        sized, encoded.len()
     );
     let mut cursor = SceCursor::new(expected);
     let decoded = CodecZenohFragment::decode(&mut cursor)

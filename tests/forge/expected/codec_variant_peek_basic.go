@@ -166,6 +166,48 @@ func DecodeCodecVariantPeekBasic(cursor *codec.SceCursor) (*CodecVariantPeekBasi
 	}, nil
 }
 
+// CodecVariantPeekBasicVisitor is what DispatchCodecVariantPeekBasic hands the arm a frame's
+// tag names to (docs/adr/0202): one method per arm, handed the body its decode
+// read whole. What the method answers is what DispatchCodecVariantPeekBasic answers.
+type CodecVariantPeekBasicVisitor[R any] interface {
+	// VisitCodecPeekArmA is handed the body of the arm CodecPeekArmA.
+	VisitCodecPeekArmA(body *codec_peek_arm_a.CodecPeekArmA) R
+	// VisitCodecPeekArmB is handed the body of the arm CodecPeekArmB.
+	VisitCodecPeekArmB(body *codec_peek_arm_b.CodecPeekArmB) R
+}
+
+// DispatchCodecVariantPeekBasic reads the frame at cursor as the arm its tag names and
+// hands that arm's body to the arm's method of visitor (docs/adr/0202): its answer
+// is the answer. The cursor moves past the frame where the arm's body was
+// decoded whole; a frame the arm's decode refuses returns its error, no method
+// is handed it, and the cursor stays where the frame starts.
+func DispatchCodecVariantPeekBasic[R any](cursor *codec.SceCursor, visitor CodecVariantPeekBasicVisitor[R]) (R, error) {
+	var none R
+	_peekSlice, err := cursor.PeekSlice(1)
+	if err != nil {
+		return none, err
+	}
+	_peek := _peekSlice[0]
+	switch uint8((_peek >> 0) & 0x01) {
+	case 0:
+		body, err := codec_peek_arm_a.DecodeCodecPeekArmA(cursor)
+		if err != nil {
+			return none, err
+		}
+		return visitor.VisitCodecPeekArmA(body), nil
+	case 1:
+		body, err := codec_peek_arm_b.DecodeCodecPeekArmB(cursor)
+		if err != nil {
+			return none, err
+		}
+		return visitor.VisitCodecPeekArmB(body), nil
+	default:
+		// codec/variant-arm-unreachable proves the arms cover every tag the
+		// bits hold, so no frame reaches here.
+		return none, codec.ErrUndeclaredEnumValue
+	}
+}
+
 // Encode writes the CodecVariantPeekBasic into the caller-owned sink.
 // Returns nil on success; codec.ErrBufferOverflow from a bounded sink
 // when the destination has insufficient remaining capacity; growable

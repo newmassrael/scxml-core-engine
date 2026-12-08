@@ -337,13 +337,24 @@ impl CodecInitSynBodyWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecInitSynBodyForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of<S: CodecInitSynBodyForm + ?Sized>(src: &S) -> usize {
+        let mut _n: usize = 0;
+        let (_m_sn_res, _m_batch_size) = match src.s() {
+            Some(CodecInitSynBodyS { sn_res, batch_size }) => (Some(sn_res), Some(batch_size)),
+            None => (None, None),
+        };
+        _n += 1;
+        if let Some(_v) = _m_sn_res {
+            _n += 1;
+        }
+        if let Some(_v) = _m_batch_size {
+            _n += 2;
+        }
+        _n
     }
 }
 
@@ -352,6 +363,11 @@ impl<S: CodecInitSynBodyForm + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecInitSynBodyForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

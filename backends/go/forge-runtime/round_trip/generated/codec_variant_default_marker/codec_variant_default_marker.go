@@ -231,6 +231,52 @@ func DecodeCodecVariantDefaultMarker(cursor *codec.SceCursor) (*CodecVariantDefa
 	}, nil
 }
 
+// CodecVariantDefaultMarkerVisitor is what DispatchCodecVariantDefaultMarker hands the arm a frame's
+// tag names to (docs/adr/0202): one method per arm, handed the body its decode
+// read whole. What the method answers is what DispatchCodecVariantDefaultMarker answers.
+type CodecVariantDefaultMarkerVisitor[R any] interface {
+	// VisitCodecDefaultMarkerArmA is handed the body of the arm CodecDefaultMarkerArmA.
+	VisitCodecDefaultMarkerArmA(body *codec_default_marker_arm_a.CodecDefaultMarkerArmA) R
+	// VisitCodecDefaultMarkerArmB is handed the body of the arm CodecDefaultMarkerArmB.
+	VisitCodecDefaultMarkerArmB(body *codec_default_marker_arm_b.CodecDefaultMarkerArmB) R
+	// Other is handed a tag no arm names and the body of the catch-all.
+	Other(tag uint8, body *codec_default_marker_arm_b.CodecDefaultMarkerArmB) R
+}
+
+// DispatchCodecVariantDefaultMarker reads the frame at cursor as the arm its tag names and
+// hands that arm's body to the arm's method of visitor (docs/adr/0202): its answer
+// is the answer. The cursor moves past the frame where the arm's body was
+// decoded whole; a frame the arm's decode refuses returns its error, no method
+// is handed it, and the cursor stays where the frame starts.
+func DispatchCodecVariantDefaultMarker[R any](cursor *codec.SceCursor, visitor CodecVariantDefaultMarkerVisitor[R]) (R, error) {
+	var none R
+	_peekSlice, err := cursor.PeekSlice(1)
+	if err != nil {
+		return none, err
+	}
+	_peek := _peekSlice[0]
+	switch uint8((_peek >> 0) & 0x03) {
+	case 1:
+		body, err := codec_default_marker_arm_a.DecodeCodecDefaultMarkerArmA(cursor)
+		if err != nil {
+			return none, err
+		}
+		return visitor.VisitCodecDefaultMarkerArmA(body), nil
+	case 2:
+		body, err := codec_default_marker_arm_b.DecodeCodecDefaultMarkerArmB(cursor)
+		if err != nil {
+			return none, err
+		}
+		return visitor.VisitCodecDefaultMarkerArmB(body), nil
+	default:
+		body, err := codec_default_marker_arm_b.DecodeCodecDefaultMarkerArmB(cursor)
+		if err != nil {
+			return none, err
+		}
+		return visitor.Other(uint8((_peek >> 0) & 0x03), body), nil
+	}
+}
+
 // Encode writes the CodecVariantDefaultMarker into the caller-owned sink.
 // Returns nil on success; codec.ErrBufferOverflow from a bounded sink
 // when the destination has insufficient remaining capacity; growable

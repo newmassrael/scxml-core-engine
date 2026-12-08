@@ -791,13 +791,54 @@ impl CodecTransportEnvelopeWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecTransportEnvelopeForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    #[inline]
+    pub fn size_of<S: CodecTransportEnvelopeForm + ?Sized>(src: &S) -> usize {
+        Self::size_of_in(src, &CodecTransportEnvelopeOverrides::default())
+    }
+
+    /// [`Self::size_of`] with the flags a parent sets in place of the
+    /// ones `src` holds, the size of `write_printed_in`.
+    #[allow(unused_variables, unused_assignments)]
+    pub fn size_of_in<S: CodecTransportEnvelopeForm + ?Sized>(src: &S, over: &CodecTransportEnvelopeOverrides) -> usize {
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = src.body().tag();
+        let _o_d_header_a_arm: Option<usize> = match src.body() {
+            CodecTransportEnvelopeVariantForm::CodecZenohInitBody(_b) => Some(usize::from(super::codec_zenoh_init_body::CodecZenohInitBodyWire::input_a(_b))),
+            CodecTransportEnvelopeVariantForm::CodecZenohOpenBody(_b) => Some(usize::from(super::codec_zenoh_open_body::CodecZenohOpenBodyWire::input_a(_b))),
+            _ => None,
+        };
+        let _f_d_header_a: Option<usize> = if _o_d_header_a_arm.is_some() { Some(_o_d_header_a_arm.unwrap_or(0)) } else { None };
+        let _o_d_header_s_arm: Option<usize> = match src.body() {
+            CodecTransportEnvelopeVariantForm::CodecZenohInitBody(_b) => Some(usize::from(super::codec_zenoh_init_body::CodecZenohInitBodyWire::input_s(_b))),
+            CodecTransportEnvelopeVariantForm::CodecZenohJoin(_b) => Some(usize::from(super::codec_zenoh_join::CodecZenohJoinWire::input_s(_b))),
+            _ => None,
+        };
+        let _f_d_header_s: Option<usize> = if _o_d_header_s_arm.is_some() { Some(_o_d_header_s_arm.unwrap_or(0)) } else { None };
+        let mut _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
+        if let Some(_n) = _f_d_header_a {
+            _c_header = (_c_header & !0x20) | ((_n as u8) << 5);
+        }
+        if let Some(_n) = _f_d_header_s {
+            _c_header = (_c_header & !0x40) | ((_n as u8) << 6);
+        }
+        if let Some(_o) = over.header_z {
+            _c_header = (_c_header & !0x80) | (u8::from(_o) << 7);
+        }
+        _n += 1;
+        _n += match src.body() {
+            CodecTransportEnvelopeVariantForm::CodecZenohInitBody(_b) => super::codec_zenoh_init_body::CodecZenohInitBodyWire::size_of(_b),
+            CodecTransportEnvelopeVariantForm::CodecZenohOpenBody(_b) => super::codec_zenoh_open_body::CodecZenohOpenBodyWire::size_of(_b),
+            CodecTransportEnvelopeVariantForm::CodecZenohClose(_b) => super::codec_zenoh_close::CodecZenohCloseWire::size_of(_b),
+            CodecTransportEnvelopeVariantForm::CodecZenohKeepAlive(_b) => super::codec_zenoh_keep_alive::CodecZenohKeepAliveWire::size_of(_b),
+            CodecTransportEnvelopeVariantForm::CodecZenohFrame(_b) => super::codec_zenoh_frame::CodecZenohFrameWire::size_of(_b),
+            CodecTransportEnvelopeVariantForm::CodecZenohFragment(_b) => super::codec_zenoh_fragment::CodecZenohFragmentWire::size_of(_b),
+            CodecTransportEnvelopeVariantForm::CodecZenohJoin(_b) => super::codec_zenoh_join::CodecZenohJoinWire::size_of(_b),
+            CodecTransportEnvelopeVariantForm::Default { body: _b, .. } => super::codec_zenoh_close::CodecZenohCloseWire::size_of(_b),
+        };
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -834,12 +875,25 @@ impl CodecTransportEnvelopeWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_init_body`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_init_body(src: &CodecTransportEnvelopeEnvelopeParts, body: &super::codec_zenoh_init_body::CodecZenohInitBodyParts<'_>) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_init_body(src, body, &mut _c);
-        _c.len()
+        let over = &CodecTransportEnvelopeOverrides::default();
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = 1;
+        let _n_d_header_a_arm: usize = usize::from(super::codec_zenoh_init_body::CodecZenohInitBodyWire::input_a(body));
+        let _n_d_header_s_arm: usize = usize::from(super::codec_zenoh_init_body::CodecZenohInitBodyWire::input_s(body));
+        let _v_header_a: u8 = _n_d_header_a_arm as u8;
+        let _v_header_s: u8 = _n_d_header_s_arm as u8;
+        let mut _c_header: u8 = (((((src.header() & !0x1F) | _d_header_mid) & !0x20) | (_v_header_a << 5)) & !0x40) | (_v_header_s << 6);
+        if let Some(_o) = over.header_z {
+            _c_header = (_c_header & !0x80) | (u8::from(_o) << 7);
+        }
+        _n += 1;
+        _n += super::codec_zenoh_init_body::CodecZenohInitBodyWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -874,12 +928,23 @@ impl CodecTransportEnvelopeWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_open_body`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_open_body(src: &CodecTransportEnvelopeEnvelopeParts, body: &super::codec_zenoh_open_body::CodecZenohOpenBodyParts<'_>) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_open_body(src, body, &mut _c);
-        _c.len()
+        let over = &CodecTransportEnvelopeOverrides::default();
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = 2;
+        let _n_d_header_a_arm: usize = usize::from(super::codec_zenoh_open_body::CodecZenohOpenBodyWire::input_a(body));
+        let _v_header_a: u8 = _n_d_header_a_arm as u8;
+        let mut _c_header: u8 = (((src.header() & !0x1F) | _d_header_mid) & !0x20) | (_v_header_a << 5);
+        if let Some(_o) = over.header_z {
+            _c_header = (_c_header & !0x80) | (u8::from(_o) << 7);
+        }
+        _n += 1;
+        _n += super::codec_zenoh_open_body::CodecZenohOpenBodyWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -912,12 +977,21 @@ impl CodecTransportEnvelopeWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_close`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_close(src: &CodecTransportEnvelopeEnvelopeParts, body: &super::codec_zenoh_close::CodecZenohCloseParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_close(src, body, &mut _c);
-        _c.len()
+        let over = &CodecTransportEnvelopeOverrides::default();
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = 3;
+        let mut _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
+        if let Some(_o) = over.header_z {
+            _c_header = (_c_header & !0x80) | (u8::from(_o) << 7);
+        }
+        _n += 1;
+        _n += super::codec_zenoh_close::CodecZenohCloseWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -950,12 +1024,21 @@ impl CodecTransportEnvelopeWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_keep_alive`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_keep_alive(src: &CodecTransportEnvelopeEnvelopeParts, body: &super::codec_zenoh_keep_alive::CodecZenohKeepAliveParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_keep_alive(src, body, &mut _c);
-        _c.len()
+        let over = &CodecTransportEnvelopeOverrides::default();
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = 4;
+        let mut _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
+        if let Some(_o) = over.header_z {
+            _c_header = (_c_header & !0x80) | (u8::from(_o) << 7);
+        }
+        _n += 1;
+        _n += super::codec_zenoh_keep_alive::CodecZenohKeepAliveWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -988,12 +1071,21 @@ impl CodecTransportEnvelopeWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_frame`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_frame(src: &CodecTransportEnvelopeEnvelopeParts, body: &super::codec_zenoh_frame::CodecZenohFrameParts<'_>) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_frame(src, body, &mut _c);
-        _c.len()
+        let over = &CodecTransportEnvelopeOverrides::default();
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = 5;
+        let mut _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
+        if let Some(_o) = over.header_z {
+            _c_header = (_c_header & !0x80) | (u8::from(_o) << 7);
+        }
+        _n += 1;
+        _n += super::codec_zenoh_frame::CodecZenohFrameWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -1026,12 +1118,21 @@ impl CodecTransportEnvelopeWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_fragment`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_fragment(src: &CodecTransportEnvelopeEnvelopeParts, body: &super::codec_zenoh_fragment::CodecZenohFragmentParts<'_>) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_fragment(src, body, &mut _c);
-        _c.len()
+        let over = &CodecTransportEnvelopeOverrides::default();
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = 6;
+        let mut _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
+        if let Some(_o) = over.header_z {
+            _c_header = (_c_header & !0x80) | (u8::from(_o) << 7);
+        }
+        _n += 1;
+        _n += super::codec_zenoh_fragment::CodecZenohFragmentWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -1066,12 +1167,23 @@ impl CodecTransportEnvelopeWire {
     }
 
     /// The bytes [`Self::write_codec_zenoh_join`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_codec_zenoh_join(src: &CodecTransportEnvelopeEnvelopeParts, body: &super::codec_zenoh_join::CodecZenohJoinParts<'_>) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_codec_zenoh_join(src, body, &mut _c);
-        _c.len()
+        let over = &CodecTransportEnvelopeOverrides::default();
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = 7;
+        let _n_d_header_s_arm: usize = usize::from(super::codec_zenoh_join::CodecZenohJoinWire::input_s(body));
+        let _v_header_s: u8 = _n_d_header_s_arm as u8;
+        let mut _c_header: u8 = (((src.header() & !0x1F) | _d_header_mid) & !0x40) | (_v_header_s << 6);
+        if let Some(_o) = over.header_z {
+            _c_header = (_c_header & !0x80) | (u8::from(_o) << 7);
+        }
+        _n += 1;
+        _n += super::codec_zenoh_join::CodecZenohJoinWire::size_of(body);
+        _n
     }
 
     /// Encode the fields `src` holds beside the arm and `body`, the body of
@@ -1104,12 +1216,21 @@ impl CodecTransportEnvelopeWire {
     }
 
     /// The bytes [`Self::write_default`] writes for `src` and `body`,
-    /// counted with nothing written.
+    /// found without writing them: the sum of their widths
+    /// (docs/adr/0200).
+    #[allow(unused_variables, unused_assignments)]
     #[doc(hidden)]
     pub fn count_default(src: &CodecTransportEnvelopeEnvelopeParts, tag: CodecTransportEnvelopeUnknownTag, body: &super::codec_zenoh_close::CodecZenohCloseParts) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_default(src, tag, body, &mut _c);
-        _c.len()
+        let over = &CodecTransportEnvelopeOverrides::default();
+        let mut _n: usize = 0;
+        let _d_header_mid: u8 = tag.get();
+        let mut _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
+        if let Some(_o) = over.header_z {
+            _c_header = (_c_header & !0x80) | (u8::from(_o) << 7);
+        }
+        _n += 1;
+        _n += super::codec_zenoh_close::CodecZenohCloseWire::size_of(body);
+        _n
     }
 }
 
@@ -1118,6 +1239,11 @@ impl<S: CodecTransportEnvelopeForm + ?Sized> ::sce_forge_runtime::codec::SourceW
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecTransportEnvelopeForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 

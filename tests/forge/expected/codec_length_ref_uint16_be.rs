@@ -419,13 +419,22 @@ impl CodecLengthRefUint16BeWire {
         Ok(())
     }
 
-    /// The bytes [`Self::write_printed`] writes for `src`, counted with
-    /// nothing written.
-    #[doc(hidden)]
-    pub fn count_printed<S: CodecLengthRefUint16BeForm + ?Sized>(src: &S) -> usize {
-        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
-        let Ok(()) = Self::write_printed(src, &mut _c);
-        _c.len()
+    /// The bytes [`Self::encode_form`] writes for `src`, found without
+    /// writing them: the sum of the widths of its fields, each codec it
+    /// holds by its own `size_of` (docs/adr/0200).
+    pub fn size_of<S: CodecLengthRefUint16BeForm + ?Sized>(src: &S) -> usize {
+        src.lowered(Self::size_parts)
+    }
+
+    /// The bytes the parts writer writes for the parts `src`.
+    #[allow(unused_variables, unused_assignments)]
+    fn size_parts(src: &CodecLengthRefUint16BeParts<'_>) -> usize {
+        let mut _n: usize = 0;
+        let _n_d_payload_len_0: usize = src.payload().len();
+        let _d_payload_len: u16 = _n_d_payload_len_0 as u16;
+        _n += 2;
+        _n += src.payload().len();
+        _n
     }
 }
 
@@ -434,6 +443,11 @@ impl<S: CodecLengthRefUint16BeForm + ?Sized> ::sce_forge_runtime::codec::SourceW
 
     fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
         <S as CodecLengthRefUint16BeForm>::write_form(src, w)
+    }
+
+    #[inline]
+    fn size(src: &S) -> Result<usize, Self::Error<::core::convert::Infallible>> {
+        Ok(Self::size_of(src))
     }
 }
 
