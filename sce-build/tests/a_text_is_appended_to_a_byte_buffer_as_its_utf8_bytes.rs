@@ -93,6 +93,8 @@ fn compact_unit(name: &str, document: &str, language: Language) -> String {
 /// encoding its text is held in, or encodes it to: Rust and C++ read the
 /// bytes of their UTF-8 strings, C11 the text to the zero that ends it, Go
 /// spreads its string's bytes, and Python, Kotlin and Swift encode theirs.
+/// Rust reads the text as a `string` parameter is lent one, a name sliced
+/// whole (`&label[..]`) and a literal as the `&str` it is.
 #[test]
 fn each_backend_appends_a_texts_utf8_bytes() {
     let document = framed();
@@ -101,7 +103,7 @@ fn each_backend_appends_a_texts_utf8_bytes() {
             Language::Rust,
             &[
                 "out.extend_from_slice(str::as_bytes(&(\"K-\")))?;",
-                "out.extend_from_slice(str::as_bytes(&(label)))?;",
+                "out.extend_from_slice(str::as_bytes(&(&label[..])))?;",
             ][..],
         ),
         (
