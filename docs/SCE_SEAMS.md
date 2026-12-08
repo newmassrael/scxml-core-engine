@@ -114,21 +114,30 @@ language alone (`generate/unsupported-feature`, item 12 there).
 ### 2.2 The types a seam holds
 
 Every value a seam holds or passes is of a bounded type, so its contract module is finite (D1; "Amended in order step
-2", item 2; "Amended for a call that carries a byte string and a text", item 1; "Amended in order step 5", item 1):
+2", item 2; "Amended for a call that carries a byte string and a text", item 1; "Amended in order step 5", item 1;
+"Amended 2026-12-08: a seam takes a value that may be absent and a list of a count", item 1):
 
 | Type | Written | Where it may stand |
 |---|---|---|
 | a truth value | `bool` | anywhere |
 | a fixed-width integer | `uint8`, `uint16`, `uint32`, `uint64`, `int8`, `int16`, `int32`, `int64` | anywhere |
 | an enumeration | `enum:<alias>`, the alias of an `<sce:import kind="enum">` | anywhere |
-| a byte string of at most N bytes | `bytes[N]` | anywhere but as an element of a list |
-| a UTF-8 text of at most N bytes | `string[N]` | anywhere but as an element of a list |
+| a byte string of at most N bytes | `bytes[N]` | anywhere but as an element of a fixed array |
+| a UTF-8 text of at most N bytes | `string[N]` | anywhere but as an element of a fixed array |
 | a fixed array | `list<T>[N..N]`, `T` one of the first three | anywhere |
+| a value that may be absent | `optional<T>`, `T` one of the first three | anywhere but a function of the world |
+| a list of at most N values | `list<T>[N]`, `T` one of the first five | anywhere but a function of the world and a record's field |
 | a handle | `handle:<name>` or `optional<handle:<name>>` | a world call's parameter or result alone |
 | a record | `record:<alias>`, the alias of an `<sce:import kind="event-schema">` | an operation's result alone (section 2.7) |
 
 Any other type is refused when the document is read, `validation/seam-type-unbounded` (exit 3), and the message lists
 the types admitted. In the document's XML a `<` inside an attribute is written `&lt;`: `list&lt;uint32&gt;[4..4]`.
+
+`optional<T>` and `list<T>[N]` are the statechart's own types of those names (ADR 0055, ADR 0086), and a contract
+reads them by the same words (section 2.7). A list's `N` is at least 1, and it and the bound of an element that is a
+byte string or a text are written numbers, never named bounds. `list<T>[N]` holds zero to `N` values; a least count
+between the two (`list<T>[2..8]`) is refused, and a contract states one as a clause, `len(xs) >= 2`. Nothing nests
+further: no optional list, byte string or text, and no list of lists or of optional values.
 
 **A bound may have a name** that a deployment moves: `bytes[frame_max=64]` is 64 bytes unless the build is given
 another number for `frame_max` (`sce-codegen --limit frame_max=2048`, or `Generation::limit` of `sce-codegen-build`).
@@ -143,8 +152,11 @@ above another", item 4).
 the model declares for the seam, and nothing else of the seam's state reaches the model (D1); a seam with no state of
 its own leaves it out, as `stock.scxml` does. An initial value is a literal of its field's type: `true` or `false`, a
 decimal integer in the type's range, a variant's name, `N` such literals separated by commas for a fixed array, and
-the empty string alone for `bytes[N]` and `string[N]` ("Amended in order step 2", item 3). The badge holds the name of
-its holder, empty at first.
+the empty string alone for `bytes[N]` and `string[N]` ("Amended in order step 2", item 3). A value that may be absent
+starts at `null` or at a literal of its element; a list of a count starts empty, `initial=""`, or at the literals of
+its first values, separated by commas and no more than its bound, and one of byte strings or texts starts empty
+("Amended 2026-12-08: a seam takes a value that may be absent and a list of a count", items 2 and 3). The badge holds
+the name of its holder, empty at first.
 
 ### 2.4 The world below the seam
 
@@ -271,6 +283,16 @@ extended for contracts ("Amended in order step 2", items 1 to 5):
 - an enumeration's value is `<alias>.<variant>`, the alias its import gives;
 - `len(b)` is the length of a byte string, or of a text in UTF-8 bytes; `slice(b, from, to)` is its bytes from `from`
   up to `to`, counted from 0; `x[i]` is an element of a fixed array;
+- a list of a count is read as a statechart reads one: `len(xs)` is its count and `xs[i]` its element at `i`, counted
+  from 0 and read within the count, which the clause keeps (`len(xs) > 2 && xs[2] === t`); an element that is a byte
+  string or a text is measured, sliced and compared as one that stands alone; `xs === ys` compares two lists whole,
+  equal where their counts and their elements are ("Amended 2026-12-08: a seam takes a value that may be absent and
+  a list of a count", item 3);
+- a value that may be absent is read as a statechart reads one (ADR 0055): `null` is the absent value; `x === null`
+  and `x !== null` ask whether it is absent; `x === y` holds of two absent values and of two present and equal ones,
+  and `x === 5` where `x` is present and holds 5; `x ?? d` is its value, or `d` where it is absent; `x.value` is its
+  value where the clause itself proves it present (`x !== null && x.value > 0`, `x === null || x.value > 0`, the
+  branch of a conditional), and `expression/optional-read-unproven` anywhere else (item 2 of the same amendment);
 - a byte string or a text is only copied, sliced, measured and compared: a literal of one and the reading of one byte
   (`b[i]`) are refused (`expression/unsupported-construct`), so the contract module may explore it over a small domain;
 - `old(e)` stands in a postcondition alone, of one argument, never nested and never of `result`; elsewhere it is
@@ -303,8 +325,9 @@ frame or the postcondition.
 
 An operation may answer a record: `result="record:<alias>"`, the alias of an event-schema document the seam imports,
 each field of which is a `bool`, a fixed-width integer, an enumeration the seam imports by the alias the record's own
-import gives it, or a `bytes[N]` or `string[N]` of a written bound (ADR 0170, "Amended 2026-12-07: the host features
-are standard seams", item 5). A postcondition reads it field by field. In Rust a record that holds a byte string or a
+import gives it, an `optional` of one of those, or a `bytes[N]` or `string[N]` of a written bound (ADR 0170, "Amended
+2026-12-07: the host features are standard seams", item 5; "Amended 2026-12-08: a seam takes a value that may be
+absent and a list of a count", item 1). A list is no field of a record. A postcondition reads it field by field. In Rust a record that holds a byte string or a
 text is its payload held inline, `<record>::<Record>Payload<::sce_forge_runtime::portable::Inline>`. A record is an answer only: as a parameter it is refused as an
 unbounded type ("Amended in order step 5", item 1). `link_lend`'s `complete` answers which range it asked the world
 about and what the world said (`sce:std/link/lend_completion.scxml`):
@@ -392,7 +415,9 @@ header is generated beside the machine's or onto its include path (section 4.2).
 - A call carries `bool`, the fixed-width integers, an enumeration, a byte string and a text, each as a parameter and
   as the result, at the seam's bound. It converts nothing between a text and a byte string: a text the machine
   computes, given for a byte-string parameter, is refused ("Amended for a call that carries a byte string and a
-  text", items 2 and 3). A handle and a fixed array are not carried.
+  text", items 2 and 3). A handle and a fixed array are not carried, and neither is a value that may be absent or a
+  list of a count yet: a call of an operation that takes or answers one is refused on the call
+  ("Amended 2026-12-08: a seam takes a value that may be absent and a list of a count", item 7).
 - An operation that answers a record is carried field by field: its completion holds the record's fields,
   `_event.data.<field>`, each of the field's type and an enumeration's in the statechart's own, in place of
   `_event.data.result` (ADR 0170, "Amended 2026-12-07: the host features are standard seams", item 6).
@@ -662,6 +687,11 @@ pub trait BadgeCalls: sce_sealed::Sealed {
   aliases of the portable bounded types of `sce-portable-bytes`, held in place (`SceBytes<N, Inline>`,
   `SceString<N, Inline>`), so the crate that compiles the unit depends on `backends/rust/portable-bytes`, as
   `backends/rust/seam-conformance/Cargo.toml` does.
+- An `optional<T>` is `Option<T>`, passed and returned as a value. A `list<T>[N]` is the bounded list of that crate
+  held in place, which the unit names through its runtime as
+  `::sce_forge_runtime::portable::BoundedList<T, N, ::sce_forge_runtime::portable::Inline>`, taken by reference and
+  returned as a value, its element of a text or a byte string the alias above; a body reads it by `as_slice`
+  ("Amended 2026-12-08: a seam takes a value that may be absent and a list of a count", item 4).
 
 ### 4.2 The C11 header
 
@@ -704,6 +734,12 @@ bool badge_invariant(const badge_t *self);
 - A seam that holds a byte string includes the C forge runtime's `sce/forge/bytes.h`, whose view
   `sce_forge_bytes_view_t` the fill functions read; a seam of texts and integers alone includes nothing of SCE's. The
   build entry links that runtime (section 4.3).
+- An `optional<T>` is the struct of `present` and `value` that the C forge runtime's `sce/forge/optional.h` declares,
+  `sce_optional_<elem>_t`, which the header includes where the seam holds one and declares itself for an enumeration;
+  it is passed and returned as a value. A `list<T>[N]` is a struct the header declares once, of `items[N]` and the
+  count `len`, `<seam>_<elem>_list_<N>_t`, passed by a pointer to the caller's and returned as a value. C11 holds a
+  place for an absent value and for each element past the count, which a body reads no value of the contract from
+  ("Amended 2026-12-08: a seam takes a value that may be absent and a list of a count", items 4 and 5).
 - The header ends with the seam's checked caller, under `#ifdef SCE_SEAM_CHECKED_CALLS`: `<seam>_caller_t`, which
   holds a body, its world, the deployment's clock in microseconds (`sce_seam_clock_fn`) and what the clock is handed,
   and a function per operation, `<seam>_call_<op>(caller, ..., result, fault)`, which takes the operation's
@@ -968,8 +1004,9 @@ branch, and `?` is read as the `match` it is; the operations are the methods of 
 refused, `formal/seam-harness-incomplete` with the file, the type and the clause, when:
 
 1. **it keeps state but its fields**: a field of a type but `bool`, a fixed-width integer, an enumeration of the seam,
-   `<Seam>Bytes` or `<Seam>Text`, a handle `W::<Handle>`, an `Option` of one, or a fixed array of these; a `static` of
-   the crate named or declared; `unsafe`;
+   `<Seam>Bytes` or `<Seam>Text`, a handle `W::<Handle>`, an `Option` of a handle, of a scalar or of an enumeration, a
+   fixed array of these, or a `BoundedList` held in place (`Inline`) of a scalar, an enumeration, a byte string or a
+   text of the seam; a `static` of the crate named or declared; `unsafe`;
 2. **it loops past a constant bound**: a `for` over a range whose ends are integer literals or constants of the crate
    written as integer literals is admitted; `while`, `loop`, any other `for` and a cycle of calls among the operations
    are refused;
@@ -1002,7 +1039,8 @@ clause 1: the operation `tx` names the static `SENT`
 **The unwinding bound** is one more than the largest constant bound of a loop of the body and every bound of a byte
 string and length of a fixed array the seam writes, since copying and comparing them are loops in the library; a fixed
 array of integers or truth values counts its bytes, its length times its elements' width, since the core compares such
-an array whole ("Amended in order step 3", item 7; "Amended in order step 5", item 11). Unwinding assertions are on, so
+an array whole ("Amended in order step 3", item 7; "Amended in order step 5", item 11). A list of a count counts as
+the fixed array of its bound does. Unwinding assertions are on, so
 a bound that does not suffice is a refusal, never a proof of less.
 
 ### 5.2 A C11 body
@@ -1425,6 +1463,10 @@ lists the premises it can see (section 6.4), and the records name the rest.
   `link_lend` and no receive seam; `Link::poll` and `rx` stay hand-written until a receive seam declares them (ADR 0170,
   "Amended in order step 3", item 12). The receive coupling, the typed carriage inside the C11 core, and the drive and
   the ask of the door are ADR 0111 order steps 5 to 7.
+- **A call that carries a value that may be absent or a list.** A seam takes both and each check of a body holds
+  them, but a statechart's call carries neither yet, nor a fixed array; and no body's rule admits building a list
+  (a constructor of the bounded list, `push`), only reading, copying and passing one
+  ("Amended 2026-12-08: a seam takes a value that may be absent and a list of a count", items 6 and 7).
 - **A C11 seam above another.** A C11 machine calls a seam through the checked caller of the seam's header, and a
   C++ machine through the entries the header declares over it (section 3.5). A seam above another is generated for
   Rust alone: the world of a C11 seam does not answer the checked caller of a seam below, and the CBMC harness does
