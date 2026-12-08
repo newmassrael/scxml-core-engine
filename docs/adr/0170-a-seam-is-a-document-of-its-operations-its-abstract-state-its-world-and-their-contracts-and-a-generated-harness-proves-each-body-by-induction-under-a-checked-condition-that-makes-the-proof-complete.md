@@ -47,8 +47,9 @@
 - Amended 2026-12-09: a seam's C11 header names the C forge runtime as `sce/c/forge/*.h` under the guard
   `SCE_C_GENERATED_<NAME>_H`, so a C++ unit includes it beside the C++ runtime's headers (ADR 0111, order step 4).
 - Amended 2026-12-09: a statechart's host-run invocation of a feature a standard seam states is modelled as the call of
-  the seam's operation, and an invocation of a child session or a peer stays refused, by name (section "Amended
-  2026-12-09: a host feature's invocation is the call of the standard seam that states it").
+  the seam's operation, the seam `password` gains the operation `hash`, and an invocation of a child session or a
+  peer stays refused, by name (section "Amended 2026-12-09: a host feature's invocation is the call of the standard
+  seam that states it").
 - Amended by: ADR 0197 (2026-12-07): D5 clause 5's shared seam is declared, placed by the deployment and judged by
   linearizability to its contract module, by a monitor the generator writes or a body proved as ADR 0147 proves the
   door.
@@ -2089,14 +2090,16 @@ gave the document model the calls of those seams. A statechart that invokes the 
 named one, and a host-run invocation names none. Item 7 of the amendment of 2026-12-07 already decided what such an
 invocation is, a contracted call of the seam; items 1 to 6 decide how the model reads it, by the owner's standing rule
 for what no record has decided (the most long-term correct structure, textbook in its academic foundations, cost
-ignored), and item 7 is what stays refused. Code cites this section as "the amendment of 2026-12-09".
+ignored); item 7 is what stays refused; and item 8 gives the seam `password` the operation the host feature
+`sce-host-password-hash` is the call of, which no standard seam stated. Code cites this section as "the amendment of
+2026-12-09".
 
-1. **The reading.** A host-run invocation of a feature the table of item 1 of the amendment of 2026-12-07 lists is the
-   call of the operation that row names, its contract the host's promise. The invocation's `<param>`s are the
-   operation's parameters, by name, as the request's fields are; the model chooses the outcome among every record the
-   contract allows, as it chooses a seam call's (the Call step of AppendixD.tla, the amendment in order step 8, items
-   2 and 3). The table is `SEAMS` in `sce-build/src/forge/standard_host.rs`, and a test there holds each row to the
-   library's request, result, seam and record.
+1. **The reading.** A host-run invocation of a feature the table of item 1 of the amendment of 2026-12-07 lists, or of
+   the hash of item 8, is the call of the operation that row names, its contract the host's promise. The invocation's
+   `<param>`s are the operation's parameters, by name, as the request's fields are; the model chooses the outcome among
+   every record the contract allows, as it chooses a seam call's (the Call step of AppendixD.tla, the amendment in order
+   step 8, items 2 and 3). The table is `SEAMS` in `sce-build/src/forge/standard_host.rs`, and a test there holds each
+   row to the library's request, result, seam and record.
 2. **The answer is the host's result.** The host answers the record the seam answers with `error` in place of
    `outcome` (docs/SCE_HOST_FEATURES.md, section 1), so the model writes the outcome back into it. The variant of the
    feature's success is the completion whose `error` is the empty text; `invalid_argument` is the refusal, which
@@ -2112,7 +2115,7 @@ ignored), and item 7 is what stays refused. Code cites this section as "the amen
    record in `services`: the graph of `hmac` answers two tags of one key and one message alike, whichever invocation
    asked. A document that imports a seam under that name is refused at the invocation.
 5. **The premise: a host answers in the start.** The model puts the completion on the external queue at the Call step,
-   as it puts a seam call's, and the reference hosts answer these six features in the start
+   as it puts a seam call's, and the reference hosts answer these seven features in the start
    (`start_host_invoke`). A host that answers later lets external events come first, which no run of the model has,
    so a verdict holds of a document under a host that answers in the start. The model reads the document as one a host
    serves the feature for: where no host is declared for it, the engine refuses the invocation with
@@ -2121,9 +2124,9 @@ ignored), and item 7 is what stays refused. Code cites this section as "the amen
    literals no id the machine generates begins as (docs/adr/0156, D17).
 7. **What stays refused,** by name (`formal/no-translation`):
    - a host-run invocation of a feature no standard seam states (the COSE signing, sealing and opening, a tag's
-     verification, the key operations, a password's hash, the clock, the store, the notifications, the fetch and the
-     audit log): "a host-run `<invoke>` of `T`, which the model reads as the call of no standard seam: no standard
-     seam states the feature";
+     verification, the key operations, the clock, the store, the notifications, the fetch and the audit log): "a
+     host-run `<invoke>` of `T`, which the model reads as the call of no standard seam: no standard seam states the
+     feature";
    - one that names `sce:payload`, whose host decodes the verified payload into a record the seam does not answer,
      since the seam answers the payload's bytes;
    - one that gives `_sce_deadline_ms`, the engine's deadline, which ends a start with `error.invoke.<id>`, an end
@@ -2134,11 +2137,28 @@ ignored), and item 7 is what stays refused. Code cites this section as "the amen
      one session", the text that replaces "an `<invoke>`: the model runs one session" of the amendment in order step
      8, item 6);
    - an observer's `<invoke>`, since an observer is read by the properties alone and invokes nothing.
+8. **The hash of a password is an operation of the seam `password`.** `sce-host-password-hash` answers a hash the
+   operation `verify` of the same seam reads, so the two are one seam's, and the law that joins them is stated over
+   the function of the world both apply: `hash` answers the record `sce:std/auth/password_hashed.scxml`, whose
+   outcome (`sce:std/auth/password_hash_outcome.scxml`: `hashed`, `invalid_argument`, `busy`, `unavailable`) is
+   `hashed` only with a hash that is not empty and of which `matches(password, result.hash)` holds, and with the
+   empty text otherwise; it never refuses, since a call carries no password past its bound. With `verify`'s
+   postcondition, `result.valid === matches(password, hash)` where it checked, `verify(p, hash(p))` is valid
+   wherever both are answered, which is the property of a password hash a statechart rests on (RFC 9106 leaves the
+   salt and the cost to the hasher, so no other relation between two hashes of one password holds). The world gives
+   a body what it proves the postcondition by: the call `admit`, whether the checker hashes now, and the call
+   `make`, a hash under a salt the world draws, a free input as random bytes are (item 4 of the amendment of
+   2026-12-07), since two hashes of one password differ; a body asks `matches` of what `make` answered before it
+   answers `hashed`. The table `SEAMS` gains the row `sce-host-password-hash`, `sce:std/auth/password.scxml`,
+   `hash`, `hashed`. No lane holds a body of the seam (the bodies are the host's, docs/SCE_SEAMS.md section 9), so
+   no host changes; the Rust reference host serves the feature as before.
 
-**Progress (2026-12-09).** Items 1 to 7 are in the generator: `Writer::whole_document` and
+**Progress (2026-12-09).** Items 1 to 8 are in the generator and the library: `Writer::whole_document` and
 `sce-build/src/formal/document_model/seam_calls.rs` (`host_seam`, `host_seams`, `host_completion`), the seam read as
 an import of it is (`read_standard` in `sce-build/src/forge/seam_call.rs`) and the type of an operation's result in the
 seam's own scope (`CallReader::result_type`). The tests are
-`a_host_feature_a_standard_seam_states_is_the_call_of_the_seam` (a draw of 16 bytes and a tag of them),
-`two_host_features_of_one_standard_seam_call_it_alike` (a credential issued and revoked) and
-`a_host_feature_no_standard_seam_reads_is_refused_by_name`, in `sce-build/src/formal/document_model.rs`.
+`a_host_feature_a_standard_seam_states_is_the_call_of_the_seam` (a draw of 16 bytes and a tag),
+`two_host_features_of_one_standard_seam_call_it_alike` (a credential issued and revoked),
+`a_password_hashed_and_checked_reads_one_graph_of_matches` and
+`a_host_feature_no_standard_seam_reads_is_refused_by_name`, in `sce-build/src/formal/document_model.rs`, and
+`the_password_seam_hashes_a_password_and_checks_it` in `sce-build/tests/a_host_feature_is_a_standard_seam.rs`.
