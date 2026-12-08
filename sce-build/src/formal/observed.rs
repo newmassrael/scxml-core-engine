@@ -11,9 +11,12 @@
 //! wait to be shown and are shown one at a time, each the observation at the
 //! cursor, before any other step is taken: a step's calls are consecutive
 //! observations, as one atomic step makes them, and a call that is not what
-//! was seen is refused at its very observation. An event from outside is the
-//! receive at the cursor; a delayed send that comes due is hidden. The run is
-//! accepted where a behaviour moves the cursor past the last observation.
+//! was seen is refused at its very observation. A model that tells its sends
+//! out of the session among its calls (docs/adr/0214, D11) shows each the
+//! same way, a send seen read by the event it carries. An event from outside
+//! is the receive at the cursor; a delayed send that comes due is hidden but
+//! for the output it tells. The run is accepted where a behaviour moves the
+//! cursor past the last observation.
 //!
 //! Under a configuration that gives the model a clock (`DelayUnit`, D6), the
 //! module counts the ticks a behaviour has passed, and an observation that
@@ -55,26 +58,22 @@ impl ModelTypes {
             parse_type(text)
                 .map_err(|why| format!("the type of the {name}s of {module} cannot be read: {why}"))
         };
-        let call = read("call")?;
-        // docs/adr/0214, D11: a model that tells its sends out of the
-        // session among its calls says more than a run does, whose calls
-        // are the host's alone. A run of it is refused by name, never held
-        // to calls it does not say.
-        if matches!(
-            &call,
-            Snowcat::Variants(alternatives)
-                if alternatives.iter().any(|(tag, _)| tag == document_model::SEND_TAG)
-        ) {
-            return Err(format!(
-                "{module} tells the sends out of its session among its calls \
-                 (docs/adr/0214, D1), which a run does not say: a run of such a model has no \
-                 judge"
-            ));
-        }
         Ok(Self {
-            call,
+            call: read("call")?,
             event: read("event")?,
         })
+    }
+
+    /// Whether the model tells the sends out of its session among its calls
+    /// (docs/adr/0214, D1): its calls have the alternative `Send`. A run
+    /// trace says the host's calls alone, and an observed run sees the sends
+    /// apart from the calls (D11).
+    pub fn tells_sends(&self) -> bool {
+        matches!(
+            &self.call,
+            Snowcat::Variants(alternatives)
+                if alternatives.iter().any(|(tag, _)| tag == document_model::SEND_TAG)
+        )
     }
 }
 
@@ -385,10 +384,12 @@ fn variant_in(
 
 /// What each observation of `run` is as a value of the model: a call the
 /// value of the model's calls it is, an event received the value of its
-/// events; none where the model has no such value (a call or an event it does
-/// not have, or arguments or data that are no value of what it carries) and
-/// for a send, which the model never makes (D4). An error names an observation
-/// whose type is one no observation is written as.
+/// events, and an event sent out of the session the value of its events the
+/// send carries, where the model tells its sends (docs/adr/0214, D11); none
+/// where the model has no such value (a call or an event it does not have, or
+/// arguments or data that are no value of what it carries) and for a send of
+/// a model that tells none (D4). An error names an observation whose type is
+/// one no observation is written as.
 pub fn values(run: &ObservedRun, types: &ModelTypes) -> Result<Vec<Option<String>>, String> {
     run.observations
         .iter()
@@ -403,6 +404,11 @@ pub fn values(run: &ObservedRun, types: &ModelTypes) -> Result<Vec<Option<String
                     arguments.as_ref(),
                 ),
                 Observed::Receive { event, data } => variant_value(
+                    &types.event,
+                    &document_model::event_tag(event),
+                    data.as_ref(),
+                ),
+                Observed::Send { event, data } if types.tells_sends() => variant_value(
                     &types.event,
                     &document_model::event_tag(event),
                     data.as_ref(),
@@ -474,21 +480,37 @@ pub fn observed_module(
     values: &[Option<String>],
     tick: Option<u64>,
 ) -> String {
-    let arms = |kind: &str, bound: &str| -> Vec<(usize, String)> {
+    // Each observation the model has a value of, by its place from 1, as
+    // the condition `is` makes of its value.
+    let arms = |is: &dyn Fn(&str, &str) -> Option<String>| -> Vec<(usize, String)> {
         run.observations
             .iter()
             .zip(values)
             .enumerate()
-            .filter(|(_, (observation, _))| observation.observed.kind() == kind)
-            .filter_map(|(place, (_, value))| {
-                value
-                    .as_ref()
-                    .map(|value| (place + 1, format!("{bound} = {value}")))
+            .filter_map(|(place, (observation, value))| {
+                let value = value.as_ref()?;
+                is(observation.observed.kind(), value).map(|arm| (place + 1, arm))
             })
             .collect()
     };
-    let call_is = table(arms("call", "c"), "FALSE");
-    let receive_is = table(arms("receive", "e"), "FALSE");
+    // docs/adr/0214, D11: a send seen is the next output of the step, as a
+    // call is, read by the event it carries, since the run says no
+    // destination.
+    let send = tla_string(document_model::SEND_TAG);
+    let call_is = table(
+        arms(&|kind, value| match kind {
+            "call" => Some(format!("c = {value}")),
+            "send" => Some(format!(
+                "VariantTag(c) = {send} /\\ VariantGetUnsafe({send}, c).event = {value}"
+            )),
+            _ => None,
+        }),
+        "FALSE",
+    );
+    let receive_is = table(
+        arms(&|kind, value| (kind == "receive").then(|| format!("e = {value}"))),
+        "FALSE",
+    );
     let timed = tick.is_some();
     let (init, step, arrive, due, seams, model_vars) = if timed {
         (
@@ -594,8 +616,10 @@ TraceTick ==
 \* What was seen of a run of {model} at its boundary (docs/adr/0190), as a
 \* behaviour {model} must have, written by sce-codegen formal traces and not
 \* kept. The cursor moves only on what can be seen: the calls of a step of
-\* the interpreter, shown one at a time before anything else happens, and an
-\* event from outside; every other step is hidden and leaves it where it is.
+\* the interpreter, and the sends out of the session it or a delayed send
+\* coming due tells among them, shown one at a time before anything else
+\* happens, and an event from outside; every other step is hidden and
+\* leaves it where it is.
 EXTENDS {model}
 
 VARIABLES
@@ -649,18 +673,21 @@ TraceReceive ==
     /\ traceCursor' = traceCursor + 1
     /\ UNCHANGED {receive_held}
 
-\* A delayed send comes due, which no one sees.
+\* A delayed send comes due, which no one sees but for the output it tells
+\* where it was made out of the session (docs/adr/0214, D11), which waits to
+\* be shown as a step's calls do.
 TraceDue ==
     /\ tracePending = <<>>
     /\ \E i \in 1..DelayedCapacity : {due}(i)
-    /\ UNCHANGED {due_held}
+    /\ tracePending' = told'.called
+    /\ UNCHANGED {interpreter_held}
 
 \* The calls of seams a macrostep left to make are made, which no one sees: a
 \* seam is the chart's environment, not its host (docs/adr/0170).
 TraceSeams ==
     /\ tracePending = <<>>
     /\ {seams}
-    /\ UNCHANGED {due_held}
+    /\ UNCHANGED {seams_held}
 {tick_action}
 TraceNext ==
     \/ TraceInterpreter
@@ -677,7 +704,7 @@ TraceNext ==
         interpreter_held = counted("traceCursor"),
         call_held = counted(model_vars),
         receive_held = counted("tracePending"),
-        due_held = counted("traceCursor, tracePending"),
+        seams_held = counted("traceCursor, tracePending"),
     )
 }
 
@@ -814,22 +841,92 @@ mod tests {
         assert!(none.contains("M declares no type of its calls"), "{none}");
     }
 
+    /// The types of a model that tells its sends out of the session among
+    /// its calls (docs/adr/0214, D1), whose event `done` carries a count.
+    fn sending() -> ModelTypes {
+        ModelTypes {
+            call: parse_type(&format!(
+                "{CALLS} | {}({{to: Str, via: Str, event: $event}})",
+                document_model::SEND_TAG
+            ))
+            .expect("a type"),
+            event: parse_type("Ev_(UNIT) | Ev_go(UNIT) | Ev_done({n: Int})").expect("a type"),
+        }
+    }
+
     /// docs/adr/0214, D11: a model that tells its sends out of the session
-    /// among its calls is refused by name, since a run says the host's calls
-    /// alone. Turns red if a run is written against such a model, which
-    /// would hold each step to calls the run does not say.
+    /// among its calls is read as any model is, and says it tells them.
+    /// Turns red if such a model is refused again, or a model whose calls
+    /// are the host's alone is read as one that tells its sends.
     #[test]
-    fn a_model_that_tells_its_sends_has_no_run_judged() {
+    fn a_model_that_tells_its_sends_is_read_with_them() {
         let text = format!(
             "(*\n  @typeAlias: data = {{n: Int}};\n  @typeAlias: event =\n          Ev_(UNIT)\n        \
-             | Ev_go(UNIT);\n  @typeAlias: call =\n          {CALLS}\n        \
-             | {}({{to: Str, via: Str, event: $event}});\n*)\n",
+             | Ev_go(UNIT)\n        | Ev_done({{n: Int}});\n  @typeAlias: call =\n          \
+             {CALLS}\n        | {}({{to: Str, via: Str, event: $event}});\n*)\n",
             document_model::SEND_TAG
         );
-        let refused = ModelTypes::of("M", &text).expect_err("a model that sends");
+        let read = ModelTypes::of("M", &text).expect("a model that sends");
+        assert_eq!(read, sending());
+        assert!(read.tells_sends());
+        assert!(!types().tells_sends());
+        assert!(!ModelTypes {
+            call: Snowcat::Str,
+            ..types()
+        }
+        .tells_sends());
+    }
+
+    /// docs/adr/0214, D11: a send seen of a model that tells its sends is
+    /// the event it carries, its data that event's, shown as the next
+    /// output of the step that told it: a call of the model's that is a
+    /// `Send` carrying that event. Turns red if a send is written as none
+    /// where the model tells it, read with data its event does not carry,
+    /// compared as a call of the host, or a delayed send that comes due
+    /// hides the output it tells.
+    #[test]
+    fn a_send_seen_is_the_next_output_of_the_model_that_tells_it() {
+        let run = ObservedRun::from_json(
+            r#"{"record": "sce-observed-run", "v": 1, "observer": "a test", "observations": [
+                {"kind": "call", "name": "open"},
+                {"kind": "send", "event": "done", "data": {"n": 2}},
+                {"kind": "send", "event": "done", "data": {"m": 2}},
+                {"kind": "send", "event": "go"}
+            ]}"#,
+        )
+        .expect("an observed run");
+        let found = values(&run, &sending()).expect("values");
+        assert_eq!(
+            found,
+            vec![
+                Some("Variant(\"Call_open\", UNIT)".to_string()),
+                Some("Variant(\"Ev_done\", [n |-> 2])".to_string()),
+                None,
+                Some("Variant(\"Ev_go\", UNIT)".to_string()),
+            ]
+        );
+        assert_eq!(
+            values(&run, &types()).expect("values")[1],
+            None,
+            "a model that tells no send makes none that was seen"
+        );
+        let module = observed_module("M", &run, &found, None);
         assert!(
-            refused.contains("M tells the sends out of its session among its calls"),
-            "{refused}"
+            module.contains(
+                "TraceCallIs(i, c) ==\n    CASE i = 1 -> c = Variant(\"Call_open\", UNIT)\n    \
+                 [] i = 2 -> VariantTag(c) = \"Send\" /\\ VariantGetUnsafe(\"Send\", c).event = \
+                 Variant(\"Ev_done\", [n |-> 2])\n    [] i = 4 -> VariantTag(c) = \"Send\" /\\ \
+                 VariantGetUnsafe(\"Send\", c).event = Variant(\"Ev_go\", UNIT)\n    [] OTHER -> \
+                 FALSE\n"
+            ),
+            "{module}"
+        );
+        assert!(
+            module.contains(
+                "TraceDue ==\n    /\\ tracePending = <<>>\n    /\\ \\E i \\in 1..DelayedCapacity : \
+                 Due(i)\n    /\\ tracePending' = told'.called\n    /\\ UNCHANGED traceCursor\n"
+            ),
+            "{module}"
         );
     }
 
@@ -986,7 +1083,7 @@ mod tests {
         assert!(
             module.contains(
                 "TraceDue ==\n    /\\ tracePending = <<>>\n    /\\ \\E i \\in 1..DelayedCapacity : \
-                 Due(i)\n    /\\ UNCHANGED <<traceCursor, tracePending>>\n"
+                 Due(i)\n    /\\ tracePending' = told'.called\n    /\\ UNCHANGED traceCursor\n"
             ),
             "{module}"
         );

@@ -32,6 +32,10 @@
 //! aliases `$data`, `$event` and `$call` of its flat module), and the trace
 //! module holds `datamodel`, `currentEvent` and `told.called` to them, so a
 //! lane whose data are not the model's is refused at the step they part. A
+//! model that tells its sends out of the session among its calls
+//! (docs/adr/0214, D11) is held by the calls of the host among them, which
+//! are all a run says; an observed run sees those sends, and each is held to
+//! the next output of the step that told it, by the event it carries. A
 //! value of no type the model gives refuses the run at its step with no
 //! checker. A run of a document whose lanes write no saved form of its
 //! variables says no datamodel, and the model says so (`DocDataSaved`); a run
@@ -797,15 +801,42 @@ fn tla_step(step: &Step, values: &StepValues) -> String {
     )
 }
 
+/// What the calls a step of a model tells are, beside the calls a run says,
+/// which are the host's alone (docs/adr/0214, D11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToldCalls {
+    /// The host's calls alone, as a run says them.
+    Host,
+    /// The host's calls and the sends out of the session, which a run
+    /// trace does not say.
+    WithSends,
+}
+
+impl ToldCalls {
+    /// What the calls of a model of `types` are.
+    pub fn of(types: &observed::ModelTypes) -> Self {
+        if types.tells_sends() {
+            Self::WithSends
+        } else {
+            Self::Host
+        }
+    }
+}
+
 /// The trace module of `trace`, a run of `module`, whose values are
-/// `values` ([`step_values`]): its steps, a cursor into them, and
-/// `module`'s next-state relation constrained to the step the cursor names,
-/// with the environment's steps between any two. It names no lane: the lane
-/// that recorded a run changes nothing the module means, so the runs every
-/// lane recorded of the same steps are one module, and each checker is asked
-/// of it once (`Answers`).
-pub fn trace_module(module: &str, trace: &RunTrace, values: &[StepValues]) -> String {
-    trace_module_to(module, trace, values, trace.steps.len())
+/// `values` ([`step_values`]) and whose steps tell the calls `told`
+/// names: its steps, a cursor into them, and `module`'s next-state relation
+/// constrained to the step the cursor names, with the environment's steps
+/// between any two. It names no lane: the lane that recorded a run changes
+/// nothing the module means, so the runs every lane recorded of the same
+/// steps are one module, and each checker is asked of it once (`Answers`).
+pub fn trace_module(
+    module: &str,
+    trace: &RunTrace,
+    values: &[StepValues],
+    told: ToldCalls,
+) -> String {
+    trace_module_to(module, trace, values, told, trace.steps.len())
 }
 
 /// [`trace_module`], with [`WITHIN`] violated once the cursor passes the
@@ -815,6 +846,7 @@ pub fn trace_module_to(
     module: &str,
     trace: &RunTrace,
     values: &[StepValues],
+    told: ToldCalls,
     stop: usize,
 ) -> String {
     let steps: Vec<String> = trace
@@ -823,6 +855,28 @@ pub fn trace_module_to(
         .zip(values)
         .map(|(step, values)| tla_step(step, values))
         .collect();
+    // docs/adr/0214, D11: a run says the calls of the host a step made and
+    // not the sends out of the session, so a step of a model that tells its
+    // sends among its calls is held to the host's among them, in order.
+    let (host_calls, host_calls_said) = match told {
+        ToldCalls::Host => (String::new(), "told'.called"),
+        ToldCalls::WithSends => (
+            format!(
+                r#"\* The calls of the host among the calls a step told, in order: a send out
+\* of the session it told is no call a run says (docs/adr/0214, D11).
+\* @type: Seq($call) => Seq($call);
+TraceHostCalls(traceCalls) ==
+    LET \* @type: (Seq($call), $call) => Seq($call);
+        TraceKeptHost(traceKept, traceCall) ==
+            IF VariantTag(traceCall) = {send} THEN traceKept ELSE Append(traceKept, traceCall)
+    IN ApaFoldSeqLeft(TraceKeptHost, <<>>, traceCalls)
+
+"#,
+                send = tla_string(document_model::SEND_TAG)
+            ),
+            "TraceHostCalls(told'.called)",
+        ),
+    };
     format!(
         r#"---- MODULE {module}Trace ----
 (***************************************************************************)
@@ -866,11 +920,11 @@ TraceTold(s) == [exited |-> s.exited, fired |-> TraceRows(s.fired), entered |-> 
 \* @type: {TOLD_TYPE} => {SAID_TYPE};
 TraceSaid(t) == [exited |-> t.exited, fired |-> t.fired, entered |-> t.entered]
 
-\* What a step says of the data (docs/adr/0156, D17): the calls of the host
+{host_calls}\* What a step says of the data (docs/adr/0156, D17): the calls of the host
 \* it made, and the datamodel after it where the run says one.
 \* @type: {STEP_TYPE} => Bool;
 TraceData(s) ==
-    /\ told'.called = s.called
+    /\ {host_calls_said} = s.called
     /\ s.stated => datamodel' = s.datamodel
 
 TraceInit == Init /\ traceCursor = 1
@@ -2127,6 +2181,7 @@ struct AlonePlan<'a> {
     decl: &'a TraceDecl,
     trace: &'a RunTrace,
     steps: &'a [StepValues],
+    told: ToldCalls,
     length: usize,
 }
 
@@ -2152,7 +2207,7 @@ fn alone_reaches(
     config_text: &str,
     stop: usize,
 ) -> Result<(Result<bool, i32>, String), FormalError> {
-    let written = |module: &str| trace_module_to(module, plan.trace, plan.steps, stop);
+    let written = |module: &str| trace_module_to(module, plan.trace, plan.steps, plan.told, stop);
     let judging = plan.decl.judging(plan.trace, &written);
     let checkers = plan.checkers;
     let symbolic = symbolic_run(judging, config_text);
@@ -2341,11 +2396,14 @@ fn refused_as_declared(
 }
 
 /// Why no behaviour makes the observation at `at` of `run` where it is a
-/// send, which the model never makes (docs/adr/0190, D4); nothing more
-/// otherwise.
-fn sent_out(run: &ObservedRun, at: usize) -> &'static str {
+/// send and the model of `types` tells none (docs/adr/0190, D4); nothing
+/// more otherwise, a send of a model that tells its sends being refused as
+/// a call is (docs/adr/0214, D11).
+fn sent_out(run: &ObservedRun, at: usize, types: &observed::ModelTypes) -> &'static str {
     match run.observations.get(at) {
-        Some(observation) if matches!(observation.observed, Observed::Send { .. }) => {
+        Some(observation)
+            if matches!(observation.observed, Observed::Send { .. }) && !types.tells_sends() =>
+        {
             ": the model sends nothing out of the session, so no behaviour sends it \
              (docs/adr/0190, D4)"
         }
@@ -2617,14 +2675,16 @@ enum RecordedJudge {
 }
 
 /// The verdict on `trace`, a run `decl` declares or an alteration of it,
-/// whose values `written` gives (and `config_text` the text of the
-/// configuration TLC reads it under), what was printed of it, and how it was
-/// judged; a refusal by Apalache alone is looked for about `hint`.
+/// whose values `written` gives and whose model's steps tell the calls
+/// `told` names (and `config_text` the text of the configuration TLC reads
+/// it under), what was printed of it, and how it was judged; a refusal by
+/// Apalache alone is looked for about `hint`.
 fn judge_recorded(
     checkers: Checkers<'_>,
     decl: &TraceDecl,
     config_text: &str,
     trace: &RunTrace,
+    told: ToldCalls,
     written: &Written,
     hint: Option<usize>,
 ) -> Result<(Judged, String, RecordedJudge), FormalError> {
@@ -2638,7 +2698,7 @@ fn judge_recorded(
             ))
         }
     };
-    let module_of = |module: &str| trace_module(module, trace, steps);
+    let module_of = |module: &str| trace_module(module, trace, steps, told);
     let judging = decl.judging(trace, &module_of);
     if past_tlc {
         let plan = AlonePlan {
@@ -2646,6 +2706,7 @@ fn judge_recorded(
             decl,
             trace,
             steps,
+            told,
             length: alone_length(trace),
         };
         let (_, read_config) = judging.read_by_apalache();
@@ -2682,10 +2743,18 @@ fn check_recorded(
     );
     let trace = RunTrace::from_json(&trace_text).map_err(|e| declaration(e.to_string()))?;
     let model = recorded_model(dir, &decl.module).map_err(declaration)?;
+    let told = ToldCalls::of(&model.types);
     let written = step_values(&model, &trace).map_err(declaration)?;
     if let (Some(part), Some(at)) = (&decl.without, decl.refused_at) {
-        let (verdict, output, _) =
-            judge_recorded(checkers, decl, &config_text, &trace, &written, Some(at))?;
+        let (verdict, output, _) = judge_recorded(
+            checkers,
+            decl,
+            &config_text,
+            &trace,
+            told,
+            &written,
+            Some(at),
+        )?;
         let named = |step: usize| step_named(&trace, step);
         let wrong = refused_as_declared(verdict, at, &named);
         let ok = format!("refused at {} without {part}, as declared", named(at));
@@ -2700,14 +2769,14 @@ fn check_recorded(
         return Ok(());
     }
     let (verdict, output, judge) =
-        judge_recorded(checkers, decl, &config_text, &trace, &written, None)?;
+        judge_recorded(checkers, decl, &config_text, &trace, told, &written, None)?;
     let mut shown_output = output.clone();
     let wrong = match (verdict, &judge) {
         (Judged::Accepted, RecordedJudge::Tlc) => {
             let Written::Values { steps, .. } = &written else {
                 unreachable!("TLC judges only a run whose values are written")
             };
-            let module_of = |module: &str| trace_module(module, &trace, steps);
+            let module_of = |module: &str| trace_module(module, &trace, steps, told);
             apalache_accepts(checkers, decl.judging(&trace, &module_of), &output)?.map(
                 |(why, printed)| {
                     shown_output = printed;
@@ -2770,6 +2839,7 @@ fn check_recorded(
             decl,
             &config_text,
             &altered_trace,
+            told,
             &written,
             Some(altered.step),
         )?;
@@ -2833,7 +2903,7 @@ fn check_observed(
                     run.observer,
                     decl.module,
                     named(at),
-                    sent_out(&run, at)
+                    sent_out(&run, at, &model.types)
                 )),
                 Judged::Violated { invariant, at } => Some(format!(
                     "what {} saw breaks {invariant} of {} at {}",
@@ -3342,7 +3412,7 @@ mod tests {
         }))
         .expect("a declaration");
         let values = values_of(&trace);
-        let written = |module: &str| trace_module(module, &trace, &values);
+        let written = |module: &str| trace_module(module, &trace, &values, ToldCalls::Host);
         let (carried, extra, config) =
             trace_run(decl.judging(&trace, &written), "M", "M.cfg", CONFIG);
         assert_eq!(carried, "M_OutsideTrace");
@@ -3517,7 +3587,7 @@ mod tests {
     #[test]
     fn a_trace_module_holds_each_step_as_appendix_d_holds_its_values() {
         let trace = RunTrace::from_json(RUN).expect("a run");
-        let module = trace_module("M", &trace, &values_of(&trace));
+        let module = trace_module("M", &trace, &values_of(&trace), ToldCalls::Host);
         assert!(module.starts_with("---- MODULE MTrace ----"), "{module}");
         assert!(module.contains("EXTENDS M\n"));
         assert!(module.contains(
@@ -3569,7 +3639,7 @@ mod tests {
             ]}"#,
         )
         .expect("a run");
-        let module = trace_module("M", &run, &values_of(&run));
+        let module = trace_module("M", &run, &values_of(&run), ToldCalls::Host);
         assert!(
             module
                 .contains(r#"[kind |-> "internal", event |-> Variant("Ev_request_2enew", UNIT),"#),
@@ -3591,7 +3661,7 @@ mod tests {
     #[test]
     fn a_step_is_held_to_the_calls_and_the_datamodel_it_says() {
         let trace = RunTrace::from_json(RUN).expect("a run");
-        let module = trace_module("M", &trace, &values_of(&trace));
+        let module = trace_module("M", &trace, &values_of(&trace), ToldCalls::Host);
         assert_eq!(
             module
                 .matches("       /\\ TraceSaid(told') = TraceTold(s)\n")
@@ -3617,6 +3687,51 @@ mod tests {
             ),
             "{module}"
         );
+        assert!(!module.contains("TraceHostCalls"), "{module}");
+    }
+
+    /// docs/adr/0214, D11: a run says the calls of the host a step made and
+    /// not the sends out of the session, so a step of a model that tells its
+    /// sends among its calls is held to the host's calls among them, in the
+    /// order told, and the sends are left out. Turns red if such a step is
+    /// held to every call it told, a send is kept among the host's calls, a
+    /// call of the host is dropped or the calls are reordered.
+    #[test]
+    fn a_step_of_a_model_that_sends_is_held_to_the_host_calls_it_told() {
+        let trace = RunTrace::from_json(RUN).expect("a run");
+        let module = trace_module("M", &trace, &values_of(&trace), ToldCalls::WithSends);
+        assert!(
+            module.contains(
+                "\\* @type: Seq($call) => Seq($call);\nTraceHostCalls(traceCalls) ==\n    LET \
+                 \\* @type: (Seq($call), $call) => Seq($call);\n        \
+                 TraceKeptHost(traceKept, traceCall) ==\n            IF VariantTag(traceCall) = \
+                 \"Send\" THEN traceKept ELSE Append(traceKept, traceCall)\n    IN \
+                 ApaFoldSeqLeft(TraceKeptHost, <<>>, traceCalls)\n"
+            ),
+            "{module}"
+        );
+        assert!(
+            module.contains(
+                "TraceData(s) ==\n    /\\ TraceHostCalls(told'.called) = s.called\n    /\\ \
+                 s.stated => datamodel' = s.datamodel\n"
+            ),
+            "{module}"
+        );
+        assert!(
+            module.find("TraceHostCalls(traceCalls) ==") < module.find("TraceData(s) =="),
+            "{module}"
+        );
+        let types = observed::ModelTypes {
+            call: snowcat::parse_type(&format!(
+                "{}(UNIT) | {}({{to: Str, via: Str, event: $event}})",
+                document_model::call_tag("log"),
+                document_model::SEND_TAG
+            ))
+            .expect("a type"),
+            event: Snowcat::Str,
+        };
+        assert_eq!(ToldCalls::of(&types), ToldCalls::WithSends);
+        assert_eq!(ToldCalls::of(&saved_model().types), ToldCalls::Host);
     }
 
     /// The types a saved model's tests give their datamodel, their events and
@@ -3681,7 +3796,7 @@ mod tests {
             steps[1].called,
             r#"<< Variant("Call_log", [line |-> << 97, 128512 >>]) >>"#
         );
-        let module = trace_module("M", &trace, &steps);
+        let module = trace_module("M", &trace, &steps, ToldCalls::Host);
         assert!(
             module
                 .contains("stated |-> TRUE, datamodel |-> [count |-> 3, big |-> 9007199254740993]"),
@@ -3784,7 +3899,7 @@ mod tests {
         );
         let trace = RunTrace::from_json(RUN).expect("a run");
         assert_eq!(alone_length(&trace), 3 + 2 + 1);
-        let module = trace_module_to("M", &trace, &values_of(&trace), 1);
+        let module = trace_module_to("M", &trace, &values_of(&trace), ToldCalls::Host, 1);
         assert!(module.contains("TraceStop == 1\n"), "{module}");
         assert!(
             module.contains(&format!("{WITHIN} == traceCursor <= TraceStop\n")),
@@ -3840,7 +3955,7 @@ mod tests {
         }))
         .expect("a declaration");
         let values = values_of(&trace);
-        let written = |module: &str| trace_module(module, &trace, &values);
+        let written = |module: &str| trace_module(module, &trace, &values, ToldCalls::Host);
         let symbolic = symbolic_run(decl.judging(&trace, &written), CONFIG);
         assert_eq!(symbolic.module, "MTrace");
         assert_eq!(symbolic.extra.len(), 1);
@@ -3896,7 +4011,7 @@ mod tests {
         }))
         .expect("a declaration");
         let values = values_of(&trace);
-        let written = |module: &str| trace_module(module, &trace, &values);
+        let written = |module: &str| trace_module(module, &trace, &values, ToldCalls::Host);
         let symbolic = symbolic_run(decl.judging(&trace, &written), CONFIG);
         let dir = fixture.dir.path();
         let (validated, steps) =
@@ -3995,7 +4110,7 @@ mod tests {
     #[test]
     fn every_operator_of_a_trace_module_that_takes_a_record_is_typed() {
         let trace = RunTrace::from_json(RUN).expect("a run");
-        let module = trace_module("M", &trace, &values_of(&trace));
+        let module = trace_module("M", &trace, &values_of(&trace), ToldCalls::Host);
         for typed in [
             format!("\\* @type: {STEP_TYPE} => {SAID_TYPE};\nTraceTold(s) =="),
             format!("\\* @type: {TOLD_TYPE} => {SAID_TYPE};\nTraceSaid(t) =="),
@@ -4200,7 +4315,7 @@ mod tests {
 
         let trace = RunTrace::from_json(RUN).expect("a run");
         let values = values_of(&trace);
-        let written = |module: &str| trace_module(module, &trace, &values);
+        let written = |module: &str| trace_module(module, &trace, &values, ToldCalls::Host);
         let mut decl: TraceDecl =
             serde_json::from_value(manifest["traces"][0].clone()).expect("a declaration");
         let waiting = decl.judging(&trace, &written).environment(&anytime);
@@ -4514,7 +4629,7 @@ mod tests {
         }))
         .expect("a declaration");
         let values = values_of(&trace);
-        let written = |module: &str| trace_module(module, &trace, &values);
+        let written = |module: &str| trace_module(module, &trace, &values, ToldCalls::Host);
         let (_, _, config) = trace_run(recorded.judging(&trace, &written), "M", "M.cfg", CONFIG);
         assert!(config.contains("\n    MaxOutside = 0\n"), "{config}");
     }
@@ -4599,8 +4714,9 @@ mod tests {
     }
 
     /// docs/adr/0190, D4: the model sends nothing out of its session. Turns
-    /// red if a send refused is reported without why, or another observation
-    /// with that reason.
+    /// red if a send refused is reported without why, another observation
+    /// with that reason, or a send refused by a model that tells its sends
+    /// (docs/adr/0214, D11) with it.
     #[test]
     fn a_send_refused_says_the_model_sends_nothing_out() {
         let run = ObservedRun::from_json(
@@ -4610,8 +4726,20 @@ mod tests {
             ]}"#,
         )
         .expect("an observed run");
-        assert!(sent_out(&run, 1).contains("sends nothing out of the session"));
-        assert_eq!(sent_out(&run, 0), "");
+        let host = observed::ModelTypes {
+            call: Snowcat::Str,
+            event: Snowcat::Str,
+        };
+        assert!(sent_out(&run, 1, &host).contains("sends nothing out of the session"));
+        assert_eq!(sent_out(&run, 0, &host), "");
+        let sending = observed::ModelTypes {
+            call: Snowcat::Variants(vec![(
+                document_model::SEND_TAG.to_string(),
+                Snowcat::Record(vec![("event".to_string(), Snowcat::Str)]),
+            )]),
+            event: Snowcat::Str,
+        };
+        assert_eq!(sent_out(&run, 1, &sending), "");
     }
 
     /// The checkers of a judgement as a test names them: no run is made of
@@ -4660,7 +4788,7 @@ mod tests {
         let altered = altered_run(RUN, &alteration).expect("an altered run");
         let keys = |trace: &RunTrace, config_text: &str, steps: usize| {
             let values = values_of(trace);
-            let written = |module: &str| trace_module(module, trace, &values);
+            let written = |module: &str| trace_module(module, trace, &values, ToldCalls::Host);
             let judging = decl.judging(trace, &written);
             (
                 tlc_asked(checkers, judging, config_text, TlcKey::of),

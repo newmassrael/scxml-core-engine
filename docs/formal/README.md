@@ -331,8 +331,9 @@ that says it: `E` with the entry's data on the internal queue, as a `<raise>` pu
 by the processor `sce:journal`, which a condition reads as `sent('sce:journal', 'E')`; the entry's valid time and
 revision are no part of the event and are not modelled. A machine that follows a journal takes each entry as an
 event from outside like any other, under the names its exploration gives. A scenario leaves the sends
-out (it says the calls of the host a lane's run makes), and a model that tells sends has no recorded or observed run
-judged against it yet (`sce-codegen formal traces` refuses it by name). The fixture's `sends_desk.scxml` asks a ledger
+out (it says the calls of the host a lane's run makes). A recorded run of a model that tells sends is held to the
+calls of the host among what each step told, in the order told (`TraceHostCalls`), and an observed run's `send` to
+the next output of the step, as a call is (ADR 0214 D11). The fixture's `sends_desk.scxml` asks a ledger
 to reserve a seat, says the answer into its journal and hands it on to a clerk: SENDS-1 and SENDS-2 read what it
 sent, SENDS-3 the fact it said against the value it then publishes, the variant built with `silent-request` breaks
 SENDS-1, and judged with no answer explored its verdict names the answer as a bound, beside the fact itself, which
@@ -818,12 +819,14 @@ chart's boundary, the events it received, the calls of its host it made (an `<sc
 out, each perhaps at a time. The judge writes a module (`sce-build/src/formal/observed.rs`) whose cursor moves only on
 what can be seen: a step of the interpreter is hidden but for its calls (`told.called`), which are shown one at a time
 before anything else happens, each the observation at the cursor; an event from outside is the receive at the cursor;
-a delayed send that comes due is hidden. TLC chooses the hidden steps, which the model's finite state space bounds, and
+a delayed send that comes due is hidden but for an output it tells. TLC chooses the hidden steps, which the model's finite state space bounds, and
 accepts the run where a behaviour reaches past its last observation, or names the first observation none makes; a run
 TLC accepts is asked of Apalache as a recorded one is. An observation is compared with the model's value, written from
 it by the types the model's flat module gives its calls and events (`@typeAlias: call`, `@typeAlias: event`); a call
-or an event the model does not have is refused at its observation, and a send always is, since the model sends nothing
-out of its session. The judge gives `MaxOutside` the number of the run's receives. A call's `result`, which no
+or an event the model does not have is refused at its observation. A send seen is the next of the outputs the step
+told among its calls (`Send`), read by the event it carries with its data, the observed run naming no destination,
+where the model tells its sends out of the session (ADR 0214 D11); of a model that tells none it is refused, since
+that model sends nothing out of its session. The judge gives `MaxOutside` the number of the run's receives. A call's `result`, which no
 behaviour says, and a time under a configuration that gives the model no clock (`DelayUnit`) are refused as
 `formal/declaration`; under one that does, the module is the document's timed module, and an observation's time is
 taken at the tick it falls in. Every kind of observation a run holds has an altered run, refused at the observation

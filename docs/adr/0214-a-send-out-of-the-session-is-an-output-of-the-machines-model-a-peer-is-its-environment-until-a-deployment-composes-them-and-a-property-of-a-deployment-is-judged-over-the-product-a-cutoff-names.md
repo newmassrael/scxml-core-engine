@@ -524,12 +524,15 @@ A lane's trace port writes the calls of the host a step made and not the sends t
 verdict writes says what a lane's run says, so it says the host calls among `told.called` and leaves the sends
 out; every lane replays it as before.
 
-The judges of runs are held to the same rule and are not built for such a model yet (order step 4). The judge of a
-run trace is to compare a step's `called` with the host calls among `told.called`. A run seen from outside does
-see sends (ADR 0190, D1), and its `send` observation is to be held to the next output of the step as a `call` is,
-matched by its event and data, the observed run format carrying no destination. Until then a model whose `$call`
-has the alternative `Send` is refused by name by both (`sce-codegen formal traces`), where the model's types are
-read: a run held to calls it does not say would be refused step by step for the wrong reason.
+The judges of runs are held to the same rule (order step 4). The judge of a run trace compares a step's `called`
+with the host calls among `told.called`, in the order told (`TraceHostCalls`, a fold that drops each `Send`); a
+model whose `$call` has no `Send` is held to `told.called` whole, as before. A run seen from outside does see
+sends (ADR 0190, D1), and its `send` observation is held to the next output of the step as a `call` is: shown
+from the same list of what the step told, one at a time, a `Send` whose event, with its data, is the event seen.
+The observed run format carries no destination, so the destination is not judged there; it is the model's, and
+a property reads it (D4). A delayed send that comes due is hidden as before, but for the output it tells (D2),
+which waits to be shown as a step's do. A `send` observation of a model that tells no send is still no behaviour
+of it, refused at that observation with why (ADR 0190, D4).
 
 ## Consequences
 
@@ -542,8 +545,9 @@ read: a run held to calls it does not say would be refused step by step for the 
   empty slot of its delayed sends, so every committed generated model is written again with it, and a properties
   module of a machine that sends out of its session observes a send that comes due at rest (D4).
 - A verdict of a machine that makes an output may name one more bound. The fixtures that make none read as before.
-- A model that tells sends has no run judged against it until order step 4. No committed declaration of runs names
-  such a model, since no such document had a model before this record.
+- A model that tells sends has its runs judged (order step 4): a recorded run by the host calls among what each
+  step told, an observed run's sends by the outputs. No committed declaration of runs names such a model yet,
+  since no such document had a model before this record.
 - A properties and an exploration document have two subjects. A reader that knows only `<sce:machine>` finds no
   `machine` in a document of a deployment (the field is absent from the AST, and `deployment` stands beside it),
   and the judges of one machine (`formal properties` given one, `formal paths`) refuse such a document by name.
@@ -576,7 +580,7 @@ read: a run held to calls it does not say would be refused step by step for the 
    bound, the observation's `sent` and `sent()`. *(landed with it)*
 3. D5: the journal send. *(landed with it)*
 4. D11's judges of runs: a recorded run's `called` held to the host calls among `told.called`, and an observed
-   `send` held to the next output. Until it lands a run of a model that sends is refused by name.
+   `send` held to the next output, the outputs a delayed send tells when it comes due among them. *(landed)*
 5. D6 to D8, route (b): the product of a deployment's machines, its two documents and their judge, for
    `<sce:always>`. *(landed with it)* Then route (a)'s discharge: a judge that reads each machine's properties
    and the discharges the deployment's properties name, and checks that the sender's guarantee implies the
