@@ -1001,9 +1001,9 @@ Sequential procedure with branching, retry, and error handling.
 ```cpp
 // securityAccess_sm.h — invocable as child state machine
 class SecurityAccessSM : public SCE::StateMachine {
-    uint32_t ecuAddr_;
-    std::vector<uint8_t> seed_;
-    int retryCount_ = 0;
+    uint32_t v_ecu_addr;
+    std::vector<uint8_t> v_seed;
+    int v_retry_count = 0;
     static constexpr int MAX_RETRIES = 3;
 
     void onEvent(const Event& e) override {

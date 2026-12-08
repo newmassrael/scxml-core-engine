@@ -5,8 +5,9 @@
 // assigns and done data), written for Swift: a `final class` that adopts the runtime's
 // `ProcedureStateMachine`, with the states and events as enumerations nested in it. What the
 // class cannot spell is refused by name and not written as something else: an import of a kind
-// that holds state, a state or an event Swift reserves, two names that would be one case, and a
-// variable named for a member the class already has.
+// that holds state, a state or an event Swift reserves and two names that would be one case. A
+// variable or a helper is a property under the variables' prefix (docs/adr/0213, D10), so one
+// named for a member the class already has is a property of its own.
 
 use std::path::{Path, PathBuf};
 
@@ -125,15 +126,15 @@ fn an_address_is_sent_as_decimal_text_or_as_written() {
     let code = swift_of("tests/forge/resources/procedure_address_forms.scxml")
         .expect("a procedure is written");
     assert!(
-        code.contains("addr: String(ecuAddr)"),
+        code.contains("addr: String(vEcuAddr)"),
         "an unsigned integer: {code}"
     );
     assert!(
-        code.contains("addr: String(offset)"),
+        code.contains("addr: String(vOffset)"),
         "a signed integer: {code}"
     );
     assert!(
-        code.contains("addr: gateway)"),
+        code.contains("addr: vGateway)"),
         "a string needs no conversion: {code}"
     );
 }
@@ -143,7 +144,7 @@ fn a_helper_is_a_closure_that_stops_until_the_host_sets_it() {
     let code = swift_of("tests/forge/resources/procedure_security_access.scxml")
         .expect("a procedure is written");
     assert!(
-        code.contains("private var computeKey: ([UInt8]) -> [UInt8] = { _ in fatalError(\"helper 'computeKey' not set"),
+        code.contains("private var vComputeKey: ([UInt8]) -> [UInt8] = { _ in fatalError(\"helper 'computeKey' not set"),
         "{code}"
     );
     assert!(
@@ -157,7 +158,7 @@ fn a_bytes_value_past_the_cap_of_its_variable_raises_an_error_and_is_not_stored(
     let code = swift_of("tests/forge/resources/procedure_security_access.scxml")
         .expect("a procedure is written");
     assert!(
-        code.contains("if sceValue.count > 64 {\n                        return .errorExecution\n                    }\n                    seed = sceValue"),
+        code.contains("if sceValue.count > 64 {\n                        return .errorExecution\n                    }\n                    vSeed = sceValue"),
         "{code}"
     );
 }
@@ -193,7 +194,7 @@ fn a_codec_is_a_value_the_class_holds_and_asks_for_the_bytes_it_writes() {
 fn a_field_of_a_held_codec_is_set_as_a_member_of_the_class_is() {
     let code = swift_of("tests/forge/resources/crossfile_procedure_codec_mutate.scxml")
         .expect("a procedure that sets a field of a codec is written");
-    assert!(code.contains("frame.msgId = msgId"), "{code}");
+    assert!(code.contains("frame.msgId = vMsgId"), "{code}");
 }
 
 #[test]
@@ -204,7 +205,7 @@ fn a_filter_is_a_property_of_the_class_built_with_it_and_called_by_its_alias() {
         code.contains("\n    private let smoother = FilterLowPass()\n"),
         "{code}"
     );
-    assert!(code.contains("smoother.update(rawSample)"), "{code}");
+    assert!(code.contains("smoother.update(vRawSample)"), "{code}");
 }
 
 #[test]
@@ -263,16 +264,34 @@ fn an_event_that_is_the_case_of_no_event_is_refused() {
     );
 }
 
+/// Turns red where a variable is a property under its own name again, which declares
+/// `doneData` twice.
 #[test]
-fn a_variable_named_for_a_member_of_the_class_is_refused() {
-    let refusal = swift_of_procedure(
+fn a_variable_named_for_a_member_of_the_class_is_a_property_of_its_own() {
+    let code = swift_of_procedure(
         r#"<data id="doneData" sce:type="int32" sce:direction="in"/>"#,
+        "wait",
+        r#"<state id="wait"><transition cond="doneData &gt; 0" target="done"/></state><final id="done"/>"#,
+    )
+    .expect("a variable is held under the variables' prefix");
+    assert!(code.contains("    private var vDoneData: "), "{code}");
+    assert!(
+        code.contains("    public var doneData: [String: String] = [:]\n"),
+        "{code}"
+    );
+    assert!(code.contains("public func setDoneData(_ value: "), "{code}");
+    assert!(code.contains("if vDoneData > 0 {"), "{code}");
+    assert!(code.contains("sceMachine.setDoneData(vDoneData)"), "{code}");
+}
+
+/// Turns red where two variables that would share a property and a setter reach the template.
+#[test]
+fn two_variables_that_would_share_a_setter_are_refused_when_the_document_is_validated() {
+    let refusal = swift_of_procedure(
+        r#"<data id="x1" sce:type="int32" sce:direction="in"/><data id="x_1" sce:type="int32" sce:direction="in"/>"#,
         "wait",
         r#"<state id="wait"><transition target="done"/></state><final id="done"/>"#,
     )
-    .expect_err("a property is declared once");
-    assert!(
-        refusal.contains("the name of a member the class has"),
-        "{refusal}"
-    );
+    .expect_err("one property, two variables");
+    assert!(refusal.contains("FoldedCodeIdentifier"), "{refusal}");
 }

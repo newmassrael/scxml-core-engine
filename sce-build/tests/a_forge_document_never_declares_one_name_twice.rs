@@ -265,8 +265,9 @@ const CASES: &[Pair] = &[
         document: algorithm_with_consts,
         noun: "const",
     },
-    // A procedure's datum and its helper are one `self._seed_key` in Python,
-    // one field in Rust and one member in C11: the helper replaced the datum.
+    // A procedure's datum and its helper are one `v_seed_key`, the member of
+    // every snake_case backend, and one parameter `seed_key` of Python's
+    // `execute`: the helper replaced the datum.
     Pair {
         scope: "procedure-member",
         first: "seedKey",

@@ -352,16 +352,16 @@ pub const SCOPES: &[Scope] = &[
             cases: [U, U, U, U, U, U, N],
         }],
     },
-    // A procedure keeps its data and its helpers as members of one record: a
-    // field in Rust and C11, `self._<name>` in Python. They share that
-    // namespace whatever a datum's direction, and an input and a helper are
-    // also two parameters of the generated `execute`. `seedKey` and `seed_key`
-    // are one Python attribute, so the helper replaced the datum and the call
-    // `seed_key(seedKey)` called the helper with itself. C++, Go and Kotlin
-    // write both as written, and two names that differ are two members there.
-    // Rust holds both as `v_<snake_case name>` (docs/adr/0213), the same fold
-    // behind a prefix the measurement cannot see, so nothing is claimed for
-    // it; the refusal is for every backend all the same.
+    // A procedure keeps its data and its helpers as members of one record,
+    // whatever a datum's direction, and an input and a helper are also two
+    // parameters of the generated `execute`. Python names those parameters in
+    // snake_case, where a caller may write them, so `seedKey` and `seed_key`
+    // are one parameter there. The member itself is held under the variables'
+    // prefix on every backend (`v_<snake_case name>`, `v<PascalCase name>`:
+    // docs/adr/0213, D10), a fold behind a prefix the measurement cannot see,
+    // so nothing is claimed for it here; the refusal is for every backend all
+    // the same, and two names a PascalCase member would join are refused by
+    // `crate::name_folds`, which holds a procedure's members as one kind.
     Scope {
         id: "procedure-member",
         slots: &[
@@ -370,14 +370,14 @@ pub const SCOPES: &[Scope] = &[
                 rows: &[DATA_ID],
                 kinds: &["procedure"],
                 direction: None,
-                cases: [N, N, N, N, S, S, N],
+                cases: [N, N, N, N, S, N, N],
             },
             Slot {
                 noun: "helper",
                 rows: HELPER_ROWS,
                 kinds: &["procedure"],
                 direction: None,
-                cases: [N, N, N, N, S, S, N],
+                cases: [N, N, N, N, S, N, N],
             },
         ],
     },

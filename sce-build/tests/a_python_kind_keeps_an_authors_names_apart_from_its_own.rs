@@ -73,8 +73,10 @@ const LOCAL_KINDS: &[&str] = &[
 
 /// Every kind this oracle runs. A procedure and a timer are classes: an
 /// author's names are attributes and methods of them, and parameters of the
-/// procedure's `execute(…)` wrapper, which is a different set of names to meet
-/// (`PYTHON_PROCEDURE_MEMBERS`, `PYTHON_PROCEDURE_WRAPPER_NAMES`).
+/// procedure's `execute(…)` wrapper, which is a different set of names to meet:
+/// a procedure's attribute is held under the variables' prefix (`self.v_<name>`,
+/// docs/adr/0213), and a parameter is shifted off
+/// `PYTHON_PROCEDURE_WRAPPER_NAMES`.
 const KINDS: &[&str] = &[
     "algorithm",
     "condition",
@@ -329,9 +331,10 @@ fn the_names_generated_python_of_the_kinds_reaches_for_are_all_escaped() {
 
 /// What a generated procedure class and its `execute(…)` wrapper keep for
 /// themselves, read off the committed output and the runtime base class: the
-/// members the class and its base own (the methods the template defines and the
-/// attributes the base sets, without their leading `_`), the names the wrapper
-/// binds besides its author's parameters, and the public setters of the base.
+/// members the class and its base own (the methods the template and the base
+/// define and the attributes the base sets, as they are stored), the names the
+/// wrapper binds besides its author's parameters, and the public setters of
+/// the base.
 const DERIVE_PROCEDURE: &str = r#"
 import ast, glob, json, re, sys
 
@@ -344,12 +347,11 @@ for cls in [n for n in ast.walk(base) if isinstance(n, ast.ClassDef) and n.name 
         if isinstance(node, ast.FunctionDef):
             if node.name.startswith("set_"):
                 setters.add(node.name[len("set_"):])
-            elif node.name.startswith("_") and not node.name.startswith("__"):
-                members.add(node.name.lstrip("_"))
+            if not node.name.startswith("__"):
+                members.add(node.name)
         elif (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
-              and node.value.id == "self" and node.attr.startswith("_")
-              and not node.attr.startswith("__")):
-            members.add(node.attr.lstrip("_"))
+              and node.value.id == "self" and not node.attr.startswith("__")):
+            members.add(node.attr)
 
 procedures = 0
 for path in sorted(glob.glob(sys.argv[1] + "/*.py")):
@@ -360,8 +362,8 @@ for path in sorted(glob.glob(sys.argv[1] + "/*.py")):
     tree = ast.parse(text)
     for cls in [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name not in ("State", "Event")]:
         for node in cls.body:
-            if isinstance(node, ast.FunctionDef) and node.name.startswith("_") and not node.name.startswith("__"):
-                members.add(node.name.lstrip("_"))
+            if isinstance(node, ast.FunctionDef) and not node.name.startswith("__"):
+                members.add(node.name)
     for fn in [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "execute"]:
         wrapper.add(fn.args.args[0].arg)
         for node in ast.walk(fn):
@@ -373,9 +375,11 @@ print(json.dumps({"procedures": procedures, "members": sorted(members),
 "#;
 
 /// The names a procedure class and its wrapper keep for themselves are the ones
-/// the output shows. A template that adds a method, or a base class that gains
-/// a member or a setter, fails here with the name, and the behavioural test
-/// below runs each as the author's name.
+/// the output shows. None of the class's or its base's is in the prefix an
+/// author's datum or helper is stored under (`self.v_<name>`), so no author's
+/// name is a member the class owns; a template that binds one more name in the
+/// wrapper, or a base class that gains a setter, fails here with the name, and
+/// the behavioural test below runs each as the author's name.
 #[test]
 fn the_names_a_generated_procedure_keeps_for_itself_are_the_ones_its_output_shows() {
     if !require_python() {
@@ -410,10 +414,26 @@ fn the_names_a_generated_procedure_keeps_for_itself_are_the_ones_its_output_show
     );
     let listed =
         |names: &[&str]| -> BTreeSet<String> { names.iter().map(|s| s.to_string()).collect() };
-    assert_eq!(
-        names("members"),
-        listed(sce_build::forge::generator::PYTHON_PROCEDURE_MEMBERS),
-        "PYTHON_PROCEDURE_MEMBERS is not what a generated procedure class and its base own"
+    let members = names("members");
+    for own in [
+        "_service_handler",
+        "_done_data",
+        "_is_final",
+        "run_to_completion",
+    ] {
+        assert!(
+            members.contains(own),
+            "`{own}` was not read off the procedure class and its base: {members:?}"
+        );
+    }
+    let held: Vec<&String> = members
+        .iter()
+        .filter(|name| name.starts_with("v_"))
+        .collect();
+    assert!(
+        held.is_empty(),
+        "a generated procedure class or its base names {held:?} in the prefix an author's \
+         data and helpers are stored under"
     );
     assert_eq!(
         names("wrapper"),
@@ -1061,9 +1081,9 @@ fn an_authors_name_never_decides_what_the_generated_python_of_a_kind_does() {
 /// A procedure input or helper called `service_handler` is refused, in the
 /// document, with the reason: its public setter would be `set_service_handler`,
 /// which the procedure base class defines and the generated wrapper calls to
-/// hand the service handler over. Every other name that meets the class's own
-/// members is stored under a shifted spelling and needs no refusal, and the
-/// behavioural test above runs them.
+/// hand the service handler over. Every other name is stored under the
+/// variables' prefix, which no member of the class is in, and needs no refusal,
+/// and the behavioural test above runs them.
 #[test]
 fn an_input_or_helper_named_for_an_inherited_setter_is_refused_with_the_reason() {
     use sce_build::forge::diagnostic::ToDiagnostics;

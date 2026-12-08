@@ -47,12 +47,19 @@ enum class Event {
 
 // ── Generated procedure state machine ───────────────────────────
 
+{# What the document names (a datum, a helper) is held as `v<PascalCase name>`,
+   the property a statechart's variable is held as; the members the class and
+   its base name themselves (`serviceHandler`, `doneData`, `pendingEventData`)
+   are never spelled so (docs/adr/0213, D1 and D5). The setter keeps the
+   author's name, which is what a host calls, and so does the parameter of
+   `execute`, which a caller may name: one that is `handler` or `sm`, the two
+   names the wrapper binds itself, takes one more `_`. #}
 class {{ class_name }} : ProcedureStateMachine<State, Event>() {
 {% for f in input_fields %}
-    private var {{ f.id }}: {{ f.kt_type }} = {{ f.default_value }}
+    private var {{ f.member }}: {{ f.kt_type }} = {{ f.default_value }}
 {% endfor %}
 {% for f in internal_fields %}
-    private var {{ f.id }}: {{ f.kt_type }} = {{ f.default_value }}
+    private var {{ f.member }}: {{ f.kt_type }} = {{ f.default_value }}
 {% endfor %}
 {% if has_imports %}
 
@@ -65,19 +72,19 @@ class {{ class_name }} : ProcedureStateMachine<State, Event>() {
 
     // <sce:helper> DI closures
 {% for h in helper_fields %}
-    private var {{ h.id }}: {{ h.function_type }} = {{ h.default_impl }}
+    private var {{ h.member }}: {{ h.function_type }} = {{ h.default_impl }}
 {% endfor %}
 {% endif %}
 
 {% for h in helper_fields %}
     fun set{{ h.setter_name }}(fn: {{ h.function_type }}) {
-        this.{{ h.id }} = fn
+        this.{{ h.member }} = fn
     }
 
 {% endfor %}
 {% for f in input_fields %}
     fun set{{ f.setter_name }}(value: {{ f.kt_type }}) {
-        this.{{ f.id }} = value
+        this.{{ f.member }} = value
     }
 
 {% endfor %}
@@ -203,16 +210,16 @@ class {{ class_name }} : ProcedureStateMachine<State, Event>() {
 
 fun execute(
     handler: ProcedureServiceHandler{% for h in helper_fields %},
-    {{ h.id }}: {{ h.function_type }}{% endfor %}{% for f in input_fields %},
-    {{ f.id }}: {{ f.kt_type }}{% endfor %}
+    {{ h.param }}: {{ h.function_type }}{% endfor %}{% for f in input_fields %},
+    {{ f.param }}: {{ f.kt_type }}{% endfor %}
 ): ProcedureRunResult {
     val sm = {{ class_name }}()
     sm.setServiceHandler(handler)
 {% for h in helper_fields %}
-    sm.set{{ h.setter_name }}({{ h.id }})
+    sm.set{{ h.setter_name }}({{ h.param }})
 {% endfor %}
 {% for f in input_fields %}
-    sm.set{{ f.setter_name }}({{ f.id }})
+    sm.set{{ f.setter_name }}({{ f.param }})
 {% endfor %}
     return sm.runToCompletion()
 }

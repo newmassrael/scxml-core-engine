@@ -41443,7 +41443,7 @@ fn render_procedure_cpp(
         .iter()
         .map(|f| {
             serde_json::json!({
-                "id": f.id,
+                "member": procedure_member(&f.id, crate::generator::Language::Cpp),
                 "cpp_type": l.type_name(&f.sce_type),
                 "cpp_param_type": l.param_type(&f.sce_type),
                 "setter_name": filters::to_pascal_case(f.id.clone()),
@@ -41491,8 +41491,9 @@ fn render_procedure_cpp(
                 setter_name,
             );
             serde_json::json!({
-                "id": h.name,                                     // user-visible name
-                "member_name": format!("{}_", h.name),            // trailing-underscore member
+                // The name its author gave it, for the comment on its setter.
+                "id": h.name,
+                "member": procedure_member(&h.name, crate::generator::Language::Cpp),
                 "setter_name": setter_name,
                 "function_type": function_type,
                 "default_impl": default_impl,
@@ -41529,7 +41530,7 @@ fn render_procedure_cpp(
                 })
                 .transpose()?;
             Ok(serde_json::json!({
-                "id": f.id,
+                "member": procedure_member(&f.id, crate::generator::Language::Cpp),
                 "cpp_type": l.type_name(&f.sce_type),
                 "default_value": default_val,
             }))
@@ -41539,17 +41540,20 @@ fn render_procedure_cpp(
     // Initial state
     let initial_state = filters::to_pascal_case(m.initial.clone());
 
-    // Build variable name list for expression rewriting (input + internal names)
-    let var_name_strings: Vec<String> = m
+    // Pre-build rename maps once (CR#4: avoid per-expression HashMap rebuild):
+    // a datum and a helper are read as the member that holds them
+    // ([`procedure_member`]).
+    let mut owned_rename_map: std::collections::HashMap<&str, String> = m
         .inputs
         .iter()
         .chain(m.internals.iter())
-        .map(|f| f.id.clone())
+        .map(|f| {
+            (
+                f.id.as_str(),
+                procedure_member(&f.id, crate::generator::Language::Cpp),
+            )
+        })
         .collect();
-    let var_names: Vec<&str> = var_name_strings.iter().map(|s| s.as_str()).collect();
-
-    // Pre-build rename maps once (CR#4: avoid per-expression HashMap rebuild)
-    let mut owned_rename_map = build_rename_map(&var_names);
     // Add import alias renames: `frame` → `frame_` for C++ member access
     for imp in imports {
         if imp.is_stateful {
@@ -41569,13 +41573,11 @@ fn render_procedure_cpp(
     for (k, v) in &cpp_field_renames {
         owned_rename_map.insert(k.as_str(), v.clone());
     }
-    let cpp_helper_rename_pairs: Vec<(String, String)> = m
-        .helpers
-        .iter()
-        .map(|h| (h.name.clone(), format!("{}_", h.name)))
-        .collect();
-    for (k, v) in &cpp_helper_rename_pairs {
-        owned_rename_map.insert(k.as_str(), v.clone());
+    for h in &m.helpers {
+        owned_rename_map.insert(
+            h.name.as_str(),
+            procedure_member(&h.name, crate::generator::Language::Cpp),
+        );
     }
     let rename_map: std::collections::HashMap<&str, &str> = owned_rename_map
         .iter()
@@ -41717,41 +41719,45 @@ fn render_procedure_c(
         })
         .collect();
 
-    // Input parameters: snake_case ids in C, native types through `l`.
-    let input_fields: Vec<serde_json::Value> = m
+    // Input parameters: each under the spelling a datum is held by
+    // ([`procedure_member`]), so that none is a local the function declares
+    // for itself (`current`); native types through `l`.
+    let members: Vec<String> = m
         .inputs
         .iter()
-        .map(|f| {
+        .map(|f| procedure_member(&f.id, crate::generator::Language::C11))
+        .collect();
+    let c_params: Vec<String> = m
+        .inputs
+        .iter()
+        .zip(&members)
+        .map(|(f, member)| c_declaration(&l.param_type(&f.sce_type), member))
+        .collect();
+    let input_fields: Vec<serde_json::Value> = members
+        .iter()
+        .zip(&c_params)
+        .map(|(member, c_param)| {
             serde_json::json!({
-                "id": filters::to_snake_case(f.id.clone()),
-                "c_param": c_declaration(
-                    &l.param_type(&f.sce_type),
-                    &filters::to_snake_case(f.id.clone()),
-                ),
+                "member": member,
+                "c_param": c_param,
             })
         })
         .collect();
-    let params = if input_fields.is_empty() {
+    let params = if c_params.is_empty() {
         "void".to_string()
     } else {
-        l.param_str(&m.inputs)
+        c_params.join(", ")
     };
 
-    // Build identifier rename map: SCXML source ids → snake_case parameter
-    // names so the typed expression pipeline emits matching C identifiers.
-    let var_name_strings: Vec<String> = m.inputs.iter().map(|f| f.id.clone()).collect();
-    let snake_owned: Vec<String> = m
+    // Build identifier rename map: SCXML source ids → the parameter each is
+    // declared as, so the typed expression pipeline emits matching C
+    // identifiers.
+    let rename_map: std::collections::HashMap<&str, &str> = m
         .inputs
         .iter()
-        .map(|f| filters::to_snake_case(f.id.clone()))
+        .zip(&members)
+        .map(|(f, member)| (f.id.as_str(), member.as_str()))
         .collect();
-    let mut owned_rename: std::collections::HashMap<&str, String> =
-        std::collections::HashMap::new();
-    for (raw, snk) in var_name_strings.iter().zip(snake_owned.iter()) {
-        owned_rename.insert(raw.as_str(), snk.clone());
-    }
-    let rename_map: std::collections::HashMap<&str, &str> =
-        owned_rename.iter().map(|(k, v)| (*k, v.as_str())).collect();
 
     let procedure_type_ctx = crate::forge::type_ctx::procedure(m, imports);
 
@@ -41912,28 +41918,49 @@ fn render_procedure_c_l2(
     let event_fail = format!("{}_EVENT_FAIL", upper);
     let event_error_execution = format!("{}_EVENT_ERROR_EXECUTION", upper);
 
-    // Input + internal fields.
+    // Input + internal fields, each a member of the state struct under the
+    // spelling a datum is held by ([`procedure_member`]); an input is a
+    // parameter of `execute` under the same spelling.
     let input_fields: Vec<serde_json::Value> = m
         .inputs
         .iter()
         .map(|f| {
+            let member = procedure_member(&f.id, crate::generator::Language::C11);
             serde_json::json!({
-                "id": filters::to_snake_case(f.id.clone()),
                 "c_type": c_l2_type(&l, &f.sce_type),
-                "c_param": c_declaration(
-                    &c_l2_param_type(&l, &f.sce_type),
-                    &filters::to_snake_case(f.id.clone()),
-                ),
+                "c_param": c_declaration(&c_l2_param_type(&l, &f.sce_type), &member),
+                "member": member,
             })
         })
         .collect();
     let procedure_type_ctx = crate::forge::type_ctx::procedure(m, imports);
-    let empty_renames = std::collections::HashMap::new();
+    // An initial value is assigned in the execute function after the inputs
+    // and the helpers are stored and after each internal before it, so it
+    // reads them where they are stored: the state the function declares.
+    let initial_value_members: Vec<(&str, String)> = m
+        .inputs
+        .iter()
+        .chain(m.internals.iter())
+        .map(|f| f.id.as_str())
+        .chain(m.helpers.iter().map(|h| h.name.as_str()))
+        .map(|name| {
+            (
+                name,
+                format!(
+                    "_st.{}",
+                    procedure_member(name, crate::generator::Language::C11)
+                ),
+            )
+        })
+        .collect();
+    let initial_value_renames: std::collections::HashMap<&str, &str> = initial_value_members
+        .iter()
+        .map(|(name, member)| (*name, member.as_str()))
+        .collect();
     let internal_fields: Vec<serde_json::Value> = m
         .internals
         .iter()
         .map(|f| -> Result<serde_json::Value, ForgeError> {
-            let id_snake = filters::to_snake_case(f.id.clone());
             let default = f
                 .expr
                 .as_ref()
@@ -41943,13 +41970,13 @@ fn render_procedure_c_l2(
                         f.expr_site(e),
                         ExprTarget::C,
                         &procedure_type_ctx,
-                        &empty_renames,
+                        &initial_value_renames,
                         expr::Expected::Slot(inferred),
                     )
                 })
                 .transpose()?;
             Ok(serde_json::json!({
-                "id": id_snake,
+                "member": procedure_member(&f.id, crate::generator::Language::C11),
                 "c_type": c_l2_type(&l, &f.sce_type),
                 "default_value": default,
             }))
@@ -41959,7 +41986,7 @@ fn render_procedure_c_l2(
     // Helper closures: function pointer with by-value args, no
     // user_data slot. By-value matches the call-site shape (the
     // expression pipeline renames `computeKey(seed)` →
-    // `_st->compute_key(_st->seed)` without inserting a `&` or extra
+    // `_st->v_compute_key(_st->v_seed)` without inserting a `&` or extra
     // arg), at the cost of one 256-byte struct copy per invocation.
     // Helpers are not on a hot path; the Forge profile does not
     // warrant a pointer-based shape that would require expression-
@@ -41973,7 +42000,9 @@ fn render_procedure_c_l2(
             let ret = c_l2_type(&l, &h.returns);
             let params: Vec<String> = h.args.iter().map(|t| c_l2_type(&l, t)).collect();
             serde_json::json!({
-                "id": filters::to_snake_case(h.name.clone()),
+                // The name its author gave it, for the comment on its member.
+                "id": h.name,
+                "member": procedure_member(&h.name, crate::generator::Language::C11),
                 "return_type": ret,
                 "params_type": params.join(", "),
             })
@@ -41981,37 +42010,29 @@ fn render_procedure_c_l2(
         .collect();
 
     // Identifier rename map for expressions: source ids → C state struct
-    // member access. e.g. `seed` → `_st->seed`, `retryCount` →
-    // `_st->retry_count`.
-    let var_name_strings: Vec<String> = m
-        .inputs
-        .iter()
-        .chain(m.internals.iter())
-        .map(|f| f.id.clone())
-        .collect();
+    // member access. e.g. `seed` → `_st->v_seed`, `retryCount` →
+    // `_st->v_retry_count`.
     let mut owned_rename: std::collections::HashMap<&str, String> =
         std::collections::HashMap::new();
-    for raw in &var_name_strings {
+    for f in m.inputs.iter().chain(m.internals.iter()) {
         owned_rename.insert(
-            raw.as_str(),
-            format!("_st->{}", filters::to_snake_case(raw.clone())),
+            f.id.as_str(),
+            format!(
+                "_st->{}",
+                procedure_member(&f.id, crate::generator::Language::C11)
+            ),
         );
     }
     // Helper invocations: `computeKey(seed)` → call through the
-    // function pointer with the user_data slot appended.
-    let helper_call_pairs: Vec<(String, String)> = m
-        .helpers
-        .iter()
-        .map(|h| {
-            let id_snake = filters::to_snake_case(h.name.clone());
-            (
-                h.name.clone(),
-                format!("_st->{id_snake}", id_snake = id_snake),
-            )
-        })
-        .collect();
-    for (k, v) in &helper_call_pairs {
-        owned_rename.insert(k.as_str(), v.clone());
+    // function pointer the state struct holds.
+    for h in &m.helpers {
+        owned_rename.insert(
+            h.name.as_str(),
+            format!(
+                "_st->{}",
+                procedure_member(&h.name, crate::generator::Language::C11)
+            ),
+        );
     }
     // Cross-file stateful-import field renames: `frame.msgId` →
     // `_st->frame_.msg_id`. The matching method-call rewrite (e.g.
@@ -42362,15 +42383,6 @@ fn c_l2_param_type(l: &LangCtx, ty: &SceType) -> String {
         SceType::String => "const char *".to_string(),
         _ => l.param_type(ty),
     }
-}
-
-/// Build a rename map from datamodel variable names to policy member names.
-/// `retryCount` → `retryCount_`. Variables not in the map (e.g., `_event`) are left as-is.
-fn build_rename_map<'a>(var_names: &'a [&'a str]) -> std::collections::HashMap<&'a str, String> {
-    var_names
-        .iter()
-        .map(|name| (*name, format!("{}_", name)))
-        .collect()
 }
 
 /// The rename entries for every STATELESS import: the alias an expression
@@ -43538,7 +43550,11 @@ fn render_procedure_kotlin(
         .iter()
         .map(|f| {
             serde_json::json!({
-                "id": f.id,
+                // The property that holds it, and the parameter of the
+                // wrapper that carries it: two spellings, because a caller
+                // may name the parameter and so it is the author's.
+                "member": procedure_member(&f.id, crate::generator::Language::Kotlin),
+                "param": kotlin_procedure_wrapper_param(&f.id),
                 "kt_type": l.type_name(&f.sce_type),
                 "setter_name": filters::to_pascal_case(f.id.clone()),
                 "default_value": l.default_expr(&f.sce_type),
@@ -43576,7 +43592,8 @@ fn render_procedure_kotlin(
                 setter_name,
             );
             serde_json::json!({
-                "id": h.name,
+                "member": procedure_member(&h.name, crate::generator::Language::Kotlin),
+                "param": kotlin_procedure_wrapper_param(&h.name),
                 "setter_name": setter_name,
                 "function_type": function_type,
                 "default_impl": default_impl,
@@ -43585,7 +43602,28 @@ fn render_procedure_kotlin(
         .collect();
 
     let procedure_type_ctx = crate::forge::type_ctx::procedure(m, imports);
-    let empty_procedure_renames = std::collections::HashMap::new();
+    // A datum and a helper → the property that holds them
+    // ([`procedure_member`]). An initial value reads them as a transition
+    // does: a Kotlin property initializer may read the properties declared
+    // before it.
+    let mut member_renames: std::collections::HashMap<&str, String> =
+        std::collections::HashMap::new();
+    for f in m.inputs.iter().chain(m.internals.iter()) {
+        member_renames.insert(
+            f.id.as_str(),
+            procedure_member(&f.id, crate::generator::Language::Kotlin),
+        );
+    }
+    for h in &m.helpers {
+        member_renames.insert(
+            h.name.as_str(),
+            procedure_member(&h.name, crate::generator::Language::Kotlin),
+        );
+    }
+    let initial_value_renames: std::collections::HashMap<&str, &str> = member_renames
+        .iter()
+        .map(|(k, v)| (*k, v.as_str()))
+        .collect();
 
     // Internal fields
     let internal_fields: Vec<serde_json::Value> = m
@@ -43599,33 +43637,33 @@ fn render_procedure_kotlin(
                     f.expr_site(e),
                     ExprTarget::Kotlin,
                     &procedure_type_ctx,
-                    &empty_procedure_renames,
+                    &initial_value_renames,
                     expr::Expected::Slot(expected),
                 )?,
             };
             Ok(serde_json::json!({
-                "id": f.id,
+                "member": procedure_member(&f.id, crate::generator::Language::Kotlin),
                 "kt_type": l.type_name(&f.sce_type),
                 "default_value": default_val,
             }))
         })
         .collect::<Result<_, _>>()?;
 
-    // Rename map: Kotlin only renames _event.data → pendingEventData, plus
+    // Rename map: `_event.data` → pendingEventData, a datum and a helper →
+    // the property that holds them ([`procedure_member`]), plus
     // stateful-import method entries so `alias.encode` collapses cleanly
     // (byte-identical to the current verbatim path for codec, since Kotlin
     // codec methods are already lowercase — the entries exist so future
     // Kotlin-specific method casing has a single source of truth).
     //
-    // Note: <sce:helper> declarations do NOT need rename entries here. Kotlin
-    // function-type class properties are directly invokable via `operator fun
-    // invoke`, and bare `computeKey(seed)` inside a class method body resolves
-    // through the implicit `this` receiver to `this.computeKey(seed)`. The
-    // expression pipeline's type inference picks up the helper's signature
-    // from `ctx.funcs` (seeded by type_ctx::insert_procedure_helpers), so no
-    // syntactic rewriting at the rename pass is required for Kotlin.
+    // A helper is a function-type property, which Kotlin calls through
+    // `operator fun invoke`: `computeKey(seed)` is written
+    // `vComputeKey(vSeed)`. The expression pipeline's type inference picks up
+    // the helper's signature from `ctx.funcs` (seeded by
+    // type_ctx::insert_procedure_helpers) before the rename.
     let mut owned_rename: std::collections::HashMap<&str, String> =
         std::collections::HashMap::from([("_event.data", "pendingEventData".to_string())]);
+    owned_rename.extend(member_renames.iter().map(|(k, v)| (*k, v.clone())));
     let kotlin_method_renames =
         stateful_import_method_renames(imports, &generator::Language::Kotlin, None);
     for (k, v) in &kotlin_method_renames {
@@ -43722,8 +43760,10 @@ pub(crate) fn swift_procedure_case(pascal: &str) -> String {
 }
 
 /// The members a generated procedure class has besides the ones an author names: those the
-/// runtime's `ProcedureStateMachine` requires and the class declares. A variable or a helper
-/// spelled as one of them would be a second declaration of it, which Swift does not take.
+/// runtime's `ProcedureStateMachine` requires and the class declares. An import the class holds
+/// under its alias would be a second declaration of one of them, which Swift does not take. A
+/// variable or a helper is held under the variables' prefix ([`procedure_member`]) and meets
+/// none.
 const SWIFT_PROCEDURE_MEMBERS: &[&str] = &[
     "serviceHandler",
     "doneData",
@@ -43749,8 +43789,10 @@ const SWIFT_PROCEDURE_MEMBERS: &[&str] = &[
 /// member the class would hold, and another kind is not a function a procedure calls; each is
 /// named. A state or an event is a case of an enumeration nested in the class, so a name Swift
 /// reserves is refused and not escaped, and two events that become one case are refused and not
-/// merged (two states that do are refused when the document is validated). A variable or a helper is a property of the class, and a name the class already has
-/// for its own members, or a setter two of them would share, is refused.
+/// merged (two states that do are refused when the document is validated). A variable or a helper
+/// is a property of the class under the spelling of [`procedure_member`], which no member the
+/// class has for itself takes, and two of them that would be one property or share a setter are
+/// refused when the document is validated ([`crate::name_folds`]).
 pub(crate) fn swift_procedure_unlowered(
     m: &ProcedureModel,
     imports: &[ImportContext],
@@ -43827,39 +43869,23 @@ pub(crate) fn swift_procedure_unlowered(
         }
     }
 
-    let spelled = |id: &str| swift_local_spelling(id);
-    let names = m
+    // An import the class holds is a property beside the variables, so its alias is no name the
+    // class has for a member or holds a variable in.
+    let taken: Vec<String> = m
         .inputs
         .iter()
         .map(|f| f.id.as_str())
         .chain(m.internals.iter().map(|f| f.id.as_str()))
-        .chain(m.helpers.iter().map(|h| h.name.as_str()));
-    // An import the class holds is a property beside the variables, so its alias is no name the
-    // class has for a member or for a variable.
-    let taken: Vec<String> = names.clone().map(spelled).collect();
+        .chain(m.helpers.iter().map(|h| h.name.as_str()))
+        .map(|name| procedure_member(name, Language::Swift))
+        .collect();
     for import in imports.iter().filter(|import| import.is_stateful) {
-        let alias = spelled(&import.member_name);
+        let alias = swift_local_spelling(&import.member_name);
         if SWIFT_PROCEDURE_MEMBERS.contains(&alias.as_str()) || taken.contains(&alias) {
             return Some(format!(
                 "the <sce:import as=\"{}\">, named for a variable, a helper or a member the class has",
                 import.alias
             ));
-        }
-    }
-    let mut setters: std::collections::BTreeMap<String, &str> = std::collections::BTreeMap::new();
-    for name in names {
-        if SWIFT_PROCEDURE_MEMBERS.contains(&spelled(name).as_str()) {
-            return Some(format!(
-                "a variable or a helper `{name}`, the name of a member the class has"
-            ));
-        }
-        let setter = filters::to_pascal_case(name.to_string());
-        if let Some(first) = setters.insert(setter.clone(), name) {
-            if first != name {
-                return Some(format!(
-                    "the variables `{first}` and `{name}`, which share the setter `set{setter}`"
-                ));
-            }
         }
     }
     None
@@ -43902,7 +43928,7 @@ fn render_procedure_swift(
         .iter()
         .map(|f| {
             serde_json::json!({
-                "id": swift_local_spelling(&f.id),
+                "member": procedure_member(&f.id, Language::Swift),
                 "swift_type": l.type_name(&f.sce_type),
                 "setter_name": filters::to_pascal_case(f.id.clone()),
                 "default_value": l.default_expr(&f.sce_type),
@@ -43929,7 +43955,7 @@ fn render_procedure_swift(
                 format!("{{ {ignored} in fatalError(\"{message}\") }}")
             };
             serde_json::json!({
-                "id": swift_local_spelling(&h.name),
+                "member": procedure_member(&h.name, Language::Swift),
                 "setter_name": setter_name,
                 "function_type": format!("({}) -> {}", params.join(", "), l.type_name(&h.returns)),
                 "default_impl": default_impl,
@@ -43955,21 +43981,28 @@ fn render_procedure_swift(
                 )?,
             };
             Ok(serde_json::json!({
-                "id": swift_local_spelling(&f.id),
+                "member": procedure_member(&f.id, Language::Swift),
                 "swift_type": l.type_name(&f.sce_type),
                 "default_value": default_val,
             }))
         })
         .collect::<Result<_, _>>()?;
 
-    // `_event.data` is the property the runtime protocol holds, and the alias of an imported
-    // function is the call its unit spells.
+    // `_event.data` is the property the runtime protocol holds, a variable and a helper are the
+    // properties that hold them ([`procedure_member`]), and the alias of an imported function is
+    // the call its unit spells.
     // A held unit is read by its alias: the method a filter or a codec is called by, and the field of
     // a codec a procedure sets, are members of the class, written as the member is.
     let method_renames = stateful_import_method_renames(imports, &generator::Language::Swift, None);
     let field_renames = stateful_import_field_renames(imports, &generator::Language::Swift, None);
     let mut owned_rename: std::collections::HashMap<&str, String> =
         std::collections::HashMap::from([("_event.data", "pendingEventData".to_string())]);
+    for f in m.inputs.iter().chain(m.internals.iter()) {
+        owned_rename.insert(f.id.as_str(), procedure_member(&f.id, Language::Swift));
+    }
+    for h in &m.helpers {
+        owned_rename.insert(h.name.as_str(), procedure_member(&h.name, Language::Swift));
+    }
     owned_rename.extend(stateless_import_renames(imports));
     for (key, expansion) in method_renames.iter().chain(&field_renames) {
         owned_rename.insert(key.as_str(), expansion.clone());
@@ -44064,7 +44097,7 @@ fn render_procedure_rust(
     // ErrorExecution variant to support the cap-check raise path.
     let common = build_procedure_common(m, true);
 
-    // Build rename map: varName → self.v_var_name ([`rust_procedure_member`])
+    // Build rename map: varName → self.v_var_name ([`procedure_member`])
     let var_name_strings: Vec<String> = m
         .inputs
         .iter()
@@ -44076,7 +44109,10 @@ fn render_procedure_rust(
         .map(|name| {
             (
                 name.as_str(),
-                format!("self.{}", rust_procedure_member(name)),
+                format!(
+                    "self.{}",
+                    procedure_member(name, crate::generator::Language::Rust)
+                ),
             )
         })
         .collect();
@@ -44110,7 +44146,10 @@ fn render_procedure_rust(
         .map(|h| {
             (
                 h.name.clone(),
-                format!("(self.{})", rust_procedure_member(&h.name)),
+                format!(
+                    "(self.{})",
+                    procedure_member(&h.name, crate::generator::Language::Rust)
+                ),
             )
         })
         .collect();
@@ -44135,7 +44174,7 @@ fn render_procedure_rust(
                 _ => ("value".to_string(), l.type_name(&f.sce_type).into_owned()),
             };
             serde_json::json!({
-                "member": rust_procedure_member(&f.id),
+                "member": procedure_member(&f.id, crate::generator::Language::Rust),
                 "rs_type": l.type_name(&f.sce_type),
                 "rs_param_type": rs_param_type,
                 "setter_name": snake_id,
@@ -44189,7 +44228,7 @@ fn render_procedure_rust(
             let closure_alias = format!("{}Helper", filters::to_pascal_case(h.name.clone()));
             serde_json::json!({
                 "id": snake,
-                "member": rust_procedure_member(&h.name),
+                "member": procedure_member(&h.name, crate::generator::Language::Rust),
                 "setter_name": setter_name,
                 "closure_type": closure_type,
                 "closure_alias": closure_alias,
@@ -44219,7 +44258,7 @@ fn render_procedure_rust(
                 )?,
             };
             Ok(serde_json::json!({
-                "member": rust_procedure_member(&f.id),
+                "member": procedure_member(&f.id, crate::generator::Language::Rust),
                 "rs_type": l.type_name(&f.sce_type),
                 "default_value": default_val,
             }))
@@ -44233,7 +44272,7 @@ fn render_procedure_rust(
     let mut owned_payload_rename: std::collections::HashMap<&str, String> = var_name_strings
         .iter()
         .map(|name| {
-            let member = rust_procedure_member(name);
+            let member = procedure_member(name, crate::generator::Language::Rust);
             let ty = type_map.get(name.as_str());
             let value = match ty {
                 Some(SceType::Bytes) | Some(SceType::String) => format!("&self.{member}"),
@@ -44354,7 +44393,8 @@ fn render_procedure_go(
     // the cap-check raise path.
     let common = build_procedure_common(m, true);
 
-    // Build rename map: varName → p.varName (Go struct field access)
+    // Build rename map: varName → p.vVarName, the field that holds it
+    // ([`procedure_member`])
     let var_name_strings: Vec<String> = m
         .inputs
         .iter()
@@ -44363,7 +44403,15 @@ fn render_procedure_go(
         .collect();
     let owned_rename: std::collections::HashMap<&str, String> = var_name_strings
         .iter()
-        .map(|name| (name.as_str(), format!("p.{}", go_local_spelling(name))))
+        .map(|name| {
+            (
+                name.as_str(),
+                format!(
+                    "p.{}",
+                    procedure_member(name, crate::generator::Language::Go)
+                ),
+            )
+        })
         .collect();
     // Add import alias renames: `frame` → `p.Frame` for Go struct field access
     let mut owned_rename_with_event = owned_rename;
@@ -44387,12 +44435,20 @@ fn render_procedure_go(
         owned_rename_with_event.insert(k.as_str(), v.clone());
     }
     // <sce:helper> rename entries — Go func-field members accessed via the
-    // struct receiver `p.helperName(...)`. The helper name is kept in its
-    // source camelCase casing (unexported — state machine private field).
+    // struct receiver `p.vHelperName(...)`, the field that holds the helper
+    // ([`procedure_member`]; unexported — state machine private field).
     let go_helper_rename_pairs: Vec<(String, String)> = m
         .helpers
         .iter()
-        .map(|h| (h.name.clone(), format!("p.{}", go_local_spelling(&h.name))))
+        .map(|h| {
+            (
+                h.name.clone(),
+                format!(
+                    "p.{}",
+                    procedure_member(&h.name, crate::generator::Language::Go)
+                ),
+            )
+        })
         .collect();
     for (k, v) in &go_helper_rename_pairs {
         owned_rename_with_event.insert(k.as_str(), v.clone());
@@ -44418,13 +44474,9 @@ fn render_procedure_go(
         .inputs
         .iter()
         .map(|f| {
-            let go_id = go_local_spelling(&f.id);
             serde_json::json!({
-                "id": go_id,
-                "raw_id": f.id,
+                "member": procedure_member(&f.id, crate::generator::Language::Go),
                 "go_type": l.type_name(&f.sce_type),
-                "setter_name": filters::to_pascal_case(f.id.clone()),
-                "param_id": go_id,
             })
         })
         .collect();
@@ -44439,7 +44491,6 @@ fn render_procedure_go(
         .helpers
         .iter()
         .map(|h| {
-            let escaped_id = go_local_spelling(&h.name);
             let params_ty: Vec<String> =
                 h.args.iter().map(|a| l.type_name(a).into_owned()).collect();
             let ret_ty = l.type_name(&h.returns);
@@ -44462,7 +44513,7 @@ fn render_procedure_go(
                 ret_ty,
             );
             serde_json::json!({
-                "id": escaped_id,
+                "member": procedure_member(&h.name, crate::generator::Language::Go),
                 "function_type": function_type,
                 "default_impl": default_impl,
             })
@@ -44470,14 +44521,25 @@ fn render_procedure_go(
         .collect();
 
     let procedure_type_ctx = crate::forge::type_ctx::procedure(m, imports);
-    let empty_procedure_renames = std::collections::HashMap::new();
+    // An initial value is written in `newPolicy`, where an input and a helper
+    // are the parameters that carry them, so it reads those.
+    let initial_value_params: Vec<(&str, String)> = m
+        .inputs
+        .iter()
+        .map(|f| f.id.as_str())
+        .chain(m.helpers.iter().map(|h| h.name.as_str()))
+        .map(|name| (name, procedure_member(name, crate::generator::Language::Go)))
+        .collect();
+    let initial_value_renames: std::collections::HashMap<&str, &str> = initial_value_params
+        .iter()
+        .map(|(name, param)| (*name, param.as_str()))
+        .collect();
 
     // Internal fields
     let internal_fields: Vec<serde_json::Value> = m
         .internals
         .iter()
         .map(|f| -> Result<serde_json::Value, ForgeError> {
-            let go_id = go_local_spelling(&f.id);
             let expected = crate::forge::types::InferredType::from_sce_type(&f.sce_type);
             let default_val = f
                 .expr
@@ -44487,13 +44549,13 @@ fn render_procedure_go(
                         f.expr_site(e),
                         ExprTarget::Go,
                         &procedure_type_ctx,
-                        &empty_procedure_renames,
+                        &initial_value_renames,
                         expr::Expected::Slot(expected),
                     )
                 })
                 .transpose()?;
             Ok(serde_json::json!({
-                "id": go_id,
+                "member": procedure_member(&f.id, crate::generator::Language::Go),
                 "go_type": l.type_name(&f.sce_type),
                 "has_default": default_val.is_some(),
                 "default_value": default_val.unwrap_or_default(),
@@ -44581,7 +44643,8 @@ fn render_procedure_python(
     // the cap-check raise path.
     let common = build_procedure_common(m, true);
 
-    // Build rename map: varName → self._var_name
+    // Build rename map: varName → self.v_var_name, the attribute that holds
+    // it ([`procedure_member`])
     let var_name_strings: Vec<String> = m
         .inputs
         .iter()
@@ -44593,7 +44656,10 @@ fn render_procedure_python(
         .map(|name| {
             (
                 name.as_str(),
-                format!("self._{}", python_procedure_member(name)),
+                format!(
+                    "self.{}",
+                    procedure_member(name, crate::generator::Language::Python)
+                ),
             )
         })
         .collect();
@@ -44617,17 +44683,20 @@ fn render_procedure_python(
     for (k, v) in &python_field_renames {
         owned_rename_with_event.insert(k.as_str(), v.clone());
     }
-    // <sce:helper> rename entries — Python instance-method-level helpers use
-    // the standard `self._name` prefix, matching the datamodel field naming
-    // convention. Bare `computeKey(x)` inside a method body would not resolve
-    // to a class field, so the rename is load-bearing.
+    // <sce:helper> rename entries — a helper is an attribute of the instance
+    // under the spelling a datum is held by. Bare `computeKey(x)` inside a
+    // method body would not resolve to a class field, so the rename is
+    // load-bearing.
     let python_helper_rename_pairs: Vec<(String, String)> = m
         .helpers
         .iter()
         .map(|h| {
             (
                 h.name.clone(),
-                format!("self._{}", python_procedure_member(&h.name)),
+                format!(
+                    "self.{}",
+                    procedure_member(&h.name, crate::generator::Language::Python)
+                ),
             )
         })
         .collect();
@@ -44648,10 +44717,10 @@ fn render_procedure_python(
             let snake_id = filters::to_snake_case(f.id.clone());
             serde_json::json!({
                 "snake_id": snake_id,
-                // `self._<member>` storage and the wrapper's parameter: two
-                // spellings, because each meets a different set of the
-                // generator's own names.
-                "member": python_procedure_member(&f.id),
+                // `self.<member>` storage and the wrapper's parameter: two
+                // spellings, because a caller may name the parameter and so
+                // it is the author's.
+                "member": procedure_member(&f.id, crate::generator::Language::Python),
                 "param": python_procedure_wrapper_param(&f.id),
                 "py_type": l.type_name(&f.sce_type),
                 "default_value": l.default_expr(&f.sce_type),
@@ -44678,7 +44747,7 @@ fn render_procedure_python(
             let default_impl = format!("_unset_helper_raiser({:?}, {:?})", h.name, setter_name,);
             serde_json::json!({
                 "snake_id": snake,
-                "member": python_procedure_member(&h.name),
+                "member": procedure_member(&h.name, crate::generator::Language::Python),
                 "param": python_procedure_wrapper_param(&h.name),
                 "setter_name": setter_name,
                 "callable_type": callable_type,
@@ -44709,7 +44778,7 @@ fn render_procedure_python(
             };
             Ok(serde_json::json!({
                 "snake_id": snake_id,
-                "member": python_procedure_member(&f.id),
+                "member": procedure_member(&f.id, crate::generator::Language::Python),
                 "py_type": l.type_name(&f.sce_type),
                 "default_value": default_val,
             }))
@@ -54535,73 +54604,72 @@ fn shift_escape(snake: String, reserved: &[&str]) -> String {
     }
 }
 
-/// The members a generated Python procedure class has besides the values its
-/// author declares, spelled without the leading `_` they are stored under:
-/// `_service_handler`, `_done_data` and `_pending_event_data` of the base
-/// class, and the methods the template defines (`_is_final`,
-/// `_process_transition`, …).
-///
-/// An author's input, internal or helper is stored as `self._<name>`, so one
-/// called `is_final` would be an attribute in the instance dictionary that
-/// hides the method `run_to_completion` calls (`self._is_final(state)` is a call
-/// on a bool), one called `service_handler` would overwrite the handler, and
-/// one called `done_data` the dictionary `donedata` writes. The storage is
-/// private, so its spelling is the generator's to choose and a name on this
-/// list is stored under the shift ([`python_procedure_member`]).
-///
-/// Read off the committed output, not invented:
-/// `a_python_kind_keeps_an_authors_names_apart_from_its_own` derives every
-/// attribute and method name the procedure and timer templates use, and runs
-/// each as the author's name.
-pub const PYTHON_PROCEDURE_MEMBERS: &[&str] = &[
-    "done_data",
-    "execute_entry_actions",
-    "execute_transition_actions",
-    "final_state_name",
-    "initial_state",
-    "is_final",
-    "none_event",
-    "pending_event_data",
-    "process_transition",
-    "service_handler",
-];
-
-/// How a generated Rust procedure holds the value or the helper an author named
-/// `id`: the field of its struct, and the parameter of the `execute` that
-/// builds it. `v_<snake_case id>`, the member a statechart's variable is held
-/// as on Rust ([`crate::forge::static_lowering::StaticTarget::field_name`]),
-/// so that no name a document gives is a field the template declares
-/// (`service_handler`, `done_data`, `pending_event_data`) or a binding of the
-/// wrapper (`handler`, `sm`): docs/adr/0213, D1 and D2. The setter a host
-/// calls keeps the author's name (`set_<snake_case id>`).
-pub(crate) fn rust_procedure_member(id: &str) -> String {
-    format!("v_{}", filters::to_snake_case(id.to_string()))
+/// How a generated procedure of `language` holds the value or the helper an
+/// author named `id`: the member of its struct or class, and the parameter of
+/// the function that builds it wherever a caller passes that parameter by its
+/// place. The member a statechart's variable is held as on that backend
+/// ([`crate::forge::static_lowering::StaticTarget::field_name`], which a test
+/// holds this to): `v_<snake_case id>` on Rust, C++, C11 and Python,
+/// `v<PascalCase id>` on Kotlin, Go and Swift. No name a document gives is then
+/// a member the template or the runtime's base declares (`service_handler`,
+/// `doneData_`, `_is_final`) or a binding of the function that builds the
+/// machine (`handler`, `sm`, `p`, `current`): docs/adr/0213, D1, D2 and D10.
+/// The setter a host calls keeps the author's name, and so does a parameter a
+/// caller may name ([`procedure_wrapper_param`]).
+pub fn procedure_member(id: &str, language: crate::generator::Language) -> String {
+    use crate::generator::Language;
+    match language {
+        Language::Rust | Language::Cpp | Language::C11 | Language::Python => {
+            format!("v_{}", filters::to_snake_case(id.to_string()))
+        }
+        Language::Kotlin | Language::Go | Language::Swift => {
+            format!("v{}", filters::to_pascal_case(id.to_string()))
+        }
+    }
 }
 
-/// The names the generated `execute(…)` wrapper binds itself, in the scope its
-/// author's inputs and helpers are parameters of: the service handler it is
-/// handed and the machine it builds.
+/// The names the generated Python `execute(…)` wrapper binds itself, in the
+/// scope its author's inputs and helpers are parameters of: the service
+/// handler it is handed and the machine it builds.
 pub const PYTHON_PROCEDURE_WRAPPER_NAMES: &[&str] = &["handler", "sm"];
 
-/// How a generated procedure class stores the value an author named `id`:
-/// `self._<this>`. snake_case, shifted when it would meet one of
-/// [`PYTHON_PROCEDURE_MEMBERS`].
-pub(crate) fn python_procedure_member(id: &str) -> String {
-    shift_escape(
-        filters::to_snake_case(id.to_string()),
-        PYTHON_PROCEDURE_MEMBERS,
-    )
-}
+/// The names the generated Kotlin `execute(…)` wrapper binds itself, as
+/// [`PYTHON_PROCEDURE_WRAPPER_NAMES`] are Python's. Read off the template by
+/// `a_parameter_a_caller_may_name_is_none_the_wrapper_binds_itself`.
+pub const KOTLIN_PROCEDURE_WRAPPER_NAMES: &[&str] = &["handler", "sm"];
 
-/// How the generated `execute(…)` wrapper spells the parameter that carries
-/// the value an author named `id`: snake_case, shifted when it would be one of
-/// [`PYTHON_PROCEDURE_WRAPPER_NAMES`] — otherwise an input called `handler` is a
-/// duplicate argument, and one called `sm` is overwritten by the machine.
+/// How the generated Python `execute(…)` wrapper spells the parameter that
+/// carries the value an author named `id`: snake_case, shifted when it would
+/// be one of [`PYTHON_PROCEDURE_WRAPPER_NAMES`] — otherwise an input called
+/// `handler` is a duplicate argument, and one called `sm` is overwritten by
+/// the machine.
 pub(crate) fn python_procedure_wrapper_param(id: &str) -> String {
     shift_escape(
         filters::to_snake_case(id.to_string()),
         PYTHON_PROCEDURE_WRAPPER_NAMES,
     )
+}
+
+/// How the generated Kotlin `execute(…)` wrapper spells the parameter that
+/// carries the value an author named `id`: as written, shifted when it would
+/// be one of [`KOTLIN_PROCEDURE_WRAPPER_NAMES`].
+pub(crate) fn kotlin_procedure_wrapper_param(id: &str) -> String {
+    shift_escape(id.to_string(), KOTLIN_PROCEDURE_WRAPPER_NAMES)
+}
+
+/// The parameter of the generated `execute(…)` that carries the value or the
+/// helper an author named `id`, on a backend whose callers may pass it by
+/// name: the author's name in the backend's spelling, which is the host's to
+/// write (docs/adr/0213, D1 form 3), kept off the two names the wrapper binds
+/// itself by the shift. `None` on a backend whose callers pass it by its
+/// place, where the parameter is the member ([`procedure_member`]).
+pub fn procedure_wrapper_param(id: &str, language: crate::generator::Language) -> Option<String> {
+    use crate::generator::Language;
+    match language {
+        Language::Python => Some(python_procedure_wrapper_param(id)),
+        Language::Kotlin => Some(kotlin_procedure_wrapper_param(id)),
+        Language::Rust | Language::Cpp | Language::C11 | Language::Go | Language::Swift => None,
+    }
 }
 
 /// W1 symbol-name SSOT for one field of a transform holder's outputs
@@ -61772,16 +61840,196 @@ for src in sys.argv[1:]:
         }
     }
 
-    /// docs/adr/0213, D2: a Rust procedure holds what its document names as
-    /// a Rust machine holds a statechart's variable, under the one prefix.
-    /// Turns red where either spelling moves without the other.
+    /// docs/adr/0213, D2 and D10: a procedure holds what its document names
+    /// as a machine of the same backend holds a statechart's variable, under
+    /// the one prefix. Turns red where either spelling moves without the
+    /// other on any backend.
     #[test]
-    fn a_rust_procedure_holds_a_name_as_a_static_machine_holds_a_variable() {
-        let target = crate::forge::static_lowering::target_for(crate::generator::Language::Rust)
-            .expect("Rust lowers the static data model");
-        for id in ["seed", "retryCount", "done_data", "ecu.addr", "_x", "X"] {
-            assert_eq!(rust_procedure_member(id), target.field_name(id), "{id}");
+    fn a_procedure_holds_a_name_as_a_static_machine_holds_a_variable() {
+        use crate::generator::Language;
+        for language in Language::ALL {
+            let target = crate::forge::static_lowering::target_for(*language)
+                .expect("every backend lowers the static data model");
+            for id in ["seed", "retryCount", "done_data", "ecu.addr", "_x", "X"] {
+                assert_eq!(
+                    procedure_member(id, *language),
+                    target.field_name(id),
+                    "{id} on {language:?}"
+                );
+            }
         }
-        assert_eq!(rust_procedure_member("doneData"), "v_done_data");
+        assert_eq!(procedure_member("doneData", Language::Rust), "v_done_data");
+        assert_eq!(procedure_member("doneData", Language::Cpp), "v_done_data");
+        assert_eq!(procedure_member("doneData", Language::C11), "v_done_data");
+        assert_eq!(
+            procedure_member("doneData", Language::Python),
+            "v_done_data"
+        );
+        assert_eq!(procedure_member("doneData", Language::Go), "vDoneData");
+        assert_eq!(procedure_member("doneData", Language::Kotlin), "vDoneData");
+        assert_eq!(procedure_member("doneData", Language::Swift), "vDoneData");
+    }
+
+    /// docs/adr/0213, D9: the data and the helpers of one procedure differ in
+    /// snake_case, camelCase and PascalCase by the document language's rule
+    /// (`name_folds::KINDS`, "procedure member"), and every backend holds one
+    /// under a prefix and one of those folds, so no backend holds two the rule
+    /// takes together in one member. Turns red where a backend spells the
+    /// member another way.
+    #[test]
+    fn no_backend_holds_two_procedure_members_the_folds_keep_apart_in_one() {
+        for language in crate::generator::Language::ALL {
+            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+                &format!("{language:?}: the member of a procedure's datum or helper"),
+                |id| Some(procedure_member(id, *language)),
+            );
+        }
+    }
+
+    /// A parameter a caller may name is the author's, and is none of the two
+    /// names the wrapper binds itself: it takes one more `_`, and so does a
+    /// name that already ends in one, so that no two parameters meet. Turns
+    /// red where the shift is dropped, or appended where it is not needed.
+    #[test]
+    fn a_named_parameter_is_shifted_off_the_names_the_wrapper_binds() {
+        use crate::generator::Language;
+        for (id, kotlin, python) in [
+            ("ecuAddr", "ecuAddr", "ecu_addr"),
+            ("handler", "handler_", "handler_"),
+            ("handler_", "handler__", "handler__"),
+            ("sm", "sm_", "sm_"),
+            ("Handler", "Handler", "handler_"),
+        ] {
+            assert_eq!(
+                procedure_wrapper_param(id, Language::Kotlin).as_deref(),
+                Some(kotlin),
+                "{id}"
+            );
+            assert_eq!(
+                procedure_wrapper_param(id, Language::Python).as_deref(),
+                Some(python),
+                "{id}"
+            );
+        }
+        for language in [
+            Language::Rust,
+            Language::Cpp,
+            Language::C11,
+            Language::Go,
+            Language::Swift,
+        ] {
+            assert_eq!(procedure_wrapper_param("handler", language), None);
+        }
+    }
+
+    /// The procedure template of `language`, by the name the tree knows it
+    /// under, and its code: comments and literals blanked, each `{{ … }}` a
+    /// mark no identifier holds (so a name the template only begins or ends
+    /// is read as the half it writes) and each `{% … %}` a space.
+    fn procedure_template_code(language: crate::generator::Language) -> (&'static str, String) {
+        let stem = format!("forge/{}/procedure.", language.forge_template_subdir());
+        let templates = crate::template_registry::scope_of("");
+        let own: Vec<(&'static str, &'static str)> = templates
+            .into_iter()
+            .filter(|(name, _)| name.starts_with(&stem))
+            .collect();
+        assert_eq!(
+            own.len(),
+            1,
+            "{language:?} writes a procedure from one template: {:?}",
+            own.iter().map(|(name, _)| *name).collect::<Vec<_>>()
+        );
+        let (name, text) = own[0];
+        let syntax = crate::template_lexing::Syntax::of_template(name, language);
+        let code = crate::reader_names::code_only(
+            text,
+            &crate::template_lexing::classify_template(text, syntax),
+        );
+        let tag = regex::Regex::new(r"(?s)\{\{.*?\}\}|\{%.*?%\}").expect("a fixed pattern");
+        let code = tag.replace_all(&code, |tag: &regex::Captures| {
+            if tag[0].starts_with("{{") {
+                "\u{1}"
+            } else {
+                " "
+            }
+        });
+        (name, code.into_owned())
+    }
+
+    /// docs/adr/0213, D5 and D10: no procedure template writes a name of its
+    /// own in the prefix the document's names are held under, so the member
+    /// of a datum or a helper is never a member, a parameter or a local the
+    /// template declares. Turns red where a template names something
+    /// `v_…` (Rust, C++, C11, Python) or `v` and a capital (Kotlin, Go,
+    /// Swift), and where the scan stops reading a template's code.
+    #[test]
+    fn no_procedure_template_names_anything_in_the_variables_prefix() {
+        use crate::generator::Language;
+        let word = regex::Regex::new(r"[A-Za-z_][A-Za-z0-9_]*").expect("a fixed pattern");
+        for (language, fixed) in [
+            (Language::Rust, ["service_handler", "done_data", "sm"]),
+            (Language::Cpp, ["serviceHandler_", "doneData_", "sm"]),
+            (Language::Kotlin, ["serviceHandler", "doneData", "sm"]),
+            (Language::Go, ["serviceHandler", "doneData", "newPolicy"]),
+            (Language::Python, ["_service_handler", "_done_data", "sm"]),
+            (
+                Language::C11,
+                ["service_handler", "pending_event_data", "_st"],
+            ),
+            (
+                Language::Swift,
+                ["serviceHandler", "doneData", "sceMachine"],
+            ),
+        ] {
+            let (template, code) = procedure_template_code(language);
+            let names: std::collections::BTreeSet<&str> =
+                word.find_iter(&code).map(|name| name.as_str()).collect();
+            for name in fixed {
+                assert!(
+                    names.contains(name),
+                    "{template}: `{name}` was not read off the template: {names:?}"
+                );
+            }
+            let snake = procedure_member("a", language) == "v_a";
+            let held: Vec<&&str> = names
+                .iter()
+                .filter(|name| match name.strip_prefix('v') {
+                    Some(rest) if snake => rest.starts_with('_'),
+                    Some(rest) => {
+                        rest.starts_with(|c: char| c.is_ascii_uppercase() || c.is_ascii_digit())
+                    }
+                    None => false,
+                })
+                .collect();
+            assert!(
+                held.is_empty(),
+                "{template} names {held:?} in the prefix a document's names are held under"
+            );
+        }
+    }
+
+    /// The names the Kotlin `execute(…)` wrapper binds itself are the two a
+    /// parameter is shifted off: its first parameter and the machine it
+    /// builds, read off the template. Turns red where the wrapper binds one
+    /// more name, which a parameter named for it would then meet.
+    #[test]
+    fn a_parameter_a_caller_may_name_is_none_the_wrapper_binds_itself() {
+        let (template, code) = procedure_template_code(crate::generator::Language::Kotlin);
+        let wrapper = code
+            .split_once("\nfun execute(")
+            .unwrap_or_else(|| panic!("{template} writes no wrapper"))
+            .1;
+        let parameter =
+            regex::Regex::new(r"(?m)^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:").expect("a fixed pattern");
+        let local =
+            regex::Regex::new(r"\bva[lr]\s+([A-Za-z_][A-Za-z0-9_]*)").expect("a fixed pattern");
+        let bound: std::collections::BTreeSet<&str> = parameter
+            .captures_iter(wrapper)
+            .chain(local.captures_iter(wrapper))
+            .map(|caps| caps.get(1).expect("a name").as_str())
+            .collect();
+        let listed: std::collections::BTreeSet<&str> =
+            KOTLIN_PROCEDURE_WRAPPER_NAMES.iter().copied().collect();
+        assert_eq!(bound, listed, "{template}");
     }
 }

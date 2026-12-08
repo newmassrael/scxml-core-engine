@@ -69,12 +69,18 @@ const (
 
 // ── Generated procedure policy ──────────────────────────────────
 
+{# What the document names (a datum, a helper) is held as `v<PascalCase name>`,
+   the field a statechart's variable is held as, and is a parameter of
+   `newPolicy` and of `Execute` under the same spelling; the fields and the
+   bindings the template names itself (`serviceHandler`, `doneData`,
+   `pendingEventData`, `handler`, `p`) are never spelled so (docs/adr/0213,
+   D1 and D5). #}
 type policy struct {
 {% for f in input_fields %}
-	{{ f.id }}	{{ f.go_type }}
+	{{ f.member }}	{{ f.go_type }}
 {% endfor %}
 {% for f in internal_fields %}
-	{{ f.id }}	{{ f.go_type }}
+	{{ f.member }}	{{ f.go_type }}
 {% endfor %}
 {% if has_imports %}
 	// Imported kinds (cross-file composition)
@@ -85,7 +91,7 @@ type policy struct {
 {% if helper_fields %}
 	// <sce:helper> DI closures
 {% for h in helper_fields %}
-	{{ h.id }} {{ h.function_type }}
+	{{ h.member }} {{ h.function_type }}
 {% endfor %}
 {% endif %}
 	serviceHandler   forge.ServiceHandler
@@ -93,19 +99,19 @@ type policy struct {
 	pendingEventData string
 }
 
-func newPolicy(handler forge.ServiceHandler{% for h in helper_fields %}, {{ h.id }} {{ h.function_type }}{% endfor %}{% for f in input_fields %}, {{ f.param_id }} {{ f.go_type }}{% endfor %}) *policy {
+func newPolicy(handler forge.ServiceHandler{% for h in helper_fields %}, {{ h.member }} {{ h.function_type }}{% endfor %}{% for f in input_fields %}, {{ f.member }} {{ f.go_type }}{% endfor %}) *policy {
 {% for h in helper_fields %}
-	if {{ h.id }} == nil {
-		{{ h.id }} = {{ h.default_impl }}
+	if {{ h.member }} == nil {
+		{{ h.member }} = {{ h.default_impl }}
 	}
 {% endfor %}
 	return &policy{
 {% for f in input_fields %}
-		{{ f.id }}: {{ f.param_id }},
+		{{ f.member }}: {{ f.member }},
 {% endfor %}
 {% for f in internal_fields %}
 {% if f.has_default %}
-		{{ f.id }}: {{ f.default_value }},
+		{{ f.member }}: {{ f.default_value }},
 {% endif %}
 {% endfor %}
 {# Stateful imports whose Go zero-value is not a valid initial state
@@ -120,7 +126,7 @@ func newPolicy(handler forge.ServiceHandler{% for h in helper_fields %}, {{ h.id
 {% endif %}
 {% endfor %}
 {% for h in helper_fields %}
-		{{ h.id }}: {{ h.id }},
+		{{ h.member }}: {{ h.member }},
 {% endfor %}
 		serviceHandler: handler,
 		doneData:       make(map[string]string),
@@ -268,8 +274,8 @@ func (p *policy) ExecuteTransitionActions(source int, trIndex int) (int, bool) {
 // ── Convenience wrapper function ────────────────────────────────
 
 // Execute runs the procedure to completion.
-func Execute(handler forge.ServiceHandler{% for h in helper_fields %}, {{ h.id }} {{ h.function_type }}{% endfor %}{% for f in input_fields %}, {{ f.param_id }} {{ f.go_type }}{% endfor %}) forge.ProcedureRunResult {
-	p := newPolicy(handler{% for h in helper_fields %}, {{ h.id }}{% endfor %}{% for f in input_fields %}, {{ f.param_id }}{% endfor %})
+func Execute(handler forge.ServiceHandler{% for h in helper_fields %}, {{ h.member }} {{ h.function_type }}{% endfor %}{% for f in input_fields %}, {{ f.member }} {{ f.go_type }}{% endfor %}) forge.ProcedureRunResult {
+	p := newPolicy(handler{% for h in helper_fields %}, {{ h.member }}{% endfor %}{% for f in input_fields %}, {{ f.member }}{% endfor %})
 	return forge.RunProcedure(p)
 }
 
