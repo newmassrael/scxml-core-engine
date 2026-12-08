@@ -1714,11 +1714,8 @@ const C11_WIRE_INCLUDE: &str = "#include <sce/forge/wire.h>";
 /// writes it as the JSON `done.invoke.<id>` carries: named as a typed
 /// result's and its writer are, which a call of a seam declares none of.
 pub(crate) fn c11_seam_result_names(sm: &str, field_suffix: &str) -> (String, String) {
-    let snake = filters::to_snake_case(field_suffix.to_string());
-    (
-        format!("{sm}_{snake}_result_t"),
-        format!("{sm}_{snake}_result_wire"),
-    )
+    let stem = c11_record_stem(sm, field_suffix, "Result");
+    (format!("{stem}_t"), format!("{stem}_wire"))
 }
 
 /// The completion record of the call of a seam `invoke` makes, of the fields

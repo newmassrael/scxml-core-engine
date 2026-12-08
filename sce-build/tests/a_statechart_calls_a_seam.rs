@@ -795,9 +795,9 @@ fn the_c11_machine_calls_the_operation_through_its_hosts_caller() {
          uint16_t sce_result;\n",
         "const bool sce_kept = stock_call_reserve(sm->actions.stock(sm->actions.user_data), \
          sce_arg_0, &sce_result, &sce_fault);",
-        "caller_reserve_result_t sce_record;",
+        "caller_invoke_reserve_result_t sce_record;",
         "sce_record.result = sce_result;",
-        "if (caller_reserve_result_wire(&sce_record, sm->scratch.answer, \
+        "if (caller_invoke_reserve_result_wire(&sce_record, sm->scratch.answer, \
          sizeof(sm->scratch.answer))) {",
         "deliver_seam_call_outcome(sm, \"done.invoke.reserve\", \"reserve\",",
         "sce_fault.kind == SCE_SEAM_FAULT_TIMEOUT ? SCE_SEAM_TIMEOUT_EVENT : \
@@ -806,7 +806,7 @@ fn the_c11_machine_calls_the_operation_through_its_hosts_caller() {
          outcome.host_invoke_token = sm->started_host_invokes.next_token++;",
         "            caller_start_seam_call_reserve(sm);\n",
         "if (actions == NULL || actions->stock == NULL) {",
-        "static bool caller_reserve_result_wire(const caller_reserve_result_t *result, char *out, \
+        "static bool caller_invoke_reserve_result_wire(const caller_invoke_reserve_result_t *result, char *out, \
          size_t cap) {",
     ] {
         assert!(
