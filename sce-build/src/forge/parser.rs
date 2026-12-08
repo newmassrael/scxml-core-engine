@@ -22180,6 +22180,9 @@ const KNOWN_SCE_ATTRS: &[&str] = &[
     "event-name",
     "exhaustive",
     "filter",
+    // The one value every frame holds in a whole field (docs/adr/0100 §3); a
+    // flag states its own as `fixed=`, outside the namespace.
+    "fixed",
     // A field's value before anything has written it — read by the store
     // `retain` names, or by `previous(<field>)`; see `parse_retention_attrs`.
     "initial",
