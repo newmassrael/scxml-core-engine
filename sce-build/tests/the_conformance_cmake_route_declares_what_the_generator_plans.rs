@@ -2806,8 +2806,9 @@ fn written(text: &str, needle: &str) -> usize {
 /// `_sce_codegen_plan_arguments` sets before the run, written in that order
 /// where `sce_codegen_plan` of scripts/sce_repo.bzl runs the generator. A flag
 /// the module gains, as it gained `--plan-machines`, is one the Bazel rule has
-/// to ask with too, or its answer lacks what the flag states. The rule runs no
-/// other program, so no second place asks.
+/// to ask with too, or its answer lacks what the flag states. The rule runs the
+/// generator in one other place, to ask it whether it was built from the
+/// checkout @sce was made from, so no second place asks a plan.
 #[test]
 fn the_bazel_route_asks_the_plan_the_cmake_module_asks() {
     let flags = plan_module_list("_ARGUMENTS");
@@ -2827,10 +2828,94 @@ fn the_bazel_route_asks_the_plan_the_cmake_module_asks() {
     );
     assert_eq!(
         written(BAZEL_REPOSITORY_RULES, "ctx.execute("),
-        1,
-        "scripts/sce_repo.bzl runs a program in more than one place; the one it runs is the \
-         generator, asked for a plan"
+        2,
+        "scripts/sce_repo.bzl runs a program in other places than two; the one it runs is the \
+         generator, asked for a plan and asked whether it was built from the checkout"
     );
+    assert_eq!(
+        written(
+            BAZEL_REPOSITORY_RULES,
+            "ctx.execute([str(codegen), \"verify-generator\""
+        ),
+        1,
+        "the second program scripts/sce_repo.bzl runs is no longer the generator asked \
+         whether it was built from the checkout"
+    );
+}
+
+/// The Bazel plan holds the generator it is asked of to the checkout @sce was
+/// made from, as `sce-codegen-build` and `cmake/SCEFindCodegen.cmake` hold
+/// theirs: `sce_local_repository` records the checkout in its repository, the
+/// plan rule reads that record by a label whose default is `@sce`'s, so a
+/// consumer names nothing, and asks the program `verify-generator --root
+/// <checkout> --list-sources` before any plan, failing on any answer but yes
+/// and watching each source it lists. A checkout is read by the generator's
+/// own package and the workspace's lock, the markers `sce-codegen-build`
+/// reads, one of the generator's own `SOURCE_MARKERS`. Bazel is not run here;
+/// `scripts/smoke_bazel_consumer.sh` holds a stale generator to its refusal.
+#[test]
+fn the_bazel_plan_holds_its_generator_to_the_checkout_sce_was_made_from() {
+    let record = BAZEL_REPOSITORY_RULES
+        .split_once("_CHECKOUT_RECORD = \"")
+        .and_then(|(_, after)| after.split_once('"'))
+        .expect("scripts/sce_repo.bzl names the record of the checkout")
+        .0;
+    assert!(!record.is_empty() && !record.contains('/'), "{record:?}");
+    let local = BAZEL_REPOSITORY_RULES
+        .split_once("def _sce_local_repository_impl(ctx):")
+        .and_then(|(_, after)| after.split_once("\nsce_local_repository = repository_rule("))
+        .expect("scripts/sce_repo.bzl defines sce_local_repository")
+        .0;
+    assert!(
+        local.contains("ctx.file(_CHECKOUT_RECORD, str(root.realpath)"),
+        "sce_local_repository no longer records the checkout it was made from"
+    );
+    let rule = BAZEL_REPOSITORY_RULES
+        .split_once("sce_codegen_plan = repository_rule(")
+        .expect("scripts/sce_repo.bzl defines the rule `sce_codegen_plan`")
+        .1;
+    assert!(
+        rule.contains("default = \"@sce//:\" + _CHECKOUT_RECORD"),
+        "the plan rule's record of the checkout is no longer @sce's by default, so a \
+         consumer would have to name it"
+    );
+    let plan = BAZEL_REPOSITORY_RULES
+        .split_once("def _sce_codegen_plan_impl(ctx):")
+        .and_then(|(_, after)| after.split_once("documents = ["))
+        .expect("the plan rule reads its documents")
+        .0;
+    assert!(
+        plan.contains("_hold_to_checkout(ctx, codegen)"),
+        "the plan rule asks a plan before it holds the generator to the checkout"
+    );
+    let hold = BAZEL_REPOSITORY_RULES
+        .split_once("def _hold_to_checkout(ctx, codegen):")
+        .and_then(|(_, after)| after.split_once("\ndef "))
+        .expect("scripts/sce_repo.bzl defines _hold_to_checkout")
+        .0;
+    for needle in [
+        "\"verify-generator\", \"--root\", str(checkout), \"--list-sources\"",
+        "if result.return_code != 0:",
+        "fail(",
+        "ctx.watch(",
+    ] {
+        assert!(
+            hold.contains(needle),
+            "_hold_to_checkout no longer has {needle}"
+        );
+    }
+    let markers = BAZEL_REPOSITORY_RULES
+        .split_once("_GENERATOR_SOURCE_MARKERS = (")
+        .and_then(|(_, after)| after.split_once(')'))
+        .expect("scripts/sce_repo.bzl names the markers of a checkout")
+        .0;
+    for marker in ["\"Cargo.lock\"", "\"sce-build/Cargo.toml\""] {
+        assert!(
+            markers.contains(marker),
+            "the markers no longer hold {marker}"
+        );
+    }
+    assert!(sce_build::generator_witness::SOURCE_MARKERS.contains(&"sce-build/Cargo.toml"));
 }
 
 /// A Bazel plan is asked again when a variable the generator reads changes, as

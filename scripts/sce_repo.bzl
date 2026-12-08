@@ -103,6 +103,13 @@ a file, and the documents as files of its workspace:
 and a BUILD file compiles what the plan names with sce_generated_library of
 @sce//:sce_codegen.bzl, whose docstring says what a cc target is given for
 each language. The call names documents, never generated files.
+
+The program is held to the checkout @sce was made from, which
+sce_local_repository records in the repository: when that checkout holds the
+generator's sources, a program that was not built from them is refused before
+any plan is asked (`sce-codegen verify-generator`), and the plan is asked again
+when one of those sources changes. A consumer whose SCE repository has another
+name than `sce` names its record in `sce_checkout`.
 """
 
 _CC_LOAD = 'load("@rules_cc//cc:defs.bzl", "cc_library")\n'
@@ -409,11 +416,16 @@ _SKIP_DIRS = (
     ".claude",
 )
 
+# The file of this repository that records the checkout it was made from, for
+# sce_codegen_plan, which holds the generator a plan is asked of to that
+# checkout's sources (docs/adr/0111, the amendment of 2026-12-09).
+_CHECKOUT_RECORD = "sce_checkout.txt"
+
 # Entries of the checkout this repository holds of its own rather than as
 # symlinks: the files the rule writes, and the directories it writes BUILD
 # files into (a symlink to the checkout's directory would carry the write into
 # the checkout).
-_OWN_ENTRIES = ("BUILD.bazel", "WORKSPACE", "sce", "third_party")
+_OWN_ENTRIES = ("BUILD.bazel", "WORKSPACE", "sce", "third_party", _CHECKOUT_RECORD)
 
 def _third_party_record(ctx, root):
     """The entries of the checkout's third_party/dependencies.json, by name."""
@@ -489,6 +501,9 @@ def _sce_local_repository_impl(ctx):
     root = ctx.path(sce_root)
     if not root.exists:
         fail("sce_local_repository: path does not exist: " + sce_root)
+
+    # The checkout, as its real path, for the plan rule to hold a generator to.
+    ctx.file(_CHECKOUT_RECORD, str(root.realpath) + "\n")
 
     # Symlink SCE source tree, skipping build artifacts and the entries this
     # repository holds of its own.
@@ -718,6 +733,42 @@ def _ask_plan(ctx, codegen, arguments, documents, index):
         fail("sce_codegen_plan: sce-codegen --plan generate for %s names no file the run writes" % run)
     return struct(files = files, machine = machine, requires = requires, reads = reads)
 
+# The files that say a directory is a checkout of the generator's sources: the
+# workspace's lock and the generator's own package, as sce-codegen-build reads
+# its checkout by (`source_checkout`) and verify-generator reads them among the
+# witness set. A tree without them (a packaged one) holds nothing to compare a
+# generator to, and a plan asked there judges it by what it answers alone, as
+# an installed SCE's CMake module and a registry copy of sce-codegen-build do.
+_GENERATOR_SOURCE_MARKERS = ("Cargo.lock", "sce-build/Cargo.toml")
+
+def _hold_to_checkout(ctx, codegen):
+    """Refuses a generator that was not built from the checkout @sce was made from.
+
+    The code a generator writes is written for the runtimes of the checkout it
+    was built from, and a plan's generations are compiled against @sce's, so a
+    generator built from other sources writes code the runtimes beside it were
+    not written for. The program answers the question itself
+    (`sce-codegen verify-generator --root <checkout>`), with the function its
+    own build stamped its digest with, so this rule holds no copy of it. Any
+    answer but yes is a refusal. A yes lists the sources the digest was taken
+    over, and each is watched, so the plan is asked again, and the generator
+    judged again, when one changes.
+    """
+    checkout = ctx.path(ctx.read(ctx.path(ctx.attr.sce_checkout)).strip())
+    for marker in _GENERATOR_SOURCE_MARKERS:
+        if not ctx.path(str(checkout) + "/" + marker).exists:
+            return
+    result = ctx.execute([str(codegen), "verify-generator", "--root", str(checkout), "--list-sources"])
+    if result.return_code != 0:
+        fail("sce_codegen_plan: %s is not the generator of %s, " % (codegen, checkout) +
+             "the checkout @sce was made from: the code it would write is not the code that " +
+             "checkout's runtimes are written for, so no plan is asked of it. It answered:\n%s\n" % result.stderr +
+             "Build the generator of that checkout (`cargo build --bin sce-codegen --features cli " +
+             "-p sce-build` in it) and name that build in `codegen`.")
+    if hasattr(ctx, "watch"):
+        for line in _lines(result.stdout):
+            ctx.watch(ctx.path(line))
+
 def _sce_codegen_plan_impl(ctx):
     if ctx.attr.language not in _PLANNED_LANGUAGES:
         fail("sce_codegen_plan: language %s is compiled by no cc target; a plan generates " % ctx.attr.language +
@@ -725,6 +776,7 @@ def _sce_codegen_plan_impl(ctx):
     if not ctx.attr.documents:
         fail("sce_codegen_plan: documents is required")
     codegen = ctx.path(ctx.attr.codegen)
+    _hold_to_checkout(ctx, codegen)
     documents = [ctx.path(document) for document in ctx.attr.documents]
     imports = [ctx.path(document) for document in ctx.attr.imports]
 
@@ -834,6 +886,14 @@ sce_codegen_plan = repository_rule(
             doc = "Every other file the generations read: what the documents import and " +
                   "include. The plan refuses a file of the workspace it read that is " +
                   "named neither here nor in `documents`.",
+        ),
+        "sce_checkout": attr.label(
+            default = "@sce//:" + _CHECKOUT_RECORD,
+            allow_single_file = True,
+            doc = "The record of the checkout the SCE repository was made from, which " +
+                  "sce_local_repository writes; named only when that repository is not " +
+                  "`@sce`. When the checkout holds the generator's sources, the plan " +
+                  "refuses a `codegen` that was not built from them.",
         ),
     },
     # A plan is the generator's answer in the environment it is asked in, and

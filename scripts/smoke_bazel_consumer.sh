@@ -25,7 +25,9 @@
 # compiles from backends/c/tests/unit. The packaged tree carries neither the C
 # runtimes nor the rules, so the embed consumer has no such package; and where
 # the toolchain's C compiler reads no 128-bit integer (MSVC, on Windows) the
-# package is not built, which this script says, in its verdict line too.
+# package is not built, which this script says, in its verdict line too. A plan
+# asked of a generator that answers it was built from other sources than this
+# checkout's is held to its refusal as well.
 #
 # SCE_BAZEL_SODIUM_PREFIX, when set, names the prefix of an installed libsodium:
 # its headers in `include/`, its library in `lib/` (and its DLL in `bin/`, as
@@ -241,8 +243,15 @@ else
         echo "smoke_bazel_consumer: no sce-codegen to ask a plan of" >&2
         exit 1
     fi
-    mkdir -p "${WORK}/sce_codegen" "${WORK}/consumer_src_tree/seam"
+    mkdir -p "${WORK}/sce_codegen" "${WORK}/stale_codegen" "${WORK}/consumer_src_tree/seam"
     cp "${SCE_CODEGEN_BIN}" "${WORK}/sce_codegen/sce-codegen"
+    # A generator built from other sources than the checkout's, as the program
+    # answers verify-generator: the plan rule has to refuse it before it asks
+    # any plan (docs/adr/0111, the amendment of 2026-12-09).
+    printf '%s\n' '#!/bin/sh' \
+        'echo "this sce-codegen was built from different sources than $3 holds" >&2' \
+        'exit 20' >"${WORK}/stale_codegen/sce-codegen"
+    chmod 755 "${WORK}/stale_codegen/sce-codegen"
     cp "${SCE_ROOT}/tests/bazel_consumer/seam/BUILD.bazel" "${SCE_ROOT}/tests/bazel_consumer/seam/seam_probe.cpp" \
         "${SCE_ROOT}/tests/integration/seam_call/seam_bodies.h" \
         "${SCE_ROOT}/tests/integration/seam_call/seam_bodies.c" \
@@ -258,6 +267,12 @@ else
 new_local_repository(
     name = \"sce_codegen\",
     path = \"$(native_path "${WORK}/sce_codegen")\",
+    build_file_content = 'exports_files([\"sce-codegen\"])',
+)
+
+new_local_repository(
+    name = \"stale_codegen\",
+    path = \"$(native_path "${WORK}/stale_codegen")\",
     build_file_content = 'exports_files([\"sce-codegen\"])',
 )
 
@@ -287,6 +302,15 @@ sce_codegen_plan(
         \"//seam:label.scxml\",
     ],
     language = \"cpp\",
+)
+
+# A plan asked of a generator that was not built from the checkout @sce was
+# made from, which the rule refuses; nothing loads it but the refusal below.
+sce_codegen_plan(
+    name = \"stale_generator_plan\",
+    codegen = \"@stale_codegen//:sce-codegen\",
+    documents = [\"//seam:stock.scxml\"],
+    language = \"c11\",
 )
 "
 fi
@@ -324,6 +348,23 @@ run_probe() {
         failures=$((failures + 1))
     fi
 }
+# expect_refused <consumer> <target> <phrase>: Bazel refuses to build <target>,
+# and says <phrase> as it does. A target that is built, or one refused for
+# another reason (a rule that no longer loads, a name that moved), is a failure.
+expect_refused() {
+    local consumer="$1" target="$2" phrase="$3"
+    local log="${WORK}/${consumer}.refused.log"
+    echo "Bazel ${SCE_BAZEL_VERSION}: ${consumer} — ${target} has to be refused"
+    if (cd "${WORK}/${consumer}" &&
+        env MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' bazel build "${target}") >"${log}" 2>&1; then
+        echo "smoke_bazel_consumer: ${consumer} ${target} was built, and Bazel has to refuse it" >&2
+        failures=$((failures + 1))
+    elif ! grep -qF -- "${phrase}" "${log}"; then
+        echo "smoke_bazel_consumer: ${consumer} ${target} failed without saying \"${phrase}\"; its output:" >&2
+        cat "${log}" >&2
+        failures=$((failures + 1))
+    fi
+}
 for consumer in consumer_embed consumer_src_tree; do
     run_probe "${consumer}" //app:probe
     if [[ "${consumer}" == consumer_src_tree ]]; then
@@ -336,6 +377,10 @@ for consumer in consumer_embed consumer_src_tree; do
         if [[ -z "${SEAM_NOT_BUILT}" ]]; then
             run_probe "${consumer}" //seam:seam_probe
             run_probe "${consumer}" //seam:both_forge_runtimes_probe
+            # A generator built from other sources than the checkout's is
+            # asked no plan.
+            expect_refused "${consumer}" @stale_generator_plan//... \
+                "is not the generator of"
         else
             echo "Bazel ${SCE_BAZEL_VERSION}: ${consumer} — //seam not built: ${SEAM_NOT_BUILT}"
             not_built="${not_built}; //seam not built (${SEAM_NOT_BUILT})"
