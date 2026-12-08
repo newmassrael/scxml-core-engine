@@ -20,6 +20,9 @@
   payload writers of Rust are the printer; D16's `codegen/text-codec-not-served` names a print by schema too; "Order
   of work": the printer half of steps 9 and 12 and the Rust half of step 4 come first, and the reader, with T2, stays
   owed.
+- Amended by: ADR 0208 (2026-12-08, accepted, built on Rust): "Decided while building step 6", items 6 and 7. The
+  binder of a text codec's type is printed once, in the codec's unit, with the entry point `read` a host calls; a
+  lift's statement calls that `read` in a workspace the unit sizes, and the machine declares no binder.
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored; decided, not asked) and the owner's scope rule of 2026-11-22: a facility is built on the backends a consumer
   needs, Rust by default; its contract is general, and what is special to one application stays in the application. A
@@ -1607,6 +1610,13 @@ codec with `offset` and `unexpected`. Each a reading of the record where it left
     by a codec on every other lane and the Interpreter as it refuses a print, `codegen/text-codec-not-served` naming
     `<sce:lift codec="Alias">` on the statement. The crates that build the Rust machines of the static data model
     (`sce-rust-tests`, `sce-rust-scenarios`) ask for `grammar-text`, whose Rust 1.87 they declare already.
+
+Items 6 and 7 are amended by ADR 0208. The binder is printed once, in the unit of the codec, over the types the units
+of the codec's imports declare, beside `read`, the entry point a host calls; the machine declares no
+`<Machine><Codec>TextBind`. A lift's statement holds one workspace of the unit's (`Workspace<TABLES>`, its tables
+`workspace_bytes(N)` at the text's bound and its steps the plan's depth), calls the unit's `read`, and makes the value
+read the machine's before it replaces the location. What item 6 states of the blank value, of the location replaced
+only where the read succeeds, and of no heap, and what item 7 states of each site's steps, stand.
 
 ## Sources
 
