@@ -1,6 +1,6 @@
 {
-  "clang_version": "Ubuntu clang version 19.1.7 (++20250804090312+cd708029e0b2-1~exp1~20250804210325.79)",
-  "embed_version": "07737c62e43",
+  "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
+  "embed_version": "12c760a",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
   "symbol_count": 856,
@@ -2199,11 +2199,11 @@
       "header": "events/EventDescriptor.h",
       "kind": "struct",
       "members": [
-        "field std::chrono::milliseconds delay",
-        "field std::chrono::milliseconds logicalExecuteTime",
+        "field std::chrono::microseconds delay",
+        "field std::chrono::microseconds logicalExecuteTime",
         "field std::map<std::string, std::vector<ScriptValue>> typedParams",
         "field std::map<std::string, std::vector<std::string>> params",
-        "field std::optional<std::chrono::milliseconds> dueAt",
+        "field std::optional<std::chrono::microseconds> dueAt",
         "field std::string content",
         "field std::string data",
         "field std::string delayExpr",
@@ -2356,8 +2356,8 @@
       "header": "events/IEventDispatcher.h",
       "kind": "struct",
       "members": [
-        "field std::chrono::milliseconds originalDelay",
-        "field std::chrono::milliseconds remainingTime",
+        "field std::chrono::microseconds originalDelay",
+        "field std::chrono::microseconds remainingTime",
         "field std::map<std::string, std::vector<std::string>> params",
         "field std::string content",
         "field std::string eventData",
@@ -2520,7 +2520,11 @@
         "Restored",
         "CausalViewMismatch",
         "ResponseUnauthenticated",
-        "OutcomeUnknown"
+        "OutcomeUnknown",
+        "StaleLink",
+        "PoolExhausted",
+        "PastLimit",
+        "EncodeRefused"
       ]
     },
     {
@@ -2873,7 +2877,7 @@
       "kind": "struct",
       "members": [
         "field bool held",
-        "field int64_t dueAtMs",
+        "field int64_t dueAtUs",
         "field int64_t timestampNs",
         "field std::string data",
         "field std::string heldTarget",
@@ -2894,7 +2898,7 @@
       "members": [
         "field bool running",
         "field int stepNumber",
-        "field int64_t schedulerLogicalTimeMs",
+        "field int64_t schedulerLogicalTimeUs",
         "field std::map<std::string, std::string> dataModel",
         "field std::optional<std::string> terminalState",
         "field std::string incomingTransitionEvent",
@@ -2919,8 +2923,8 @@
       "header": "runtime/StateSnapshot.h",
       "kind": "struct",
       "members": [
-        "field int64_t originalDelayMs",
-        "field int64_t remainingTimeMs",
+        "field int64_t originalDelayUs",
+        "field int64_t remainingTimeUs",
         "field std::map<std::string, std::string> params",
         "field std::string content",
         "field std::string eventData",

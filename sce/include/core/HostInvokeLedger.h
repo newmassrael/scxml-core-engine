@@ -42,8 +42,9 @@ namespace SCE::Core {
  * engine's, so the ledger hands the moment to the engine's scheduler and asks it
  * again by the start's token. Required, on an `S &s` and a `const S &c`:
  *
- * - `s.scheduleHostInvokeDeadlineAt(token, deadline, atMs)`: arm `deadline` (a
- *   `std::shared_ptr<const HostInvokeDeadline>`) to come due at `atMs`, and hand it
+ * - `s.scheduleHostInvokeDeadlineAt(token, deadline, atUs)`: arm `deadline` (a
+ *   `std::shared_ptr<const HostInvokeDeadline>`) to come due at `atUs`, a moment of
+ *   the engine's clock in its microseconds (docs/adr/0134), and hand it
  *   back to the engine when it does, which ends the start through
  *   `HostInvokeLedger::expire`;
  * - `s.dropHostInvokeDeadline(token)`: drop the deadline of start `token`, if one is
@@ -52,7 +53,7 @@ namespace SCE::Core {
  *   `token` comes due, convertible to `std::optional<uint64_t>`, empty when none is
  *   pending.
  *
- * The `nowMs` an engine hands the ledger (`start`, `startRestored`, `running`) reads
+ * The `nowUs` an engine hands the ledger (`start`, `startRestored`, `running`) reads
  * the clock this scheduler fires by, and nothing else: a moment read off one clock and
  * fired by another comes due at a moment nobody named. A pull scheduler is told the
  * time on each pop, so the engine hands both the one clock it pops with; a scheduler
@@ -177,26 +178,26 @@ public:
     /// What a restored host-run invocation has left of its deadline.
     enum class RestoredDeadline {
         None,    ///< it had none
-        At,      ///< it comes due at `atMs` of the engine's clock
+        At,      ///< it comes due at `atUs` of the engine's clock
         Passed,  ///< it came due while the machine was away
     };
 
     /// A host-run invocation a saved state listed, waiting for the first macrostep the
     /// host drives to start it again. `request` is what the saved machine started it
-    /// with, marked `restarted`; `atMs` is the moment of the engine's clock a deadline
+    /// with, marked `restarted`; `atUs` is the moment of the engine's clock a deadline
     /// in `RestoredDeadline::At` comes due, worked out from the wall-clock moment the
     /// saved state holds.
     struct RestoredHostInvoke {
         ::SCE::HostInvokeRequest request;
         RestoredDeadline deadline = RestoredDeadline::None;
-        uint64_t atMs = 0;
+        uint64_t atUs = 0;
     };
 
     /// A host-run invocation as a save reads it: the request it was started with, and
     /// the moment of the engine's clock its deadline comes due, if it has one.
     struct RunningHostInvoke {
         const ::SCE::HostInvokeRequest *request = nullptr;
-        std::optional<uint64_t> dueAtMs;
+        std::optional<uint64_t> dueAtUs;
     };
 
     /**
@@ -209,8 +210,8 @@ public:
      *
      * A `_sce_deadline_ms` param is the engine's, not the host's: it is taken out of
      * the request and armed with the start, to come due that many milliseconds after
-     * `nowMs()`, the engine's clock, which is read only when the request names a
-     * deadline. A value that is not a whole number of milliseconds starts nothing and
+     * `nowUs()`, the engine's clock in its microseconds, which is read only when the
+     * request names a deadline. A value that is not a whole number of milliseconds starts nothing and
      * is reported as `HostInvokeNotStarted`: an argument of the element that cannot be
      * evaluated. A missing invoker is asked about first, because it is the prior fact.
      *
@@ -219,7 +220,7 @@ public:
      */
     template <typename Deadlines, typename Now>
     std::optional<HostInvokeReport> start(const ::SCE::TreeInvokers &invokers, const ::SCE::HostInvokeRequest &request,
-                                          const std::string &sessionId, Deadlines &deadlines, Now &&nowMs) {
+                                          const std::string &sessionId, Deadlines &deadlines, Now &&nowUs) {
         const auto handler = invokers.handlers.find(request.processorType);
         if (handler == invokers.handlers.end()) {
             return std::nullopt;
@@ -244,14 +245,16 @@ public:
                                          "' is not a whole number of milliseconds"});
             }
         }
-        std::optional<uint64_t> deadlineAtMs;
+        std::optional<uint64_t> deadlineAtUs;
         if (deadlineMs.has_value()) {
-            // Held at the clock's maximum: the largest deadline the grammar
-            // admits would otherwise wrap into the past and fire at once.
-            const uint64_t now = nowMs();
-            deadlineAtMs = *deadlineMs > UINT64_MAX - now ? UINT64_MAX : now + *deadlineMs;
+            // The deadline is written in milliseconds and the clock counts
+            // microseconds. Held at the clock's maximum: the largest deadline the
+            // grammar admits would otherwise wrap into the past and fire at once.
+            const uint64_t now = nowUs();
+            const uint64_t waitUs = *deadlineMs > UINT64_MAX / 1000 ? UINT64_MAX : *deadlineMs * 1000;
+            deadlineAtUs = waitUs > UINT64_MAX - now ? UINT64_MAX : now + waitUs;
         }
-        return startRun(handler->second, std::move(started), sessionId, deadlineAtMs, deadlines);
+        return startRun(handler->second, std::move(started), sessionId, deadlineAtUs, deadlines);
     }
 
     /**
@@ -362,7 +365,7 @@ public:
                 continue;
             }
             report(startRun(handler->second, std::move(host.request), sessionId,
-                            host.deadline == RestoredDeadline::At ? std::optional<uint64_t>(host.atMs) : std::nullopt,
+                            host.deadline == RestoredDeadline::At ? std::optional<uint64_t>(host.atUs) : std::nullopt,
                             deadlines));
         }
     }
@@ -392,12 +395,12 @@ public:
      *
      * A running one's deadline is the moment its pending deadline comes due on
      * `deadlines`; a re-armed one's is the moment it kept, and one that came due while
-     * the machine was away comes due now, `nowMs()` of the engine's clock, read for
+     * the machine was away comes due now, `nowUs()` of the engine's clock, read for
      * each such invocation. The requests are the ledger's own and stay valid until the
      * ledger next changes.
      */
     template <typename Deadlines, typename Now>
-    std::vector<RunningHostInvoke> running(const Deadlines &deadlines, Now &&nowMs) const {
+    std::vector<RunningHostInvoke> running(const Deadlines &deadlines, Now &&nowUs) const {
         static_assert(HostInvokeDeadlineSchedulerTrait<Deadlines>::value,
                       "a host-invoke ledger's scheduler arms, drops and answers a deadline by token");
         std::vector<RunningHostInvoke> listed;
@@ -408,9 +411,9 @@ public:
         for (const auto &restored : restored_) {
             std::optional<uint64_t> dueAt;
             if (restored.deadline == RestoredDeadline::At) {
-                dueAt = restored.atMs;
+                dueAt = restored.atUs;
             } else if (restored.deadline == RestoredDeadline::Passed) {
-                dueAt = nowMs();
+                dueAt = nowUs();
             }
             listed.push_back(RunningHostInvoke{&restored.request, dueAt});
         }
@@ -473,7 +476,7 @@ private:
      */
     template <typename Deadlines>
     HostInvokeReport startRun(const ::SCE::HostInvokeHandler &handler, ::SCE::HostInvokeRequest request,
-                              const std::string &sessionId, std::optional<uint64_t> deadlineAtMs,
+                              const std::string &sessionId, std::optional<uint64_t> deadlineAtUs,
                               Deadlines &deadlines) {
         static_assert(HostInvokeDeadlineSchedulerTrait<Deadlines>::value,
                       "a host-invoke ledger's scheduler arms, drops and answers a deadline by token");
@@ -491,11 +494,11 @@ private:
         // What a save writes is the request as the host was handed it, so the run keeps
         // its own copy of what the host may go on to read.
         started_[key] = StartedHostInvoke{token, request};
-        if (deadlineAtMs.has_value()) {
+        if (deadlineAtUs.has_value()) {
             deadlines.scheduleHostInvokeDeadlineAt(token,
                                                    std::make_shared<const ::SCE::HostInvokeDeadline>(
                                                        ::SCE::HostInvokeDeadline{key.first, key.second, token}),
-                                                   *deadlineAtMs);
+                                                   *deadlineAtUs);
         }
         ::SCE::HostInvokeEvent event;
         event.start = std::move(request);

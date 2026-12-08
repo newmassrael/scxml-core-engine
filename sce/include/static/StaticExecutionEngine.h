@@ -310,7 +310,8 @@ using ChildMeshRouters =
  * This engine runs no loop of its own; its owner is the thread that drives it.
  * A run is entered (`initialize`, `enterAt`, a restore) on any thread, and the
  * first macrostep a host drives after that (`step`, `tick`, `processEvent`,
- * `pumpScheduledEvents`, `advanceTimeMs`) makes the driving thread the owner,
+ * `pumpScheduledEvents`, `advanceTimeUs`, `advanceTimeMs`) makes the driving
+ * thread the owner,
  * until `stop` or the next run. The owner-thread operations are those, raising
  * an external event (`raiseExternal`), ending or cancelling a host-run
  * invocation (`completeHostInvoke`, `failHostInvoke`, `completeHostInvokeIn`,
@@ -1368,9 +1369,9 @@ private:
     /// §scxml-6.2.2: where this engine reads "now" from — see `ISceClock`.
     std::shared_ptr<SCE::ISceClock> clock_ = std::make_shared<SCE::MonotonicClock>();
 
-    /// The reading `clock_` gave when the current turn began, empty between
-    /// turns. See `beginTurn()`.
-    std::optional<uint64_t> turnNowMs_;
+    /// The reading `clock_` gave when the current turn began, in microseconds,
+    /// empty between turns. See `beginTurn()`.
+    std::optional<uint64_t> turnNowUs_;
 
     /**
      * @brief §scxml-3.13: what time it is, for everything this turn arms or judges
@@ -1379,10 +1380,12 @@ private:
      * macrostep as a chain of those, so "now" is a property of the turn the
      * engine is in rather than of the statement asking for it. Between turns
      * there is no turn for it to be a property of, and the host's queries
-     * (`timeUntilNextScheduled()`, `nowMs()`) read the clock live.
+     * (`timeUntilNextScheduledUs()`, `nowUs()` and their millisecond forms)
+     * read the clock live. The reading is in microseconds, the clock's count, so
+     * a deadline is held to the microsecond its delay names (docs/adr/0134).
      */
-    uint64_t schedNowMs() const {
-        return turnNowMs_.has_value() ? *turnNowMs_ : clock_->elapsedMs();
+    uint64_t schedNowUs() const {
+        return turnNowUs_.has_value() ? *turnNowUs_ : clock_->elapsedUs();
     }
 
     /**
@@ -1413,15 +1416,16 @@ private:
      * Neither is reachable from a clock that is read once per turn.
      */
     bool beginTurn() {
-        if (turnNowMs_.has_value()) {
+        if (turnNowUs_.has_value()) {
             return false;
         }
-        turnNowMs_ = clock_->elapsedMs();
+        turnNowUs_ = clock_->elapsedUs();
         // docs/adr/0172, D2 and D3: a policy whose machine reads its host's inputs or
         // the turn's instant takes its sample here, once as the turn opens, at the
-        // reading every deadline of the turn is judged against.
+        // reading every deadline of the turn is judged against. The instant a
+        // document reads is in milliseconds: the whole ones of that reading.
         if constexpr (SCE::Core::HasOpenTurnTrait<StatePolicy>::value) {
-            policy_.openTurn(*turnNowMs_);
+            policy_.openTurn(*turnNowUs_ / 1000);
         }
         return true;
     }
@@ -1429,7 +1433,7 @@ private:
     /// Close a turn opened by `beginTurn()`.
     void endTurn(bool opened) {
         if (opened) {
-            turnNowMs_.reset();
+            turnNowUs_.reset();
         }
     }
 
@@ -1985,7 +1989,8 @@ public:
      * Used by AOT-generated code for <send delay="..."> elements.
      *
      * @param event Event to schedule
-     * @param delay Delay before delivery
+     * @param delay Delay before delivery, held to its microsecond: the deadline
+     *        is that count after the turn's reading (docs/adr/0134)
      * @param sendId Optional sendid for cancellation
      * @param eventData Optional event data JSON
      * @param senderSessionId The sending session — this session for a `<send>` —
@@ -1993,10 +1998,10 @@ public:
      *        (§scxml-C-1); empty for a machine that holds no session id
      * @return The sendid assigned to this event
      */
-    std::string scheduleEvent(Event event, std::chrono::milliseconds delay, const std::string &sendId = "",
+    std::string scheduleEvent(Event event, std::chrono::microseconds delay, const std::string &sendId = "",
                               const std::string &eventData = "", const std::string &senderSessionId = "") {
-        uint64_t fireTimeMs = schedNowMs() + static_cast<uint64_t>(delay.count());
-        return scheduler_.scheduleEventAt(event, fireTimeMs, sendId, eventData, senderSessionId);
+        const uint64_t fireTimeUs = ::SCE::SendSchedulingHelper::deadlineUs(schedNowUs(), delay);
+        return scheduler_.scheduleEventAt(event, fireTimeUs, sendId, eventData, senderSessionId);
     }
 
     /**
@@ -2053,11 +2058,11 @@ public:
      *        internal queue; a child or a parent resolves `route.eventName`
      * @return The sendid assigned to this event
      */
-    std::string scheduleRoutedEvent(Event event, std::chrono::milliseconds delay, const std::string &sendId,
+    std::string scheduleRoutedEvent(Event event, std::chrono::microseconds delay, const std::string &sendId,
                                     const std::string &eventData, const std::string &senderSessionId,
                                     ::SCE::ScheduledRoute route) {
-        uint64_t fireTimeMs = schedNowMs() + static_cast<uint64_t>(delay.count());
-        return scheduler_.scheduleRoutedAt(event, fireTimeMs, sendId, eventData, senderSessionId, std::move(route));
+        const uint64_t fireTimeUs = ::SCE::SendSchedulingHelper::deadlineUs(schedNowUs(), delay);
+        return scheduler_.scheduleRoutedAt(event, fireTimeUs, sendId, eventData, senderSessionId, std::move(route));
     }
 
     /**
@@ -2202,7 +2207,7 @@ public:
      *        whose published location is its origin (§scxml-C-1)
      */
     TargetSendOutcome sendToTarget(Event event, const std::string &eventName, const std::string &target,
-                                   const std::string &ownSessionId, std::chrono::milliseconds delay,
+                                   const std::string &ownSessionId, std::chrono::microseconds delay,
                                    const std::string &sendId, const std::string &eventData,
                                    const std::string &senderSessionId) {
         using Kind = ::SCE::SendHelper::SendTarget::Kind;
@@ -2349,15 +2354,16 @@ public:
      * @return true if events are ready to fire
      */
     bool hasReadyEvents() const {
-        return scheduler_.hasReadyEvents(schedNowMs());
+        return scheduler_.hasReadyEvents(schedNowUs());
     }
 
     /**
-     * @brief How long until this machine next needs `tick()`
+     * @brief How long until this machine next needs `tick()`, to the microsecond
      *
-     * `std::chrono::milliseconds::zero()` means something is due now;
+     * `std::chrono::microseconds::zero()` means something is due now;
      * `std::nullopt` means the scheduler is empty and no clock-driven wake-up
-     * is owed.
+     * is owed. `timeUntilNextScheduled()` is this answer in whole milliseconds,
+     * rounded up.
      *
      * `NEEDS_EVENT_SCHEDULER` tells a host *which* entry point to drive the
      * machine with. This tells it *when*, and a host that cannot ask has only
@@ -2378,27 +2384,43 @@ public:
      * step over a timer its child had armed — or, for a parent that arms
      * nothing itself, be told there was nothing to wait for at all.
      */
-    std::optional<std::chrono::milliseconds> timeUntilNextScheduled() const {
+    std::optional<std::chrono::microseconds> timeUntilNextScheduledUs() const {
         // docs/adr/0045: a restore that re-armed a host-run invocation owes the machine a
         // tick before any clock does. The invocation starts at the top of the first
         // macrostep and the deadline it kept is armed there, so until that tick the
         // scheduler holds nothing to wait for, and a host asleep on this answer would
         // never drive the machine at all. That is now.
         if (hostInvokes_.hasRestored()) {
-            return std::chrono::milliseconds::zero();
+            return std::chrono::microseconds::zero();
         }
-        std::optional<std::chrono::milliseconds> soonest;
+        std::optional<std::chrono::microseconds> soonest;
         if (auto next = scheduler_.nextFireTime(); next.has_value()) {
-            uint64_t now = schedNowMs();
-            soonest = (*next <= now) ? std::chrono::milliseconds::zero()
-                                     : std::chrono::milliseconds(static_cast<int64_t>(*next - now));
+            const uint64_t now = schedNowUs();
+            // Held at what the duration's signed count can say, for a deadline
+            // the clock holds at its largest.
+            const uint64_t wait = *next <= now ? 0 : *next - now;
+            const uint64_t most = static_cast<uint64_t>(std::chrono::microseconds::max().count());
+            soonest = std::chrono::microseconds(static_cast<std::chrono::microseconds::rep>(std::min(wait, most)));
         }
         if constexpr (SCE::Core::HasNextChildDeadlineTrait<StatePolicy>::value) {
             if (auto child = policy_.nextChildDeadline(); child.has_value() && (!soonest || *child < *soonest)) {
-                soonest = child;
+                soonest = *child;
             }
         }
         return soonest;
+    }
+
+    /**
+     * @brief `timeUntilNextScheduledUs()` in whole milliseconds, rounded up
+     *
+     * What a host that sleeps in milliseconds waits: rounded up to the next
+     * whole one, so it wakes no earlier than the deadline (docs/adr/0134).
+     */
+    std::optional<std::chrono::milliseconds> timeUntilNextScheduled() const {
+        if (const auto wait = timeUntilNextScheduledUs(); wait.has_value()) {
+            return ::SCE::SendSchedulingHelper::wholeMsCeil(*wait);
+        }
+        return std::nullopt;
     }
 
     // ════════════════════════════════════════
@@ -2437,7 +2459,8 @@ public:
     }
 
     /**
-     * @brief Move this engine's clock forward by `ms` and run what that made due
+     * @brief Move this engine's clock forward by `us` microseconds and run what
+     *        that made due
      *
      * The host-owned twin of `tick()`: `tick()` asks a clock that moves on its
      * own what time it is, this one *sets* what time it is and then ticks. A
@@ -2452,29 +2475,43 @@ public:
      * does not, so the events it is waiting for would arrive on a schedule it
      * did not choose.
      */
-    void advanceTimeMs(uint64_t ms) {
+    void advanceTimeUs(uint64_t us) {
         // Before the clock moves: a refused call must leave the engine's time as it was.
-        driveOnThisThread("advanceTimeMs");
+        driveOnThisThread("advanceTimeUs");
         auto manual = std::dynamic_pointer_cast<SCE::ManualClock>(clock_);
         if (!manual) {
-            throw std::logic_error("StaticExecutionEngine::advanceTimeMs needs a ManualClock; this machine's "
+            throw std::logic_error("StaticExecutionEngine::advanceTimeUs needs a ManualClock; this machine's "
                                    "time is not the host's to move. Call setClock(std::make_shared<ManualClock>()) "
                                    "before initialize(), or drive it with tick() and timeUntilNextScheduled()");
         }
-        manual->advance(ms);
+        manual->advanceUs(us);
         tick();
     }
 
     /**
-     * @brief This engine's current reading of its clock, in milliseconds
+     * @brief `advanceTimeUs()` by `ms` milliseconds, a thousand microseconds each
      *
-     * The absolute counterpart of `timeUntilNextScheduled()`'s relative answer.
-     * A host owning time through a `ManualClock` uses it to say where in the
-     * run it is; a host on the wall clock uses it to correlate the engine's
-     * deadlines with its own log.
+     * Held at the clock's largest count rather than wrapped.
      */
+    void advanceTimeMs(uint64_t ms) {
+        advanceTimeUs(ms > UINT64_MAX / 1000 ? UINT64_MAX : ms * 1000);
+    }
+
+    /**
+     * @brief This engine's current reading of its clock, in microseconds
+     *
+     * The absolute counterpart of `timeUntilNextScheduledUs()`'s relative
+     * answer. A host owning time through a `ManualClock` uses it to say where
+     * in the run it is; a host on the wall clock uses it to correlate the
+     * engine's deadlines with its own log.
+     */
+    uint64_t nowUs() const {
+        return schedNowUs();
+    }
+
+    /// `nowUs()` in whole milliseconds, rounded down.
     uint64_t nowMs() const {
-        return schedNowMs();
+        return schedNowUs() / 1000;
     }
 
     /**
@@ -4133,7 +4170,7 @@ public:
         std::string sendId;
         std::string senderSessionId;
         Event event;
-        while (scheduler_.popReadyEvent(schedNowMs(), event, eventData, sendId, senderSessionId)) {
+        while (scheduler_.popReadyEvent(schedNowUs(), event, eventData, sendId, senderSessionId)) {
             raiseScheduled(event, eventData, sendId, senderSessionId);
         }
     }
@@ -4229,7 +4266,7 @@ public:
             uint64_t reading = UINT64_MAX;
             uint32_t poppedDueAtReading = 0;
             while (true) {
-                const uint64_t now = schedNowMs();
+                const uint64_t now = schedNowUs();
                 if (const auto head = scheduler_.peekReady(now); head && head->fireTime == now) {
                     if (reading != now) {
                         reading = now;
@@ -4463,7 +4500,7 @@ public:
      */
     std::string scheduleHttpSend(const std::string &target, const std::string &eventName, const std::string &content,
                                  const std::map<std::string, std::vector<std::string>> &params,
-                                 std::chrono::milliseconds delay, const std::string &sendId) {
+                                 std::chrono::microseconds delay, const std::string &sendId) {
         ::SCE::HostSendRequest request;
         request.processorType = ::SCE::Constants::BASIC_HTTP_EVENT_PROCESSOR_URI;
         request.eventName = eventName;
@@ -4723,7 +4760,7 @@ public:
      */
     bool performHostInvoke(const ::SCE::HostInvokeRequest &request) {
         const auto report =
-            hostInvokes_.start(*invokers_, request, ownSessionId(), scheduler_, [this] { return schedNowMs(); });
+            hostInvokes_.start(*invokers_, request, ownSessionId(), scheduler_, [this] { return schedNowUs(); });
         if (!report.has_value()) {
             return false;
         }
@@ -4977,14 +5014,14 @@ public:
      * @return The sendId used, generated when @p sendId is empty and the send
      *         was queued
      */
-    std::string scheduleHostSend(const ::SCE::HostSendRequest &request, std::chrono::milliseconds delay,
+    std::string scheduleHostSend(const ::SCE::HostSendRequest &request, std::chrono::microseconds delay,
                                  const std::string &sendId = "") {
         if (delay.count() <= 0) {
             performDeferredHostSend(request);
             return sendId;
         }
-        const uint64_t fireTimeMs = schedNowMs() + static_cast<uint64_t>(delay.count());
-        return scheduler_.scheduleHostSendAt(std::make_shared<const ::SCE::HostSendRequest>(request), fireTimeMs,
+        const uint64_t fireTimeUs = ::SCE::SendSchedulingHelper::deadlineUs(schedNowUs(), delay);
+        return scheduler_.scheduleHostSendAt(std::make_shared<const ::SCE::HostSendRequest>(request), fireTimeUs,
                                              sendId);
     }
 
@@ -5162,7 +5199,7 @@ public:
         // The ledger's requests change as each is cancelled, so the ones to cancel
         // are named first.
         std::vector<std::pair<std::string, std::string>> started;
-        for (const auto &running : hostInvokes_.running(scheduler_, [this] { return schedNowMs(); })) {
+        for (const auto &running : hostInvokes_.running(scheduler_, [this] { return schedNowUs(); })) {
             started.emplace_back(running.request->processorType, running.request->invokeId);
         }
         for (const auto &[processorType, invokeId] : started) {

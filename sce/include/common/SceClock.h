@@ -49,13 +49,18 @@ public:
     virtual ~ISceClock() = default;
 
     /**
-     * @brief Milliseconds elapsed since this clock's origin
+     * @brief Microseconds elapsed since this clock's origin
+     *
+     * The engine's clock counts microseconds, the precision a delay is read to
+     * (docs/adr/0134), so a deadline is its delay's own count after the
+     * reading. A source coarser than that reaches a deadline at its next step:
+     * a delayed event is late by at most one step of it and never early.
      *
      * Must be non-decreasing: the scheduler compares readings taken at
      * different moments, and a reading that went backwards would make an entry
      * that was due stop being due.
      */
-    virtual uint64_t elapsedMs() const = 0;
+    virtual uint64_t elapsedUs() const = 0;
 };
 
 /**
@@ -69,9 +74,9 @@ class MonotonicClock : public ISceClock {
 public:
     MonotonicClock() : origin_(std::chrono::steady_clock::now()) {}
 
-    uint64_t elapsedMs() const override {
+    uint64_t elapsedUs() const override {
         auto delta = std::chrono::steady_clock::now() - origin_;
-        return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(delta).count());
+        return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(delta).count());
     }
 
 private:
@@ -81,7 +86,7 @@ private:
 /**
  * @brief An `ISceClock` the host moves by hand
  *
- * Time advances only when `advance()` is called, so a machine driven through
+ * Time advances only when `advanceUs()` is called, so a machine driven through
  * one of these reaches the same configuration on every run regardless of what
  * else the machine it runs on is doing. That is what makes it the right clock
  * for a simulation, for replaying a recorded trace at a speed of the host's
@@ -89,34 +94,36 @@ private:
  * about the load on the build machine.
  *
  * Install it before `initialize()`, and drive the machine with
- * `advanceTimeMs()` rather than calling `advance()` directly — the engine's
- * entry point moves this clock and then runs whatever that made due, which is
- * the whole of the contract.
+ * `advanceTimeUs()` or `advanceTimeMs()` rather than calling `advanceUs()`
+ * directly — the engine's entry point moves this clock and then runs whatever
+ * that made due, which is the whole of the contract.
  *
  * One instance may be shared by several engines, so a parent and the sessions
  * it invokes read the same absolute time (§scxml-6.4).
  */
 class ManualClock : public ISceClock {
 public:
-    explicit ManualClock(uint64_t startMs = 0) : nowMs_(startMs) {}
+    /// A clock that starts `startUs` microseconds after its origin.
+    explicit ManualClock(uint64_t startUs = 0) : nowUs_(startUs) {}
 
-    uint64_t elapsedMs() const override {
-        return nowMs_;
+    uint64_t elapsedUs() const override {
+        return nowUs_;
     }
 
     /**
-     * @brief Move this clock forward by `ms` milliseconds
+     * @brief Move this clock forward by `us` microseconds
      *
      * The parameter is unsigned, so a clock that went backwards — which would
      * un-due an entry the scheduler had already judged ready — is not
-     * expressible rather than merely rejected.
+     * expressible rather than merely rejected. The count is held at its
+     * largest rather than wrapped, which would be the same step backwards.
      */
-    void advance(uint64_t ms) {
-        nowMs_ += ms;
+    void advanceUs(uint64_t us) {
+        nowUs_ = us > UINT64_MAX - nowUs_ ? UINT64_MAX : nowUs_ + us;
     }
 
 private:
-    uint64_t nowMs_ = 0;
+    uint64_t nowUs_ = 0;
 };
 
 }  // namespace SCE
