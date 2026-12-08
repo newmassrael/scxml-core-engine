@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A link a machine both hears and speaks over (docs/adr/0111, D2 and D3):
+  behind the three bytes of link_events_frame.scxml, a frame of message id
+  0x07 carries a turn of link_events_turn.scxml, which raises talked.turn, and
+  every frame raises talked.frame, carrying the framer's own value. Its one
+  outbound row encodes a whole frame of a turn, so what an instance sends is
+  what an instance on the other end of its wire raises talked.turn for. A
+  machine keeps two instances of it, which the host opens, posting
+  talked.opened. link_events_talker.scxml imports it and talks to itself over
+  a wire that brings back what it sends.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_talked" version="1.0">
+  <sce:import as="link_events_frame" src="link_events_frame.scxml" kind="codec"/>
+  <sce:link-class>udp</sce:link-class>
+  <sce:framer ref="link_events_frame"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="2"/>
+  <sce:opened event="talked.opened"/>
+  <sce:import as="link_events_turn" src="link_events_turn.scxml" kind="codec"/>
+  <sce:import as="link_events_turn_frame" src="link_events_turn_frame.scxml" kind="codec"/>
+  <sce:events>
+    <sce:inbound event="talked.turn" when="decoded.msg_id === 0x07"
+                 decode="link_events_turn"/>
+    <sce:inbound event="talked.frame"/>
+    <sce:outbound event="talked.turn.send" encode="link_events_turn_frame"/>
+  </sce:events>
+</scxml>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The body of a turn (docs/adr/0111, D2): how many turns are left of the
+  conversation, one byte. The row of link_events_talked.scxml that decodes a
+  turn reads it behind the framer's bytes, and link_events_turn_frame.scxml
+  lays out the same byte behind the same three, so a turn a machine sends is
+  one it decodes when its wire brings the frame back.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="link_events_turn">
+  <datamodel>
+    <sce:field id="left" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+  </datamodel>
+</scxml>

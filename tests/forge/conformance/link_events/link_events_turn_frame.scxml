@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A whole frame that carries a turn (docs/adr/0111, D3): the three bytes of
+  link_events_frame.scxml, a message id and a little-endian length, and behind
+  them the one byte of link_events_turn.scxml. The outbound row of
+  link_events_talked.scxml encodes by it, so what a machine sends over an
+  instance of that link is a frame the link's own framer reads and whose body
+  its inbound row decodes.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="link_events_turn_frame">
+  <datamodel>
+    <data id="msg_id" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <data id="payload_len" sce:type="uint16" sce:byte="1" sce:bit-size="16"/>
+    <data id="left" sce:type="uint8" sce:byte="3" sce:bit-size="8"/>
+  </datamodel>
+</scxml>
