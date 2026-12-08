@@ -1334,6 +1334,132 @@ fn a_set_of_roots_is_walked_where_the_machine_holds_it() {
     );
 }
 
+/// The comparison the tables of [`ordered_net`] name as their order
+/// (docs/adr/0207, D2): the higher number first, the reverse of the one
+/// comparison a graph numbers its vertices by.
+const ID_AFTER: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="algorithm" name="id_after">
+  <sce:signature>
+    <sce:param name="a" type="uint32"/>
+    <sce:param name="b" type="uint32"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="a &gt; b"/>
+  </sce:body>
+</scxml>"#;
+
+/// A statechart whose graph is declared over tables that name an order: the
+/// routers, the links, and the results `seen` and `hops` are walked the
+/// higher number first (`IdAfter`), and `up` in the order of its puts.
+/// Written in `dir` beside the comparison it imports.
+fn ordered_net(dir: &Path) -> PathBuf {
+    std::fs::write(dir.join("id_after.scxml"), ID_AFTER).expect("write the comparison");
+    let path = dir.join("routes.scxml");
+    let text = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" initial="open" name="routes">
+  <sce:import kind="algorithm" src="id_after.scxml" as="IdAfter"/>
+  <datamodel>
+    <data id="routers" sce:type="set&lt;uint32, order:IdAfter&gt;[8]"/>
+    <data id="links" sce:type="map&lt;uint32, uint32, order:IdAfter&gt;[16]"/>
+    <data id="origin" sce:type="uint32" expr="1"/>
+    <data id="seen" sce:type="set&lt;uint32, order:IdAfter&gt;[8]"/>
+    <data id="hops" sce:type="map&lt;uint32, uint32, order:IdAfter&gt;[8]"/>
+    <data id="up" sce:type="map&lt;uint32, uint32&gt;[8]"/>
+    <data id="dropped" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <sce:graph id="net" nodes="routers" edges="links" tail="key" head="row"/>
+  <state id="open">
+    <transition event="topology.changed" type="internal">
+      <sce:prune graph="net" roots="origin" removed="dropped"/>
+      <sce:reach graph="net" roots="origin" reached="seen"/>
+      <sce:breadth-first graph="net" roots="seen" hops="hops" parent="up"/>
+    </transition>
+  </state>
+</scxml>"#;
+    std::fs::write(&path, text).expect("write the statechart");
+    path
+}
+
+/// docs/adr/0165, "A table or a result whose type names its order", with
+/// docs/adr/0207, D1: a graph declared over a map and a set whose types name
+/// a comparison is judged as one over tables of the put order, and Rust
+/// generates it over the machine's own tables, held in the types of that
+/// order: each statement reads, writes and prunes them where the machine
+/// holds them, and names no order, the runtime's adapter taking a table of
+/// any. Red if the judge refuses a table or a result for the order its type
+/// names, or if a statement reads one through anything but the field that
+/// holds it.
+#[test]
+fn a_graph_over_tables_that_name_their_order_is_generated_over_those_tables() {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let path = ordered_net(dir.path());
+    let (ok, printed, code) = rust_of(&path);
+    assert!(
+        ok,
+        "a graph over tables that name their order is judged and generated:\n{printed}"
+    );
+    for held in [
+        "pub struct RoutesIdAfterOrder;",
+        "impl ::sce_rust_runtime::MapOrder<u32> for RoutesIdAfterOrder {",
+        "v_routers: ::sce_rust_runtime::BoundedSet<u32, 8, SceStorage, RoutesIdAfterOrder>,",
+        "v_links: ::sce_rust_runtime::BoundedMap<u32, u32, 16, SceStorage, RoutesIdAfterOrder>,",
+        "v_seen: ::sce_rust_runtime::BoundedSet<u32, 8, SceStorage, RoutesIdAfterOrder>,",
+        "v_hops: ::sce_rust_runtime::BoundedMap<u32, u32, 8, SceStorage, RoutesIdAfterOrder>,",
+        "v_up: ::sce_rust_runtime::BoundedMap<u32, u32, 8, SceStorage>,",
+    ] {
+        assert!(
+            code.contains(held),
+            "no `{held}` in the generated Rust:\n{code}"
+        );
+    }
+    let lent = "::sce_forge_runtime::graph::WorkingStore::lend(&mut self.sce_graph_store, \
+                &self.v_routers, &self.v_links, false);";
+    let statements: [(&str, &[&str]); 3] = [
+        (
+            "prune",
+            &[
+                lent,
+                "::sce_forge_runtime::graph::Ranked::new(&self.v_routers, &self.v_links, ",
+                "self.v_dropped = ::sce_forge_runtime::graph::sweep(&mut self.v_routers, &mut \
+                 self.v_links, sce_marked);",
+            ],
+        ),
+        (
+            "reach",
+            &[
+                lent,
+                "::sce_forge_runtime::graph::Ranked::new(&self.v_routers, &self.v_links, ",
+                "sce_graph.write_reached(&mut self.v_seen);",
+            ],
+        ),
+        (
+            "breadth-first",
+            &[
+                lent,
+                "sce_graph.breadth_first(self.v_seen.iter());",
+                "sce_graph.write_hops(&mut self.v_hops);",
+                "sce_graph.write_parent(&mut self.v_up);",
+            ],
+        ),
+    ];
+    for (element, held) in statements {
+        let block = lowered(&code, element, "net");
+        for fragment in held {
+            assert!(
+                block.contains(fragment),
+                "no `{fragment}` in <sce:{element}>:\n{block}"
+            );
+        }
+        for named in ["RoutesIdAfterOrder", "PutOrder"] {
+            assert!(
+                !block.contains(named),
+                "<sce:{element}> names the order of a table, `{named}`:\n{block}"
+            );
+        }
+    }
+}
+
 /// docs/adr/0165, D6: a document that declares no graph keeps no working
 /// storage.
 #[test]

@@ -7996,7 +7996,12 @@ entries were put in:
 
 Each result is written whole when the statement ends: the variable is emptied
 and every entry put into it in the ascending order of its keys, so its walk and
-its saved form are functions of the graph too. A statement cannot fail, raises
+its saved form are functions of the graph too. A table, a set of roots or a
+result whose type names an order ("A map walked in the order of its keys",
+above) is taken as one that names none: the order a table walks its entries in
+decides no answer, and a result that names an order is walked in that order,
+each entry placed by its comparison as it is put (docs/adr/0165, "A table or a
+result whose type names its order"). A statement cannot fail, raises
 no `error.execution` and holds no error path (docs/adr/0133, D1), because the
 build proves what it needs where the document is read, each by a code of its
 own: a statement names a graph of the document (`graph/unknown-graph`) and at
