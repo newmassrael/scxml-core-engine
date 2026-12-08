@@ -42,6 +42,17 @@
 //!   deployment, and an assumption that excludes one is still of what is
 //!   outside it.
 //!
+//! - **Each count.** An assumption that ties what comes to what its machine
+//!   sent reads counts of what crossed the interface (`cameCount`,
+//!   `sentCount`, docs/adr/0214, D12), and a guarantee that discharges it
+//!   bounds what the sender sent by what had come to it when its macrostep
+//!   began. The module states, for each sender, that every count the wires
+//!   and the guarantee allow lets the event that comes come: no wire forges
+//!   or repeats, so what came of an event is at most what its one sender
+//!   sent. Each comparison is of two counts, so the counts that break such a
+//!   statement, if any do, are found among those up to the number of counts
+//!   it reads, which is all the module quantifies over.
+//!
 //! A circle of discharges is sound because each assumption is a safety
 //! property of the events that come and each guarantee holds until the
 //! assumption it stands under breaks (Abadi and Lamport 1995): an arrival
@@ -53,10 +64,10 @@
 use std::collections::BTreeSet;
 
 use crate::ecmascript::parser::parse_expression;
-use crate::ecmascript::{Expr, ExprKind, UnaryOp};
+use crate::ecmascript::{BinOp, Expr, ExprKind, UnaryOp};
 use crate::forge::model::{Property, PropertyForm};
 use crate::formal::document_model::{
-    event_value, is_tla_identifier, tla_string, Sent, TAKEN_MODULE_NAMES,
+    event_tag, event_value, is_tla_identifier, tla_string, Sent, TAKEN_MODULE_NAMES,
 };
 use crate::formal::FormalError;
 
@@ -64,7 +75,9 @@ use super::deployment::{
     call_of_no_machine, data_of_no_machine, is_fact, unjudged, value_constants, Channel, Documents,
     EVENT_OF_ONE_MACHINE,
 };
-use super::{conditions, write as write_alone, PropertiesModule};
+use super::{
+    conditions, count_call, write as write_alone, Counted, PropertiesModule, CAME_COUNT, SENT_COUNT,
+};
 
 /// One machine of a deployment judged by composition.
 #[derive(Debug, Clone)]
@@ -594,6 +607,21 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
         }
     }
 
+    // docs/adr/0214, D12: each member by whose sends an event of a name
+    // comes to a member, with the destination those sends name.
+    let sources = |to: usize, event: &str| -> Vec<(usize, String)> {
+        let mut found = Vec::new();
+        for from in 0..composed.len() {
+            if sent_to(from, to).iter().any(|sent| sent.event == event) {
+                found.push((from, format!("#{}", names[to])));
+            }
+            if said_to(from, to).iter().any(|sent| sent.event == event) {
+                found.push((from, crate::forge::journal::SEND_TYPE.to_string()));
+            }
+        }
+        found
+    };
+
     // Each assumption a discharge names, and what holds each sender to it.
     let mut assumptions: Vec<Discharged> = Vec::new();
     let mut statements = String::new();
@@ -647,9 +675,17 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
         };
         let number = assumptions.len() + 1;
         let target = format!("#{}", names[of]);
+        // docs/adr/0214, D12: an assumption that reads counts of what crossed
+        // the interface is a condition of those counts too.
+        let counting = contract.assumed_counts.contains(&named.assume);
+        let parameters = if counting {
+            "(e, sentSoFar, cameSoFar)"
+        } else {
+            "(e)"
+        };
         statements.push_str(&format!(
             "\\* `{}` of `{}`: the condition each event that comes to it meets.\n\
-             Assumed{number}(e) == {assumed}\n\n",
+             Assumed{number}{parameters} == {assumed}\n\n",
             named.assume, names[of]
         ));
         let mut wired: BTreeSet<&str> = BTreeSet::new();
@@ -688,43 +724,86 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
                 suffix: &suffix,
                 number,
             };
-            let by = match stated {
-                Some(other) => match discharging(peer, &other.by, &reached) {
-                    Ok(text) => {
+            let by = if counting {
+                // docs/adr/0214, D12: what the sender sends the receiver, held to
+                // an assumption over counts.
+                let at = match stated {
+                    Some(other) => format!(
+                        "the discharge of `{}` of `{}` by `{}` of `{}`",
+                        other.assume, other.of, other.by, other.from
+                    ),
+                    None => format!(
+                        "the assumption `{}` of `{}`, of what `{}` sends it",
+                        named.assume, names[of], names[sender]
+                    ),
+                };
+                let counted = Counting {
+                    names: &names,
+                    of,
+                    receiver: &contract.counted,
+                    sender,
+                    events: sends.iter().map(|sent| sent.event.as_str()).collect(),
+                    number,
+                    suffix: &suffix,
+                };
+                match counted_by(
+                    peer,
+                    stated.map(|other| other.by.as_str()),
+                    &counted,
+                    &sources,
+                ) {
+                    Ok((by, text)) => {
                         statements.push_str(&text);
-                        By::Guarantee {
-                            by: other.by.clone(),
-                            obligation: format!("Discharge{suffix}"),
-                        }
+                        by
                     }
                     Err(Undischarged::Untranslated(why)) => {
-                        refusals.push(format!(
-                            "the discharge of `{}` of `{}` by `{}` of `{}`: {why}",
-                            other.assume, other.of, other.by, other.from
-                        ));
+                        refusals.push(format!("{at}: {why}"));
                         continue;
                     }
                     Err(Undischarged::Undeclared(why)) => {
-                        problems.push(format!(
-                            "the discharge of `{}` of `{}` by `{}` of `{}`: {why}",
-                            other.assume, other.of, other.by, other.from
-                        ));
+                        problems.push(format!("{at}: {why}"));
                         continue;
                     }
-                },
-                None => {
-                    statements.push_str(&format!(
-                        "\\* What `{}` sends `{}`, which no discharge names a guarantee \
-                         for:\n\\* its document makes no send the assumption excludes.\n\
-                         Alphabet{suffix} == {}\n\n\
-                         Silent{suffix} == \\A p_c \\in Alphabet{suffix} : \
-                         Assumed{number}(p_c.event)\n\n",
-                        names[sender],
-                        names[of],
-                        alphabet(sends.iter().copied())
-                    ));
-                    By::Document {
-                        obligation: format!("Silent{suffix}"),
+                }
+            } else {
+                match stated {
+                    Some(other) => match discharging(peer, &other.by, &reached) {
+                        Ok(text) => {
+                            statements.push_str(&text);
+                            By::Guarantee {
+                                by: other.by.clone(),
+                                obligation: format!("Discharge{suffix}"),
+                            }
+                        }
+                        Err(Undischarged::Untranslated(why)) => {
+                            refusals.push(format!(
+                                "the discharge of `{}` of `{}` by `{}` of `{}`: {why}",
+                                other.assume, other.of, other.by, other.from
+                            ));
+                            continue;
+                        }
+                        Err(Undischarged::Undeclared(why)) => {
+                            problems.push(format!(
+                                "the discharge of `{}` of `{}` by `{}` of `{}`: {why}",
+                                other.assume, other.of, other.by, other.from
+                            ));
+                            continue;
+                        }
+                    },
+                    None => {
+                        statements.push_str(&format!(
+                            "\\* What `{}` sends `{}`, which no discharge names a guarantee \
+                             for:\n\\* its document makes no send the assumption excludes.\n\
+                             Alphabet{suffix} == {}\n\n\
+                             Silent{suffix} == \\A p_c \\in Alphabet{suffix} : \
+                             Assumed{number}(p_c.event)\n\n",
+                            names[sender],
+                            names[of],
+                            alphabet(sends.iter().copied())
+                        ));
+                        By::Document {
+                            obligation: format!("Silent{suffix}"),
+                        }
                     }
                 }
             };
@@ -778,11 +857,25 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
             .filter(|event| !wired.contains(event.as_str()) || observed.contains(event.as_str()))
             .map(|event| event_value(event))
             .collect();
+        // docs/adr/0214, D12: an assumption over counts excludes none of those
+        // events at any count.
+        let assumed_of = if counting {
+            let mut quantities = Quantities::default();
+            let (sent, came) = quantities.of_receiver(&contract.counted, of);
+            format!(
+                "{}Assumed{number}(p_e, <<{}>>, <<{}>>)",
+                quantities.bound(),
+                sent.join(", "),
+                came.join(", ")
+            )
+        } else {
+            format!("Assumed{number}(p_e)")
+        };
         statements.push_str(&format!(
             "\\* The events the exploration of `{}` gives that no member sends it: where\n\
              \\* the assumption excludes one, it is still one of what is outside the\n\
              \\* deployment.\n\
-             Outside{number} == \\A p_e \\in {{{}}} : Assumed{number}(p_e)\n\n",
+             Outside{number} == \\A p_e \\in {{{}}} : {assumed_of}\n\n",
             names[of],
             outside.join(", ")
         ));
@@ -895,38 +988,8 @@ fn discharging(sender: &Composed, by: &str, reached: &Reached<'_>) -> Result<Str
         number,
         ..
     } = *reached;
-    let stated = &sender.documents.properties.model;
-    let Some((_, kept)) = sender
-        .written
-        .contract
-        .kept
-        .iter()
-        .find(|(req, _)| req == by)
-    else {
-        return Err(
-            match stated.guarantees.iter().find(|known| known.req == by) {
-                Some(other) => Undischarged::Untranslated(format!(
-                    "`{by}` is written as <sce:{}>, and a guarantee that discharges an \
-                     assumption is an <sce:always>, which every observation meets, the first \
-                     too",
-                    other.form.element()
-                )),
-                None => Undischarged::Undeclared(format!(
-                    "the properties {} of `{}` guarantee no `{by}`",
-                    sender.documents.properties.path.display(),
-                    sender.name
-                )),
-            },
-        );
-    };
-    let cond = stated
-        .guarantees
-        .iter()
-        .find_map(|known| match &known.form {
-            PropertyForm::Always { cond } if known.req == by => Some(cond.as_str()),
-            _ => None,
-        })
-        .unwrap_or_default();
+    let kept = kept_of(sender, by)?;
+    let cond = written_condition(sender, by);
     let mut read = BTreeSet::new();
     let checked = match parse_expression(cond.trim()) {
         Ok(expr) => sends_alone(&expr, &sender.name, &mut read),
@@ -959,6 +1022,340 @@ fn discharging(sender: &Composed, by: &str, reached: &Reached<'_>) -> Result<Str
         alphabet(sends),
         reached.stated()
     ))
+}
+
+/// The condition of the guarantee `by` of `sender` as its module states it
+/// over the observation; or why no discharge reads it.
+fn kept_of<'a>(sender: &'a Composed, by: &str) -> Result<&'a str, Undischarged> {
+    let stated = &sender.documents.properties.model;
+    match sender
+        .written
+        .contract
+        .kept
+        .iter()
+        .find(|(req, _)| req == by)
+    {
+        Some((_, kept)) => Ok(kept.as_str()),
+        None => Err(
+            match stated.guarantees.iter().find(|known| known.req == by) {
+                Some(other) => Undischarged::Untranslated(format!(
+                    "`{by}` is written as <sce:{}>, and a guarantee that discharges an \
+                     assumption is an <sce:always>, which every observation meets, the first \
+                     too",
+                    other.form.element()
+                )),
+                None => Undischarged::Undeclared(format!(
+                    "the properties {} of `{}` guarantee no `{by}`",
+                    sender.documents.properties.path.display(),
+                    sender.name
+                )),
+            },
+        ),
+    }
+}
+
+/// The condition of the `<sce:always>` guarantee `by` of `sender` as its
+/// document writes it.
+fn written_condition<'a>(sender: &'a Composed, by: &str) -> &'a str {
+    sender
+        .documents
+        .properties
+        .model
+        .guarantees
+        .iter()
+        .find_map(|known| match &known.form {
+            PropertyForm::Always { cond } if known.req == by => Some(cond.as_str()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// Why a guarantee discharges no assumption over counts where it bounds the
+/// sends otherwise than by what had come.
+const BOUNDED_BY_WHAT_CAME: &str = "a guarantee that discharges an assumption over counts \
+     bounds what the machine sent by what had come to it, each part a sentCount() at most or \
+     below a cameCount(), joined by && and ||: it is read where a macrostep ends and the \
+     assumption where an event comes, perhaps inside that macrostep, and only a bound of that \
+     form still holds of the counts at that moment (docs/adr/0214, D12)";
+
+/// That `expr`, the condition of a guarantee that discharges an assumption
+/// over counts, bounds what the machine sent by what had come to it
+/// (docs/adr/0214, D12); or why it does not. A part that does keeps holding
+/// from the end of a macrostep back to any moment inside it: what was sent
+/// then is no more, and what had come when the macrostep began is no more
+/// than what had come then.
+fn counts_alone(expr: &Expr) -> Result<(), String> {
+    match &expr.kind {
+        ExprKind::Logical { left, right, .. } => {
+            counts_alone(left)?;
+            counts_alone(right)
+        }
+        ExprKind::Bool(_) => Ok(()),
+        ExprKind::Binary { op, left, right } => match (op, count_call(left), count_call(right)) {
+            (BinOp::Lt | BinOp::LtEq, Some(SENT_COUNT), Some(CAME_COUNT))
+            | (BinOp::Gt | BinOp::GtEq, Some(CAME_COUNT), Some(SENT_COUNT)) => Ok(()),
+            _ => Err(BOUNDED_BY_WHAT_CAME.to_string()),
+        },
+        _ => Err(BOUNDED_BY_WHAT_CAME.to_string()),
+    }
+}
+
+/// The condition of the guarantee `by` of `sender` over counts, as its
+/// module states it, where it may discharge an assumption over counts
+/// (docs/adr/0214, D12); or why it may not.
+fn counted_guarantee<'a>(sender: &'a Composed, by: &str) -> Result<&'a str, Undischarged> {
+    let kept = kept_of(sender, by)?;
+    if !sender.written.contract.kept_counts.contains(by) {
+        return Err(Undischarged::Untranslated(format!(
+            "`{by}` reads no count, and {BOUNDED_BY_WHAT_CAME}"
+        )));
+    }
+    let cond = written_condition(sender, by);
+    let expr = parse_expression(cond.trim())
+        .map_err(|refusal| Undischarged::Untranslated(format!("`{by}`: {refusal}")))?;
+    counts_alone(&expr).map_err(|why| Undischarged::Untranslated(format!("`{by}`: {why}")))?;
+    Ok(kept)
+}
+
+/// A quantity a discharge over counts reads (docs/adr/0214, D12): how many
+/// sends of an event a member made to a destination, or how many events of
+/// a name came to a member.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Quantity {
+    Sent {
+        member: usize,
+        destination: String,
+        event: String,
+    },
+    Came {
+        member: usize,
+        event: String,
+    },
+}
+
+/// The variables a discharge over counts reads, one for each quantity, in
+/// the order first read.
+#[derive(Debug, Default)]
+struct Quantities(Vec<Quantity>);
+
+impl Quantities {
+    /// The variable that holds `quantity`.
+    fn of(&mut self, quantity: Quantity) -> String {
+        let at = match self.0.iter().position(|known| *known == quantity) {
+            Some(at) => at,
+            None => {
+                self.0.push(quantity);
+                self.0.len() - 1
+            }
+        };
+        format!("p_n{}", at + 1)
+    }
+
+    /// The variables of the counts the member `member` reads, numbered as
+    /// its module numbers them: its sends, and what came to it.
+    fn of_receiver(&mut self, counted: &Counted, member: usize) -> (Vec<String>, Vec<String>) {
+        let sent = counted
+            .sent
+            .iter()
+            .map(|(destination, event)| {
+                self.of(Quantity::Sent {
+                    member,
+                    destination: destination.clone(),
+                    event: event.clone(),
+                })
+            })
+            .collect();
+        let came = counted
+            .came
+            .iter()
+            .map(|event| {
+                self.of(Quantity::Came {
+                    member,
+                    event: event.clone(),
+                })
+            })
+            .collect();
+        (sent, came)
+    }
+
+    /// What each variable holds, one comment line each, as a statement over
+    /// them says it.
+    fn legend(&self, names: &[&str]) -> String {
+        self.0
+            .iter()
+            .enumerate()
+            .map(|(at, quantity)| match quantity {
+                Quantity::Sent {
+                    member,
+                    destination,
+                    event,
+                } => format!(
+                    "\\* p_n{}: the sends `{}` made of `{event}` to `{destination}`.\n",
+                    at + 1,
+                    names[*member]
+                ),
+                Quantity::Came { member, event } => format!(
+                    "\\* p_n{}: the events `{event}` that came to `{}`.\n",
+                    at + 1,
+                    names[*member]
+                ),
+            })
+            .collect()
+    }
+
+    /// Every variable, each over the counts from 0 to their number, as the
+    /// head of a statement over them; nothing where there is none. Each
+    /// comparison the statement makes is of two counts, or of a count and
+    /// one more than another, so whether it holds depends on how the counts
+    /// are ordered alone: every order of that many counts is found among
+    /// those values.
+    fn bound(&self) -> String {
+        if self.0.is_empty() {
+            return String::new();
+        }
+        let names: Vec<String> = (1..=self.0.len()).map(|n| format!("p_n{n}")).collect();
+        format!("\\A {} \\in 0..{} : ", names.join(", "), self.0.len())
+    }
+}
+
+/// Each member, with the destination its sends name, by whose sends an
+/// event of a name comes to a member.
+type Sources<'a> = dyn Fn(usize, &str) -> Vec<(usize, String)> + 'a;
+
+/// What a discharge over counts is of: the receiver and the counts its
+/// assumption reads, the sender, and the events the sender's sends bring
+/// the receiver (docs/adr/0214, D12).
+struct Counting<'a> {
+    names: &'a [&'a str],
+    of: usize,
+    receiver: &'a Counted,
+    sender: usize,
+    events: BTreeSet<&'a str>,
+    number: usize,
+    suffix: &'a str,
+}
+
+/// The sends whose count bounds what came of `event` to the member `to`:
+/// those of the one member that sends it, by the one way it comes; none
+/// where no member sends it, so that it comes from outside the deployment.
+fn one_source(
+    names: &[&str],
+    to: usize,
+    event: &str,
+    sources: &Sources<'_>,
+) -> Result<Option<Quantity>, Undischarged> {
+    match sources(to, event).as_slice() {
+        [] => Ok(None),
+        [(from, destination)] => Ok(Some(Quantity::Sent {
+            member: *from,
+            destination: destination.clone(),
+            event: event.to_string(),
+        })),
+        several => {
+            let named: Vec<String> = several
+                .iter()
+                .map(|(from, destination)| format!("`{}` by `{destination}`", names[*from]))
+                .collect();
+            Err(Undischarged::Untranslated(format!(
+                "the event `{event}` comes to `{}` from {}, so a count of what came of it is \
+                 no count of what one sender sent, which has no translation \
+                 (docs/adr/0214, D12)",
+                names[to],
+                named.join(" and ")
+            )))
+        }
+    }
+}
+
+/// What holds the sends of `sender` to an assumption over counts, and the
+/// statements of its obligation (docs/adr/0214, D12): the guarantee `by`,
+/// where a discharge names one, or the sender's document alone. The
+/// obligation states that at every count the wires and the guarantee allow
+/// each event the sender's sends bring the receiver is one the assumption
+/// lets come. A wire forges and repeats nothing (D6), so what came of an
+/// event, the event that comes now with it, is at most what its one sender
+/// sent; what came to the sender likewise; and the guarantee holds of the
+/// sender's counts at that moment (D10).
+fn counted_by(
+    sender: &Composed,
+    by: Option<&str>,
+    counting: &Counting<'_>,
+    sources: &Sources<'_>,
+) -> Result<(By, String), Undischarged> {
+    let Counting {
+        names,
+        of,
+        receiver,
+        number,
+        suffix,
+        ..
+    } = *counting;
+    let mut quantities = Quantities::default();
+    let (sent, came) = quantities.of_receiver(receiver, of);
+    let mut holds = Vec::new();
+    for (event, variable) in receiver.came.iter().zip(&came) {
+        if let Some(bound) = one_source(names, of, event, sources)? {
+            let wire = quantities.of(bound);
+            holds.push(format!(
+                "{variable} + (IF VariantTag(p_e) = {} THEN 1 ELSE 0) <= {wire}",
+                tla_string(&event_tag(event))
+            ));
+        }
+    }
+    let mut kept_text = String::new();
+    if let Some(by) = by {
+        let kept = counted_guarantee(sender, by)?;
+        let counted = &sender.written.contract.counted;
+        let (sent_by, came_to) = quantities.of_receiver(counted, counting.sender);
+        for (event, variable) in counted.came.iter().zip(&came_to) {
+            if let Some(bound) = one_source(names, counting.sender, event, sources)? {
+                let wire = quantities.of(bound);
+                holds.push(format!("{variable} <= {wire}"));
+            }
+        }
+        kept_text = format!("CountKept{suffix}(sentSoFar, cameBefore) == {kept}\n\n");
+        holds.push(format!(
+            "CountKept{suffix}(<<{}>>, <<{}>>)",
+            sent_by.join(", "),
+            came_to.join(", ")
+        ));
+    }
+    let events: Vec<String> = counting
+        .events
+        .iter()
+        .map(|event| event_value(event))
+        .collect();
+    let holds = if holds.is_empty() {
+        "TRUE".to_string()
+    } else {
+        holds.join(" /\\ ")
+    };
+    let legend = quantities.legend(names);
+    let text = format!(
+        "\\* What `{}` sends `{}`, held to an assumption over counts: at every count\n\
+         \\* the wires and the guarantee allow, the event that comes is one the\n\
+         \\* assumption lets come.\n\
+         {legend}\
+         {kept_text}\
+         Counted{suffix} ==\n    \
+         \\A p_e \\in {{{}}} :\n        \
+         {}(({holds}) => Assumed{number}(p_e, <<{}>>, <<{}>>))\n\n",
+        names[counting.sender],
+        names[of],
+        events.join(", "),
+        quantities.bound(),
+        sent.join(", "),
+        came.join(", ")
+    );
+    let obligation = format!("Counted{suffix}");
+    let by = match by {
+        Some(by) => By::Guarantee {
+            by: by.to_string(),
+            obligation,
+        },
+        None => By::Document { obligation },
+    };
+    Ok((by, text))
 }
 
 #[cfg(test)]
@@ -1048,7 +1445,22 @@ mod tests {
     /// The yard judged by composition, the member at `member` judged alone
     /// by a contract of the machine `machine` that states `body`.
     fn contracted(member: usize, machine: &str, body: &str) -> Documents {
-        let mut documents = yard("guard_composed_exploration.scxml");
+        recontracted(
+            yard("guard_composed_exploration.scxml"),
+            member,
+            machine,
+            body,
+        )
+    }
+
+    /// `documents`, the member at `member` judged alone by a contract of the
+    /// machine `machine` that states `body`.
+    fn recontracted(
+        mut documents: Documents,
+        member: usize,
+        machine: &str,
+        body: &str,
+    ) -> Documents {
         let (text, model) = properties(
             "guard_contract",
             &format!(r#"<sce:machine src="{machine}"/>{body}"#),
@@ -1763,5 +2175,197 @@ mod tests {
                 deaf("shelf.voided")
             ]
         );
+    }
+
+    /// The post's and the gate's contracts with every assumption and
+    /// guarantee over counts (docs/adr/0214, D12): each assumes the other
+    /// answers no more often than it was asked, and each guarantees it
+    /// answers no more often than it was asked. The gate's guarantee is
+    /// `gate_kept`.
+    fn counted_yard(gate_kept: &str) -> Documents {
+        let post = r#"<sce:assume>
+                <sce:always req="POST-ENV-1"
+                    cond="_event.name != 'post.revoke' || cameCount('post.revoke') &lt; sentCount('#gate', 'gate.complaint')"/>
+            </sce:assume>
+            <sce:guarantee>
+                <sce:always req="POST-1"
+                    cond="sentCount('#gate', 'gate.complaint') &lt;= cameCount('post.revoke')"/>
+            </sce:guarantee>"#;
+        let gate = format!(
+            r#"<sce:assume>
+                <sce:always req="GATE-ENV-1"
+                    cond="_event.name != 'gate.complaint' || cameCount('gate.complaint') &lt;= sentCount('#post', 'post.revoke')"/>
+            </sce:assume>
+            <sce:guarantee>
+                <sce:always req="GATE-1" cond="{gate_kept}"/>
+            </sce:guarantee>"#
+        );
+        recontracted(
+            contracted(0, "guard_post.scxml", post),
+            1,
+            "guard_gate.scxml",
+            &gate,
+        )
+    }
+
+    /// docs/adr/0214, D12: an assumption that reads counts of what crossed
+    /// the interface is a condition of the event and those counts, and the
+    /// discharge of it by a guarantee states that at every count the wires
+    /// allow (what came of an event, the one coming with it, is at most what
+    /// its one sender sent; what came to the sender likewise) and the
+    /// guarantee allows of the sender's counts, the event that comes is one
+    /// the assumption lets come. A sender no discharge names a guarantee of
+    /// is held by the wires alone. Turns red if the event that comes is not
+    /// counted with what came before it, a wire is read as bounding what came
+    /// by what another member sent or by nothing, the guarantee is read of
+    /// other counts than the sender's or of what came by the end of the
+    /// macrostep, a count is shared between two members, or the counts are
+    /// searched over fewer values than there are counts.
+    #[test]
+    fn an_assumption_over_counts_is_discharged_by_what_its_sender_sent_and_had_come() {
+        let written = write(&counted_yard(
+            "sentCount('#post', 'post.revoke') &lt;= cameCount('gate.complaint')",
+        ))
+        .expect("a composition");
+        let guarantee = |by: &str, obligation: &str| By::Guarantee {
+            by: by.to_string(),
+            obligation: obligation.to_string(),
+        };
+        let senders: Vec<Vec<(&str, &By)>> = written
+            .assumptions
+            .iter()
+            .map(|assumption| {
+                assumption
+                    .senders
+                    .iter()
+                    .map(|sender| (sender.name.as_str(), &sender.by))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            senders,
+            [
+                vec![("gate", &guarantee("GATE-1", "Counted1x2"))],
+                vec![
+                    ("post", &guarantee("POST-1", "Counted2x1")),
+                    (
+                        "bell",
+                        &By::Document {
+                            obligation: "Counted2x3".to_string()
+                        }
+                    ),
+                ],
+            ]
+        );
+        let text = &written.text;
+        for expected in [
+            "Assumed1(e, sentSoFar, cameSoFar) == ",
+            "Assumed2(e, sentSoFar, cameSoFar) == ",
+            "\\* p_n1: the sends `post` made of `gate.complaint` to `#gate`.\n\
+             \\* p_n2: the events `post.revoke` that came to `post`.\n\
+             \\* p_n3: the sends `gate` made of `post.revoke` to `#post`.\n\
+             \\* p_n4: the events `gate.complaint` that came to `gate`.\n\
+             CountKept1x2(sentSoFar, cameBefore) == ",
+            "Counted1x2 ==\n    \\A p_e \\in {Variant(\"Ev_post_2erevoke\", UNIT)} :\n        \
+             \\A p_n1, p_n2, p_n3, p_n4 \\in 0..4 : ((p_n2 + (IF VariantTag(p_e) = \
+             \"Ev_post_2erevoke\" THEN 1 ELSE 0) <= p_n3 /\\ p_n4 <= p_n1 /\\ \
+             CountKept1x2(<<p_n3>>, <<p_n4>>)) => Assumed1(p_e, <<p_n1>>, <<p_n2>>))\n",
+            "Counted2x1 ==\n    \\A p_e \\in {Variant(\"Ev_gate_2ecomplaint\", UNIT)} :\n        \
+             \\A p_n1, p_n2, p_n3, p_n4 \\in 0..4 : ((p_n2 + (IF VariantTag(p_e) = \
+             \"Ev_gate_2ecomplaint\" THEN 1 ELSE 0) <= p_n3 /\\ p_n4 <= p_n1 /\\ \
+             CountKept2x1(<<p_n3>>, <<p_n4>>)) => Assumed2(p_e, <<p_n1>>, <<p_n2>>))\n",
+            "Counted2x3 ==\n    \\A p_e \\in {Variant(\"Ev_gate_2echecked\", UNIT)} :\n        \
+             \\A p_n1, p_n2, p_n3 \\in 0..3 : ((p_n2 + (IF VariantTag(p_e) = \
+             \"Ev_gate_2ecomplaint\" THEN 1 ELSE 0) <= p_n3) => Assumed2(p_e, <<p_n1>>, <<p_n2>>))\n",
+            "Outside1 == \\A p_e \\in {Variant(\"Ev_post_2ekicked\", UNIT)} : \
+             \\A p_n1, p_n2 \\in 0..2 : Assumed1(p_e, <<p_n1>>, <<p_n2>>)\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        let line = |starts: &str| {
+            text.lines()
+                .find(|line| line.starts_with(starts))
+                .unwrap_or_else(|| panic!("no line that starts {starts:?} in\n{text}"))
+        };
+        // Each guarantee is stated over the sender's counts of what it sent
+        // and of what had come when its macrostep began.
+        for kept in [
+            "CountKept1x2(sentSoFar, cameBefore) == ",
+            "CountKept2x1(sentSoFar, cameBefore) == ",
+        ] {
+            let kept = line(kept);
+            assert!(kept.contains("sentSoFar[1] <= cameBefore[1]"), "{kept}");
+        }
+        // Each assumption reads what came before the event and what was sent.
+        let assumed = line("Assumed1(e, sentSoFar, cameSoFar) == ");
+        assert!(assumed.contains("cameSoFar[1] < sentSoFar[1]"), "{assumed}");
+        let assumed = line("Assumed2(e, sentSoFar, cameSoFar) == ");
+        assert!(
+            assumed.contains("cameSoFar[1] <= sentSoFar[1]"),
+            "{assumed}"
+        );
+    }
+
+    /// docs/adr/0214, D12: a guarantee discharges an assumption over counts
+    /// only where it bounds what the sender sent by what had come to it,
+    /// each part a sentCount() at most or below a cameCount(), joined by &&
+    /// and ||; any other form, or one that reads no count, is refused by
+    /// name. Turns red if a guarantee negated, bounding what came by what was
+    /// sent, or over no count discharges such an assumption: the first two
+    /// do not keep holding back from the end of a macrostep to an arrival
+    /// inside it, and the last says nothing the obligation could read.
+    #[test]
+    fn only_a_bound_of_what_was_sent_by_what_had_come_discharges_counts() {
+        let at = "the discharge of `POST-ENV-1` of `post` by `GATE-1` of `gate`: `GATE-1`";
+        for kept in [
+            "!(sentCount('#post', 'post.revoke') &gt; cameCount('gate.complaint'))",
+            "cameCount('gate.complaint') &lt;= sentCount('#post', 'post.revoke')",
+            "sentCount('#post', 'post.revoke') &lt;= cameCount('gate.complaint') || !In('open')",
+        ] {
+            assert_eq!(
+                untranslated(&counted_yard(kept)),
+                [format!("{at}: {BOUNDED_BY_WHAT_CAME}")],
+                "{kept}"
+            );
+        }
+        assert_eq!(
+            untranslated(&counted_yard("!sent('#post', 'post.revoke')")),
+            [format!("{at} reads no count, and {BOUNDED_BY_WHAT_CAME}")]
+        );
+    }
+
+    /// docs/adr/0214, D12: what came of an event is bounded by what its one
+    /// sender sent; an event that comes from no member comes from outside
+    /// the deployment and is bounded by no send, and one that comes from two
+    /// is refused, since what came of it is no count of one sender's. Turns
+    /// red if an event of two senders is bounded by the sends of either one.
+    #[test]
+    fn what_came_of_an_event_is_bounded_by_its_one_sender() {
+        let names = ["post", "gate", "bell"];
+        let none: &Sources<'_> = &|_: usize, _: &str| Vec::new();
+        assert!(matches!(
+            one_source(&names, 1, "gate.checked", none),
+            Ok(None)
+        ));
+        let one: &Sources<'_> = &|_: usize, _: &str| vec![(2, "#gate".to_string())];
+        assert_eq!(
+            one_source(&names, 1, "gate.checked", one).ok(),
+            Some(Some(Quantity::Sent {
+                member: 2,
+                destination: "#gate".to_string(),
+                event: "gate.checked".to_string(),
+            }))
+        );
+        let two: &Sources<'_> =
+            &|_: usize, _: &str| vec![(0, "#gate".to_string()), (2, "#gate".to_string())];
+        match one_source(&names, 1, "gate.checked", two) {
+            Err(Undischarged::Untranslated(why)) => assert_eq!(
+                why,
+                "the event `gate.checked` comes to `gate` from `post` by `#gate` and `bell` by \
+                 `#gate`, so a count of what came of it is no count of what one sender sent, \
+                 which has no translation (docs/adr/0214, D12)"
+            ),
+            _ => panic!("an event of two senders refused"),
+        }
     }
 }
