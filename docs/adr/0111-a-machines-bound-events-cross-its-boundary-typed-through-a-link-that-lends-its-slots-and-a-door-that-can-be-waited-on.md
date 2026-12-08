@@ -2392,3 +2392,58 @@ for both lanes alike, and the order it is built in.
   bus master fills the slot; an output that borrows from the frame (D4, D5), which no send makes yet, since a
   send encodes its value; and a length an instance lends its slots at that is shorter than the pool's, which no
   document states.
+
+## Amendment, 2026-12-08: a C11 decode lends the byte string it reads
+
+The amendment before this one has a C11 entry keep "the index beside the record, whose views stay aimed at the slot".
+Step (a) built the pump over a pool in both lanes, and the C11 views are aimed elsewhere. A C11 codec's value holds a
+byte string in an array of its bound (`uint8_t <field>[N]` and `<field>_len`), which `<codec>_decode` copies into;
+a link's delivery decodes each row's value into one of its own, on the stack of the context that pumps, and the record's
+view is of that copy. So in C11 every frame's byte string is copied once between the slot and the machine, the
+delivery's frame is as large as the row's bound (262140 bytes for a consumer's body), and a view of the copy cannot
+outlive the delivery: a post that held the slot would hold bytes its record does not read. The Rust codec's value
+borrows the bytes it was decoded from, so the Rust lane has none of this. What the rx-pool amendment decided needs
+the C11 decode to mean what the Rust one does, and that is decided here, before step (b).
+
+- **A C11 codec has a decode that borrows.** `<codec>_decode_borrowed(cursor, out, …)` reads the frame `<codec>_decode`
+  reads, into a `<codec>_borrowed_t`: the members of `<codec>_t`, but the byte string is a `sce_forge_bytes_view_t`
+  (`data`, `len`) of the bytes the cursor read it from, and no array. It refuses the frames `<codec>_decode` refuses,
+  with the same status at the same position, but one: the capacity a deployment gives the byte string below its bound
+  (docs/adr/0077, section 7) is the size of an array the borrowed value does not have, so the bound alone is held. The
+  value is good for as long as the bytes the cursor was made over stand, and holds no pointer after that.
+- **It is written for a codec whose layout is fixed but for a last byte string.** That is the positional layout
+  (`positional_layout_is_valid`) with no variant and a last field of `sce:bit-size="tail"` or a length the frame
+  states: every field before it has its offset where the codec is generated, so the byte string's place is the
+  frame's start and a constant. It is the shape of a body behind its own fixed fields, which is what a row carries.
+  One rule says which codecs have it, read by the codec's generation, by a link's and by a machine's coupling. A codec
+  with no byte string of its own has nothing to lend, and `<codec>_t` is its only form.
+- **`<codec>_t` and `<codec>_decode` are as they were.** A value a consumer fills to encode, keeps, or compares
+  owns its bytes, and `<codec>_encode` reads that type.
+- **A C11 link decodes a row's value by it.** Where the codec a row names (`<sce:inbound decode>`) has the decode that
+  borrows, the delivery decodes into a `<codec>_borrowed_t`, and the member of `<link>_received_t` for the row's
+  event is a pointer to one. This holds for every link, with an rx-pool or none: the view is of the frame where the
+  pump received it, the caller's room, the driver's frame or the pool's slot, and the delivery's own frame no longer
+  holds the bound. A host that read `received->value.<event>-><field>` and `<field>_len` reads `<field>.data` and
+  `<field>.len`.
+- **So a record's view is of the frame.** `<machine>_row_make_<event>` aims the record's view where the codec's view
+  points, and under the drive the machine reads the frame in place, in the slot when the link is pumped over a pool.
+  A post of a link with no rx-pool keeps the bytes in the slot of its entry, as it did, copied out of the frame once
+  where they were copied out of the delivery's value.
+- **A post holds the slot for a row whose byte string is a view of it.** That is a row of a link pumped over its
+  rx-pool whose codec has the decode that borrows. The rule of the amendment before this one is for such a row: its
+  entry is the index and the record, and the slot of `_event.data` holds nothing of it. Any other row of such a link
+  is posted as a row of a link with no pool is.
+- **The framer's value is not lent.** It is handed on beside every event of the frame and held in a row's record as a
+  record of its own (`header`), copied with its holder, so the delivery decodes it by `<framer>_decode`. A row that
+  carries the framer's own value (no `decode`) reads that copy.
+- **Alternatives rejected.** Aiming the record's view by an offset the link knows, after `<codec>_decode`: the view
+  would be of the slot, and the decode would still copy the bound onto the stack of the pumping context for every
+  frame. Having `<codec>_t` hold the view: it is the type `<codec>_encode` reads and a consumer fills, and a value
+  that owns nothing cannot be kept. Leaving the post to copy with a pool present: the hold would be of a slot nothing
+  reads, and the entry would stay as large as the bound.
+- **Order.** Step (b) of the amendment before this one opens with it: the decode that borrows and the link that decodes
+  by it, with their tests, then the registration, the post that holds, each release, and the slot.
+- **What remains**: the decode that borrows for a codec read by a moving cursor (a text, an optional field, a list, an
+  embedded body, a variable-length integer), for one that dispatches to a variant, and for a CBOR map or a content
+  line, each of which a row may name and whose byte strings are copied meanwhile; the framer's value lent; and a text
+  lent as a counted view (the amendment "a C11 machine is lent a row's byte string").
