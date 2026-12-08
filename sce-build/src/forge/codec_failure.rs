@@ -10,7 +10,10 @@
 // kind's wire name by that language's rule, and
 // `tests::every_runtime_declares_every_failure` reads each runtime's source to
 // hold it there: a kind added here and not to a runtime, or a runtime's name
-// spelled another way, fails that test rather than drifting.
+// spelled another way, fails that test rather than drifting. A kind
+// docs/adr/0100 §8 adds is declared by a runtime with the lowering that raises
+// it and by no other (`CodecFailure::declared_on`), which the same test holds
+// both ways.
 //
 // Three consumers share this table and must not grow private copies:
 //   - `forge::generator` emits the statement that raises a failure from
@@ -87,6 +90,11 @@ pub enum CodecFailure {
     /// a build can leave an arm out (Rust, C11, C++); a runtime that keeps
     /// every arm declares it and never raises it.
     VariantArmNotBuilt,
+    /// An element the document fixes (`fixed` on a flag, `sce:fixed` on a
+    /// field) holds another value in the frame (docs/adr/0100 §3, §8). A
+    /// runtime declares it where its backend prints a fixed value
+    /// ([`CodecFailure::declared_on`]).
+    FixedValueMismatch,
     /// An `sce:encoding="cbor"` codec (SCE_FORGE.md §4.6.1) read an item that
     /// is not well-formed (RFC 8949 Appendix F), or one of indefinite length,
     /// which the codec's profile of definite lengths does not hold
@@ -136,7 +144,7 @@ pub enum CodecFailure {
 
 impl CodecFailure {
     /// Every failure, in declaration order — the set `parse` accepts.
-    pub const ALL: [CodecFailure; 23] = [
+    pub const ALL: [CodecFailure; 24] = [
         CodecFailure::NeedMoreBytes,
         CodecFailure::LengthOutOfRange,
         CodecFailure::TooManyElements,
@@ -145,6 +153,7 @@ impl CodecFailure {
         CodecFailure::UndeclaredEnumValue,
         CodecFailure::CapacityExceeded,
         CodecFailure::VariantArmNotBuilt,
+        CodecFailure::FixedValueMismatch,
         CodecFailure::CborMalformed,
         CodecFailure::CborWrongType,
         CodecFailure::CborDuplicateKey,
@@ -174,6 +183,7 @@ impl CodecFailure {
             CodecFailure::UndeclaredEnumValue => "undeclared-enum-value",
             CodecFailure::CapacityExceeded => "capacity-exceeded",
             CodecFailure::VariantArmNotBuilt => "variant-arm-not-built",
+            CodecFailure::FixedValueMismatch => "fixed-value-mismatch",
             CodecFailure::CborMalformed => "cbor-malformed",
             CodecFailure::CborWrongType => "cbor-wrong-type",
             CodecFailure::CborDuplicateKey => "cbor-duplicate-key",
@@ -236,6 +246,20 @@ impl CodecFailure {
                 | CodecFailure::LineBadEscape
                 | CodecFailure::LineBadValue
         )
+    }
+
+    /// Whether the runtime of `lang` declares this failure. Every runtime
+    /// declares every kind of docs/adr/0099's vocabulary, whether its decode
+    /// raises it or not. A kind docs/adr/0100 §8 adds is declared by a runtime
+    /// with the lowering that raises it, so that no runtime holds an error
+    /// nothing returns: a fixed value's where the backend prints one
+    /// ([`crate::forge::generator::prints_fixed_value`]), the answer the
+    /// generator's refusal and the conformance schedule read.
+    pub fn declared_on(self, lang: Language) -> bool {
+        match self {
+            CodecFailure::FixedValueMismatch => crate::forge::generator::prints_fixed_value(lang),
+            _ => true,
+        }
     }
 
     /// The name the runtime of `lang` declares this failure under, spelled from
@@ -625,23 +649,69 @@ mod tests {
         }
     }
 
-    /// Every runtime declares every kind of this table under the name derived
-    /// for it: the vocabulary is one, and a runtime that lacks a kind, or
-    /// spells one another way, is named here with the kind it lacks.
+    /// Every runtime declares every kind of this table it is to declare
+    /// ([`CodecFailure::declared_on`]) under the name derived for it: the
+    /// vocabulary is one, and a runtime that lacks a kind, or spells one
+    /// another way, is named here with the kind it lacks. A kind a runtime is
+    /// not to declare yet is one nothing of it raises (docs/adr/0100 §8), and a
+    /// runtime that declares it is named here too.
     #[test]
     fn every_runtime_declares_every_failure() {
-        let mut missing = Vec::new();
+        let mut wrong = Vec::new();
         for &lang in Language::ALL {
             for f in CodecFailure::ALL {
                 let name = f.runtime_name(lang);
-                if !declares(lang, &name) {
-                    missing.push(format!("{lang:?} {name}"));
+                match (f.declared_on(lang), declares(lang, &name)) {
+                    (true, false) => wrong.push(format!("{lang:?} lacks {name}")),
+                    (false, true) => {
+                        wrong.push(format!("{lang:?} declares {name}, which nothing raises"));
+                    }
+                    (true, true) | (false, false) => {}
                 }
             }
         }
         assert!(
-            missing.is_empty(),
-            "runtimes lacking a kind of the decode vocabulary: {missing:?}"
+            wrong.is_empty(),
+            "runtimes that disagree with the decode vocabulary: {wrong:?}"
         );
+    }
+
+    /// The kind docs/adr/0100 §8 adds for a fixed value, spelled on each
+    /// runtime as the record's table names it, and declared exactly where the
+    /// backend prints a fixed value.
+    #[test]
+    fn a_fixed_values_kind_is_spelled_as_adr_0100_names_it() {
+        let fixed = CodecFailure::FixedValueMismatch;
+        assert_eq!(fixed.wire_name(), "fixed-value-mismatch");
+        assert!(!fixed.is_cbor() && !fixed.is_content_line());
+        assert_eq!(
+            fixed.symbol(Language::Rust),
+            "CodecError::FixedValueMismatch"
+        );
+        assert_eq!(
+            fixed.symbol(Language::C11),
+            "SCE_FORGE_CODEC_FIXED_VALUE_MISMATCH"
+        );
+        assert_eq!(
+            fixed.symbol(Language::Cpp),
+            "::SCE::Forge::CodecError::FixedValueMismatch"
+        );
+        assert_eq!(fixed.symbol(Language::Go), "codec.ErrFixedValueMismatch");
+        assert_eq!(
+            fixed.symbol(Language::Kotlin),
+            "CodecError.FixedValueMismatch"
+        );
+        assert_eq!(fixed.symbol(Language::Python), "FixedValueMismatch");
+        assert_eq!(
+            fixed.symbol(Language::Swift),
+            "CodecError.fixedValueMismatch"
+        );
+        for &lang in Language::ALL {
+            assert_eq!(
+                fixed.declared_on(lang),
+                crate::forge::generator::prints_fixed_value(lang),
+                "{lang:?}"
+            );
+        }
     }
 }
