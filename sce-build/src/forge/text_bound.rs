@@ -290,6 +290,20 @@ fn place_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
     }
 }
 
+/// The name a build moves the bound of the text or the byte string the place
+/// `node` reads by (`string[name=B]`, `bytes[name=B]`, docs/adr/0050), where
+/// its type states one. A refusal of the value for its length names it
+/// ([`crate::forge::expr`]'s judge of a bounded argument): the number such a
+/// bound has is the build's, so one build takes what another refuses, and the
+/// name says which number moved.
+pub(crate) fn place_limit(node: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<String> {
+    let place = expr::place_path(node).and_then(|path| ctx.value_of(&path))?;
+    match place.ty {
+        ValueType::Text { max } | ValueType::Bytes { max } => max.limit,
+        _ => None,
+    }
+}
+
 /// The growth of the normal form `callee` names, for a call of `nfc` or `nfkc`
 /// ([`crate::forge::normal_form::NormalForm::growth`]).
 fn normal_form_growth(callee: &TypedExpr) -> Option<u64> {
@@ -522,6 +536,36 @@ mod tests {
         assert_eq!(bound(r"'a\nb'"), TextBound::Bounded(3));
         // A character past ASCII is its UTF-8 bytes.
         assert_eq!(bound("'\u{e9}'"), TextBound::Bounded(2));
+    }
+
+    /// A place whose bound a name carries answers the name, a member of the
+    /// payload as a variable does; a place of a bound no name carries, a
+    /// place of another type and what is no place answer none.
+    #[test]
+    fn a_place_names_the_limit_that_moves_its_bound() {
+        let mut ctx = ctx();
+        ctx.insert_var("drawn", InferredType::Bytes);
+        ctx.insert_value(
+            "drawn",
+            Place::of(ValueType::Bytes {
+                max: Bound::named("random_bytes", 256),
+            }),
+        );
+        ctx.insert_value(
+            "_event.data.title",
+            Place::of(ValueType::Text {
+                max: Bound::named("title", 64),
+            }),
+        );
+        let limit = |written: &str| {
+            let tree = expr::resolve(written, &ctx).expect("the expression resolves");
+            place_limit(&tree, &ctx)
+        };
+        assert_eq!(limit("drawn").as_deref(), Some("random_bytes"));
+        assert_eq!(limit("_event.data.title").as_deref(), Some("title"));
+        assert_eq!(limit("note"), None);
+        assert_eq!(limit("wait"), None);
+        assert_eq!(limit("note + 'x'"), None);
     }
 
     #[test]

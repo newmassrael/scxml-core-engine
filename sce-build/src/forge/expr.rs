@@ -1707,8 +1707,10 @@ fn reject_arguments_past_bounds(
 /// parameter, of type `param`, states of the value it takes (docs/adr/0192,
 /// D3), as a value is held to a place: a text or a byte string stands there
 /// where its own bound ([`crate::forge::text_bound`]) fits the parameter's,
-/// and is refused where it may be longer or where nothing states its bound. A
-/// value of any other type is the type check's to judge. Wherever a body is
+/// and is refused where it may be longer or where nothing states its bound, the
+/// refusal naming the limit that gives the argument's bound its number where a
+/// name carries it ([`crate::forge::text_bound::place_limit`]). A value of any
+/// other type is the type check's to judge. Wherever a body is
 /// typed its bounds are numbers, since a generic's body is judged in each of
 /// its instances (docs/adr/0166, D5).
 fn judge_bounded_argument(
@@ -1746,11 +1748,19 @@ fn judge_bounded_argument(
         .unwrap_or(source)
         .trim()
         .to_string();
+    // A bound a name carries has the number this build gives the name
+    // (docs/adr/0050), so the refusal says the name: a build given another
+    // number judges another document.
+    let limit = crate::forge::text_bound::place_limit(arg, ctx);
     Err(ExprError::TypeMismatch {
         expected: format!("{place}{bound}, the most the parameter of `{callee}` takes,"),
-        got: match held.bounded() {
-            Some(bytes) => format!("`{observed}`, a {spelled}[{bytes}],"),
-            None => format!("`{observed}`, a {spelled} of no bound the build knows,"),
+        got: match (held.bounded(), limit) {
+            (Some(bytes), Some(limit)) => format!(
+                "`{observed}`, a {spelled}[{limit}={bytes}] as this build bounds `{limit}` \
+                 (`--limit {limit}=N` gives it another number),"
+            ),
+            (Some(bytes), None) => format!("`{observed}`, a {spelled}[{bytes}],"),
+            (None, _) => format!("`{observed}`, a {spelled} of no bound the build knows,"),
         },
         observed: Some(observed),
     }

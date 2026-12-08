@@ -223,7 +223,10 @@ value of its kind is a bound a verdict that holds names. A list is written as th
 array of its `[key, value]` pairs and a set as the array of its keys, in order (docs/adr/0108, D8), and a bound a
 name carries is cut by the build's limit (`sce-codegen --limit NAME=N model ...`), which a verdict that holds names
 too (docs/adr/0156, "Amended: D17's lists, maps and sets, a limit as a cutoff and an algorithm's records and lists as
-built"). An algorithm a condition or a block calls is written into the machine's flat module as the operator its body
+built"). A deployment that generates under a limit gives `model` and each formal judge the same one: the document is
+read by one judge whichever command reads it, so a document `generate` takes under `--limit NAME=N` is refused by a
+`model` given no limit exactly as a `generate` given none refuses it, and the refusal of a value whose bound a name
+carries names the limit (`sce-build/tests/a_document_is_judged_alike_by_generate_and_by_model.rs`). An algorithm a condition or a block calls is written into the machine's flat module as the operator its body
 is (docs/adr/0156, "Amended: D17's byte strings, values given and algorithms as built"). The fixture's
 `cantp.scxml`, a connection of ISO 15765-2 transport, is judged both ways: its
 four guarantees hold within its exploration, and the variant built with `relay-every-request` breaks CANTP-1.
