@@ -17227,6 +17227,7 @@ fn parse_link(
 
     let tx = parse_link_transmit(root, label, headroom)?;
     let instances = parse_link_instances(root, label)?;
+    judge_link_refused(root, label, &instances, &inbound)?;
 
     Ok(LinkModel {
         name: doc_name.to_string(),
@@ -17312,9 +17313,11 @@ fn parse_link_inbound(
 /// What a link declares of the table a machine keeps of its instances
 /// (docs/adr/0111, D1): `<sce:instances capacity>`, the table's bound, a
 /// positive `u32`, `<sce:opened event>`, the event the host's own open of
-/// an instance posts, and `<sce:closed event>`, the event its close posts,
-/// whoever closes it and whether it batches or not. Whether a machine that imports the link has the bound it
-/// needs is judged where the machine reads its imports.
+/// an instance posts, `<sce:closed event>`, the event its close posts,
+/// whoever closes it and whether it batches or not, and `<sce:refused event>`,
+/// the event each frame or value an instance refuses is posted as (D2).
+/// Whether a machine that imports the link has the bound it needs is judged
+/// where the machine reads its imports.
 fn parse_link_instances(
     root: &roxmltree::Node,
     label: DocumentLabel<'_>,
@@ -17354,11 +17357,73 @@ fn parse_link_instances(
         Some(node) => Some(require_attr(&node, "event", "<sce:closed>", doc_name)?),
         None => None,
     };
+    let refused = match find_sce_child(root, "refused") {
+        Some(node) => Some(require_attr(&node, "event", "<sce:refused>", doc_name)?),
+        None => None,
+    };
     Ok(LinkInstances {
         capacity,
         opened,
         closed,
+        refused,
     })
+}
+
+/// Hold the event `<sce:refused event>` names to the link that declares it
+/// (docs/adr/0111, D2). A link with no `<sce:inbound>` row decodes no frame,
+/// so nothing of it is refused; and the event is one no row raises and neither
+/// `<sce:opened>` nor `<sce:closed>` names, since an event carries one record.
+/// Judged where the link is read, so a link checked alone and one read through
+/// a machine that imports it are refused alike.
+fn judge_link_refused(
+    root: &roxmltree::Node,
+    label: DocumentLabel<'_>,
+    instances: &LinkInstances,
+    inbound: &[LinkInboundEvent],
+) -> Result<(), Located<ForgeError>> {
+    let Some(event) = instances.refused.as_deref() else {
+        return Ok(());
+    };
+    let Some(node) = find_sce_child(root, "refused") else {
+        return Ok(());
+    };
+    if inbound.is_empty() {
+        return Err(located(
+            &node,
+            label.diagnostic_label,
+            ValidationError::AttributeRuleViolated {
+                element: "<sce:refused>".into(),
+                attr: "event".into(),
+                value: event.to_string(),
+                rule: "the event of a link that declares an <sce:inbound> row: a link with \
+                       none decodes no frame to refuse"
+                    .into(),
+            },
+        ));
+    }
+    let named_by = if inbound.iter().any(|row| row.event == event) {
+        Some("an <sce:inbound> row raises")
+    } else if instances.opened.as_deref() == Some(event) {
+        Some("<sce:opened> names")
+    } else if instances.closed.as_deref() == Some(event) {
+        Some("<sce:closed> names")
+    } else {
+        None
+    };
+    match named_by {
+        Some(other) => Err(located(
+            &node,
+            label.diagnostic_label,
+            ValidationError::DuplicateId {
+                kind: ForgeKind::Link,
+                what: format!(
+                    "event of <sce:refused>, which {other} too: an event carries one record"
+                ),
+                id: event.to_string(),
+            },
+        )),
+        None => Ok(()),
+    }
 }
 
 /// `headroom="H"` of `<sce:tx-pool>`, 0 where it is not written.

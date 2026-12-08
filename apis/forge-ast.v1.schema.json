@@ -7609,6 +7609,13 @@
             "string",
             "null"
           ]
+        },
+        "refused": {
+          "description": "`<sce:refused event=\"E\"/>`: posted for each frame, or value of one, an instance received and its framer, a row's codec or every row refused (docs/adr/0111, D2), with the record `sce:std/link/refusal.scxml`.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"

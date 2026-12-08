@@ -7571,6 +7571,11 @@ pub struct LinkInstances {
     /// not, so it is no part of the transmit side.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<String>,
+    /// `<sce:refused event="E"/>`: posted for each frame, or value of one, an
+    /// instance received and its framer, a row's codec or every row refused
+    /// (docs/adr/0111, D2), with the record `sce:std/link/refusal.scxml`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
 }
 
 impl LinkInstances {

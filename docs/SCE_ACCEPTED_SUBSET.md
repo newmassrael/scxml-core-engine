@@ -13020,6 +13020,16 @@ machine asks the host to reach one locator by a dial:
   `autoforward`, a `sce:result`, a `<content>` or a `<finalize>`; and a
   `sce:link` on an invocation of another type.
 
+A link that declares rows may name the event its refusals are posted as,
+`<sce:refused event="session.refused"/>` (ADR 0111, D2): each frame, or value
+of one, an instance received and its framer, a row's codec or every row
+refused. The event is the link's own: a `<sce:refused>` on a link that
+declares no `<sce:inbound>` row is `validation/attribute-rule-violated`, since
+such a link decodes no frame to refuse, and one whose event a row raises, or
+`<sce:opened>` or `<sce:closed>` names, is `validation/duplicate-id`, since an
+event carries one record. Both are judged where the link is read, alone or
+through a machine that imports it.
+
 A link's rows (`<sce:inbound>`) are events of the machine that imports it. Each
 row's event carries the record view of the value its row decodes (ADR 0102,
 section 1.1): the handle of the instance it came from as `link`, the framer's
