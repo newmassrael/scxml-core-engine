@@ -2648,3 +2648,18 @@ Writing it met what that sentence leaves open.
 - **What remains**: one machine whose posted event holds its slot in both lanes, held to one run, which needs a
   conversation whose turn carries a text or a byte string. Until then the posted hold is held lane by lane, by
   `link_events_holder` in C11 and `link_events_keeper` in Rust.
+
+## Amendment, 2026-12-09: an open no transition takes is refused
+
+A machine imported a link that names an `<sce:opened>` and had no transition that takes its event. Every instance its
+host opened was closed as unclaimed when it opened, every row of it was discarded, and nothing said why.
+
+- **The import is refused.** A machine that imports a link naming an `<sce:opened>`, with no transition that takes its
+  event by any descriptor (a prefix and `*` included) in any state, is `validation/link-opened-untaken` at the
+  link's import (`link_dial::refuse_untaken_opens`), on every route that reads a document. The refusal names the
+  import, the event and the link, and says that every instance the host opens is closed the moment it opens.
+- **A dial is not judged so.** The machine asks for a dial in a state of its choosing, so a dial whose completion it
+  lets go untaken is an instance it chose to have closed; `link_events_dialer` asks for one (`unheeded`).
+- **What the rule leaves to the model.** A transition that takes the open in a state the machine is not in when the
+  open arrives leaves that instance unclaimed all the same. That is a question of the machine's run, not of its
+  text, and the rule does not answer it.

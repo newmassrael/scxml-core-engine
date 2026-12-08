@@ -13572,7 +13572,13 @@ machine asks the host to reach one locator by a dial:
   or one that names no imported link, with no `locator` or two, or that writes
   a `src`, a `srcexpr`, a `typeexpr`, an `idlocation`, a `namelist`, an
   `autoforward`, a `sce:result`, a `<content>` or a `<finalize>`; and a
-  `sce:link` on an invocation of another type.
+  `sce:link` on an invocation of another type. A machine that imports a link
+  naming an `<sce:opened>` and has no transition that takes its event, by any
+  descriptor in any state, is `validation/link-opened-untaken` at the import:
+  every instance its host opens would be closed as unclaimed the moment it
+  opens. A dial's completion is not judged so, since the machine asks for a
+  dial in a state of its choosing, and one it lets go untaken is an instance it
+  chose to have closed.
 
 A link names the endpoints its host accepts instances on (ADR 0111, D1, as
 amended 2026-12-08), and a deployment binds each name to its endpoint:
@@ -14004,7 +14010,7 @@ and its decode refuses a frame whose gate selects the other.
   (`xml/schema-validation`), and by the parser where the grammar does not run
   (`validation/attribute-rule-violated`).
 
-## Appendix — `DiagnosticCode` index (709 codes)
+## Appendix — `DiagnosticCode` index (710 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -14200,6 +14206,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/host-handle-type` | Validation |
 | `validation/link-dial-invoke` | Validation |
 | `validation/link-row-typed-twice` | Validation |
+| `validation/link-opened-untaken` | Validation |
 | `mesh/event-schema-mismatch` | Validation |
 | `algorithm/local-shadows-param` | Validation |
 | `algorithm/lvalue-unsupported` | Validation |

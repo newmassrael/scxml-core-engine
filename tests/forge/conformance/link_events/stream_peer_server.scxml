@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The machine that imports stream_peer_link: it claims every instance the host
+  opens, hands a short segment to the segmenter and a bulk body to the request
+  server, and drops keepalive and other frames.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="serving" datamodel="sce-static" name="stream_peer_server" sce:interface="closed">
+  <sce:import kind="link" src="stream_peer_link.scxml" as="peer"/>
+  <state id="serving">
+    <transition event="peer.opened"/>
+    <transition event="peer.closed"/>
+    <transition event="peer.short">
+      <sce:action name="segment" effect="duty">
+        <sce:arg name="id" expr="_event.data.id"/>
+        <sce:arg name="segment" expr="_event.data.segment"/>
+      </sce:action>
+    </transition>
+    <transition event="peer.bulk">
+      <sce:action name="request" effect="duty">
+        <sce:arg name="body" expr="_event.data.body"/>
+        <sce:arg name="functional" expr="false"/>
+      </sce:action>
+    </transition>
+  </state>
+</scxml>
