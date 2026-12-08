@@ -74,10 +74,10 @@ fn link_naming(name: &str, listeners: &[&str]) -> LinkModel {
 }
 
 /// The deployment `cfg` held to the one link document `link`.
-fn held_to(cfg: &DeployConfig, link: &LinkModel) -> Result<(), DeployError> {
+fn held_to(cfg: &DeployConfig, link: &LinkModel) -> Result<(), Box<DeployError>> {
     let mut documents: HashMap<String, &LinkModel> = HashMap::new();
     documents.insert(link.name.clone(), link);
-    validate_link_listeners_cross_doc(cfg, &documents)
+    validate_link_listeners_cross_doc(cfg, &documents).map_err(Box::new)
 }
 
 /// The entry `cfg` reads for `served`.
@@ -198,7 +198,7 @@ fn a_listener_the_link_names_with_no_endpoint_is_refused() {
         "              current: \"0.0.0.0:7447\"\n",
     ));
     let cfg = parse_deploy_str(&text).expect("the entry is one the deployment reads");
-    let err = held_to(&cfg, &link_naming("served", &["current", "legacy"]))
+    let err = *held_to(&cfg, &link_naming("served", &["current", "legacy"]))
         .expect_err("the link names a listener the entry does not bind");
     let DeployError::LinkListenerNotBound {
         machine,
@@ -227,7 +227,7 @@ fn a_listener_the_link_names_with_no_endpoint_is_refused() {
 fn one_bind_does_not_bind_a_link_that_names_its_listeners() {
     let text = deployment(ONE_BIND);
     let cfg = parse_deploy_str(&text).expect("the entry is one the deployment reads");
-    let err = held_to(&cfg, &link_naming("served", &["legacy", "current"]))
+    let err = *held_to(&cfg, &link_naming("served", &["legacy", "current"]))
         .expect_err("no listener of the link is bound");
     let DeployError::LinkListenerNotBound { listener, .. } = &err else {
         panic!("no listener has an endpoint: {err:?}");
@@ -253,7 +253,7 @@ fn an_endpoint_for_a_name_the_link_does_not_declare_is_refused_with_its_names() 
         "              legcy: \"0.0.0.0:7446\"\n",
     ));
     let cfg = parse_deploy_str(&text).expect("the entry is one the deployment reads");
-    let err = held_to(&cfg, &link_naming("served", &["legacy", "current"]))
+    let err = *held_to(&cfg, &link_naming("served", &["legacy", "current"]))
         .expect_err("the entry binds a name the link does not declare");
     let DeployError::LinkListenerNotDeclared {
         machine,
@@ -291,8 +291,8 @@ fn an_endpoint_for_a_name_the_link_does_not_declare_is_refused_with_its_names() 
 #[test]
 fn a_link_that_names_no_listener_has_none_to_bind() {
     let cfg = parse_deploy_str(&deployment(BOTH_BOUND)).expect("the deployment is accepted");
-    let err =
-        held_to(&cfg, &link_naming("served", &[])).expect_err("the link names no listener to bind");
+    let err = *held_to(&cfg, &link_naming("served", &[]))
+        .expect_err("the link names no listener to bind");
     let DeployError::LinkListenerNotDeclared {
         listener,
         candidates,
