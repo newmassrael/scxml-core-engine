@@ -128,6 +128,10 @@ fn a_text_codec_prints_the_binder_of_its_type_and_the_read_a_host_calls() {
 /// that holds no text, byte string or list is read into its own type, with no
 /// storage to choose. Turns red if an arm is spelled from anything but the
 /// plan, or the entry point names a storage the type does not hold.
+///
+/// Every `uint32` is printed as a numeral the token reads, so the encode of
+/// either codec refuses no value and the codec states nothing of it
+/// (docs/adr/0065).
 #[test]
 fn the_binder_moves_with_the_grammar_it_is_printed_from() {
     let fields: &[(&str, &str)] = &[("major", "uint32"), ("minor", "uint32")];
@@ -140,7 +144,8 @@ fn the_binder_moves_with_the_grammar_it_is_printed_from() {
     <sce:field name="{second}" token="number"/>
   </sce:rule>"#
         );
-        probe(fields, &grammar).unwrap_or_else(|(code, text)| panic!("{code}: {text}"))
+        probe_stating(fields, &grammar, false)
+            .unwrap_or_else(|(code, text)| panic!("{code}: {text}"))
     };
     let decimal = |site: u32, field: &str| {
         format!("            {site} => {{ self.0.{field} = {TEXT}::decimal(lexeme)?; }}")
@@ -162,6 +167,21 @@ fn the_binder_moves_with_the_grammar_it_is_printed_from() {
     }
 }
 
+/// The options a build of `language` is given: Go's module path, which a
+/// document that imports another is held to before any import is read
+/// (`generate/invalid-config`), and nothing for any other lane.
+fn lane_options(language: Language) -> ForgeCompileOptions {
+    let mut options = ForgeCompileOptions::default();
+    if language == Language::Go {
+        options.go_module_prefix = Some("github.com/acme/project/generated".to_string());
+    }
+    options
+}
+
+/// A lane that holds no reader refuses the codec by name once the build it was
+/// asked for is one the lane takes, so each lane is given the options its
+/// builds are (`lane_options`). Turns red if a lane generates the codec, or
+/// refuses it by another code or without naming it.
 #[test]
 fn every_other_lane_refuses_a_text_codec_by_name() {
     let path = fixtures().join("codec_semver_text.scxml");
@@ -170,11 +190,10 @@ fn every_other_lane_refuses_a_text_codec_by_name() {
             continue;
         }
         let lane = language.canonical_name();
-        let refused =
-            match compile_forge_file(&path, language, &[], &ForgeCompileOptions::default()) {
-                Ok(_) => panic!("{lane} generated a text codec it holds no reader of"),
-                Err(refused) => refused.error,
-            };
+        let refused = match compile_forge_file(&path, language, &[], &lane_options(language)) {
+            Ok(_) => panic!("{lane} generated a text codec it holds no reader of"),
+            Err(refused) => refused.error,
+        };
         assert_eq!(
             code_of(&refused),
             "codegen/text-codec-not-served",
@@ -233,7 +252,26 @@ fn the_encode_refuses_a_value_whose_text_the_grammar_does_not_read() {
 
 /// A codec `probe` of the record `pair`, of the fields `fields`, whose grammar
 /// is `grammar`, compiled for Rust: its unit, or the refusal's code and text.
+/// The codec states that its encode can refuse a value, as a codec whose
+/// grammar prints no text of some value of its type does (docs/adr/0065).
 fn probe(fields: &[(&str, &str)], grammar: &str) -> Result<String, (String, String)> {
+    probe_stating(fields, grammar, true)
+}
+
+/// [`probe`], the codec stating that its encode can refuse a value only where
+/// `encode_may_fail`: a codec whose grammar prints a text of every value of
+/// its type states nothing, and is refused if it does
+/// (`codec/encode-may-fail-without-refusal`).
+fn probe_stating(
+    fields: &[(&str, &str)],
+    grammar: &str,
+    encode_may_fail: bool,
+) -> Result<String, (String, String)> {
+    let stated = if encode_may_fail {
+        " sce:encode-may-fail=\"true\""
+    } else {
+        ""
+    };
     let dir = tempdir().expect("a temporary directory");
     let data: String = fields
         .iter()
@@ -264,7 +302,7 @@ fn probe(fields: &[(&str, &str)], grammar: &str) -> Result<String, (String, Stri
             r#"<?xml version="1.0"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="codec" name="probe" sce:encoding="grammar"
-       sce:type="record:Pair" sce:encode-may-fail="true">
+       sce:type="record:Pair"{stated}>
   <sce:import kind="event-schema" src="pair.scxml" as="Pair"/>
 {grammar}
 </scxml>
