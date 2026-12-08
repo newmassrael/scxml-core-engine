@@ -71,6 +71,8 @@ use super::properties::{
 use super::{behaviour, coverage, tlc, toolchain, FormalError, WorkDir};
 use crate::run_trace::{Fired, RunTrace};
 
+pub mod deployment;
+
 /// The surface's stability (`SCE_WIRE_CONTRACTS.md`), which the header of
 /// `schemas/sce-formal-verdicts.v1.schema.json` repeats.
 pub const VERDICTS_SCHEMA_STATUS: &str = "pre-release";
@@ -359,14 +361,7 @@ impl Judgement {
                 failures.push(format!("{line}: {verdict}"));
             }
         }
-        for verdict in &self.verdicts {
-            if matches!(
-                verdict.verdict,
-                Verdict::Violated { .. } | Verdict::NotJudged { .. }
-            ) {
-                failures.push(verdict.to_string());
-            }
-        }
+        failures.extend(unheld(&self.verdicts));
         if !failures.is_empty() {
             return Some(FormalError::Verdict {
                 manifest: document.to_string(),
@@ -374,17 +369,7 @@ impl Judgement {
                 failures,
             });
         }
-        let mut refused: Vec<String> = self
-            .verdicts
-            .iter()
-            .filter(|verdict| matches!(verdict.verdict, Verdict::Vacuous { .. }))
-            .map(|verdict| {
-                format!(
-                    "`{}` (<sce:{}>): {}",
-                    verdict.req, verdict.form, verdict.verdict
-                )
-            })
-            .collect();
+        let mut refused = vacuous(&self.verdicts);
         if let Some(coverage) = &self.coverage {
             let held = self
                 .verdicts
@@ -455,6 +440,36 @@ impl Judgement {
         }
         found
     }
+}
+
+/// Each guarantee among `verdicts` that is violated or not judged, as the
+/// line it is reported on: what makes a judgement `formal/verdict`.
+fn unheld(verdicts: &[PropertyVerdict]) -> Vec<String> {
+    verdicts
+        .iter()
+        .filter(|verdict| {
+            matches!(
+                verdict.verdict,
+                Verdict::Violated { .. } | Verdict::NotJudged { .. }
+            )
+        })
+        .map(PropertyVerdict::to_string)
+        .collect()
+}
+
+/// Each guarantee among `verdicts` that is vacuous, as its refusal: what
+/// makes a judgement with nothing unheld `formal/property-refused`.
+fn vacuous(verdicts: &[PropertyVerdict]) -> Vec<String> {
+    verdicts
+        .iter()
+        .filter(|verdict| matches!(verdict.verdict, Verdict::Vacuous { .. }))
+        .map(|verdict| {
+            format!(
+                "`{}` (<sce:{}>): {}",
+                verdict.req, verdict.form, verdict.verdict
+            )
+        })
+        .collect()
 }
 
 /// The judgement recorded as `text`, when it is of the documents and the judge
@@ -771,13 +786,19 @@ pub(super) fn stage_modules(dir: &Path, written: &PropertiesModule) -> Result<()
     .into_iter()
     .chain(promise)
     {
-        let path = dir.join(format!("{module}.tla"));
-        std::fs::write(&path, text).map_err(|e| FormalError::ToolUnavailable {
-            tool: "a working directory".to_string(),
-            detail: format!("cannot write {}: {e}", path.display()),
-        })?;
+        stage_module(dir, module, text)?;
     }
     Ok(())
+}
+
+/// Write the module `module`, whose text is `text`, into `dir`, where a run
+/// reads it.
+fn stage_module(dir: &Path, module: &str, text: &str) -> Result<(), FormalError> {
+    let path = dir.join(format!("{module}.tla"));
+    std::fs::write(&path, text).map_err(|e| FormalError::ToolUnavailable {
+        tool: "a working directory".to_string(),
+        detail: format!("cannot write {}: {e}", path.display()),
+    })
 }
 
 /// The runs of one judgement, over the modules staged once.

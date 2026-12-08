@@ -3613,41 +3613,73 @@ fn parse_feature_model(
     Err(located(&elements[at], label.diagnostic_label, refusal))
 }
 
+/// What a properties or an exploration document is of, as its one
+/// `<sce:machine src>` or its one `<sce:deployment src>` writes it.
+enum SubjectReference {
+    /// The document of one machine (docs/adr/0115, D15).
+    Machine(String),
+    /// The YAML of a deployment of machines (docs/adr/0214, D7 and D8).
+    Deployment(String),
+}
+
 /// The one `<sce:machine src>` of a properties or an exploration document
-/// (docs/adr/0115, D15): the document it is of, as written. A second one, or a
-/// missing or empty `src`, is refused at the element that shows it.
-fn read_machine_reference(
+/// (docs/adr/0115, D15), the document it is of, or the one `<sce:deployment
+/// src>` that stands in its place (docs/adr/0214, D7 and D8), the deployment
+/// it is of, each as written. A second one of either, both together, or a
+/// missing or empty `src`, is refused at the element that shows it; a
+/// document that writes neither is refused for the `<sce:machine>` it lacks.
+fn read_subject_reference(
     root: &roxmltree::Node,
     label: DocumentLabel<'_>,
     kind: ForgeKind,
-) -> Result<String, Located<ForgeError>> {
+) -> Result<SubjectReference, Located<ForgeError>> {
     let doc = label.diagnostic_label;
     let machines: Vec<roxmltree::Node> = sce_children(root, "machine").collect();
-    let Some(machine) = machines.first() else {
-        return Err(located(
+    let deployments: Vec<roxmltree::Node> = sce_children(root, "deployment").collect();
+    for (element, written) in [("machine", &machines), ("deployment", &deployments)] {
+        if let Some(second) = written.get(1) {
+            return Err(located(
+                second,
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element: format!("<sce:{element}>"),
+                    attr: "(element)".into(),
+                    value: String::new(),
+                    rule: format!(
+                        "exactly one <sce:{element}> per {kind} document: it is of one {element}"
+                    ),
+                },
+            ));
+        }
+    }
+    match (machines.first(), deployments.first()) {
+        (Some(machine), None) => {
+            required_text(machine, "<sce:machine>", "src", doc).map(SubjectReference::Machine)
+        }
+        (None, Some(deployment)) => required_text(deployment, "<sce:deployment>", "src", doc)
+            .map(SubjectReference::Deployment),
+        (Some(_), Some(deployment)) => Err(located(
+            deployment,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: "<sce:deployment>".into(),
+                attr: "(element)".into(),
+                value: String::new(),
+                rule: format!(
+                    "a {kind} document is of one machine (<sce:machine>) or of one deployment \
+                     (<sce:deployment>), never of both"
+                ),
+            },
+        )),
+        (None, None) => Err(located(
             root,
             doc,
             ValidationError::MissingElement {
                 kind,
                 element: "sce:machine".into(),
             },
-        ));
-    };
-    if let Some(second) = machines.get(1) {
-        return Err(located(
-            second,
-            doc,
-            ValidationError::AttributeRuleViolated {
-                element: "<sce:machine>".into(),
-                attr: "(element)".into(),
-                value: String::new(),
-                rule: format!(
-                    "exactly one <sce:machine> per {kind} document: it is of one machine"
-                ),
-            },
-        ));
+        )),
     }
-    required_text(machine, "<sce:machine>", "src", doc)
 }
 
 /// The value of `attr` on `node`, trimmed: refused when it is missing or
@@ -4132,7 +4164,10 @@ fn parse_properties(
 ) -> Result<PropertiesModel, Located<ForgeError>> {
     let kind = ForgeKind::Properties;
     let doc = label.diagnostic_label;
-    let machine = read_machine_reference(root, label, kind)?;
+    let (machine, deployment) = match read_subject_reference(root, label, kind)? {
+        SubjectReference::Machine(src) => (Some(src), None),
+        SubjectReference::Deployment(src) => (None, Some(src)),
+    };
     // The properties hold of the machine in whichever variant is judged; the
     // exploration names that variant (docs/adr/0115, D15).
     if let Some(node) = sce_children(root, "machine").next() {
@@ -4266,6 +4301,7 @@ fn parse_properties(
     Ok(PropertiesModel {
         name: label.identifier.to_string(),
         machine,
+        deployment,
         observers,
         assumptions,
         arrives_settled,
@@ -4284,7 +4320,11 @@ fn parse_exploration(
 ) -> Result<ExplorationModel, Located<ForgeError>> {
     let kind = ForgeKind::Exploration;
     let doc = label.diagnostic_label;
-    let machine = read_machine_reference(root, label, kind)?;
+    let (machine, deployment) = match read_subject_reference(root, label, kind)? {
+        SubjectReference::Machine(src) => (Some(src), None),
+        SubjectReference::Deployment(src) => (None, Some(src)),
+    };
+    let (members, wire) = read_explored_product(root, doc, kind, deployment.is_some())?;
     let features = read_explored_features(root, doc, kind)?;
 
     let blocks: Vec<roxmltree::Node> = sce_children(root, "outside").collect();
@@ -4385,6 +4425,9 @@ fn parse_exploration(
     Ok(ExplorationModel {
         name: label.identifier.to_string(),
         machine,
+        deployment,
+        members,
+        wire,
         features,
         outside,
         payloads,
@@ -4393,6 +4436,123 @@ fn parse_exploration(
         most: most.map(|(count, _)| count),
         source_location: forge_source_location_of(root, doc),
     })
+}
+
+/// The members and the wire's bound of an exploration (docs/adr/0214, D7).
+/// Of a deployment (`of_deployment`): one `<sce:member machine exploration>`
+/// for each machine of the product, at least one, each machine named once,
+/// and the `most` of at most one `<sce:wire>`, a count above 0; and no
+/// `<sce:outside>`, `<sce:deployed>` or `<sce:sampled>`, since each member's
+/// own exploration names what the environment gives that member. Of one
+/// machine: neither a member nor a wire. Whether the deployment declares each
+/// machine named, and whether each exploration is of that machine's document,
+/// are the properties judge's to hold, which reads them.
+fn read_explored_product(
+    root: &roxmltree::Node,
+    doc: &str,
+    kind: ForgeKind,
+    of_deployment: bool,
+) -> Result<(Vec<ExploredMember>, Option<u32>), Located<ForgeError>> {
+    let refused = |node: &roxmltree::Node, element: &str, rule: &str| {
+        located(
+            node,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: format!("<sce:{element}>"),
+                attr: "(element)".into(),
+                value: String::new(),
+                rule: rule.to_string(),
+            },
+        )
+    };
+    if !of_deployment {
+        for element in ["member", "wire"] {
+            if let Some(node) = sce_children(root, element).next() {
+                return Err(refused(
+                    &node,
+                    element,
+                    "written in an exploration of a deployment (<sce:deployment>) alone: an \
+                     exploration of one machine has no member and no wire",
+                ));
+            }
+        }
+        return Ok((Vec::new(), None));
+    }
+    for element in ["outside", "deployed", "sampled"] {
+        if let Some(node) = sce_children(root, element).next() {
+            return Err(refused(
+                &node,
+                element,
+                "written in an exploration of one machine alone: an exploration of a \
+                 deployment names its members, and each member's own exploration names what \
+                 the environment gives that member",
+            ));
+        }
+    }
+    let mut members: Vec<ExploredMember> = Vec::new();
+    for node in sce_children(root, "member") {
+        let machine = required_text(&node, "<sce:member>", "machine", doc)?;
+        if members.iter().any(|known| known.machine == machine) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::DuplicateId {
+                    kind,
+                    what: "member".into(),
+                    id: machine,
+                },
+            ));
+        }
+        let exploration = required_text(&node, "<sce:member>", "exploration", doc)?;
+        members.push(ExploredMember {
+            machine,
+            exploration,
+            line: Some(row_of(&node)),
+        });
+    }
+    if members.is_empty() {
+        return Err(located(
+            root,
+            doc,
+            ValidationError::MissingElement {
+                kind,
+                element: "sce:member".into(),
+            },
+        ));
+    }
+    let wires: Vec<roxmltree::Node> = sce_children(root, "wire").collect();
+    if let Some(second) = wires.get(1) {
+        return Err(refused(
+            second,
+            "wire",
+            "at most one <sce:wire> per exploration document: every wire of the product holds \
+             at most as many events",
+        ));
+    }
+    let wire = match wires.first() {
+        Some(node) => {
+            let written = required_text(node, "<sce:wire>", "most", doc)?;
+            match parse_int(&written) {
+                Some(count) if count > 0 => Some(count),
+                _ => {
+                    return Err(located(
+                        node,
+                        doc,
+                        ValidationError::AttributeRuleViolated {
+                            element: "<sce:wire>".into(),
+                            attr: "most".into(),
+                            value: written,
+                            rule: "the most events a wire holds at once, an integer from 1 to \
+                                   4294967295"
+                                .into(),
+                        },
+                    ))
+                }
+            }
+        }
+        None => None,
+    };
+    Ok((members, wire))
 }
 
 /// The values of one `<sce:deployed data>` or `<sce:sampled data>` each

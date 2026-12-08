@@ -152,9 +152,11 @@ pub(super) fn read_promise(path: &Path) -> Result<ReadPromise, Unread> {
 }
 
 /// What one module declares and defines, read from its text without its
-/// comments: no more than the names a refinement is judged by.
+/// comments: no more than the names a refinement is judged by, and the names
+/// a product of machines gives an instance of a member's module by
+/// (`super::deployment`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct ModuleFacts {
+pub(super) struct ModuleFacts {
     /// The name its header gives it.
     module: Option<String>,
     /// The modules it extends.
@@ -163,15 +165,15 @@ struct ModuleFacts {
     instances: Vec<String>,
     /// Its constants, each with whether it is an operator, which takes
     /// arguments.
-    constants: Vec<(String, bool)>,
-    variables: Vec<String>,
+    pub(super) constants: Vec<(String, bool)>,
+    pub(super) variables: Vec<String>,
     /// Its definitions at the top level, each with the count of its
     /// parameters. A `LOCAL` definition is none: an instance does not export it.
     definitions: Vec<(String, usize)>,
 }
 
 impl ModuleFacts {
-    fn of(text: &str) -> Self {
+    pub(super) fn of(text: &str) -> Self {
         let plain = uncommented(text);
         let header = HEADER.captures(&plain);
         let module = header.as_ref().map(|found| found[1].to_string());

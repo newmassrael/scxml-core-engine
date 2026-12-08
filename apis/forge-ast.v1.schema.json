@@ -2745,6 +2745,32 @@
       ],
       "type": "object"
     },
+    "ExploredMember": {
+      "description": "One `<sce:member machine exploration>` of an exploration of a deployment (docs/adr/0214, D7): a machine of the product.",
+      "properties": {
+        "exploration": {
+          "description": "The exploration the member is judged alone with, relative to this document: the events and the values its environment gives it, and the most events that arrive at it.",
+          "type": "string"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "machine": {
+          "description": "The machine's name in the deployment, which a condition reads the member by.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "exploration",
+        "machine"
+      ],
+      "type": "object"
+    },
     "ExploredValues": {
       "description": "The values an exploration names for one thing the environment gives (docs/adr/0115, D15): the data of an event from outside, a value the deployment supplies, or an input of the host's, by its name.",
       "properties": {
@@ -5293,6 +5319,13 @@
               },
               "type": "array"
             },
+            "deployment": {
+              "description": "The `src` of `<sce:deployment>`, as written: the deployment the properties are of, relative to this one (docs/adr/0214, D8). None where they are of one machine.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "guarantees": {
               "description": "The properties of `<sce:guarantee>` in document order: what the machine guarantees while its assumptions hold. Empty only where the document declares a refinement, which is then all it guarantees.",
               "items": {
@@ -5307,8 +5340,11 @@
               "type": "string"
             },
             "machine": {
-              "description": "The `src` of `<sce:machine>`, as written: the document the properties are of, relative to this one.",
-              "type": "string"
+              "description": "The `src` of `<sce:machine>`, as written: the document the properties are of, relative to this one. None where the properties are of a deployment.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "name": {
               "type": "string"
@@ -5346,7 +5382,6 @@
           "required": [
             "guarantees",
             "kind",
-            "machine",
             "name"
           ],
           "type": "object"
@@ -5360,6 +5395,13 @@
                 "$ref": "#/definitions/ExploredValues"
               },
               "type": "array"
+            },
+            "deployment": {
+              "description": "The `src` of `<sce:deployment>`, as written: the deployment explored, relative to this one (docs/adr/0214, D7). None where one machine is.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "features": {
               "description": "The `features` of `<sce:machine>`, in the order written: the features the machine is built with, empty for the variant with no feature on, and none where the exploration names no variant.",
@@ -5378,8 +5420,18 @@
               "type": "string"
             },
             "machine": {
-              "description": "The `src` of `<sce:machine>`, as written: the document explored, relative to this one.",
-              "type": "string"
+              "description": "The `src` of `<sce:machine>`, as written: the document explored, relative to this one. None where a deployment is explored.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "members": {
+              "description": "The `<sce:member>` elements of an exploration of a deployment, in document order: the machines of the product.",
+              "items": {
+                "$ref": "#/definitions/ExploredMember"
+              },
+              "type": "array"
             },
             "most": {
               "description": "The most events that come from outside in one run; none where the properties assume that the environment waits for the machine to settle (`<sce:arrival when=\"settled\"/>`), which counts no arrival.",
@@ -5424,11 +5476,19 @@
                 }
               ],
               "description": "Post-preprocessor source position of the `<scxml sce:kind=\"exploration\">` root element, which a refusal of the document as a whole names."
+            },
+            "wire": {
+              "description": "The `most` of `<sce:wire>`: the most events a wire of the product holds at once; none where the exploration writes no `<sce:wire>`.",
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
             "kind",
-            "machine",
             "name"
           ],
           "type": "object"

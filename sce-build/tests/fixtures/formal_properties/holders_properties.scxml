@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D8: what the deployment holders_deploy.yaml promises of
+     its machines together. The one seat has one holder at most: the two
+     desks are never both holding (HOLDERS-1). No machine of the three states
+     it of itself: a desk knows nothing of the other, and the ledger does not
+     see a desk's state. It is judged over the product of the three, each
+     read by its name in the deployment at its last observation. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="holders_properties">
+  <sce:deployment src="holders_deploy.yaml"/>
+  <sce:guarantee>
+    <sce:always req="HOLDERS-1"
+                cond="!(first.In('holding') &amp;&amp; second.In('holding'))"/>
+  </sce:guarantee>
+</scxml>

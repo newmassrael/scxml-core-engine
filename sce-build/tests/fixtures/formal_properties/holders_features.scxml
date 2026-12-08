@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D8 and ADR 0057: the features holders_ledger.scxml is
+     written against. `double-grant` builds the ledger with a defect, a
+     request of the second desk it grants whatever it already granted, so a
+     property of the deployment is judged of the product that has it as well
+     as of the one that does not. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="feature-model" name="holders_features">
+  <sce:feature name="double-grant"/>
+</scxml>

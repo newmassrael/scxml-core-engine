@@ -1059,6 +1059,32 @@
     </xs:complexType>
   </xs:element>
 
+  <!-- docs/adr/0214, D7 and D8: the same two documents of a deployment of
+       machines. `deployment` stands where `machine` would and names the
+       deployment's YAML; an exploration of one then names each machine of
+       the product (`member`: its name in the deployment and the exploration
+       it is judged alone with) and the most events a wire holds at once
+       (`wire`). Which of `machine` and `deployment` a document writes, and
+       what follows from it, are the parser's rules as above. -->
+  <xs:element name="deployment">
+    <xs:complexType>
+      <xs:attribute name="src" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="member">
+    <xs:complexType>
+      <xs:attribute name="machine" type="xs:string"/>
+      <xs:attribute name="exploration" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="wire">
+    <xs:complexType>
+      <xs:attribute name="most" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
   <xs:element name="observer">
     <xs:complexType>
       <xs:attribute name="id" type="xs:string"/>

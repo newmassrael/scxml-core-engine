@@ -57,7 +57,9 @@ use std::path::{Path, PathBuf};
 use crate::ecmascript::parser::parse_expression;
 use crate::ecmascript::{Expr, ExprKind, UnaryOp};
 use crate::forge::error::{ForgeError, Located};
-use crate::forge::model::{ExplorationModel, ForgeDocument, PropertiesModel, PropertyForm};
+use crate::forge::model::{
+    ExplorationModel, ForgeDocument, JudgedSubject, PropertiesModel, PropertyForm,
+};
 use crate::model::SCXMLModel;
 use crate::run_trace::Fired;
 
@@ -69,6 +71,7 @@ use super::document_model::{
 };
 use super::FormalError;
 
+pub mod deployment;
 mod refinement;
 
 pub use refinement::{Clause, ReadPromise, Refinement};
@@ -123,14 +126,52 @@ impl From<Located<ForgeError>> for Unread {
     }
 }
 
-/// Read the properties document at `properties`, the machine, the observers
-/// and the promise it names, and the exploration at `exploration`, which
-/// must name the same machine.
-pub fn read(
+/// What a judgement of properties is of, read: one machine
+/// (docs/adr/0115, D15), or a deployment of machines (docs/adr/0214, D6 to
+/// D8).
+#[derive(Debug, Clone)]
+pub enum Subject {
+    Machine(Box<Documents>),
+    Deployment(Box<deployment::Documents>),
+}
+
+/// What a properties or an exploration document names as what it is of, as
+/// the file its `src` names beside the document.
+enum Named {
+    Machine(PathBuf),
+    Deployment(PathBuf),
+}
+
+impl Named {
+    /// What the document at `document` is of, where it names anything.
+    fn by(document: &Path, subject: Option<JudgedSubject<'_>>) -> Option<Self> {
+        subject.map(|subject| match subject {
+            JudgedSubject::Machine(src) => Named::Machine(beside(document, src)),
+            JudgedSubject::Deployment(src) => Named::Deployment(beside(document, src)),
+        })
+    }
+}
+
+/// How a declaration's problem says what a document is of.
+fn named_words(named: Option<&Named>) -> String {
+    match named {
+        Some(Named::Machine(path)) => format!("the machine {}", path.display()),
+        Some(Named::Deployment(path)) => format!("the deployment {}", path.display()),
+        None => "nothing".to_string(),
+    }
+}
+
+/// Read the properties document at `properties` and the exploration at
+/// `exploration`, which must be of the same machine or of the same
+/// deployment, with every document each names: of a machine, the machine,
+/// the observers and the promise; of a deployment, its YAML and each member's
+/// machine and exploration ([`deployment::read`]). Each statechart is read
+/// under what `reading` gives the build of it.
+pub fn read_subject(
     properties: &Path,
     exploration: &Path,
     reading: document_model::Reading<'_>,
-) -> Result<Documents, Unread> {
+) -> Result<Subject, Unread> {
     let (properties_text, properties_model) = read_forge(properties, |document| match document {
         ForgeDocument::Properties(model) => Ok(model),
         other => Err(other.kind().as_attr()),
@@ -140,61 +181,121 @@ pub fn read(
             ForgeDocument::Exploration(model) => Ok(model),
             other => Err(other.kind().as_attr()),
         })?;
-    let machine_path = beside(properties, &properties_model.machine);
-    let explored = beside(exploration, &exploration_model.machine);
-    if !same_file(&machine_path, &explored) {
-        return Err(Unread::Formal(FormalError::Declaration {
+    let of = Named::by(properties, properties_model.subject());
+    let explored = Named::by(exploration, exploration_model.subject());
+    let properties_read = Read {
+        path: properties.to_path_buf(),
+        text: properties_text,
+        model: properties_model,
+    };
+    let exploration_read = Read {
+        path: exploration.to_path_buf(),
+        text: exploration_text,
+        model: exploration_model,
+    };
+    match (of, explored) {
+        (Some(Named::Machine(machine_path)), Some(Named::Machine(explored))) => read_machine(
+            properties_read,
+            exploration_read,
+            &machine_path,
+            &explored,
+            reading,
+        )
+        .map(|documents| Subject::Machine(Box::new(documents))),
+        (Some(Named::Deployment(deployed)), Some(Named::Deployment(explored))) => deployment::read(
+            properties_read,
+            exploration_read,
+            deployed,
+            &explored,
+            reading,
+        )
+        .map(|documents| Subject::Deployment(Box::new(documents))),
+        (of, explored) => Err(Unread::Formal(FormalError::Declaration {
             manifest: exploration.display().to_string(),
             problems: vec![format!(
                 "explores {}, and the properties {} are of {}",
-                explored.display(),
+                named_words(explored.as_ref()),
                 properties.display(),
+                named_words(of.as_ref())
+            )],
+        })),
+    }
+}
+
+/// Read the properties document at `properties`, the machine, the observers
+/// and the promise it names, and the exploration at `exploration`, which
+/// must name the same machine. Properties of a deployment are no documents of
+/// one machine, and are refused: [`read_subject`] reads either.
+pub fn read(
+    properties: &Path,
+    exploration: &Path,
+    reading: document_model::Reading<'_>,
+) -> Result<Documents, Unread> {
+    match read_subject(properties, exploration, reading)? {
+        Subject::Machine(documents) => Ok(*documents),
+        Subject::Deployment(_) => Err(Unread::Formal(FormalError::Declaration {
+            manifest: properties.display().to_string(),
+            problems: vec![
+                "is of a deployment of machines (docs/adr/0214, D8), which `sce-codegen formal \
+                 properties` judges, and what is asked here is of one machine"
+                    .to_string(),
+            ],
+        })),
+    }
+}
+
+/// The documents of a judgement of one machine: `properties` and
+/// `exploration` as read, the machine at `machine_path`, which the
+/// exploration must name too (`explored`), and the observers and the promise
+/// the properties name, each statechart read under `reading`.
+fn read_machine(
+    properties: Read<PropertiesModel>,
+    exploration: Read<ExplorationModel>,
+    machine_path: &Path,
+    explored: &Path,
+    reading: document_model::Reading<'_>,
+) -> Result<Documents, Unread> {
+    if !same_file(machine_path, explored) {
+        return Err(Unread::Formal(FormalError::Declaration {
+            manifest: exploration.path.display().to_string(),
+            problems: vec![format!(
+                "explores {}, and the properties {} are of {}",
+                explored.display(),
+                properties.path.display(),
                 machine_path.display()
             )],
         }));
     }
-    let machine = read_statechart(
-        &machine_path,
-        exploration_model.features.as_deref(),
-        reading,
-    )?;
-    if exploration_model.features.is_none() {
+    let machine = read_statechart(machine_path, exploration.model.features.as_deref(), reading)?;
+    if exploration.model.features.is_none() {
         if let Some(line) = &machine.model.product_line {
             return Err(Unread::Formal(unselected_variant(
-                exploration,
-                &machine_path,
+                &exploration.path,
+                machine_path,
                 line,
             )));
         }
     }
-    let mut observers = Vec::with_capacity(properties_model.observers.len());
-    for observer in &properties_model.observers {
+    let mut observers = Vec::with_capacity(properties.model.observers.len());
+    for observer in &properties.model.observers {
         observers.push(ReadObserver {
             id: observer.id.clone(),
-            document: read_statechart(&beside(properties, &observer.src), None, reading)?,
+            document: read_statechart(&beside(&properties.path, &observer.src), None, reading)?,
         });
     }
-    let promise = match &properties_model.refinement {
+    let promise = match &properties.model.refinement {
         Some(declared) => Some(refinement::read_promise(&beside(
-            properties,
+            &properties.path,
             &declared.src,
         ))?),
         None => None,
     };
     Ok(Documents {
         machine,
-        properties: Read {
-            path: properties.to_path_buf(),
-            text: properties_text,
-            model: properties_model,
-        },
+        properties,
         observers,
         promise,
-        exploration: Read {
-            path: exploration.to_path_buf(),
-            text: exploration_text,
-            model: exploration_model,
-        },
+        exploration,
     })
 }
 
@@ -414,6 +515,11 @@ pub struct PropertiesModule {
     /// The refinement the properties declare, whose promise modules every
     /// run is staged with (docs/adr/0156, D6).
     pub refinement: Option<Refinement>,
+    /// What a condition reads the machine by, its states and its data, and
+    /// the ids of the `<data>` it publishes: a property of a deployment the
+    /// machine is a member of reads it by them too (docs/adr/0214, D8).
+    pub(super) facts: Facts,
+    pub(super) readable: BTreeSet<String>,
 }
 
 /// The name of the invariant that holds while fewer than the most events
@@ -604,6 +710,30 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
 /// history variable `met` keeping each kind of goal of `met` where it names
 /// any (docs/adr/0156, D16): the module paths are chosen over.
 pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesModule, FormalError> {
+    write_as(documents, met, AsMember::default())
+}
+
+/// What a product of machines gives the module of one of its members
+/// (docs/adr/0214, D6), each none for a machine judged alone.
+#[derive(Debug, Clone, Copy, Default)]
+struct AsMember<'a> {
+    /// The name of the machine's module: a product holds one module for each
+    /// member, and two members may be of one document. None names it by the
+    /// document.
+    module: Option<&'a str>,
+    /// The events the members of the product send the machine, which come to
+    /// it off their wires and never from the exploration: its table of names
+    /// holds each, and none is an event the exploration gives none of.
+    wired: &'a [String],
+}
+
+/// The module of `documents`' properties as [`write_meeting`] writes it, of
+/// a machine that is the member of a product `member` says.
+fn write_as(
+    documents: &Documents,
+    met: &[Met],
+    member: AsMember<'_>,
+) -> Result<PropertiesModule, FormalError> {
     let machine_label = documents.machine.path.display().to_string();
     let exploration = &documents.exploration.model;
     let exploration_label = documents.exploration.path.display().to_string();
@@ -614,7 +744,9 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
         &documents.machine.model,
         &machine_label,
         document_model::Options {
+            module: member.module,
             events: &exploration.outside,
+            wired: member.wired,
             given: document_model::Given {
                 manifest: &exploration_label,
                 payloads: &exploration.payloads,
@@ -628,9 +760,16 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
     // may answer with any event the machine takes. The events the
     // exploration gives are the ones searched, so each the machine takes
     // and the exploration gives none of is a bound a verdict that holds
-    // names: never an answer assumed not to come.
+    // names: never an answer assumed not to come. In a product the events
+    // its members send the machine come too (D6).
     if !machine.tables.sends.is_empty() {
-        let ungiven = ungiven_events(&documents.machine.model, &exploration.outside);
+        let given: Vec<String> = exploration
+            .outside
+            .iter()
+            .chain(member.wired)
+            .cloned()
+            .collect();
+        let ungiven = ungiven_events(&documents.machine.model, &given);
         if !ungiven.is_empty() {
             let named: Vec<String> = ungiven.iter().map(|name| format!("`{name}`")).collect();
             machine.tables.bounds.push(format!(
@@ -989,6 +1128,8 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
             })
             .collect(),
         refinement: refined.map(|written| written.refinement),
+        facts,
+        readable,
     })
 }
 
@@ -1169,6 +1310,20 @@ fn meeting_text(met: &[Met]) -> (String, String) {
     (definitions, format!("\n    /\\ met = {nothing}"))
 }
 
+/// The events the environment gives, each as a value of the module's events:
+/// of each event named in `outside`, the values `data` holds for one that
+/// carries data, by its name, and else the event of its name alone.
+fn outside_values(outside: &[String], data: &BTreeMap<String, Vec<String>>) -> Vec<String> {
+    outside
+        .iter()
+        .flat_map(|name| {
+            data.get(name)
+                .cloned()
+                .unwrap_or_else(|| vec![event_value(name)])
+        })
+        .collect()
+}
+
 /// The text of the properties module.
 fn module_text(parts: &ModuleParts<'_>) -> String {
     let mut text = format!("---- MODULE {} ----\n", parts.module);
@@ -1199,17 +1354,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
         .iter()
         .map(|n| format!("Obs{n}Take(os[{n}], e)"))
         .collect();
-    let outside: Vec<String> = parts
-        .outside
-        .iter()
-        .flat_map(|name| {
-            parts
-                .outside_data
-                .get(name)
-                .cloned()
-                .unwrap_or_else(|| vec![event_value(name)])
-        })
-        .collect();
+    let outside = outside_values(parts.outside, parts.outside_data);
     if parts.settled {
         text.push_str(&format!(
             "\\* The events that may come from outside. The environment waits for the\n\
@@ -1632,6 +1777,184 @@ struct World<'a> {
     payloads: &'a BTreeMap<String, Vec<(String, Held)>>,
 }
 
+/// A machine's observation as a condition reads it: what the machine holds
+/// (`world`), the record of the module that holds the observation
+/// (`record`), and the words a refusal names the machine by (`whose`). A
+/// property of one machine reads its own (`obs`, `the machine`); a property
+/// of a deployment reads each member's (docs/adr/0214, D8).
+struct Observed<'a> {
+    world: &'a World<'a>,
+    record: &'a str,
+    whose: &'a str,
+}
+
+impl Observed<'_> {
+    /// Whether the observation holds the state `state`.
+    fn state(&self, state: &str) -> Result<Typed<Tla>, String> {
+        if !self.world.facts.states.iter().any(|known| known == state) {
+            return Err(format!("`{state}` is no state of {}", self.whose));
+        }
+        Ok(reads(
+            Tla {
+                text: format!("{} \\in {}.conf", tla_string(state), self.record),
+                binding: Binding::Compound,
+            },
+            Ty::Bool,
+        ))
+    }
+
+    /// The `<data>` `name` as the observation holds it: one the machine
+    /// publishes, or any where `unpublished` are read too.
+    fn data(&self, name: &str, unpublished: bool) -> Result<Typed<Tla>, String> {
+        match self.world.facts.data.iter().find(|(id, _)| id == name) {
+            Some((_, ty)) if unpublished || self.world.readable.contains(name) => Ok(reads(
+                Tla::atom(format!("{}.data.{name}", self.record)),
+                *ty,
+            )),
+            Some(_) => Err(format!(
+                "`{name}` is a <data> {} does not publish, and a property reads what the \
+                 machine's user sees",
+                self.whose
+            )),
+            None => Err(format!("`{name}` is no <data> of {}", self.whose)),
+        }
+    }
+
+    /// Whether the macrostep the observation ends told a send of `event` out
+    /// of the session to `destination`, its data holding each of `fields`
+    /// (docs/adr/0214, D4). The destination is the send's `target` as
+    /// written, or its `type` for a send that names none; a field is one of
+    /// the event's schema that is an integer or a boolean, held to the
+    /// expression written for it, which `values` reads; `bound` is the name
+    /// the send is bound by, one of its own for each `sent()` of a condition.
+    fn sent<S: Scope<Var = Tla>>(
+        &self,
+        (destination, event, fields): SentArguments<'_>,
+        bound: &str,
+        values: &mut S,
+    ) -> Result<Typed<Tla>, String> {
+        let world = self.world;
+        let made: Vec<String> = world
+            .sends
+            .iter()
+            .filter(|sent| sent.destination() == destination && sent.event == event)
+            .map(|sent| format!("<<{}, {}>>", tla_string(&sent.to), tla_string(&sent.via)))
+            .collect();
+        if made.is_empty() {
+            return Err(format!(
+                "{} makes no send of `{event}` to `{destination}`, so sent() of it reads \
+                 nothing",
+                self.whose
+            ));
+        }
+        let tag = tla_string(&event_tag(event));
+        let mut holds = vec![
+            format!("<<{bound}.to, {bound}.via>> \\in {{{}}}", made.join(", ")),
+            format!("VariantTag({bound}.event) = {tag}"),
+        ];
+        for (field, value) in fields {
+            let held = world
+                .payloads
+                .get(event)
+                .and_then(|declared| declared.iter().find(|(name, _)| name == field))
+                .map(|(_, held)| held);
+            let expected = match held {
+                Some(Held::Integer(_)) => Ty::Int,
+                Some(Held::Boolean) => Ty::Bool,
+                Some(_) => {
+                    return Err(format!(
+                        "the field `{field}` of the event `{event}` is neither an integer nor \
+                         a boolean, and sent() reads those alone of what a send carries"
+                    ))
+                }
+                None => {
+                    return Err(format!(
+                        "`{field}` is no field of the data the event `{event}` carries"
+                    ))
+                }
+            };
+            let given = document_model::translate(value, values)?;
+            if given.ty != expected {
+                return Err(format!(
+                    "the field `{field}` of the event `{event}` is {}, and sent() holds it to \
+                     {}",
+                    expected.word(),
+                    given.ty.word()
+                ));
+            }
+            holds.push(format!(
+                "VariantGetUnsafe({tag}, {bound}.event).{field} = ({})",
+                given.term.written().text
+            ));
+        }
+        Ok(reads(
+            Tla::atom(format!(
+                "(\\E {bound} \\in {}.sent : {})",
+                self.record,
+                holds.join(" /\\ ")
+            )),
+            Ty::Bool,
+        ))
+    }
+}
+
+/// What a `sent()` is written with: where the send goes, its event, and the
+/// fields its data must have, each with the expression written for it.
+type SentArguments<'a> = (&'a str, &'a str, &'a [(String, Expr)]);
+
+/// The arguments of `sent('<destination>', '<event>')`, with the fields the
+/// event's data must have after them where the condition names any
+/// (docs/adr/0214, D4).
+fn sent_arguments(args: &[Expr]) -> Result<SentArguments<'_>, String> {
+    const TAKES: &str = "sent() takes where a send goes and its event, each written as a \
+                         string, and after them the fields its data must have, written as \
+                         an object";
+    let no_fields: &[(String, Expr)] = &[];
+    match args {
+        [Expr {
+            kind: ExprKind::Str(destination),
+            ..
+        }, Expr {
+            kind: ExprKind::Str(event),
+            ..
+        }] => Ok((destination.as_str(), event.as_str(), no_fields)),
+        [Expr {
+            kind: ExprKind::Str(destination),
+            ..
+        }, Expr {
+            kind: ExprKind::Str(event),
+            ..
+        }, Expr {
+            kind: ExprKind::Object(fields),
+            ..
+        }] => Ok((destination.as_str(), event.as_str(), fields.as_slice())),
+        _ => Err(TAKES.to_string()),
+    }
+}
+
+/// The one state id `args` holds, as a string literal.
+fn state_argument(args: &[Expr]) -> Result<&str, String> {
+    match args {
+        [Expr {
+            kind: ExprKind::Str(state),
+            ..
+        }] => Ok(state.as_str()),
+        _ => Err("In() takes one state id, written as a string".to_string()),
+    }
+}
+
+/// The string literal `text` of a condition, an event's name, as the value
+/// of that event.
+fn event_name(text: &str) -> Result<Typed<Tla>, String> {
+    if text.split('.').any(str::is_empty) || !printable(text) || text.contains(' ') {
+        return Err(format!(
+            "'{text}' is no event name: tokens of printable characters separated by single \
+             dots"
+        ));
+    }
+    Ok(reads(Tla::atom(event_value(text)), Ty::Name))
+}
+
 /// Collects every refusal: a construct with no translation, and a property
 /// refused for what it says.
 struct Writer {
@@ -1845,115 +2168,31 @@ impl<'a> PropertyScope<'a> {
             .map(|at| (at + 1, &observers[at].1))
     }
 
+    /// The machine's observation as the condition reads it now: the last,
+    /// or the one before inside `previous()`.
+    fn observed(&self) -> Observed<'a> {
+        let (record, _) = self.records();
+        Observed {
+            world: self.world,
+            record,
+            whose: "the machine",
+        }
+    }
+
     /// `sent('<destination>', '<event>')`, with the fields the event's data
     /// must have after them where the condition names any (docs/adr/0214,
     /// D4): whether the macrostep the observation ends told such a send out
-    /// of the session. The destination is the send's `target` as written,
-    /// or its `type` for a send that names none; a field is one of the
-    /// event's schema that is an integer or a boolean, held to the
-    /// expression written for it.
+    /// of the session ([`Observed::sent`]).
     fn sent(&mut self, args: &[Expr]) -> Result<Typed<Tla>, String> {
-        const TAKES: &str = "sent() takes where a send goes and its event, each written as a \
-                             string, and after them the fields its data must have, written as \
-                             an object";
-        let no_fields: &[(String, Expr)] = &[];
-        let (destination, event, fields) = match args {
-            [Expr {
-                kind: ExprKind::Str(destination),
-                ..
-            }, Expr {
-                kind: ExprKind::Str(event),
-                ..
-            }] => (destination.as_str(), event.as_str(), no_fields),
-            [Expr {
-                kind: ExprKind::Str(destination),
-                ..
-            }, Expr {
-                kind: ExprKind::Str(event),
-                ..
-            }, Expr {
-                kind: ExprKind::Object(fields),
-                ..
-            }] => (destination.as_str(), event.as_str(), fields.as_slice()),
-            _ => return Err(TAKES.to_string()),
-        };
+        let arguments = sent_arguments(args)?;
+        let (destination, event, _) = arguments;
         if self.of_the_machine(format!("sent('{destination}', '{event}')")) {
             return Err(OF_THE_MACHINE.to_string());
         }
-        let world = self.world;
-        let made: Vec<String> = world
-            .sends
-            .iter()
-            .filter(|sent| sent.destination() == destination && sent.event == event)
-            .map(|sent| format!("<<{}, {}>>", tla_string(&sent.to), tla_string(&sent.via)))
-            .collect();
-        if made.is_empty() {
-            return Err(format!(
-                "the machine makes no send of `{event}` to `{destination}`, so sent() of it \
-                 reads nothing"
-            ));
-        }
-        let (observation, _) = self.records();
+        let observed = self.observed();
         self.sends_read += 1;
         let bound = format!("sentOut{}", self.sends_read);
-        let tag = tla_string(&event_tag(event));
-        let mut holds = vec![
-            format!("<<{bound}.to, {bound}.via>> \\in {{{}}}", made.join(", ")),
-            format!("VariantTag({bound}.event) = {tag}"),
-        ];
-        for (field, value) in fields {
-            let held = world
-                .payloads
-                .get(event)
-                .and_then(|declared| declared.iter().find(|(name, _)| name == field))
-                .map(|(_, held)| held);
-            let expected = match held {
-                Some(Held::Integer(_)) => Ty::Int,
-                Some(Held::Boolean) => Ty::Bool,
-                Some(_) => {
-                    return Err(format!(
-                        "the field `{field}` of the event `{event}` is neither an integer nor \
-                         a boolean, and sent() reads those alone of what a send carries"
-                    ))
-                }
-                None => {
-                    return Err(format!(
-                        "`{field}` is no field of the data the event `{event}` carries"
-                    ))
-                }
-            };
-            let given = document_model::translate(value, self)?;
-            if given.ty != expected {
-                return Err(format!(
-                    "the field `{field}` of the event `{event}` is {}, and sent() holds it to \
-                     {}",
-                    expected.word(),
-                    given.ty.word()
-                ));
-            }
-            holds.push(format!(
-                "VariantGetUnsafe({tag}, {bound}.event).{field} = ({})",
-                given.term.written().text
-            ));
-        }
-        Ok(reads(
-            Tla::atom(format!(
-                "(\\E {bound} \\in {observation}.sent : {})",
-                holds.join(" /\\ ")
-            )),
-            Ty::Bool,
-        ))
-    }
-
-    /// The one state id `args` holds, as a string literal.
-    fn state_argument(args: &[Expr]) -> Result<&str, String> {
-        match args {
-            [Expr {
-                kind: ExprKind::Str(state),
-                ..
-            }] => Ok(state.as_str()),
-            _ => Err("In() takes one state id, written as a string".to_string()),
-        }
+        observed.sent(arguments, &bound, self)
     }
 }
 
@@ -1969,40 +2208,18 @@ impl Scope for PropertyScope<'_> {
         if self.of_the_machine(format!("`{name}`")) {
             return Err(OF_THE_MACHINE.to_string());
         }
-        let (observation, _) = self.records();
-        match self.world.facts.data.iter().find(|(id, _)| id == name) {
-            Some((_, ty))
-                if self.world.readable.contains(name)
-                    || matches!(self.reading, Reading::Mapping) =>
-            {
-                Ok(reads(Tla::atom(format!("{observation}.data.{name}")), *ty))
-            }
-            Some(_) => Err(format!(
-                "`{name}` is a <data> the machine does not publish, and a property reads \
-                 what the machine's user sees"
-            )),
-            None => Err(format!("`{name}` is no <data> of the machine")),
-        }
+        let unpublished = matches!(self.reading, Reading::Mapping);
+        self.observed().data(name, unpublished)
     }
 
     fn call(&mut self, callee: &Expr, args: &[Expr]) -> Result<Typed<Tla>, String> {
         match &callee.kind {
             ExprKind::Ident(name) if name == "In" => {
-                let state = Self::state_argument(args)?;
+                let state = state_argument(args)?;
                 if self.of_the_machine(format!("In('{state}')")) {
                     return Err(OF_THE_MACHINE.to_string());
                 }
-                if !self.world.facts.states.iter().any(|known| known == state) {
-                    return Err(format!("`{state}` is no state of the machine"));
-                }
-                let (observation, _) = self.records();
-                Ok(reads(
-                    Tla {
-                        text: format!("{} \\in {observation}.conf", tla_string(state)),
-                        binding: Binding::Compound,
-                    },
-                    Ty::Bool,
-                ))
+                self.observed().state(state)
             }
             ExprKind::Ident(name) if name == "previous" => {
                 let (previous_allowed, inside_previous) = match self.reading {
@@ -2050,7 +2267,7 @@ impl Scope for PropertyScope<'_> {
                 let ExprKind::Ident(id) = &object.kind else {
                     return Err("a call of In() on what is no observer".to_string());
                 };
-                let state = Self::state_argument(args)?;
+                let state = state_argument(args)?;
                 if self.of_the_machine(format!("{id}.In('{state}')")) {
                     return Err(OF_THE_MACHINE.to_string());
                 }
@@ -2149,13 +2366,7 @@ impl Scope for PropertyScope<'_> {
     }
 
     fn string(&mut self, text: &str) -> Result<Typed<Tla>, String> {
-        if text.split('.').any(str::is_empty) || !printable(text) || text.contains(' ') {
-            return Err(format!(
-                "'{text}' is no event name: tokens of printable characters separated by single \
-                 dots"
-            ));
-        }
-        Ok(reads(Tla::atom(event_value(text)), Ty::Name))
+        event_name(text)
     }
 
     fn needs_integers(&mut self) {
@@ -2725,6 +2936,235 @@ mod tests {
             .is_ok(),
             "the control: the properties without the list are taken"
         );
+    }
+
+    /// docs/adr/0214, D7 and D8: a properties document and an exploration
+    /// may be of a deployment of machines in place of one machine, and an
+    /// exploration of one then names the machines of the product, each with
+    /// the exploration it is judged alone with, and the most a wire holds.
+    /// Turns red if the deployment, a member or the wire's most is read
+    /// otherwise than written, or if a document of both a machine and a
+    /// deployment, a member or a wire in an exploration of one machine, an
+    /// event from outside in an exploration of a deployment, a product of no
+    /// member, a member named twice, a second wire or a wire that holds
+    /// nothing is taken.
+    #[test]
+    fn a_document_may_be_of_a_deployment_of_machines() {
+        const PRODUCT: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="exploration"
+                name="hall_exploration">
+            <sce:deployment src="hall.yaml"/>
+            <sce:member machine="first" exploration="first_exploration.scxml"/>
+            <sce:member machine="ledger" exploration="ledger_exploration.scxml"/>
+            <sce:wire most="2"/>
+            </scxml>"#;
+        let ForgeDocument::Exploration(product) = forge(PRODUCT, "hall_exploration") else {
+            panic!("an exploration document");
+        };
+        assert_eq!(
+            product.subject(),
+            Some(JudgedSubject::Deployment("hall.yaml"))
+        );
+        assert_eq!(product.machine, None);
+        let members: Vec<(&str, &str)> = product
+            .members
+            .iter()
+            .map(|member| (member.machine.as_str(), member.exploration.as_str()))
+            .collect();
+        assert_eq!(
+            members,
+            [
+                ("first", "first_exploration.scxml"),
+                ("ledger", "ledger_exploration.scxml")
+            ]
+        );
+        assert_eq!(product.wire, Some(2));
+        assert!(product.outside.is_empty());
+        let ForgeDocument::Exploration(unwired) = forge(
+            &PRODUCT.replace(r#"<sce:wire most="2"/>"#, ""),
+            "hall_exploration",
+        ) else {
+            panic!("an exploration document");
+        };
+        assert_eq!(unwired.wire, None);
+        // The control: an exploration of one machine is of that machine, and
+        // has no member and no wire.
+        let ForgeDocument::Exploration(alone) = forge(EXPLORATION, "turnstile_exploration") else {
+            panic!("an exploration document");
+        };
+        assert_eq!(
+            alone.subject(),
+            Some(JudgedSubject::Machine("turnstile.scxml"))
+        );
+        assert_eq!(alone.deployment, None);
+        assert!(alone.members.is_empty());
+        assert_eq!(alone.wire, None);
+
+        const PROMISED: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="properties"
+                name="hall_properties">
+            <sce:deployment src="hall.yaml"/>
+            <sce:guarantee><sce:always req="HALL-1" cond="!first.In('holding')"/></sce:guarantee>
+            </scxml>"#;
+        let ForgeDocument::Properties(promised) = forge(PROMISED, "hall_properties") else {
+            panic!("a properties document");
+        };
+        assert_eq!(
+            promised.subject(),
+            Some(JudgedSubject::Deployment("hall.yaml"))
+        );
+        assert_eq!(promised.machine, None);
+
+        let machine = r#"<sce:machine src="turnstile.scxml"/>"#;
+        let deployment = r#"<sce:deployment src="hall.yaml"/>"#;
+        let first = r#"<sce:member machine="first" exploration="first_exploration.scxml"/>"#;
+        let ledger = r#"<sce:member machine="ledger" exploration="ledger_exploration.scxml"/>"#;
+        let wire = r#"<sce:wire most="2"/>"#;
+        for (text, label, what) in [
+            (
+                PRODUCT.replace(deployment, &format!("{deployment}{machine}")),
+                "hall_exploration",
+                "an exploration of a machine and of a deployment",
+            ),
+            (
+                PROMISED.replace(deployment, &format!("{machine}{deployment}")),
+                "hall_properties",
+                "properties of a machine and of a deployment",
+            ),
+            (
+                PRODUCT.replace(deployment, &format!("{deployment}{deployment}")),
+                "hall_exploration",
+                "a second deployment",
+            ),
+            (
+                PRODUCT.replace(deployment, r#"<sce:deployment src=""/>"#),
+                "hall_exploration",
+                "a deployment of no src",
+            ),
+            (
+                EXPLORATION.replace(machine, &format!("{machine}{first}")),
+                "turnstile_exploration",
+                "a member in an exploration of one machine",
+            ),
+            (
+                EXPLORATION.replace(machine, &format!("{machine}{wire}")),
+                "turnstile_exploration",
+                "a wire in an exploration of one machine",
+            ),
+            (
+                PRODUCT.replace(
+                    wire,
+                    r#"<sce:outside most="1"><sce:event name="coin"/></sce:outside>"#,
+                ),
+                "hall_exploration",
+                "an event from outside in an exploration of a deployment",
+            ),
+            (
+                PRODUCT.replace(first, "").replace(ledger, ""),
+                "hall_exploration",
+                "a product of no member",
+            ),
+            (
+                PRODUCT.replace(ledger, first),
+                "hall_exploration",
+                "a member named twice",
+            ),
+            (
+                PRODUCT.replace(first, r#"<sce:member machine="first"/>"#),
+                "hall_exploration",
+                "a member of no exploration",
+            ),
+            (
+                PRODUCT.replace(wire, &format!("{wire}{wire}")),
+                "hall_exploration",
+                "a second wire",
+            ),
+            (
+                PRODUCT.replace(wire, r#"<sce:wire most="0"/>"#),
+                "hall_exploration",
+                "a wire that holds nothing",
+            ),
+            (
+                PRODUCT.replace(wire, "<sce:wire/>"),
+                "hall_exploration",
+                "a wire of no most",
+            ),
+        ] {
+            let parsed = crate::forge::parser::parse_forge_with_imports(
+                &text,
+                crate::DocumentLabel::symmetric(label),
+            );
+            assert!(parsed.is_err(), "{what} must be refused");
+        }
+    }
+
+    /// docs/adr/0214, D8: the documents of a deployment are read as its
+    /// product by `read_subject`, and are no documents of one machine: the two
+    /// must be of the same thing, and what judges one machine refuses a
+    /// deployment by name. Turns red if properties of a deployment are read
+    /// with an exploration of one machine, or if `read` hands a deployment's
+    /// documents to a judge of one machine.
+    #[test]
+    fn the_documents_of_a_deployment_are_read_as_its_product() {
+        let properties = fixture("holders_properties.scxml");
+        match read_subject(
+            &properties,
+            &fixture("holders_exploration.scxml"),
+            document_model::Reading::default(),
+        ) {
+            Ok(Subject::Deployment(documents)) => {
+                let members: Vec<(&str, Option<&str>)> = documents
+                    .members
+                    .iter()
+                    .map(|member| (member.name.as_str(), member.one_of))
+                    .collect();
+                assert_eq!(
+                    members,
+                    [("first", None), ("second", None), ("ledger", None)]
+                );
+                let machines: Vec<&str> = documents
+                    .members
+                    .iter()
+                    .map(|member| member.documents.machine.model.name.as_str())
+                    .collect();
+                assert_eq!(machines, ["holders_desk", "holders_desk", "holders_ledger"]);
+            }
+            other => panic!(
+                "the documents of a deployment, and not {:?}",
+                other.map(|_| "those of one machine")
+            ),
+        }
+        match read(&properties, &fixture("holders_exploration.scxml")) {
+            Err(Unread::Formal(FormalError::Declaration { problems, .. })) => assert_eq!(
+                problems,
+                ["is of a deployment of machines (docs/adr/0214, D8), which `sce-codegen formal \
+                  properties` judges, and what is asked here is of one machine"]
+            ),
+            other => panic!(
+                "a declaration's problem, and not {:?}",
+                other.map(|_| "documents")
+            ),
+        }
+        match read_subject(
+            &properties,
+            &fixture("holders_first_exploration.scxml"),
+            document_model::Reading::default(),
+        ) {
+            Err(Unread::Formal(FormalError::Declaration { problems, .. })) => {
+                assert_eq!(problems.len(), 1, "{problems:?}");
+                assert!(
+                    problems[0].starts_with("explores the machine ")
+                        && problems[0].contains("holders_desk.scxml, and the properties ")
+                        && problems[0].contains(" are of the deployment ")
+                        && problems[0].ends_with("holders_deploy.yaml"),
+                    "{problems:?}"
+                );
+            }
+            other => panic!(
+                "a declaration's problem, and not {:?}",
+                other.map(|_| "documents")
+            ),
+        }
     }
 
     /// A document of the fixture the properties judge is run on.

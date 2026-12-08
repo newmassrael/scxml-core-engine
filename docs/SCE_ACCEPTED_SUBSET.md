@@ -624,6 +624,26 @@ conditions is `formal/declaration`, naming the features the conditions name. Wha
 condition may read, and which forms have a translation into the machine's model, are
 the judge's (`sce-codegen formal properties`).
 
+Either document may be of a deployment of machines in place of one machine
+(docs/adr/0214, D7 and D8): one `<sce:deployment src>`, the deployment's YAML, stands
+where `<sce:machine>` would, and a document that writes both, or a second
+`<sce:deployment>`, is refused by the parser. An `exploration` of a deployment holds
+one `<sce:member machine exploration>` for each machine of the product, at least one,
+`machine` its name in the deployment, written once, and `exploration` the exploration
+that machine is judged alone with; at most one `<sce:wire most>`, the most events a
+wire of the product holds at once, a count above 0; and no `<sce:outside>`,
+`<sce:deployed>` or `<sce:sampled>`, which each member's own exploration writes. A
+`<sce:member>` or a `<sce:wire>` in an exploration of one machine is refused. The
+judge holds the rest, each `formal/declaration`: that the two documents are of the
+same deployment, that the deployment declares each member, that a member's exploration
+is of that machine's document, that a member which sends another has a binding for it
+and the exploration a `<sce:wire>`, and that a member another sends bounds its
+arrivals (`most`). Of the properties of a deployment the judge has a translation for
+`<sce:always>` in `<sce:guarantee>`, whose condition reads each machine by its name
+in the deployment (`first.In('s')`, `first.x`, `first.sent('#to', 'event')`); every
+other form, an `<sce:assume>`, an `<sce:observer>`, an `<sce:refines>` and a
+binding of `delivery: causal` are refused by name (`formal/no-translation`).
+
 `view` is a read model (docs/adr/0151, D1). Amended by: ADR 0151 (D1, D2, D3, D5, D6,
 D8 and D12, step 2 of its order of work): a view document holds at most one
 `<sce:viewer of>`, `person` or `instance`; one `<sce:table name>` per input table, of a

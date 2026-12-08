@@ -386,7 +386,8 @@ use crate::forge::model::{
     ContractClause, SeamField, SeamLiteral, SeamModel, SeamModifies, SeamParam, SeamType,
 };
 use crate::forge::model::{
-    ExplorationModel, PropertiesModel, Property, PropertyForm, PropertyRefinement, RefinementValue,
+    ExplorationModel, JudgedSubject, PropertiesModel, Property, PropertyForm, PropertyRefinement,
+    RefinementValue,
 };
 use crate::forge::model::{HoleKind, InductiveModel, MemberBody, TemplatePart, UnionModel};
 use crate::forge::model::{
@@ -2498,16 +2499,30 @@ fn render_feature_model(m: &FeaturesModel) -> Vec<Node> {
 
 // ── Properties and exploration ─────────────────────────────────
 
-/// A properties document (docs/adr/0115, D15): the machine it is of, each
-/// observer, then the assumptions and the guarantees, one property per line
-/// with its form and its name. A condition is free text, so each is the last
-/// value of a line of its own: a form with one condition writes it after the
-/// name, and a form with two writes each under it.
+/// What a properties or an exploration document named `name` is of, as the
+/// head of its rendering says it: the machine's document, or the deployment's
+/// YAML after the word that says it is one (docs/adr/0214, D7 and D8).
+fn subject_text(name: &str, subject: Option<JudgedSubject<'_>>) -> String {
+    match subject {
+        Some(JudgedSubject::Deployment(src)) => {
+            format!("{} of deployment {}", text(name), text(src))
+        }
+        Some(JudgedSubject::Machine(src)) => format!("{} of {}", text(name), text(src)),
+        None => text(name).into_owned(),
+    }
+}
+
+/// A properties document (docs/adr/0115, D15): the machine it is of, or the
+/// deployment (docs/adr/0214, D8), each observer, then the assumptions and
+/// the guarantees, one property per line with its form and its name. A
+/// condition is free text, so each is the last value of a line of its own: a
+/// form with one condition writes it after the name, and a form with two
+/// writes each under it.
 fn render_properties(m: &PropertiesModel) -> Vec<Node> {
     let mut out = Out::new();
     out.line_of(vec![
         Part::Word(Word::Properties),
-        Part::Text(format!("{} of {}", text(&m.name), text(&m.machine))),
+        Part::Text(subject_text(&m.name, m.subject())),
     ]);
     out.nested(|out| {
         for observer in &m.observers {
@@ -2640,13 +2655,31 @@ fn render_property(out: &mut Out<'_>, property: &Property) {
 /// features it is built with where it names them, the most events that come
 /// from outside where it names them, one line per event that may come with a
 /// line under it per value its data may be, and the values each `<data>` the
-/// deployment supplies or the host samples may hold.
+/// deployment supplies or the host samples may hold. An exploration of a
+/// deployment (docs/adr/0214, D7) says in their place each member with the
+/// exploration it is judged alone with, and the most events a wire holds
+/// where it names it.
 fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
     let mut out = Out::new();
     out.line_of(vec![
         Part::Word(Word::Exploration),
-        Part::Text(format!("{} of {}", text(&m.name), text(&m.machine))),
+        Part::Text(subject_text(&m.name, m.subject())),
     ]);
+    if m.deployment.is_some() {
+        out.nested(|out| {
+            for member in &m.members {
+                out.line(&format!(
+                    "member {} {}",
+                    text(&member.machine),
+                    text(&member.exploration)
+                ));
+            }
+            if let Some(most) = m.wire {
+                out.line(&format!("wire most {most}"));
+            }
+        });
+        return out.nodes;
+    }
     out.nested(|out| {
         match &m.features {
             Some(features) if features.is_empty() => out.line("built with no feature"),

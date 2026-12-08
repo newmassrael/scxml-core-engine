@@ -592,6 +592,7 @@ fn generated(
         module: Some(&decl.module),
         w3c_verdict: decl.w3c_verdict,
         events: &decl.outside,
+        wired: &[],
         slots: document_model::Slots {
             events: decl.queue_slots,
             delayed: decl.delayed_slots,

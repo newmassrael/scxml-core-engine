@@ -10,9 +10,10 @@
   macrostep sent, and a properties and an exploration document may be of a deployment. Amends ADR 0169 (the same
   line): D3's row for a binding's promises names where the promise is read.
 - Also amends `docs/formal/README.md` (the constructs a document's model translates, and the judgement of a
-  deployment) and `schemas/sce-forge-ext.xsd` (three elements).
+  deployment), `schemas/sce-forge-ext.xsd` (three elements), `apis/forge-ast.v1.schema.json` (the two kinds'
+  documents name a deployment, its members and the wire's most) and `docs/SCE_ACCEPTED_SUBSET.md`.
 - Scope: `sce-build` (the module `formal`: `document_model`, `properties`, `behaviour`, `traces`, `observed`, and
-  the new `composition`; the forge parser's readers of the two kinds),
+  the new `properties::deployment` and `verdicts::deployment`; the forge parser's readers of the two kinds),
   `sce-build/tests/fixtures/formal_properties`. No diagnostic code is added: every refusal here is
   `formal/no-translation`, `formal/declaration`, `formal/property-refused` or `formal/verdict`, whose meaning
   already covers it. The semantics modules (`AppendixD.tla`, `Effects.tla`) do not change, so no committed
@@ -215,19 +216,29 @@ journal's model gives it in the order the journal promises.
 The product of a set of machines of one deployment (ADR 0156, D8) is the parallel composition of their models.
 
 - **Members.** Each is the model of its document, instantiated with variables of its own, exactly as it is judged
-  alone: the same module, the same semantics.
+  alone: the same module, the same semantics. The product's module instantiates the member's properties module
+  (`M<k> == INSTANCE ... WITH`), giving each constant and each variable the member's modules declare, which are
+  read from the modules as written: one the product has no value for is refused by name, never left to a default.
+  Two members may be of one document, so a member's modules are named after the document and the member's place in
+  the product (`<document>Member<k>`).
 - **Wires.** An output to `#R` by the SCXML Event I/O Processor of a member `S`, where `R` is a member, is put on
   the wire from `S` to `R`. A delivery takes an event off the wire and is `R`'s `Arrive` of it. An input of `R`
   that no member sends it stays an input of the product, given by the environment under the names of `R`'s
-  exploration; an output to no member, or by another processor, stays an output of the product.
+  exploration; an output to no member, or by another processor, stays an output of the product. The event on a
+  wire is the value the sender made, which the receiver reads by its own import of the event's schema: where the
+  two hold the event's data by different schemas, the declaration is refused.
 - **The meaning of a wire is its binding's.** The sender's binding for the target says what the channel promises,
   and the model gives it no more: in the order sent where it declares `ordering: required`, in any order where it
   does not; never lost where it declares `receipt: durable`, and where it does not the channel may drop any
-  event it holds. No wire duplicates: every binding's duplicate suppression is the Mesh core's own. A binding that
+  event it holds. Only what the binding declares is read: a transport that keeps order of itself gives the wire
+  no order the binding does not declare, so a deployment that relies on the order says so. No wire duplicates:
+  every binding's duplicate suppression is the Mesh core's own. A binding that
   declares `delivery: causal` is refused by name until the product instantiates the causal group's model. A sender
   with no binding for a member it sends to is a problem of the declaration.
 - **Sessions.** A member is one session. A machine deployed as a keyed pool (`sessions:`) is in the product as one
-  session of the pool, and the verdict names it as a bound: what is shown is shown of one key.
+  session of the pool, and one the deployment declares open as one of its instances; the verdict names either as a
+  bound: what is shown is shown of one key, or of one instance. A child session an `<invoke>` starts
+  (`invoked_by`) is part of its parent's model and is no member.
 
 Each wire is given the weakest channel its binding allows, so a safety property of the product holds of every
 deployment with those bindings. A progress property over a wire that may drop needs the fairness the binding
@@ -244,6 +255,14 @@ inputs no member sends it, and `most`, the most events that arrive at it, from t
 alike. Nothing else of the search is chosen. A verdict that holds where a count was reached holds within the
 counts, each named: the most events to each member, the most a wire holds.
 
+One exploration of a member serves both judgements. Judged alone, the member's peers are its environment, and its
+exploration names the events they may send it, which stand for them (D3). In the product a peer that is a member
+sends those events itself, so what the member's exploration names for an event a member sends it is left out, and
+the event comes off the wire with the data the sender gave it. A step that would put on a wire more than its most
+ends the search there, and a run of its own says whether any did. `<sce:wire>` is written where a member sends
+another, and a member another sends names its `most`: an exploration that leaves either out is a problem of the
+declaration, since no count is assumed.
+
 ### D8. A property of a deployment is a properties document of it
 
 A properties document may be of a deployment: `<sce:deployment src>` in place of `<sce:machine src>`, and a
@@ -256,12 +275,19 @@ first.sent('#claim', 'claim.reserve')    the member's last observation sent it
 ```
 
 Each member is observed as it is alone, at the end of each of its macrosteps, and a condition reads the last
-observation of each: a state inside a macrostep is no state a user of the machine sees (ADR 0115, D15).
-`<sce:always>` is judged as an invariant of the product. The other forms, `<sce:assume>`, observers and
-`<sce:refines>` are refused by name on a deployment's properties until order steps 5 and 6.
+observation of each: a state inside a macrostep is no state a user of the machine sees (ADR 0115, D15). A condition
+says nothing until each machine it reads has made an observation, and a `<data>` it reads is one the machine
+publishes, as of one machine.
+`<sce:always>` is judged as an invariant of the product, and one that holds is judged again with each part made
+stronger, as of one machine. The other forms, `<sce:assume>`, observers and
+`<sce:refines>` are refused by name on a deployment's properties until order steps 5 and 6; so are `_event` and
+`previous()` in a condition, each of one machine's macrostep, and a name read of no machine.
 
 The judge is the one command, `sce-codegen formal properties`, given the two documents; it reads which it is given
-from the documents.
+from the documents. Its record, its scenarios and its coverage are of one machine's judgement, and each asked of a
+deployment is refused by name: a scenario is the run of one machine every lane replays, and a violation of a
+product is told with TLC's account of the run, the members named by the numbers its variables carry. That every
+macrostep of a member ends is the member's own judgement alone and is not judged again over the product.
 
 ### D9. Two routes to a property of a deployment
 
@@ -322,8 +348,11 @@ read: a run held to calls it does not say would be refused step by step for the 
 - A verdict of a machine that makes an output may name one more bound. The fixtures that make none read as before.
 - A model that tells sends has no run judged against it until order step 4. No committed declaration of runs names
   such a model, since no such document had a model before this record.
-- A properties and an exploration document have two subjects. A reader that knows only `<sce:machine>` is given an
-  empty `machine` for a document of a deployment, and the judge of one machine refuses such a document by name.
+- A properties and an exploration document have two subjects. A reader that knows only `<sce:machine>` finds no
+  `machine` in a document of a deployment (the field is absent from the AST, and `deployment` stands beside it),
+  and the judges of one machine (`formal properties` given one, `formal paths`) refuse such a document by name.
+- A run of a product is a search of several machines' interleavings, and each count the search may reach is a run
+  of its own: a product's judgement costs several times a member's, which is why D9 keeps it for small sets.
 
 ## Alternatives rejected
 
@@ -353,7 +382,8 @@ read: a run held to calls it does not say would be refused step by step for the 
 4. D11's judges of runs: a recorded run's `called` held to the host calls among `told.called`, and an observed
    `send` held to the next output. Until it lands a run of a model that sends is refused by name.
 5. D6 to D8, route (b): the product of a deployment's machines, its two documents and their judge, for
-   `<sce:always>`. Then route (a)'s discharge: an assumption that reads what the machine sent (D3), and a judge
+   `<sce:always>`. *(landed with it)* Then route (a)'s discharge: an assumption that reads what the machine sent
+   (D3), and a judge
    that reads two machines' properties and the binding between them and checks that the sender's guarantee and the
    wire's promise imply the receiver's assumption; the obligation is a kind of ADR 0169 D3 (`composition`), keyed
    by the two documents and the binding.

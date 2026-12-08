@@ -270,6 +270,11 @@ pub struct Options<'a> {
     /// D15), which the module's table of names holds too: `NameMatch` reads
     /// an event's name there.
     pub events: &'a [String],
+    /// The names of the events the other machines of a product send the
+    /// document's machine (docs/adr/0214, D6), which the module's table of
+    /// names holds too. A sender gives each its data, so no value is named
+    /// for one, as one is for an event the environment gives.
+    pub wired: &'a [String],
     /// The slots the flat module holds each queue in, where fewer than the
     /// document's capacity of it: the cutoff its runs are judged at
     /// (docs/adr/0156, D17).
@@ -756,6 +761,9 @@ pub(super) fn write_with_facts(
     for name in options.events {
         writer.named_event("the events the environment gives", name);
         writer.outside_data(name);
+    }
+    for name in options.wired {
+        writer.named_event("the events a member of the product sends", name);
     }
     for given in options.given.payloads {
         if !options.events.contains(&given.name) {

@@ -287,6 +287,7 @@ pub fn derive(
                 module: None,
                 w3c_verdict: false,
                 events: limits.outside,
+                wired: &[],
                 slots: limits.slots,
                 given: document_model::Given::default(),
             },

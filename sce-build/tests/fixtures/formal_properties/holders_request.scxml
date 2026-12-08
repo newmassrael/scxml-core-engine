@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6: what a desk is asked from outside, a claim of the one
+     seat, with the number the deployment knows the desk by. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="holders_request"
+       sce:event-name="claim.request">
+  <datamodel>
+    <data id="desk" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

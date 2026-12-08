@@ -8809,11 +8809,12 @@ pub enum ForgeDocument {
     /// A test suite. See [`TestSuiteModel`].
     #[serde(rename = "test-suite")]
     TestSuite(TestSuiteModel),
-    /// What one machine promises. See [`PropertiesModel`].
+    /// What one machine, or a deployment of machines, promises. See
+    /// [`PropertiesModel`].
     #[serde(rename = "properties")]
     Properties(PropertiesModel),
-    /// The finite values a search of one machine is made over. See
-    /// [`ExplorationModel`].
+    /// The finite values a search of one machine, or of a deployment of
+    /// machines, is made over. See [`ExplorationModel`].
     #[serde(rename = "exploration")]
     Exploration(ExplorationModel),
     /// A read model, or a document of relations. See [`ViewModel`].
@@ -9146,13 +9147,26 @@ impl ForgeDocument {
 /// parser holds the document to its shape; what a condition reads, and which
 /// forms the model has a translation for, are judged where the machine is in
 /// hand (`crate::formal::properties`).
+///
+/// A properties document may be of a deployment of machines in place of one
+/// machine (docs/adr/0214, D8): one `<sce:deployment src>` where the
+/// `<sce:machine src>` would stand, the deployment's YAML, and conditions
+/// that read each machine of it by its name there. Exactly one of the two is
+/// written ([`PropertiesModel::subject`]).
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct PropertiesModel {
     pub name: String,
     /// The `src` of `<sce:machine>`, as written: the document the
-    /// properties are of, relative to this one.
-    pub machine: String,
+    /// properties are of, relative to this one. None where the properties
+    /// are of a deployment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// The `src` of `<sce:deployment>`, as written: the deployment the
+    /// properties are of, relative to this one (docs/adr/0214, D8). None
+    /// where they are of one machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployment: Option<String>,
     /// The `<sce:observer>` elements in document order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub observers: Vec<PropertyObserver>,
@@ -9178,6 +9192,42 @@ pub struct PropertiesModel {
     /// root element, which a refusal of the document as a whole names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_location: Option<SourceLocation>,
+}
+
+/// What a properties or an exploration document is of: one machine, by its
+/// document, or a deployment of machines, by its YAML (docs/adr/0214, D7 and
+/// D8), each as the document writes its `src`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JudgedSubject<'a> {
+    Machine(&'a str),
+    Deployment(&'a str),
+}
+
+impl<'a> JudgedSubject<'a> {
+    /// The subject a document names by its `machine` and its `deployment`,
+    /// exactly one of which the parser reads; none where neither is written,
+    /// which no document the parser read is.
+    fn of(machine: &'a Option<String>, deployment: &'a Option<String>) -> Option<Self> {
+        match (machine, deployment) {
+            (Some(machine), None) => Some(Self::Machine(machine)),
+            (None, Some(deployment)) => Some(Self::Deployment(deployment)),
+            _ => None,
+        }
+    }
+
+    /// The `src` as written, of either.
+    pub fn src(self) -> &'a str {
+        match self {
+            Self::Machine(src) | Self::Deployment(src) => src,
+        }
+    }
+}
+
+impl PropertiesModel {
+    /// What the properties are of.
+    pub fn subject(&self) -> Option<JudgedSubject<'_>> {
+        JudgedSubject::of(&self.machine, &self.deployment)
+    }
 }
 
 /// One `<sce:observer>` of a [`PropertiesModel`].
@@ -9362,13 +9412,35 @@ pub struct RefinementClause {
 /// `<sce:deployed data>` each; and the value an input of the host's
 /// (`sce:direction="in"`) holds, chosen anew as each turn opens, one
 /// `<sce:sampled data>` each.
+///
+/// An exploration may be of a deployment of machines in place of one machine
+/// (docs/adr/0214, D7): one `<sce:deployment src>` where the `<sce:machine
+/// src>` would stand, one `<sce:member machine exploration>` for each
+/// machine of the product, and at most one `<sce:wire most>`. It names no
+/// event and no value itself: each member's exploration names what the
+/// environment gives that member. Exactly one of the machine and the
+/// deployment is written ([`ExplorationModel::subject`]).
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct ExplorationModel {
     pub name: String,
     /// The `src` of `<sce:machine>`, as written: the document explored,
-    /// relative to this one.
-    pub machine: String,
+    /// relative to this one. None where a deployment is explored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// The `src` of `<sce:deployment>`, as written: the deployment
+    /// explored, relative to this one (docs/adr/0214, D7). None where one
+    /// machine is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployment: Option<String>,
+    /// The `<sce:member>` elements of an exploration of a deployment, in
+    /// document order: the machines of the product.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<ExploredMember>,
+    /// The `most` of `<sce:wire>`: the most events a wire of the product
+    /// holds at once; none where the exploration writes no `<sce:wire>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wire: Option<u32>,
     /// The `features` of `<sce:machine>`, in the order written: the features
     /// the machine is built with, empty for the variant with no feature on,
     /// and none where the exploration names no variant.
@@ -9401,6 +9473,29 @@ pub struct ExplorationModel {
     /// as a whole names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_location: Option<SourceLocation>,
+}
+
+impl ExplorationModel {
+    /// What is explored.
+    pub fn subject(&self) -> Option<JudgedSubject<'_>> {
+        JudgedSubject::of(&self.machine, &self.deployment)
+    }
+}
+
+/// One `<sce:member machine exploration>` of an exploration of a deployment
+/// (docs/adr/0214, D7): a machine of the product.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ExploredMember {
+    /// The machine's name in the deployment, which a condition reads the
+    /// member by.
+    pub machine: String,
+    /// The exploration the member is judged alone with, relative to this
+    /// document: the events and the values its environment gives it, and the
+    /// most events that arrive at it.
+    pub exploration: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
 }
 
 /// The values an exploration names for one thing the environment gives

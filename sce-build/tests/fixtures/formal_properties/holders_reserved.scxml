@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6: the ledger's answer to a desk, whether the seat is
+     the desk's. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="holders_reserved"
+       sce:event-name="ledger.reserved">
+  <datamodel>
+    <data id="granted" sce:type="bool" sce:direction="in"/>
+  </datamodel>
+</scxml>

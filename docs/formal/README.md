@@ -300,6 +300,38 @@ sent, SENDS-3 the fact it said against the value it then publishes, the variant 
 SENDS-1, and judged with no answer explored its verdict names the answer as a bound, beside the fact itself, which
 no run gives from outside.
 
+**A deployment of machines** (docs/adr/0214, D6 to D8). A property no one machine states of itself, that two holders
+are never one seat's at once, that what one machine sent another has acted on, is a property of the machines together.
+A properties document and an exploration may be of a deployment (`<sce:deployment src>`, the deployment's YAML, where
+`<sce:machine>` would stand), and `sce-codegen formal properties` then judges each `<sce:always>` over the product
+of the machines the exploration names (`<sce:member machine exploration>`: a machine's name in the deployment and the
+exploration it is judged alone with). The product's module instantiates each member's properties module, the one it
+is judged alone as, over variables of its own (`M<k> == INSTANCE <document>Member<k>Properties WITH ...`), so a
+member takes exactly the steps it takes alone. What a step of one tells as a `Send` to `#<member>` by the SCXML Event
+I/O Processor is put on the wire between the two, and a delivery is the receiver's `Arrive` of the event the send
+carries. A wire promises what the sender's binding declares and no more: it delivers in the order sent where the
+binding declares `ordering: required` and in any order where it does not, and it may drop any event it holds unless
+the binding declares `receipt: durable`; a transport that happens to keep order is not read, so a verdict that holds
+is of every deployment with those bindings. A member's exploration names what its environment gives it, and an event
+another member sends it is left out of what that exploration names, since in the product the sender gives it; the
+exploration's `most` is then the most events that arrive at the member, from its environment and off its wires
+alike, and `<sce:wire most>` the most a wire holds at once. A verdict that holds names each of those counts the
+search reached (the most events to a member, by its name, and `the most events a wire holds (1)`), each set of values a
+member's exploration names, with the member's name before it, and `one session of the pool` or `one instance of the
+open machine` for a member the deployment runs many of, of which the product holds one. A condition reads each
+machine by its name, at that machine's last observation and once each machine it reads has made one:
+`first.In('holding')`, `ledger.held`, `first.sent('#ledger', 'ledger.reserve')`. A guarantee that holds is judged
+again with each part made stronger, as one machine's is. Refused by name: every form but `<sce:always>`, an
+`<sce:assume>`, an observer and a refinement on the properties of a deployment, `_event` and `previous()` in a
+condition, a member that sends another by a binding of `delivery: causal`, and `--record`, `--recorded`,
+`--scenarios` and `--coverage`, which are of one machine's judgement; a member that sends another with no binding for
+it, an exploration that names no `<sce:wire>` where members send one another, and a member another sends that names
+no `most` are problems of the declaration. That every macrostep of a member ends is that member's own judgement and
+is not judged again over the product. This is the product at a named cutoff; discharging what one machine assumes
+of its peers against what they guarantee, and progress over a product, are later steps of ADR 0214. The fixture's
+`holders_deploy.yaml` runs two desks and the ledger they ask: HOLDERS-1, that the two desks are never both holding,
+holds of the product within the most events to each machine, and the ledger built with `double-grant` breaks it.
+
 ## A machine's paths as its tests (D16)
 
 `sce-codegen formal paths --properties <document> --exploration <document> --suite <dir>` chooses the paths of a

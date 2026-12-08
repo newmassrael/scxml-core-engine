@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D7: the product of the three machines of
+     holders_deploy.yaml, the ledger built with `double-grant`. Each member is
+     named as the deployment names it, with the exploration it is judged alone
+     with, which gives the product what the member's environment gives it and
+     the most events that arrive at it; a wire holds one event at most. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="holders_double_exploration">
+  <sce:deployment src="holders_deploy.yaml"/>
+  <sce:member machine="first" exploration="holders_first_exploration.scxml"/>
+  <sce:member machine="second" exploration="holders_second_exploration.scxml"/>
+  <sce:member machine="ledger" exploration="holders_ledger_double_exploration.scxml"/>
+  <sce:wire most="1"/>
+</scxml>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D3 and D7: the desk `second` of holders_deploy.yaml, searched
+     with at most two events arriving: a claim that names it desk 2, and the
+     ledger's answer, granted or not, at any moment. Judged alone, the answer
+     is an event from outside like any other, since the ledger is the desk's
+     environment. In the product of holders_exploration.scxml the ledger is
+     a member and sends the answer itself, so the answers named here are
+     left out there, and the two events are the most that arrive at the desk
+     from its environment and off its wire together. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="holders_second_exploration">
+  <sce:machine src="holders_desk.scxml"/>
+  <sce:outside most="2">
+    <sce:event name="claim.request">
+      <sce:value>{"desk": 2}</sce:value>
+    </sce:event>
+    <sce:event name="ledger.reserved">
+      <sce:value>{"granted": true}</sce:value>
+      <sce:value>{"granted": false}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>

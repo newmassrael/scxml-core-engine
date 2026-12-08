@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6: the ledger that decides who holds the one seat. It
+     grants the first desk that asks and keeps that it did (`held`, which it
+     publishes), and refuses whoever asks after. It answers the desk the
+     request names: `ledger.reserved` to `#first` for desk 1 and to
+     `#second` for desk 2, the two desks of holders_deploy.yaml.
+
+     Built with `double-grant` it grants a request of desk 2 whatever it
+     holds, the defect HOLDERS-1 of holders_properties.scxml finds in the
+     product: no desk alone shows it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="holders_ledger" initial="serving">
+  <sce:import kind="feature-model" src="holders_features.scxml" as="features"/>
+  <sce:import kind="event-schema" src="holders_reserve.scxml" as="Reserve"/>
+  <sce:import kind="event-schema" src="holders_reserved.scxml" as="Reserved"/>
+  <datamodel>
+    <data id="held" sce:type="bool" expr="false" sce:direction="out"/>
+  </datamodel>
+  <state id="serving">
+    <transition event="ledger.reserve" sce:requires="double-grant"
+                cond="_event.data.desk === 2">
+      <send target="#second" event="ledger.reserved">
+        <param name="granted" expr="true"/>
+      </send>
+    </transition>
+    <transition event="ledger.reserve" cond="_event.data.desk === 1 &amp;&amp; !held">
+      <assign location="held" expr="true"/>
+      <send target="#first" event="ledger.reserved">
+        <param name="granted" expr="true"/>
+      </send>
+    </transition>
+    <transition event="ledger.reserve" cond="_event.data.desk === 1">
+      <send target="#first" event="ledger.reserved">
+        <param name="granted" expr="false"/>
+      </send>
+    </transition>
+    <transition event="ledger.reserve" cond="_event.data.desk === 2 &amp;&amp; !held">
+      <assign location="held" expr="true"/>
+      <send target="#second" event="ledger.reserved">
+        <param name="granted" expr="true"/>
+      </send>
+    </transition>
+    <transition event="ledger.reserve" cond="_event.data.desk === 2">
+      <send target="#second" event="ledger.reserved">
+        <param name="granted" expr="false"/>
+      </send>
+    </transition>
+  </state>
+</scxml>

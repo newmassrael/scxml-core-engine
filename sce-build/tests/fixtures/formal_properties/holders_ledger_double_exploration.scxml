@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D3 and D7: the ledger of holders_deploy.yaml built with `double-grant`,
+     searched with at most two requests arriving, one of each desk's. Judged
+     alone, the requests are events from outside. In a product with the two
+     desks they come off the desks' wires and none from outside, and two is
+     the most that arrive at the ledger. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="holders_ledger_double_exploration">
+  <sce:machine src="holders_ledger.scxml" features="double-grant"/>
+  <sce:outside most="2">
+    <sce:event name="ledger.reserve">
+      <sce:value>{"desk": 1}</sce:value>
+      <sce:value>{"desk": 2}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>

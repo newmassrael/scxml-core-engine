@@ -1063,6 +1063,11 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  a step of the promise (docs/adr/0156, D6)",
                 "a declaration: it emits nothing; sce-codegen formal properties judges it with \
                  an exploration of the same machine",
+                "one <sce:deployment src> may stand where <sce:machine> would, the YAML of a \
+                 deployment of machines: each <sce:always> is then judged over the product of \
+                 the machines the exploration names, and a condition reads each by its name in \
+                 the deployment, as first.In('s'), first.x or first.sent('#to', 'event') \
+                 (docs/adr/0214, D8)",
             ],
             example: Example::Document(include_str!("../../kind-examples/properties.scxml")),
         },
@@ -1089,6 +1094,11 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  supplies names its values in one <sce:deployed data>, chosen once as the session \
                  starts, and an input of the host's in one <sce:sampled data>, chosen as each turn \
                  opens",
+                "of a deployment (<sce:deployment src> where <sce:machine> would stand): one \
+                 <sce:member machine exploration> per machine of the product, its name in the \
+                 deployment and the exploration it is judged alone with, and one <sce:wire \
+                 most>, the most events a wire holds at once, where a member sends another; no \
+                 <sce:outside>, <sce:deployed> or <sce:sampled> (docs/adr/0214, D7)",
                 "a declaration: it emits nothing, and a build never reads it",
             ],
             example: Example::Document(include_str!("../../kind-examples/exploration.scxml")),

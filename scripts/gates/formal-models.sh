@@ -362,6 +362,20 @@ if [[ "$FIRST_PART" == 1 ]]; then
     judge_properties sends_alone_properties.scxml sends_alone_exploration.scxml 0 \
         "ALONE-1 (<sce:always>): holds within: the most events from outside (1); the data of the event \`desk.request\` the exploration names (2); the events the machine takes that the exploration gives none of (\`desk.settled\`, \`ledger.reserved\`) reached" \
         "every property holds as judged"
+    # docs/adr/0214, D6 to D8: two desks and the ledger they ask, a deployment
+    # of three machines, and the property no one of them states of itself: the
+    # one seat has one holder at most. It is judged over the product of the
+    # three, each the model it is judged alone as, wired as the deployment
+    # binds them, and holds within the most events to each machine, which the
+    # search reaches, and the claim each desk's exploration names; a wire
+    # holds one event at most, which no run passes. The ledger built with its
+    # defect grants the seat twice, which HOLDERS-1 finds in the product and
+    # no machine of the three shows alone.
+    judge_properties holders_properties.scxml holders_exploration.scxml 0 \
+        "HOLDERS-1 (<sce:always>): holds within: the most events to \`first\` (2); the most events to \`second\` (2); the most events to \`ledger\` (2); \`first\`: the data of the event \`claim.request\` the exploration names (1); \`second\`: the data of the event \`claim.request\` the exploration names (1) reached" \
+        "every property holds as judged"
+    judge_properties holders_properties.scxml holders_double_exploration.scxml 1 \
+        "HOLDERS-1 (<sce:always>): violated"
     SUITE="$(mktemp -d)"
     judge_paths turnstile_properties.scxml turnstile_exploration.scxml "$SUITE/turnstile" \
         "row \`locked\` 0: taken by row-locked-0, 3 steps, a shortest path to it" \

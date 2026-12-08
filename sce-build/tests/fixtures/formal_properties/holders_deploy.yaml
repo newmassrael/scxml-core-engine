@@ -1,0 +1,28 @@
+# docs/adr/0214, D6: two desks and the ledger they ask, each a machine of its
+# own. The product of the three is what holders_properties.scxml is judged
+# over: what a desk sends `#ledger` and what the ledger sends a desk go over
+# the wires these bindings declare. The first desk's wire to the ledger
+# promises the order sent; no binding promises a durable receipt, so every
+# wire may drop what it holds.
+version: "1.0"
+topology:
+  hall:
+    machines:
+      first:
+        source: holders_desk.scxml
+        bindings:
+          "#ledger":
+            transport: local
+            ordering: required
+      second:
+        source: holders_desk.scxml
+        bindings:
+          "#ledger":
+            transport: local
+      ledger:
+        source: holders_ledger.scxml
+        bindings:
+          "#first":
+            transport: local
+          "#second":
+            transport: local

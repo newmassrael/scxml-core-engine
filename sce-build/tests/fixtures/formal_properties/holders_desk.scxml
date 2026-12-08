@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6: a desk that claims the one seat for whoever asks it.
+     Two of it run in the deployment holders_deploy.yaml, `first` and
+     `second`, and each asks the ledger, a third machine, which alone
+     decides. Nothing here says what the ledger answers: judged alone, the
+     ledger is the desk's environment (D3); in the product of the three, it
+     is its own model.
+
+     `claim.request` in idle keeps the number the request names the desk by
+     (`desk`, which the desk publishes), sends `ledger.reserve` with it to
+     `#ledger`, and the desk waits in asking. `ledger.reserved` there makes
+     it holding where the seat was granted, and idle again where it was
+     not. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="holders_desk" initial="idle">
+  <sce:import kind="event-schema" src="holders_request.scxml" as="Request"/>
+  <sce:import kind="event-schema" src="holders_reserve.scxml" as="Reserve"/>
+  <sce:import kind="event-schema" src="holders_reserved.scxml" as="Reserved"/>
+  <datamodel>
+    <data id="desk" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="claim.request" target="asking">
+      <assign location="desk" expr="_event.data.desk"/>
+      <send target="#ledger" event="ledger.reserve">
+        <param name="desk" expr="_event.data.desk"/>
+      </send>
+    </transition>
+  </state>
+  <state id="asking">
+    <transition event="ledger.reserved" cond="_event.data.granted" target="holding"/>
+    <transition event="ledger.reserved" target="idle"/>
+  </state>
+  <state id="holding"/>
+</scxml>

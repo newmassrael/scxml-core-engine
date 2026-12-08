@@ -5545,6 +5545,7 @@ pub fn main() {
                     module: module.as_deref(),
                     w3c_verdict,
                     events: &outside,
+                    wired: &[],
                     slots: crate::formal::document_model::Slots {
                         events: queue_slots,
                         delayed: delayed_slots,
@@ -18049,12 +18050,23 @@ enum FormalCommand {
     /// the machine itself, a guarantee that reads nothing of it and a vacuous
     /// one are `formal/property-refused` (exit 1); a violation, or a guarantee
     /// not judged, is `formal/verdict` (exit 1).
+    ///
+    /// The two documents may be of a deployment of machines in place of one
+    /// machine (`<sce:deployment src>`, docs/adr/0214, D6 to D8). Each
+    /// `<sce:always>` is then judged as an invariant of the product of the
+    /// machines the exploration names as members, each the model it is judged
+    /// alone as, wired as the deployment binds them; a verdict that holds
+    /// names the counts the search reached, the most events to each member
+    /// and the most a wire holds. That every macrostep ends is each machine's
+    /// own judgement and is not judged of a product, and `--record`,
+    /// `--recorded`, `--scenarios` and `--coverage`, which are of one
+    /// machine's judgement, are refused (`formal/declaration`).
     Properties {
         /// The properties document (`sce:kind="properties"`).
         #[arg(long)]
         properties: PathBuf,
         /// The exploration document (`sce:kind="exploration"`) of the same
-        /// machine.
+        /// machine, or of the same deployment.
         #[arg(long)]
         exploration: PathBuf,
         /// The processors the judge is given, a count or `auto` (every one
@@ -18617,14 +18629,60 @@ fn cmd_formal(judge: FormalCommand) {
             reading,
         } => {
             use crate::formal::{properties as judged_properties, verdicts};
-            let documents =
-                match judged_properties::read(&properties, &exploration, reading.reading()) {
-                    Ok(documents) => documents,
+            let subject =
+                match judged_properties::read_subject(&properties, &exploration, reading.reading())
+                {
+                    Ok(subject) => subject,
                     Err(judged_properties::Unread::Document(refused)) => {
                         current_error_format().emit_and_exit(&*refused, "")
                     }
                     Err(judged_properties::Unread::Formal(err)) => leave(err),
                 };
+            let documents = match subject {
+                judged_properties::Subject::Machine(documents) => *documents,
+                judged_properties::Subject::Deployment(documents) => {
+                    // docs/adr/0214, D8: a judgement of a deployment is of
+                    // the product of its machines. Its record, a scenario of
+                    // it and its coverage are of one machine, and each asked
+                    // of a deployment is refused by name.
+                    let asked: Vec<&str> = [
+                        ("--record", record.is_some()),
+                        ("--recorded", recorded.is_some()),
+                        ("--scenarios", scenarios.is_some()),
+                        ("--coverage", coverage),
+                    ]
+                    .into_iter()
+                    .filter_map(|(option, asked)| asked.then_some(option))
+                    .collect();
+                    if !asked.is_empty() {
+                        leave(FormalError::Declaration {
+                            manifest: properties.display().to_string(),
+                            problems: vec![format!(
+                                "is of a deployment of machines, whose judgement is of their \
+                                 product (docs/adr/0214, D8), and {} is of the judgement of one \
+                                 machine",
+                                asked.join(", ")
+                            )],
+                        });
+                    }
+                    let judging = judged(|report| -> Result<(), FormalError> {
+                        let judgement = verdicts::deployment::judge(
+                            &documents,
+                            crate::formal::tlc::Resources { workers, memory },
+                            report,
+                        )?;
+                        if let Some(err) = judgement.failure(&properties.display().to_string()) {
+                            return Err(err);
+                        }
+                        (report.out)("every property holds as judged");
+                        Ok(())
+                    });
+                    if let Err(err) = judging {
+                        leave(err);
+                    }
+                    return;
+                }
+            };
             let judging = judged(|report| -> Result<(), FormalError> {
                 let judgement = match &recorded {
                     Some(path) => {
