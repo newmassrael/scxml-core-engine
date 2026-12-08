@@ -304,9 +304,15 @@ names any (`sent('#ledger', 'ledger.reserve', {seat: seat})`, a field an integer
 the machine never makes is refused by name, since it would pass for nothing. Whoever the machine sends to is its
 environment, and the weakest one: nothing is assumed of what it answers or when, an answer is an event from outside
 like any other, and each event the machine takes that the exploration gives none of is named as a bound of every
-verdict that holds (`the events the machine takes that the exploration gives none of`). Refused by name, each as a
-part of the `<send>`: a `targetexpr`, a target that names a session by its id (`#_scxml_<id>`, `sce://scxml/<id>`),
-a delay on a send out of the session, and a `<content>` that is no record a place holds. A `<send>` of a type the
+verdict that holds (`the events the machine takes that the exploration gives none of`). A `targetexpr` is a choice
+among the values its `sce:targets` declare, by the text it computes: each value is the destination it would be as a
+written `target`, and a text that is none of them raises `error.communication` and sends nothing. An `eventexpr`
+that is a text or a choice among texts (`ok ? 'granted' : 'denied'`) is the send of each name under the condition
+that chooses it; a name the session sends itself that no transition of the document could take is put on no queue,
+as every lane drops it. Refused by name, each as a part of the `<send>`: an `eventexpr` that reads its name from a
+place, a `targetexpr` that may name a peer of a deployment or an instance of an open machine, a target that names
+a session by its id (`#_scxml_<id>`, `sce://scxml/<id>`), written or among the `sce:targets`, a delay on a send
+out of the session, and a `<content>` that is no record a place holds. A `<send>` of a type the
 build declares its host serves (`generate --host-processor T`) is an output too, by that processor (`via` the type)
 and to the target as written or to none; the model's reader is given the declaration where it is given the
 features, `sce-codegen model <document> --host-processor T` and the `host-processors` of an exploration's
