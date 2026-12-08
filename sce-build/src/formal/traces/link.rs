@@ -10,23 +10,31 @@
 //! Each step is the action of the model its op names: `start-dial` is
 //! `StartDial`, `complete-dial` `CompleteDial` of its dial and the instance it
 //! enters, `end-dial` `EndDial` with how the dial ended, `host-open`
-//! `HostOpen`, `claim` `Claim`, `unclaim` `Unclaim` and `host-close`
-//! `HostClose` with its cause. A step of a door's tables, which the link's
-//! model has no action of, is a step where the model stays as it was.
+//! `HostOpen`, `host-accept` `HostAccept` of the instance it enters and the
+//! listener it came in on, `claim` `Claim`, `unclaim` `Unclaim` and
+//! `host-close` `HostClose` with its cause. A step of a door's tables, which
+//! the link's model has no action of, is a step where the model stays as it
+//! was.
 //!
 //! The model numbers its dials `1..D` and its instances `1..N` and has no
 //! tables, slots or generations; the judge numbers them itself, in the order
 //! the run makes them. Each `start-dial` is the next dial of the model, which
 //! each later step that names its id names until the id is started again, and
-//! each `complete-dial` or `host-open` the next instance, which each later step
-//! that names its handle names. It holds each step to what a table gives: a
-//! step names a table the declaration names, an instance enters a slot no open
-//! instance holds at a generation past each one the slot held in the run, and
-//! every other step of an instance names the handle the slot's last entry made.
-//! A step that breaks these refuses the run there with no checker. It gives
-//! the model the dials and the instances the run has as `D` and `N`, in place
-//! of the configuration's, so a run of any length is judged under the
-//! configuration's other constants, as a recorded run is given `MaxOutside`.
+//! each `complete-dial`, `host-open` or `host-accept` the next instance, which
+//! each later step that names its handle names. The model numbers its
+//! listeners `1..P` and knows no link: the declaration gives the listeners the
+//! link of each table names (its `listeners`), and the judge numbers them in
+//! the order it gives them, table by table. It holds each step to what a table
+//! gives: a step names a table the declaration names, an instance enters a
+//! slot no open instance holds at a generation past each one the slot held in
+//! the run, every other step of an instance names the handle the slot's last
+//! entry made, and the host enters an instance of a table whose link names its
+//! listeners by an accept on one of them, and of a table whose link names none
+//! by an open. A step that breaks these refuses the run there with no checker.
+//! It gives the model the dials and the instances the run has as `D` and `N`,
+//! and the listeners the declaration names as `P`, in place of the
+//! configuration's, so a run of any length is judged under the configuration's
+//! other constants, as a recorded run is given `MaxOutside`.
 //! TLC alone judges the trace module, each state held to the invariants the
 //! declaration names; every op the run holds has an altered run, which must be
 //! refused at the step altered.
@@ -50,6 +58,7 @@ const LINK_KEYS: &[&str] = &[
     "module",
     "config",
     "tables",
+    "listeners",
     "invariants",
     "altered",
     "refused_at",
@@ -66,6 +75,9 @@ pub const INSTANCES: &str = "N";
 
 /// The constant of the link's model that gives its dials, `1..D`.
 pub const DIALS: &str = "D";
+
+/// The constant of the link's model that gives its listeners, `1..P`.
+pub const LISTENERS: &str = "P";
 
 /// The suffix of the name of a link table's trace module, after the model's.
 pub const LINK_SUFFIX: &str = "Table";
@@ -85,6 +97,12 @@ pub struct LinkDecl {
     /// The link tables whose steps the model judges, each as the alias of the
     /// document's `<sce:import kind="link">` names it.
     pub tables: Vec<String>,
+    /// The listeners the link of a table names (`<sce:listener name>`), by the
+    /// table's alias and in the order the link declares them: the host enters
+    /// an instance of a table named here by its accept on one of them, and of
+    /// a table not named here by its own open.
+    #[serde(default)]
+    pub listeners: BTreeMap<String, Vec<String>>,
     /// The invariants of the configuration each state of the run is held to.
     #[serde(default)]
     pub invariants: Vec<String>,
@@ -110,6 +128,25 @@ impl LinkDecl {
             other: &self.other,
         }
     }
+
+    /// The listener of the model `name` of `table` is: the model numbers its
+    /// listeners from 1, the judge in the order the declaration gives them,
+    /// table by table. `None` for a name the table's link does not declare.
+    fn listener_of(&self, table: &str, name: &str) -> Option<u32> {
+        let declared = self
+            .listeners
+            .iter()
+            .flat_map(|(alias, names)| names.iter().map(move |named| (alias, named)));
+        (1u32..)
+            .zip(declared)
+            .find(|(_, (alias, named))| alias.as_str() == table && named.as_str() == name)
+            .map(|(at, _)| at)
+    }
+
+    /// The listeners the declaration names, of every table.
+    fn listener_count(&self) -> usize {
+        self.listeners.values().map(Vec::len).sum()
+    }
 }
 
 /// What is wrong with a link table's declaration, each as one line.
@@ -117,10 +154,14 @@ pub fn link_problems(dir: &Path, decl: &LinkDecl) -> Vec<String> {
     let mut problems = handles_problems(dir, &decl.handles(), &LINK_MODEL);
     let config_text = std::fs::read_to_string(beside(dir, &decl.config)).unwrap_or_default();
     let constants = constants_of(&config_text);
-    for (name, given) in [(INSTANCES, "instances"), (DIALS, "dials")] {
+    for (name, given) in [
+        (INSTANCES, "the instances the run has"),
+        (DIALS, "the dials the run has"),
+        (LISTENERS, "the listeners the declaration names"),
+    ] {
         if !constants.contains_key(name) {
             problems.push(format!(
-                "{} gives no {name}, which the judge gives the {given} the run has",
+                "{} gives no {name}, which the judge gives {given}",
                 decl.config
             ));
         }
@@ -134,19 +175,38 @@ pub fn link_problems(dir: &Path, decl: &LinkDecl) -> Vec<String> {
             problems.push(format!("names the link table {table} twice"));
         }
     }
+    for (table, names) in &decl.listeners {
+        if !decl.tables.contains(table) {
+            problems.push(format!(
+                "gives the listeners of {table}, which is none of the link tables it names"
+            ));
+        }
+        if names.is_empty() {
+            problems.push(format!(
+                "gives {table} no listener: a table whose link names none is left out"
+            ));
+        }
+        let mut listed = BTreeSet::new();
+        for name in names {
+            if !listed.insert(name) {
+                problems.push(format!("names the listener {name} of {table} twice"));
+            }
+        }
+    }
     problems
 }
 
 /// A step of a link table's run as its trace module holds it: the op, the
 /// model's dial it names (0 for none), the model's instance it names (0 for
-/// none), and how a dial ended or why its host closed an instance (`""` for
-/// neither).
+/// none), how a dial ended or why its host closed an instance (`""` for
+/// neither), and the model's listener an accept names (0 for none).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkRow {
     pub op: &'static str,
     pub dial: u32,
     pub instance: u32,
     pub how: &'static str,
+    pub listener: u32,
 }
 
 impl LinkRow {
@@ -157,27 +217,31 @@ impl LinkRow {
             dial: 0,
             instance: 0,
             how: "",
+            listener: 0,
         }
     }
 
     /// The row as a record of the trace module's `TraceSteps`.
     fn tla(&self) -> String {
         format!(
-            "[op |-> {}, d |-> {}, i |-> {}, how |-> {}]",
+            "[op |-> {}, d |-> {}, i |-> {}, how |-> {}, l |-> {}]",
             tla_string(self.op),
             self.dial,
             self.instance,
-            tla_string(self.how)
+            tla_string(self.how),
+            self.listener
         )
     }
 }
 
-/// The rows of a link table's run, with the dials and the instances it has.
+/// The rows of a link table's run, with the dials and the instances it has
+/// and the listeners its declaration names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkRows {
     pub rows: Vec<LinkRow>,
     pub dials: u32,
     pub instances: u32,
+    pub listeners: usize,
 }
 
 /// The last entry of a slot of a link table in a run: the model's instance it
@@ -220,9 +284,38 @@ pub fn link_rows(trace: &RunTrace, decl: &LinkDecl) -> Result<LinkRows, (usize, 
                 .get(id)
                 .ok_or_else(|| refused(format!("it names the dial {id}, which no step started")))?,
         };
+        // What a table gives of its listeners, which the model has none of:
+        // the host accepts an instance of a link that names its listeners on
+        // one of them, and opens an instance of a link that names none.
+        let listener = match (op, decl.listeners.get(table)) {
+            (LinkOp::HostAccept { listener, .. }, Some(names)) => {
+                decl.listener_of(table, listener).ok_or_else(|| {
+                    refused(format!(
+                        "it accepts an instance of {table} on {listener}, and its link names {}",
+                        names.join(", ")
+                    ))
+                })?
+            }
+            (LinkOp::HostAccept { listener, .. }, None) => {
+                return Err(refused(format!(
+                    "it accepts an instance of {table} on {listener}, and the declaration \
+                     gives {table} no listener"
+                )));
+            }
+            (LinkOp::HostOpen { .. }, Some(names)) => {
+                return Err(refused(format!(
+                    "it opens an instance of {table} on no listener, and its link names {}",
+                    names.join(", ")
+                )));
+            }
+            _ => 0,
+        };
         let instance = match (op, op.handle()) {
             (_, None) => 0,
-            (LinkOp::CompleteDial { .. } | LinkOp::HostOpen { .. }, Some(handle)) => {
+            (
+                LinkOp::CompleteDial { .. } | LinkOp::HostOpen { .. } | LinkOp::HostAccept { .. },
+                Some(handle),
+            ) => {
                 let key = (table.as_str(), handle.slot);
                 if let Some(last) = slots.get(&key) {
                     if last.open {
@@ -278,18 +371,20 @@ pub fn link_rows(trace: &RunTrace, decl: &LinkDecl) -> Result<LinkRows, (usize, 
             dial,
             instance,
             how,
+            listener,
         });
     }
     Ok(LinkRows {
         rows,
         dials: started,
         instances: entered,
+        listeners: decl.listener_count(),
     })
 }
 
 /// The trace module of a link table's run over `module`, the model of the
-/// link: each of `rows` the action of the model its op names at its dial and
-/// its instance, and a cursor that moves on with each.
+/// link: each of `rows` the action of the model its op names at its dial, its
+/// instance and its listener, and a cursor that moves on with each.
 pub fn link_module(module: &str, rows: &[LinkRow]) -> String {
     let rows: Vec<String> = rows.iter().map(LinkRow::tla).collect();
     cursor::module(&cursor::TraceModule {
@@ -298,7 +393,8 @@ pub fn link_module(module: &str, rows: &[LinkRow]) -> String {
             "A run of a machine's link tables as a behaviour {module} must have\n\
              (docs/adr/0111, D1), written by sce-codegen formal traces and not kept:\n\
              each step is the action of the model its op names, at the dial and the\n\
-             instance the judge numbered in the order the run made them."
+             instance the judge numbered in the order the run made them and the\n\
+             listener it numbered in the order the declaration gives them."
         ),
         extends: module,
         given: &[],
@@ -311,8 +407,8 @@ pub fn link_module(module: &str, rows: &[LinkRow]) -> String {
 }
 
 /// The definition of `TraceStep` of a link table's trace module: the action
-/// of the model each op names at its dial and its instance, and a step of
-/// the door's tables, where the link stays as it was.
+/// of the model each op names at its dial, its instance and its listener, and
+/// a step of the door's tables, where the link stays as it was.
 fn link_step() -> String {
     format!(
         r#"TraceStep(r) ==
@@ -324,6 +420,8 @@ fn link_step() -> String {
        /\ EndDial(r.d, r.how)
     \/ /\ r.op = "host-open"
        /\ HostOpen(r.i)
+    \/ /\ r.op = "host-accept"
+       /\ HostAccept(r.i, r.l)
     \/ /\ r.op = "claim"
        /\ Claim(r.i)
     \/ /\ r.op = "unclaim"
@@ -336,11 +434,13 @@ fn link_step() -> String {
 }
 
 /// The configuration a link table's trace module is checked under: the
-/// model's own (`config_text`) with `D` and `N` given the dials and the
-/// instances of `rows`, as a door's is written ([`door_config`]).
+/// model's own (`config_text`) with `D`, `N` and `P` given the dials, the
+/// instances and the listeners of `rows`, as a door's is written
+/// ([`door_config`]).
 pub fn link_config(config_text: &str, invariants: &[String], rows: &LinkRows) -> String {
     let given = with_constant(config_text, DIALS, &rows.dials.to_string());
     let given = with_constant(&given, INSTANCES, &rows.instances.to_string());
+    let given = with_constant(&given, LISTENERS, &rows.listeners.to_string());
     door_config(&given, invariants)
 }
 
@@ -419,7 +519,44 @@ mod tests {
 }
 "#;
 
-    const CONFIG: &str = "SPECIFICATION Spec\nCONSTANTS\n    N = 1\n    S = 2\n    D = 2\nINVARIANTS\n    DialAddsOnce\n    OpenIsHeld\n";
+    const CONFIG: &str = "SPECIFICATION Spec\nCONSTANTS\n    N = 1\n    S = 2\n    D = 2\n    P = 0\nINVARIANTS\n    DialAddsOnce\n    OpenIsHeld\n";
+
+    /// A run of two link tables, one whose link names its listeners: the
+    /// host's accept of an instance of `served` on each of two of them, the
+    /// first claimed, a dial of it started, and the host's own open of an
+    /// instance of `dialed`, whose link names none.
+    const SERVED: &str = r#"{
+  "version": 3,
+  "lane": "rust",
+  "steps": [],
+  "handles": [
+    {"after": 0, "op": "host-accept", "table": "served", "handle": {"slot": 0, "generation": 0}, "listener": "legacy"},
+    {"after": 0, "op": "claim", "table": "served", "handle": {"slot": 0, "generation": 0}},
+    {"after": 0, "op": "host-accept", "table": "served", "handle": {"slot": 1, "generation": 0}, "listener": "current"},
+    {"after": 0, "op": "start-dial", "table": "served", "dial": "reach"},
+    {"after": 0, "op": "host-open", "table": "dialed", "handle": {"slot": 0, "generation": 0}}
+  ]
+}
+"#;
+
+    /// The declaration of [`SERVED`]: the listeners of `served`, and of a
+    /// table the run has no step of, whose listener the model numbers first.
+    fn served_decl() -> LinkDecl {
+        serde_json::from_value(json!({
+            "trace": "traces/S.rust.json", "module": "L", "config": "L.cfg",
+            "tables": ["served", "dialed", "also"],
+            "listeners": {"served": ["current", "legacy"], "also": ["only"]},
+        }))
+        .expect("a declaration")
+    }
+
+    /// The rows of [`SERVED`] as `edit` leaves it.
+    fn served_rows(edit: impl FnOnce(&mut Value)) -> Result<LinkRows, (usize, String)> {
+        let mut document: Value = serde_json::from_str(SERVED).expect("JSON");
+        edit(&mut document);
+        let trace = RunTrace::from_json(&document.to_string()).expect("a run");
+        link_rows(&trace, &served_decl())
+    }
 
     fn decl() -> LinkDecl {
         serde_json::from_value(json!({
@@ -443,6 +580,15 @@ mod tests {
             dial,
             instance,
             how,
+            listener: 0,
+        }
+    }
+
+    /// The row of the host's accept of `instance` on `listener`.
+    fn accepted(instance: u32, listener: u32) -> LinkRow {
+        LinkRow {
+            listener,
+            ..row("host-accept", 0, instance, "")
         }
     }
 
@@ -458,6 +604,7 @@ mod tests {
         let rows = rows_of(|_| {}).expect("a run the judge writes");
         assert_eq!(rows.dials, 3);
         assert_eq!(rows.instances, 3);
+        assert_eq!(rows.listeners, 0);
         assert_eq!(
             rows.rows,
             [
@@ -479,8 +626,8 @@ mod tests {
         for said in [
             "---- MODULE LTable ----",
             "EXTENDS L",
-            r#"[op |-> "complete-dial", d |-> 2, i |-> 2, how |-> ""]"#,
-            r#"[op |-> "host-close", d |-> 0, i |-> 1, how |-> "peer"]"#,
+            r#"[op |-> "complete-dial", d |-> 2, i |-> 2, how |-> "", l |-> 0]"#,
+            r#"[op |-> "host-close", d |-> 0, i |-> 1, how |-> "peer", l |-> 0]"#,
             "/\\ CompleteDial(r.d, r.i)",
             "/\\ EndDial(r.d, r.how)",
             "/\\ HostClose(r.i, r.how)",
@@ -491,8 +638,79 @@ mod tests {
         }
         assert_eq!(
             link_config(CONFIG, &["OpenIsHeld".to_string()], &rows),
-            "CONSTANTS\n    N = 3\n    S = 2\n    D = 3\nINIT TraceInit\nNEXT TraceNext\n\
-             INVARIANTS\n    OpenIsHeld\n    TraceUnfinished\nCHECK_DEADLOCK FALSE\n"
+            "CONSTANTS\n    N = 3\n    S = 2\n    D = 3\n    P = 0\nINIT TraceInit\n\
+             NEXT TraceNext\nINVARIANTS\n    OpenIsHeld\n    TraceUnfinished\n\
+             CHECK_DEADLOCK FALSE\n"
+        );
+    }
+
+    /// docs/adr/0111, D1, as amended 2026-12-08: the host's accept of an
+    /// instance is the model's `HostAccept` at the listener the declaration
+    /// numbers its name, table by table, and the model is given every
+    /// listener the declaration names. Turns red if an accept is written as
+    /// an open, enters no new instance, loses its listener or takes the
+    /// number of another table's, if a row of another op names a listener, or
+    /// if the trace module loses the action or the configuration its `P`.
+    #[test]
+    fn an_accept_is_the_models_at_the_listener_the_declaration_numbers() {
+        let rows = served_rows(|_| {}).expect("a run the judge writes");
+        assert_eq!(rows.dials, 1);
+        assert_eq!(rows.instances, 3);
+        assert_eq!(rows.listeners, 3);
+        assert_eq!(
+            rows.rows,
+            [
+                accepted(1, 3),
+                row("claim", 0, 1, ""),
+                accepted(2, 2),
+                row("start-dial", 1, 0, ""),
+                row("host-open", 0, 3, ""),
+            ]
+        );
+        let module = link_module("L", &rows.rows);
+        for said in [
+            r#"[op |-> "host-accept", d |-> 0, i |-> 1, how |-> "", l |-> 3]"#,
+            r#"[op |-> "host-accept", d |-> 0, i |-> 2, how |-> "", l |-> 2]"#,
+            r#"[op |-> "host-open", d |-> 0, i |-> 3, how |-> "", l |-> 0]"#,
+            "/\\ HostAccept(r.i, r.l)",
+            "/\\ HostOpen(r.i)",
+        ] {
+            assert!(module.contains(said), "{said:?} in\n{module}");
+        }
+        assert_eq!(
+            link_config(CONFIG, &[], &rows),
+            "CONSTANTS\n    N = 3\n    S = 2\n    D = 1\n    P = 3\nINIT TraceInit\n\
+             NEXT TraceNext\nINVARIANTS\n    TraceUnfinished\nCHECK_DEADLOCK FALSE\n"
+        );
+    }
+
+    /// What a table gives of its listeners, which the model has none of.
+    /// Turns red if the host may accept an instance on a listener its table's
+    /// link does not name, accept one of a table whose link names none, or
+    /// open one of a table whose link names its listeners on none; each
+    /// refuses the run at that step.
+    #[test]
+    fn a_listener_the_table_cannot_have_is_refused_there_with_no_checker() {
+        fn refused(edit: &dyn Fn(&mut Value), at: usize, phrase: &str) {
+            let (found, why) = served_rows(|document| edit(document)).expect_err("refused");
+            assert_eq!(found, at, "{why}");
+            assert!(why.contains(phrase), "{phrase:?} in {why:?}");
+        }
+        refused(
+            &|d| d["handles"][2]["listener"] = json!("only"),
+            2,
+            "it accepts an instance of served on only, and its link names current, legacy",
+        );
+        refused(
+            &|d| d["handles"][0]["table"] = json!("dialed"),
+            0,
+            "it accepts an instance of dialed on legacy, and the declaration gives dialed no \
+             listener",
+        );
+        refused(
+            &|d| d["handles"][4]["table"] = json!("served"),
+            4,
+            "it opens an instance of served on no listener, and its link names current, legacy",
         );
     }
 
@@ -596,8 +814,9 @@ mod tests {
     /// docs/adr/0111, D1; docs/adr/0115, D4. Turns red if a link table's run
     /// may leave an op with no altered run, be held to an invariant its
     /// configuration does not list, be judged under a configuration that
-    /// gives no instances or dials to replace, name no table or one twice, or
-    /// be declared twice under one configuration.
+    /// gives no instances, dials or listeners to replace, name no table or
+    /// one twice, give the listeners of a table it does not name, give a
+    /// table none or one twice, or be declared twice under one configuration.
     #[test]
     fn a_link_tables_run_is_declared_with_an_altered_run_of_each_op_and_its_tables() {
         let fixture = Fixture::new();
@@ -634,13 +853,33 @@ mod tests {
         let again = twice["links"][0].clone();
         twice["links"].as_array_mut().expect("a list").push(again);
         fixture.one_problem(&twice, "declared twice under L.cfg");
+        let mut wrong = manifest.clone();
+        wrong["links"][0]["listeners"] = json!({"served": ["current"]});
+        fixture.one_problem(
+            &wrong,
+            "gives the listeners of served, which is none of the link tables it names",
+        );
+        let mut wrong = manifest.clone();
+        wrong["links"][0]["listeners"] = json!({"datagram": []});
+        fixture.one_problem(&wrong, "gives datagram no listener");
+        let mut wrong = manifest.clone();
+        wrong["links"][0]["listeners"] = json!({"datagram": ["current", "current"]});
+        fixture.one_problem(&wrong, "names the listener current of datagram twice");
         fixture.put(
             "L.cfg",
-            "CONSTANTS\n    N = 1\nINVARIANTS\n    OpenIsHeld\n",
+            "CONSTANTS\n    N = 1\n    P = 0\nINVARIANTS\n    OpenIsHeld\n",
         );
         fixture.one_problem(
             &manifest,
-            "L.cfg gives no D, which the judge gives the dials",
+            "L.cfg gives no D, which the judge gives the dials the run has",
+        );
+        fixture.put(
+            "L.cfg",
+            "CONSTANTS\n    N = 1\n    D = 1\nINVARIANTS\n    OpenIsHeld\n",
+        );
+        fixture.one_problem(
+            &manifest,
+            "L.cfg gives no P, which the judge gives the listeners the declaration names",
         );
     }
 

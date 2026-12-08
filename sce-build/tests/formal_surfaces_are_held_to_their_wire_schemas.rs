@@ -453,6 +453,15 @@ fn the_traces_schema_rejects_what_the_judge_refuses() {
         "an alteration of a field no step of a link table says",
         &|v| v["links"][0]["altered"][0]["field"] = serde_json::json!("scope"),
     );
+    refused("a link table's listeners that are none", &|v| {
+        v["links"][0]["listeners"] = serde_json::json!({"dialed": []})
+    });
+    refused("a link table's listener named twice", &|v| {
+        v["links"][0]["listeners"] = serde_json::json!({"dialed": ["current", "current"]})
+    });
+    refused("a link table's listener that is no name", &|v| {
+        v["links"][0]["listeners"] = serde_json::json!({"dialed": ["a-b"]})
+    });
 }
 
 /// A traces manifest that declares a recorded run refused without a part of its

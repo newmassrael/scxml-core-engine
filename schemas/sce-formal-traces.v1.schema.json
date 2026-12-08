@@ -447,7 +447,7 @@
         ]
       },
       "additionalProperties": false,
-      "description": "A run of a machine's link tables and the model of the link it is a behaviour of (docs/adr/0111, D1), `docs/formal/LinkChannel.tla` or one of its shape: the steps of the run's `handles` of the tables named, each the action of the model its op names, judged by TLC alone; a step of a door's tables is one where the model stays as it was. The model numbers its dials `1..D` and its instances `1..N`; the judge numbers them in the order the run makes them (each `start-dial` a new dial, each `complete-dial` and `host-open` a new instance), gives the configuration's `D` and `N` the dials and the instances the run has, and holds each step to what a table gives, which the model has none of: an instance enters a slot no open instance holds, at a generation past the ones the slot held, and every other step names the handle the slot's last entry made. Every op of the run has an altered run. Declared with `refused_at`, the run is no behaviour of the model and must be refused at that step; it takes no altered run and is held to no invariant.",
+      "description": "A run of a machine's link tables and the model of the link it is a behaviour of (docs/adr/0111, D1), `docs/formal/LinkChannel.tla` or one of its shape: the steps of the run's `handles` of the tables named, each the action of the model its op names, judged by TLC alone; a step of a door's tables is one where the model stays as it was. The model numbers its dials `1..D`, its instances `1..N` and its listeners `1..P`; the judge numbers the dials and the instances in the order the run makes them (each `start-dial` a new dial, each `complete-dial`, `host-open` and `host-accept` a new instance) and the listeners in the order `listeners` gives them, table by table, gives the configuration's `D` and `N` the dials and the instances the run has and its `P` the listeners declared, and holds each step to what a table gives, which the model has none of: an instance enters a slot no open instance holds, at a generation past the ones the slot held, every other step names the handle the slot's last entry made, and the host enters an instance of a table whose link names its listeners by a `host-accept` on one of them and of a table whose link names none by a `host-open`. Every op of the run has an altered run. Declared with `refused_at`, the run is no behaviour of the model and must be refused at that step; it takes no altered run and is held to no invariant.",
       "properties": {
         "trace": {
           "type": "string",
@@ -461,7 +461,7 @@
         "config": {
           "type": "string",
           "pattern": "\\.cfg$",
-          "description": "A configuration of that module, whose constants the run is judged under: it gives `N` and `D`, which the judge replaces by the instances and the dials the run has."
+          "description": "A configuration of that module, whose constants the run is judged under: it gives `N`, `D` and `P`, which the judge replaces by the instances and the dials the run has and the listeners the declaration names."
         },
         "tables": {
           "type": "array",
@@ -471,6 +471,21 @@
             "$ref": "#/definitions/name"
           },
           "description": "The link tables whose steps the model judges, each as the alias of the document's `<sce:import kind=\"link\">` names it; a step of another link table refuses the run."
+        },
+        "listeners": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/definitions/name"
+          },
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/definitions/name"
+            }
+          },
+          "description": "The listeners the link of a table names (`<sce:listener name>`), by the table's alias, one of `tables`, and in the order the link declares them. The host enters an instance of a table named here by a `host-accept` on one of them, and of a table not named here by a `host-open`; another step of either refuses the run."
         },
         "invariants": {
           "type": "array",
@@ -514,6 +529,7 @@
             "complete-dial",
             "end-dial",
             "host-open",
+            "host-accept",
             "claim",
             "unclaim",
             "host-close"
@@ -527,7 +543,8 @@
             "dial",
             "handle",
             "ended",
-            "cause"
+            "cause",
+            "listener"
           ],
           "description": "The field given another value, one the step's op says; or `op`, given another op that says the same fields, as an instance claimed where the step says the host opened it."
         },

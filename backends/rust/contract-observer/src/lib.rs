@@ -254,6 +254,16 @@ pub enum LinkOp {
         /// The handle's generation.
         generation: u64,
     },
+    /// `HostAccept`: the host accepted an instance of a link that names its
+    /// listeners, which entered the table at the handle.
+    HostAccept {
+        /// The handle's slot.
+        slot: u32,
+        /// The handle's generation.
+        generation: u64,
+        /// The listener it came in on, by the name the link declares.
+        listener: &'static str,
+    },
     /// `Claim`: a transition took the event that carried the handle.
     Claim {
         /// The handle's slot.
@@ -287,6 +297,7 @@ impl LinkOp {
             Self::CompleteDial { .. } => "complete-dial",
             Self::EndDial { .. } => "end-dial",
             Self::HostOpen { .. } => "host-open",
+            Self::HostAccept { .. } => "host-accept",
             Self::Claim { .. } => "claim",
             Self::Unclaim { .. } => "unclaim",
             Self::HostClose { .. } => "host-close",
@@ -311,12 +322,23 @@ impl LinkOp {
                 slot, generation, ..
             }
             | Self::HostOpen { slot, generation }
+            | Self::HostAccept {
+                slot, generation, ..
+            }
             | Self::Claim { slot, generation }
             | Self::Unclaim { slot, generation }
             | Self::HostClose {
                 slot, generation, ..
             } => Some((slot, generation)),
             Self::StartDial { .. } | Self::EndDial { .. } => None,
+        }
+    }
+
+    /// The listener the step names, for the host's accept of an instance.
+    pub const fn listener(self) -> Option<&'static str> {
+        match self {
+            Self::HostAccept { listener, .. } => Some(listener),
+            _ => None,
         }
     }
 }
@@ -536,8 +558,9 @@ mod tests {
     }
 
     /// Each step of a link's table is named as the run trace format names
-    /// it, one name each, and says the dial and the handle it names. Turns red
-    /// if a name is changed or a step names what it does not say.
+    /// it, one name each, and says the dial, the handle and the listener it
+    /// names. Turns red if a name is changed or a step names what it does not
+    /// say.
     #[test]
     fn each_step_of_a_link_table_is_named_as_the_run_trace_names_it() {
         let ops = [
@@ -568,6 +591,11 @@ mod tests {
                 generation: 0,
                 cause: HostCause::Peer,
             },
+            LinkOp::HostAccept {
+                slot: 3,
+                generation: 4,
+                listener: "legacy",
+            },
         ];
         assert_eq!(
             ops.map(LinkOp::name),
@@ -578,7 +606,8 @@ mod tests {
                 "host-open",
                 "claim",
                 "unclaim",
-                "host-close"
+                "host-close",
+                "host-accept"
             ]
         );
         assert_eq!(
@@ -590,10 +619,16 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
                 None
             ]
         );
+        assert_eq!(
+            ops.map(LinkOp::listener),
+            [None, None, None, None, None, None, None, Some("legacy")]
+        );
         assert_eq!(ops[1].handle(), Some((1, 2)));
+        assert_eq!(ops[7].handle(), Some((3, 4)));
         assert_eq!(ops[0].handle(), None);
         assert_eq!(ops[2].handle(), None);
         assert_eq!(

@@ -2968,18 +2968,19 @@
         "QuietAfterEnd": "TRUE",
         "TokenCheck": "TRUE",
         "UnclaimedCloses": "TRUE",
-        "RestoreCloses": "TRUE"
+        "RestoreCloses": "TRUE",
+        "DialNamesNone": "TRUE"
       },
       "runs": [
         {
           "config": "LinkChannel.cfg",
           "expect": "holds",
-          "states": 235950
+          "states": 572950
         },
         {
           "config": "LinkChannel_two.cfg",
           "expect": "holds",
-          "states": 325230
+          "states": 1109422
         },
         {
           "config": "LinkChannel_live_without_fairness.cfg",
@@ -3040,6 +3041,12 @@
           "expect": "violates",
           "invariant": "RestoreLeavesNoneOpen",
           "without": "RestoreCloses"
+        },
+        {
+          "config": "LinkChannel_without_dial_names_none.cfg",
+          "expect": "violates",
+          "invariant": "DialHasNoListener",
+          "without": "DialNamesNone"
         }
       ],
       "progress": [
