@@ -954,6 +954,86 @@ fn an_encode_is_counted_by_the_most_bytes_its_codec_writes() {
     );
 }
 
+/// A codec whose fields are written in turn, each `sce:byte` the turn of its
+/// field and no byte of the frame: a `vle` number of five bytes at most and
+/// two numbers of eight, twenty-one bytes at most. Read as the byte each field
+/// starts at, the last would end at byte ten and the frame at fifteen.
+const IN_TURN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="frame">
+  <datamodel>
+    <sce:field id="seq" sce:type="uint32" sce:byte="0" sce:bit-size="vle"/>
+    <sce:field id="sent" sce:type="uint64" sce:byte="1" sce:bit-size="64"/>
+    <sce:field id="acked" sce:type="uint64" sce:byte="2" sce:bit-size="64"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// Writes a value of [`IN_TURN`] into a byte buffer of `holds` bytes and
+/// declares no `may-fail`: the algorithm `write_frame_<holds>`.
+fn frame_writer(holds: u32) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="write_frame_{holds}" version="1.0">
+  <sce:import kind="codec" src="frame.scxml" as="Frame"/>
+  <sce:signature>
+    <sce:param name="value" type="record:Frame"/>
+    <sce:return type="bytes[{holds}]"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="bytes[{holds}]"/>
+    <sce:append target="out" expr="Frame.encode(value)"/>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
+"#
+    )
+}
+
+/// docs/adr/0205, D4, where the proof of an append reads the one size of a
+/// codec (`codec_size`): an encode appended whole counts as the largest frame
+/// of its codec, each field written in turn at its own width. A buffer of that
+/// many bytes is proven to hold the frame, and one a byte short is refused
+/// until the algorithm declares `may-fail`. Turns red where the bound of an
+/// encode (`codec_call::signatures`) counts a field written in turn up to the
+/// byte its `sce:byte` names, fifteen for this codec, which proves a frame of
+/// twenty-one bytes into twenty.
+#[test]
+fn an_encode_of_fields_written_in_turn_is_counted_at_the_width_of_each() {
+    let exact = frame_writer(21);
+    let short = frame_writer(20);
+    let dir = staged(&[
+        ("frame.scxml", IN_TURN),
+        ("write_frame_21.scxml", exact.as_str()),
+        ("write_frame_20.scxml", short.as_str()),
+    ]);
+    let rust = Route::Lane(Language::Rust);
+    if let Some(said) = rust.first_said(&dir.path().join("write_frame_21.scxml")) {
+        panic!(
+            "a frame of twenty-one bytes is refused in twenty-one: {}",
+            said.message
+        );
+    }
+    let said = rust
+        .first_said(&dir.path().join("write_frame_20.scxml"))
+        .unwrap_or_else(|| panic!("a frame of twenty-one bytes is admitted into twenty"));
+    assert_eq!(
+        said.code,
+        DiagnosticCode::AlgorithmAppendPastCapacity,
+        "{}",
+        said.message
+    );
+    assert!(
+        said.message.contains(
+            "the append of `Frame.encode(value)` to `out` is not proven to keep it within its 20 \
+             bytes (it can reach 21 bytes)"
+        ),
+        "{}",
+        said.message
+    );
+}
+
 /// The program [`the_rust_of_a_call_of_a_codec_compiles_and_runs`] builds
 /// over the generated units: what each algorithm answers, and how it fails.
 const PROBE: &str = r#"
