@@ -9936,12 +9936,14 @@ and copied nowhere, so the machine needs no variable to hold it. On Rust the
 method takes `&str` and `&[u8]`, slices of the record the event's turn was
 lent (for a link's row under the drive, of the slot the pump decoded the frame
 in), and their lifetime is the call's. On C11 the member takes `const char *`
-and `const uint8_t *` with its `size_t`, pointers into the record the machine
-was lent for the event, the caller's until the member returns; the record of a
-link's row is made in the machine's own storage first, where the C11 coupling
-copies a text and a byte string into buffers of their bound (docs/adr/0111,
-amendment of 2026-12-08, "the receive coupling, in C11"). What a host keeps, it
-copies before it returns. Rust, C11 and the Interpreter lower an argument that
+and `const uint8_t *` with its `size_t`, pointers the record the machine was
+lent for the event holds, the caller's until the member returns; the record of
+a link's row is made in the machine's own storage first, where the C11
+coupling copies a text into a buffer of its bound and holds a byte string the
+row carries as a field of its own as a view of the bytes it was decoded in
+(docs/adr/0111, amendments of 2026-12-08, "the receive coupling, in C11" and
+"a C11 machine is lent a row's byte string"). What a host keeps, it copies
+before it returns. Rust, C11 and the Interpreter lower an argument that
 reads a payload holding a composition; every other backend refuses it by name
 (`generate/unsupported-feature`, "a host action's argument that reads
 `_event.data` has no <backend> lowering of its <constructor> yet").
