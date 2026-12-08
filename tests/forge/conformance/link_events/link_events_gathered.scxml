@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A stream link that receives into its receive pool (docs/adr/0111, D2 and D4,
+  amendment of 2026-12-08): link_events_stream.scxml's framing, by the
+  eight-byte header of stream_header_frame.scxml, with
+  `<sce:rx-pool ref="link_events_rx_pool"/>`. Pumped over a pool of that
+  pool's lending type, the link asks the world below it for the rest of a
+  header, then for the rest of the frame the header states, and the world
+  writes them in a slot of the pool; each whole frame is handed to the rows
+  where it was written, with the index of its slot. A frame of payload type 1
+  is a keepalive, carrying the framer's own value; one of payload type 2
+  carries a message, whose payload stream_header_message.scxml decodes.
+
+  An event that outlives the pump's call takes a hold of its frame's slot, and
+  the slot returns to the pool at the release that leaves none. A frame whose
+  header states a length past a slot of the pool is read past and refused as
+  oversize, and a pump that finds no free slot leaves the rest of the stream
+  with the world.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_gathered" version="1.0">
+  <sce:import as="stream_header_frame" src="stream_header_frame.scxml" kind="codec"/>
+  <sce:import as="stream_header_message" src="stream_header_message.scxml" kind="codec"/>
+  <sce:import as="link_events_rx_pool" src="link_events_rx_pool.scxml" kind="buffer-pool"/>
+  <sce:link-class>tcp</sce:link-class>
+  <sce:framer ref="stream_header_frame" length-field="payload_length"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="1"/>
+  <sce:rx-pool ref="link_events_rx_pool"/>
+  <sce:events>
+    <sce:inbound event="gathered.keepalive" when="decoded.payload_type === 1"/>
+    <sce:inbound event="gathered.message" when="decoded.payload_type === 2"
+                 decode="stream_header_message"/>
+  </sce:events>
+</scxml>

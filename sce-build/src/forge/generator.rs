@@ -932,6 +932,16 @@ pub struct ImportContext {
     #[serde(skip)]
     pub buffer_pool_slot_size: Option<u32>,
 
+    /// For buffer-pool imports: the imported pool's `<sce:cache-policy>`,
+    /// captured at enrichment time beside its slot size. A link reads it of
+    /// the pool its `<sce:rx-pool>` names (docs/adr/0111, amendment of
+    /// 2026-12-08): the receive path over the pool is generated for a pool
+    /// whose slots a call may fill, which one that maintains a cache is not.
+    /// `None` for non-buffer-pool imports and for buffer-pool imports whose
+    /// model failed to parse during enrichment.
+    #[serde(skip)]
+    pub buffer_pool_cache_policy: Option<crate::forge::model::CachePolicy>,
+
     /// For queue imports: whether the imported document declares `consumers`
     /// `many`, captured at enrichment time from the parsed `QueueModel`.
     /// Consumed by the worker's inbox check
@@ -2247,6 +2257,7 @@ fn resolve_single_import(
         codec_parts_of: false,
         codec_as_borrowed_fallible: false,
         buffer_pool_slot_size: None,
+        buffer_pool_cache_policy: None,
         queue_consumers_many: false,
         bc_element_snake: None,
         bc_element: None,
@@ -38880,7 +38891,9 @@ fn render_bounded_collection_python(
 /// Returns the link's header and, for a link that sends through a transmit
 /// pool, the header of its sends into a pool of the pool's lending type,
 /// `<link>_over.h` (docs/adr/0111 D4), which includes `<pool>_over.h`: the
-/// link's own header includes the pool's header alone.
+/// link's own header includes the pool's header alone. A link whose receive
+/// path gathers its frames in the slots of its receive pool has that path in
+/// the same header (docs/adr/0111, amendment of 2026-12-08).
 fn render_link_c(
     env: &minijinja::Environment<'_>,
     m: &LinkModel,
@@ -38893,9 +38906,9 @@ fn render_link_c(
         )))
     })?;
     let events = link_events::resolve(m, imports, crate::generator::Language::C11, options)?;
-    let sends_through_a_pool = events
+    let lends = events
         .as_ref()
-        .is_some_and(link_events::LinkEvents::sends_through_a_pool);
+        .is_some_and(|events| events.sends_through_a_pool() || events.receives_over_a_pool());
     let snake_name = filters::to_snake_case(m.name.clone());
     let upper_name = to_upper_snake(&m.name);
     let guard = format!("SCE_FORGE_{}_H", upper_name);
@@ -38938,7 +38951,7 @@ fn render_link_c(
     if is_listener_with_sibling {
         check_listener_sibling_emitted_c(&m.name, &snake_name, &rendered)?;
     }
-    if !sends_through_a_pool {
+    if !lends {
         return Ok((rendered, None));
     }
     let over_tmpl = env.get_template("link_over.h.jinja2").map_err(|e| {
@@ -60865,6 +60878,7 @@ mod tests {
             codec_parts_of: false,
             codec_as_borrowed_fallible: false,
             buffer_pool_slot_size: None,
+            buffer_pool_cache_policy: None,
             queue_consumers_many: false,
             bc_element_snake: None,
             bc_element: None,
@@ -61831,6 +61845,7 @@ mod tests {
                 codec_parts_of: false,
                 codec_as_borrowed_fallible: false,
                 buffer_pool_slot_size: None,
+                buffer_pool_cache_policy: None,
                 queue_consumers_many: false,
                 bc_element_snake: None,
                 bc_element: None,
@@ -61926,6 +61941,7 @@ mod tests {
                 codec_parts_of: false,
                 codec_as_borrowed_fallible: false,
                 buffer_pool_slot_size: None,
+                buffer_pool_cache_policy: None,
                 queue_consumers_many: false,
                 bc_element_snake: None,
                 bc_element: None,

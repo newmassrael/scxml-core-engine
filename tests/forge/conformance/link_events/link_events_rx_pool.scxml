@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The receive pool the links link_events_gathered.scxml,
+  link_events_gathered_blocking.scxml and link_events_gathered_datagram.scxml
+  gather their frames in (docs/adr/0111, D2 and D4, amendment of 2026-12-08):
+  each frame is read into a slot of it and the slot is lent to the events the
+  frame raises. A slot holds the longest frame of stream_header_frame.scxml,
+  eight bytes of header and 4100 of payload, on the pool's boundary of 32.
+  CPU-managed, so a call may fill its slots; shared, since the context that
+  pumps a link and the one that releases an event's hold need not be the
+  same.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="buffer-pool" name="link_events_rx_pool" version="1.0">
+  <sce:slot-count>4</sce:slot-count>
+  <sce:slot-size>4128</sce:slot-size>
+  <sce:section>sram1</sce:section>
+  <sce:alignment>32</sce:alignment>
+  <sce:cache-policy>none</sce:cache-policy>
+  <sce:sharing>shared</sce:sharing>
+</scxml>

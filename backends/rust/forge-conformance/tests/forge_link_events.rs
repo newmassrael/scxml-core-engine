@@ -62,6 +62,13 @@
 //! names tells a machine how many events its inbox had no room for. The
 //! machine holds the event's type and a transition on it, and that same inbox
 //! takes every event, so none is lost and the machine is never told one was.
+//!
+//! `link_events_gathered` and `link_events_gathered_datagram` receive into
+//! `link_events_rx_pool` (docs/adr/0111, D2 and D4, as amended 2026-12-08):
+//! each is pumped over a pool of the pool's lending type, over storage the
+//! test holds, and a world that writes where it is told, so a frame is handed
+//! on in the slot it was read into and an event that outlives the call holds
+//! that slot.
 
 mod link_modules {
     // The generated modules open with `#![allow(...)]`, which `build.rs` strips
@@ -165,6 +172,21 @@ mod link_modules {
     pub mod link_events_stream_blocking {
         include!(concat!(env!("OUT_DIR"), "/link_events_stream_blocking.rs"));
     }
+    #[allow(clippy::all, unused_imports, dead_code)]
+    pub mod link_events_rx_pool {
+        include!(concat!(env!("OUT_DIR"), "/link_events_rx_pool.rs"));
+    }
+    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    pub mod link_events_gathered {
+        include!(concat!(env!("OUT_DIR"), "/link_events_gathered.rs"));
+    }
+    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    pub mod link_events_gathered_datagram {
+        include!(concat!(
+            env!("OUT_DIR"),
+            "/link_events_gathered_datagram.rs"
+        ));
+    }
 }
 
 // The statecharts of Steps 12 and 14 to 17, each written as the module
@@ -218,6 +240,14 @@ use link_modules::link_events_direct::{
     LinkEventsDirect, LinkEventsDirectInbound, LinkEventsDirectOutbound, LinkEventsDirectSendError,
 };
 use link_modules::link_events_frame::LinkEventsFrame;
+use link_modules::link_events_gathered::{
+    LinkEventsGathered, LinkEventsGatheredReceived, LinkEventsGatheredRefusalPath,
+    LinkEventsGatheredRefusalReason,
+};
+use link_modules::link_events_gathered_datagram::{
+    LinkEventsGatheredDatagram, LinkEventsGatheredDatagramInbound,
+    LinkEventsGatheredDatagramRefusalPath, LinkEventsGatheredDatagramRefusalReason,
+};
 use link_modules::link_events_header::{
     LinkEventsHeader, LinkEventsHeaderReceived, LinkEventsHeaderRefusalPath,
     LinkEventsHeaderRefusalReason,
@@ -231,6 +261,7 @@ use link_modules::link_events_pooled::{
     LinkEventsPooled, LinkEventsPooledInbound, LinkEventsPooledOutbound,
 };
 use link_modules::link_events_query::LinkEventsQuery;
+use link_modules::link_events_rx_pool::LinkEventsRxPool;
 use link_modules::link_events_session::{LinkEventsSession, LinkEventsSessionReceived};
 use link_modules::link_events_signalling::LinkEventsSignalling;
 use link_modules::link_events_stream::{
@@ -267,6 +298,7 @@ use machine_modules::link_events_teller_sm::{
 use sce_forge_runtime::codec::CodecError;
 use sce_link_runtime::batch::{LendStack, LendWorld, LinkEvent, Opened, Stage};
 use sce_link_runtime::contract::{ContractObserver, Counting, DoorStep, Report, REPORTS};
+use sce_link_runtime::gather::LinkFill;
 use sce_link_runtime::link_lend_bodies::LoopbackLinkLend;
 use sce_link_runtime::link_tx_bodies::{BlockingLinkTx, CopyingLinkTx, BLOCKING_TRIES};
 use sce_link_runtime::{
@@ -1001,6 +1033,414 @@ fn a_header_its_framer_refuses_loses_the_stream_with_the_framer_s_refusal() {
         !wire.borrow().pending.is_empty(),
         "nothing after the refused header is read"
     );
+}
+
+/// A world that writes where it is told (docs/adr/0111, amendment of
+/// 2026-12-08): what waits on its wire is a stream's next bytes or, `whole`,
+/// datagrams, and a link pumped over its receive pool asks it to fill the
+/// room of a slot.
+struct Filling {
+    wire: Rc<RefCell<Wire>>,
+    whole: bool,
+}
+
+impl Link for Filling {
+    /// It hands out no piece of its own: what it holds is asked for by
+    /// `fill`.
+    fn rx(&mut self) -> Option<RxFrame<'_>> {
+        None
+    }
+
+    fn poll(&mut self, deadline_us: u32) {
+        self.wire.borrow_mut().last_deadline = Some(deadline_us);
+    }
+}
+
+impl LinkTxWorld for Filling {
+    /// The world lends no frame buffer, so no value of its handle exists.
+    type FrameBuffer = std::convert::Infallible;
+
+    /// Nothing listens: the links it stands under only receive.
+    fn transmit(&mut self, _bytes: &LinkTxBytesFrameMax) -> TxResult {
+        TxResult::Dropped
+    }
+}
+
+impl LinkFill for Filling {
+    fn fill(&mut self, room: &mut [u8]) -> Option<usize> {
+        let mut wire = self.wire.borrow_mut();
+        if self.whole {
+            let datagram = wire.pending.pop_front()?;
+            let kept = datagram.len().min(room.len());
+            room[..kept].copy_from_slice(&datagram[..kept]);
+            return Some(datagram.len());
+        }
+        let piece = wire.pending.front_mut()?;
+        let taken = piece.len().min(room.len());
+        room[..taken].copy_from_slice(&piece[..taken]);
+        piece.drain(..taken);
+        if piece.is_empty() {
+            wire.pending.pop_front();
+        }
+        Some(taken)
+    }
+}
+
+/// The copying driver over a world that fills, of a stream or, `whole`, of
+/// datagrams.
+fn filling(wire: &Rc<RefCell<Wire>>, whole: bool) -> Driver<CopyingLinkTx, Filling> {
+    Driver::new(Filling {
+        wire: Rc::clone(wire),
+        whole,
+    })
+    .expect("the copying body's init is never refused")
+}
+
+/// Storage the caller holds for the receive pool `link_events_rx_pool`: two
+/// slots of at most 64 bytes, on the pool's alignment of 32.
+#[repr(C, align(32))]
+struct Shelf([u8; 128]);
+
+impl Shelf {
+    fn new() -> Self {
+        Self([0; 128])
+    }
+}
+
+/// What a pump of the stream link over its receive pool handed on, in the
+/// order it did: each event with what its value says, and each refusal with
+/// where and why.
+#[derive(Debug, PartialEq)]
+enum Gathering {
+    /// `gathered.keepalive`, the framer's own value.
+    Keepalive,
+    /// `gathered.message`, decoded behind the header.
+    Message { address: u16 },
+    /// A refusal of the link.
+    Refused {
+        path: LinkEventsGatheredRefusalPath,
+        reason: LinkEventsGatheredRefusalReason,
+    },
+}
+
+/// docs/adr/0111, D2 and D4, amendment of 2026-12-08: a stream link with an
+/// `<sce:rx-pool>` reads each frame into a slot of a pool that lends at run
+/// time, which its world fills, and hands each event on with the index of the
+/// slot its frame is in, which the delivery holds for the call. A frame whose
+/// header states a length past a slot is read past and refused as oversize, a
+/// frame no row holds for is consumed whole, and every slot is back with the
+/// pool when the pump returns. Red if `pump_over` hands on an index the pool
+/// does not hold lent, loses the stream at an oversize frame, or keeps a slot
+/// whose frame was delivered.
+#[test]
+fn a_stream_s_frames_are_handed_on_in_the_slots_of_its_receive_pool() {
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    let mut stream = Vec::new();
+    stream.extend(header_frame(1, &[]));
+    stream.extend(header_frame(2, &[0x01, 0x23, 0xAA, 0xBB, 0xCC, 0xDD]));
+    // Eighty bytes of payload: past the 64-byte slots.
+    stream.extend(header_frame(2, &[0x77; 80]));
+    // A type no row reads.
+    stream.extend(header_frame(3, &[0xEE]));
+    stream.extend(header_frame(1, &[]));
+    stream_in_pieces(&wire, &stream, 5);
+    let mut arena = Shelf::new();
+    let within = arena.0.as_ptr_range();
+    let pool = LinkEventsRxPool::over(&mut arena.0, 2, 64).expect("two slots of 64 bytes");
+    let mut link = LinkEventsGathered::new(filling(&wire, false));
+
+    let read = RefCell::new(Vec::new());
+    let count = link.pump_over(
+        &pool,
+        250,
+        |index, received, _frame| {
+            let lent = pool
+                .lent(index)
+                .expect("the delivery holds the slot its frame is in");
+            assert!(
+                within.contains(&lent.ptr),
+                "the frame is in the storage the pool lends"
+            );
+            read.borrow_mut().push(match received {
+                LinkEventsGatheredReceived::GatheredKeepalive(_) => Gathering::Keepalive,
+                LinkEventsGatheredReceived::GatheredMessage(message) => Gathering::Message {
+                    address: message.address,
+                },
+            })
+        },
+        |refusal| {
+            read.borrow_mut().push(Gathering::Refused {
+                path: refusal.path,
+                reason: refusal.reason,
+            })
+        },
+    );
+
+    assert_eq!(
+        read.into_inner(),
+        [
+            Gathering::Keepalive,
+            Gathering::Message { address: 0x0123 },
+            Gathering::Refused {
+                path: LinkEventsGatheredRefusalPath::StreamHeaderFrame,
+                reason: LinkEventsGatheredRefusalReason::Oversize,
+            },
+            Gathering::Refused {
+                path: LinkEventsGatheredRefusalPath::NoRow,
+                reason: LinkEventsGatheredRefusalReason::Unmatched,
+            },
+            Gathering::Keepalive,
+        ],
+        "each frame in the stream's order: the oversize one read past, the unmatched \
+         one consumed whole, and the frames after each read as any other"
+    );
+    assert_eq!(count, 3);
+    assert_eq!(
+        wire.borrow().last_deadline,
+        Some(250),
+        "the pump gives the driver its tick"
+    );
+    assert!(
+        wire.borrow().pending.is_empty(),
+        "the stream is read to its end"
+    );
+    assert_eq!(pool.free_count(), 2, "every slot is back with the pool");
+    assert!(!link.is_starved());
+}
+
+/// docs/adr/0111, D4, amendment of 2026-12-08: an event that outlives the
+/// pump's call takes a hold of its frame's slot, where the frame stays as the
+/// world wrote it until the release that leaves no hold. A pump that finds no
+/// free slot stops and leaves the rest of the stream with the world, and the
+/// pump after a release reads on. Red if the delivery's release returns a slot
+/// an event still holds, if a starved pump takes bytes off the wire, or if a
+/// frame is copied out of the storage the pool lends.
+#[test]
+fn an_event_that_holds_its_frame_s_slot_keeps_it_until_its_release() {
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    let frames = [
+        header_frame(2, &[0x01, 0x01, 0xA1]),
+        header_frame(2, &[0x02, 0x02, 0xA2]),
+        header_frame(2, &[0x03, 0x03, 0xA3]),
+    ];
+    // One piece: every frame is with the world before the first pump.
+    wire.borrow_mut().pending.push_back(frames.concat());
+    let mut arena = Shelf::new();
+    let base = arena.0.as_ptr();
+    let pool = LinkEventsRxPool::over(&mut arena.0, 2, 64).expect("two slots of 64 bytes");
+    let mut link = LinkEventsGathered::new(filling(&wire, false));
+
+    // Each message's address, the index of its frame's slot, which the event
+    // holds, and where in the storage the slot lies.
+    let held = RefCell::new(Vec::new());
+    let pump = |link: &mut LinkEventsGathered<CopyingLinkTx, Filling>| {
+        link.pump_over(
+            &pool,
+            0,
+            |index, received, _frame| {
+                if let LinkEventsGatheredReceived::GatheredMessage(message) = received {
+                    assert!(
+                        pool.hold(index),
+                        "an event takes a hold of its frame's slot"
+                    );
+                    let lent = pool.lent(index).expect("the slot is lent");
+                    held.borrow_mut().push((
+                        message.address,
+                        index,
+                        lent.ptr as usize - base as usize,
+                    ));
+                }
+            },
+            |refusal| panic!("nothing of this stream is refused: {refusal:?}"),
+        )
+    };
+
+    assert_eq!(pump(&mut link), 2, "two frames, each in a slot of its own");
+    assert!(link.is_starved(), "the third frame finds no free slot");
+    assert_eq!(pool.free_count(), 0, "each event holds its frame's slot");
+    assert_eq!(
+        wire.borrow().pending.front().map(Vec::len),
+        Some(frames[2].len()),
+        "the third frame is still with the world, whole"
+    );
+    assert_eq!(
+        pump(&mut link),
+        0,
+        "a pump reads nothing while every slot is held"
+    );
+    assert!(link.is_starved());
+
+    let (first, second) = (held.borrow()[0], held.borrow()[1]);
+    assert_eq!((first.0, second.0), (0x0101, 0x0202));
+    assert_ne!(
+        first.2, second.2,
+        "two frames held at once lie in two slots"
+    );
+    assert!(pool.release(first.1), "the first event's hold is released");
+    assert_eq!(
+        pool.free_count(),
+        1,
+        "the release that leaves no hold frees the slot"
+    );
+
+    assert_eq!(pump(&mut link), 1, "the pump after the release reads on");
+    let third = held.borrow()[2];
+    assert_eq!(third.0, 0x0303);
+    assert!(
+        wire.borrow().pending.is_empty(),
+        "the stream is read to its end"
+    );
+    assert!(pool.release(second.1) && pool.release(third.1));
+    assert_eq!(pool.free_count(), 2);
+    assert_eq!(pump(&mut link), 0);
+    assert!(
+        !link.is_starved(),
+        "a pump that armed a slot did not starve"
+    );
+
+    // The second frame and the third are where the world wrote them, in the
+    // storage the caller holds; the first's slot was lent again to the third.
+    for (frame, (_, _, offset)) in [(&frames[1], second), (&frames[2], third)] {
+        assert_eq!(
+            &arena.0[offset..offset + frame.len()],
+            frame.as_slice(),
+            "the frame lies in its slot as the wire carried it"
+        );
+    }
+}
+
+/// docs/adr/0111, amendment of 2026-12-08: between two pumps an instance holds
+/// a slot only while a frame of its stream is partly read, and `close_over`
+/// returns that slot when the instance ends there. Red if a frame partly read
+/// loses its slot between pumps, or if an instance that ends keeps one.
+#[test]
+fn an_instance_keeps_a_slot_only_for_a_frame_partly_read() {
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    let frame = header_frame(2, &[0x01, 0x23, 0xAA, 0xBB]);
+    let mut arena = Shelf::new();
+    let pool = LinkEventsRxPool::over(&mut arena.0, 2, 64).expect("two slots of 64 bytes");
+    let mut link = LinkEventsGathered::new(filling(&wire, false));
+    let addresses = RefCell::new(Vec::new());
+    let pump = |link: &mut LinkEventsGathered<CopyingLinkTx, Filling>| {
+        link.pump_over(
+            &pool,
+            0,
+            |_index, received, _frame| {
+                if let LinkEventsGatheredReceived::GatheredMessage(message) = received {
+                    addresses.borrow_mut().push(message.address);
+                }
+            },
+            |refusal| panic!("nothing of this stream is refused: {refusal:?}"),
+        )
+    };
+
+    // The header and one byte of the payload.
+    wire.borrow_mut().pending.push_back(frame[..9].to_vec());
+    assert_eq!(pump(&mut link), 0);
+    assert_eq!(
+        pool.free_count(),
+        1,
+        "the instance keeps the slot its frame is partly read into"
+    );
+    assert!(!link.is_starved());
+
+    wire.borrow_mut().pending.push_back(frame[9..].to_vec());
+    assert_eq!(pump(&mut link), 1, "the rest of the frame ends it");
+    assert_eq!(*addresses.borrow(), [0x0123]);
+    assert_eq!(
+        pool.free_count(),
+        2,
+        "an instance with no frame begun holds no slot"
+    );
+
+    wire.borrow_mut().pending.push_back(frame[..9].to_vec());
+    assert_eq!(pump(&mut link), 0);
+    assert_eq!(pool.free_count(), 1);
+    link.close_over(&pool);
+    assert_eq!(
+        pool.free_count(),
+        2,
+        "an instance that ends returns the slot it holds"
+    );
+}
+
+/// What a pump of the datagram link over its receive pool handed on: an event
+/// with the frame's `msg_id` and `payload_len`, or a refusal with where, why
+/// and whether the framer's value came with it.
+#[derive(Debug, PartialEq)]
+enum Parcel {
+    Event(LinkEventsGatheredDatagramInbound, u8, u16),
+    Refused(
+        LinkEventsGatheredDatagramRefusalPath,
+        LinkEventsGatheredDatagramRefusalReason,
+        bool,
+    ),
+}
+
+/// docs/adr/0111, D2 and D4, amendment of 2026-12-08: a datagram link with an
+/// `<sce:rx-pool>` asks its world for one datagram at a time, whole in a slot
+/// of the pool, and hands its events on with the slot's index. A datagram
+/// longer than a slot is refused as oversize by the framer's path, nothing of
+/// it is handed to a row, and the datagrams after it are read as any other.
+/// Red if a datagram past the slot is decoded from its front, or if the slot
+/// it was asked into is lost to the pool.
+#[test]
+fn datagrams_are_handed_on_in_the_slots_of_their_receive_pool() {
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    {
+        let mut wire = wire.borrow_mut();
+        // A hello (msg_id 2, length 5).
+        wire.pending.push_back(vec![0x02, 0x05, 0x00]);
+        // Forty bytes: past the 32-byte slots.
+        wire.pending.push_back(vec![0x02; 40]);
+        wire.pending.push_back(vec![0x07, 0x00, 0x01]);
+    }
+    let mut arena = Shelf::new();
+    let pool = LinkEventsRxPool::over(&mut arena.0, 2, 32).expect("two slots of 32 bytes");
+    let mut link = LinkEventsGatheredDatagram::new(filling(&wire, true));
+
+    let read = RefCell::new(Vec::new());
+    let count = link.pump_over(
+        &pool,
+        250,
+        |index, received, frame: &LinkEventsFrame| {
+            assert!(
+                pool.lent(index).is_some(),
+                "the delivery holds the slot its datagram is in"
+            );
+            read.borrow_mut().push(Parcel::Event(
+                received.event(),
+                frame.msg_id,
+                frame.payload_len,
+            ))
+        },
+        |refusal| {
+            read.borrow_mut().push(Parcel::Refused(
+                refusal.path,
+                refusal.reason,
+                refusal.header.is_some(),
+            ))
+        },
+    );
+
+    assert_eq!(
+        read.into_inner(),
+        [
+            Parcel::Event(LinkEventsGatheredDatagramInbound::ParcelHello, 2, 5),
+            Parcel::Event(LinkEventsGatheredDatagramInbound::ParcelAny, 2, 5),
+            Parcel::Refused(
+                LinkEventsGatheredDatagramRefusalPath::LinkEventsFrame,
+                LinkEventsGatheredDatagramRefusalReason::Oversize,
+                false,
+            ),
+            Parcel::Event(LinkEventsGatheredDatagramInbound::ParcelAny, 7, 0x0100),
+        ],
+        "each datagram in the wire's order, the one past a slot refused whole"
+    );
+    assert_eq!(count, 3);
+    assert_eq!(wire.borrow().last_deadline, Some(250));
+    assert_eq!(pool.free_count(), 2, "every slot is back with the pool");
+    assert!(!link.is_starved());
 }
 
 #[test]

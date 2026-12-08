@@ -657,7 +657,10 @@ fn main() {
     // machine of Step 17 holds. `link_events_spoken` and
     // `link_events_spoken_pooled` are the links the machine of Step 19 sends
     // over, and `link_events_talked` the one the machine of Step 20 both hears
-    // and speaks over. The documents are shared with the C11 arm, in
+    // and speaks over. `link_events_gathered` and `link_events_gathered_datagram`
+    // receive into the pool `link_events_rx_pool`, a slot for each frame, which
+    // is lent to the frame's events (docs/adr/0111, D2 and D4, amendment of
+    // 2026-12-08). The documents are shared with the C11 arm, in
     // `tests/forge/conformance/link_events/`.
     let link_fixtures = Path::new(&manifest_dir)
         .join("../../../tests/forge/conformance/link_events")
@@ -690,6 +693,9 @@ fn main() {
             "link_events_kinded_frame",
             "link_events_judged",
             "link_events_stream_blocking",
+            "link_events_rx_pool",
+            "link_events_gathered",
+            "link_events_gathered_datagram",
             "link_events_spoken",
             "link_events_spoken_pooled",
             "link_events_turn",

@@ -25,7 +25,7 @@ use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::expr::{self, ExprTarget};
 use crate::forge::expression_site::ExpressionSite;
 use crate::forge::link_rows::{RefusalCodecs, NO_ROW_PATH};
-use crate::forge::model::{BackpressurePolicy, LinkModel, SceType};
+use crate::forge::model::{BackpressurePolicy, CachePolicy, LinkModel, SceType};
 use crate::forge::types::InferredType;
 use crate::generator::Language;
 
@@ -210,6 +210,24 @@ pub(super) struct LinkTxPool {
     rust_module: String,
 }
 
+/// The buffer pool whose slots a link's receive path gathers its frames in
+/// (`<sce:rx-pool ref>`, a buffer-pool document the link imports; docs/adr/0111,
+/// amendment of 2026-12-08).
+#[derive(Debug, Clone, serde::Serialize)]
+pub(super) struct LinkRxPool {
+    /// The Rust pool type, by its module path
+    /// (`super::scout_rx_pool::ScoutRxPool`).
+    rust_type: String,
+    /// The Rust pool's module path (`super::scout_rx_pool`), whose handles,
+    /// markers and `SlotStore` the link's `RxLend` is written over.
+    rust_module: String,
+    /// The C11 function prefix (`scout_rx_pool`).
+    prefix: String,
+    /// The `#include` of the C11 header of the pool's lending form,
+    /// `<pool>_over.h` (docs/adr/0111 D4), which `<link>_over.h` includes.
+    c_over_include: String,
+}
+
 /// What a link's typed receive and transmit paths are generated from.
 #[derive(Debug, Clone, serde::Serialize)]
 pub(super) struct LinkEvents {
@@ -243,6 +261,11 @@ pub(super) struct LinkEvents {
     tx_bytes: u64,
     /// The pool the transmit path encodes into, when the link names one.
     tx_pool: Option<LinkTxPool>,
+    /// The pool the receive path gathers each frame into a slot of and lends
+    /// to the frame's events (docs/adr/0111, amendment of 2026-12-08): the
+    /// one `<sce:rx-pool>` names, when the link declares an `<sce:inbound>`
+    /// row, imports the pool, and the pool's slots are a call's to fill.
+    rx_pool: Option<LinkRxPool>,
     /// The batching transmit side, when the link declares its stages.
     batching: Option<LinkBatching>,
     /// Where a frame the framer refuses, or its header, was refused.
@@ -292,6 +315,13 @@ impl LinkEvents {
     /// (docs/adr/0111 D4).
     pub(super) fn sends_through_a_pool(&self) -> bool {
         self.tx_pool.is_some()
+    }
+
+    /// The receive path gathers its frames in the slots of a pool the link
+    /// names, so a C11 link has a pump over a pool of that pool's lending
+    /// type too (docs/adr/0111, amendment of 2026-12-08).
+    pub(super) fn receives_over_a_pool(&self) -> bool {
+        self.rx_pool.is_some()
     }
 }
 
@@ -611,6 +641,16 @@ pub(super) fn resolve(
             .map(|pool| tx_pool_of(pool, imports, lang, options))
     };
 
+    // docs/adr/0111, amendment of 2026-12-08: a link that injects nothing
+    // gathers no frame.
+    let rx_pool = if inbound_rows.is_empty() {
+        None
+    } else {
+        m.rx_pool
+            .as_deref()
+            .and_then(|pool| rx_pool_of(pool, imports, lang, options))
+    };
+
     let batching = match m.tx.stages {
         Some(stages) => {
             // The events an instance is posted are the machine's, as an
@@ -680,6 +720,7 @@ pub(super) fn resolve(
         includes,
         tx_bytes,
         tx_pool,
+        rx_pool,
         batching,
         framer_path,
         row_paths,
@@ -849,6 +890,35 @@ fn tx_pool_of(
             filters::to_snake_case(name.to_string())
         ),
     }
+}
+
+/// The pool `pool` names as the receive path gathers frames into it
+/// (docs/adr/0111, amendment of 2026-12-08): the pool the link imports under
+/// that alias, when a call may fill its slots. `None` for a pool the link
+/// does not import, whose cache policy it cannot read, and for one that
+/// maintains a cache: `rx_complete` invalidates the lines of such a slot,
+/// which loses what a call wrote, so its slots are a bus master's to fill.
+fn rx_pool_of(
+    pool: &str,
+    imports: &[ImportContext],
+    lang: Language,
+    options: &crate::ForgeCompileOptions,
+) -> Option<LinkRxPool> {
+    let import = imports
+        .iter()
+        .find(|imp| imp.alias == pool && imp.kind == "buffer-pool")?;
+    if import.buffer_pool_cache_policy? == CachePolicy::Maintain {
+        return None;
+    }
+    let name = import.document_name.as_str();
+    let identity = super::forge_import_identity(name, &lang, true, options);
+    let prefix = filters::to_snake_case(name.to_string());
+    Some(LinkRxPool {
+        rust_type: format!("super::{}::{}", identity.namespace, identity.type_name),
+        rust_module: format!("super::{}", identity.namespace),
+        c_over_include: format!("#include \"{prefix}_over.h\""),
+        prefix,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

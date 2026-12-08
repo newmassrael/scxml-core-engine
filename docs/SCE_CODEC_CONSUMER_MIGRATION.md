@@ -7077,3 +7077,39 @@ yet, and a link is pumped as it was. What is added is each lane's runtime half o
 - **The C11 reader alone keeps a frame whose delivery stopped** (`<sce:backpressure>block</sce:backpressure>`): the
   callback answers false, the delivery keeps its hold, `sce_link_gather_is_blocked` answers true, and the next pump,
   or `sce_link_gather_resume`, hands the frame on again first with the count `*done` its deliveries kept.
+
+## A link with an rx-pool is pumped over the pool (ADR 0111, D2 and D4, amendment of 2026-12-08)
+
+Landing: the commit that adds this section. A link is generated as it was unless it names an `<sce:rx-pool>`, imports
+that pool as a `buffer-pool`, has an `<sce:inbound>` row, and the pool's `<sce:cache-policy>` is not `maintain`. No
+committed link did all four, so no generated tree moves. Such a link gains a second receive path beside `pump`, which
+stays; an instance is pumped one way or the other for its whole life.
+
+- **Rust: `pump_over(&pool, deadline_us, inject, refused)`** on the link and on its established-session half, for a
+  world that implements `sce_link_runtime::gather::LinkFill`. `pool` is `&<Pool><St>` of the rx-pool's own module for
+  any `St: SlotStore`: the deployment's pool over storage it holds (`<Pool>::over`), or the module's own storage where
+  the pool is `shared`. `inject` is handed `(SlotIndex, &<Link>Received, &<Framer>)`: the index of the slot the
+  event's frame is in, then what `pump`'s `inject` is handed. `is_starved()` and `close_over(&pool)` come with it.
+- **C11: `<link>_link_pump_over(self, pool, fill, deadline_us, inject, refused, ctx)`** in `<link>_over.h`, which a
+  link with an rx-pool now has whether or not it has a tx-pool; `pool` is `<pool>_over_t *`, `fill` the world's
+  `sce_forge_link_fill_fn`, called with the driver's `self`, and `inject` a `<link>_inject_over_fn`, which takes the
+  slot's index (`sce_slot_index_t frame`) after `ctx`. `<link>_link_is_starved` and `<link>_link_close_over` come
+  with it, and the same three for `<link>_established_session`. `<link>.h` includes `sce/forge/link_gather.h` and
+  no pool header, and `<link>_link_t` gains the member `gather`: a program that sizes or copies the struct by hand
+  rebuilds.
+- **The slot is the delivery's until the frame's last event or refusal was handed on.** An event that outlives the call
+  takes a hold of its own (`pool.hold(index)`, `<pool>_over_hold`), reads the frame through `lent`, and the slot
+  returns to the pool at the release that leaves no hold. No byte of the frame is copied between the world's fill and
+  `inject`.
+- **Refusals are `pump`'s, with two readings added.** A stream frame whose header states a length past a slot of the
+  pool is read past and refused as `Oversize`, the instance staying open; a datagram longer than a slot is refused as
+  `Oversize` by the framer's path with no value of the framer. A pump that finds no free slot stops, leaves what it
+  did not read with the world, and answers true to `is_starved` until a pump arms a slot again.
+- **Under `<sce:backpressure>block</sce:backpressure>` the C11 path keeps a stopped frame in its slot**, with the
+  delivery's hold: `<link>_inject_over_fn` answers whether the consumer took the event, `<link>_link_is_blocked`
+  answers true for either path, and the next `pump_over` hands the same event on again before it gives the driver
+  its tick. `close_over` releases that hold.
+- **`<link>_refuse_header` is written in a C11 stream link's header**, the refusal of a header that `<link>_read`
+  raised inline; what `<link>_link_pump` refuses and how is unchanged.
+- **A pool that maintains a cache, and a pool the link does not import, give the link `pump` alone**, as before: the
+  completion of such a slot invalidates what a call wrote, and a pool the link cannot read is not its to judge.

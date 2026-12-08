@@ -24,6 +24,12 @@
 {% endif %}
 // and hands the bytes to the driver's `tx`. The C11 emit mirrors this
 // rust-target slice.
+{% if events.rx_pool %}
+// Receive path over the receive pool `{{ rx_pool }}` (docs/adr/0111, D2 and D4,
+// amendment of 2026-12-08): `pump_over` gathers each frame in a slot of a pool
+// that lends at run time, which the world below fills, and hands `inject` the
+// slot's index with each event of the frame.
+{% endif %}
 {% else %}
 // The link declares no `<sce:events>` row, so it is a byte endpoint:
 // `rx` and `tx` carry the bytes the framer `{{ framer }}` frames, and no
@@ -56,6 +62,9 @@ use sce_link_runtime::stream::{Counts, Deframe, HeaderLength, Read};
 {% if events.stream.framer_is_header %}
 use sce_forge_runtime::codec::SceReader;
 {% endif %}
+{% endif %}
+{% if events.rx_pool %}
+use sce_link_runtime::gather::{Datagram, Gather, Gathered, LinkFill, RxLend};
 {% endif %}
 {{ events.framer_include }}
 {% for line in events.includes %}
@@ -190,6 +199,149 @@ use sce_forge_runtime::codec::SceReader;
         injected
     }
 {% endif %}
+{% if events.rx_pool %}
+{% set rxm = events.rx_pool.rust_module %}
+
+    /// The receive path over the link's receive pool (docs/adr/0111, D2 and
+    /// D4, amendment of 2026-12-08): give the driver its tick of
+    /// `deadline_us`, then gather what its world holds, each frame in a slot
+    /// of `pool`, a pool that lends at run time. The world writes the bytes
+    /// it is asked for where it is told ([`LinkFill`]), so no byte of a frame
+    /// is copied on its way to `inject`, which is handed each event as
+    /// [`Self::pump`] hands it and, first, the index of the slot the event's
+    /// frame is in. The delivery holds that slot until the frame's last event
+    /// or refusal was handed on; an event that outlives the call takes a hold
+    /// of its own (the pool's `hold`), and the slot returns to the pool at
+    /// the release that leaves none.
+    ///
+{% if events.stream %}
+    /// A frame whose header states a length past a slot of the pool is read
+    /// past and refused as oversize{% if events.stream.loses %}, a header refused loses where frames
+    /// start ([`Self::is_lost`]){% endif %}, and a frame partly read keeps its slot
+    /// until the pump that ends it, or until [`Self::close_over`]. A pool
+    /// whose slots cannot hold the header's {{ events.stream.header }} bytes is refused as
+    /// oversize before any byte of the stream is read, and the stream keeps
+    /// where its frames start.
+{% else %}
+    /// A datagram longer than a slot of the pool is refused as oversize, and
+    /// nothing of it is handed on.
+{% endif %}
+    ///
+    /// A pump that finds no free slot stops and asks its world for nothing
+    /// more: what it did not read stays with the world, the next pump arms
+    /// again, and [`Self::is_starved`] answers true meanwhile. An instance is
+    /// pumped this way or by [`Self::pump`] for its whole life, not by both.
+    /// Answers how many events were injected.
+    pub fn pump_over<St, I, R>(
+        &mut self,
+        pool: &{{ events.rx_pool.rust_type }}<St>,
+        deadline_us: u32,
+        mut inject: I,
+        mut refused: R,
+    ) -> usize
+    where
+        St: {{ rxm }}::SlotStore,
+        W: LinkFill,
+        I: FnMut({{ rxm }}::SlotIndex, &{{ received_type }}, &{{ framer_ref }}),
+        R: FnMut(&{{ owner }}Refusal<'_>),
+    {
+        self.driver.poll(deadline_us);
+        let mut injected = 0;
+        let lend = {{ owner }}RxLend(pool);
+{% if events.stream %}
+        if pool.slot_len() < FRAME_LENGTH.header {
+            // A slot that cannot hold a header holds no frame, so nothing of
+            // the stream is gathered into one.
+            refused(&{{ owner }}Refusal {
+                path: {{ owner }}RefusalPath::{{ events.framer_path.variant }},
+                reason: {{ owner }}RefusalReason::Oversize,
+                offset: 0,
+                header: None,
+{% if events.loses_boundary %}
+                closes: false,
+{% endif %}
+            });
+            return 0;
+        }
+        self.gather.stream(
+            &mut self.deframe,
+            &FRAME_LENGTH,
+            &lend,
+            &mut self.driver,
+{% if events.stream.framer_judges and not events.stream.counts_frame %}
+            |header| judge_header(header).is_ok(),
+{% elif events.stream.framer_judges %}
+            header_ok,
+{% else %}
+            |_| true,
+{% endif %}
+            |gathered| match gathered {
+                Gathered::Frame { index, frame } => {
+                    injected += deliver(
+                        frame,
+                        &mut |received: &{{ received_type }}, decoded: &{{ framer_ref }}| {
+                            inject(index, received, decoded)
+                        },
+                        &mut refused,
+                    )
+                }
+                Gathered::Oversize { header, .. } => refuse_oversize(header, &mut refused),
+{% if not events.stream.loses %}
+                // Every header states a frame and a slot holds a header, so
+                // the stream is never lost.
+                Gathered::Lost { .. } => {}
+{% elif events.stream.framer_judges and not events.stream.counts_frame %}
+                // The judgment's refusal is the one way a header is lost:
+                // judged again, for the refusal it hands on.
+                Gathered::Lost { header } => {
+                    if let Err(error) = judge_header(header) {
+                        refuse_lost(header, error, &mut refused)
+                    }
+                }
+{% else %}
+                Gathered::Lost { header } => refuse_lost(header, &mut refused),
+{% endif %}
+            },
+        );
+{% else %}
+        self.gather.datagrams(&lend, &mut self.driver, |datagram| match datagram {
+            Datagram::Frame { index, frame } => {
+                injected += deliver(
+                    frame,
+                    &mut |received: &{{ received_type }}, decoded: &{{ framer_ref }}| {
+                        inject(index, received, decoded)
+                    },
+                    &mut refused,
+                )
+            }
+            Datagram::Oversize { .. } => refused(&{{ owner }}Refusal {
+                path: {{ owner }}RefusalPath::{{ events.framer_path.variant }},
+                reason: {{ owner }}RefusalReason::Oversize,
+                offset: 0,
+                header: None,
+{% if events.loses_boundary %}
+                closes: false,
+{% endif %}
+            }),
+        });
+{% endif %}
+        injected
+    }
+
+    /// The last [`Self::pump_over`] stopped because the pool had no free
+    /// slot: what it did not read is still with the world, and the next
+    /// pump arms again.
+    pub fn is_starved(&self) -> bool {
+        self.gather.is_starved()
+    }
+
+    /// The instance receives no more over `pool`: the slot it holds for a
+    /// frame partly read returns to the pool. It is pumped no more after
+    /// this.
+    pub fn close_over<St: {{ rxm }}::SlotStore>(&mut self, pool: &{{ events.rx_pool.rust_type }}<St>) {
+        self.gather.close(&{{ owner }}RxLend(pool));
+    }
+{% endif %}
 {% endif %}
 {% if events.outbound %}
 
@@ -317,6 +469,10 @@ pub enum {{ pascal_name }}RefusalReason {
     /// The frame's header states a length past the slot the instance reads
     /// into, or the slot cannot hold a header (docs/adr/0111, amendment of
     /// 2026-12-07).
+{% if events.rx_pool and not events.stream %}
+    /// Or a datagram received over the receive pool is longer than a slot of
+    /// the pool (amendment of 2026-12-08).
+{% endif %}
     Oversize,
     /// No row's `when` holds for the frame.
     Unmatched,
@@ -714,6 +870,67 @@ impl<'p, St: {{ pool.rust_module }}::SlotStore> TxLend for {{ pascal_name }}Lend
     }
 }
 {% endif %}
+{% if events and events.rx_pool %}
+{% set rxp = events.rx_pool %}
+
+/// The receive pool `{{ rx_pool }}` as the instances of this link gather their
+/// frames in it (docs/adr/0111, D2 and D4, amendment of 2026-12-08): a pool
+/// that lends at run time, by its own operations, whatever storage it holds.
+/// A slot is armed at the pool's slot length and filled by the world's calls,
+/// and the two edges of the context that writes a receive slot,
+/// `dma_start_rx` and `rx_complete`, are run once its frame is whole.
+struct {{ pascal_name }}RxLend<'p, St: {{ rxp.rust_module }}::SlotStore>(&'p {{ rxp.rust_type }}<St>);
+
+impl<'p, St: {{ rxp.rust_module }}::SlotStore> RxLend for {{ pascal_name }}RxLend<'p, St> {
+    type Armed = {{ rxp.rust_module }}::Slot<{{ rxp.rust_module }}::DmaArmedRx, u64>;
+
+    fn arm(&self) -> Option<Self::Armed> {
+        self.0.link_arm_rx(self.0.slot_len()).ok()
+    }
+
+    fn room<'s>(&'s self, slot: &'s mut Self::Armed) -> &'s mut [u8] {
+        // SAFETY: the slot is armed at the pool's slot length and this handle,
+        // borrowed uniquely, is its only holder; no bus master was told of
+        // it, so its bytes are this borrow's alone.
+        unsafe { core::slice::from_raw_parts_mut(slot.dma_armed_rx_ptr(self.0), self.0.slot_len()) }
+    }
+
+    unsafe fn lend(&self, slot: Self::Armed) -> Option<({{ rxp.rust_module }}::SlotIndex, &[u8])> {
+        let number = slot.index().slot as usize;
+        // SAFETY: the transfer into this slot is the fills that wrote its
+        // frame, which are over.
+        unsafe { slot.dma_start_rx(self.0) };
+        // SAFETY: as above; the slot is the one just started.
+        let whole = unsafe { self.0.rx_complete(number) }?;
+        let index = match whole.lend(self.0, 1) {
+            Ok(index) => index,
+            Err(whole) => {
+                whole.pool_return(self.0);
+                return None;
+            }
+        };
+        let span = self.0.lent(index)?;
+        // SAFETY: the span is the lent slot's, which nothing writes while it
+        // is lent, and the caller reads it only until its release.
+        Some((index, unsafe { core::slice::from_raw_parts(span.ptr, span.len) }))
+    }
+
+    fn give_back(&self, slot: Self::Armed) {
+        let number = slot.index().slot as usize;
+        // SAFETY: no transfer into this slot is under way: nothing but this
+        // instance's fills writes it.
+        unsafe { slot.dma_start_rx(self.0) };
+        // SAFETY: as above; the slot is the one just started.
+        if let Some(whole) = unsafe { self.0.rx_complete(number) } {
+            whole.pool_return(self.0);
+        }
+    }
+
+    fn release(&self, index: {{ rxp.rust_module }}::SlotIndex) -> bool {
+        self.0.release(index)
+    }
+}
+{% endif %}
 
 /// Generated wrapper around a [`Driver`]: the body `T` of the seam `link_tx`
 /// over the world `W`, which is also the receive side.
@@ -732,6 +949,12 @@ pub struct {{ pascal_name }}<T: LinkTx<W>, W: LinkTxWorld + Link> {
     /// the slot holds, and whether the stream lost where its frames start.
     deframe: Deframe,
 {% endif %}
+{% if events and events.rx_pool %}
+    /// What the receive path over the receive pool keeps between two pumps:
+    /// the slot a frame is partly read into, and whether the last pump found
+    /// no free slot.
+    gather: Gather<{{ events.rx_pool.rust_module }}::Slot<{{ events.rx_pool.rust_module }}::DmaArmedRx, u64>>,
+{% endif %}
 }
 
 impl<T: LinkTx<W>, W: LinkTxWorld + Link> {{ pascal_name }}<T, W> {
@@ -743,6 +966,9 @@ impl<T: LinkTx<W>, W: LinkTxWorld + Link> {{ pascal_name }}<T, W> {
             driver,
 {% if events and events.stream %}
             deframe: Deframe::new(),
+{% endif %}
+{% if events and events.rx_pool %}
+            gather: Gather::new(),
 {% endif %}
         }
     }
@@ -842,6 +1068,12 @@ pub struct {{ pascal_name }}EstablishedSession<T: LinkTx<W>, W: LinkTxWorld + Li
     /// the slot holds, and whether the stream lost where its frames start.
     deframe: Deframe,
 {% endif %}
+{% if events and events.rx_pool %}
+    /// What the receive path over the receive pool keeps between two pumps:
+    /// the slot a frame is partly read into, and whether the last pump found
+    /// no free slot.
+    gather: Gather<{{ events.rx_pool.rust_module }}::Slot<{{ events.rx_pool.rust_module }}::DmaArmedRx, u64>>,
+{% endif %}
 }
 
 impl<T: LinkTx<W>, W: LinkTxWorld + Link> {{ pascal_name }}EstablishedSession<T, W> {
@@ -855,6 +1087,9 @@ impl<T: LinkTx<W>, W: LinkTxWorld + Link> {{ pascal_name }}EstablishedSession<T,
             driver,
 {% if events and events.stream %}
             deframe: Deframe::new(),
+{% endif %}
+{% if events and events.rx_pool %}
+            gather: Gather::new(),
 {% endif %}
         }
     }

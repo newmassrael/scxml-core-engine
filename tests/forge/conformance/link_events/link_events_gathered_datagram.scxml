@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A datagram link that receives into its receive pool (docs/adr/0111, D2 and
+  D4, amendment of 2026-12-08): the three bytes of link_events_frame.scxml,
+  with `<sce:rx-pool ref="link_events_rx_pool"/>`. Pumped over a pool of that
+  pool's lending type, the link asks the world below it for one datagram at a
+  time, which the world writes whole in a slot of the pool, and the datagram
+  is handed to the rows where it was written, with the index of its slot. A
+  frame of message id 0x02 raises parcel.hello, and every frame raises
+  parcel.any. A datagram longer than a slot of the pool is refused as
+  oversize, and nothing of it is handed on.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_gathered_datagram" version="1.0">
+  <sce:import as="link_events_frame" src="link_events_frame.scxml" kind="codec"/>
+  <sce:import as="link_events_rx_pool" src="link_events_rx_pool.scxml" kind="buffer-pool"/>
+  <sce:link-class>udp</sce:link-class>
+  <sce:framer ref="link_events_frame"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="1"/>
+  <sce:rx-pool ref="link_events_rx_pool"/>
+  <sce:events>
+    <sce:inbound event="parcel.hello" when="decoded.msg_id === 0x02"/>
+    <sce:inbound event="parcel.any"/>
+  </sce:events>
+</scxml>

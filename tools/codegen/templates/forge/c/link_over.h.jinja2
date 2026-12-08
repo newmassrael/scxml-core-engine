@@ -8,20 +8,36 @@
 /* Runtime: sce_forge_runtime_c (header-only INTERFACE library) */
 /* Do not edit — regenerate from the source SCXML file. */
 /*
- * The sends of the link `{{ name }}` into a slot of a pool of the transmit
- * pool's lending type, `{{ events.tx_pool.prefix }}_over_t`, over storage the
- * caller holds (docs/adr/0111 D4). A header of its own beside
- * `{{ snake_name }}.h`, so that only a program that lends includes the pool's
- * lending form: one that sends through the pool over the pool header's own
- * storage includes `{{ snake_name }}.h` alone, which includes
- * `{{ events.tx_pool.prefix }}.h` alone.
+ * What the link `{{ name }}` does over a pool that lends at run time, over
+ * storage the caller holds (docs/adr/0111 D4). A header of its own beside
+ * `{{ snake_name }}.h`, so that only a program that lends includes a pool's
+ * lending form.
+{% if events.tx_pool %}
+ *
+ * Its sends into a slot of a pool of the transmit pool's lending type,
+ * `{{ events.tx_pool.prefix }}_over_t`: a program that sends through the pool
+ * over the pool header's own storage includes `{{ snake_name }}.h` alone,
+ * which includes `{{ events.tx_pool.prefix }}.h` alone.
+{% endif %}
+{% if events.rx_pool %}
+ *
+ * Its receive path over a pool of the receive pool's lending type,
+ * `{{ events.rx_pool.prefix }}_over_t` (docs/adr/0111, D2 and D4, amendment
+ * of 2026-12-08): each frame is gathered in a slot of the pool, which the
+ * world below fills, and handed on with the slot's index.
+{% endif %}
  */
 
 #ifndef {{ over_guard }}
 #define {{ over_guard }}
 
 #include "{{ snake_name }}.h"
+{% if events.tx_pool %}
 {{ events.tx_pool.c_over_include }}
+{% endif %}
+{% if events.rx_pool and (not events.tx_pool or events.rx_pool.c_over_include != events.tx_pool.c_over_include) %}
+{{ events.rx_pool.c_over_include }}
+{% endif %}
 {% if events.batching %}
 #include "sce/forge/link_batch.h"
 {% endif %}
@@ -85,9 +101,257 @@ static inline {{ snake_name }}_send_result_t {{ prefix }}_over_send(
     return result;
 }
 {% endmacro %}
+{% macro over_pump(self_type, prefix, events, snake_name, upper_name, rp) %}
+
+/* The receive path over the link's receive pool (docs/adr/0111, D2 and D4,
+ * amendment of 2026-12-08): give the driver its tick of `deadline_us`, then
+ * gather what its world holds, each frame in a slot of `pool`. The world
+ * writes the bytes it is asked for where it is told (`fill`, called with the
+ * driver's `self`), so no byte of a frame is copied on its way to `inject`,
+ * which is handed each event as `{{ prefix }}_pump` hands it and, before it,
+ * the index of the slot the event's frame is in.
+{% if events.stream %}
+ *
+ * A frame whose header states a length past a slot of the pool is read past
+ * and refused as oversize{% if events.stream.loses %}, a header refused loses where frames start
+ * (`{{ prefix }}_is_lost`){% endif %}, and a frame partly read keeps its slot until
+ * the pump that ends it, or until `{{ prefix }}_close_over`. A pool whose
+ * slots cannot hold the header's {{ events.stream.header }} bytes is refused as oversize
+ * before any byte of the stream is read, and the stream keeps where its
+ * frames start.
+{% else %}
+ *
+ * A datagram longer than a slot of the pool is refused as oversize, and
+ * nothing of it is handed on.
+{% endif %}
+{% if events.blocks %}
+ *
+ * The path stops at an event `inject` answers false for
+ * (`<sce:backpressure>block</sce:backpressure>`, docs/adr/0111, D2): the
+ * frame waits in its slot, which the delivery keeps its hold of, what is
+ * behind it stays with the world, and the next pump goes on from that event
+ * before it gives the driver its tick or asks it for more.
+ * `{{ prefix }}_is_blocked` answers true meanwhile.
+{% endif %}
+ *
+ * A pump that finds no free slot stops and asks its world for nothing more:
+ * what it did not read stays with the world, the next pump arms again, and
+ * `{{ prefix }}_is_starved` answers true meanwhile. An instance is pumped
+ * this way or by `{{ prefix }}_pump` for its whole life, not by both.
+ * Returns how many events were injected. */
+static inline size_t {{ prefix }}_pump_over(
+    {{ self_type }} *self, {{ rp }}_over_t *pool, sce_forge_link_fill_fn fill, uint32_t deadline_us,
+    {{ snake_name }}_inject_over_fn inject, {{ snake_name }}_refused_fn refused, void *ctx) {
+    {{ snake_name }}_over_reading_t reading;
+{% if events.stream %}
+    sce_link_header_length_t length = {{ snake_name }}_frame_length();
+{% endif %}
+    reading.inject = inject;
+    reading.refused = refused;
+    reading.ctx = ctx;
+    reading.frame = sce_slot_index_none();
+    reading.injected = 0;
+{% if events.stream %}
+    if ({{ rp }}_over_slot_len(pool) < length.header) {
+        /* A slot that cannot hold a header holds no frame, so nothing of the
+         * stream is gathered into one. */
+        self->driver.ops->poll(self->driver.self, deadline_us);
+        {{ snake_name }}_refuse(refused, ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
+            {{ upper_name }}_REFUSAL_REASON_OVERSIZE, SCE_FORGE_CODEC_OK, 0u, NULL{% if events.stream.loses %}, false{% endif %});
+        return 0u;
+    }
+{% endif %}
+{% if events.blocks %}
+    if (!sce_link_gather_resume(&self->gather, {{ snake_name }}_rx_pool_ops(), pool, {{ snake_name }}_over_gathered,
+            &reading)) {
+        return reading.injected;
+    }
+{% endif %}
+    self->driver.ops->poll(self->driver.self, deadline_us);
+{% if events.stream %}
+    sce_link_gather_stream(&self->gather, &self->deframe, &length, {{ snake_name }}_rx_pool_ops(), pool, fill,
+        self->driver.self, {{ (snake_name ~ "_header_ok") if events.stream.framer_judges else "NULL" }}, {{ snake_name }}_over_gathered, &reading);
+{% else %}
+    sce_link_gather_datagrams(&self->gather, {{ snake_name }}_rx_pool_ops(), pool, fill, self->driver.self,
+        {{ snake_name }}_over_gathered, &reading);
+{% endif %}
+    return reading.injected;
+}
+
+/* The last `{{ prefix }}_pump_over` stopped because the pool had no free
+ * slot: what it did not read is still with the world, and the next pump
+ * arms again. */
+static inline bool {{ prefix }}_is_starved(const {{ self_type }} *self) {
+    return sce_link_gather_is_starved(&self->gather);
+}
+
+/* The instance receives no more over `pool`: the slot it holds for a frame
+ * partly read returns to the pool{% if events.blocks %}, and the hold of a frame its delivery
+ * stopped at is released{% endif %}. It is pumped no more after this. */
+static inline void {{ prefix }}_close_over({{ self_type }} *self, {{ rp }}_over_t *pool) {
+    sce_link_gather_close(&self->gather, {{ snake_name }}_rx_pool_ops(), pool);
+}
+{% endmacro %}
+{% if events.tx_pool %}
 {{ over_sends(snake_name ~ "_link_t", snake_name ~ "_link", events, snake_name, upper_name) }}
 {% if is_listener_with_sibling %}
 {{ over_sends(snake_name ~ "_established_session_t", snake_name ~ "_established_session", events, snake_name, upper_name) }}
+{% endif %}
+{% endif %}
+{% if events.rx_pool %}
+{% set rp = events.rx_pool.prefix %}
+
+/* ── The receive path over the receive pool (docs/adr/0111, D2 and D4,
+ *    amendment of 2026-12-08) ─────────────────────────────────────────
+ *
+ * The instances of `{{ name }}` gather their frames in slots of a pool of the
+ * receive pool's lending type, `{{ rp }}_over_t`, through the runtime's
+ * reader (sce/forge/link_gather.h): the table of the pool's operations below
+ * is the reader's way to it. A slot is armed at the pool's slot length and
+ * filled by the world's calls, and the two edges of the context that writes a
+ * receive slot, `dma_start_rx` and `rx_complete`, are run once its frame is
+ * whole. */
+
+static inline bool {{ snake_name }}_rx_arm(void *pool, sce_slot_handle_t *slot) {
+    {{ rp }}_over_t *over = ({{ rp }}_over_t *)pool;
+    *slot = {{ rp }}_over_link_arm_rx(over, {{ rp }}_over_slot_len(over));
+    return slot->state != SCE_SLOT_INVALID;
+}
+
+static inline uint8_t *{{ snake_name }}_rx_room(void *pool, sce_slot_handle_t *slot, size_t *len) {
+    {{ rp }}_over_t *over = ({{ rp }}_over_t *)pool;
+    uint8_t *room = {{ rp }}_over_dma_armed_rx_ptr(over, slot);
+    if (room != NULL) {
+        *len = {{ rp }}_over_slot_len(over);
+    }
+    return room;
+}
+
+/* The transfer into the slot is the fills that wrote its frame, which are
+ * over: start and complete it, and lend the slot with the delivery's hold. */
+static inline const uint8_t *{{ snake_name }}_rx_lend(void *pool, sce_slot_handle_t *slot, sce_slot_index_t *index) {
+    {{ rp }}_over_t *over = ({{ rp }}_over_t *)pool;
+    size_t idx = slot->idx;
+    sce_slot_handle_t whole;
+    if (!{{ rp }}_over_dma_start_rx(over, slot)) {
+        return NULL;
+    }
+    whole = {{ rp }}_over_rx_complete(over, idx);
+    if (whole.state == SCE_SLOT_INVALID) {
+        return NULL;
+    }
+    *index = {{ rp }}_over_lend(over, &whole, 1u);
+    if (whole.state != SCE_SLOT_INVALID) {
+        (void){{ rp }}_over_pool_return(over, &whole);
+        return NULL;
+    }
+    return {{ rp }}_over_lent(over, *index).ptr;
+}
+
+/* No transfer into the slot is under way, since nothing but this instance's
+ * fills writes it: start and complete it, and return it. */
+static inline void {{ snake_name }}_rx_give_back(void *pool, sce_slot_handle_t *slot) {
+    {{ rp }}_over_t *over = ({{ rp }}_over_t *)pool;
+    size_t idx = slot->idx;
+    sce_slot_handle_t whole;
+    if (!{{ rp }}_over_dma_start_rx(over, slot)) {
+        return;
+    }
+    whole = {{ rp }}_over_rx_complete(over, idx);
+    if (whole.state != SCE_SLOT_INVALID) {
+        (void){{ rp }}_over_pool_return(over, &whole);
+    }
+}
+
+static inline bool {{ snake_name }}_rx_release(void *pool, sce_slot_index_t index) {
+    return {{ rp }}_over_release(({{ rp }}_over_t *)pool, index);
+}
+
+/* The receive pool `{{ rp }}` as the instances of this link gather their
+ * frames in it (docs/adr/0111, D4), by the pool's own lending operations. */
+static inline const sce_link_rx_pool_ops_t *{{ snake_name }}_rx_pool_ops(void) {
+    static const sce_link_rx_pool_ops_t ops = {
+        {{ snake_name }}_rx_arm, {{ snake_name }}_rx_room, {{ snake_name }}_rx_lend,
+        {{ snake_name }}_rx_give_back, {{ snake_name }}_rx_release};
+    return &ops;
+}
+
+{% if events.blocks %}
+/* Where the receive path over a pool injects an event: what
+ * `{{ snake_name }}_inject_fn` is handed and, before it, `frame`, the index of
+ * the slot the event's frame is in. The delivery holds that slot until the
+ * frame's last event or refusal was handed on; an event that outlives the
+ * call takes a hold of its own (`{{ rp }}_over_hold`), and the slot returns
+ * to the pool at the release that leaves none. Answers whether the consumer
+ * took the event (`<sce:backpressure>block</sce:backpressure>`,
+ * docs/adr/0111, D2): at false the path stops, the delivery keeps its hold of
+ * the slot, where the frame waits, and the next pump hands the same event on
+ * again before it reads anything more. */
+typedef bool (*{{ snake_name }}_inject_over_fn)(void *ctx, sce_slot_index_t frame,
+    const {{ snake_name }}_received_t *received, const {{ events.framer_type }} *decoded);
+{% else %}
+/* Where the receive path over a pool injects an event: what
+ * `{{ snake_name }}_inject_fn` is handed and, before it, `frame`, the index of
+ * the slot the event's frame is in. The delivery holds that slot until the
+ * frame's last event or refusal was handed on; an event that outlives the
+ * call takes a hold of its own (`{{ rp }}_over_hold`), and the slot returns
+ * to the pool at the release that leaves none. */
+typedef void (*{{ snake_name }}_inject_over_fn)(void *ctx, sce_slot_index_t frame,
+    const {{ snake_name }}_received_t *received, const {{ events.framer_type }} *decoded);
+{% endif %}
+
+/* What one pump over a pool hands each frame it gathers: the caller's
+ * callbacks, the slot of the frame being delivered, and the events
+ * injected. */
+typedef struct {
+    {{ snake_name }}_inject_over_fn inject;
+    {{ snake_name }}_refused_fn refused;
+    void *ctx;
+    sce_slot_index_t frame;
+    size_t injected;
+} {{ snake_name }}_over_reading_t;
+
+static inline {{ "bool" if events.blocks else "void" }} {{ snake_name }}_over_inject(void *ctx, const {{ snake_name }}_received_t *received,
+    const {{ events.framer_type }} *decoded) {
+    {{ snake_name }}_over_reading_t *reading = ({{ snake_name }}_over_reading_t *)ctx;
+    {{ "return " if events.blocks else "" }}reading->inject(reading->ctx, reading->frame, received, decoded);
+}
+
+static inline void {{ snake_name }}_over_refused(void *ctx, const {{ snake_name }}_refusal_t *refusal) {
+    {{ snake_name }}_over_reading_t *reading = ({{ snake_name }}_over_reading_t *)ctx;
+    reading->refused(reading->ctx, refusal);
+}
+
+/* What the runtime's reader gathered: a whole frame goes to the rows with
+ * its slot's index; a frame longer than a slot of the pool is refused as
+ * oversize, the instance staying open{% if events.stream and events.stream.loses %}; a header refused loses where the
+ * stream's frames start, and its refusal closes the instance{% endif %}. */
+static inline bool {{ snake_name }}_over_gathered(void *ctx, const sce_link_gathered_t *gathered) {
+    {{ snake_name }}_over_reading_t *reading = ({{ snake_name }}_over_reading_t *)ctx;
+    if (gathered->kind == SCE_LINK_GATHERED_FRAME) {
+        reading->frame = gathered->index;
+{% if events.blocks %}
+        return {{ snake_name }}_deliver(gathered->bytes, gathered->len, {{ snake_name }}_over_inject,
+            {{ snake_name }}_over_refused, reading, gathered->done, &reading->injected);
+{% else %}
+        reading->injected += {{ snake_name }}_deliver(gathered->bytes, gathered->len, {{ snake_name }}_over_inject,
+            {{ snake_name }}_over_refused, reading);
+        return true;
+{% endif %}
+    }
+{% if events.stream %}
+    {{ snake_name }}_refuse_header(reading->refused, reading->ctx, gathered->bytes, gathered->len{% if events.stream.loses %},
+        gathered->kind == SCE_LINK_GATHERED_LOST{% endif %});
+{% else %}
+    {{ snake_name }}_refuse(reading->refused, reading->ctx, {{ upper_name }}_REFUSAL_PATH_{{ events.framer_path.constant }},
+        {{ upper_name }}_REFUSAL_REASON_OVERSIZE, SCE_FORGE_CODEC_OK, 0u, NULL{% if events.loses_boundary %}, false{% endif %});
+{% endif %}
+    return true;
+}
+{{ over_pump(snake_name ~ "_link_t", snake_name ~ "_link", events, snake_name, upper_name, rp) }}
+{% if is_listener_with_sibling %}
+{{ over_pump(snake_name ~ "_established_session_t", snake_name ~ "_established_session", events, snake_name, upper_name, rp) }}
+{% endif %}
 {% endif %}
 {% if events.batching %}
 {% set batching = events.batching %}
