@@ -180,13 +180,22 @@ fn compact(source: &str) -> String {
 /// Rust takes the caller's destination as the buffer itself, a parameter of
 /// its name, empties it where the body declares it, appends a text by
 /// `try_push_str` and a proved code point by `try_push_char` with the fallback the
-/// proof leaves unreached, and answers that the text was written.
+/// proof leaves unreached, and answers that the text was written. The body is
+/// `key_of_into`, written against a part of a text its caller holds, and
+/// `key_of` is that function over the whole of the caller's text
+/// (docs/adr/0210, D8).
 #[test]
 fn rust_builds_the_text_in_the_callers_destination() {
     let source = rust_unit("key_of", &key_of());
     let code = compact(&source);
     for held in [
         "out:&mut::sce_portable_bytes::SceString<8,SceStorage>)->Result<(),CapacityExceeded>",
+        "pubfnkey_of<SceStorage:::sce_portable_bytes::ListStorage>(b:u8,out:\
+         &mut::sce_portable_bytes::SceString<8,SceStorage>)->Result<(),CapacityExceeded>\
+         {key_of_into(b,&mutout.destination())}",
+        "pubfnkey_of_into<SceStorage:::sce_portable_bytes::ListStorage,constSCE_ROOM:usize>(\
+         b:u8,out:&mut::sce_portable_bytes::TextDestination<'_,SCE_ROOM,SceStorage>)\
+         ->Result<(),CapacityExceeded>{",
         "out.clear();",
         "out.try_push_str(&(\"K-\"))?;",
         "out.try_push_char(char::from_u32(",

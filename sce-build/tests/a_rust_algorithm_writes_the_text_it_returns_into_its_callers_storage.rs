@@ -11,6 +11,13 @@
 //! the bound with the destination as it was. It returned a `String` before, a
 //! heap value no algorithm may hold on the no-alloc profile.
 //!
+//! The algorithm is two functions (docs/adr/0210, D8): `<symbol>_into` holds
+//! the body and writes a part of a text its caller holds, and `<symbol>`,
+//! the signature above, is `<symbol>_into` over the whole of the caller's
+//! text. A caller that hands `<symbol>_into` the room a text has left has the
+//! text written after what it held, bounded by the smaller of the room and the
+//! bound the caller states.
+//!
 //! No algorithm's body hands such an algorithm a destination yet, so another
 //! algorithm's call of one is refused by name on Rust.
 
@@ -142,8 +149,76 @@ fn a_may_fail_rust_algorithm_answers_its_error_once() {
     );
 }
 
+/// The public function a unit declares first: the algorithm's own name.
+fn function_of(source: &str) -> String {
+    source
+        .lines()
+        .find_map(|line| line.trim_start().strip_prefix("pub fn "))
+        .and_then(|rest| rest.split(['<', '(']).next())
+        .expect("the generated Rust declares a public function")
+        .to_string()
+}
+
+/// docs/adr/0210, D8: the function of the algorithm's name is one call of
+/// `<symbol>_into` over the whole of the caller's text, each parameter handed
+/// on by name, and `<symbol>_into` holds the body, written once, against a
+/// part of a text of any bound in the same storage.
+#[test]
+fn a_rust_algorithm_that_returns_a_text_is_its_body_over_the_whole_destination() {
+    let source = rust_of(LABEL_OF);
+    let function = function_of(&source);
+    let code = compact(&source);
+    let storage = "SceStorage:::sce_portable_bytes::ListStorage";
+    for held in [
+        format!(
+            "pubfn{function}<{storage}>(n:u8,sce_text_out:\
+             &mut::sce_portable_bytes::SceString<16,SceStorage>)\
+             ->Result<(),CapacityExceeded>{{{function}_into(n,&mutsce_text_out.destination())}}"
+        ),
+        format!(
+            "pubfn{function}_into<{storage},constSCE_ROOM:usize>(n:u8,sce_text_out:\
+             &mut::sce_portable_bytes::TextDestination<'_,SCE_ROOM,SceStorage>)\
+             ->Result<(),CapacityExceeded>{{"
+        ),
+    ] {
+        assert!(
+            code.contains(&held),
+            "no `{held}` in the algorithm:\n{source}"
+        );
+    }
+    assert_eq!(
+        code.matches("sce_text_out.assign_str(").count(),
+        2,
+        "the body is written once, one write for each return:\n{source}"
+    );
+}
+
+/// A `may-fail` algorithm's two functions answer the same error.
+#[test]
+fn a_may_fail_rust_algorithms_body_answers_the_error_its_function_does() {
+    let source = rust_of(CHECKED_LABEL_OF);
+    let function = function_of(&source);
+    let code = compact(&source);
+    let held = format!(
+        "pubfn{function}_into<SceStorage:::sce_portable_bytes::ListStorage,constSCE_ROOM:usize>(\
+         n:u8,sce_text_out:&mut::sce_portable_bytes::TextDestination<'_,SCE_ROOM,SceStorage>)\
+         ->Result<(),sce_forge_runtime::algorithm::AlgorithmError>{{"
+    );
+    assert!(
+        code.contains(&held),
+        "no `{held}` in the algorithm:\n{source}"
+    );
+}
+
 /// What the program prints for the two calls.
 const EXPECTED_RUN: &str = "some none";
+
+/// What the program of
+/// [`the_body_writes_the_room_a_text_has_left_within_the_smaller_bound`]
+/// prints: the whole destination replaced, the room of a text written after
+/// what it held, and a text refused by a room and by a stated bound of less
+/// than it, each with what the text held left as it was.
+const EXPECTED_ROOM_RUN: &str = "some n=some true n= true n=";
 
 /// The algorithm is compiled and run: a caller holds the destination, in
 /// storage of its own choosing, and reads the text the call wrote there.
@@ -153,12 +228,7 @@ fn the_text_a_rust_algorithm_writes_is_the_one_it_returns() {
         return;
     }
     let source = rust_of(LABEL_OF);
-    let function = source
-        .lines()
-        .find_map(|line| line.trim_start().strip_prefix("pub fn "))
-        .and_then(|rest| rest.split(['<', '(']).next())
-        .expect("the generated Rust declares a public function")
-        .to_string();
+    let function = function_of(&source);
     let dir = scratch("rs");
     std::fs::write(
         dir.join("main.rs"),
@@ -186,6 +256,57 @@ fn the_text_a_rust_algorithm_writes_is_the_one_it_returns() {
     assert_eq!(
         printed, EXPECTED_RUN,
         "the text written is the one returned"
+    );
+}
+
+/// docs/adr/0210, D8: `<symbol>_into` is compiled and run. Over the whole of a
+/// text it replaces what the text held, as `<symbol>` does; over the room a
+/// text has left it writes after what the text held; and it is refused, the
+/// text as it was, where the room is less than the text it writes and where
+/// the bound its caller states is.
+#[test]
+fn the_body_writes_the_room_a_text_has_left_within_the_smaller_bound() {
+    if !tool_present("rustc", "--version") {
+        return;
+    }
+    let source = rust_of(LABEL_OF);
+    let function = function_of(&source);
+    let dir = scratch("room");
+    std::fs::write(
+        dir.join("main.rs"),
+        format!(
+            "mod probe {{\n{source}\n}}\n\
+             use ::sce_portable_bytes::{{Inline, SceString}};\n\
+             fn main() {{\n\
+             \x20   let mut whole = SceString::<16, Inline>::from_text(\"held\").expect(\"fits\");\n\
+             \x20   probe::{function}(1, &mut whole).expect(\"the text fits its bound\");\n\
+             \x20   let mut tailed = SceString::<16, Inline>::from_text(\"n=\").expect(\"fits\");\n\
+             \x20   probe::{function}_into(1, &mut tailed.tail(16)).expect(\"the text fits the room\");\n\
+             \x20   let mut short = SceString::<5, Inline>::from_text(\"n=\").expect(\"fits\");\n\
+             \x20   let short_refused = probe::{function}_into(0, &mut short.tail(16)).is_err();\n\
+             \x20   let mut cut = SceString::<16, Inline>::from_text(\"n=\").expect(\"fits\");\n\
+             \x20   let cut_refused = probe::{function}_into(0, &mut cut.tail(3)).is_err();\n\
+             \x20   println!(\n\
+             \x20       \"{{}} {{}} {{}} {{}} {{}} {{}}\",\n\
+             \x20       whole, tailed, short_refused, short, cut_refused, cut\n\
+             \x20   );\n\
+             }}\n"
+        ),
+    )
+    .expect("write the program");
+    let mut compile = Command::new("rustc");
+    compile
+        .args(["--edition", "2021", "main.rs", "-o", "probe"])
+        .args(common::rust_runtime::rustc_flags(&dir.join("runtime")))
+        .current_dir(&dir);
+    run(compile, "rustc");
+    let mut probe = Command::new(dir.join("probe"));
+    probe.current_dir(&dir);
+    let printed = run(probe, "the compiled Rust probe");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        printed, EXPECTED_ROOM_RUN,
+        "the body writes the part of the text it is handed, and no more"
     );
 }
 

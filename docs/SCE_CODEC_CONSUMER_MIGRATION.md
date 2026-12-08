@@ -5972,3 +5972,30 @@ of its walks do not change.
 - **`sce_map_assign` takes each entry after the one before it and calls no comparison.** For a map of the put order
   that is what it did. A host that calls it by hand keeps to what the build holds a document to: the two maps are of
   one order.
+
+## A Rust algorithm that returns a text or a byte string is `<symbol>` over `<symbol>_into` (ADR 0210, D8)
+
+Landing: the commits that add this section. One committed unit changes, the golden
+`tests/forge/expected/algorithm_cobs_encode.rs`. Nothing a consumer calls is renamed or removed, and what a call
+writes is as it was.
+
+- **The generated unit declares a second public function.** A Rust algorithm that returns `bytes[M]` or
+  `string[M]` keeps `pub fn f<SceStorage: ListStorage>(args…, out: &mut SceBytes<M, SceStorage>) -> Result<(),
+  CapacityExceeded>` (`&mut SceString<M, SceStorage>` for a text), and that function is now one call of
+  `pub fn f_into<SceStorage: ListStorage, const SCE_ROOM: usize>(args…, out: &mut Destination<'_, u8, SCE_ROOM,
+  SceStorage>)` (`&mut TextDestination<'_, SCE_ROOM, SceStorage>` for a text) over the whole of the caller's
+  value, `&mut out.destination()`. The body is in `f_into`. A consumer that declares a name of its own in the
+  generated module under `f_into` renames it.
+- **A host that wants the value after what a buffer already holds calls `f_into` with the room the buffer has
+  left**: `f_into(args, &mut buffer.tail(M))?`, with `buffer` an `SceBytes<N, S>` (or an `SceString<N, S>` for a
+  text, or `buffer.text_tail(M)` for a text's UTF-8 bytes after the bytes of a byte string). The value follows
+  what the buffer held, and is refused, with what it wrote not to be read, past the smaller of `M` and the room.
+  This is what an algorithm's `<sce:append>` of such a call is lowered to.
+- **`sce_portable_bytes` gains `Destination` and `TextDestination`**, with `BoundedList::destination`,
+  `BoundedList::tail`, `BoundedList::<u8, …>::text_tail`, `SceString::destination` and `SceString::tail`. They
+  hold no storage of their own and write through the list's own operations, in `Inline` and in `Heap`, with and
+  without the `alloc` feature. A
+  consumer type that derefs to an `SceBytes` or an `SceString` and declares a method named `destination`,
+  `tail` or `text_tail` keeps calling its own.
+- A list an algorithm returns is written as before, into the caller's `&mut BoundedList<T, N, SceStorage>` by one
+  function.

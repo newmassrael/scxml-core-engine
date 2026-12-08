@@ -12,9 +12,17 @@
 use sce_portable_bytes::{SceBytes, CapacityExceeded};
 
 #[allow(clippy::all)]
-#[allow(unused_assignments)]
 #[inline]
 pub fn algorithm_cobs_encode<SceStorage: ::sce_portable_bytes::ListStorage>(data: &[u8], out: &mut SceBytes<32, SceStorage>) -> Result<(), CapacityExceeded> {
+    algorithm_cobs_encode_into(data, &mut out.destination())
+}
+
+/// The body of [`algorithm_cobs_encode`], which writes the value it returns into
+/// the part of a collection its caller hands it (docs/adr/0210, D8).
+#[allow(clippy::all)]
+#[allow(unused_assignments)]
+#[inline]
+pub fn algorithm_cobs_encode_into<SceStorage: ::sce_portable_bytes::ListStorage, const SCE_ROOM: usize>(data: &[u8], out: &mut ::sce_portable_bytes::Destination<'_, u8, SCE_ROOM, SceStorage>) -> Result<(), CapacityExceeded> {
     let n: u32 = data.len() as u32;
     out.clear();
     out.reserve(32);

@@ -48,12 +48,34 @@ pub const SCE_DOCUMENT_DIGEST: u64 = {{ document_digest }};
    the caller is inlined is the compiler's own judgement.
    Whether a function is a leaf is read from its document and its imports
    alone, never from which documents call it: a unit is written with the same
-   bytes in every set that generates it. #}
-{{ consts_prelude }}#[allow(clippy::all)]
+   bytes in every set that generates it.
+   An algorithm that returns a text or a byte string is two functions
+   (docs/adr/0210, D8), printed where the generator hands `into_symbol`. The
+   first keeps the name and the signature a host, a statechart and every
+   caller outside an algorithm's body calls, the caller's whole byte string or
+   text, and is the second over the whole of it. The second holds the body,
+   written against a part of a collection its caller holds: the whole of it,
+   or the room an `<sce:append>` of the call has left. The first is one call
+   and is always hinted inline; the second carries the hint of a leaf. #}
+{{ consts_prelude }}{% if into_symbol %}
+#[allow(clippy::all)]
+#[inline]
+pub fn {{ primary_symbol }}{{ generics }}({{ params_str }}) -> {{ return_type }} {
+    {{ into_symbol }}({{ into_args }})
+}
+
+/// The body of [`{{ primary_symbol }}`], which writes the value it returns into
+/// the part of a collection its caller hands it (docs/adr/0210, D8).
+{% endif %}
+#[allow(clippy::all)]
 #[allow(unused_assignments)]
 {% if inline_hint %}
 #[inline]
 {% endif %}
+{% if into_symbol %}
+pub fn {{ into_symbol }}{{ into_generics }}({{ into_params }}) -> {{ return_type }} {
+{% else %}
 pub fn {{ primary_symbol }}{{ generics }}({{ params_str }}){% if has_return %} -> {{ return_type }}{% endif %} {
+{% endif %}
 {{ body }}
 }

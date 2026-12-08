@@ -53649,6 +53649,90 @@ struct ReturnChannel<'a> {
 /// ([`rust_local_spelling`]).
 const RUST_TEXT_DESTINATION: &str = "sce_text_out";
 
+/// The const parameter a Rust algorithm's `_into` function names the bound of
+/// the collection its destination is a part of by (docs/adr/0210, D8), which a
+/// call infers from the buffer whose room it is handed.
+const RUST_DESTINATION_ROOM: &str = "SCE_ROOM";
+
+/// The symbol of the function that holds the body of the Rust algorithm
+/// `symbol`, one that returns a text or a byte string (docs/adr/0210, D8);
+/// `symbol` is bare, as the algorithm's own unit declares it, or qualified by
+/// its module, as a caller names it.
+fn rust_algorithm_into_symbol(symbol: &str) -> String {
+    format!("{symbol}_into")
+}
+
+/// The name of a Rust parameter spelled `name: type`, as every site that
+/// spells one for an algorithm writes it ([`LangCtx::place_param`]).
+fn rust_parameter_name(parameter: &str) -> &str {
+    parameter
+        .split_once(':')
+        .map_or(parameter, |(name, _)| name)
+        .trim()
+}
+
+/// What a Rust algorithm that returns a text or a byte string writes it into
+/// (docs/adr/0210, D8). The algorithm is two functions: `<symbol>_into` holds
+/// the body and writes a part of a collection its caller holds, the whole of
+/// it or the room it has left, and `<symbol>`, whose signature is the one of
+/// docs/adr/0184, D1, is `<symbol>_into` over the whole of the caller's byte
+/// string or text.
+struct RustValueDestination {
+    /// The parameters before the destination, as both signatures spell them.
+    leading: String,
+    /// The name the body writes the destination by.
+    local: String,
+    /// Whether the value is a text, written into a `TextDestination`; a byte
+    /// string is written into a `Destination` of bytes.
+    text: bool,
+}
+
+impl RustValueDestination {
+    /// The parameters of `<symbol>_into`: the leading ones, then the part of
+    /// the caller's collection the body writes.
+    fn into_params(&self) -> String {
+        let storage = crate::forge::composed_lowering::RUST_STORAGE;
+        let held = if self.text {
+            format!("::sce_portable_bytes::TextDestination<'_, {RUST_DESTINATION_ROOM}, {storage}>")
+        } else {
+            format!("::sce_portable_bytes::Destination<'_, u8, {RUST_DESTINATION_ROOM}, {storage}>")
+        };
+        let parameter = format!("{}: &mut {held}", self.local);
+        if self.leading.is_empty() {
+            parameter
+        } else {
+            format!("{}, {parameter}", self.leading)
+        }
+    }
+
+    /// The generics of `<symbol>_into`: those of `<symbol>`, `generics`
+    /// (`<...>` or empty), and the bound of the collection it writes a part of.
+    fn into_generics(generics: &str) -> String {
+        let room = format!("const {RUST_DESTINATION_ROOM}: usize");
+        match generics
+            .strip_prefix('<')
+            .and_then(|inner| inner.strip_suffix('>'))
+        {
+            Some(inner) => format!("<{inner}, {room}>"),
+            None => format!("<{room}>"),
+        }
+    }
+
+    /// The arguments `<symbol>` hands `<symbol>_into`: each of its own
+    /// `parameters` before the destination by name, in order, then the whole
+    /// of the destination, emptied by nothing but the body.
+    fn whole_args<'p>(&self, parameters: impl Iterator<Item = &'p String>) -> String {
+        parameters
+            .map(|parameter| rust_parameter_name(parameter).to_string())
+            .chain(std::iter::once(format!(
+                "&mut {}.destination()",
+                self.local
+            )))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
 /// The declaration of the byte buffer `local` of capacity `cap` (SCE_FORGE.md
 /// §4.12), as each backend holds one: in the caller's destination on Rust and
 /// C11, emptied where it is declared (docs/adr/0082), and in a growable local
@@ -55917,6 +56001,10 @@ fn render_algorithm(
     // output's bound is then the caller's storage and never a frame of this
     // function, so no bound is refused here.
     let mut destination_buffer: Option<String> = None;
+    // docs/adr/0210, D8: the destination of a Rust algorithm that returns a
+    // text or a byte string, which its body is written against as a part of a
+    // collection its caller holds; none for any other algorithm.
+    let mut rust_value_destination: Option<RustValueDestination> = None;
     if let (Language::Rust | Language::C11, Some(returned)) = (lang, declared_return) {
         if returned.is_append_buffer() {
             let (name, buffer) = append_buffers
@@ -55953,6 +56041,13 @@ fn render_algorithm(
                 parameter
             };
             destination_buffer = Some(name.clone());
+            if lang == Language::Rust && return_list.is_none() {
+                rust_value_destination = Some(RustValueDestination {
+                    leading: params_str.clone(),
+                    local,
+                    text: false,
+                });
+            }
             params_str = if params_str.is_empty() {
                 parameter
             } else {
@@ -56006,6 +56101,13 @@ fn render_algorithm(
         ) => None,
     };
     if let Some(parameter) = text_destination {
+        if let (Language::Rust, Some((name, _))) = (lang, &text_buffer) {
+            rust_value_destination = Some(RustValueDestination {
+                leading: params_str.clone(),
+                local: l.local_id(name),
+                text: true,
+            });
+        }
         params_str = if params_str.is_empty() {
             parameter
         } else {
@@ -56032,6 +56134,11 @@ fn render_algorithm(
                 "{RUST_TEXT_DESTINATION}: &mut ::sce_portable_bytes::SceString<{bound}, {}>",
                 crate::forge::composed_lowering::RUST_STORAGE
             );
+            rust_value_destination = Some(RustValueDestination {
+                leading: params_str.clone(),
+                local: RUST_TEXT_DESTINATION.to_string(),
+                text: true,
+            });
             params_str = if params_str.is_empty() {
                 parameter
             } else {
@@ -56578,6 +56685,12 @@ fn render_algorithm(
     // W1 symbol-name SSOT: the function declaration reads `primary_symbol`
     // instead of selecting a casing per backend. The module identity vars
     // (`namespace` / `package`) come from `base_context` and are unaffected.
+    if rust_value_destination.is_some() {
+        ctx.insert(
+            "into_symbol".into(),
+            rust_algorithm_into_symbol(&primary_symbol).into(),
+        );
+    }
     ctx.insert("primary_symbol".into(), primary_symbol.into());
     // A leaf, a function that calls no algorithm or other function a document
     // generates, is hinted inline in Rust (SCE_FORGE.md §4.12). A body whose
@@ -56613,6 +56726,28 @@ fn render_algorithm(
     } else {
         (generics, body)
     };
+    // docs/adr/0210, D8: a Rust algorithm that returns a text or a byte string
+    // is `<symbol>` over `<symbol>_into`, which holds the body; the template
+    // prints the two where it is handed the second's name (`into_symbol`,
+    // above).
+    if let Some(destination) = &rust_value_destination {
+        ctx.insert(
+            "into_generics".into(),
+            RustValueDestination::into_generics(&generics).into(),
+        );
+        ctx.insert("into_params".into(), destination.into_params().into());
+        ctx.insert(
+            "into_args".into(),
+            destination
+                .whole_args(
+                    declared_params
+                        .iter()
+                        .chain(bc_import_params.iter())
+                        .chain(map_params.iter()),
+                )
+                .into(),
+        );
+    }
     ctx.insert("generics".into(), generics.into());
     ctx.insert("params_str".into(), params_str.into());
     ctx.insert("return_type".into(), return_type.into());
