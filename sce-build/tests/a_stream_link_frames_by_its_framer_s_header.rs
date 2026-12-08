@@ -194,6 +194,34 @@ fn a_closed_enum_in_the_header_can_refuse_it() {
     assert!(!open.loses_boundary());
 }
 
+/// A field that states the one value every frame holds (`sce:fixed`,
+/// docs/adr/0100, section 3) refuses any other, so the framer's decode can
+/// refuse a header by it though the field is a number, and the judge names
+/// the field. Red if `read_is_total` holds a fixed number total.
+#[test]
+fn a_fixed_field_in_the_header_can_refuse_it() {
+    let plain = r#"<data id="msg_id" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>"#;
+    let text = read("link_events_frame.scxml");
+    assert!(text.contains(plain), "the framer's first field is {plain}");
+    let fixed = text.replace(
+        plain,
+        r#"<data id="msg_id" sce:type="uint8" sce:byte="0" sce:bit-size="8" sce:fixed="0x5A"/>"#,
+    );
+    let frame = frame_length(&codec(&fixed), &following("payload_len"), &[])
+        .expect("the framer's header states the length");
+    assert_eq!(
+        frame.judge,
+        HeaderJudge::Refusing {
+            field: "msg_id".to_string()
+        }
+    );
+    assert!(frame.framer_refuses_header());
+    assert!(
+        frame.loses_boundary(),
+        "a header that holds another value loses the boundary"
+    );
+}
+
 /// The framer the judged link reads is a codec a build generates on its own,
 /// as the conformance drivers do, and one document declares a name once: the
 /// alias its enum is imported under is not the name of the field that holds
