@@ -7,10 +7,10 @@
 (*                                                                         *)
 (* An effect is the datamodel after the block, the events it raises and   *)
 (* sends to the external queue, its timers (each a send with a delay, to   *)
-(* the external queue or to the internal one, with the id it is made under *)
-(* or none and the delay as the text every lane reads, or the cancel of    *)
-(* every pending send of an id), and the calls of the host it makes, each  *)
-(* in the order made,                                                      *)
+(* the external queue, to the internal one or out of the session, with the *)
+(* id it is made under or none and the delay as the text every lane reads, *)
+(* or the cancel of every pending send of an id), and the calls of the     *)
+(* host it makes and the sends out of the session, each in the order made, *)
 (* whether a failure ended it, and whether it computed Beyond              *)
 (* (Checked.tla), which withholds the step that runs it. An effect carries *)
 (* the datamodel, never a list of writes, whose places would mix types.    *)
@@ -42,21 +42,27 @@ CONSTANTS
 
 (*
   A timer of a block: a send with a delay to the session's own external
-  queue (Delay) or to its internal queue (DelayInternal), its event, the id
-  it is made under (sendid, or the one generated for it) or none, and its
-  delay, the text of a CSS2 time every lane reads (Values.tla's
+  queue (Delay), to its internal queue (DelayInternal) or out of the
+  session (DelayOut, the output it tells when due, a call of the
+  document's, beside the event it carries; docs/adr/0214, D2), its event,
+  the id it is made under (sendid, or the one generated for it) or none,
+  and its delay, the text of a CSS2 time every lane reads (Values.tla's
   IsDuration); or the cancel of every pending send of an id. A send
   pending: its event and id, with the mark that tells it apart from every
   other send pending (Timed), whether it comes due onto the internal queue,
-  and no value of its delay, which the untimed module of a document keeps
-  none of (docs/adr/0156, "Amended for delayed sends and their
-  cancellation"). A send a block made: its mark and its delay, which the
-  timed module reads (docs/adr/0115, D15; TimedMade).
+  the output it tells when due (out: none for a send to a queue of the
+  session's, the one output for a send out of it), and no value of its
+  delay, which the untimed module of a document keeps none of
+  (docs/adr/0156, "Amended for delayed sends and their cancellation"). One
+  list holds every send pending, whatever it comes due to, so a cancel
+  reaches each alike. A send a block made: its mark and its delay, which
+  the timed module reads (docs/adr/0115, D15; TimedMade).
 
   @typeAlias: timer = Delay({event: $event, id: Absent(UNIT) | Present(Seq(Int)), delay: Seq(Int)})
                     | DelayInternal({event: $event, id: Absent(UNIT) | Present(Seq(Int)), delay: Seq(Int)})
+                    | DelayOut({event: $event, call: $call, id: Absent(UNIT) | Present(Seq(Int)), delay: Seq(Int)})
                     | Cancel(Seq(Int));
-  @typeAlias: pending = {event: $event, id: Absent(UNIT) | Present(Seq(Int)), mark: Int, internal: Bool};
+  @typeAlias: pending = {event: $event, id: Absent(UNIT) | Present(Seq(Int)), mark: Int, internal: Bool, out: Seq($call)};
   @typeAlias: made = {mark: Int, delay: Seq(Int)};
 *)
 EffectsTypes == TRUE
@@ -124,6 +130,15 @@ RaisedLater(data, event, id, delay) ==
     Effect(data, <<>>, <<>>,
            <<Variant("DelayInternal", [event |-> event, id |-> id, delay |-> delay])>>, <<>>)
 
+\* A <send> out of the session with the delay delay, the text of a time,
+\* made under the id id, or under none: pending as one of SentLater is,
+\* and when due the output call, which carries event (docs/adr/0214, D2).
+\* @type: ($data, $event, $call, Absent(UNIT) | Present(Seq(Int)), Seq(Int)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
+CalledLater(data, event, call, id, delay) ==
+    Effect(data, <<>>, <<>>,
+           <<Variant("DelayOut", [event |-> event, call |-> call, id |-> id, delay |-> delay])>>,
+           <<>>)
+
 \* A <cancel> of the id id.
 \* @type: ($data, Seq(Int)) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 Cancelled(data, id) == Effect(data, <<>>, <<>>, <<Variant("Cancel", id)>>, <<>>)
@@ -132,16 +147,25 @@ Cancelled(data, id) == Effect(data, <<>>, <<>>, <<Variant("Cancel", id)>>, <<>>)
 \* @type: ($data, $call) => {data: $data, raise: Seq($event), send: Seq($event), timers: Seq($timer), call: Seq($call), ended: Bool, cut: Bool};
 Called(data, call) == Effect(data, <<>>, <<>>, <<>>, <<call>>)
 
-\* Whether the timer t is a send with a delay, to either queue.
+\* Whether the timer t is a send with a delay, to either queue or out of the
+\* session.
 \* @type: $timer => Bool;
-IsDelay(t) == VariantTag(t) = "Delay" \/ VariantTag(t) = "DelayInternal"
+IsDelay(t) == VariantTag(t) \in {"Delay", "DelayInternal", "DelayOut"}
 
-\* The send of the timer t, a send with a delay to either queue: its event,
-\* its id and its delay.
+\* The send of the timer t, a send with a delay: its event, its id and its
+\* delay.
 \* @type: $timer => {event: $event, id: Absent(UNIT) | Present(Seq(Int)), delay: Seq(Int)};
 DelayOf(t) ==
     IF VariantTag(t) = "Delay" THEN VariantGetUnsafe("Delay", t)
-    ELSE VariantGetUnsafe("DelayInternal", t)
+    ELSE IF VariantTag(t) = "DelayInternal" THEN VariantGetUnsafe("DelayInternal", t)
+    ELSE LET out == VariantGetUnsafe("DelayOut", t)
+         IN [event |-> out.event, id |-> out.id, delay |-> out.delay]
+
+\* The output the timer t, a send with a delay, tells when it comes due:
+\* the one call of a send out of the session, none of a send to a queue.
+\* @type: $timer => Seq($call);
+DelayOutput(t) ==
+    IF VariantTag(t) = "DelayOut" THEN <<VariantGetUnsafe("DelayOut", t).call>> ELSE <<>>
 
 \* The least mark no send of armed, the sends pending when the step began,
 \* and none of now, the sends pending at this point of it, holds, counting
@@ -157,17 +181,18 @@ FreeMark(armed, now) ==
         Past(n, p) == IF \E i \in DOMAIN held : held[i].mark = n THEN n + 1 ELSE n
     IN ApaFoldSeqLeft(Past, 1, held)
 
-\* The sends pending after the timer t ran on the sends pending now: a Delay
-\* or a DelayInternal appends its send under FreeMark of armed and of now,
-\* with the queue it comes due onto, and keeps no value of its delay; a
-\* Cancel removes every send pending of its id, to either queue, and of an
-\* id no send holds removes none.
+\* The sends pending after the timer t ran on the sends pending now: a
+\* Delay, a DelayInternal or a DelayOut appends its send under FreeMark of
+\* armed and of now, with the queue it comes due onto or the output it then
+\* tells, and keeps no value of its delay; a Cancel removes every send
+\* pending of its id, whatever it comes due to, and of an id no send holds
+\* removes none.
 \* @type: (Seq($pending), $timer, Seq($pending)) => Seq($pending);
 TimerRan(now, t, armed) ==
     IF IsDelay(t)
     THEN LET made == DelayOf(t)
          IN Append(now, [event |-> made.event, id |-> made.id, mark |-> FreeMark(armed, now),
-                         internal |-> VariantTag(t) = "DelayInternal"])
+                         internal |-> VariantTag(t) = "DelayInternal", out |-> DelayOutput(t)])
     ELSE LET gone == Variant("Present", VariantGetUnsafe("Cancel", t))
              \* @type: (Seq($pending), $pending) => Seq($pending);
              Survivors(kept, p) == IF p.id = gone THEN kept ELSE Append(kept, p)
