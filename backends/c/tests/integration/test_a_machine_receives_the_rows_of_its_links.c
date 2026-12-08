@@ -27,8 +27,15 @@
 // row the machine has not taken (docs/adr/0086, section 8, item 8): its record
 // names an instance by a handle, and no restore reopens an instance.
 //
-// Fixtures: tests/forge/conformance/link_events/link_events_sessions.scxml and
-// link_events_notes.scxml, generated at build time by
+// `link_events_reader` imports the stream link `link_events_stream`, whose
+// message is decoded by a codec that lends its byte string (docs/adr/0111,
+// amendment of 2026-12-08): the link hands the message on with its body a view
+// of the frame where it received it, and the machine's record views the same
+// bytes under the drive. The link has no receive pool, so a post keeps the body
+// in the slot of the inbox, as it keeps any byte string a record lends.
+//
+// Fixtures: tests/forge/conformance/link_events/link_events_sessions.scxml,
+// link_events_notes.scxml and link_events_reader.scxml, generated at build time by
 // `sce_generate_static_integration_c_test(...)` in
 // `backends/c/tests/CMakeLists.txt`, beside the links they import and the
 // codecs those read, generated as one set, with an inbox of sixteen inputs.
@@ -40,6 +47,7 @@
 
 #include "../require_started.h"
 #include "link_events_notes_sm.h"
+#include "link_events_reader_sm.h"
 #include "link_events_sessions_saved.h"
 #include "link_events_sessions_sm.h"
 
@@ -60,6 +68,9 @@ static int failures = 0;
    link. */
 static const sce_link_opened_t DATAGRAM = {64u, 60u, false, false};
 
+/* The facts of an instance of the stream link as its host opens it. */
+static const sce_link_opened_t STREAM = {64u, 60u, true, true};
+
 /* The seam of sce/contract.h, which the deployment defines: the reports of each
    kind, counted. */
 static unsigned reports[4];
@@ -72,6 +83,7 @@ void _sce_contract_violation(sce_contract_report_t report, size_t index) {
 /* The machines, in static storage, since each holds its inbox. */
 static link_events_sessions_t sessions;
 static link_events_notes_t notes;
+static link_events_reader_t reader;
 
 /* A narrow greeting, a wide one and a list of two items. */
 static const uint8_t NARROW[] = {0x01, 0x01, 0x00, 0x2A};
@@ -528,6 +540,165 @@ static void a_text_that_holds_a_nul_is_refused_before_a_record_is_made(void) {
     link_events_notes_destroy(sm);
 }
 
+/* What the rows of `link_events_stream` were handed to. `frame` is where the
+   frame being delivered lies, and `viewed` how many messages the link handed on
+   with a body that is a view of it, behind its header and its address. */
+typedef struct {
+    link_events_reader_t *sm;
+    sce_slot_index_t instance;
+    const uint8_t *frame;
+    unsigned viewed;
+    unsigned processed;
+    unsigned unprocessed;
+    unsigned taken;
+    unsigned full;
+    unsigned unfit;
+    unsigned refused;
+} reading_t;
+
+static reading_t reading_of(link_events_reader_t *sm, sce_slot_index_t instance, const uint8_t *frame) {
+    reading_t reading;
+    memset(&reading, 0, sizeof(reading));
+    reading.sm = sm;
+    reading.instance = instance;
+    reading.frame = frame;
+    return reading;
+}
+
+/* Count a message whose body the link lent where the frame lies. */
+static void viewed_in_the_frame(reading_t *reading, const link_events_stream_received_t *received) {
+    if (received->event == LINK_EVENTS_STREAM_INBOUND_STREAM_MESSAGE &&
+        received->value.ev_stream_message->body.data == reading->frame + 10) {
+        ++reading->viewed;
+    }
+}
+
+static void receive_stream(void *ctx, const link_events_stream_received_t *received,
+                           const stream_header_frame_t *header) {
+    reading_t *reading = (reading_t *)ctx;
+    viewed_in_the_frame(reading, received);
+    if (link_events_reader_receive_stream(reading->sm, reading->instance, received, header)) {
+        ++reading->processed;
+    } else {
+        ++reading->unprocessed;
+    }
+}
+
+static void post_stream(void *ctx, const link_events_stream_received_t *received, const stream_header_frame_t *header) {
+    reading_t *reading = (reading_t *)ctx;
+    viewed_in_the_frame(reading, received);
+    switch (link_events_reader_post_stream(reading->sm, reading->instance, received, header)) {
+    case SCE_LINK_POST_TAKEN:
+        ++reading->taken;
+        break;
+    case SCE_LINK_POST_FULL:
+        ++reading->full;
+        break;
+    default:
+        ++reading->unfit;
+        break;
+    }
+}
+
+static void refused_stream(void *ctx, const link_events_stream_refusal_t *refusal) {
+    (void)refusal;
+    ++((reading_t *)ctx)->refused;
+}
+
+/* A frame of the stream's protocol into `frame` of thirteen bytes: the eight
+   bytes of its header, of payload type 2 and a payload of five bytes, then the
+   message's address and the three bytes of `body`. */
+static void message_frame(uint8_t frame[13], uint16_t address, const uint8_t body[3]) {
+    static const uint8_t HEADER[8] = {0x5A, 0xA5, 0x00, 0x02, 0x00, 0x00, 0x00, 0x05};
+    memcpy(frame, HEADER, sizeof(HEADER));
+    frame[8] = (uint8_t)(address >> 8);
+    frame[9] = (uint8_t)(address & 0xFFu);
+    memcpy(&frame[10], body, 3u);
+}
+
+/* A body with a zero byte in it, which a holder that counted it as a text
+   would cut short. */
+static const uint8_t BODY[3] = {0xAA, 0x00, 0xCC};
+
+/* The machine `link_events_reader`, started, with the handle of an instance of
+   the link it imports, which its host opened, in `*instance`. */
+static link_events_reader_t *reader_with_an_instance(sce_slot_index_t *instance) {
+    memset(reports, 0, sizeof(reports));
+    REQUIRE_STARTED(link_events_reader_init(&reader), LINK_EVENTS_READER_START_OK);
+    link_events_reader_run(&reader);
+    *instance = sce_slot_index_none();
+    CHECK(link_events_reader_open_link_stream(&reader, &STREAM, instance) == SCE_LINK_OPENED,
+          "the table holds a first instance");
+    return &reader;
+}
+
+/* What `link_events_reader` keeps of the one message: its address, and a copy
+   of its body, whole. */
+static void holds_the_message(const link_events_reader_t *sm) {
+    CHECK(link_events_reader_get_messages(sm) == 1u && link_events_reader_get_address(sm) == 0x0123u,
+          "the machine took the message and its address");
+    CHECK(link_events_reader_get_body(sm).len == 3u &&
+              memcmp(link_events_reader_get_body(sm).data, BODY, sizeof(BODY)) == 0,
+          "and its body, the zero byte and the byte after it");
+}
+
+/* Under the drive, the body of a message reaches the machine as the view the
+   link's decode aimed at the frame: the link copies no byte of it, and the
+   record the machine lends the event views the same bytes, of which the content
+   keeps a copy in a variable of its own. The record is unmade when the call
+   returns, so the machine holds no view of bytes that are the link's again. A
+   keepalive, which carries the framer's own value, is taken as any other
+   event. */
+static void a_machine_under_the_drive_reads_a_body_the_link_lent_where_the_frame_lies(void) {
+    static const uint8_t KEEPALIVE[8] = {0x5A, 0xA5, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00};
+    uint8_t frame[13];
+    sce_slot_index_t instance;
+    link_events_reader_t *sm = reader_with_an_instance(&instance);
+    reading_t reading = reading_of(sm, instance, frame);
+    message_frame(frame, 0x0123u, BODY);
+
+    CHECK(link_events_stream_deliver(frame, sizeof(frame), receive_stream, refused_stream, &reading) == 1u,
+          "the frame raises its message");
+    CHECK(reading.viewed == 1u, "whose body the link lent where the frame lies, behind the header and the address");
+    CHECK(reading.processed == 1u && reading.unprocessed == 0u && reading.refused == 0u, "the machine processed it");
+    holds_the_message(sm);
+    CHECK(sm->received.stream_message.body.data == NULL && sm->received.stream_message.body.len == 0u,
+          "no view of the frame outlives the call that lent it");
+    memset(frame, 0xEE, sizeof(frame));
+    holds_the_message(sm);
+
+    CHECK(link_events_stream_deliver(KEEPALIVE, sizeof(KEEPALIVE), receive_stream, refused_stream, &reading) == 1u,
+          "a keepalive raises its event");
+    CHECK(reading.processed == 2u && link_events_reader_get_keepalives(sm) == 1u, "which the machine counted");
+    CHECK(link_events_reader_discarded_external_events(sm) == 0u, "a transition took each event");
+    link_events_reader_destroy(sm);
+}
+
+/* Off the drive, the frame is the link's again before the machine takes the
+   event, and the link has no receive pool whose slot a post could hold: the
+   post keeps the bytes the view names in the slot of the inbox beside the
+   record, and the machine aims the record's view at them at its step. The
+   body reaches the machine whole though the frame was written over before the
+   step. */
+static void a_machine_off_the_drive_keeps_a_lent_body_in_the_slot_of_its_inbox(void) {
+    uint8_t frame[13];
+    sce_slot_index_t instance;
+    link_events_reader_t *sm = reader_with_an_instance(&instance);
+    reading_t reading = reading_of(sm, instance, frame);
+    message_frame(frame, 0x0123u, BODY);
+
+    CHECK(link_events_stream_deliver(frame, sizeof(frame), post_stream, refused_stream, &reading) == 1u,
+          "the frame raises its message");
+    CHECK(reading.viewed == 1u, "whose body the link lent where the frame lies");
+    CHECK(reading.taken == 1u && reading.full == 0u && reading.unfit == 0u, "the inbox took it");
+    CHECK(link_events_reader_get_messages(sm) == 0u, "nothing is taken before the step");
+    memset(frame, 0xEE, sizeof(frame));
+    link_events_reader_step(sm);
+    holds_the_message(sm);
+    CHECK(link_events_reader_discarded_external_events(sm) == 0u, "and nothing was discarded");
+    link_events_reader_destroy(sm);
+}
+
 int main(void) {
     a_machine_under_the_drive_processes_each_row_s_event_in_the_link_s_call();
     a_machine_off_the_drive_takes_each_posted_row_s_event_at_its_next_step();
@@ -538,6 +709,8 @@ int main(void) {
     a_machine_off_the_drive_reads_a_posted_row_s_text_alike();
     a_posted_byte_string_that_holds_a_nul_is_kept_whole();
     a_text_that_holds_a_nul_is_refused_before_a_record_is_made();
+    a_machine_under_the_drive_reads_a_body_the_link_lent_where_the_frame_lies();
+    a_machine_off_the_drive_keeps_a_lent_body_in_the_slot_of_its_inbox();
     if (failures != 0) {
         fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

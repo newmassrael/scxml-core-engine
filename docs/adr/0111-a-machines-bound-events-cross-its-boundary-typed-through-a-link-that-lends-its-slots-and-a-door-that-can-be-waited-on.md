@@ -2424,7 +2424,10 @@ the C11 decode to mean what the Rust one does, and that is decided here, before 
   event is a pointer to one. This holds for every link, with an rx-pool or none: the view is of the frame where the
   pump received it, the caller's room, the driver's frame or the pool's slot, and the delivery's own frame no longer
   holds the bound. A host that read `received->value.<event>-><field>` and `<field>_len` reads `<field>.data` and
-  `<field>.len`.
+  `<field>.len`. The rows of one event carry one type, so the value is the one that borrows where every row of the
+  event decodes by such a codec: an event one of whose rows carries the framer's own value, or an entry of a list, is
+  handed on as the value that owns its bytes by every row. One rule says so to the link's generation and to the
+  coupling of a machine that imports the link (`c11_value_is_lent`).
 - **So a record's view is of the frame.** `<machine>_row_make_<event>` aims the record's view where the codec's view
   points, and under the drive the machine reads the frame in place, in the slot when the link is pumped over a pool.
   A post of a link with no rx-pool keeps the bytes in the slot of its entry, as it did, copied out of the frame once
@@ -2435,7 +2438,8 @@ the C11 decode to mean what the Rust one does, and that is decided here, before 
   is posted as a row of a link with no pool is.
 - **The framer's value is not lent.** It is handed on beside every event of the frame and held in a row's record as a
   record of its own (`header`), copied with its holder, so the delivery decodes it by `<framer>_decode`. A row that
-  carries the framer's own value (no `decode`) reads that copy.
+  carries the framer's own value (no `decode`) reads that copy. A framer that is its header alone copies nothing of
+  a payload, so a link whose frames are long states such a framer and reads the payload by a row's codec.
 - **Alternatives rejected.** Aiming the record's view by an offset the link knows, after `<codec>_decode`: the view
   would be of the slot, and the decode would still copy the bound onto the stack of the pumping context for every
   frame. Having `<codec>_t` hold the view: it is the type `<codec>_encode` reads and a consumer fills, and a value

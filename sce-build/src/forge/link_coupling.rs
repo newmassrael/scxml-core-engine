@@ -1010,9 +1010,12 @@ fn c11_lends(id: &str, ty: &ValueType) -> Option<u32> {
 /// The record holds each as a view of bytes another holder keeps
 /// ([`crate::forge::composed_lowering::C11_LENT_BYTES`]), whose `data` and `len`
 /// a reader names as it names a buffer's. Under the drive the coupling aims it
-/// at the bytes the link's pump decoded in its slot, which stand until the
+/// at the bytes of the value the link's pump handed on, which stand until the
 /// pump's call returns, and the event is processed within that call: nothing
-/// is copied, and the record holds no buffer of the bound. A post keeps the
+/// is copied, and the record holds no buffer of the bound. Where the link
+/// hands on the value that borrows ([`crate::model::LinkKind::lent_rows`])
+/// those bytes are the frame's own, where the link received it; any other
+/// value owns them in its array, a copy the link's decode made. A post keeps the
 /// bytes in the slot of the entry that holds the record, and the view is
 /// aimed at them where the machine takes the event (docs/adr/0086, section 8,
 /// item 8). A machine whose own readers read an event's data as JSON is
@@ -1045,15 +1048,27 @@ pub(crate) fn c11_lent_bytes(model: &SCXMLModel, event: &str) -> Vec<C11LentByte
 }
 
 /// What a C11 coupling makes a byte string the record holds lent with
-/// ([`c11_lends`]): the view at `out` aimed at the bytes the link's value
-/// holds at `input`, their count beside them (`<field>_len`), once the count
-/// was held to `max`, the bound of the field's type. Nothing is copied.
-fn c11_lent(out: &str, input: &str, max: u32, pad: &str) -> C11Made {
+/// ([`c11_lends`]): the view at `out` aimed at the bytes of the link's value
+/// at `input`, once their count was held to `max`, the bound of the field's
+/// type. Nothing is copied.
+///
+/// `viewed` says which value the link handed on
+/// ([`crate::model::LinkKind::lent_rows`]). The value that owns its bytes holds
+/// them in an array at `input`, their count beside it (`<field>_len`), and
+/// the view is of that array, which is the link's own for the call. The value
+/// that borrows (docs/adr/0111, amendment of 2026-12-08) holds a view at
+/// `input` already, of the frame where the link received it, and the record's
+/// view is aimed where that one points: at the slot of the receive pool, for
+/// a link pumped over one.
+fn c11_lent(out: &str, input: &str, max: u32, pad: &str, viewed: bool) -> C11Made {
+    let (data, len) = if viewed {
+        (format!("{input}.data"), format!("{input}.len"))
+    } else {
+        (input.to_string(), format!("(size_t){input}_len"))
+    };
     C11Made {
-        checks: format!(
-            "{pad}if ((size_t){input}_len > {max}u) {{\n{pad}    return false;\n{pad}}}\n"
-        ),
-        writes: format!("{pad}{out}.data = {input};\n{pad}{out}.len = (size_t){input}_len;\n"),
+        checks: format!("{pad}if ({len} > {max}u) {{\n{pad}    return false;\n{pad}}}\n"),
+        writes: format!("{pad}{out}.data = {data};\n{pad}{out}.len = {len};\n"),
         texts: false,
     }
 }
@@ -1310,6 +1325,9 @@ pub fn c11_coupling(
         let link_upper = link.to_uppercase();
         let mut rows = Vec::with_capacity(kind.rows.len());
         for event in &kind.rows {
+            // docs/adr/0111, amendment of 2026-12-08: the link hands this
+            // event's value on as the value that borrows its byte string.
+            let viewed = kind.lent_rows.contains(event);
             let alias = row_alias(event);
             let record = model
                 .imported_type_scope
@@ -1344,7 +1362,7 @@ pub fn c11_coupling(
                             crate::filters::to_snake_case(id.clone())
                         );
                         made.push(match c11_lends(id, ty) {
-                            Some(max) => c11_lent(&out, &input, max, "    "),
+                            Some(max) => c11_lent(&out, &input, max, "    ", viewed),
                             None => maker.made(ty, &out, &input, 0, "    ").map_err(field_of)?,
                         });
                     }
@@ -2224,7 +2242,7 @@ mod tests {
         );
         assert_eq!(c11_lends(LINK_FIELD, &bytes), None);
         assert_eq!(c11_lends(HEADER_FIELD, &bytes), None);
-        let lent = c11_lent("_row->f", "value->f", 8, "    ");
+        let lent = c11_lent("_row->f", "value->f", 8, "    ", false);
         assert_eq!(
             lent.checks,
             "    if ((size_t)value->f_len > 8u) {\n        return false;\n    }\n"
@@ -2232,6 +2250,29 @@ mod tests {
         assert_eq!(
             lent.writes,
             "    _row->f.data = value->f;\n    _row->f.len = (size_t)value->f_len;\n"
+        );
+        assert!(
+            !lent.texts,
+            "a lent byte string asks for no helper of a text"
+        );
+    }
+
+    /// docs/adr/0111, amendment of 2026-12-08, "a C11 decode lends the byte
+    /// string it reads": where the link hands on the value that borrows, the
+    /// field is a view already, and the record's view is aimed where it points
+    /// once its count was held to the bound. Red if the view is read as an
+    /// array beside its count (`value->f_len`, which that value has none of),
+    /// or if the bound is not held.
+    #[test]
+    fn a_c11_byte_string_the_link_s_value_views_is_aimed_where_that_view_points() {
+        let lent = c11_lent("_row->f", "value->f", 8, "    ", true);
+        assert_eq!(
+            lent.checks,
+            "    if (value->f.len > 8u) {\n        return false;\n    }\n"
+        );
+        assert_eq!(
+            lent.writes,
+            "    _row->f.data = value->f.data;\n    _row->f.len = value->f.len;\n"
         );
         assert!(
             !lent.texts,

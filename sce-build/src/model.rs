@@ -4122,6 +4122,13 @@ pub struct LinkKind {
     /// so not part of the IR.
     #[serde(skip)]
     pub rows: Vec<String>,
+    /// The events of `rows` whose value a C11 link hands on as the value that
+    /// borrows its byte string (`crate::forge::link_rows::c11_value_is_lent`,
+    /// docs/adr/0111, amendment of 2026-12-08), so a C11 coupling reads that
+    /// byte string as the view it is. Read where the imports resolve, so not
+    /// part of the IR.
+    #[serde(skip)]
+    pub lent_rows: Vec<String>,
     /// The name the document of the link's framer gives itself, whose value
     /// the link's pump hands on beside each event a row raises; empty for a
     /// link that declares no rows. Read where the imports resolve, so not part

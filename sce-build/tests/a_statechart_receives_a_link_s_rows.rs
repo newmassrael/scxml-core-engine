@@ -756,6 +756,95 @@ fn a_c11_row_s_text_is_copied_and_its_byte_string_is_lent() {
     );
 }
 
+/// The committed document `link_events_reader.scxml`, whose link's row carries
+/// a byte string its codec's C11 decode lends.
+fn reader() -> SCXMLModel {
+    let path = fixtures().join("link_events_reader.scxml");
+    SCXMLParser::new()
+        .parse_file(path.to_str().expect("a utf-8 path"))
+        .unwrap_or_else(|e| panic!("the document parses: {:?}", e.error))
+}
+
+/// docs/adr/0111, amendment of 2026-12-08, "a C11 decode lends the byte string
+/// it reads": the link `link_events_stream` hands its message on as the value
+/// that borrows, whose body is a view of the frame already, so the record's
+/// view is aimed where that one points, at the frame where the link received
+/// it, once its count was held to the bound of the field's type. The framer's
+/// value, which is not lent, is made as it was: its payload copied into the
+/// record's buffer of it.
+///
+/// Red if the body is read as an array beside its count
+/// (`->body_len`, which the value that borrows has none of, so the machine
+/// does not compile), if a byte of it is copied, if its bound is not held, or
+/// if the reading that types the rows does not say which events are lent.
+#[test]
+fn a_c11_row_s_byte_string_is_a_view_of_the_frame_where_its_codec_lends_it() {
+    let model = reader();
+    let kind = model
+        .link_kinds
+        .iter()
+        .find(|kind| kind.alias == "stream")
+        .expect("the document imports the link as `stream`");
+    assert_eq!(
+        kind.rows,
+        ["stream.keepalive", "stream.message"],
+        "the events of the link's rows, in the order the rows name them"
+    );
+    assert_eq!(
+        kind.lent_rows,
+        ["stream.message"],
+        "the message decodes by a codec that lends, and the keepalive carries the framer's value"
+    );
+    let c11 = c11_of(model);
+    assert!(
+        c11.contains("#include \"link_events_stream.h\""),
+        "the machine includes its link's header:\n{c11}"
+    );
+    let closes = c11
+        .find("} link_events_reader_stream_message_payload_t;")
+        .expect("the record of the message is declared");
+    let opens = c11[..closes]
+        .rfind("typedef struct ")
+        .expect("the record is a struct");
+    let record = &c11[opens..closes];
+    assert!(
+        record.contains("    sce_forge_bytes_view_t body;\n"),
+        "the record holds the body as a view:\n{record}"
+    );
+    let fits = c11_function(
+        &c11,
+        "SCE_SM_FN static bool link_events_reader_row_fits_stream_message(",
+    );
+    assert!(
+        fits.contains(
+            "    if (received->value.ev_stream_message->body.len > 4096u) {\n\
+             \x20       return false;\n    }\n"
+        ),
+        "the view's count is held to the bound of the field's type:\n{fits}"
+    );
+    let make = c11_function(
+        &c11,
+        "SCE_SM_FN static void link_events_reader_row_make_stream_message(",
+    );
+    for written in [
+        "    _row->address = received->value.ev_stream_message->address;\n",
+        "    _row->body.data = received->value.ev_stream_message->body.data;\n",
+        "    _row->body.len = received->value.ev_stream_message->body.len;\n",
+        // The framer's value owns its payload, and the record copies it.
+        "    memcpy(_row->header.payload.data, (*header).payload, (size_t)(*header).payload_len);\n",
+    ] {
+        assert!(make.contains(written), "the record is written by {written}:\n{make}");
+    }
+    assert!(
+        !make.contains("memcpy(_row->body"),
+        "no byte of the body is copied:\n{make}"
+    );
+    assert!(
+        !c11.contains("ev_stream_message->body_len"),
+        "the value that borrows holds no count beside an array:\n{c11}"
+    );
+}
+
 /// docs/adr/0086, section 8, item 8, and docs/adr/0111, D2, as amended
 /// 2026-12-08: a post is taken after the pump's call returned, when the bytes
 /// a view is of are the pump's again. A row whose record holds a byte string
