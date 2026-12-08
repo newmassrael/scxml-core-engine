@@ -16,9 +16,17 @@
 // slot of the machine's inbox. The record says where the frame was refused and
 // why in the machine's own enums, which its guards compare, and holds the
 // framer's value where the framer read it. A refusal of an instance the link's
-// table no longer holds is discarded where the machine takes it, a post the
-// inbox has no room for answers so and is counted, and a refusal whose path
-// the link does not declare is no refusal of the link.
+// table no longer holds is discarded where the machine takes it, and a refusal
+// whose path the link does not declare is no refusal of the link.
+//
+// A refusal is never lost. One the inbox has no room for is held in the latch
+// of its instance (sce/link_latch.h) and posted by the machine once a drain
+// made room, before any later event of the instance; the refusals that come
+// while it is held are counted into it, and its record's `untold` tells the
+// machine how many. The latch stands for the instance its entry holds: a
+// refusal of an instance the machine has closed takes no latch of the one
+// opened after it, and one a latch still holds for a closed instance is let go
+// where the next is opened.
 //
 // Fixture: tests/forge/conformance/link_events/link_events_auditor.scxml,
 // generated at build time by `sce_generate_static_integration_c_test(...)` in
@@ -83,6 +91,7 @@ typedef struct {
     uint32_t others;
     uint8_t last_msg;
     uint32_t last_offset;
+    uint32_t untold;
 } kept_t;
 
 static kept_t kept(const link_events_auditor_t *sm) {
@@ -98,6 +107,7 @@ static kept_t kept(const link_events_auditor_t *sm) {
     now.others = link_events_auditor_get_others(sm);
     now.last_msg = link_events_auditor_get_last_msg(sm);
     now.last_offset = link_events_auditor_get_last_offset(sm);
+    now.untold = link_events_auditor_get_untold(sm);
     return now;
 }
 
@@ -106,17 +116,19 @@ static bool kept_is(const link_events_auditor_t *sm, kept_t want) {
     return now.greetings == want.greetings && now.items == want.items && now.refusals == want.refusals &&
            now.closing == want.closing && now.unmatched == want.unmatched && now.unframed == want.unframed &&
            now.short_lists == want.short_lists && now.short_greetings == want.short_greetings &&
-           now.others == want.others && now.last_msg == want.last_msg && now.last_offset == want.last_offset;
+           now.others == want.others && now.last_msg == want.last_msg && now.last_offset == want.last_offset &&
+           now.untold == want.untold;
 }
 
 /* A machine that heard nothing. */
-static const kept_t NOTHING = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+static const kept_t NOTHING = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
 
 /* What the machine keeps of the five frames: the greeting, and each refusal
    taken by the transition of its own path and reason. The frame no row holds
    for was read to the end of its three-byte header, and the last header a
-   refusal held is the wide greeting's. */
-static const kept_t FOUR_REFUSED = {1u, 0u, 4u, 0u, 1u, 1u, 1u, 1u, 0u, 0x11u, 3u};
+   refusal held is the wide greeting's. The inbox took each refusal, so none
+   was counted into another. */
+static const kept_t FOUR_REFUSED = {1u, 0u, 4u, 0u, 1u, 1u, 1u, 1u, 0u, 0x11u, 3u, 0u};
 
 /* What the link's rows and refusals were handed to: the machine and the handle
    of the instance, what the machine answered each, and where and why the link
@@ -129,6 +141,7 @@ typedef struct {
     unsigned taken;
     unsigned full;
     unsigned unfit;
+    unsigned held;
     unsigned told;
     link_events_audited_refusal_path_t paths[4];
     link_events_audited_refusal_reason_t reasons[4];
@@ -190,6 +203,9 @@ static void count_post(heard_t *heard, sce_link_post_t answered) {
         break;
     case SCE_LINK_POST_FULL:
         ++heard->full;
+        break;
+    case SCE_LINK_POST_HELD:
+        ++heard->held;
         break;
     default:
         ++heard->unfit;
@@ -281,7 +297,7 @@ static void a_machine_off_the_drive_takes_each_posted_refusal_at_its_next_step(v
 
     CHECK(five_frames(post_audited, post_refused_audited, &heard) == 1u, "the one greeting");
     the_link_said_where_and_why(&heard);
-    CHECK(heard.taken == 5u && heard.full == 0u && heard.unfit == 0u, "the inbox took each");
+    CHECK(heard.taken == 5u && heard.full == 0u && heard.unfit == 0u && heard.held == 0u, "the inbox took each");
     CHECK(kept_is(sm, NOTHING), "nothing is taken before the step");
 
     link_events_auditor_step(sm);
@@ -291,25 +307,155 @@ static void a_machine_off_the_drive_takes_each_posted_refusal_at_its_next_step(v
     link_events_auditor_destroy(sm);
 }
 
-/* An inbox of sixteen takes sixteen posted refusals and answers the rest that
-   it is full, counting each; the machine takes what was posted and nothing of
-   what was not. */
-static void a_refusal_the_inbox_has_no_room_for_answers_full_and_is_counted(void) {
-    static const kept_t SIXTEEN = {0u, 0u, 16u, 0u, 16u, 0u, 0u, 0u, 0u, 0x07u, 3u};
+/* Fill the inbox of sixteen with refusals of the instance `heard` posts for,
+   each of a frame no row holds for. */
+static void sixteen_refusals_fill_the_inbox(heard_t *heard) {
+    for (unsigned round = 0u; round < 16u; ++round) {
+        CHECK(link_events_audited_deliver(NO_ROW, sizeof(NO_ROW), post_audited, post_refused_audited, heard) == 0u,
+              "no row holds for the frame");
+    }
+    CHECK(heard->taken == 16u && heard->held == 0u && heard->full == 0u, "the inbox took its sixteen");
+}
+
+/* Step the machine until it has taken what its inbox and its latches held: a
+   drain makes room and posts a held refusal behind what it applied, and the
+   machine takes that one at the same step or the next. */
+static void step_until_told(link_events_auditor_t *sm) {
+    link_events_auditor_step(sm);
+    link_events_auditor_step(sm);
+}
+
+/* A refusal is never lost (docs/adr/0111, D2). The seventeenth refusal finds
+   the inbox of sixteen full and is held in the latch of its instance. A row's
+   event of the instance does not pass it and is the inbox's refusal, and the
+   two refusals after it are counted into the one held. The machine's drain
+   makes room and posts the held refusal behind what it applied, so the
+   machine takes it last, with the count of the two; the latch is empty again
+   and the inbox takes what comes next. */
+static void a_refusal_the_inbox_has_no_room_for_is_held_and_told_with_those_after_it(void) {
+    static const kept_t SIXTEEN_THEN_THE_HELD = {0u, 0u, 17u, 0u, 16u, 0u, 0u, 1u, 0u, 0x11u, 3u, 2u};
+    static const kept_t AND_WHAT_CAME_NEXT = {1u, 0u, 18u, 0u, 17u, 0u, 0u, 1u, 0u, 0x07u, 3u, 2u};
     sce_slot_index_t instance;
     link_events_auditor_t *sm = auditor_with_an_instance(&instance);
     heard_t heard = hearing(sm, instance);
 
-    for (unsigned round = 0u; round < 18u; ++round) {
-        CHECK(link_events_audited_deliver(NO_ROW, sizeof(NO_ROW), post_audited, post_refused_audited, &heard) == 0u,
-              "no row holds for the frame");
-    }
-    CHECK(heard.taken == 16u && heard.full == 2u && heard.unfit == 0u,
-          "the inbox took its sixteen and answered the other two that it is full");
-    CHECK(link_events_auditor_refused_inbox_posts(sm) == 2u, "each post it had no room for is counted");
+    sixteen_refusals_fill_the_inbox(&heard);
+    CHECK(link_events_audited_deliver(SHORT_GREETING, sizeof(SHORT_GREETING), post_audited, post_refused_audited,
+                                      &heard) == 0u,
+          "the greeting's codec refuses the wide greeting");
+    CHECK(heard.held == 1u && heard.full == 0u, "the seventeenth is held in the latch of its instance");
+    CHECK(link_events_auditor_refused_inbox_posts(sm) == 0u, "and is no post the inbox refused");
 
-    link_events_auditor_step(sm);
-    CHECK(kept_is(sm, SIXTEEN), "the machine took the sixteen and no more");
+    CHECK(link_events_audited_deliver(GREETING, sizeof(GREETING), post_audited, post_refused_audited, &heard) == 1u,
+          "the link reads the greeting");
+    CHECK(heard.full == 1u && heard.taken == 16u, "a later event of the instance does not pass the refusal held");
+    CHECK(link_events_auditor_refused_inbox_posts(sm) == 1u, "and is counted as a post the inbox refused");
+
+    CHECK(link_events_audited_deliver(ONE_BYTE, sizeof(ONE_BYTE), post_audited, post_refused_audited, &heard) == 0u,
+          "the framer refuses the one byte");
+    CHECK(link_events_audited_deliver(SHORT_LIST, sizeof(SHORT_LIST), post_audited, post_refused_audited, &heard) == 0u,
+          "the list's codec refuses the short list");
+    CHECK(heard.held == 3u && heard.full == 1u && heard.taken == 16u && heard.unfit == 0u,
+          "the two refusals after it are counted into the one held");
+    CHECK(link_events_auditor_refused_inbox_posts(sm) == 1u, "and neither is a post the inbox refused");
+    CHECK(kept_is(sm, NOTHING), "nothing is taken before the step");
+
+    step_until_told(sm);
+    CHECK(kept_is(sm, SIXTEEN_THEN_THE_HELD),
+          "the machine took the sixteen, then the refusal held, with the count of the two after it");
+    CHECK(link_events_auditor_discarded_external_events(sm) == 0u, "a transition took each event");
+
+    CHECK(link_events_audited_deliver(GREETING, sizeof(GREETING), post_audited, post_refused_audited, &heard) == 1u,
+          "the link reads the greeting");
+    CHECK(link_events_audited_deliver(NO_ROW, sizeof(NO_ROW), post_audited, post_refused_audited, &heard) == 0u,
+          "no row holds for the frame");
+    CHECK(heard.taken == 18u && heard.held == 3u && heard.full == 1u, "the latch is empty, and the inbox took both");
+    step_until_told(sm);
+    CHECK(kept_is(sm, AND_WHAT_CAME_NEXT), "each told with no refusal counted into it");
+    link_events_auditor_destroy(sm);
+}
+
+/* The latch of an entry stands for the instance the entry holds. A refusal of
+   an instance the machine has closed that the inbox has no room for takes no
+   latch of the instance opened in the entry after it, and is not counted into
+   the refusal that one's latch holds: it is the inbox's refusal, which the
+   machine would have discarded. */
+static void a_refusal_of_a_closed_instance_takes_no_latch_of_the_one_opened_after_it(void) {
+    static const kept_t THE_SECOND_S_OWN = {0u, 0u, 17u, 0u, 16u, 0u, 0u, 1u, 0u, 0x11u, 3u, 0u};
+    sce_slot_index_t first;
+    sce_slot_index_t second = sce_slot_index_none();
+    link_events_auditor_t *sm = auditor_with_an_instance(&first);
+    heard_t of_closed = hearing(sm, first);
+    heard_t of_open;
+
+    CHECK(link_events_auditor_close_link_audited(sm, first, SCE_LINK_HOST_PEER), "the host closes the first instance");
+    CHECK(link_events_auditor_open_link_audited(sm, &DATAGRAM, &second) == SCE_LINK_OPENED,
+          "and opens another in its entry");
+    CHECK(second.slot == first.slot && second.generation != first.generation, "the same entry, at another generation");
+    of_open = hearing(sm, second);
+
+    sixteen_refusals_fill_the_inbox(&of_open);
+    CHECK(link_events_audited_deliver(NO_ROW, sizeof(NO_ROW), post_audited, post_refused_audited, &of_closed) == 0u,
+          "no row holds for the frame");
+    CHECK(of_closed.full == 1u && of_closed.held == 0u, "the closed instance's refusal is not held");
+    CHECK(link_events_audited_deliver(SHORT_GREETING, sizeof(SHORT_GREETING), post_audited, post_refused_audited,
+                                      &of_open) == 0u,
+          "the greeting's codec refuses the wide greeting");
+    CHECK(of_open.held == 1u, "the open instance's refusal is held in the latch of its entry");
+    CHECK(link_events_audited_deliver(NO_ROW, sizeof(NO_ROW), post_audited, post_refused_audited, &of_closed) == 0u,
+          "no row holds for the frame");
+    CHECK(of_closed.full == 2u && of_closed.held == 0u, "nor is the closed instance's counted into the one held");
+    CHECK(link_events_auditor_refused_inbox_posts(sm) == 2u, "each is a post the inbox refused");
+
+    step_until_told(sm);
+    CHECK(kept_is(sm, THE_SECOND_S_OWN), "the machine is told the open instance's own, with none counted into it");
+    CHECK(link_events_auditor_discarded_external_events(sm) == 0u, "and discarded nothing");
+    link_events_auditor_destroy(sm);
+}
+
+/* A refusal a latch holds for an instance the machine then closes is posted
+   as any other and discarded where the machine takes it. One the latch still
+   holds when the next instance is opened in the entry is let go there, so the
+   machine is told nothing of it as the new instance's. */
+static void a_refusal_held_for_a_closed_instance_is_never_told(void) {
+    static const kept_t THE_SECOND_S_REFUSAL = {0u, 0u, 1u, 0u, 0u, 0u, 0u, 1u, 0u, 0x11u, 0u, 0u};
+    sce_slot_index_t first;
+    sce_slot_index_t second = sce_slot_index_none();
+    link_events_auditor_t *sm = auditor_with_an_instance(&first);
+    heard_t heard = hearing(sm, first);
+
+    sixteen_refusals_fill_the_inbox(&heard);
+    CHECK(link_events_audited_deliver(NO_ROW, sizeof(NO_ROW), post_audited, post_refused_audited, &heard) == 0u,
+          "no row holds for the frame");
+    CHECK(heard.held == 1u, "the seventeenth is held");
+    CHECK(link_events_auditor_close_link_audited(sm, first, SCE_LINK_HOST_PEER), "the host closes the instance");
+    step_until_told(sm);
+    CHECK(kept_is(sm, NOTHING), "the machine is told none of the closed instance's refusals");
+    CHECK(link_events_auditor_discarded_external_events(sm) == 17u, "the sixteen and the one held are discarded");
+    link_events_auditor_destroy(sm);
+
+    sm = auditor_with_an_instance(&first);
+    heard = hearing(sm, first);
+    sixteen_refusals_fill_the_inbox(&heard);
+    CHECK(link_events_audited_deliver(NO_ROW, sizeof(NO_ROW), post_audited, post_refused_audited, &heard) == 0u,
+          "no row holds for the frame");
+    CHECK(heard.held == 1u, "the seventeenth is held");
+    CHECK(link_events_auditor_close_link_audited(sm, first, SCE_LINK_HOST_PEER), "the host closes the instance");
+    CHECK(link_events_auditor_open_link_audited(sm, &DATAGRAM, &second) == SCE_LINK_OPENED,
+          "and opens another in its entry before the machine steps");
+    CHECK(second.slot == first.slot, "the same entry");
+    step_until_told(sm);
+    CHECK(kept_is(sm, NOTHING), "the machine is told none of the closed instance's refusals");
+    CHECK(link_events_auditor_discarded_external_events(sm) == 16u,
+          "the sixteen are discarded, and the one held was let go where the entry was opened again");
+
+    heard = hearing(sm, second);
+    CHECK(link_events_audited_deliver(SHORT_GREETING, sizeof(SHORT_GREETING), post_audited, post_refused_audited,
+                                      &heard) == 0u,
+          "the greeting's codec refuses the wide greeting");
+    CHECK(heard.taken == 1u, "the inbox takes the new instance's refusal");
+    step_until_told(sm);
+    CHECK(kept_is(sm, THE_SECOND_S_REFUSAL), "which the machine is told, with none counted into it");
     link_events_auditor_destroy(sm);
 }
 
@@ -374,7 +520,9 @@ static void a_refusal_of_no_path_of_the_link_is_refused_before_a_record_is_made(
 int main(void) {
     a_machine_under_the_drive_is_told_each_refusal_in_the_link_s_call();
     a_machine_off_the_drive_takes_each_posted_refusal_at_its_next_step();
-    a_refusal_the_inbox_has_no_room_for_answers_full_and_is_counted();
+    a_refusal_the_inbox_has_no_room_for_is_held_and_told_with_those_after_it();
+    a_refusal_of_a_closed_instance_takes_no_latch_of_the_one_opened_after_it();
+    a_refusal_held_for_a_closed_instance_is_never_told();
     a_refusal_of_an_instance_the_table_no_longer_holds_is_discarded();
     a_refusal_of_no_path_of_the_link_is_refused_before_a_record_is_made();
     if (failures != 0) {

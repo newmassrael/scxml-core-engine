@@ -179,25 +179,44 @@ static inline uint32_t sce_inbox_refused(const sce_inbox_t *inbox) {
 #endif
 }
 
+/* Call the waker, on this context: the owner has something to do at its next
+   drain. What a post the inbox took does, and what a poster does that left an
+   input where the owner's drain finds it and the inbox does not (a refusal in
+   the latch of its link's instance, sce/link_latch.h). Any context's. */
+static inline void sce_inbox_wake(sce_inbox_t *inbox) {
+    if (inbox->waker != NULL) {
+        inbox->waker(inbox->waker_context);
+    }
+}
+
 /* Write an input into the inbox whose slots are `slots`, in place: `write` fills
    the slot the inbox holds for it, with `context`, so a poster never assembles
    an input on its own stack, which an interrupt handler's has no room for when
    the input holds an event's data (docs/adr/0086, section 8.5 (d)); whether the
-   inbox took it. Any context's. A refusal is counted; after a post the inbox
-   took, the waker is called on this context. */
-static inline bool sce_inbox_post_with(sce_inbox_t *inbox, unsigned char *slots, size_t element_size,
-                                       sce_queue_slot_writer_fn write, const void *context) {
+   inbox took it. Any context's. After a post the inbox took, the waker is
+   called on this context. A refusal is not counted: this is the post of a
+   poster that keeps what the inbox does not take, and counts what it then
+   drops itself (`sce_inbox_count_refusal`). */
+static inline bool sce_inbox_offer_with(sce_inbox_t *inbox, unsigned char *slots, size_t element_size,
+                                        sce_queue_slot_writer_fn write, const void *context) {
     bool taken = false;
     if (SCE_INBOX_ROW_(producer_acquire)(&inbox->queue)) {
         taken = SCE_INBOX_ROW_(try_push_with)(&inbox->queue, slots, element_size, write, context) == SCE_QUEUE_PUSH_OK;
         SCE_INBOX_ROW_(producer_release)(&inbox->queue);
     }
-    if (!taken) {
+    if (taken) {
+        sce_inbox_wake(inbox);
+    }
+    return taken;
+}
+
+/* `sce_inbox_offer_with`, a refusal counted: the post of a poster whose input
+   is lost when the inbox does not take it. Any context's. */
+static inline bool sce_inbox_post_with(sce_inbox_t *inbox, unsigned char *slots, size_t element_size,
+                                       sce_queue_slot_writer_fn write, const void *context) {
+    if (!sce_inbox_offer_with(inbox, slots, element_size, write, context)) {
         sce_inbox_count_refusal(inbox);
         return false;
-    }
-    if (inbox->waker != NULL) {
-        inbox->waker(inbox->waker_context);
     }
     return true;
 }

@@ -13046,6 +13046,9 @@ document imports whether its text does or not, as the machine holds it:
   gives it (`needMoreBytes`, `undeclaredEnumValue`, ...), and `other`;
 - `offset`, how many bytes of the frame were read, and `closes`, whether the
   refusal lost where the stream's frames start, so the instance is closed;
+- `untold`, how many later refusals of the instance this record stands for
+  beside its own (below), 0 of a refusal the machine's inbox took and of one
+  processed under the drive;
 - `header`, the framer's view where the framer read it, an `optional`; a link
   whose framer says no field has none.
 
@@ -13077,6 +13080,28 @@ already imports something under, a codec the link imports under a name
 generated code spells as `noRow`, and two it spells alike (`wide_body` and
 `wideBody`) are refused at the import (`validation/duplicate-id`,
 `generate/invalid-config`).
+
+A refusal is never lost (ADR 0111, D2, as amended 2026-12-08). The inbox a C11
+machine is posted into is bounded (`SCE_MAX_INBOX`), and a refusal it has no
+room for is not dropped: `<machine>_post_refused_<link>` makes its record in
+the refusal latch of its instance, one beside each entry of the link's table
+(`sce/link_latch.h`), and answers `SCE_LINK_POST_HELD`. The machine posts the
+held refusal into its own inbox once a drain made room, so it is taken behind
+the events posted before it and before any later event of the instance: while
+a latch holds a refusal, `<machine>_post_<link>` answers a row's event of that
+instance `SCE_LINK_POST_FULL`, as a full inbox does, and each later refusal of
+the instance is counted into the one held and answered `SCE_LINK_POST_HELD`
+too. The machine is told the count as the `untold` of the refusal held, which
+stays at 16383 past it. Neither a held nor a counted refusal is counted by
+`<machine>_refused_inbox_posts`. A latch stands for the instance its entry
+holds: a refusal of an instance the machine has closed is discarded where the
+machine takes it, held or not, takes no latch once another instance is opened
+in the entry (`SCE_LINK_POST_FULL` where the inbox has no room, counted), and
+one a latch still holds when the next instance is opened is let go there. An
+entry whose latch a post is writing at that moment is not free yet: the open
+takes another entry, or answers that the table is full. The inbox a Rust
+machine's coupling posts into (`EngineInbox`) has no bound and takes every
+refusal, so `untold` is always 0 there.
 
 A link's rows (`<sce:inbound>`) are events of the machine that imports it. Each
 row's event carries the record view of the value its row decodes (ADR 0102,

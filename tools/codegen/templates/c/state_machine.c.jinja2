@@ -3534,6 +3534,16 @@ SCE_SM_FN static void record_unseen_external_events({{ csym_prefix }}{{ model.na
    and `run_main_event_loop`, come long before that. Nothing for a deployment
    that declared no inbox. */
 SCE_SM_FN static void drain_inbox({{ csym_prefix }}{{ model.name }}_t *sm);
+{% set latched_links = (link_coupling.kinds | selectattr('refusal') | list) if link_coupling else [] %}
+{% set latched_names = latched_links | map(attribute='name') | list %}
+{% if latched_links %}
+#if SCE_MAX_INBOX > 0
+/* docs/adr/0111, D2: the machine's side of the refusal latches of its links,
+   defined with the posts of their refusals at the bottom of this file;
+   declared here because the drain comes long before that. */
+SCE_SM_FN static void link_latches_flush({{ csym_prefix }}{{ model.name }}_t *sm);
+#endif
+{% endif %}
 {% if host_door %}
 /* docs/adr/0111, D3: the machine's side of the door of its host handles,
    defined with the inbox at the bottom of this file; declared here because the
@@ -7282,6 +7292,27 @@ SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_fail_link_dial({{ csym_prefix }
 }
 {% endif %}
 {% for k in links.kinds %}
+
+/* docs/adr/0111, D1: take the first free entry of the table of `{{ k.alias }}`
+   for an instance and name it into `*handle`; false when the table has none.{% if k.name in latched_names %}
+
+   D2: each entry of this table has a refusal latch, which stands for the
+   instance its entry holds. Taking the entry opens its latch for the new
+   instance, empty, and lets go of a refusal it still held of the instance
+   before, which is closed; an entry whose latch a post of that instance is
+   writing this moment is not free yet, and is passed over.{% endif %} */
+SCE_SM_FN static bool link_mint_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t *handle) {
+{% if k.name in latched_names %}
+#if SCE_MAX_INBOX > 0
+    return sce_link_mint_latched(sm->links.{{ k.name }}_entries, sm->link_latches.{{ k.name }}_latches, {{ k.capacity }}u,
+                                 handle);
+#else
+    return sce_link_mint(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, handle);
+#endif
+{% else %}
+    return sce_link_mint(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, handle);
+{% endif %}
+}
 {% if links.dials %}
 
 SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_register_link_dialer_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_link_dialer_fn dialer, void *user_data) {
@@ -7301,7 +7332,7 @@ SCE_SM_FN sce_link_answer_t {{ csym_prefix }}{{ model.name }}_complete_link_dial
     if (dial < 0 || {{ csym_prefix }}{{ model.name }}_link_dials[dial].kind != {{ k.index }}u) {
         return SCE_LINK_STALE;
     }
-    if (!sce_link_mint(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, &minted)) {
+    if (!link_mint_{{ k.name }}(sm, &minted)) {
         end_link_dial(sm, (size_t)dial, token, sce_link_dial_failed(SCE_LINK_DIAL_RESOURCES, true));
         return SCE_LINK_FULL;
     }
@@ -7329,7 +7360,7 @@ SCE_SM_FN sce_link_answer_t {{ csym_prefix }}{{ model.name }}_open_link_{{ k.nam
     if (sm == NULL || opened == NULL) {
         return SCE_LINK_STALE;
     }
-    if (!sce_link_mint(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, &minted)) {
+    if (!link_mint_{{ k.name }}(sm, &minted)) {
         return SCE_LINK_FULL;
     }
 {% if k.opened %}
@@ -8182,6 +8213,11 @@ SCE_SM_FN static void drain_inbox({{ csym_prefix }}{{ model.name }}_t *sm) {
        behind what the drain applied. */
     host_handles_flush(sm);
 {% endif %}
+{% if latched_links %}
+    /* docs/adr/0111, D2: the refusals the latches of this machine's links held
+       for want of room go in now, behind what the drain applied. */
+    link_latches_flush(sm);
+{% endif %}
 #else
     (void)sm;
 #endif
@@ -8567,6 +8603,17 @@ SCE_SM_FN sce_link_post_t {{ _sm }}_post_{{ k.name }}({{ _sm }}_t *sm, sce_slot_
     default:
         return SCE_LINK_POST_UNFIT;
     }
+{% if k.refusal %}
+    /* docs/adr/0111, D2: a refusal of the instance the inbox had no room for
+       waits in its latch, and no later event of the instance passes it. Until
+       the machine has posted that refusal, this event is the inbox's refusal,
+       as it is when the inbox is full. */
+    if (instance.slot < {{ k.capacity }}u &&
+        sce_link_latch_holds(&sm->link_latches.{{ k.name }}_latches[instance.slot], instance.generation)) {
+        sce_inbox_count_refusal(&sm->inbox);
+        return SCE_LINK_POST_FULL;
+    }
+{% endif %}
     posted.instance = instance;
     posted.received = received;
     posted.header = header;
@@ -8614,20 +8661,118 @@ SCE_SM_FN static void {{ _sm }}_post_write_refused_{{ k.name }}(void *slot, cons
 SCE_SM_FN sce_link_post_t {{ _sm }}_post_refused_{{ k.name }}({{ _sm }}_t *sm, sce_slot_index_t instance,
         const {{ k.refusal.refusal }} *refusal) {
     {{ _sm }}_posted_refused_{{ k.name }}_t posted;
+    sce_link_latch_t *latch;
     /* The refusal is held to the record before a slot is taken, as a row's
        value is: the inbox's writer cannot give a slot back. */
     if (sm == NULL || refusal == NULL || !{{ k.refusal.fits }}(refusal)) {
         return SCE_LINK_POST_UNFIT;
     }
+    /* The latch of the instance's entry; none for a handle past the table,
+       which names no instance of it. */
+    latch = instance.slot < {{ k.capacity }}u ? &sm->link_latches.{{ k.name }}_latches[instance.slot] : NULL;
+    /* A refusal the latch holds is told before this one, which is counted
+       into it. */
+    if (latch != NULL && sce_link_latch_count(latch, instance.generation)) {
+        return SCE_LINK_POST_HELD;
+    }
     posted.instance = instance;
     posted.refusal = refusal;
-    return sce_inbox_post_with(&sm->inbox, (unsigned char *)sm->inbox_slots, sizeof(sm->inbox_slots[0]),
-                               {{ _sm }}_post_write_refused_{{ k.name }}, &posted)
-               ? SCE_LINK_POST_TAKEN
-               : SCE_LINK_POST_FULL;
+    if (sce_inbox_offer_with(&sm->inbox, (unsigned char *)sm->inbox_slots, sizeof(sm->inbox_slots[0]),
+                             {{ _sm }}_post_write_refused_{{ k.name }}, &posted)) {
+        return SCE_LINK_POST_TAKEN;
+    }
+    /* A refusal is never lost: the inbox has no room, so the latch of the
+       instance holds it. */
+    if (latch != NULL) {
+        switch (sce_link_latch_hold(latch, instance.generation)) {
+        case SCE_LINK_LATCH_HOLD_WRITE: {
+            /* The record is this context's while the latch says writing: made
+               here, in the machine's storage, as the inbox's slot would have
+               held it. */
+            {{ k.refusal.payload }} *const held = &sm->link_latches.{{ k.name }}_held[instance.slot];
+            memset(held, 0, sizeof(*held));
+            {{ k.refusal.make }}(held, instance, refusal);
+            sce_link_latch_publish(latch);
+            /* The drain that made room may have passed before the latch held
+               this, so the owner is woken as a post the inbox took wakes it:
+               its next drain posts what the latch holds. */
+            sce_inbox_wake(&sm->inbox);
+            return SCE_LINK_POST_HELD;
+        }
+        case SCE_LINK_LATCH_HOLD_COUNTED:
+            return SCE_LINK_POST_HELD;
+        default:
+            /* The latch stands for another instance of the entry: this one is
+               closed, and the machine would discard its refusal. */
+            break;
+        }
+    }
+    sce_inbox_count_refusal(&sm->inbox);
+    return SCE_LINK_POST_FULL;
+}
+
+/* docs/adr/0111, D2: what the machine hands the writer of a refusal it takes
+   out of a latch: the latch, and the record beside it. */
+typedef struct {
+    sce_link_latch_t *latch;
+    const {{ k.refusal.payload }} *held;
+} {{ _sm }}_latched_refused_{{ k.name }}_t;
+
+/* Write `context`, the refusal the latch of an instance of the link
+   `{{ k.alias }}` holds, into the inbox slot `slot` as the external event
+   `{{ k.refusal.name }}`, as `_post_write_refused_{{ k.name }}` writes one a
+   poster hands on. The slot is the refusal's once this is called, so the
+   latch is emptied here, in the step that answers how many refusals were
+   counted into the one it held, the record's `{{ k.refusal.untold }}`: one counted before
+   that step is in the count, and one that comes after it finds the latch
+   empty and is posted behind this. */
+SCE_SM_FN static void {{ _sm }}_latched_write_refused_{{ k.name }}(void *slot, const void *context) {
+    {{ _sm }}_inbox_input_t *const input = ({{ _sm }}_inbox_input_t *)slot;
+    const {{ _sm }}_latched_refused_{{ k.name }}_t *const latched =
+        (const {{ _sm }}_latched_refused_{{ k.name }}_t *)context;
+    memset(input, 0, sizeof(*input));
+    input->kind = {{ csym_prefix | upper }}{{ model.name | upper }}_INBOX_EXTERNAL_EVENT;
+    input->as.event.event = {{ k.refusal.event }};
+    input->as.event.payload.tag = {{ k.refusal.tag }};
+    input->as.event.payload.as.{{ k.refusal.member }} = *latched->held;
+    input->as.event.payload.as.{{ k.refusal.member }}.{{ k.refusal.untold }} = sce_link_latch_taken(latched->latch);
+{% if not link_coupling.wire %}
+#if {{ csym_prefix | upper }}{{ model.name | upper }}_TRACE_PORT
+{% endif %}
+    (void){{ k.refusal.wire }}(&input->as.event.payload.as.{{ k.refusal.member }}, input->as.event.data,
+            sizeof(input->as.event.data));
+{% if not link_coupling.wire %}
+#endif
+{% endif %}
 }
 {% endif %}
 {% endfor %}
+{% if latched_links %}
+
+/* docs/adr/0111, D2: post the refusals the latches of this machine's links hold
+   from a time the inbox had no room, now that a drain made room, each before
+   any later event of its instance, until the inbox has no room for one, which
+   stays in its latch for the next drain. A refusal of an instance the table
+   no longer holds is posted as any other and discarded where the machine
+   takes it, as one a poster's post put there is. */
+SCE_SM_FN static void link_latches_flush({{ _sm }}_t *sm) {
+{% for k in latched_links %}
+    for (uint32_t slot = 0u; slot < {{ k.capacity }}u; ++slot) {
+        {{ _sm }}_latched_refused_{{ k.name }}_t latched;
+        latched.latch = &sm->link_latches.{{ k.name }}_latches[slot];
+        latched.held = &sm->link_latches.{{ k.name }}_held[slot];
+        if (!sce_link_latch_take(latched.latch)) {
+            continue;
+        }
+        if (!sce_inbox_offer_with(&sm->inbox, (unsigned char *)sm->inbox_slots, sizeof(sm->inbox_slots[0]),
+                                  {{ _sm }}_latched_write_refused_{{ k.name }}, &latched)) {
+            sce_link_latch_put_back(latched.latch);
+            return;
+        }
+    }
+{% endfor %}
+}
+{% endif %}
 {% endif %}
 {% if static_datamodel %}
 

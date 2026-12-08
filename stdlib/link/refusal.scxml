@@ -12,6 +12,12 @@
   whether the refusal lost where the stream's frames start, so the instance
   reads nothing more and is closed.
 
+  `untold` is how many later refusals of the instance this record stands for
+  beside its own: a refusal that finds the machine's inbox full is held in the
+  latch of its instance, the refusals that come while it is held are counted
+  into it, and it is told once the inbox has room, with their count. It is 0
+  of a refusal the inbox took, and of one processed under the drive.
+
   A machine holds the record with what the link itself adds to it: `link`, the
   handle of the instance, as each row's record holds it; `path`, which codec of
   the link refused, or that every row did, a value of the link's own enum
@@ -29,5 +35,6 @@
     <data id="reason" sce:type="enum:refusal_reason" sce:direction="in"/>
     <data id="offset" sce:type="uint32" sce:direction="in"/>
     <data id="closes" sce:type="bool" sce:direction="in"/>
+    <data id="untold" sce:type="uint32" sce:direction="in"/>
   </datamodel>
 </scxml>

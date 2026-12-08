@@ -16,6 +16,8 @@
       text imports to compare it;
     * `offset`, how many bytes of the frame were read, and `closes`, whether
       the instance reads no more;
+    * `untold`, how many later refusals of the instance the latch that held
+      this one for a full inbox counted into it, summed in `untold`;
     * `header`, the framer's value where the framer read it, absent where the
       framer itself refused.
 
@@ -41,6 +43,7 @@
     <data id="others" sce:type="uint32" expr="0" sce:direction="out"/>
     <data id="last_msg" sce:type="uint8" expr="0" sce:direction="out"/>
     <data id="last_offset" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="untold" sce:type="uint32" expr="0" sce:direction="out"/>
   </datamodel>
   <state id="listening">
     <transition event="audited.greeting">
@@ -54,12 +57,14 @@
          framer's value is read where the condition proved it present. -->
     <transition event="audited.refused" cond="_event.data.closes">
       <assign location="refusals" expr="refusals + 1"/>
+      <assign location="untold" expr="untold + _event.data.untold"/>
       <assign location="closing" expr="closing + 1"/>
     </transition>
     <transition event="audited.refused"
                 cond="_event.data.path === AuditedRefusalPath.noRow &amp;&amp; _event.data.reason === refusal_reason.unmatched &amp;&amp; _event.data.header !== null">
       <assign location="peer" expr="_event.data.link"/>
       <assign location="refusals" expr="refusals + 1"/>
+      <assign location="untold" expr="untold + _event.data.untold"/>
       <assign location="unmatched" expr="unmatched + 1"/>
       <assign location="last_msg" expr="_event.data.header.value.msg_id"/>
       <assign location="last_offset" expr="_event.data.offset"/>
@@ -67,21 +72,25 @@
     <transition event="audited.refused"
                 cond="_event.data.path === AuditedRefusalPath.link_events_frame &amp;&amp; _event.data.header === null">
       <assign location="refusals" expr="refusals + 1"/>
+      <assign location="untold" expr="untold + _event.data.untold"/>
       <assign location="unframed" expr="unframed + 1"/>
     </transition>
     <transition event="audited.refused"
                 cond="_event.data.path === AuditedRefusalPath.link_events_batch &amp;&amp; _event.data.reason === refusal_reason.needMoreBytes">
       <assign location="refusals" expr="refusals + 1"/>
+      <assign location="untold" expr="untold + _event.data.untold"/>
       <assign location="short_lists" expr="short_lists + 1"/>
     </transition>
     <transition event="audited.refused"
                 cond="_event.data.path === AuditedRefusalPath.link_events_greeting &amp;&amp; _event.data.header !== null">
       <assign location="refusals" expr="refusals + 1"/>
+      <assign location="untold" expr="untold + _event.data.untold"/>
       <assign location="short_greetings" expr="short_greetings + 1"/>
       <assign location="last_msg" expr="_event.data.header.value.msg_id"/>
     </transition>
     <transition event="audited.refused">
       <assign location="refusals" expr="refusals + 1"/>
+      <assign location="untold" expr="untold + _event.data.untold"/>
       <assign location="others" expr="others + 1"/>
     </transition>
     <transition event="stop" target="stopped"/>

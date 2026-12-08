@@ -6,8 +6,12 @@
 //! of one, the link's framer, a row's codec or every row refuses is an event of
 //! the machine, whose data is the record `sce:std/link/refusal.scxml` as the
 //! machine holds it: the handle of the instance as `link`, the link's own
-//! `path`, the standard record's `reason`, `offset` and `closes`, and the
-//! framer's view as an optional `header`.
+//! `path`, the standard record's `reason`, `offset`, `closes` and `untold`,
+//! and the framer's view as an optional `header`.
+//!
+//! A refusal is never lost: the inbox of a C11 machine is bounded, so a
+//! refusal it has no room for is held in the latch of its instance, and the
+//! record's `untold` tells how many more the latch counted into it.
 //!
 //! The committed document is
 //! `tests/forge/conformance/link_events/link_events_auditor.scxml`, read with
@@ -22,7 +26,7 @@ use sce_build::forge::error::{ForgeError, GenerateError, ValidationError};
 use sce_build::forge::link_rows::{
     judge_refusal_codecs, refusal_path_alias, refusal_path_enum, row_alias, view_alias,
     RefusalCodecs, CLOSES_FIELD, HEADER_FIELD, LINK_FIELD, NO_ROW_VARIANT, OFFSET_FIELD,
-    PATH_FIELD, REASON_FIELD, REASON_OTHER, REASON_OVERSIZE, REASON_UNMATCHED,
+    PATH_FIELD, REASON_FIELD, REASON_OTHER, REASON_OVERSIZE, REASON_UNMATCHED, UNTOLD_FIELD,
 };
 use sce_build::forge::model::{EnumModel, EnumRef, ForgeDocument, SceType};
 use sce_build::forge::parser::parse_forge;
@@ -349,8 +353,14 @@ fn the_standard_reasons_name_every_failure_a_decode_answers() {
 #[test]
 fn the_refusal_s_event_carries_the_standard_record_as_the_machine_holds_it() {
     assert_eq!(
-        (PATH_FIELD, REASON_FIELD, OFFSET_FIELD, CLOSES_FIELD),
-        ("path", "reason", "offset", "closes")
+        (
+            PATH_FIELD,
+            REASON_FIELD,
+            OFFSET_FIELD,
+            CLOSES_FIELD,
+            UNTOLD_FIELD
+        ),
+        ("path", "reason", "offset", "closes", "untold")
     );
     let m = auditor();
     let slot = m
@@ -371,6 +381,7 @@ fn the_refusal_s_event_carries_the_standard_record_as_the_machine_holds_it() {
             field(REASON_FIELD, an_enum("refusal_reason")),
             field(OFFSET_FIELD, ValueType::Scalar(SceType::Uint32)),
             field(CLOSES_FIELD, ValueType::Scalar(SceType::Bool)),
+            field(UNTOLD_FIELD, ValueType::Scalar(SceType::Uint32)),
             field(
                 HEADER_FIELD,
                 ValueType::Optional {
@@ -533,6 +544,9 @@ fn the_rust_machine_is_told_each_refusal_through_its_coupling() {
         "LinkEventsAuditorEvent::AuditedRefused,",
         "link: LinkEventsAuditorSlotIndexRecord { slot: link.slot, generation: link.generation },",
         "closes: refusal.closes,",
+        // The inbox this coupling posts into takes every refusal, so the
+        // latch of an instance counts none into another.
+        "untold: 0,",
         "header: refusal.header.map(|header| LinkEventsAuditorLinkEventsFrameViewRecord { msg_id: header.msg_id, payload_len: header.payload_len }),",
         "LinkEventsAuditorEventData::AuditedRefused(row) => (0, row.link.slot, row.link.generation),",
     ] {
@@ -731,6 +745,118 @@ fn the_c11_machine_is_told_each_refusal_through_its_coupling() {
     assert!(
         !sessions.contains("link_events_sessions_refused_session("),
         "a link that posts no refusal is told none"
+    );
+}
+
+/// Each of `parts` is in `text`, one after the other.
+fn in_order(text: &str, parts: &[&str]) {
+    let mut from = 0;
+    for part in parts {
+        let at = text[from..]
+            .find(part)
+            .unwrap_or_else(|| panic!("`{part}` follows what is written before it:\n{text}"));
+        from += at + part.len();
+    }
+}
+
+/// docs/adr/0111, D2, "A refusal is never lost", as amended 2026-12-08: the
+/// inbox of a C11 machine is bounded, so its coupling holds a refusal the
+/// inbox has no room for in the latch of its instance, one beside each entry
+/// of the link's table with the record it orders. A post of a refusal is
+/// counted into the one the latch holds before it is offered to the inbox,
+/// held where the inbox has no room, and counted as a post the inbox refused
+/// only where the latch stands for another instance; a row's event does not
+/// pass a refusal held. The machine's drain posts what the latches hold, the
+/// record's `untold` written in the step that empties the latch, and an entry
+/// is minted with its latch. Red if a refusal's post drops what the inbox
+/// refuses, if the count is read before the slot is the refusal's, or if a
+/// table with latches is minted past them.
+#[test]
+fn the_c11_machine_holds_a_refusal_its_inbox_has_no_room_for_in_a_latch() {
+    let c11 = c11_of(auditor()).unwrap_or_else(|refused| panic!("it is written: {refused:?}"));
+    for written in [
+        "#include \"sce/link_latch.h\"",
+        "    sce_link_latch_t audited_latches[1];\n    \
+         link_events_auditor_audited_refused_payload_t audited_held[1];\n",
+        "    link_events_auditor_link_latches_t link_latches;\n",
+        "SCE_SM_FN static void link_latches_flush(link_events_auditor_t *sm);",
+        "    return sce_link_mint_latched(sm->links.audited_entries, \
+         sm->link_latches.audited_latches, 1u,\n",
+        "    if (!link_mint_audited(sm, &minted)) {\n        return SCE_LINK_FULL;\n",
+        "    if (instance.slot < 1u &&\n        \
+         sce_link_latch_holds(&sm->link_latches.audited_latches[instance.slot], \
+         instance.generation)) {\n        sce_inbox_count_refusal(&sm->inbox);\n        \
+         return SCE_LINK_POST_FULL;\n    }\n",
+        "    input->as.event.payload.as.audited_refused = *latched->held;\n    \
+         input->as.event.payload.as.audited_refused.untold = \
+         sce_link_latch_taken(latched->latch);\n",
+    ] {
+        assert!(
+            c11.contains(written),
+            "the C11 machine writes {written}:\n{c11}"
+        );
+    }
+    let post = c11_function(
+        &c11,
+        "SCE_SM_FN sce_link_post_t link_events_auditor_post_refused_audited(",
+    );
+    in_order(
+        post,
+        &[
+            "latch = instance.slot < 1u ? &sm->link_latches.audited_latches[instance.slot] : NULL;",
+            "if (latch != NULL && sce_link_latch_count(latch, instance.generation)) {\n        \
+             return SCE_LINK_POST_HELD;",
+            "if (sce_inbox_offer_with(",
+            "return SCE_LINK_POST_TAKEN;",
+            "switch (sce_link_latch_hold(latch, instance.generation)) {",
+            "case SCE_LINK_LATCH_HOLD_WRITE: {",
+            "memset(held, 0, sizeof(*held));",
+            "link_events_auditor_refusal_make_audited_refused(held, instance, refusal);",
+            "sce_link_latch_publish(latch);",
+            "sce_inbox_wake(&sm->inbox);",
+            "return SCE_LINK_POST_HELD;",
+            "case SCE_LINK_LATCH_HOLD_COUNTED:\n            return SCE_LINK_POST_HELD;",
+            "sce_inbox_count_refusal(&sm->inbox);\n    return SCE_LINK_POST_FULL;",
+        ],
+    );
+    assert!(
+        !post.contains("sce_inbox_post_with("),
+        "a refusal the latch holds is no post the inbox refused:\n{post}"
+    );
+    let flush = c11_function(
+        &c11,
+        "SCE_SM_FN static void link_latches_flush(link_events_auditor_t *sm) {",
+    );
+    in_order(
+        flush,
+        &[
+            "for (uint32_t slot = 0u; slot < 1u; ++slot) {",
+            "if (!sce_link_latch_take(latched.latch)) {\n            continue;",
+            "if (!sce_inbox_offer_with(",
+            "link_events_auditor_latched_write_refused_audited, &latched)) {",
+            "sce_link_latch_put_back(latched.latch);\n            return;",
+        ],
+    );
+    let drain = c11_function(
+        &c11,
+        "SCE_SM_FN static void drain_inbox(link_events_auditor_t *sm) {",
+    );
+    in_order(
+        drain,
+        &["sm->draining_inbox = false;", "link_latches_flush(sm);"],
+    );
+
+    // A link that posts no refusal has no latch, and its table is minted as
+    // it stands.
+    let sessions = c11_of(committed("link_events_sessions.scxml"))
+        .unwrap_or_else(|refused| panic!("it is written: {refused:?}"));
+    assert!(
+        !sessions.contains("link_latch"),
+        "a link that posts no refusal keeps no latch"
+    );
+    assert!(
+        sessions.contains("    return sce_link_mint(sm->links.session_entries, "),
+        "and mints its table as it stands:\n{sessions}"
     );
 }
 

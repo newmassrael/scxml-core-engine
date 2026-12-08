@@ -185,6 +185,13 @@
 {{ k.include }}
 {% endfor %}
 {% endif %}
+{% set latched_links = (link_coupling.kinds | selectattr('refusal') | list) if link_coupling else [] %}
+{% if latched_links %}
+
+/* docs/adr/0111, D2: the latch of each instance of a link whose refusals this
+   machine is told, which holds the refusal its inbox had no room for. */
+#include "sce/link_latch.h"
+{% endif %}
 
 /* docs/adr/0045: `sce_start_refusal_t`, what `_init_with_session_id` answers,
    and the rule an id a host gives is judged by. Included on every machine:
@@ -1177,6 +1184,23 @@ typedef struct {{ csym_prefix }}{{ model.name }}_inbox_input {
 {% endif %}
     } as;
 } {{ csym_prefix }}{{ model.name }}_inbox_input_t;
+{% if latched_links %}
+
+/* docs/adr/0111, D2, "A refusal is never lost": the latches of the links whose
+   refusals this machine is told, one for each entry of a link's table, at the
+   entry's slot, and beside each the record of the refusal it holds
+   (sce/link_latch.h). A refusal `_post_refused_<link>` finds the inbox full
+   for is written here by its poster, and posted by the machine once a drain
+   made room. The record is its writer's while the latch's word says writing
+   and the machine's while it says taking, and no one's to read otherwise. */
+typedef struct {{ csym_prefix }}{{ model.name }}_link_latches {
+{% for k in latched_links %}
+    /* `{{ k.alias }}`: the refusals posted as `{{ k.refusal.name }}`. */
+    sce_link_latch_t {{ k.name }}_latches[{{ k.capacity }}];
+    {{ k.refusal.payload }} {{ k.name }}_held[{{ k.capacity }}];
+{% endfor %}
+} {{ csym_prefix }}{{ model.name }}_link_latches_t;
+{% endif %}
 #endif
 {% if links %}
 
@@ -1726,6 +1750,13 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
        initialised. */
     sce_inbox_t inbox;
     {{ csym_prefix }}{{ model.name }}_inbox_input_t inbox_slots[SCE_MAX_INBOX];
+{% if latched_links %}
+    /* docs/adr/0111, D2: the refusal latches of this machine's links, which a
+       poster reaches from any context, so they stand in the part a restart
+       keeps. All zero when empty, and a latch a run left holding a refusal is
+       emptied where the next instance is opened in its entry. */
+    {{ csym_prefix }}{{ model.name }}_link_latches_t link_latches;
+{% endif %}
 {% if host_door %}
     /* docs/adr/0111, D3: the door of the host handles, which a host reaches from
        any context, so it stands in the part a restart keeps. It is built once,
@@ -3083,7 +3114,9 @@ void {{ csym_prefix }}{{ model.name }}_build_inboxes({{ csym_prefix }}{{ model.n
 
    `SCE_LINK_POST_TAKEN` when the inbox took it, after which the waker
    `_inbox_wake_with` installed is called on this context.
-   `SCE_LINK_POST_FULL` when the inbox holds no free slot: the refusal is
+   `SCE_LINK_POST_FULL` when the inbox holds no free slot{% if k.refusal %}, or the latch of
+   the instance holds a refusal the inbox had no room for, which no later
+   event of the instance passes{% endif %}: the refusal is
    counted by `_refused_inbox_posts`, and the same post may be taken later.
    `SCE_LINK_POST_UNFIT`, with nothing posted or counted, for a NULL argument
    and for a value that does not fit the record its event carries: a text past
@@ -3105,9 +3138,19 @@ sce_link_post_t {{ csym_prefix }}{{ model.name }}_post_{{ k.name }}({{ csym_pref
    refusal of an instance the link's table no longer holds when the machine
    takes it is discarded.
 
-   `SCE_LINK_POST_TAKEN` when the inbox took it. `SCE_LINK_POST_FULL` when
-   the inbox holds no free slot: the refusal is counted by
-   `_refused_inbox_posts`, and the same post may be taken later.
+   A refusal is never lost (docs/adr/0111, D2). `SCE_LINK_POST_TAKEN` when
+   the inbox took it. `SCE_LINK_POST_HELD` when the inbox holds no free slot:
+   the record is made in the latch of the instance instead
+   (sce/link_latch.h), and the machine posts it into its inbox itself once a
+   drain made room, before any later event of the instance; a refusal that
+   comes while the latch holds one is counted into it, and the machine is told
+   that count as the `untold` of the one held, which is 0 of every other
+   refusal. Nothing of it is counted by `_refused_inbox_posts`, the poster
+   posts it no more, and the waker `_inbox_wake_with` installed is called for
+   the one the latch took. `SCE_LINK_POST_FULL`, counted by
+   `_refused_inbox_posts`, only for a refusal of an instance the machine has
+   closed, or of none of the table's entries, that the inbox has no room for:
+   the machine would discard it where it took it.
    `SCE_LINK_POST_UNFIT`, with nothing posted or counted, for a NULL argument
    and for a refusal the record does not hold: a path the link does not
    declare, or a text or a byte string of the framer's value past its bound.

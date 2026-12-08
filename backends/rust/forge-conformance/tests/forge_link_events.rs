@@ -1907,6 +1907,7 @@ struct AuditorKept {
     others: u32,
     last_msg: u8,
     last_offset: u32,
+    untold: u32,
 }
 
 /// The machine `link_events_auditor`, started, with the handle of an instance
@@ -1939,6 +1940,7 @@ fn audited(engine: &Engine<LinkEventsAuditorPolicy>) -> AuditorKept {
         others: policy.others(),
         last_msg: policy.last_msg(),
         last_offset: policy.last_offset(),
+        untold: policy.untold(),
     }
 }
 
@@ -1979,7 +1981,7 @@ const FOUR_REFUSED: [(LinkEventsAuditedRefusalPath, LinkEventsAuditedRefusalReas
 /// What the machine keeps of the five frames: the greeting, and each refusal
 /// taken by the transition of its own path and reason. The frame no row holds
 /// for was read to the end of its three-byte header, and the last header a
-/// refusal held is the wide greeting's.
+/// refusal held is the wide greeting's. No refusal was counted into another.
 const FOUR_REFUSED_KEPT: AuditorKept = AuditorKept {
     greetings: 1,
     items: 0,
@@ -1992,6 +1994,7 @@ const FOUR_REFUSED_KEPT: AuditorKept = AuditorKept {
     others: 0,
     last_msg: 0x11,
     last_offset: 3,
+    untold: 0,
 };
 
 /// docs/adr/0111, D2: under the drive, each refusal of the link's pump is
@@ -2070,6 +2073,46 @@ fn a_machine_off_the_drive_takes_each_posted_refusal_at_its_next_step() {
 
     engine.step();
     assert_eq!(audited(&engine), FOUR_REFUSED_KEPT);
+}
+
+/// docs/adr/0111, D2, as amended 2026-12-08: a refusal is never lost. The
+/// inbox a Rust machine is posted into has no bound, so it takes every refusal
+/// however many wait in it: none is held for room, and each is told with no
+/// other counted into it. Red if a post of a refusal is refused for room, or a
+/// record's `untold` is written as anything but zero.
+#[test]
+fn the_inbox_takes_every_posted_refusal_and_none_is_counted_into_another() {
+    const REFUSED: u32 = 64;
+    let (mut engine, handle) = auditor_with_an_instance();
+    let inbox = engine.inbox();
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    for _ in 0..REFUSED {
+        wire.borrow_mut().pending.push_back(vec![0x07, 0x00, 0x00]);
+    }
+    let mut link = LinkEventsAudited::new(copying(&wire));
+
+    link.pump(
+        0,
+        |_, _: &LinkEventsFrame| panic!("no row holds for the frame"),
+        |refusal| {
+            inbox
+                .post_refused_audited(handle, refusal)
+                .expect("the inbox takes every refusal");
+        },
+    );
+    // A step takes what the inbox holds; one for each refusal is enough
+    // whatever a step's own bound is.
+    for _ in 0..REFUSED {
+        engine.step();
+    }
+
+    let kept = audited(&engine);
+    assert_eq!(
+        (kept.refusals, kept.unmatched, kept.untold),
+        (REFUSED, REFUSED, 0),
+        "each refusal is told, and none stands for another"
+    );
+    assert_eq!(engine.discarded_external_events(), 0);
 }
 
 /// docs/adr/0111, D2: a refusal of an instance the table no longer holds is

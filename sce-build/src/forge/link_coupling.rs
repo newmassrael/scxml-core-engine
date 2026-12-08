@@ -34,6 +34,15 @@
 //! and `<machine>_post_refused_<link>`, its record made of the refusal the
 //! link's header declares: the path and the reason each matched to the
 //! machine's own enumerator for it, a codec's refusal by its status.
+//!
+//! A refusal is never lost (docs/adr/0111, D2, as amended 2026-12-08). The
+//! inbox a C11 machine is posted into is bounded, so a refusal it has no room
+//! for is made in the latch of its instance instead (`sce/link_latch.h`), one
+//! beside each entry of the link's table, and the machine posts it into its
+//! own inbox once a drain made room, before any later event of the instance;
+//! the refusals that come meanwhile are counted into it, and the record's
+//! `untold` tells the count. The inbox a Rust coupling posts into takes every
+//! refusal, so its record's `untold` is always zero.
 
 use std::collections::BTreeMap;
 
@@ -42,7 +51,7 @@ use crate::forge::composed_lowering::{ComposedSpelling, RustCarrier, RustCompose
 use crate::forge::error::GenerateError;
 use crate::forge::link_rows::{
     row_alias, CLOSES_FIELD, HEADER_FIELD, LINK_FIELD, NO_ROW_PATH, NO_ROW_VARIANT, OFFSET_FIELD,
-    PATH_FIELD, REASON_FIELD, REASON_OTHER, REASON_OVERSIZE, REASON_UNMATCHED,
+    PATH_FIELD, REASON_FIELD, REASON_OTHER, REASON_OVERSIZE, REASON_UNMATCHED, UNTOLD_FIELD,
 };
 use crate::forge::model::SceType;
 use crate::forge::static_lowering::StaticEnumType;
@@ -370,9 +379,10 @@ fn variant_of<'e>(held: &'e StaticEnumType, declared: &str) -> Result<&'e str, S
 
 /// Hold the fields of the refusal record `record`, the statechart's `alias`,
 /// that a coupling writes of the link's refusal as they stand to the types
-/// it writes them in: how many bytes were read is a `uint32` and whether the
-/// instance closes a `bool`, and the record holds no field a coupling does
-/// not make.
+/// it writes them in: how many bytes were read and how many refusals the
+/// latch counted into it are each a `uint32` and whether the instance closes
+/// a `bool`, the record holds the count, and it holds no field a coupling
+/// does not make.
 fn refusal_fields_are_made(
     alias: &str,
     record: &crate::forge::value_type::ScopedRecord,
@@ -380,7 +390,7 @@ fn refusal_fields_are_made(
     for (id, ty) in &record.fields {
         let held = match id.as_str() {
             LINK_FIELD | PATH_FIELD | REASON_FIELD | HEADER_FIELD => continue,
-            OFFSET_FIELD => matches!(ty, ValueType::Scalar(SceType::Uint32)),
+            OFFSET_FIELD | UNTOLD_FIELD => matches!(ty, ValueType::Scalar(SceType::Uint32)),
             CLOSES_FIELD => matches!(ty, ValueType::Scalar(SceType::Bool)),
             _ => {
                 return Err(format!(
@@ -394,6 +404,13 @@ fn refusal_fields_are_made(
                  does not make of a refusal"
             ));
         }
+    }
+    // Every coupling writes how many refusals the latch counted into the one
+    // it tells, a lane whose inbox takes every refusal as zero.
+    if !record.fields.iter().any(|(id, _)| id == UNTOLD_FIELD) {
+        return Err(format!(
+            "the record {alias} holds no `{UNTOLD_FIELD}`, which a coupling writes of a refusal"
+        ));
     }
     Ok(())
 }
@@ -890,6 +907,11 @@ pub struct C11CouplingRefusal {
     /// The statements of `make`: the record at `_row`, zeroed by its holder,
     /// written of the handle `instance` and of `refusal`. None of them fails.
     pub writes: String,
+    /// The record's member that holds how many refusals the latch of the
+    /// instance counted into this one (sce/link_latch.h): zero as `make`
+    /// leaves it, and written by the machine where it posts a refusal out of
+    /// a latch.
+    pub untold: String,
 }
 
 /// One link a C11 machine imports whose rows raise events, as its coupling
@@ -1299,6 +1321,7 @@ impl C11Maker<'_> {
                 make: format!("{sm}_refusal_make_{member}"),
                 checks,
                 writes,
+                untold: UNTOLD_FIELD.to_string(),
                 member,
             },
             texts,
@@ -1468,10 +1491,61 @@ impl C11Maker<'_> {
 #[cfg(test)]
 mod tests {
     use super::{
-        lent_made, lent_member, made, C11Maker, LentMember, RustCarrier, RustComposed, SCXMLModel,
-        SceType, ValueType,
+        lent_made, lent_member, made, refusal_fields_are_made, C11Maker, LentMember, RustCarrier,
+        RustComposed, SCXMLModel, SceType, ValueType, CLOSES_FIELD, OFFSET_FIELD, UNTOLD_FIELD,
     };
     use crate::forge::value_type::{Bound, ScopedRecord};
+
+    /// docs/adr/0111, D2: the fields of a refusal's record a coupling writes,
+    /// each held to the type it writes it in, the count of its latch among
+    /// them. Red if a record without the count, with a count of another
+    /// width, or with a field no coupling makes is taken.
+    #[test]
+    fn a_refusal_s_record_is_held_to_what_a_coupling_writes_of_it() {
+        let record = |fields: &[(&str, ValueType)]| ScopedRecord {
+            fields: fields
+                .iter()
+                .map(|(id, ty)| (id.to_string(), ty.clone()))
+                .collect(),
+            ..ScopedRecord::default()
+        };
+        let count = ValueType::Scalar(SceType::Uint32);
+        let closes = ValueType::Scalar(SceType::Bool);
+        let standard = [
+            (OFFSET_FIELD, count.clone()),
+            (CLOSES_FIELD, closes.clone()),
+            (UNTOLD_FIELD, count.clone()),
+        ];
+        assert_eq!(refusal_fields_are_made("R", &record(&standard)), Ok(()));
+
+        let without = refusal_fields_are_made("R", &record(&standard[..2]))
+            .expect_err("a record without the latch's count is refused");
+        assert!(
+            without.contains("the record R holds no `untold`"),
+            "{without}"
+        );
+        let narrow = refusal_fields_are_made(
+            "R",
+            &record(&[
+                (OFFSET_FIELD, count.clone()),
+                (CLOSES_FIELD, closes),
+                (UNTOLD_FIELD, ValueType::Scalar(SceType::Uint16)),
+            ]),
+        )
+        .expect_err("a count of another width is refused");
+        assert!(
+            narrow.contains("the field 'untold' of the record R is of the type"),
+            "{narrow}"
+        );
+        let mut spare = standard.to_vec();
+        spare.push(("spare", count));
+        let extra = refusal_fields_are_made("R", &record(&spare))
+            .expect_err("a field no coupling makes is refused");
+        assert!(
+            extra.contains("the field 'spare' of the record R is none a coupling makes"),
+            "{extra}"
+        );
+    }
 
     /// The expression that makes the machine's value of `ty` of the link's
     /// value at `value.f`, and whether it fails.
