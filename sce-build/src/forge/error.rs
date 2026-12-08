@@ -3525,11 +3525,12 @@ pub enum ValidationError {
     /// on the inner codec is intrinsic to its identity, not to
     /// whether it is the variant's Default-trait starting arm.
     /// Author resolves by aligning either the outer arm value or
-    /// the inner flag value.
+    /// the inner flag value. `inner_flag_attr` is the attribute that states
+    /// the inner flag's constant: `value`, or `fixed` (docs/adr/0100 §3).
     #[error(
         "codec '{codec}': <sce:arm value={arm_value:#x}/> selects inner codec \
          '{inner_codec}' but that codec declares <sce:flag name='{inner_flag}' \
-         value={inner_flag_value:#x}/> on its dispatch field — outer arm value and \
+         {inner_flag_attr}={inner_flag_value:#x}/> on its dispatch field — outer arm value and \
          inner flag value must match for round-trip dispatch to resolve to the same \
          arm; align one to the other"
     )]
@@ -3538,6 +3539,7 @@ pub enum ValidationError {
         arm_value: u64,
         inner_codec: String,
         inner_flag: String,
+        inner_flag_attr: &'static str,
         inner_flag_value: u64,
     },
 

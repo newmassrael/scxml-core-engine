@@ -309,9 +309,10 @@
 //!       known <id> repeat <last|refuse> [keep <field>] [feature <name>] [body <alias>]
 //!         (one per identity, after admit)
 //!       embed-length-from <f> / dma-align <n> / quantity <s> <o> <u>
+//!       fixed <v>
 //!       present-if [not] (local|input):<field>.<flag> [or ...]
 //!       feature <name>
-//!       flag <name> bit <n> width <n> [value <v>]
+//!       flag <name> bit <n> width <n> [value <v> | fixed <v>]
 //!     variant [tag-field <f>] [tag-flag <f>] [peek-byte <id>]
 //!       peek-flag <name> bit <n> width <n> [value <v>]
 //!       tag-except <f>.<flag> (one per flag)
@@ -5537,6 +5538,14 @@ fn render_codec_field(f: &CodecField, out: &mut Out<'_>) {
         if let Some(q) = &f.quantity {
             out.line(&format!("quantity {} {} {}", q.scale, q.offset, q.unit));
         }
+        // docs/adr/0100 §3: the one value the frame holds in the field, as
+        // the author spelled it.
+        if let Some(v) = f.fixed {
+            out.line(&format!(
+                "fixed {}",
+                text(&crate::source_literal::as_written(&f.fixed_text, v))
+            ));
+        }
         if let Some(p) = &f.present_if {
             out.line(&format!("present-if {}", present_if_words(p)));
         }
@@ -5562,6 +5571,15 @@ fn render_flag_def(keyword: &str, fl: &FlagDef, out: &mut Out<'_>) {
             line,
             " value {}",
             text(&crate::source_literal::as_written(&fl.value_text, v))
+        );
+    }
+    // docs/adr/0100 §3: a flag states `value` or `fixed`, never both, so the
+    // word after the width says which constant the number is.
+    if let Some(v) = fl.fixed {
+        let _ = write!(
+            line,
+            " fixed {}",
+            text(&crate::source_literal::as_written(&fl.fixed_text, v))
         );
     }
     out.line(&line);

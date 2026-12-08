@@ -806,7 +806,7 @@ references against a real document and drift silently.
 | `codec/chain-known-id-duplicate` | `validation` | no | SCE Forge §4.6.5 + ADR 0173 decision 5 |
 | `codec/chain-known-id-outside-identity` | `validation` | no | SCE Forge §4.6.5 + ADR 0173 decision 5 |
 | `codec/chain-mandatory-flag-not-carrier-bit` | `validation` | no | SCE Forge §4.6.5 + ADR 0173 decision 5 |
-| `codec/constraint-on-derived-element` | `validation` | no | SCE Forge §4.6 + ADR 0100 §1.1 |
+| `codec/constraint-on-derived-element` | `validation` | no | SCE Forge §4.6 + ADR 0100 §1.1, §3 |
 | `codec/dma-alignment-unsatisfiable` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/encode-may-fail-without-refusal` | `validation` | no | SCE Forge §4.6 |
 | `codec/flag-bind-carrier-after-embed` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |

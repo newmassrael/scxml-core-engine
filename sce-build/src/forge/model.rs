@@ -3092,11 +3092,33 @@ pub struct FlagDef {
     /// is the author's spelling, not a fact a consumer computes with.
     #[serde(skip, default)]
     pub value_text: String,
+    /// The one value the frame holds in this flag (`fixed="0x1D"`,
+    /// docs/adr/0100 §3): the encode writes it, the decode refuses any other,
+    /// and no backend holds a member of it. `None` for a flag the value
+    /// states. Never beside `value`, which seeds the default and is held by
+    /// no decode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed: Option<u64>,
+    /// How the author spelled [`Self::fixed`], as [`Self::value_text`] is
+    /// how they spelled `value`.
+    #[serde(skip, default)]
+    pub fixed_text: String,
     /// 1-based row of the `<sce:flag>` element, so a refusal of this flag
     /// names the row it is declared on. Skipped from serialization, as
     /// every `line` on this model is.
     #[serde(skip)]
     pub line: Option<u32>,
+}
+
+impl FlagDef {
+    /// The constant the document states of this flag's bits, by whichever
+    /// attribute states it: `fixed`, which every decode holds a frame to, or
+    /// `value`, which seeds the default alone (docs/adr/0100 §3). What a
+    /// default instance holds in the bits, and what the tag of a peek-byte
+    /// parent's arm is held equal to.
+    pub fn constant(&self) -> Option<u64> {
+        self.fixed.or(self.value)
+    }
 }
 
 /// RFC §synth-5-B present-if predicate scope —
@@ -3458,6 +3480,18 @@ pub struct CodecField {
     /// the legacy byte-identical codec emission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quantity: Option<crate::forge::quantity::Quantity>,
+    /// The one value the frame holds in this field (`sce:fixed="0x1D"`,
+    /// docs/adr/0100 §3), a field of an unsigned integer or an enum whose
+    /// size is a number of bits or `vle`: the encode writes it, the decode
+    /// refuses any other, and no backend holds a member of it. `None` for a
+    /// field the value states.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed: Option<u64>,
+    /// How the author spelled [`Self::fixed`], when a source document is
+    /// where it came from. The author's spelling is no fact a consumer
+    /// computes with, so the document's AST does not carry it.
+    #[serde(skip, default)]
+    pub fixed_text: String,
     /// What a form that stores this field holds where the deployment says:
     /// bytes of a byte or text field, entries of a list (docs/adr/0077 §7).
     /// `None` leaves it to the field's bound. It is no fact of the document,

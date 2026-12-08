@@ -6228,7 +6228,7 @@ impl DiagnosticCode {
             CodecCapacityInvalid => Some("ADR 0077 §7"),
             // ── A tag with flags left out, and a dispatch at every use of an
             //    import (SCE_FORGE.md §4.6, docs/adr/0100) ──
-            CodecConstraintOnDerivedElement => Some("SCE Forge §4.6 + ADR 0100 §1.1"),
+            CodecConstraintOnDerivedElement => Some("SCE Forge §4.6 + ADR 0100 §1.1, §3"),
             // ── Which entries a chain admits (SCE_FORGE.md §4.6.5, docs/adr/0173) ──
             CodecChainAdmissionIncomplete
             | CodecChainKnownIdDuplicate
@@ -11964,6 +11964,7 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             inner_codec,
             inner_flag,
             inner_flag_value,
+            ..
         } => DiagnosticPayload {
             code: DiagnosticCode::CodecVariantArmMidMismatch,
             stage: Stage::Validation,
@@ -22258,6 +22259,7 @@ mod tests {
                     arm_value: 0x02,
                     inner_codec: "session_put".into(),
                     inner_flag: "mid".into(),
+                    inner_flag_attr: "value",
                     inner_flag_value: 0x01,
                 }
                 .into(),
@@ -22301,7 +22303,7 @@ mod tests {
                     derived_by: "the tag of the variant of 'push_ext_entry'".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:b013936089198fb1","code":"codec/constraint-on-derived-element","stage":"validation","spec":"SCE Forge §4.6 + ADR 0100 §1.1","message":"codec 'push_message': <sce:tlv-chain id='exts' entry-flag-name=\"Z\"> states the flag 'header.Z' of 'push_ext_entry', and the tag of the variant of 'push_ext_entry' derives it; an element one declaration derives is stated by no other, so remove one of the two","expected":["the tag of the variant of 'push_ext_entry'"],"actual":"the flag 'header.Z' of 'push_ext_entry'"}"#,
+                r#"{"v":1,"id":"fnv1a:b013936089198fb1","code":"codec/constraint-on-derived-element","stage":"validation","spec":"SCE Forge §4.6 + ADR 0100 §1.1, §3","message":"codec 'push_message': <sce:tlv-chain id='exts' entry-flag-name=\"Z\"> states the flag 'header.Z' of 'push_ext_entry', and the tag of the variant of 'push_ext_entry' derives it; an element one declaration derives is stated by no other, so remove one of the two","expected":["the tag of the variant of 'push_ext_entry'"],"actual":"the flag 'header.Z' of 'push_ext_entry'"}"#,
             ),
             // ── docs/adr/0173 decision 5 — which entries a chain admits ─
             (

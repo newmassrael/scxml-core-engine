@@ -4296,8 +4296,9 @@ pub fn swift_codec_printed_file(
 
 /// The sentence the generator of `language` refuses the codec at `path` with
 /// for a construct its backend does not print, identity dispatch
-/// (docs/adr/0100 §1.1, §1.2) or a chain's admission (docs/adr/0173 decision
-/// 5), or `None` where it holds none or the backend prints them: the one
+/// (docs/adr/0100 §1.1, §1.2), a chain's admission (docs/adr/0173 decision
+/// 5), a gated arm under a build feature (docs/adr/0201) or a fixed value
+/// (docs/adr/0100 §3), or `None` where it holds none or the backend prints them: the one
 /// answer `generate` and the conformance schedule read, so a lane runs a case
 /// exactly where its backend prints the fixture. Read as `compile_forge_file`
 /// reads it, its imports resolved. `Ok(None)` for a document that is not a
@@ -6608,6 +6609,20 @@ pub fn compile_forge_from_parsed(
         // the imports name it (docs/adr/0095 §3): the parse could not.
         forge::parser::refuse_codec_bits_by_carrier(m, label, |alias| {
             forge::cbor_codec::enum_carrier(&import_ctx, alias)
+        })?;
+        // docs/adr/0100 §3: a field of an enum is fixed to one of the enum's
+        // variants, which the imports name only now, as they do its carrier.
+        forge::parser::refuse_fixed_value_no_variant_declares(m, label, |alias| {
+            import_ctx
+                .iter()
+                .find(|i| i.kind == "enum" && i.alias == alias)
+                .and_then(|i| i.enum_type.as_ref())
+                .map(|e| {
+                    e.variants
+                        .iter()
+                        .map(|v| (v.name.clone(), v.value))
+                        .collect()
+                })
         })?;
         forge::generator::validate_cross_codec_chain_entry_id(m, &import_ctx)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;

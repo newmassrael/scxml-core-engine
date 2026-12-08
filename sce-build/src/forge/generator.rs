@@ -1027,8 +1027,9 @@ pub struct ImportContext {
     /// For a codec import, when the generation is for a backend that does not
     /// print every construct some backend prints alone
     /// ([`prints_every_codec_construct`]: identity dispatch, docs/adr/0100
-    /// §1.1, §1.2, and a chain's admission, docs/adr/0173 decision 5): the
-    /// sentence the backend refuses the imported codec with
+    /// §1.1, §1.2, a chain's admission, docs/adr/0173 decision 5, a gated arm
+    /// under a build feature, docs/adr/0201, and a fixed value, docs/adr/0100
+    /// §3): the sentence the backend refuses the imported codec with
     /// ([`codec_construct_refusal`]), read as the codec is generated, its own
     /// imports resolved, so a codec it holds that is refused refuses it too.
     /// `None` for a codec the backend writes, on a backend that prints every
@@ -22887,8 +22888,9 @@ fn validate_one_arm_inner_mid(
     // For every peek-byte dispatch flag, find the matching inner
     // flag (peek-byte cross-codec validator already proved name +
     // bit + width agree, so a same-named flag exists). Verify that
-    // matching flag declares `value=` and that the value equals
-    // the bit-range slice of the outer arm value at this flag's
+    // matching flag declares its constant, `value=` or `fixed=`
+    // (docs/adr/0100 §3, `FlagDef::constant`), and that the constant
+    // equals the bit-range slice of the outer arm value at this flag's
     // bit position.
     for peek_flag in &peek.flags {
         let body_flag = match body_flags.iter().find(|f| f.name == peek_flag.name) {
@@ -22904,7 +22906,7 @@ fn validate_one_arm_inner_mid(
                 )));
             }
         };
-        let inner_value = match body_flag.value {
+        let inner_value = match body_flag.constant() {
             None => {
                 return Err(ForgeError::Validation(Box::new(
                     ValidationError::CodecVariantArmInnerMidUndeclared {
@@ -22932,6 +22934,11 @@ fn validate_one_arm_inner_mid(
                     arm_value: arm.value,
                     inner_codec: arm.body_alias.clone(),
                     inner_flag: peek_flag.name.clone(),
+                    inner_flag_attr: if body_flag.fixed.is_some() {
+                        "fixed"
+                    } else {
+                        "value"
+                    },
                     inner_flag_value: inner_value,
                 },
             )));
@@ -32095,12 +32102,58 @@ pub(crate) fn prints_chain_admission(lang: crate::generator::Language) -> bool {
     matches!(lang, crate::generator::Language::Rust)
 }
 
-/// Whether the backend of `lang` prints every construct of a codec some
-/// backend prints alone: identity dispatch ([`prints_identity_dispatch`]) and
-/// a chain's admission ([`prints_chain_admission`]). A backend that does not
-/// is asked of each codec whether it refuses it ([`codec_construct_refusal`]).
+/// Whether the backend of `lang` prints every construct of a codec that not
+/// every backend prints: identity dispatch ([`prints_identity_dispatch`]), a
+/// chain's admission ([`prints_chain_admission`]), a gated arm under a build
+/// feature ([`prints_feature_group_arm`]) and a fixed value
+/// ([`prints_fixed_value`]). A backend that does not is asked of each codec
+/// whether it refuses it ([`codec_construct_refusal`]).
 pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> bool {
-    prints_identity_dispatch(lang) && prints_chain_admission(lang) && prints_feature_group_arm(lang)
+    prints_identity_dispatch(lang)
+        && prints_chain_admission(lang)
+        && prints_feature_group_arm(lang)
+        && prints_fixed_value(lang)
+}
+
+/// Whether the backend of `lang` prints a fixed value (docs/adr/0100 §3): an
+/// element the document fixes, which the encode writes from the declaration,
+/// the decode holds a frame to, and no member of the backend's value holds.
+/// No backend prints one yet: each refuses a codec that fixes a value by name
+/// until its step of the record's landing order.
+pub(crate) fn prints_fixed_value(lang: crate::generator::Language) -> bool {
+    match lang {
+        crate::generator::Language::Rust
+        | crate::generator::Language::Cpp
+        | crate::generator::Language::C11
+        | crate::generator::Language::Go
+        | crate::generator::Language::Kotlin
+        | crate::generator::Language::Python
+        | crate::generator::Language::Swift => false,
+    }
+}
+
+/// [`codec_construct_refusal`] of an element of `m` the document fixes
+/// (docs/adr/0100 §3), the first in wire order: a field, or a flag of one.
+fn own_fixed_value_refusal(lang: crate::generator::Language, m: &CodecModel) -> Option<String> {
+    m.fields.iter().find_map(|f| {
+        if f.fixed.is_some() {
+            return Some(format!(
+                "codec '{}': the field '{}' holds a fixed value (sce:fixed), which has no \
+                 {lang:?} lowering yet",
+                m.name, f.id
+            ));
+        }
+        f.flags
+            .iter()
+            .find(|flag| flag.fixed.is_some())
+            .map(|flag| {
+                format!(
+                    "codec '{}': the flag '{}.{}' holds a fixed value (fixed), which has no \
+                     {lang:?} lowering yet",
+                    m.name, f.id, flag.name
+                )
+            })
+    })
 }
 
 /// Whether the backend of `lang` prints a gated arm whose fields name a build
@@ -32141,7 +32194,8 @@ fn own_feature_group_arm_refusal(
 /// decision 5, [`prints_chain_admission`]); on a backend that prints identity
 /// dispatch only from a codec's plan, such a construct in a codec whose plan
 /// holds a form its printer does not lower ([`identity_dispatch_unprinted`]),
-/// which the template's encode would write wrong; and any of these in a codec it
+/// which the template's encode would write wrong; an element the document
+/// fixes (docs/adr/0100 §3, [`prints_fixed_value`]); and any of these in a codec it
 /// imports, at any depth ([`imported_construct_refusal`]). Each is refused by
 /// name and never generated wrong; the conformance schedule reads this same
 /// sentence ([`crate::codec_construct_refusal_file`]), so no lane runs a case
@@ -32166,6 +32220,11 @@ pub(crate) fn codec_construct_refusal(
         .or_else(|| {
             (!prints_feature_group_arm(lang))
                 .then(|| own_feature_group_arm_refusal(lang, m))
+                .flatten()
+        })
+        .or_else(|| {
+            (!prints_fixed_value(lang))
+                .then(|| own_fixed_value_refusal(lang, m))
                 .flatten()
         })
         .or_else(|| imported_construct_refusal(lang, "codec", &m.name, imports))
@@ -32346,7 +32405,8 @@ fn own_identity_dispatch_refusal(
 /// The refusal of the document `kind` `name` on `lang` for a codec it imports
 /// that the backend refuses for a construct it does not print
 /// ([`codec_construct_refusal`]: identity dispatch, docs/adr/0100 §1.1, §1.2,
-/// or a chain's admission, docs/adr/0173 decision 5): the unit its member, its
+/// a chain's admission, docs/adr/0173 decision 5, a gated arm under a build
+/// feature, docs/adr/0201, or a fixed value, docs/adr/0100 §3): the unit its member, its
 /// field, its arm or its list's entry names is not written, so neither is the
 /// document. Each import carries the imported codec's own answer, its imports
 /// read in turn ([`ImportContext::construct_refused`]), so a codec held at any

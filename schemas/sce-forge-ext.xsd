@@ -825,6 +825,20 @@
        (zid_len_m1 = actual_len - 1, decode reconstructs actual_len). -->
   <xs:attribute name="length-arith" type="xs:integer"/>
 
+  <!-- docs/adr/0100 §3 fixed value (sce:fixed attribute). The one value
+       the frame holds in the field, decimal or 0x-hex: every encode
+       writes it, every decode refuses a frame that holds another
+       (`FixedValueMismatch`), and no backend holds a member of it. On a
+       `<data>` or `<sce:field>` of an unsigned integer or enum type
+       whose sce:bit-size is a number of bits or `vle`. sce-build refuses
+       a value the field's bits do not hold, a value no variant of the
+       field's enum declares, the attribute on any other element or
+       beside sce:quantity (validation/attribute-rule-violated), and a
+       field another declaration derives
+       (codec/constraint-on-derived-element). A flag of a `<sce:flags>`
+       carrier is fixed by the unqualified `fixed` of its `<sce:flag>`. -->
+  <xs:attribute name="fixed" type="xs:string"/>
+
   <!-- RFC §synth-5-B — `sce:length-from="<sibling_field_id>"` on
        `<sce:embed>`. Bounds the embedded codec's decode-time cursor
        scope to the named earlier integer field's value. Mirrors
@@ -2301,6 +2315,8 @@
       <xs:attribute ref="sce:quantity"/>
       <xs:attribute ref="sce:scale"/>
       <xs:attribute ref="sce:offset"/>
+      <!-- docs/adr/0100 §3: the one value the frame holds in the field. -->
+      <xs:attribute ref="sce:fixed"/>
     </xs:complexType>
   </xs:element>
 
@@ -2487,6 +2503,18 @@
            the codec's default instance is wire-valid for its own
            dispatch tag. -->
       <xs:attribute name="value" type="xs:string" use="optional"/>
+      <!-- docs/adr/0100 §3: the one value the frame holds in the flag,
+           decimal or 0x-hex, which fits `width` as `value` does. Every
+           encode writes it, every decode refuses a frame that holds
+           another (`FixedValueMismatch`), and no backend holds an
+           accessor of it. sce-build refuses it beside `value`, which
+           seeds the default and is held by no decode, and on a flag of a
+           `<sce:peek-byte>` (validation/attribute-rule-violated); on a
+           flag another declaration derives or a predicate reads
+           (codec/constraint-on-derived-element). In the body a
+           peek-byte parent's arm names, it states the constant the arm's
+           tag is held equal to, as `value` does. -->
+      <xs:attribute name="fixed" type="xs:string" use="optional"/>
     </xs:complexType>
   </xs:element>
 
