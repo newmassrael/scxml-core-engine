@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0172, D3: one clock. A watch over a door that may stand open for
+     a grace and no longer. `door.opened` keeps the instant of its turn
+     (`opened_ms`), and `door.watched`, which may come at any later moment,
+     keeps its own (`asked_ms`) and arms `watch.due` on the internal queue
+     under the id `grace`, to come due one grace after the door opened: the
+     time left of the grace, measured from the instant of the turn that arms
+     it, and nothing where the grace has passed already. `door.knocked`
+     cancels the watch by its id and arms it afresh, a whole grace from the
+     instant of the knock, and `door.closed` cancels it.
+
+     A send comes due in a turn whose instant is not below the instant it was
+     made at and its delay, so the watch that comes due finds its grace over:
+     `early` is never entered. One that comes due in the very instant it was
+     asked for (`at_once`) was armed with no time left, and every other one
+     ends in `alarm`. A watch cancelled never comes, so `ghost` is never
+     entered.
+
+     Built with `unarmed` a watch asked for in the instant the door opened
+     is not armed, and the machine waits in `watching` for ever; built with
+     `stale-timer` a door closed in the instant its watch was asked for
+     leaves the watch pending, which then comes to a closed door. Each is a
+     defect watch_properties.scxml finds. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="watch" initial="shut">
+  <sce:import kind="feature-model" src="watch_features.scxml" as="features"/>
+  <datamodel>
+    <data id="opened_ms" sce:type="uint64" expr="0" sce:direction="out"/>
+    <data id="asked_ms" sce:type="uint64" expr="0" sce:direction="out"/>
+    <data id="grace_ms" sce:type="uint64" expr="200" sce:direction="out"/>
+  </datamodel>
+  <state id="shut">
+    <transition event="door.opened" target="ajar">
+      <assign location="opened_ms" expr="_x.now_ms"/>
+    </transition>
+  </state>
+  <state id="ajar">
+    <transition event="door.watched" sce:requires="unarmed"
+                cond="_x.now_ms === opened_ms" target="watching">
+      <assign location="asked_ms" expr="_x.now_ms"/>
+    </transition>
+    <transition event="door.watched" target="watching">
+      <assign location="asked_ms" expr="_x.now_ms"/>
+      <send event="watch.due" target="#_internal" id="grace"
+            delayexpr="(opened_ms + grace_ms &gt; _x.now_ms ? opened_ms + grace_ms - _x.now_ms : 0) + 'ms'"/>
+    </transition>
+  </state>
+  <state id="watching">
+    <transition event="watch.due" cond="_x.now_ms &lt; opened_ms + grace_ms" target="early"/>
+    <transition event="watch.due" cond="_x.now_ms === asked_ms" target="at_once"/>
+    <transition event="watch.due" target="alarm"/>
+    <transition event="door.knocked" type="internal">
+      <cancel sendid="grace"/>
+      <assign location="opened_ms" expr="_x.now_ms"/>
+      <send event="watch.due" target="#_internal" id="grace" delayexpr="grace_ms + 'ms'"/>
+    </transition>
+    <transition event="door.closed" sce:requires="stale-timer"
+                cond="_x.now_ms === asked_ms" target="closed"/>
+    <transition event="door.closed" target="closed">
+      <cancel sendid="grace"/>
+    </transition>
+  </state>
+  <state id="closed">
+    <transition event="watch.due" target="ghost"/>
+  </state>
+  <final id="early"/>
+  <final id="at_once"/>
+  <final id="alarm"/>
+  <final id="ghost"/>
+</scxml>

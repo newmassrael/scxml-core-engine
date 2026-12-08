@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0172, D3: the watch built with `stale-timer`, searched as
+     watch_exploration.scxml searches the one built with no feature on. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="watch_stale_exploration">
+  <sce:machine src="watch.scxml" features="stale-timer"/>
+  <sce:outside most="4">
+    <sce:event name="door.opened"/>
+    <sce:event name="door.watched"/>
+    <sce:event name="door.knocked"/>
+    <sce:event name="door.closed"/>
+  </sce:outside>
+  <sce:sampled data="_x.now_ms">
+    <sce:value>0</sce:value>
+    <sce:value>100</sce:value>
+    <sce:value>200</sce:value>
+    <sce:value>300</sce:value>
+  </sce:sampled>
+</scxml>

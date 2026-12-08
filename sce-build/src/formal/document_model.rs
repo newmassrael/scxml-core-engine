@@ -1947,6 +1947,15 @@ pub struct ModelTables {
     /// a property reads by where it goes and its event, and a product of
     /// machines wires to the machine it names.
     pub sends: BTreeSet<Sent>,
+    /// Whether a `sce-static` document makes a send with a delay to a queue
+    /// of its session's, which waits among the delayed sends until it comes
+    /// due.
+    pub delays: bool,
+    /// The last moment the exploration names for the turn's instant, where
+    /// the model holds it under [`INSTANT_DATA`]: where time ends in the
+    /// model (docs/adr/0172, D6), and the clock a send with a delay comes
+    /// due against (D3).
+    pub last_moment: Option<i128>,
 }
 
 /// What the build knows of the texts the lifts into one variable read
@@ -4878,6 +4887,11 @@ impl<'m> Writer<'m> {
             bits: 64,
         });
         let terms = self.explored_terms(&held, given, &format!("the moments of `{instant}`"));
+        self.values.last_moment = given
+            .values
+            .iter()
+            .filter_map(|written| explored_integer(written.as_str()))
+            .max();
         self.values.bounds.push(format!(
             "the moments of `{instant}` the exploration names ({})",
             terms.len()
@@ -7292,7 +7306,10 @@ impl<'m> Writer<'m> {
                 });
                 said_fact(d, &event)
             }
-            Destination::Own | Destination::Internal => queue.made(d, &event, id, delay.text()),
+            Destination::Own | Destination::Internal => {
+                self.values.delays |= queue.delayed();
+                queue.made(d, &event, id, delay.text())
+            }
         };
         let sent = self.binding(&record, d, &event, sent);
         Some(self.delayed_by(delay, d, sent))
@@ -7327,8 +7344,9 @@ impl<'m> Writer<'m> {
     /// (Values.tla's DecimalText and CountIsTime), and needs no test where
     /// every value it can take is a time; another `delayexpr` must compute
     /// a text, tested as a time (Values.tla's IsDuration). The timed module
-    /// reads the text (docs/adr/0115, D15); the untimed one keeps no value
-    /// of it.
+    /// reads the text (docs/adr/0115, D15), and so does the clock of a
+    /// properties module whose machine reads the turn's instant
+    /// (docs/adr/0172, D3); the sends pending keep no value of it.
     fn delay_read(
         &mut self,
         place: &str,
@@ -14482,6 +14500,149 @@ mod tests {
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
+    }
+
+    /// A document whose sends to its internal queue wait a delay computed in
+    /// each shape a count takes: what is left of a time measured against the
+    /// turn's instant and nothing where it has passed, a count as it is held,
+    /// one that may be absent with what stands for it, and one chosen by a
+    /// flag.
+    const INSTANT_DELAYS: &str = r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="a">
+        <datamodel>
+            <data id="made_ms" sce:type="uint64" expr="0"/>
+            <data id="every_ms" sce:type="uint64" expr="100"/>
+            <data id="revive_ms" sce:type="optional&lt;uint64&gt;" expr="null"/>
+            <data id="beat" sce:type="bool" expr="false"/>
+        </datamodel>
+        <state id="a">
+            <transition event="first" type="internal">
+                <send event="due" target="#_internal" id="t"
+                      delayexpr="(made_ms + every_ms &gt; _x.now_ms ? made_ms + every_ms - _x.now_ms : 0) + 'ms'"/>
+            </transition>
+            <transition event="next" type="internal">
+                <cancel sendid="t"/>
+                <send event="due" target="#_internal" id="t" delayexpr="every_ms + 'ms'"/>
+            </transition>
+            <transition event="revive" type="internal">
+                <send event="due" target="#_internal" id="r" delayexpr="(revive_ms ?? 0) + 'ms'"/>
+            </transition>
+            <transition event="cull" type="internal">
+                <send event="due" target="#_internal" id="c"
+                      delayexpr="(beat ? (revive_ms ?? 0) : 0) + 'ms'"/>
+            </transition>
+            <transition event="due" type="internal"/>
+        </state>
+    </scxml>"##;
+
+    /// docs/adr/0172, D3: a delay computed from the turn's instant is a count
+    /// like any other, joined to its unit as the build reads it, and the
+    /// instant in it is the field every read of the turn reads; the model
+    /// says that its sends wait and which moment is the last, which is what a
+    /// clock of them is written from. With no moment named the instant is
+    /// refused in the delay as at any other read, and each delay that reads
+    /// none is translated all the same. Turns red if a delay that reads the
+    /// instant is refused where moments are named, a count in one of these
+    /// shapes is read as a text or sent to another queue, the model keeps no
+    /// word of its delays or of its last moment, or says either of a document
+    /// that has none.
+    #[test]
+    fn a_delay_computed_from_the_turns_instant_has_its_model() {
+        let document = static_fixture(INSTANT_DELAYS);
+        let outside = ["first", "next", "revive", "cull"].map(str::to_string);
+        let sampled = [ExploredValues {
+            name: crate::forge::expr::TURN_INSTANT.to_string(),
+            values: vec!["250".to_string(), "0".to_string(), "100".to_string()],
+            line: Some(4),
+        }];
+        let model = write(
+            &document,
+            "doc.scxml",
+            Options {
+                events: &outside,
+                given: Given {
+                    manifest: "exploration.scxml",
+                    payloads: &[],
+                    deployed: &[],
+                    sampled: &sampled,
+                },
+                ..Options::default()
+            },
+        )
+        .expect("a model");
+        assert!(model.tables.delays);
+        assert_eq!(model.tables.last_moment, Some(250));
+        let text = format!("{}{}", model.text, model.flat);
+        let block = |number: usize| {
+            let opens = format!("block = \"states.a.transitions[{number}]\" -> ");
+            let at = text
+                .find(&opens)
+                .unwrap_or_else(|| panic!("missing {opens:?} in\n{text}"))
+                + opens.len();
+            // A block is written to the next one, or to the blank line that
+            // ends the definition of them all.
+            let rest = &text[at..];
+            let ends = [rest.find("block = \""), rest.find("\n\n")]
+                .into_iter()
+                .flatten()
+                .min()
+                .unwrap_or(rest.len());
+            &rest[..ends]
+        };
+        for number in 0..4 {
+            let written = block(number);
+            for expected in ["RaisedLater(", "DecimalText(", " \\o <<109, 115>>)"] {
+                assert!(
+                    written.contains(expected),
+                    "transition {number}: missing {expected:?} in\n{written}"
+                );
+            }
+        }
+        assert!(block(0).contains("._x_now_ms"), "{}", block(0));
+        assert!(block(1).contains("Cancelled("), "{}", block(1));
+        for number in 1..4 {
+            assert!(!block(number).contains("._x_now_ms"), "{}", block(number));
+        }
+
+        // With no moment named the instant is refused where the first delay
+        // reads it, and nothing else of the document is.
+        let found = refused(&document, Options::default());
+        assert!(!found.is_empty());
+        for refusal in &found {
+            assert!(
+                refusal.starts_with("transition 0 of state `a`: ")
+                    && refusal.ends_with(&format!("`_x.now_ms` is {INSTANT}")),
+                "{found:#?}"
+            );
+        }
+
+        // The controls: sends that wait in a document that reads no instant,
+        // and an instant read by a document none of whose sends wait.
+        let timers = write(
+            &static_file("static_timers.scxml"),
+            "doc.scxml",
+            Options::default(),
+        )
+        .expect("a model");
+        assert!(timers.tables.delays);
+        assert_eq!(timers.tables.last_moment, None);
+        let read = write(
+            &static_fixture(INSTANT_READ),
+            "doc.scxml",
+            Options {
+                events: &["tick".to_string(), "seen".to_string()],
+                given: Given {
+                    manifest: "exploration.scxml",
+                    payloads: &[],
+                    deployed: &[],
+                    sampled: &sampled,
+                },
+                ..Options::default()
+            },
+        )
+        .expect("a model");
+        assert!(!read.tables.delays);
+        assert_eq!(read.tables.last_moment, Some(250));
     }
 
     /// docs/adr/0156, D17: the ids the machine generates begin with a prefix

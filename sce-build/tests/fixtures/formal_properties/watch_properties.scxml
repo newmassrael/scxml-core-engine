@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0172, D3: what the watch promises of its timer, which comes due
+     against the instant the machine reads. It never comes before the grace
+     is over, whichever turn armed it and however late (WATCH-1); cancelled,
+     it never comes (WATCH-2); it comes in the very instant it was asked for
+     only where the grace had passed by then, so its delay was computed as
+     nothing (WATCH-3), which the search reaches, since the guarantee would
+     be vacuous in that part if it did not; and a watch asked for ends, in
+     an alarm or at a closed door (WATCH-4), unless the model's time ends
+     first, which a verdict that holds names as the moments the exploration
+     gives. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="watch_properties">
+  <sce:machine src="watch.scxml"/>
+  <sce:guarantee>
+    <sce:always req="WATCH-1" cond="!In('early')"/>
+    <sce:always req="WATCH-2" cond="!In('ghost')"/>
+    <sce:always req="WATCH-3"
+                cond="!In('at_once') || asked_ms &gt;= opened_ms + grace_ms"/>
+    <sce:leads-to req="WATCH-4" from="In('watching')"
+                  to="In('alarm') || In('at_once') || In('closed')"/>
+  </sce:guarantee>
+</scxml>
