@@ -165,6 +165,17 @@ What the model reads so far, and refuses by name past it:
   covers, and the flags left out keep the value's bits or the role something
   else gives them, as the flag a chain ends on. The decode reads the arm by
   the carrier with those bits cleared;
+* a fixed value (docs/adr/0100 §3): `fixed` on a flag of a carrier, or
+  `sce:fixed` on a whole field of an unsigned type or of an enum, a number of
+  bits or a VLE, states the one value every frame holds in the element. No
+  value states it: a fixed field is no member, and the bits of a fixed flag
+  are the document's in its carrier, which is presented whole. The encode
+  writes the value, and the decode refuses a frame that holds another
+  ([`DecodeRefused`], `fixed-value-mismatch`); a VLE is compared by its
+  value, so a longer encoding of it is read. An element something else
+  derives takes none and no gate reads a fixed flag, so a document that says
+  either is refused ([`Refused`]); a fixed field under a gate and a fixed flag
+  an import is bound to are not read yet;
 * a gate the encode cannot derive a flag from: no group (R4c, R6) but a
   check (`codec_roles::source_checks`). It is a disjunction of the codec's own
   flags one of whose flags another gate reads, a disjunction that reads a flag
@@ -197,6 +208,13 @@ sources and, where its encode can refuse, its hand-chosen refused cases;
 `sources` and `refused`, adding the keys, and the fixture's entry, where the
 file has none. A refused case states the value and the refusal (`error`) its
 encode answers it with; the model holds it to refusing exactly that.
+
+A fixture may also state frames its decode refuses for what they hold (its
+reject vectors): `regenerate` writes them under the fixture's `rejects`, each
+the frame, the refusal (`error`) the decode answers it with and why, and the
+model holds each to being refused with exactly that. The `rejects` of a
+fixture that states none here are written by hand in the file and are not the
+model's: `regenerate` leaves them as they are.
 """
 
 from __future__ import annotations
@@ -233,6 +251,7 @@ READ_ATTRIBUTES = {
         f"{SCE}length-arith",
         f"{SCE}max-size",
         f"{SCE}dma-burst-align",
+        f"{SCE}fixed",
     },
     "embed": {"id", "type", f"{SCE}byte", f"{SCE}present-if", f"{SCE}length-from"},
     "repeat": {"id", "type", f"{SCE}byte", "count", "until-eof", "max-count", f"{SCE}present-if"},
@@ -330,11 +349,40 @@ class EncodeRefused(Exception):
         self.kind = kind
 
 
+#: The refusals a decode answers a frame with that the model names, as a reject
+#: vector names them (`error`): an element the document fixes holds another
+#: value (docs/adr/0100 §3, §8).
+FIXED_VALUE_MISMATCH = "fixed-value-mismatch"
+DECODE_REFUSALS = (FIXED_VALUE_MISMATCH,)
+
+
+class DecodeRefused(Exception):
+    """A frame the codec's decode refuses for what it holds, with the refusal
+    `kind`, raised where the decode reads the element that holds it.
+
+    Any other frame that is none of the codec's (one that ends inside an
+    element, a length past its bound, a number no closed enum declares) fails
+    the model's decode with `ValueError`, which names no refusal: the reject
+    vectors of those are written by hand."""
+
+    def __init__(self, kind: str, why: str):
+        assert kind in DECODE_REFUSALS, kind
+        super().__init__(f"{kind}: {why}")
+        self.kind = kind
+
+
 @dataclass
 class Flag:
     name: str
     bit: int
     width: int
+    #: The one value every frame holds in the flag (`fixed`, docs/adr/0100
+    #: §3); `None` where the document fixes none.
+    fixed_to: int | None = None
+
+    def mask(self) -> int:
+        """The bits of its carrier the flag holds."""
+        return ((1 << self.width) - 1) << self.bit
 
 
 @dataclass
@@ -565,6 +613,11 @@ class Field:
     aligned_at: int | None = None
     #: Of a field of an imported enum (`sce:type="enum:<alias>"`): the enum.
     enum: Enum | None = None
+    #: The one value every frame holds in the field whole (`sce:fixed`,
+    #: docs/adr/0100 §3), the number of the variant where the field is of an
+    #: enum; `None` where the document fixes none. No value states such a
+    #: field ([`Codec.presented`]).
+    fixed_to: int | None = None
 
     def law(self) -> list[str]:
         """The inputs of this list's entries its law runs over (docs/adr/0065
@@ -828,7 +881,12 @@ class Codec:
         return held & mask == held
 
     def presented(self, f: Field) -> bool:
-        return (not self.is_length(f) or self.stated(f)) and not self.is_tag(f)
+        """Whether the value states `f`: a measure is derived, but where the
+        value states it for content that is absent, a variant's tag is its
+        arm's, and a field the document fixes is the document's
+        (docs/adr/0100 §3)."""
+        return ((not self.is_length(f) or self.stated(f)) and not self.is_tag(f)
+                and f.fixed_to is None)
 
     def one_flag_gated(self) -> dict[tuple[str, str], list[Field]]:
         """Each flag a gate of one flag names, a carrier's or a flag input
@@ -1084,10 +1142,65 @@ class Codec:
             out.append(Group(label=label, clauses=list(clauses), arms=arms, optional=True))
         return out
 
+    def check_fixed(self) -> None:
+        """Refuse what the page refuses of a fixed value (docs/adr/0100 §3,
+        `codec/constraint-on-derived-element`): one on an element another
+        declaration derives, a measure, a variant's tag or a flag the tag
+        covers, a flag that holds a body's tag, and the flag a chain ends on in
+        its entries; and a gate that reads a fixed flag, whose truth would be a
+        constant of the document. And name what the model does not read of one
+        yet."""
+        variant = self.variant()
+        # A peeked byte is the arm's own and no element of this codec.
+        tag_ref = variant.tag_ref if variant is not None and variant.peek is None else None
+        dispatches = set(self.dispatched())
+        bound = [source for f in self.fields for source in f.binds.values()]
+        if variant is not None:
+            for a in [*variant.arms, variant.default_arm]:
+                if a is None:
+                    continue
+                bound += a.binds.values()
+                if a.dispatch is not None:
+                    carrier, _, name = a.dispatch.partition(".")
+                    dispatches.add((carrier, name))
+        read_by_gate = {
+            (c.carrier, c.flag)
+            for f in self.fields if f.gate is not None
+            for c in f.gate.clauses if not c.is_input() and not c.is_member()
+        }
+        for f in self.fields:
+            if f.fixed_to is not None:
+                if f.id in self.measured() or tag_ref == f.id:
+                    raise Refused(f"{self.name}: `{f.id}` is fixed, and a measure or the tag of "
+                                  "the variant is derived")
+                if f.gate is not None:
+                    raise Unread(f"{self.name}: `{f.id}`, a fixed field under a gate, is not "
+                                 "read yet")
+            for flag in f.flags:
+                if flag.fixed_to is None:
+                    continue
+                name = f"{f.id}.{flag.name}"
+                covered = (tag_ref == name
+                           or (tag_ref == f.id and flag.name not in variant.tag_except))
+                if name in self.measured() or covered or (f.id, flag.name) in dispatches:
+                    raise Refused(f"{self.name}: `{name}` is fixed, and a measure, the tag of "
+                                  "the variant or the tag of a body is derived")
+                if (f.id, flag.name) in read_by_gate:
+                    raise Refused(f"{self.name}: a gate reads `{name}`, a fixed flag")
+                if name in bound:
+                    raise Unread(f"{self.name}: `{name}`, a fixed flag an import is bound to, "
+                                 "is not read yet")
+            # The flag a chain ends on is derived in each of its entries.
+            if f.end_flag is not None and f.child.flag(*f.end_flag).fixed_to is not None:
+                raise Refused(f"{self.name}: `{f.id}` ends on "
+                              f"`{f.end_flag[0]}.{f.end_flag[1]}`, which its entry fixes")
+
     def check(self) -> None:
         """Refuse what the model does not read among the relations of fields,
-        and what the page refuses of where their bits lie."""
+        and what the page refuses of where their bits lie and of what a fixed
+        value is stated on."""
         self.check_bits()
+        self.check_fixed()
         for (carrier, name), decided in self.decided().items():
             if carrier and self.flag(carrier, name).width != 1:
                 raise Unread(f"{self.name}: a gate on the {name} flag, wider than one bit")
@@ -1296,15 +1409,40 @@ def read_gate(stem: str, node, inputs: list[str]) -> Gate | None:
     return Gate(clauses, " || ".join(c.label() for c in clauses))
 
 
-def read_flags(stem: str, what: str, node) -> list[Flag]:
-    """The `<sce:flag>` children of `node`, a carrier or a peeked byte. A flag's
-    `value` is the carrier's value in the builder's default instance; it says
-    nothing of the wire."""
+def fixed_number(stem: str, what: str, text: str, bits: int) -> int:
+    """The value `fixed` or `sce:fixed` states for `what`, written in decimal
+    or `0x` hex, which fits the `bits` of the element (docs/adr/0100 §3)."""
+    text = text.strip()
+    try:
+        value = int(text[2:], 16) if text[:2] in ("0x", "0X") else int(text, 10)
+    except ValueError:
+        raise Refused(f"{stem}: {what} is fixed to {text!r}, no number") from None
+    if not 0 <= value < 1 << bits:
+        raise Refused(f"{stem}: {what} is fixed to {value:#x}, past its {bits} bits")
+    return value
+
+
+def read_flags(stem: str, what: str, node, peeked: bool = False) -> list[Flag]:
+    """The `<sce:flag>` children of `node`, a carrier or, where `peeked`, a
+    peeked byte. A flag's `value` is the carrier's value in the builder's
+    default instance; it says nothing of the wire. Its `fixed` is the one value
+    every frame holds in it (docs/adr/0100 §3): the two on one flag state one
+    constant twice, and a peeked byte, which is the arm's body's, takes none."""
     flags = []
     for f in node:
-        if f.tag != f"{SCE}flag" or set(f.attrib) - {"name", "bit", "width", "value"}:
+        if f.tag != f"{SCE}flag" or set(f.attrib) - {"name", "bit", "width", "value", "fixed"}:
             raise Unread(f"{stem}: a flag of {what} declares what is not read yet")
-        flags.append(Flag(f.get("name"), int(f.get("bit")), int(f.get("width", "1"))))
+        name, width = f.get("name"), int(f.get("width", "1"))
+        fixed_to = None
+        if f.get("fixed") is not None:
+            if peeked:
+                raise Refused(f"{stem}: the flag `{name}` of {what} is fixed, and the byte is "
+                              "the arm's body's")
+            if f.get("value") is not None:
+                raise Refused(f"{stem}: the flag `{name}` of {what} states `fixed` beside "
+                              "`value`")
+            fixed_to = fixed_number(stem, f"the flag `{name}` of {what}", f.get("fixed"), width)
+        flags.append(Flag(name, int(f.get("bit")), width, fixed_to))
     return flags
 
 
@@ -1530,7 +1668,7 @@ def read_variant(
         elif (child.tag == f"{SCE}peek-byte" and set(child.attrib) == {"id", f"{SCE}type"}
               and child.get(f"{SCE}type") == "uint8" and peek is None):
             peek_id = child.get("id")
-            peek = read_flags(stem, f"the peeked byte `{peek_id}`", child)
+            peek = read_flags(stem, f"the peeked byte `{peek_id}`", child, peeked=True)
             carrier, _, flag = (tag_ref or "").partition(".")
             if carrier != peek_id or not any(f.name == flag for f in peek):
                 raise Unread(f"{stem}: the tag `{tag_ref}` is no flag of the peeked byte")
@@ -1666,6 +1804,17 @@ def read_document(path: Path) -> Codec:
         else:
             raise Unread(f"{stem}: type {sce_type!r} of `{id}` is not read yet")
         flags = read_flags(stem, f"`{id}`", node)
+        fixed_to = None
+        if node.get(f"{SCE}fixed") is not None:
+            # docs/adr/0100 §3: a whole field of an unsigned type or of an enum,
+            # a number of bits or a VLE; a carrier's flags are fixed one by one.
+            if tag == f"{SCE}flags" or size not in ("fixed", "vle"):
+                raise Refused(f"{stem}: `{id}` states sce:fixed, and is no whole field of a "
+                              "number of bits or a VLE")
+            fixed_to = fixed_number(stem, f"`{id}`", node.get(f"{SCE}fixed"), bits)
+            if enum is not None and fixed_to not in enum.variants.values():
+                raise Refused(f"{stem}: `{id}` is fixed to {fixed_to}, which no variant of "
+                              f"{enum.name} declares")
         length_field = node.get(f"{SCE}length-field")
         if (size == "length-ref") != (length_field is not None):
             raise Unread(f"{stem}: `{id}` pairs length-ref and length-field otherwise")
@@ -1689,6 +1838,7 @@ def read_document(path: Path) -> Codec:
                 most=attribute_bound(node, "max-size"),
                 aligned_at=aligned_at(stem, node),
                 enum=enum,
+                fixed_to=fixed_to,
             )
         )
     may_fail = root.get(f"{SCE}encode-may-fail", "false").strip() in ("true", "1")
@@ -2361,6 +2511,12 @@ def encode(codec: Codec, source: dict, inputs: dict | None = None) -> bytes:
             value = (value & ~masked[1]) | tag
         for flag in f.flags:
             mask = ((1 << flag.width) - 1) << flag.bit
+            if flag.fixed_to is not None:
+                # The document's value, whatever the value says of those bits
+                # (docs/adr/0100 §3); nothing else derives a fixed flag
+                # ([`Codec.check_fixed`]).
+                value = (value & ~mask) | (flag.fixed_to << flag.bit)
+                continue
             gated = codec.gate_flags().get((f.id, flag.name))
             if forced_tag == (f.id, flag.name):
                 value = (value & ~mask) | (tag << flag.bit)
@@ -2423,6 +2579,9 @@ def encode(codec: Codec, source: dict, inputs: dict | None = None) -> bytes:
             continue
         if f.carrier:
             value = carriers[f.id]
+        elif f.fixed_to is not None:
+            # The one value every frame holds here (docs/adr/0100 §3).
+            value = f.fixed_to
         elif codec.is_tag(f):
             value = tag
         elif codec.is_length(f):
@@ -2649,6 +2808,17 @@ def decode_at(
             within(n, f.id)
             value = f.of_word(frame[at : at + n])
             at += n
+        # An element the document fixes holds that value in every frame
+        # (docs/adr/0100 §3): the decode refuses another where it reads the
+        # element, a VLE by its value, however long its encoding.
+        if f.fixed_to is not None and value != f.fixed_to:
+            raise DecodeRefused(FIXED_VALUE_MISMATCH, f"{codec.name}: `{f.id}` holds "
+                                f"{value:#x}, not {f.fixed_to:#x}")
+        for flag in f.flags:
+            read = (value & flag.mask()) >> flag.bit
+            if flag.fixed_to is not None and read != flag.fixed_to:
+                raise DecodeRefused(FIXED_VALUE_MISMATCH, f"{codec.name}: `{f.id}.{flag.name}` "
+                                    f"holds {read:#x}, not {flag.fixed_to:#x}")
         raw[f.id] = value
         if f.carrier:
             carriers[f.id] = value
@@ -2686,14 +2856,27 @@ def decode_at(
 
 @dataclass
 class Written:
-    """The sources of a fixture with their frames, and its refused cases with
-    the refusal of each, each held by the model."""
+    """The sources of a fixture with their frames, its refused cases with the
+    refusal of each, and its reject vectors with the refusal of each, each held
+    by the model."""
 
     sources: list[dict]
     refused: list[dict] = field(default_factory=list)
+    rejects: list[dict] = field(default_factory=list)
 
 
-def write(stem: str, sources: list[tuple], refused: list[tuple] | None = None) -> Written:
+#: The characters a reject vector's `why` does not hold: each harness inlines
+#: it into a string literal of its language, and C hands it to `fprintf` as the
+#: format.
+WHY_FORBIDDEN = '"\\%'
+
+
+def write(
+    stem: str,
+    sources: list[tuple],
+    refused: list[tuple] | None = None,
+    rejects: list[tuple] | None = None,
+) -> Written:
     """Each `(source, note)`, or `(source, note, inputs)` for a codec that
     takes flag inputs, with its frame, held by the model. A case of such a
     codec states the inputs its parent hands it, which its decode is given.
@@ -2706,7 +2889,14 @@ def write(stem: str, sources: list[tuple], refused: list[tuple] | None = None) -
 
     A case of a codec whose variant takes its tag from its caller states the
     tag its caller hands the decode, `tag`: the tag of the arm the source
-    holds ([`value_tag`]), which the decode reads the arm back by."""
+    holds ([`value_tag`]), which the decode reads the arm back by.
+
+    Each reject vector `(frame, kind, why)` is a frame the model's decode is
+    held to refusing with `kind` ([`DecodeRefused`]): a frame it reads, or
+    refuses otherwise, is a vector written wrong, and so is one that fails
+    with no refusal the model names (`ValueError`). A vector is read with
+    nothing handed, as each harness reads it, so a codec that takes flag
+    inputs or its tag from its caller states none."""
     codec = read_codec(stem)
 
     def stated(source: dict, inputs: dict | None) -> dict:
@@ -2760,19 +2950,44 @@ def write(stem: str, sources: list[tuple], refused: list[tuple] | None = None) -
             raise AssertionError(f"{stem}: {source} is no refused value: its frame is "
                                  f"{list(frame)}")
         refusals.append(stated(source, inputs) | {"error": kind, "note": note})
-    return Written(out, refusals)
+    vectors = []
+    if rejects and (codec.inputs or codec.caller_tag()):
+        raise AssertionError(f"{stem}: its decode is handed inputs or a tag, and a reject "
+                             "vector is read with nothing handed")
+    for frame, kind, why in rejects or []:
+        if kind not in DECODE_REFUSALS:
+            raise AssertionError(f"{stem}: `{kind}` is no refusal of a decode the model names; "
+                                 f"one of {DECODE_REFUSALS}")
+        if not why.strip() or any(c in WHY_FORBIDDEN or ord(c) < 0x20 for c in why):
+            raise AssertionError(f"{stem}: the vector's why {why!r} is empty or holds one of "
+                                 f"{WHY_FORBIDDEN} or a control character")
+        if not frame:
+            raise AssertionError(f"{stem}: {why}: a reject vector holds a byte or more")
+        try:
+            read = decode(codec, bytes(frame))
+        except DecodeRefused as refusal:
+            if refusal.kind != kind:
+                raise AssertionError(
+                    f"{stem}: {list(frame)} is refused as {refusal.kind}, not {kind}: {refusal}"
+                ) from refusal
+        else:
+            raise AssertionError(f"{stem}: {list(frame)} is no refused frame: it reads as {read}")
+        vectors.append({"why": why, "encoded": list(frame), "error": kind})
+    return Written(out, refusals, vectors)
 
 
 @dataclass
 class Fixture:
     """A fixture's hand-chosen sources, what its entry says where the model
-    writes the entry itself, and its hand-chosen refused cases: each a value
+    writes the entry itself, its hand-chosen refused cases, each a value
     of the codec's interface, the refusal its encode answers it with and a
-    note."""
+    note, and its hand-chosen reject vectors, each a frame, the refusal its
+    decode answers it with and why."""
 
     sources: list[tuple[dict, str]]
     description: str = ""
     refused: list[tuple[dict, str, str]] = field(default_factory=list)
+    rejects: list[tuple[list[int], str, str]] = field(default_factory=list)
 
 
 ABOUT = (
@@ -4788,6 +5003,64 @@ FIXTURES = {
         "an embed's is, and the decode hands the body what it read; where the value holds "
         "the arm 0x1, enc is the value's own.",
     ),
+    "codec_fixed": Fixture(
+        [
+            ({"header": 0x14, "payload": 5},
+             "kind 0 and magic 0xA in the header, then version 300 as 0xAC 0x02"),
+            ({"header": 0x34, "payload": 0xFF}, "ack set beside the fixed bits of the header"),
+        ],
+        "a fixed flag and a fixed VLE field (docs/adr/0100 §3): the value states neither, the "
+        "encode writes each, and the decode refuses a frame that holds another.",
+        rejects=[
+            ([0x16, 0xAC, 0x02, 5], FIXED_VALUE_MISMATCH,
+             "header.magic reads 0xB, its lowest bit off the fixed 0xA"),
+            ([0x04, 0xAC, 0x02, 5], FIXED_VALUE_MISMATCH,
+             "header.magic reads 0x2, its highest bit off the fixed 0xA"),
+            ([0x15, 0xAC, 0x02, 5], FIXED_VALUE_MISMATCH,
+             "header.kind reads 1, and the document fixes 0"),
+            ([0x14, 0xAD, 0x02, 5], FIXED_VALUE_MISMATCH,
+             "version reads 301, one bit off the fixed 300"),
+        ],
+    ),
+    "codec_fixed_other": Fixture(
+        [
+            ({"header": 0x01, "code": 9},
+             "kind 1 in the header, then the marker 0xCAFE, most significant byte first"),
+            ({"header": 0x03, "code": 0xFF}, "urgent set beside the fixed kind"),
+        ],
+        "a fixed flag and a fixed field of sixteen bits, in a layout whose fields lie at their "
+        "declared bytes (docs/adr/0100 §3): the value states neither.",
+        rejects=[
+            ([0x01, 0xCA, 0xFF, 9], FIXED_VALUE_MISMATCH,
+             "marker reads 0xCAFF, its lowest bit off the fixed 0xCAFE"),
+            ([0x01, 0x4A, 0xFE, 9], FIXED_VALUE_MISMATCH,
+             "marker reads 0x4AFE, its highest bit off the fixed 0xCAFE"),
+            ([0x00, 0xCA, 0xFE, 9], FIXED_VALUE_MISMATCH,
+             "header.kind reads 0, and the document fixes 1"),
+        ],
+    ),
+    "codec_fixed_parent": Fixture(
+        [
+            ({"body": {"arm": "codec_fixed", "body": {"header": 0x14, "payload": 5}}},
+             "kind 0 names the arm of codec_fixed, whose frame is the whole frame"),
+            ({"body": {"arm": "codec_fixed", "body": {"header": 0x34, "payload": 0}}},
+             "the same arm with ack set"),
+            ({"body": {"arm": "codec_fixed_other", "body": {"header": 0x01, "code": 9}}},
+             "kind 1 names the arm of codec_fixed_other"),
+        ],
+        "a peek-byte parent whose arms' bodies fix the flag the peek reads (docs/adr/0100 §3): "
+        "the arm's own first byte holds the tag, so the body states the constant its arm is "
+        "named by, and a frame the tag names an arm for is held to that arm's other fixed "
+        "elements.",
+        rejects=[
+            ([0x16, 0xAC, 0x02, 5], FIXED_VALUE_MISMATCH,
+             "kind 0 names codec_fixed, whose magic reads 0xB and not 0xA"),
+            ([0x14, 0xAD, 0x02, 5], FIXED_VALUE_MISMATCH,
+             "kind 0 names codec_fixed, whose version reads 301 and not 300"),
+            ([0x01, 0xCA, 0xFF, 9], FIXED_VALUE_MISMATCH,
+             "kind 1 names codec_fixed_other, whose marker reads 0xCAFF and not 0xCAFE"),
+        ],
+    ),
 }
 
 
@@ -4857,12 +5130,22 @@ def with_refused(text: str, fixture: str, wanted: bool) -> str:
     return text[:at] + text[closing:]
 
 
+def with_rejects(text: str, fixture: str) -> str:
+    """`text` with a `rejects` key in `fixture`'s entry, last where the entry
+    has none, to be filled by [`regenerate`]. Only a fixture that states reject
+    vectors is given one: the `rejects` of any other are written by hand."""
+    start, end = entry_span(text, fixture)
+    if '"rejects": [' in text[start:end]:
+        return text
+    return text[:end] + ',\n      "rejects": [\n      ]' + text[end:]
+
+
 def regenerate(text: str) -> tuple[str, str]:
-    """`text` with each fixture's sources and refused cases written, and a
-    report."""
+    """`text` with each fixture's sources, refused cases and reject vectors
+    written, and a report."""
     reports = []
     for fixture, spec in FIXTURES.items():
-        written = write(fixture, spec.sources, spec.refused)
+        written = write(fixture, spec.sources, spec.refused, spec.rejects)
         text = ensure_sources(text, fixture, spec.description)
         start, end = span(text, fixture, "sources")
         body = "\n" + ",\n".join(case_text(item) for item in written.sources)
@@ -4874,5 +5157,11 @@ def regenerate(text: str) -> tuple[str, str]:
             body = "\n" + ",\n".join(case_text(item) for item in written.refused)
             text = text[:start] + body + text[end:]
             report += f", {len(written.refused)} refused"
+        if written.rejects:
+            text = with_rejects(text, fixture)
+            start, end = span(text, fixture, "rejects")
+            body = "\n" + ",\n".join(case_text(item) for item in written.rejects)
+            text = text[:start] + body + text[end:]
+            report += f", {len(written.rejects)} rejects"
         reports.append(report + "; the model holds each")
     return text, "\n".join(reports)
