@@ -317,8 +317,9 @@ pub enum OutsideClass {
     /// machine itself by a delay always a time nor sent at once to
     /// `#_internal`, a send at once with no target among them, which reaches
     /// the external queue; a send that carries data, computes an argument or
-    /// names an error event; an `<sce:action>` call with arguments; or
-    /// content that reads the payload of the event being taken.
+    /// names an error event; an `<sce:action>` call with arguments, or one
+    /// that calls an operation of a seam, which can break the operation's
+    /// contract; or content that reads the payload of the event being taken.
     #[error(
         "state `{state}` has executable content a printed body does not run: content that can \
          fail, a <foreach>, a <raise> of an error event, a <send> that is neither delayed to \
@@ -733,6 +734,9 @@ fn judge_model(model: &SCXMLModel) -> Result<usize, OutsideClass> {
     // The invocations a `<send>` of the printed body may name as its target
     // (docs/adr/0168, stage 2, step 5).
     let invoked = invoked_sessions(model);
+    // docs/adr/0170, the amendment of order step 6, item 8: in a document that
+    // imports a seam, every `<sce:action>` calls an operation of one.
+    let calls_seams = !model.imported_seams.is_empty();
     // Every block of content, a `<history>`'s default transition's at the
     // history's parent (docs/adr/0168, stage 3), which runs it as it is entered
     // by the history's default and judges it as any content of its own.
@@ -771,7 +775,7 @@ fn judge_model(model: &SCXMLModel) -> Result<usize, OutsideClass> {
         };
         // Content that can fail is refused first: its lowered code raises
         // through the engine, which is no reading of the event.
-        if !content().all(|action| admitted(action, &invoked)) {
+        if !content().all(|action| admitted(action, &invoked, calls_seams)) {
             return Err(OutsideClass::Content { state: id() });
         }
         if content().any(binds_the_event) {
@@ -814,7 +818,11 @@ fn judge_model(model: &SCXMLModel) -> Result<usize, OutsideClass> {
 /// engine's hooks are written from:
 ///
 /// - an `<sce:action>` call without arguments, a call of the host the policy
-///   holds, which reads nothing of the event;
+///   holds, which reads nothing of the event, in a document that imports no
+///   seam (`calls_seams`): a call of an operation of a seam can break the
+///   operation's contract, which raises `error.seam.contract` or
+///   `error.seam.timeout` on the internal queue and ends the block, as content
+///   that fails does;
 /// - an `<assign>` or a `<log>` of the static data model that the lowering
 ///   proved total, which writes or reads only the machine's own variables, the
 ///   inputs its host provides and the turn's instant;
@@ -843,9 +851,9 @@ fn judge_model(model: &SCXMLModel) -> Result<usize, OutsideClass> {
 /// and cuts off while an error is answered (`Engine::raise`), are not run by
 /// the printed body yet: each is refused, and its document is printed over
 /// its tables.
-fn admitted(action: &Action, invoked: &BTreeSet<&str>) -> bool {
+fn admitted(action: &Action, invoked: &BTreeSet<&str>, calls_seams: bool) -> bool {
     match action.action_type.as_str() {
-        "native_action" => action.params.is_empty(),
+        "native_action" => !calls_seams && action.params.is_empty(),
         "assign" => !action.native_code.is_empty() && !action.native_fails,
         "log" => !action.native_fails && (!action.native_code.is_empty() || action.expr.is_empty()),
         "if" => {
@@ -854,7 +862,10 @@ fn admitted(action: &Action, invoked: &BTreeSet<&str>) -> bool {
                 && action.nested_blocks().iter().all(|block| {
                     !block.cond_fails
                         && !block.cond_is_pure_in
-                        && block.actions.iter().all(|nested| admitted(nested, invoked))
+                        && block
+                            .actions
+                            .iter()
+                            .all(|nested| admitted(nested, invoked, calls_seams))
                 })
         }
         "raise" => raised_for_itself(&action.event),
@@ -1383,6 +1394,41 @@ mod tests {
             true;
         let plan = plan_of(&model).expect("a delay proven a time is of the class");
         assert!(plan.keeps_time);
+    }
+
+    /// In a document that imports a seam an `<sce:action>` calls an operation
+    /// of one, and a call that breaks the operation's contract raises on the
+    /// internal queue and ends its block: content a printed body does not run,
+    /// on whichever lane writes the call. Red if `admitted` stops asking
+    /// `calls_seams` of an `<sce:action>`.
+    #[test]
+    fn an_action_of_a_document_that_imports_a_seam_is_outside_the_class() {
+        let mut model = model_of(NESTED);
+        plan_of(&model).expect("a host call of no argument is of the class");
+        model.imported_seams.insert(
+            "link".to_string(),
+            crate::forge::seam_call::ImportedSeam {
+                alias: "link".to_string(),
+                seam: crate::forge::model::SeamModel {
+                    name: "link_tx".to_string(),
+                    world: crate::forge::model::SeamWorld::default(),
+                    state: Vec::new(),
+                    init: None,
+                    operations: Vec::new(),
+                    below: Vec::new(),
+                    source_location: None,
+                },
+                line: None,
+                enums: std::collections::BTreeMap::new(),
+                records: std::collections::BTreeMap::new(),
+            },
+        );
+        assert_eq!(
+            plan_of(&model).expect_err("a call of a seam can break its contract"),
+            OutsideClass::Content {
+                state: "idle".to_string()
+            }
+        );
     }
 
     #[test]
