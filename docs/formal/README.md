@@ -136,7 +136,14 @@ observer calls no host: an `<sce:action>` of one is refused.
   `<sce:possible>` is `AG EF` over the whole graph, as in `models.json`.
 - An assumption reads only the event that comes (`_event.name`): an `<sce:always>` of it is a condition each event that
   comes meets, an `<sce:recurs>` one that keeps coming. One that reads the machine is refused by name
-  (`formal/property-refused`), as is a guarantee that reads nothing of it.
+  (`formal/property-refused`), as is a guarantee that reads nothing of it. An `<sce:always>` assumption may also tie
+  what comes to what the machine sent by counts of what crossed its interface (docs/adr/0214, D12):
+  `cameCount('<event>')`, the events of that name that came before the one now coming, and
+  `sentCount('<destination>', '<event>')`, the sends of that event to that destination so far, each compared with a
+  count of the other side alone. An `<sce:always>` guarantee may read them too, what came being what had come when the
+  macrostep it observes began. Three history variables hold them (`sentSoFar`, `cameSoFar`, `cameBefore`), and a
+  count of what was sent is held one past the most events that come, which no comparison with what came can tell
+  apart from the count itself.
 - Each guarantee that holds is judged again with each part of it made stronger, false under an even count of negations
   and true elsewhere; one that still holds is vacuous, and refused.
 - A verdict says no more than was judged: *holds of the whole space*, *holds within* the bounds the search reached (the
@@ -481,7 +488,13 @@ guarantee of the deployment that reads it, which reads one machine by its name a
 that discharges it an `<sce:always>` over `sent('<destination>', '<event>')` alone; the module
 `<properties>Discharge` states, for each machine that sends the receiver events, that every set of sends the
 guarantee admits holds no event the assumption excludes, or, for a sender no discharge names a guarantee of, that
-its document makes no such send. An event is read by its name, so the implication holds whatever data it carries
+its document makes no such send. An assumption over counts (D12) is discharged by a guarantee that bounds what its
+machine sent by what had come to it, each part a `sentCount()` at most or below a `cameCount()`, joined by `&&` and
+`||`: the module states, as `Counted<n>x<k>`, that at every value of the counts where what came of each event is at
+most what its one sender sent (no wire forges or repeats) and the guarantee holds of the sender's counts, the event
+that comes is one the assumption lets come. The counts range from 0 to their number, among which every order of them
+is found, and a comparison of two counts reads their order alone; an event two members send the receiver is
+refused. An event is read by its name, so the implication holds whatever data it carries
 and over any wire that forges nothing: the bindings' promises of order and receipt are not read. A machine whose
 journal the receiver follows is a sender of it as well, by each fact it says, and a guarantee over
 `sent('sce:journal', '<event>')` discharges an assumption of the follower (`shelf_properties.scxml`). A discharge
