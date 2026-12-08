@@ -5413,6 +5413,13 @@
                 "null"
               ]
             },
+            "host_processors": {
+              "description": "The `host-processors` of `<sce:machine>`, in the order written: the `type` of each Event I/O Processor the build's host is declared to serve (docs/adr/0214, D2), as `generate --host-processor` names each.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "kind": {
               "enum": [
                 "exploration"

@@ -128,8 +128,16 @@ pub(super) fn digest(parts: &[&[u8]]) -> String {
 /// The digest of a machine: its document's text and, where the exploration
 /// names the variant judged (ADR 0057 §6), the features it is built with, each
 /// once and in the order of their names, so that one variant has one digest
-/// however its features are listed and two variants of one document have two.
-pub fn machine_digest(text: &str, features: Option<&[String]>) -> String {
+/// however its features are listed and two variants of one document have two;
+/// and, where the exploration names processors the build's host is declared
+/// to serve (docs/adr/0214, D2), their types the same way, since a send by
+/// one is an output of the build that declares it and of no other. A machine
+/// built with neither has the digest of its document.
+pub fn machine_digest(
+    text: &str,
+    features: Option<&[String]>,
+    host_processors: &[String],
+) -> String {
     let mut parts: Vec<&[u8]> = vec![text.as_bytes()];
     if let Some(features) = features {
         let mut names: Vec<&str> = features.iter().map(String::as_str).collect();
@@ -137,6 +145,13 @@ pub fn machine_digest(text: &str, features: Option<&[String]>) -> String {
         names.dedup();
         parts.push(b"features".as_slice());
         parts.extend(names.iter().map(|name| name.as_bytes()));
+    }
+    if !host_processors.is_empty() {
+        let mut types: Vec<&str> = host_processors.iter().map(String::as_str).collect();
+        types.sort_unstable();
+        types.dedup();
+        parts.push(b"host-processors".as_slice());
+        parts.extend(types.iter().map(|name| name.as_bytes()));
     }
     digest(&parts)
 }
@@ -1558,24 +1573,40 @@ mod tests {
         assert!(read_record("{}", &digests()).is_err());
     }
 
-    /// Turns red if the features a machine is built with stop being part of
-    /// its digest, if one variant listed in two orders has two digests, or if
-    /// a machine of no variant stops having the digest of its document.
+    /// Turns red if the features a machine is built with, or the processors
+    /// its host is declared to serve (docs/adr/0214, D2), stop being part of
+    /// its digest, if one build listed in two orders has two digests, if a
+    /// feature and a processor of one name are one digest, or if a machine
+    /// built with neither stops having the digest of its document.
     #[test]
     fn the_machine_digest_covers_the_features_it_is_built_with() {
-        let built =
-            |names: &[&str]| -> Vec<String> { names.iter().map(|name| name.to_string()).collect() };
-        let unnamed = machine_digest("m", None);
+        fn of(text: &str, features: Option<&[&str]>, served: &[&str]) -> String {
+            let owned = |names: &[&str]| -> Vec<String> {
+                names.iter().map(|name| name.to_string()).collect()
+            };
+            let features = features.map(owned);
+            let served = owned(served);
+            machine_digest(text, features.as_deref(), &served)
+        }
+        let unnamed = of("m", None, &[]);
         assert_eq!(unnamed, digest(&[b"m".as_slice()]));
-        let none_on = machine_digest("m", Some(built(&[]).as_slice()));
-        let alarm = machine_digest("m", Some(built(&["alarm"]).as_slice()));
-        let both = machine_digest("m", Some(built(&["alarm", "chime"]).as_slice()));
-        assert_eq!(
-            both,
-            machine_digest("m", Some(built(&["chime", "alarm"]).as_slice()))
-        );
-        let shifted = machine_digest("mfeatures", Some(built(&[]).as_slice()));
-        let all = [&unnamed, &none_on, &alarm, &both, &shifted];
+        let none_on = of("m", Some(&[]), &[]);
+        let alarm = of("m", Some(&["alarm"]), &[]);
+        let both = of("m", Some(&["alarm", "chime"]), &[]);
+        assert_eq!(both, of("m", Some(&["chime", "alarm"]), &[]));
+        let shifted = of("mfeatures", Some(&[]), &[]);
+        let served = of("m", None, &["alarm"]);
+        let served_two = of("m", None, &["alarm", "chime"]);
+        assert_eq!(served_two, of("m", None, &["chime", "alarm"]));
+        let all = [
+            &unnamed,
+            &none_on,
+            &alarm,
+            &both,
+            &shifted,
+            &served,
+            &served_two,
+        ];
         for (at, one) in all.iter().enumerate() {
             assert_eq!(one.len(), 64);
             for other in &all[at + 1..] {

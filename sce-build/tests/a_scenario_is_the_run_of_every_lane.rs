@@ -104,7 +104,6 @@ fn the_altered_turnstile_is_the_coverage_judges_alteration_of_it() {
         let path = fixtures_dir().join(name);
         document_model::read_document(
             path.to_str().expect("a UTF-8 path"),
-            None,
             document_model::Reading::default(),
         )
         .unwrap_or_else(|_| panic!("{} is read", path.display()))

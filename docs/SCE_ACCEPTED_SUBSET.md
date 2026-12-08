@@ -605,7 +605,10 @@ it is settled (running, its macrostep ended and its external queue empty), and t
 machine is held to settling again. An `exploration` document holds one `<sce:machine
 src features>`, `features` a space-separated list of feature names (ADR 0057 §2), each
 once, written exactly where the machine carries feature conditions: the variant judged,
-the features the machine is built with, empty for the variant with no feature on; and at
+the features the machine is built with, empty for the variant with no feature on;
+`host-processors`, where it is written, a space-separated list of the types of the Event
+I/O Processors the build's host is declared to serve (docs/adr/0214, D2), each once and
+none under the reserved prefix `sce:`, as `generate --host-processor` names each; and at
 most one `<sce:outside most>` of one `<sce:event name>` per event that may
 come from outside, a name of non-empty dot-separated tokens, unique in the document,
 with `most`, where it is written, above 0 exactly when an event is named; an exploration
@@ -615,7 +618,8 @@ element, an empty value other than of `features`, a name or `req` written twice,
 second `<sce:machine>`,
 `<sce:assume>`, `<sce:guarantee>`, `<sce:outside>` or `<sce:arrival>`, a `when` other
 than `settled`, a `most` that is no count, a feature written twice or outside the
-grammar of a feature name, and `features` on the `<sce:machine>` of a `properties`
+grammar of a feature name, a host processor written twice or under `sce:`, and
+`features` or `host-processors` on the `<sce:machine>` of a `properties`
 document are refused by the parser with the `validation/*` codes those shapes take
 everywhere. The judge reads the machine as the variant its exploration names, through
 the projection `generate --features` reads, which holds the selection to the machine's

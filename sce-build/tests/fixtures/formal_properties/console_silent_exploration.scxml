@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D2: the desk built with `silent-refusal`, searched as
+     console_exploration.scxml searches the one built with no feature on. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="console_silent_exploration">
+  <sce:machine src="console_desk.scxml" features="silent-refusal"
+               host-processors="x-desk-console"/>
+  <sce:outside most="3">
+    <sce:event name="policy.answer">
+      <sce:value>{"seat": 0, "granted": false}</sce:value>
+      <sce:value>{"seat": 1, "granted": true}</sce:value>
+    </sce:event>
+    <sce:event name="desk.note">
+      <sce:value>{"seat": 1}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>

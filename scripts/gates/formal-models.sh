@@ -362,6 +362,20 @@ if [[ "$FIRST_PART" == 1 ]]; then
     judge_properties sends_alone_properties.scxml sends_alone_exploration.scxml 0 \
         "ALONE-1 (<sce:always>): holds within: the most events from outside (1); the data of the event \`desk.request\` the exploration names (2); the events the machine takes that the exploration gives none of (\`desk.settled\`, \`ledger.reserved\`) reached" \
         "every property holds as judged"
+    # docs/adr/0214, D2: a desk that hands a policy's answer on to a console by
+    # a processor of its host's, which the exploration says the build declares.
+    # Each send by it is an output sent() reads, by its target or, where it
+    # names none, by the processor; the desk built with its defect takes an
+    # answer without telling the console, which CONSOLE-1 finds.
+    CONSOLE_WITHIN="holds within: the most events from outside (3); the data of the event \`policy.answer\` the exploration names (2); the data of the event \`desk.note\` the exploration names (1) reached"
+    judge_properties console_properties.scxml console_exploration.scxml 0 \
+        "every macrostep ends: $CONSOLE_WITHIN" \
+        "CONSOLE-1 (<sce:step>): $CONSOLE_WITHIN" \
+        "CONSOLE-2 (<sce:step>): $CONSOLE_WITHIN" \
+        "CONSOLE-3 (<sce:always>): $CONSOLE_WITHIN" \
+        "every property holds as judged"
+    judge_properties console_properties.scxml console_silent_exploration.scxml 1 \
+        "CONSOLE-1 (<sce:step>): violated"
     # docs/adr/0214, D6 to D8: two desks and the ledger they ask, a deployment
     # of three machines, and the property no one of them states of itself: the
     # one seat has one holder at most. It is judged over the product of the

@@ -4169,21 +4169,34 @@ fn parse_properties(
         SubjectReference::Deployment(src) => (None, Some(src)),
     };
     // The properties hold of the machine in whichever variant is judged; the
-    // exploration names that variant (docs/adr/0115, D15).
+    // exploration names that variant (docs/adr/0115, D15), and the
+    // processors the build's host is declared to serve (docs/adr/0214, D2).
     if let Some(node) = sce_children(root, "machine").next() {
-        if let Some(written) = node.attribute("features") {
-            return Err(located(
-                &node,
-                doc,
-                ValidationError::AttributeRuleViolated {
-                    element: "<sce:machine>".into(),
-                    attr: "features".into(),
-                    value: written.to_string(),
-                    rule: "the features a machine is built with are named by its exploration, \
-                           and the properties are of the machine in every variant judged"
-                        .into(),
-                },
-            ));
+        let of_the_build = [
+            (
+                "features",
+                "the features a machine is built with are named by its exploration, and the \
+                 properties are of the machine in every variant judged",
+            ),
+            (
+                "host-processors",
+                "the processors a machine's host is declared to serve are named by its \
+                 exploration, and the properties are of the machine in every build judged",
+            ),
+        ];
+        for (attr, rule) in of_the_build {
+            if let Some(written) = node.attribute(attr) {
+                return Err(located(
+                    &node,
+                    doc,
+                    ValidationError::AttributeRuleViolated {
+                        element: "<sce:machine>".into(),
+                        attr: attr.into(),
+                        value: written.to_string(),
+                        rule: rule.into(),
+                    },
+                ));
+            }
         }
     }
 
@@ -4326,6 +4339,7 @@ fn parse_exploration(
     };
     let (members, wire) = read_explored_product(root, doc, kind, deployment.is_some())?;
     let features = read_explored_features(root, doc, kind)?;
+    let host_processors = read_explored_processors(root, doc, kind)?;
 
     let blocks: Vec<roxmltree::Node> = sce_children(root, "outside").collect();
     if let Some(second) = blocks.get(1) {
@@ -4429,6 +4443,7 @@ fn parse_exploration(
         members,
         wire,
         features,
+        host_processors,
         outside,
         payloads,
         deployed,
@@ -4688,6 +4703,59 @@ fn read_explored_features(
         features.push(name.to_string());
     }
     Ok(Some(features))
+}
+
+/// The `host-processors` of an exploration's `<sce:machine>`
+/// (docs/adr/0214, D2): the `type` of each Event I/O Processor the host of
+/// the machine's build is declared to serve, a space-separated list, each
+/// once, as `generate --host-processor` is given each. None is of the prefix
+/// SCE keeps for the processors it defines itself
+/// ([`crate::host_processor_analyzer::is_reserved_type`]), which no host
+/// serves in its place. Not written, the host serves none.
+fn read_explored_processors(
+    root: &roxmltree::Node,
+    doc: &str,
+    kind: ForgeKind,
+) -> Result<Vec<String>, Located<ForgeError>> {
+    let Some(node) = sce_children(root, "machine").next() else {
+        return Ok(Vec::new());
+    };
+    let Some(written) = node.attribute("host-processors") else {
+        return Ok(Vec::new());
+    };
+    let mut types: Vec<String> = Vec::new();
+    for name in written.split_whitespace() {
+        if crate::host_processor_analyzer::is_reserved_type(name) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element: "<sce:machine>".into(),
+                    attr: "host-processors".into(),
+                    value: written.to_string(),
+                    rule: format!(
+                        "types of Event I/O Processors a host serves, separated by spaces, \
+                         none under the prefix `{}`, which is reserved for the processors \
+                         SCE defines itself",
+                        crate::host_processor_analyzer::RESERVED_TYPE_PREFIX
+                    ),
+                },
+            ));
+        }
+        if types.iter().any(|known| known == name) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::DuplicateId {
+                    kind,
+                    what: "host processor".into(),
+                    id: name.to_string(),
+                },
+            ));
+        }
+        types.push(name.to_string());
+    }
+    Ok(types)
 }
 
 /// Read a `sce:kind="view"` document (docs/adr/0151, D1 and D5): its viewer,

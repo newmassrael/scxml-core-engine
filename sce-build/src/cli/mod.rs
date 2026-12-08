@@ -2175,9 +2175,10 @@ struct ReadingArgs {
     #[arg(short = 'I', long = "include-dir", value_name = "DIR")]
     include_dir: Vec<PathBuf>,
     /// Declare an Event I/O Processor `type` the host of the build serves, as
-    /// `generate --host-processor` takes it. Repeatable. A `<send>` of a type
-    /// other than the SCXML Event I/O Processor has no translation, declared
-    /// or not, and is refused by name.
+    /// `generate --host-processor` takes it. Repeatable. A `sce-static`
+    /// document's `<send>` of the type is an output of the model by that
+    /// processor (docs/adr/0214, D2); a `<send>` of a type no processor of
+    /// the build serves is refused, naming the type.
     #[arg(long = "host-processor", value_name = "TYPE")]
     host_processor: Vec<String>,
     /// Declare an `<invoke type="...">` the host of the build can run, as
@@ -5522,6 +5523,7 @@ pub fn main() {
             delayed_slots,
             reading,
         } => {
+            let features = selected_features(features);
             let environment = jani.then(|| crate::formal::document_jani::Environment {
                 outside: outside
                     .iter()
@@ -5539,8 +5541,7 @@ pub fn main() {
             };
             cmd_model(
                 &scxml,
-                selected_features(features).as_deref(),
-                reading.reading(),
+                reading.reading().with_features(features.as_deref()),
                 crate::formal::document_model::Options {
                     module: module.as_deref(),
                     w3c_verdict,
@@ -18952,16 +18953,16 @@ enum ModelText<'a> {
 /// See `Commands::Model`.
 fn cmd_model(
     scxml: &str,
-    features: Option<&[String]>,
     reading: crate::formal::document_model::Reading<'_>,
     options: crate::formal::document_model::Options<'_>,
     text: ModelText<'_>,
     error_format: ErrorFormat,
 ) {
     // The model the generator receives, of the variant `--features` selects
-    // where it is given and read under what the build is given, so the tables
-    // are the ones its code is printed from.
-    let model = crate::formal::document_model::read_document(scxml, features, reading)
+    // where it is given, read under what the build is given and with the sends
+    // `--host-processor` makes the host's, so the tables are the ones its code
+    // is printed from.
+    let model = crate::formal::document_model::read_document(scxml, reading)
         .unwrap_or_else(|e| error_format.emit_and_exit(&e, "SCXML parse error: "));
     let written =
         match text {

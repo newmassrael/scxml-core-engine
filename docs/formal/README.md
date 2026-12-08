@@ -68,7 +68,9 @@ select, read through the projection `generate --features` reads, which holds the
 model. Without a selection such a document is refused by name (`formal/no-translation`), with the features its
 conditions name. An exploration names the variant as the `features` of its `<sce:machine>`, and a model of
 `quantities.json` as its `features`; neither commits a projected copy of the document, so the model is still written
-from the source.
+from the source. The Event I/O Processors a build declares its host serves are named the same way, `--host-processor
+<type>` and the `host-processors` of an exploration's `<sce:machine>` (docs/adr/0214, D2); `quantities.json` and
+`formal obligations` name none yet, so a document that sends by one has no model there.
 
 `CheckpointWrite` instantiates `OpenInstances` and `EventJournal` and copies neither: every step of each but the
 run that takes an effect and the transaction, and in place of both the one write, which the store refuses whole by the
@@ -287,7 +289,15 @@ environment, and the weakest one: nothing is assumed of what it answers or when,
 like any other, and each event the machine takes that the exploration gives none of is named as a bound of every
 verdict that holds (`the events the machine takes that the exploration gives none of`). Refused by name, each as a
 part of the `<send>`: a `targetexpr`, a target that names a session by its id (`#_scxml_<id>`, `sce://scxml/<id>`),
-a delay on a send out of the session, and a `<content>` that is no record a place holds. A fact said into the
+a delay on a send out of the session, and a `<content>` that is no record a place holds. A `<send>` of a type the
+build declares its host serves (`generate --host-processor T`) is an output too, by that processor (`via` the type)
+and to the target as written or to none; the model's reader is given the declaration where it is given the
+features, `sce-codegen model <document> --host-processor T` and the `host-processors` of an exploration's
+`<sce:machine>`, and a condition reads such a send by its target, or by the type where it names none
+(`sent('x-desk-console', 'console.answer')`). Read without the declaration the send is refused as the type it is
+(``a <send> of type `T` ``), the site a build reports as one no processor serves. The fixture's `console_desk.scxml`
+hands a policy's answer on to a console so: CONSOLE-1 to CONSOLE-3 read what it sent, and the variant built with
+`silent-refusal` breaks CONSOLE-1. A fact said into the
 session's journal (`<send type="sce:journal" event="E">`, docs/adr/0114 D1) is both things it does in the macrostep
 that says it: `E` with the entry's data on the internal queue, as a `<raise>` puts it, and one output, to no target
 by the processor `sce:journal`, which a condition reads as `sent('sce:journal', 'E')`; the entry's valid time and

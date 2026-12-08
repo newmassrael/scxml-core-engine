@@ -49,7 +49,7 @@ use crate::mesh::deploy::{parse_deploy, DeliveryMode, OrderingRequirement, Recei
 
 use super::refinement::ModuleFacts;
 use super::{
-    atoms, beside, named_words, outside_values, read_forge, read_statechart, same_file,
+    atoms, beside, built_as, named_words, outside_values, read_forge, read_statechart, same_file,
     sent_arguments, state_argument, strengthen, unselected_variant, write_as, AsMember, Guarantee,
     Judged, Named, Observed, PropertiesModule, Read, Strengthened, Unread, World, INTEGER_RANGE,
     ROOT, WITHIN_INTEGER_RANGE, WITHIN_MOST,
@@ -179,7 +179,7 @@ pub(super) fn read(
                 continue;
             }
         }
-        let statechart = read_statechart(&machine_path, model.features.as_deref(), reading)?;
+        let statechart = read_statechart(&machine_path, built_as(&model, reading))?;
         if model.features.is_none() {
             if let Some(line) = &statechart.model.product_line {
                 return Err(Unread::Formal(unselected_variant(

@@ -562,12 +562,7 @@ pub fn declare_host_surfaces(
     if send_types.is_empty() && invoke_types.is_empty() {
         return Ok(());
     }
-    let types = send_types;
-    visit_actions_mut(model, &mut |action| claim_action(action, types));
-    // Re-derived rather than filtered: the causes are the projection of
-    // the flags, and recomputing them from the flags just changed is what
-    // keeps `needs_host_processor` and the emitted code the same answer.
-    model.host_processor_causes = analyze(model);
+    claim_sends(model, send_types);
     // No Mesh branch yet: that is the per-language lowering's, which
     // re-derives this answer with it.
     record_delayed_host_sends(model, false);
@@ -599,16 +594,55 @@ impl<'a> HostDeclaration<'a> {
         })
     }
 
-    /// Declare the surfaces to `model` as [`declare_host_surfaces`] does. Its
-    /// one refusal is of a reserved type, which [`Self::checked`] refused
-    /// when the declaration was taken, so none is left to answer.
-    pub fn declare(self, model: &mut SCXMLModel) {
-        let declared = declare_host_surfaces(model, self.send_types, self.invoke_types);
+    /// Declare the surfaces to `model` as [`declare_host_surfaces`] does,
+    /// with the Event I/O Processor types `also` beside the declaration's
+    /// own: those a document that names the build says its host serves (the
+    /// `host-processors` of an exploration's `<sce:machine>`;
+    /// docs/adr/0214, D2). The two are of one build and reach the model as
+    /// one declaration, so a `<send>` of a type either names is the host's:
+    /// one the generated machine hands its host is one a model tells as an
+    /// output, and one the build refuses is one the model refuses.
+    ///
+    /// Its one refusal is of a reserved type, which [`Self::checked`]
+    /// refused when the declaration was taken and whoever read `also` held
+    /// them to, so none is left to answer.
+    pub fn declare(self, model: &mut SCXMLModel, also: &[String]) {
+        let declared = if also.is_empty() {
+            declare_host_surfaces(model, self.send_types, self.invoke_types)
+        } else {
+            let mut send_types = self.send_types.to_vec();
+            for served in also {
+                if !send_types.contains(served) {
+                    send_types.push(served.clone());
+                }
+            }
+            declare_host_surfaces(model, &send_types, self.invoke_types)
+        };
         debug_assert!(
             declared.is_ok(),
             "a declaration held to the rule is refused: {declared:?}"
         );
     }
+}
+
+/// How a `<send>` whose `type` no processor of the build serves is named by
+/// a reader that refuses it where the document is read: the C lane, which has
+/// no engine to raise the failure the other lanes compile the site to, and
+/// the formal model, which tells no output for it. One spelling, so the two
+/// refusals of one site are one answer; the manifest's `send-type` cause
+/// ([`analyze`]) names the same site for the lanes that compile it.
+pub(crate) fn unserved_send(send_type: &str) -> String {
+    format!("a <send> of type `{send_type}`")
+}
+
+/// Every `<send>` of `model` that names one of `types` is the host's to
+/// deliver from here on, and the sites left with no path are derived again.
+fn claim_sends(model: &mut SCXMLModel, types: &[String]) {
+    visit_actions_mut(model, &mut |action| claim_action(action, types));
+    // Re-derived rather than filtered: the causes are the projection of
+    // the flags, and recomputing them from the flags just changed is what
+    // keeps `needs_host_processor` and the emitted code the same answer.
+    model.host_processor_causes = analyze(model);
 }
 
 /// A host-served `<send>` carries the `_event.invokeid` current when it

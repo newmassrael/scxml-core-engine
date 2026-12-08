@@ -276,7 +276,6 @@ fn the_formal_model_refuses_a_view_held() {
     let path = fixtures().join("held_board.scxml");
     let model = document_model::read_document(
         path.to_str().expect("a UTF-8 path"),
-        None,
         document_model::Reading::default(),
     )
     .unwrap_or_else(|e| panic!("the machine reads: {e:?}"));

@@ -23972,7 +23972,7 @@ impl CTarget {
                         // (docs/adr/0005, decision 4).
                         let basic_http = send_type.ends_with("#BasicHTTPEventProcessor");
                         if !scxml_processor && !basic_http && !action.send_type_host_served {
-                            return Some(format!("a <send> of type `{send_type}`"));
+                            return Some(crate::host_processor_analyzer::unserved_send(send_type));
                         }
                     }
                     if let Some(name) = namelist_name_taken(

@@ -266,7 +266,7 @@ fn read_machine(
             )],
         }));
     }
-    let machine = read_statechart(machine_path, exploration.model.features.as_deref(), reading)?;
+    let machine = read_statechart(machine_path, built_as(&exploration.model, reading))?;
     if exploration.model.features.is_none() {
         if let Some(line) = &machine.model.product_line {
             return Err(Unread::Formal(unselected_variant(
@@ -280,7 +280,10 @@ fn read_machine(
     for observer in &properties.model.observers {
         observers.push(ReadObserver {
             id: observer.id.clone(),
-            document: read_statechart(&beside(&properties.path, &observer.src), None, reading)?,
+            document: read_statechart(
+                &beside(&properties.path, &observer.src),
+                reading.with_features(None),
+            )?,
         });
     }
     let promise = match &properties.model.refinement {
@@ -352,18 +355,33 @@ fn read_forge<T>(
     }))
 }
 
+/// How the machine `exploration` explores is read: under `reading`, what the
+/// command gives every statechart it reads, as the build its
+/// `<sce:machine>` says, with the features that select its variant and the
+/// processors its host is declared to serve.
+pub(super) fn built_as<'a>(
+    exploration: &'a ExplorationModel,
+    reading: document_model::Reading<'a>,
+) -> document_model::Reading<'a> {
+    document_model::Reading {
+        features: exploration.features.as_deref(),
+        host_processors: &exploration.host_processors,
+        ..reading
+    }
+}
+
 /// The statechart at `path`, analysed as the generator receives it, so its
-/// tables are the ones its code is printed from: the variant `features`
-/// select where they are given, under what `reading` gives the build of it
+/// tables are the ones its code is printed from: the variant the features of
+/// `reading` select where they are given, its sends by a processor `reading`
+/// declares the host's, under what `reading` gives the build of it
 /// ([`document_model::read_document`]).
 fn read_statechart(
     path: &Path,
-    features: Option<&[String]>,
     reading: document_model::Reading<'_>,
 ) -> Result<Read<SCXMLModel>, Unread> {
     let text = read_text(path)?;
     let shown = path.to_string_lossy().into_owned();
-    let model = document_model::read_document(&shown, features, reading)?;
+    let model = document_model::read_document(&shown, reading)?;
     Ok(Read {
         path: path.to_path_buf(),
         text,
@@ -3585,6 +3603,141 @@ mod tests {
         );
     }
 
+    /// docs/adr/0214, D2: an exploration names the processors the host of
+    /// the machine's build is declared to serve, as it names the features
+    /// the machine is built with, and only an exploration does. Turns red if
+    /// the list is read otherwise than written, if a type SCE keeps for its
+    /// own processors, a type written twice or a list on the machine of a
+    /// properties document is taken.
+    #[test]
+    fn an_exploration_names_the_processors_the_host_is_declared_to_serve() {
+        let served = |types: &str| {
+            EXPLORATION.replace(
+                r#"<sce:machine src="turnstile.scxml"/>"#,
+                &format!(r#"<sce:machine src="turnstile.scxml" host-processors="{types}"/>"#),
+            )
+        };
+        let processors_of = |text: &str| match forge(text, "turnstile_exploration") {
+            ForgeDocument::Exploration(explored) => explored.host_processors,
+            _ => panic!("an exploration document"),
+        };
+        assert!(processors_of(EXPLORATION).is_empty());
+        assert!(processors_of(&served("")).is_empty());
+        assert_eq!(
+            processors_of(&served(" x-desk-console  http://example.test/#Pager ")),
+            ["x-desk-console", "http://example.test/#Pager"]
+        );
+        let properties = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="properties"
+                name="turnstile_properties">
+            <sce:machine src="turnstile.scxml" host-processors="x-desk-console"/>
+            <sce:guarantee><sce:always req="TURN-1" cond="!In('unlocked')"/></sce:guarantee>
+            </scxml>"#;
+        for (text, label, what) in [
+            (
+                served("x-desk-console sce:mesh"),
+                "turnstile_exploration",
+                "a type SCE keeps for itself",
+            ),
+            (
+                served("x-desk-console x-desk-console"),
+                "turnstile_exploration",
+                "a type written twice",
+            ),
+            (
+                properties.to_string(),
+                "turnstile_properties",
+                "a list on the properties' machine",
+            ),
+        ] {
+            let parsed = crate::forge::parser::parse_forge_with_imports(
+                &text,
+                crate::DocumentLabel::symmetric(label),
+            );
+            assert!(parsed.is_err(), "{what} must be refused");
+        }
+        assert!(
+            crate::forge::parser::parse_forge_with_imports(
+                &properties.replace(r#" host-processors="x-desk-console""#, ""),
+                crate::DocumentLabel::symmetric("turnstile_properties"),
+            )
+            .is_ok(),
+            "the control: the properties without the list are taken"
+        );
+    }
+
+    /// docs/adr/0214, D2 and D4: a send by a processor the exploration says
+    /// the host serves is an output of the machine by that processor, and
+    /// `sent()` reads it by its target where it names one and by the
+    /// processor where it names none. Read as a build whose host is declared
+    /// to serve nothing, the same machine has no model, each such send
+    /// refused as the type it is. Turns red if the exploration's declaration
+    /// does not reach the machine's model, if `sent()` reads such a send by
+    /// less than its target and its processor, or if a send no host is
+    /// declared to serve is taken for an output.
+    #[test]
+    fn a_send_by_a_processor_the_exploration_declares_is_read_by_sent() {
+        let desk = written_of("console_properties.scxml", "console_exploration.scxml");
+        let sent = |to: &str, event: &str| Sent {
+            to: to.to_string(),
+            via: "x-desk-console".to_string(),
+            event: event.to_string(),
+        };
+        assert_eq!(
+            desk.machine.tables.sends,
+            BTreeSet::from([sent("", "console.answer"), sent("board", "console.note")])
+        );
+        // The desk takes no event its exploration gives none of, so the
+        // bounds are the values the exploration names and no more.
+        assert_eq!(
+            desk.machine.tables.bounds,
+            [
+                "the data of the event `policy.answer` the exploration names (2)",
+                "the data of the event `desk.note` the exploration names (1)",
+            ]
+        );
+        for expected in [
+            "(\\E sentOut1 \\in obs.sent : <<sentOut1.to, sentOut1.via>> \\in {<<\"\", \
+             \"x-desk-console\">>} /\\ VariantTag(sentOut1.event) = \"Ev_console_2eanswer\" /\\ \
+             VariantGetUnsafe(\"Ev_console_2eanswer\", sentOut1.event).seat = (obs.data.seat))",
+            "(\\E sentOut1 \\in obs.sent : <<sentOut1.to, sentOut1.via>> \\in {<<\"board\", \
+             \"x-desk-console\">>} /\\ VariantTag(sentOut1.event) = \"Ev_console_2enote\" /\\ \
+             VariantGetUnsafe(\"Ev_console_2enote\", sentOut1.event).seat = (1))",
+        ] {
+            assert!(
+                desk.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                desk.text
+            );
+        }
+
+        let mut undeclared = read(
+            &fixture("console_properties.scxml"),
+            &fixture("console_exploration.scxml"),
+            document_model::Reading::default(),
+        )
+        .expect("the documents");
+        let no_feature: Vec<String> = Vec::new();
+        undeclared.machine = read_statechart(
+            &fixture("console_desk.scxml"),
+            document_model::Reading::default().with_features(Some(&no_feature)),
+        )
+        .expect("the desk");
+        let (kind, mut refusals) = refusals_of(write(&undeclared));
+        refusals.sort();
+        assert_eq!(kind, "no-translation");
+        assert_eq!(refusals.len(), 2, "{refusals:?}");
+        for (refusal, state) in refusals.iter().zip(["answered", "waiting"]) {
+            assert!(
+                refusal.starts_with(&format!(
+                    "transition 0 of state `{state}`: a <send> of type `x-desk-console`, a \
+                     processor no host of the build is declared to serve"
+                )),
+                "{refusal}"
+            );
+        }
+    }
+
     /// docs/adr/0115, D15: a machine written against a feature model is
     /// judged only as a variant its exploration names, and a feature its
     /// model does not declare names none. Turns red if an exploration that
@@ -4108,6 +4261,11 @@ mod tests {
             (
                 "sends_alone_properties.scxml",
                 "sends_alone_exploration.scxml",
+            ),
+            ("console_properties.scxml", "console_exploration.scxml"),
+            (
+                "console_properties.scxml",
+                "console_silent_exploration.scxml",
             ),
         ] {
             let documents = read(

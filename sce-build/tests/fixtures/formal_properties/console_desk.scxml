@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D2: a desk that hands what a policy answers on to a
+     console, by a processor of its host's. `x-desk-console` is no processor
+     SCE has: the build that makes the desk declares that its host serves it
+     (`generate --host-processor x-desk-console`), and a judgement is told so
+     by the exploration, as it is told the features the desk is built with.
+     Each `<send>` of that type then leaves the session, and the model tells
+     it as an output of the step that makes it: where it goes, which may be
+     nowhere the document names, the processor it goes by, and the event it
+     carries, data and all. Read with no such declaration the desk has no
+     model: the send is refused by the name of its type, the site a build
+     reports as one no processor serves.
+
+     `policy.answer` in waiting keeps the seat the answer is about (`seat`,
+     which the desk publishes) and hands the answer whole to the console as
+     `console.answer`, its `<content>` the payload it arrived with and its
+     target none: the processor alone says where it goes. `desk.note` in
+     answered puts `console.note` on the console's `board`, a target the
+     host reads, and the desk waits again.
+
+     Built with `silent-refusal` the desk takes an answer about seat 0
+     without telling the console, the defect CONSOLE-1 of
+     console_properties.scxml finds. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="console_desk" initial="waiting">
+  <sce:import kind="feature-model" src="console_features.scxml" as="features"/>
+  <sce:import kind="event-schema" src="console_answer.scxml" as="Answer"/>
+  <sce:import kind="event-schema" src="console_shown.scxml" as="Shown"/>
+  <sce:import kind="event-schema" src="console_note.scxml" as="Note"/>
+  <sce:import kind="event-schema" src="console_noted.scxml" as="Noted"/>
+  <datamodel>
+    <data id="seat" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="waiting">
+    <transition event="policy.answer" sce:requires="silent-refusal"
+                cond="_event.data.seat === 0" target="answered">
+      <assign location="seat" expr="_event.data.seat"/>
+    </transition>
+    <transition event="policy.answer" target="answered">
+      <assign location="seat" expr="_event.data.seat"/>
+      <send type="x-desk-console" event="console.answer">
+        <content expr="_event.data"/>
+      </send>
+    </transition>
+  </state>
+  <state id="answered">
+    <transition event="desk.note" target="waiting">
+      <send type="x-desk-console" target="board" event="console.note">
+        <param name="seat" expr="_event.data.seat"/>
+      </send>
+    </transition>
+  </state>
+</scxml>

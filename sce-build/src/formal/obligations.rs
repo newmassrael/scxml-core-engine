@@ -279,7 +279,7 @@ pub fn derive(
             });
             continue;
         }
-        let model = document_model::read_document(&shown, limits.features, reading)?;
+        let model = document_model::read_document(&shown, reading.with_features(limits.features))?;
         let written = document_model::write(
             &model,
             &shown,

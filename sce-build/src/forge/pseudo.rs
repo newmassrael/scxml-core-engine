@@ -2686,6 +2686,12 @@ fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
             Some(features) => out.line(&format!("built with {}", text(&features.join(" ")))),
             None => {}
         }
+        if !m.host_processors.is_empty() {
+            out.line(&format!(
+                "host serves {}",
+                text(&m.host_processors.join(" "))
+            ));
+        }
         match m.most {
             Some(most) => out.line_of(vec![
                 Part::Word(Word::Outside),

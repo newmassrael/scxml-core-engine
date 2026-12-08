@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D2: the policy's answer as it comes to console_desk.scxml, the
+     seat it is about and whether the seat was granted. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="console_answer"
+       sce:event-name="policy.answer">
+  <datamodel>
+    <data id="seat" sce:type="uint8" sce:direction="in"/>
+    <data id="granted" sce:type="bool" sce:direction="in"/>
+  </datamodel>
+</scxml>

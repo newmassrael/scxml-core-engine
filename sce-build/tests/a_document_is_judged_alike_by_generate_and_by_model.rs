@@ -123,7 +123,7 @@ fn read_to_generate(path: &Path) -> Result<(), String> {
 
 /// What the read `model` starts from says of it.
 fn read_to_model(path: &Path) -> Result<(), String> {
-    read_document(&path.to_string_lossy(), None, Reading::default())
+    read_document(&path.to_string_lossy(), Reading::default())
         .map(|_| ())
         .map_err(|refusal| refusal.to_string())
 }
@@ -591,8 +591,7 @@ fn a_model_names_each_limit_it_is_built_with_and_its_number() {
     let shown = path.to_string_lossy().into_owned();
     let bounds_under = |limits: &Limits| -> Vec<String> {
         let _scope = sce_build::limits::scope(limits);
-        let model =
-            read_document(&shown, None, Reading::default()).expect("the statechart is read");
+        let model = read_document(&shown, Reading::default()).expect("the statechart is read");
         write(&model, &shown, Options::default())
             .expect("a model")
             .tables

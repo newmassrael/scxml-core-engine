@@ -1085,7 +1085,10 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  bound it reaches is named with every verdict, never read as what cannot happen",
             )],
             notes: &[
-                "one <sce:machine src>, the machine the properties document names too",
+                "one <sce:machine src>, the machine the properties document names too; its \
+                 features, where the machine carries feature conditions, name the variant it \
+                 is built as, and its host-processors the types of the Event I/O Processors \
+                 its host is declared to serve, each as generate is given it",
                 "at most one <sce:outside most>, holding one <sce:event name> per event that may \
                  come; with none, no event comes. most is left out exactly where the properties \
                  assume <sce:arrival when=\"settled\"/>",

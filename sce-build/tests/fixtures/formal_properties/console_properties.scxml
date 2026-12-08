@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D2 and D4: what the desk promises of what it sends by the
+     console's processor. An answer taken in waiting is handed on to the
+     console in the same macrostep, for the seat the desk then publishes
+     (CONSOLE-1); a note taken in answered is put on the console's board in
+     the macrostep that takes it (CONSOLE-2); and an answer handed on as
+     granted is the one about seat 1, the only one the exploration names as
+     granted: what came is what goes, field by field (CONSOLE-3). `sent()`
+     reads a send by its target where it names one (`board`), and by its
+     processor where it names none (`x-desk-console`). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="console_properties">
+  <sce:machine src="console_desk.scxml"/>
+  <sce:guarantee>
+    <sce:step req="CONSOLE-1"
+              cond="!(In('answered') &amp;&amp; previous(In('waiting'))) || sent('x-desk-console', 'console.answer', {seat: seat})"/>
+    <sce:step req="CONSOLE-2"
+              cond="!(In('waiting') &amp;&amp; previous(In('answered'))) || sent('board', 'console.note', {seat: 1})"/>
+    <sce:always req="CONSOLE-3"
+                cond="!sent('x-desk-console', 'console.answer', {granted: true}) || seat == 1"/>
+  </sce:guarantee>
+</scxml>

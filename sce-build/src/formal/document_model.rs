@@ -463,6 +463,10 @@ pub enum Construct {
     Action(String),
     /// A `<send>` with a part the model has no translation for.
     Send(&'static str),
+    /// A `<send>` of a type no processor of the build serves, by the type
+    /// (docs/adr/0214, D2): the site the generator reports as a `send-type`
+    /// cause and the C lane refuses.
+    UnservedSend(String),
     /// A `<cancel>` with a part the model has no translation for.
     Cancel(&'static str),
     /// An `<assign>` whose location names no `<data>` of the document.
@@ -594,6 +598,14 @@ impl fmt::Display for Construct {
             Construct::Data(why) => write!(f, "a <data> with {why}"),
             Construct::Action(element) => write!(f, "<{element}>, which has no translation"),
             Construct::Send(part) => write!(f, "a <send> with {part}"),
+            Construct::UnservedSend(send_type) => write!(
+                f,
+                "{}, a processor no host of the build is declared to serve: declare it as \
+                 `generate --host-processor` does, to `sce-codegen model` by the same flag \
+                 and to a judge of properties as the `host-processors` of the exploration's \
+                 <sce:machine>",
+                crate::host_processor_analyzer::unserved_send(send_type)
+            ),
             Construct::Cancel(part) => write!(f, "a <cancel> with {part}"),
             Construct::AssignLocation(location) => write!(
                 f,
@@ -648,39 +660,62 @@ impl fmt::Display for Refusal {
 /// What the build that generates a statechart is given beside the document,
 /// and each judge that reads the statechart is given alike (docs/adr/0156,
 /// the amendment "a lift is a choice made as a turn opens", "A document is
-/// read as its build reads it"): the directories a fragment is searched in
-/// (`--include-dir`) and the types the host serves (`--host-processor`,
-/// `--host-invoker`). The default is a build given none of them.
+/// read as its build reads it"), each as `sce-codegen generate` is given it:
+/// the features that select the variant built (`--features`; ADR 0057 §6),
+/// the directories a fragment is searched in (`--include-dir`) and the types
+/// the host serves (`--host-processor`, `--host-invoker`). A command gives
+/// what its command line holds of them, and a document that names the build
+/// of the machine it explores gives what it names (the `features` and the
+/// `host-processors` of an exploration's `<sce:machine>`; docs/adr/0214,
+/// D2). The default is a build given none of them.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Reading<'a> {
+    /// The features the machine is built with; none where the document is
+    /// read as written.
+    pub features: Option<&'a [String]>,
     /// Where the document's preprocessors resolve a fragment by name, after
     /// the document's own directory.
     pub include_dirs: &'a [PathBuf],
-    /// The Event I/O Processor types and the invoke types the host serves.
+    /// The Event I/O Processor types and the invoke types the host serves,
+    /// as the command line declares them.
     pub host: HostDeclaration<'a>,
+    /// The Event I/O Processor types the host serves beside those, as a
+    /// document that names the build declares them, none of them one SCE
+    /// keeps for itself (whoever read them holds them to
+    /// [`crate::host_processor_analyzer::check_host_declarations`]). They
+    /// reach the model with `host`, as one declaration
+    /// ([`HostDeclaration::declare`]).
+    pub host_processors: &'a [String],
+}
+
+impl<'a> Reading<'a> {
+    /// This reading of the variant `features` select, or of the document as
+    /// written where they are none.
+    pub fn with_features(self, features: Option<&'a [String]>) -> Self {
+        Self { features, ..self }
+    }
 }
 
 /// The statechart at `path`, analysed as the generator receives it, so its
-/// tables are the ones its code is printed from: where `features` is given,
-/// the variant of the document they select (ADR 0057 §6), read through the
-/// projection `generate --features` reads, which holds the selection to the
-/// document's feature model; where it is not, the document as written, whose
-/// feature conditions [`write()`] refuses by name. It is read by the parser
-/// a build reads its own statechart with (`crate::statechart_parser`),
-/// under what `reading` gives it, and declared the host surfaces every build
-/// declares ([`HostDeclaration::declare`]): the events a call of a seam
-/// raises are the machine's whether the document names them or not. Every
-/// judge that writes a document's model reads the document here, and
-/// `sce-codegen model` too.
-pub fn read_document(
-    path: &str,
-    features: Option<&[String]>,
-    reading: Reading<'_>,
-) -> Result<SCXMLModel, Located<ForgeError>> {
-    let mut parser = crate::statechart_parser(reading.include_dirs, features);
+/// tables are the ones its code is printed from: where `reading` names
+/// features, the variant of the document they select (ADR 0057 §6), read
+/// through the projection `generate --features` reads, which holds the
+/// selection to the document's feature model; where it names none, the
+/// document as written, whose feature conditions [`write()`] refuses by name.
+/// It is read by the parser a build reads its own statechart with
+/// (`crate::statechart_parser`), under what `reading` gives it, and declared
+/// the host surfaces every build declares and the ones `reading` names
+/// ([`HostDeclaration::declare`]): the events a call of a seam raises are the
+/// machine's whether the document names them or not, and a `<send>` of a
+/// type the host is declared to serve is the host's from here on, as
+/// `generate --host-processor` makes it (docs/adr/0214, D2). Every judge that
+/// writes a document's model reads the document here, and `sce-codegen
+/// model` too.
+pub fn read_document(path: &str, reading: Reading<'_>) -> Result<SCXMLModel, Located<ForgeError>> {
+    let mut parser = crate::statechart_parser(reading.include_dirs, reading.features);
     let mut model = parser.parse_file(path)?;
     crate::analyzer::analyze(&mut model, path);
-    reading.host.declare(&mut model);
+    reading.host.declare(&mut model, reading.host_processors);
     Ok(model)
 }
 
@@ -2597,12 +2632,22 @@ enum Destination<'a> {
     Journal,
     /// Any other target, as written: out of the session.
     Out(&'a str),
+    /// A `type` the build declares its host serves: out of the session by
+    /// that processor, to the target as written, which is the host's to read
+    /// and may be none.
+    Served { to: &'a str, via: &'a str },
 }
 
 impl<'a> Destination<'a> {
     fn of(action: &'a Action) -> Self {
         if action.send_type == crate::forge::journal::SEND_TYPE {
             return Destination::Journal;
+        }
+        if action.send_type_host_served {
+            return Destination::Served {
+                to: action.target.trim(),
+                via: action.send_type.as_str(),
+            };
         }
         match action.target.trim() {
             "" => Destination::Own,
@@ -3620,7 +3665,7 @@ impl<'m> Writer<'m> {
         let refused = untranslated_send_parts(action, false);
         if !refused.is_empty() {
             for part in refused {
-                self.refuse(place, Construct::Send(part));
+                self.refuse(place, part);
             }
             return None;
         }
@@ -7012,7 +7057,7 @@ impl<'m> Writer<'m> {
         let delayed = !action.delay.trim().is_empty() || !action.delayexpr.trim().is_empty();
         if !refused.is_empty() {
             for part in refused {
-                self.refuse(place, Construct::Send(part));
+                self.refuse(place, part);
             }
             return None;
         }
@@ -7237,15 +7282,8 @@ impl<'m> Writer<'m> {
         let event = self.bound_name(&record);
         let delay = self.delay_read(place, action, trigger, d, queue)?;
         let sent = match Destination::of(action) {
-            Destination::Out(target) => {
-                let to = self.string(place, target);
-                self.values.sends.insert(Sent {
-                    to: target.to_string(),
-                    via: String::new(),
-                    event: name.to_string(),
-                });
-                told_send(d, &to, &tla_string(""), &event)
-            }
+            Destination::Out(target) => self.output(place, d, (target, ""), name, &event),
+            Destination::Served { to, via } => self.output(place, d, (to, via), name, &event),
             Destination::Journal => {
                 self.values.sends.insert(Sent {
                     to: String::new(),
@@ -7258,6 +7296,28 @@ impl<'m> Writer<'m> {
         };
         let sent = self.binding(&record, d, &event, sent);
         Some(self.delayed_by(delay, d, sent))
+    }
+
+    /// The statement that tells the send of the event `name`, written
+    /// `event`, out of the session over the datamodel `d`
+    /// (docs/adr/0214, D1): to the target `to` by the processor `via`, each
+    /// as the document writes it, the send named among the document's.
+    fn output(
+        &mut self,
+        place: &str,
+        d: &str,
+        (to, via): (&str, &str),
+        name: &str,
+        event: &str,
+    ) -> String {
+        let told_to = self.string(place, to);
+        let told_via = self.string(place, via);
+        self.values.sends.insert(Sent {
+            to: to.to_string(),
+            via: via.to_string(),
+            event: name.to_string(),
+        });
+        told_send(d, &told_to, &told_via, event)
     }
 
     /// The delay of a send over the datamodel `d` that puts its event on
@@ -7983,14 +8043,22 @@ fn cancel_timer(id: &str) -> String {
 /// `<param>`s and its `namelist`, go to the internal queue, compute its
 /// delay (`delayexpr`) and have the machine generate its id
 /// (`idlocation`) (docs/adr/0156, D17); it may leave the session, at once,
-/// and carry the record its `<content>` names (docs/adr/0214, D2); and it
-/// may say a fact into the session's journal (`type="sce:journal"`, D5).
-fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<&'static str> {
+/// by the SCXML Event I/O Processor or by one the build declares its host
+/// serves, and carry the record its `<content>` names (docs/adr/0214, D2);
+/// and it may say a fact into the session's journal (`type="sce:journal"`,
+/// D5). A type no processor of the build serves is refused as the type it is
+/// ([`Construct::UnservedSend`]), whatever the document's data model.
+fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<Construct> {
     let destination = Destination::of(action);
-    let output = match destination {
+    // Where the SCXML Event I/O Processor takes the send out of the session
+    // its target is a peer's name, and one that names a session is refused;
+    // a processor of the host's reads its target itself.
+    let peer = match destination {
         Destination::Out(target) if typed => Some(target),
         _ => None,
     };
+    let served = typed && matches!(destination, Destination::Served { .. });
+    let output = peer.is_some() || served;
     let journal = typed && destination == Destination::Journal;
     let delayed = !action.delay.trim().is_empty() || !action.delayexpr.trim().is_empty();
     let content = !action.content.trim().is_empty() || !action.contentexpr.is_empty();
@@ -8006,7 +8074,7 @@ fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<&'static str> {
         ),
         (typed && !action.targetexpr.is_empty(), "a targetexpr"),
         (
-            output.is_some_and(|target| {
+            peer.is_some_and(|target| {
                 target.starts_with("#_scxml_") || target.starts_with("sce://scxml/")
             }),
             SESSION_TARGET,
@@ -8014,7 +8082,9 @@ fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<&'static str> {
         (
             !(action.send_type.is_empty()
                 || action.send_type == crate::host_processor_analyzer::SCXML_EVENT_PROCESSOR_TYPE
-                || journal)
+                || journal
+                || served
+                || action.send_type_unsupported)
                 || !action.typeexpr.is_empty(),
             "a type other than the SCXML Event I/O Processor",
         ),
@@ -8030,7 +8100,7 @@ fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<&'static str> {
         ),
         (!typed && !action.delayexpr.is_empty(), "a delayexpr"),
         (action.delay_invalid, "a delay that is no time"),
-        (output.is_some() && delayed, OUTPUT_DELAY),
+        (output && delayed, OUTPUT_DELAY),
         (!typed && !action.idlocation.is_empty(), "an idlocation"),
         (!typed && !action.namelist.is_empty(), "a namelist"),
         (!typed && !action.params.is_empty(), "a <param>"),
@@ -8040,14 +8110,18 @@ fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<&'static str> {
             NO_RECORD_CONTENT,
         ),
         (
-            action.target_unsupported || action.send_type_unsupported,
-            "a target or a type no processor serves",
+            action.target_unsupported,
+            "a target the SCXML Event I/O Processor cannot address",
         ),
     ];
+    let unserved = action
+        .send_type_unsupported
+        .then(|| Construct::UnservedSend(action.send_type.clone()));
     parts
         .into_iter()
         .filter(|(present, _)| *present)
-        .map(|(_, part)| part)
+        .map(|(_, part)| Construct::Send(part))
+        .chain(unserved)
         .collect()
 }
 
@@ -9139,7 +9213,7 @@ mod tests {
         )
         .expect("the fragment is written");
         let shown = path.to_string_lossy();
-        let unsearched = read_document(&shown, None, Reading::default())
+        let unsearched = read_document(&shown, Reading::default())
             .expect_err("no directory searched holds the fragment");
         assert_eq!(
             unsearched.diagnostic_payload().code.as_str(),
@@ -9149,7 +9223,6 @@ mod tests {
         let searched = [fragments.path().to_path_buf()];
         let model = read_document(
             &shown,
-            None,
             Reading {
                 include_dirs: &searched,
                 ..Reading::default()
@@ -9172,7 +9245,7 @@ mod tests {
             "{}/tests/fixtures/formal_seam_call/door.scxml",
             env!("CARGO_MANIFEST_DIR")
         );
-        let model = read_document(&path, None, Reading::default()).expect("the fixture is read");
+        let model = read_document(&path, Reading::default()).expect("the fixture is read");
         assert!(
             model
                 .events
@@ -11414,6 +11487,184 @@ mod tests {
             let found = refusal(alter);
             assert_eq!(found, [named(part)], "{part}");
         }
+    }
+
+    /// A desk that hands a policy's answer on to a console by a processor of
+    /// its host's, to no target, and puts a note on the console's board: the
+    /// shape of `tests/fixtures/formal_properties/console_desk.scxml`, whose
+    /// schemas it imports.
+    const CONSOLE: &str = r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="waiting">
+        <sce:import kind="event-schema" src="console_answer.scxml" as="Answer"/>
+        <sce:import kind="event-schema" src="console_shown.scxml" as="Shown"/>
+        <sce:import kind="event-schema" src="console_note.scxml" as="Note"/>
+        <sce:import kind="event-schema" src="console_noted.scxml" as="Noted"/>
+        <datamodel>
+            <data id="seat" sce:type="uint8" expr="0"/>
+        </datamodel>
+        <state id="waiting">
+            <transition event="policy.answer" target="answered">
+                <send type="x-desk-console" event="console.answer">
+                    <content expr="_event.data"/>
+                </send>
+            </transition>
+        </state>
+        <state id="answered">
+            <transition event="desk.note" target="waiting">
+                <send type="x-desk-console" target="board" event="console.note">
+                    <param name="seat" expr="_event.data.seat"/>
+                </send>
+            </transition>
+        </state>
+    </scxml>"##;
+
+    /// The console's desk as a build whose host is declared to serve
+    /// `served` reads it.
+    fn console_served_by(served: &[&str]) -> SCXMLModel {
+        let mut model = fixture_text("formal_properties", CONSOLE);
+        let served: Vec<String> = served.iter().map(|name| name.to_string()).collect();
+        HostDeclaration::default().declare(&mut model, &served);
+        model
+    }
+
+    /// docs/adr/0214, D2: a `sce-static` document's `<send>` of a type the
+    /// build declares its host serves is an output the step tells, by that
+    /// processor, to the target as written or to none; it is put on no queue
+    /// of the session's, the type invariant holds it to the sends the
+    /// document writes, and the tables name each with its processor. Turns
+    /// red if a declared type is refused still, the output's `via` is left
+    /// empty or its target dropped, a send with no target is put on the
+    /// session's own external queue, or the relayed payload loses a field.
+    #[test]
+    fn a_send_by_a_processor_the_host_serves_is_an_output_by_that_processor() {
+        let written = write(
+            &console_served_by(&["x-desk-console"]),
+            "doc.scxml",
+            Options::default(),
+        )
+        .expect("a model");
+        let sent = |to: &str, event: &str| Sent {
+            to: to.to_string(),
+            via: "x-desk-console".to_string(),
+            event: event.to_string(),
+        };
+        assert_eq!(
+            written.tables.sends,
+            BTreeSet::from([sent("", "console.answer"), sent("board", "console.note")])
+        );
+        let text = format!("{}{}", written.text, written.flat);
+        let told = r#"VariantGetUnsafe("Send", c)"#;
+        for expected in [
+            "block = \"states.waiting.transitions[0]\" -> Called(data, Variant(\"Send\", [to \
+             |-> \"\", via |-> \"x-desk-console\", event |-> Variant(\"Ev_console_2eanswer\", \
+             [seat |-> "
+                .to_string(),
+            "Variant(\"Ev_console_2enote\", [seat |-> ".to_string(),
+            ".seat, granted |-> ".to_string(),
+            "Called(data, Variant(\"Send\", [to |-> \"board\", via |-> \"x-desk-console\", event \
+             |-> "
+                .to_string(),
+            "Send({to: Str, via: Str, event: $event})".to_string(),
+            format!(
+                "({told}.to = \"\" /\\ {told}.via = \"x-desk-console\" /\\ \
+                 VariantTag({told}.event) = \"Ev_console_2eanswer\")"
+            ),
+            format!(
+                "({told}.to = \"board\" /\\ {told}.via = \"x-desk-console\" /\\ \
+                 VariantTag({told}.event) = \"Ev_console_2enote\")"
+            ),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        for queued in [
+            "Sent(data, Variant(\"Ev_console_2eanswer\"",
+            "Sent(data, Variant(\"Ev_console_2enote\"",
+        ] {
+            assert!(!text.contains(queued), "{queued:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0214, D2: a `<send>` of a type no processor of the build
+    /// serves has no output and no model, and is refused as the type it is,
+    /// in the words the generator's refusal of the same site uses
+    /// ([`crate::host_processor_analyzer::unserved_send`]); a declaration of
+    /// another type serves it no more than none does. Turns red if such a
+    /// send is told as an output without the declaration, is put on the
+    /// session's own queue, or is refused under a name that says no type.
+    #[test]
+    fn a_send_of_a_type_no_host_is_declared_to_serve_is_refused_as_the_type() {
+        let unserved = Construct::UnservedSend("x-desk-console".to_string()).to_string();
+        assert!(
+            unserved.starts_with(&crate::host_processor_analyzer::unserved_send(
+                "x-desk-console"
+            )),
+            "{unserved}"
+        );
+        assert!(unserved.starts_with("a <send> of type `x-desk-console`"));
+        let declarations: [&[&str]; 2] = [&[], &["x-other-console"]];
+        for served in declarations {
+            let mut found = refused(&console_served_by(served), Options::default());
+            found.sort();
+            assert_eq!(
+                found,
+                [
+                    format!("transition 0 of state `answered`: {unserved}"),
+                    format!("transition 0 of state `waiting`: {unserved}"),
+                ],
+                "{served:?}"
+            );
+        }
+    }
+
+    /// docs/adr/0214, D2's table, of a send by a processor the host serves:
+    /// its target is the host's to read, so one that would name a session to
+    /// the SCXML Event I/O Processor is told as written, and a delay on it is
+    /// refused as the delay on any send out of the session is. Turns red if
+    /// the target of such a send is refused as naming a session, or a send
+    /// that waits is told as one made at once.
+    #[test]
+    fn a_send_by_a_processor_the_host_serves_keeps_its_target_and_no_delay() {
+        let altered = |alter: &dyn Fn(&mut Action)| {
+            let mut model = console_served_by(&["x-desk-console"]);
+            alter(
+                &mut model
+                    .states
+                    .get_mut("answered")
+                    .expect("the state answered")
+                    .transitions[0]
+                    .actions[0],
+            );
+            model
+        };
+        let named = written_sends(&altered(&|send: &mut Action| {
+            send.target = "#_scxml_other".to_string();
+        }));
+        assert!(
+            named.contains(&Sent {
+                to: "#_scxml_other".to_string(),
+                via: "x-desk-console".to_string(),
+                event: "console.note".to_string(),
+            }),
+            "{named:?}"
+        );
+        assert_eq!(
+            refused(
+                &altered(&|send: &mut Action| send.delay = "1s".to_string()),
+                Options::default()
+            ),
+            [format!(
+                "transition 0 of state `answered`: {}",
+                Construct::Send(OUTPUT_DELAY)
+            )]
+        );
+    }
+
+    /// The sends out of the session the model of `model` names.
+    fn written_sends(model: &SCXMLModel) -> BTreeSet<Sent> {
+        write(model, "doc.scxml", Options::default())
+            .expect("a model")
+            .tables
+            .sends
     }
 
     /// A session that says the ledger's answer into its journal as a fact,

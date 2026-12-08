@@ -9446,6 +9446,11 @@ pub struct ExplorationModel {
     /// and none where the exploration names no variant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub features: Option<Vec<String>>,
+    /// The `host-processors` of `<sce:machine>`, in the order written: the
+    /// `type` of each Event I/O Processor the build's host is declared to
+    /// serve (docs/adr/0214, D2), as `generate --host-processor` names each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_processors: Vec<String>,
     /// The names of the events that may come from outside, in document order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outside: Vec<String>,

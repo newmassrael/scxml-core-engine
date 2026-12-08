@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D2: what console_desk.scxml hands the console, the policy's
+     answer whole: the fields of console_answer.scxml, by the same names. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="console_shown"
+       sce:event-name="console.answer">
+  <datamodel>
+    <data id="seat" sce:type="uint8" sce:direction="in"/>
+    <data id="granted" sce:type="bool" sce:direction="in"/>
+  </datamodel>
+</scxml>

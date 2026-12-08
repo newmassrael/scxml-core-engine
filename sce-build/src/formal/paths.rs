@@ -100,6 +100,7 @@ impl Digests {
             machine: verdicts::machine_digest(
                 &documents.machine.text,
                 documents.exploration.model.features.as_deref(),
+                &documents.exploration.model.host_processors,
             ),
             properties: verdicts::properties_digest(
                 &documents.properties.text,

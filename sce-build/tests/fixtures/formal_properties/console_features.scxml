@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D2 and ADR 0057: the features console_desk.scxml is written
+     against. `silent-refusal` builds the desk with a defect, an answer about
+     seat 0 it takes without telling the console, so a property that reads
+     what the desk sent by the console's processor is judged of the variant
+     that has it as well as of the one that does not. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="feature-model" name="console_features">
+  <sce:feature name="silent-refusal"/>
+</scxml>

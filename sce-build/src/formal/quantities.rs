@@ -583,8 +583,8 @@ fn generated(
 ) -> Result<Result<JaniModel, String>, FormalError> {
     let path = dir.join(&decl.document);
     let shown_path = path.display().to_string();
-    let features = decl.features.as_deref();
-    let model = match document_model::read_document(&shown_path, features, reading) {
+    let reading = reading.with_features(decl.features.as_deref());
+    let model = match document_model::read_document(&shown_path, reading) {
         Ok(model) => model,
         Err(e) => return Ok(Err(format!("{} cannot be read: {e}", decl.document))),
     };

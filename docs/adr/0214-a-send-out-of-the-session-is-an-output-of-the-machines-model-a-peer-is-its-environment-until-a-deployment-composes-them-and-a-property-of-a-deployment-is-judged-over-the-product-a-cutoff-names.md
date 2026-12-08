@@ -10,10 +10,13 @@
   macrostep sent, and a properties and an exploration document may be of a deployment. Amends ADR 0169 (the same
   line): D3's row for a binding's promises names where the promise is read.
 - Also amends `docs/formal/README.md` (the constructs a document's model translates, and the judgement of a
-  deployment), `schemas/sce-forge-ext.xsd` (three elements), `apis/forge-ast.v1.schema.json` (the two kinds'
-  documents name a deployment, its members and the wire's most) and `docs/SCE_ACCEPTED_SUBSET.md`.
+  deployment), `schemas/sce-forge-ext.xsd` (three elements, and the `host-processors` of an exploration's
+  machine), `apis/forge-ast.v1.schema.json` (the two kinds' documents name a deployment, its members and the
+  wire's most; an exploration names the processors its machine's host serves) and `docs/SCE_ACCEPTED_SUBSET.md`.
 - Scope: `sce-build` (the module `formal`: `document_model`, `properties`, `behaviour`, `traces`, `observed`, and
-  the new `properties::deployment` and `verdicts::deployment`; the forge parser's readers of the two kinds),
+  the new `properties::deployment` and `verdicts::deployment`; the forge parser's readers of the two kinds;
+  `host_processor_analyzer`, whose declaration of a host's processors the model's reader applies; `sce-codegen
+  model`, which takes the declaration),
   `sce-build/tests/fixtures/formal_properties`. No diagnostic code is added: every refusal here is
   `formal/no-translation`, `formal/declaration`, `formal/property-refused` or `formal/verdict`, whose meaning
   already covers it. The semantics modules (`AppendixD.tla`, `Effects.tla`) do not change, so no committed
@@ -128,10 +131,35 @@ the session, and every other refused by name.
 | `idlocation` | the id the machine generates is stored, as before, whatever the send is |
 | `type` the SCXML Event I/O Processor, or none | `via` empty |
 | `type="sce:journal"` | D5 |
-| another `type`, `typeexpr` | refused by name, as before: whether a host serves the type is said by the build that declares its processors, which the model's reader is not given |
+| a `type` the build declares its host serves | an output, `via` the type as written and `to` the target as written, empty where the send names none. The target is the host's to read, so none is refused as naming a session |
+| a `type` no processor of the build serves | refused: ``a <send> of type `T` ``, the type by name, with the declaration that would serve it |
+| the BasicHTTP processor, `typeexpr` | refused by name, as before: `a type other than the SCXML Event I/O Processor` |
 
 A target the SCXML Event I/O Processor cannot address is refused as before: every lane raises `error.execution`
 for it, which is another statement.
+
+**A processor the host serves.** Which Event I/O Processors a machine has beside SCE's own is said by neither the
+document nor the deployment: the build says it (`generate --host-processor T`, `host_processor_types` of the
+`build.rs` facade), and a `<send type="T">` is then compiled to a dispatch into the handler the host registers
+under `T`. The model's reader is given the same declaration, in the two places it is given the features a machine
+is built with: `sce-codegen model --host-processor T`, and the `host-processors` of an exploration's
+`<sce:machine>`, a space-separated list. A properties document never names it, and a type under `sce:` is refused
+in either place as it is to `generate`, since it is SCE's own. A judgement is of one build: the machine's digest
+covers the processors declared as it covers the features.
+
+Read under the declaration, the send is one more output of D1, with `via` the type. Read without it, the site is
+the one the generator reports as a `send-type` cause of `needs_host_processor`: the C lane refuses the document
+there, by ``a <send> of type `T` ``, and every other lane compiles the send to `error.execution`. The model
+refuses it in the C lane's words. A send no one is declared to perform is a build left unfinished, and a model
+of its failure would be a model of a machine no one meant to run; one refusal for the site, from every front end
+that refuses at all, is the answer that cannot drift.
+
+Two things are the host's and stay named. What the host does with the output, and whatever it sends back, is the
+environment's (D3): an answer is an event the exploration names, and one the machine takes that the exploration
+gives none of is listed as a bound. And a host that registers no handler for a type its build declared makes every
+lane raise `error.execution` at the send: that host has broken the build's declaration, and the judgement is of
+the build as the exploration declares it, which is why the declaration is written there and not left to a flag
+of the judge.
 
 ### D3. The environment of a machine judged alone is the weakest, and what is assumed beyond it is named
 
@@ -184,7 +212,8 @@ sent('<destination>', '<event>', {<field>: <expression>, ...})
 true when the macrostep observed made a send of that event to that destination; with the third argument, one whose
 data holds each field named equal to the expression, for a field that is an integer or a boolean (the kinds a
 condition reads of the machine's own data). The destination is the `target` as written, or the `type` as written
-for a send with none (`sce:journal`). It is refused by name where the machine makes no such send, as a state the
+for a send with none (`sce:journal`, or a processor the host serves, D2); a send to a target is read by the target,
+whichever processor carries it. It is refused by name where the machine makes no such send, as a state the
 machine has not is. `previous(sent(...))` reads the observation before, so `<sce:step>` relates what was sent to
 what was sent last; a `<sce:refines>` mapping reads it as any condition does, which is how a guarantee about
 outputs that has state is written (ADR 0156, D6).
@@ -392,8 +421,9 @@ read: a run held to calls it does not say would be refused step by step for the 
 7. A delayed output: one pending list for every delayed send, whose due step tells the output where the send was
    made out of the session. It changes `$pending` and `Due` of the semantics modules, and with them every
    committed model, so it is taken when a document needs it.
-8. `targetexpr` over a finite set of destinations; an output through a processor a build declares, with the
-   declaration given to the model's reader; a keyed pool as a family of sessions in a product.
+8. An output through a processor a build declares, with the declaration given to the model's reader (D2).
+   *(landed)*
+9. `targetexpr` over a finite set of destinations; a keyed pool as a family of sessions in a product.
 
 ## Sources
 
