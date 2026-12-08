@@ -711,6 +711,7 @@ fn main() {
             "link_events_carried_can",
             "link_events_carried_data",
             "link_events_carried",
+            "link_events_copied",
         ],
         &link_fixtures,
         &out_dir,
@@ -959,6 +960,20 @@ fn main() {
     // them in.
     generate_statechart_module(
         "link_events_carrier",
+        &link_fixtures,
+        &rust_templates,
+        &out_dir,
+    );
+
+    // Step 24: the same machine over the same link receiving into no pool
+    // (docs/adr/0111, D2, amendment of 2026-12-09, "A copy holds the bytes it
+    // has"). `link_events_copier` imports `link_events_copied` of Step 9, whose
+    // user data is bounded at 262140 bytes; its post copies each byte string
+    // onto the heap, so none of its events holds an array of that bound.
+    // `a_machine_receives_a_row_far_larger_than_its_stack.rs` runs it on a
+    // stack far smaller than the bound.
+    generate_statechart_module(
+        "link_events_copier",
         &link_fixtures,
         &rust_templates,
         &out_dir,
