@@ -82,6 +82,86 @@ fn a_sort_key_codec_reads_its_direction_as_an_option() {
     assert!(unit.contains("member: \"field\""), "{unit}");
 }
 
+/// The reader's module in the runtime a codec's unit calls.
+const TEXT: &str = "::sce_forge_runtime::grammar::text";
+
+/// docs/adr/0208: the unit of a text codec prints the one binder of its type
+/// and `read`, the entry point a host and a statechart's lift call, over the
+/// plan: the value read is the record the codec's import declares, in the
+/// storage its caller chooses; the workspace is the runtime's, at the plan's
+/// depth; a read starts from the record's blank value; and each site of the
+/// plan is an arm that writes where its steps lead, a numeric identifier's
+/// number through the case of the union the last element of the list holds.
+/// Turns red if the unit prints no entry point or binder, names another type,
+/// or writes a site anywhere but its place.
+#[test]
+fn a_text_codec_prints_the_binder_of_its_type_and_the_read_a_host_calls() {
+    let unit = rust_unit(&fixtures().join("codec_semver_text.scxml"));
+    for needle in [
+        "pub type Value<SceStorage> = super::semver_version::SemverVersionPayload::<SceStorage>;"
+            .to_string(),
+        format!("pub type Workspace<const TABLES: usize> = {TEXT}::Workspace<TABLES, "),
+        "pub const fn workspace_bytes(len: usize) -> usize {".to_string(),
+        "pub fn read<'w, SceStorage: ::sce_portable_bytes::ListStorage, const TABLES: usize>("
+            .to_string(),
+        format!(
+            "impl<SceStorage: ::sce_portable_bytes::ListStorage> {TEXT}::Bind for \
+             Binder<'_, SceStorage> {{"
+        ),
+        format!("self.0.major = {TEXT}::decimal(lexeme)?;"),
+        format!("self.0.patch = {TEXT}::decimal(lexeme)?;"),
+        "self.0.pre.as_mut_slice().last_mut()".to_string(),
+        "super::union_semver_identifier::UnionSemverIdentifier::Numeric(v) => v".to_string(),
+        format!("{TEXT}::text(lexeme, false)?"),
+        "super::semver_version::SemverVersionPayload { major: 0, minor: 0, patch: 0, pre: \
+         ::sce_portable_bytes::BoundedList::new(), build: ::sce_portable_bytes::BoundedList::new() }"
+            .to_string(),
+        format!("{TEXT}::read_in(&PLAN, text, workspace, &mut Binder(&mut value))?;"),
+    ] {
+        assert!(unit.contains(&needle), "expected `{needle}` in:\n{unit}");
+    }
+}
+
+/// docs/adr/0208: the binder is printed from the grammar, so a host that calls
+/// `read` names no site: the same record read by a grammar that writes its two
+/// numbers in the other order writes each site into the other field. A record
+/// that holds no text, byte string or list is read into its own type, with no
+/// storage to choose. Turns red if an arm is spelled from anything but the
+/// plan, or the entry point names a storage the type does not hold.
+#[test]
+fn the_binder_moves_with_the_grammar_it_is_printed_from() {
+    let fields: &[(&str, &str)] = &[("major", "uint32"), ("minor", "uint32")];
+    let unit_of = |first: &str, second: &str| {
+        let grammar = format!(
+            r#"  <sce:token name="number" regexp="0|[1-9][0-9]*" value="decimal"/>
+  <sce:rule name="pair" type="record:Pair">
+    <sce:field name="{first}" token="number"/>
+    <sce:literal>.</sce:literal>
+    <sce:field name="{second}" token="number"/>
+  </sce:rule>"#
+        );
+        probe(fields, &grammar).unwrap_or_else(|(code, text)| panic!("{code}: {text}"))
+    };
+    let decimal = |site: u32, field: &str| {
+        format!("            {site} => {{ self.0.{field} = {TEXT}::decimal(lexeme)?; }}")
+    };
+    for (first, second) in [("major", "minor"), ("minor", "major")] {
+        let unit = unit_of(first, second);
+        for needle in [
+            decimal(0, first),
+            decimal(1, second),
+            "pub type Value = super::pair::PairPayload;".to_string(),
+            "pub fn read<'w, const TABLES: usize>(".to_string(),
+            "struct Binder<'v>(&'v mut Value);".to_string(),
+        ] {
+            assert!(
+                unit.contains(&needle),
+                "{first} then {second}: expected `{needle}` in:\n{unit}"
+            );
+        }
+    }
+}
+
 #[test]
 fn every_other_lane_refuses_a_text_codec_by_name() {
     let path = fixtures().join("codec_semver_text.scxml");

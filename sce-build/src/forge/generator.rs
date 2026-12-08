@@ -15572,7 +15572,7 @@ fn render_codec(
             m,
             crate::forge::standard_host::HostLane::Generated(lang),
         )?;
-        return crate::forge::grammar_codec::render_rust(env, m, imports);
+        return crate::forge::grammar_codec::render_rust(env, m, imports, options);
     }
     if matches!(lang, crate::generator::Language::C11) {
         c11_refuse_a_field_it_cannot_hold(m)?;

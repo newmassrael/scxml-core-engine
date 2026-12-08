@@ -46,7 +46,7 @@ use std::collections::BTreeSet;
 
 use crate::forge::composed_lowering::RUST_STORAGE;
 use crate::forge::model::SceType;
-use crate::forge::value_type::{ScopedRecord, ScopedUnion, TypeScope, ValueType};
+use crate::forge::value_type::{ScopedEnum, ScopedRecord, ScopedUnion, TypeScope, ValueType};
 use crate::generator::Language;
 
 /// What a unit's type names from outside it, as the unit's language spells it.
@@ -474,6 +474,123 @@ pub(crate) fn rust_storage_conversion(ty: &ValueType, scope: &TypeScope, value: 
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
     }
+}
+
+/// The module the Rust unit of the document `name` is, as an import of it names
+/// it ([`crate::forge::generator::forge_import_identity`]): the path a unit names
+/// a type another document declares by, at any depth, whatever it imports.
+pub(crate) fn rust_unit_module(name: &str, options: &crate::ForgeCompileOptions) -> String {
+    crate::forge::generator::forge_import_identity(name, &Language::Rust, false, options).module
+}
+
+/// The payload struct of `record`, through its document's module, with no
+/// storage named: what a value of it is written with.
+pub(crate) fn rust_payload_path(
+    record: &ScopedRecord,
+    options: &crate::ForgeCompileOptions,
+) -> String {
+    format!(
+        "{}::{}Payload",
+        rust_unit_module(&record.name, options),
+        crate::filters::to_pascal_case(record.name.clone())
+    )
+}
+
+/// The type of `record`'s payload, through its document's module, in the
+/// storage of its holder where it holds a collection.
+pub(crate) fn rust_record_type(
+    record: &ScopedRecord,
+    options: &crate::ForgeCompileOptions,
+) -> String {
+    format!(
+        "{}{}",
+        rust_payload_path(record, options),
+        rust_storage_arguments(rust_record_holds_storage(record))
+    )
+}
+
+/// The type of the enum `declared`, through its document's module.
+pub(crate) fn rust_enum_type(
+    declared: &ScopedEnum,
+    options: &crate::ForgeCompileOptions,
+) -> String {
+    format!(
+        "{}::{}",
+        rust_unit_module(&declared.name, options),
+        crate::filters::to_pascal_case(declared.name.clone())
+    )
+}
+
+/// The sum type of `union`, through its document's module, with no storage
+/// named: what a case of it is written and matched with.
+pub(crate) fn rust_union_path(union: &ScopedUnion, options: &crate::ForgeCompileOptions) -> String {
+    format!(
+        "{}::{}",
+        rust_unit_module(&union.name, options),
+        crate::filters::to_pascal_case(union.name.clone())
+    )
+}
+
+/// The type of `union`, through its document's module, in the storage of its
+/// holder where a case's record holds a collection.
+pub(crate) fn rust_union_type(union: &ScopedUnion, options: &crate::ForgeCompileOptions) -> String {
+    format!(
+        "{}{}",
+        rust_union_path(union, options),
+        rust_storage_arguments(rust_union_holds_storage(union))
+    )
+}
+
+/// The Rust names of the types a scope names, each through the module of its
+/// own document ([`rust_unit_module`]), so a unit names a type at any depth
+/// with no `use` of its own: what a view's unit and a text codec's unit spell
+/// the values they hold in ([`rust_scope_type`]).
+pub(crate) struct RustScopeNames<'s> {
+    pub(crate) scope: &'s TypeScope,
+    pub(crate) options: &'s crate::ForgeCompileOptions,
+}
+
+impl UnitNames for RustScopeNames<'_> {
+    fn scalar(&self, ty: &SceType) -> String {
+        match ty {
+            SceType::Enum(reference) => self.scope.enums.get(&reference.alias).map_or_else(
+                || reference.alias.clone(),
+                |e| rust_enum_type(e, self.options),
+            ),
+            other => crate::forge::generator::rust_type(other).to_string(),
+        }
+    }
+    fn record(&self, alias: &str) -> Option<String> {
+        self.scope
+            .records
+            .get(alias)
+            .map(|record| rust_record_type(record, self.options))
+    }
+    fn union(&self, alias: &str) -> Option<String> {
+        self.scope
+            .unions
+            .get(alias)
+            .map(|union| rust_union_type(union, self.options))
+    }
+    fn enum_mangle(&self, alias: &str) -> String {
+        alias.to_string()
+    }
+}
+
+/// The Rust type of a value of `ty`, its aliases read in `scope`, each type
+/// another document declares named through that document's module
+/// ([`RustScopeNames`]). `Err` names a type the scope does not resolve.
+pub(crate) fn rust_scope_type(
+    ty: &ValueType,
+    scope: &TypeScope,
+    options: &crate::ForgeCompileOptions,
+) -> Result<String, String> {
+    unit_type(
+        Language::Rust,
+        ty,
+        &RustScopeNames { scope, options },
+        &mut C11Declarations::default(),
+    )
 }
 
 #[cfg(test)]
