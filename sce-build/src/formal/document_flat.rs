@@ -2115,8 +2115,8 @@ impl<'a> Flat<'a> {
 
     /// The length every sequence and set [`ANY_STATE`] generates is bounded
     /// by: the longest text, byte string, list, map or set a value of the
-    /// data, of an event's data or of a call's arguments may hold, and the
-    /// states that invoke, at least 1.
+    /// data, of an event's data, its fields or its one value, or of a call's
+    /// arguments may hold, and the states that invoke, at least 1.
     fn longest(&self) -> usize {
         let tables = self.doc.tables;
         let text = tables
@@ -2126,6 +2126,12 @@ impl<'a> Flat<'a> {
             .chain(tables.payloads.values().flatten())
             .chain(tables.call_arguments.values().flatten().flatten())
             .map(|(_, held)| held.longest_sequence())
+            .chain(
+                tables
+                    .one_values
+                    .values()
+                    .map(|held| held.longest_sequence()),
+            )
             .max()
             .unwrap_or(0);
         usize::try_from(text)

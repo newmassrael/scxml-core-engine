@@ -868,10 +868,12 @@ pub(super) fn write_with_facts(
     writer.module_name(module);
     for name in options.events {
         writer.named_event("the events the environment gives", name);
+        writer.environment.insert(name.to_string());
         writer.outside_data(name);
     }
     for name in options.wired {
         writer.named_event("the events a member of the product sends", name);
+        writer.environment.insert(name.to_string());
     }
     for given in options.given.payloads {
         if !options.events.contains(&given.name) {
@@ -1174,6 +1176,17 @@ impl HeldCase {
 /// The type of a record of `fields`, as Snowcat writes it, its fields in the
 /// order of their names: one record type has one spelling, whatever order a
 /// schema declares its fields in.
+/// Whether two kinds of the one value an event carries are of one type
+/// (docs/adr/0214, D2): of one type as Snowcat writes it, and of one
+/// enumeration where they are values of one.
+fn same_one_value(held: &Held, other: &Held) -> bool {
+    held.snowcat() == other.snowcat()
+        && match (held, other) {
+            (Held::Enum { alias, .. }, Held::Enum { alias: of, .. }) => alias == of,
+            _ => true,
+        }
+}
+
 pub(super) fn record_type(fields: &[(String, Held)]) -> String {
     let mut typed: Vec<String> = fields
         .iter()
@@ -1866,10 +1879,31 @@ const NO_SCHEMA_FIELD: &str =
 const UNHELD_DATA: &str =
     "data of a kind whose form (docs/adr/0156, D17) no translation writes yet";
 
-/// Why a `sce-static` document's `<send>` is refused whose `<content>`
-/// names no record a place holds (docs/adr/0214, D2): a body, or an
-/// expression that computes one value.
-const NO_RECORD_CONTENT: &str = "a <content> that is no record a place holds";
+/// Why a `sce-static` document's `<send>` of one value (docs/adr/0214, D2)
+/// is refused where the event is also given in another form: its schema
+/// declares fields, the document raises it or sends it with no value or with
+/// a value of another kind, the environment gives it, or the platform does.
+/// A variant carries one type, so every value of the event is of one kind.
+const ONE_VALUE_ELSEWHERE: &str =
+    "one value of an event the document, its environment or the platform also gives in another \
+     form";
+
+/// Why a `sce-static` document's `<send>` of one value is refused whose
+/// event an `eventexpr` computes (docs/adr/0214, D2): a lane says the data of
+/// the events its document names (`events_with_data`).
+const ONE_VALUE_COMPUTED_NAME: &str = "one value of an event an eventexpr computes";
+
+/// Why a `sce-static` document's `<send>` of one value is refused whose
+/// value may be absent or is of a kind a lane carries in another form than
+/// the saved form a run says it in (docs/adr/0214, D2): a byte string, an
+/// integer wider than 32 bits, or a kind that is no scalar, enumeration or
+/// text.
+const ONE_VALUE_KIND: &str =
+    "one value of a kind a lane carries in another form than the saved form a run says";
+
+/// Why a `sce-static` document's `<send>` is refused whose `<content>` body
+/// is an XML document (docs/adr/0214, D2), whose DOM no model holds.
+const XML_CONTENT: &str = "a <content> that is an XML document";
 
 /// Why a `sce-static` document's `<send>` is refused whose target names a
 /// session by its id or its location (docs/adr/0214, D2): whether it is the
@@ -1999,6 +2033,11 @@ pub struct ModelTables {
     /// an event it takes by (docs/adr/0156, D17). An event of no field, or of
     /// a field the model does not hold, is not here.
     pub payloads: BTreeMap<String, Vec<(String, Held)>>,
+    /// The kind of the one value each event a `sce-static` document sends
+    /// with a `<content>` that is no record carries, by the event's name
+    /// (docs/adr/0214, D2): the type of the event's data, and what a scenario
+    /// writes the data of an event it takes by.
+    pub one_values: BTreeMap<String, Held>,
     /// The arguments of each call of the host a `sce-static` document makes
     /// with arguments, by the operation's name: each argument with its kind
     /// where the model holds the kind of every one, the kind of the place or
@@ -2382,17 +2421,40 @@ fn held_field(
 
 /// The events of `model` whose data its model holds (docs/adr/0156, D17):
 /// each of a `sce-static` document whose schema declares fields of kinds the
-/// model holds, by its name. A run trace says the data of these events and of
-/// no other, so every lane's generator asks this, and a lane says the data of
-/// exactly the events whose data the model gives a type.
+/// model holds, and each it sends by its name with a `<content>` and no
+/// schema of fields, the one value the send carries (docs/adr/0214, D2), by
+/// its name. A run trace says the data of these events and of no other, so
+/// every lane's generator asks this, and a lane says the data of exactly the
+/// events whose data the model gives a type; a send of one value the model
+/// refuses leaves no model to judge the run by.
 pub fn events_with_data(model: &SCXMLModel) -> Vec<String> {
-    StaticData::of(model).map_or_else(Vec::new, |statics| {
-        statics
-            .payloads
-            .into_iter()
-            .filter_map(|(event, fields)| fields.map(|_| event))
-            .collect()
-    })
+    let Some(statics) = StaticData::of(model) else {
+        return Vec::new();
+    };
+    let mut sends: Vec<&Action> = Vec::new();
+    for block in model.content_blocks() {
+        for action in block.actions() {
+            action.walk(&mut |nested| sends.push(nested));
+        }
+    }
+    let one_values: BTreeSet<String> = sends
+        .into_iter()
+        .filter(|action| {
+            action.action_type == "send"
+                && !action.event.is_empty()
+                && action.eventexpr.trim().is_empty()
+                && (!action.contentexpr.trim().is_empty() || !action.content.trim().is_empty())
+                && !statics.payloads.contains_key(&action.event)
+        })
+        .map(|action| action.event.clone())
+        .collect();
+    let mut events: BTreeSet<String> = statics
+        .payloads
+        .into_iter()
+        .filter_map(|(event, fields)| fields.map(|_| event))
+        .collect();
+    events.extend(one_values);
+    events.into_iter().collect()
 }
 
 /// How a block reads the data of the event `name`, whose schema's fields are
@@ -3402,6 +3464,13 @@ struct Writer<'m> {
     /// in the body may hand an algorithm that takes a record
     /// ([`StateContext::loop_records`]).
     loop_records: Vec<(String, String)>,
+    /// Each event the document raises or sends carrying no value, by its
+    /// name: one no send may carry one value of (docs/adr/0214, D2).
+    unit_made: BTreeSet<String>,
+    /// Each event the environment gives the machine or a member of the
+    /// product sends it, by its name: one no send may carry one value of
+    /// (docs/adr/0214, D2).
+    environment: BTreeSet<String>,
 }
 
 impl<'m> Writer<'m> {
@@ -3441,6 +3510,8 @@ impl<'m> Writer<'m> {
             locals: Locals::new(),
             loops: Vec::new(),
             loop_records: Vec::new(),
+            unit_made: BTreeSet::new(),
+            environment: BTreeSet::new(),
         }
     }
 
@@ -3483,6 +3554,7 @@ impl<'m> Writer<'m> {
     /// ([`event_value`]), its name put among the names of the table.
     fn event(&mut self, place: &str, name: &str) -> String {
         self.named_event(place, name);
+        self.unit_made.insert(name.to_string());
         event_value(name)
     }
 
@@ -4065,6 +4137,7 @@ impl<'m> Writer<'m> {
         // Before the head: the events and the calls the aliases name are
         // found while the tables are written.
         let tables = self.tables(DOCUMENT_PREFIX, &data0);
+        self.one_values_alone();
         self.values.past_tlc.sort_unstable();
         self.values.past_tlc.dedup();
         let flat_module = format!("{module}{FLAT_SUFFIX}");
@@ -4192,14 +4265,17 @@ impl<'m> Writer<'m> {
         };
         // A `sce-static` event carries the record of its schema's fields
         // (docs/adr/0156, D17), and a call the record of its arguments.
+        // An event a send carries one value of carries that value's type
+        // (docs/adr/0214, D2).
         let events: Vec<String> = self
             .events
             .iter()
             .map(|name| {
-                let data = self
-                    .statics
-                    .as_ref()
-                    .map_or_else(|| "UNIT".to_string(), |statics| statics.event_data(name));
+                let data = match (self.values.one_values.get(name), &self.statics) {
+                    (Some(held), _) => held.snowcat(),
+                    (None, Some(statics)) => statics.event_data(name),
+                    (None, None) => "UNIT".to_string(),
+                };
                 format!("{}({data})", event_tag(name))
             })
             .collect();
@@ -4485,6 +4561,18 @@ impl<'m> Writer<'m> {
                         event_ok.push(format!("({} = {event} => {carried})", tag("e")));
                     }
                 }
+            }
+            // An event a send carries one value of carries a value of its
+            // kind (docs/adr/0214, D2).
+            for (name, held) in self
+                .values
+                .one_values
+                .iter()
+                .filter(|(name, _)| self.events.contains(name.as_str()))
+            {
+                let event = tla_string(&event_tag(name));
+                let carried = held.predicate(&format!("VariantGetUnsafe({event}, e)"));
+                event_ok.push(format!("({} = {event} => {carried})", tag("e")));
             }
             define(
                 &mut text,
@@ -7783,36 +7871,37 @@ impl<'m> Writer<'m> {
         let tag = tla_string(&event_tag(name));
         // docs/adr/0214, D2: a `<content>` that names a record a place holds
         // carries each field of it as the pair of its name, read from the
-        // place, as every lane's send does ([`Action::payload_pairs`]).
+        // place, as every lane's send does ([`Action::payload_pairs`]); any
+        // other `<content>` is the one value the event carries.
         let content = action.contentexpr.trim();
         let content_fields = if content.is_empty() {
             None
         } else {
-            let Some(fields) = self
-                .typed_here(trigger, |scope, ctx| {
-                    crate::forge::static_datamodel::content_record_of(
-                        ctx,
-                        &scope.type_scope,
-                        &[],
-                        &BTreeMap::new(),
-                        content,
-                    )
-                    .map(|record| record.fields)
-                })
-                .flatten()
-            else {
-                self.refuse(place, Construct::Send(NO_RECORD_CONTENT));
-                return None;
-            };
-            Some(fields)
+            self.typed_here(trigger, |scope, ctx| {
+                crate::forge::static_datamodel::content_record_of(
+                    ctx,
+                    &scope.type_scope,
+                    &[],
+                    &BTreeMap::new(),
+                    content,
+                )
+                .map(|record| record.fields)
+            })
+            .flatten()
         };
+        let one_value =
+            content_fields.is_none() && (!content.is_empty() || !action.content.trim().is_empty());
         let pairs = action.payload_pairs(content_fields.as_deref());
         let schema = self
             .statics
             .as_ref()
             .and_then(|statics| statics.payloads.get(name).cloned());
         let record = match schema {
-            None if pairs.is_empty() => Printed::value(format!("Variant({tag}, UNIT)")),
+            _ if one_value => self.one_value_record(place, making, name, &tag)?,
+            None if pairs.is_empty() => {
+                self.unit_made.insert(name.to_string());
+                Printed::value(format!("Variant({tag}, UNIT)"))
+            }
             None => {
                 self.refuse(place, Construct::Send(NO_SCHEMA_FIELD));
                 return None;
@@ -7907,6 +7996,131 @@ impl<'m> Writer<'m> {
             }
         };
         Some(self.binding(&record, d, &event, sent))
+    }
+
+    /// The event `name` that `making` sends with a `<content>` that is no
+    /// record a place holds, as the variant `tag` carrying the one value the
+    /// content is (docs/adr/0214, D2; docs/adr/0086, section 5.2): what its
+    /// expression computes, or the text a body spells as every lane carries
+    /// it ([`crate::filters::static_content_wire`]). Every send of the event
+    /// carries a value of the kind the first one does
+    /// ([`ModelTables::one_values`]). Refused where the event's schema
+    /// declares fields, its name is computed, or the value may be absent or
+    /// is of a kind a lane carries in another form than the saved form.
+    fn one_value_record(
+        &mut self,
+        place: &str,
+        making: &Making<'_>,
+        name: &str,
+        tag: &str,
+    ) -> Option<Printed> {
+        let (action, trigger, d) = (making.action, making.trigger, making.d);
+        if self
+            .statics
+            .as_ref()
+            .is_some_and(|statics| statics.payloads.contains_key(name))
+        {
+            self.refuse(place, Construct::Send(ONE_VALUE_ELSEWHERE));
+            return None;
+        }
+        if !action.eventexpr.trim().is_empty() {
+            self.refuse(place, Construct::Send(ONE_VALUE_COMPUTED_NAME));
+            return None;
+        }
+        let content = action.contentexpr.trim();
+        let (kind, value) = if content.is_empty() {
+            // A body that opens as XML was refused before the send was read
+            // ([`untranslated_send_parts`]); any other is the JSON string of
+            // the text it spells.
+            let wire = crate::filters::static_content_wire(&action.content);
+            let Ok(text) = serde_json::from_str::<String>(&wire) else {
+                self.refuse(place, Construct::Send(XML_CONTENT));
+                return None;
+            };
+            self.texts.insert(text.clone());
+            let bound = u32::try_from(text.len()).unwrap_or(u32::MAX);
+            (Held::Text { bound }, Computation::Text(text))
+        } else {
+            let got = self.computed(place, content, trigger, None)?;
+            // A literal has no kind of a place: it is of the kind its type
+            // names, an integer literal of 32 bits and a text literal of its
+            // own length. A text computed otherwise has no bound the model
+            // holds it to.
+            let kind = match (got.kind, &got.value) {
+                (Some(kind), _) => Some(kind),
+                (None, Computation::Text(text)) => Some(Held::Text {
+                    bound: u32::try_from(text.len()).unwrap_or(u32::MAX),
+                }),
+                (None, _) => match got.inferred {
+                    InferredType::Bool => Some(Held::Boolean),
+                    InferredType::UntypedInt => Some(Held::Integer(Width {
+                        signed: true,
+                        bits: 32,
+                    })),
+                    other => Width::of_inferred(other).map(Held::Integer),
+                },
+            };
+            let carried = match kind {
+                Some(Held::Integer(width)) if width.bits <= 32 => Held::Integer(width),
+                Some(kind @ (Held::Boolean | Held::Enum { .. } | Held::Text { .. })) => kind,
+                _ => {
+                    self.refuse(place, Construct::Send(ONE_VALUE_KIND));
+                    return None;
+                }
+            };
+            if got.value.may_be_absent() {
+                self.refuse(place, Construct::Send(ONE_VALUE_KIND));
+                return None;
+            }
+            (carried, got.value)
+        };
+        let same = self
+            .values
+            .one_values
+            .get(name)
+            .map(|held| same_one_value(held, &kind));
+        match same {
+            Some(false) => {
+                self.refuse(place, Construct::Send(ONE_VALUE_ELSEWHERE));
+                return None;
+            }
+            Some(true) => {}
+            None => {
+                self.values.one_values.insert(name.to_string(), kind);
+            }
+        }
+        let printed = self.print(&value, d);
+        Some(
+            Printer::new(&self.prefix, &mut self.fresh).sequence(vec![printed], |written| {
+                Printed::value(format!("Variant({tag}, {})", written.concat()))
+            }),
+        )
+    }
+
+    /// Refuses each event a send carries one value of that the document, its
+    /// environment or the platform also gives in another form
+    /// (docs/adr/0214, D2): one the document raises or sends with no value,
+    /// one the environment gives or a member of the product sends, and an
+    /// event of the platform's (`done.`, `error.`). A variant carries one
+    /// type, so every value of the event is of one kind.
+    fn one_values_alone(&mut self) {
+        let given_otherwise: Vec<String> = self
+            .values
+            .one_values
+            .keys()
+            .filter(|name| {
+                self.unit_made.contains(*name)
+                    || self.environment.contains(*name)
+                    || matches!(name.split('.').next(), Some("done" | "error"))
+            })
+            .cloned()
+            .collect();
+        for name in given_otherwise {
+            self.refuse(
+                format!("the event {name}"),
+                Construct::Send(ONE_VALUE_ELSEWHERE),
+            );
+        }
     }
 
     /// The statement that tells the send of the event `name`, written
@@ -8748,8 +8962,8 @@ fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<Construct> {
         (!typed && !action.params.is_empty(), "a <param>"),
         (!typed && content, "a <content>"),
         (
-            typed && !action.content.trim().is_empty(),
-            NO_RECORD_CONTENT,
+            typed && crate::filters::opens_as_xml(&action.content),
+            XML_CONTENT,
         ),
         (action.target_unsupported, UNADDRESSED_TARGET),
     ];
@@ -12213,9 +12427,10 @@ topology:
     /// so they are made here on a parsed document. Turns red if a
     /// `targetexpr` that may compute a peer, the instances of a machine, a
     /// session by its id or a value the processor cannot address, a target
-    /// that names a session by its id, a `<content>` body or a `<content>`
-    /// that names no record is written as an output, or refused under
-    /// another part's name.
+    /// that names a session by its id, one value of an event whose schema
+    /// declares fields, a body or an expression alike, one value of an event
+    /// an `eventexpr` computes, or a `<content>` that is an XML document is
+    /// written as an output, or refused under another part's name.
     #[test]
     fn a_part_of_a_send_out_of_the_session_with_no_output_is_refused_by_name() {
         fn computed(send: &mut Action, targets: &[&str]) {
@@ -12237,7 +12452,7 @@ topology:
         };
         let named =
             |part: &'static str| format!("transition 0 of state `idle`: {}", Construct::Send(part));
-        let cases: [(&dyn Fn(&mut Action), &'static str); 8] = [
+        let cases: [(&dyn Fn(&mut Action), &'static str); 10] = [
             (
                 &|send: &mut Action| computed(send, &["#_parent", "#ledger"]),
                 COMPUTED_PEER,
@@ -12264,20 +12479,183 @@ topology:
             ),
             (
                 &|send: &mut Action| send.content = "seat".to_string(),
-                NO_RECORD_CONTENT,
+                ONE_VALUE_ELSEWHERE,
             ),
             (
                 &|send: &mut Action| {
                     send.params.clear();
                     send.contentexpr = "seat".to_string();
                 },
-                NO_RECORD_CONTENT,
+                ONE_VALUE_ELSEWHERE,
+            ),
+            (
+                &|send: &mut Action| {
+                    send.params.clear();
+                    send.content = "<seat/>".to_string();
+                },
+                XML_CONTENT,
+            ),
+            (
+                &|send: &mut Action| {
+                    send.params.clear();
+                    send.event.clear();
+                    send.eventexpr = "'seat.taken'".to_string();
+                    send.contentexpr = "seat".to_string();
+                },
+                ONE_VALUE_COMPUTED_NAME,
             ),
         ];
         for (alter, part) in cases {
             let found = refusal(alter);
             assert_eq!(found, [named(part)], "{part}");
         }
+    }
+
+    /// docs/adr/0214, D2: a `<content>` that is no record a place holds is
+    /// the one value the event carries, what its expression computes or the
+    /// text a body spells, of one type in the module's events, and the event
+    /// is among those whose data a run trace says. Turns red if such a
+    /// `<content>` is refused again, its value is dropped or given another
+    /// type, or the event's data are left out of a lane's run trace.
+    #[test]
+    fn a_content_of_one_value_is_the_value_the_event_carries() {
+        let mut model = fixture_text("formal_properties", DESK);
+        {
+            let held = &mut model
+                .states
+                .get_mut("idle")
+                .expect("the state idle")
+                .transitions[0]
+                .actions[0];
+            held.event = "seat.held".to_string();
+            held.params.clear();
+            held.contentexpr = "seat".to_string();
+        }
+        {
+            let noted = &mut model
+                .states
+                .get_mut("reserving")
+                .expect("the state reserving")
+                .transitions[0]
+                .actions[0];
+            noted.event = "seat.noted".to_string();
+            noted.contentexpr.clear();
+            noted.content = "A1".to_string();
+        }
+        let written = write(&model, "doc.scxml", Options::default()).expect("a model");
+        let kinds: Vec<(&str, String)> = written
+            .tables
+            .one_values
+            .iter()
+            .map(|(name, held)| (name.as_str(), held.snowcat()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("seat.held", "Int".to_string()),
+                ("seat.noted", static_terms::TEXT_TYPE.to_string())
+            ]
+        );
+        let text = format!("{}{}", written.text, written.flat);
+        for expected in [
+            "Ev_seat_2eheld(Int)".to_string(),
+            format!("Ev_seat_2enoted({})", static_terms::TEXT_TYPE),
+            "Variant(\"Ev_seat_2eheld\", ".to_string(),
+            "Variant(\"Ev_seat_2enoted\", ".to_string(),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        let traced = events_with_data(&model);
+        assert!(
+            traced.contains(&"seat.held".to_string()) && traced.contains(&"seat.noted".to_string()),
+            "{traced:?}"
+        );
+    }
+
+    /// docs/adr/0214, D2: the one value an event carries is of one type,
+    /// which no other form of the event shares. Turns red if an event a send
+    /// carries one value of is also raised or sent with none, carried as a
+    /// value of another kind, given by the environment, or named as the
+    /// platform's, and the model is written all the same; or a value of a
+    /// kind a lane carries in another form than the saved form is.
+    #[test]
+    fn one_value_an_event_carries_is_its_only_form() {
+        fn at(state: &str, alter: &dyn Fn(&mut Action), model: &mut SCXMLModel) {
+            alter(&mut model.states.get_mut(state).expect("the state").transitions[0].actions[0]);
+        }
+        let held = |send: &mut Action| {
+            send.event = "seat.held".to_string();
+            send.params.clear();
+            send.contentexpr = "seat".to_string();
+        };
+        let elsewhere = Construct::Send(ONE_VALUE_ELSEWHERE);
+        let mut unit = fixture_text("formal_properties", DESK);
+        at("idle", &held, &mut unit);
+        at(
+            "reserving",
+            &|send: &mut Action| {
+                send.event = "seat.held".to_string();
+                send.contentexpr.clear();
+            },
+            &mut unit,
+        );
+        assert_eq!(
+            refused(&unit, Options::default()),
+            [format!("the event seat.held: {elsewhere}")]
+        );
+        let mut other = fixture_text("formal_properties", DESK);
+        at("idle", &held, &mut other);
+        at(
+            "reserving",
+            &|send: &mut Action| {
+                send.event = "seat.held".to_string();
+                send.contentexpr = "true".to_string();
+            },
+            &mut other,
+        );
+        // Whichever send is written second is the one refused.
+        let found = refused(&other, Options::default());
+        assert!(
+            found.len() == 1
+                && found[0].starts_with("transition 0 of state `")
+                && found[0].ends_with(&format!(": {elsewhere}")),
+            "{found:?}"
+        );
+        let mut platform = fixture_text("formal_properties", DESK);
+        at(
+            "idle",
+            &|send: &mut Action| {
+                held(send);
+                send.event = "error.seat".to_string();
+            },
+            &mut platform,
+        );
+        assert_eq!(
+            refused(&platform, Options::default()),
+            [format!("the event error.seat: {elsewhere}")]
+        );
+        let mut wide = fixture_text(
+            "formal_properties",
+            &DESK.replace(
+                r#"<data id="seat" sce:type="uint8" expr="0"/>"#,
+                r#"<data id="seat" sce:type="uint8" expr="0"/><data id="big" sce:type="uint64" expr="0"/>"#,
+            ),
+        );
+        at(
+            "idle",
+            &|send: &mut Action| {
+                held(send);
+                send.contentexpr = "big".to_string();
+            },
+            &mut wide,
+        );
+        assert_eq!(
+            refused(&wide, Options::default()),
+            [format!(
+                "transition 0 of state `idle`: {}",
+                Construct::Send(ONE_VALUE_KIND)
+            )]
+        );
     }
 
     /// docs/adr/0214, D2: a `targetexpr` takes the send to the value of its

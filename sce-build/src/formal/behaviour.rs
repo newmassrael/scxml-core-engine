@@ -688,6 +688,16 @@ impl Reading<'_> {
         if is_unit(carried) {
             return Ok(None);
         }
+        // docs/adr/0214, D2: an event a send carries one value of carries it
+        // in the saved form of its kind.
+        if let Some(kind) = tables.one_values.get(&name) {
+            return saved(kind, carried).map(Some).ok_or_else(|| {
+                self.refuse(
+                    &format!("the data of the event {name} are no value of the kind it carries"),
+                    event,
+                )
+            });
+        }
         let fields = tables.payloads.get(&name).ok_or_else(|| {
             self.refuse(
                 &format!("the event {name} carries data of kinds the model does not hold"),
@@ -1612,6 +1622,37 @@ mod tests {
         assert!(last(&format!("<<{coin}>>")).is_err());
     }
 
+    /// docs/adr/0214, D2: an event a send carries one value of is read with
+    /// that value in the saved form of its kind. Turns red if the value is
+    /// dropped, read as the fields of a record, written in another form than
+    /// its kind's, or a value of another kind is read as one.
+    #[test]
+    fn the_one_value_an_event_carries_is_read_in_the_saved_form() {
+        let last = |event: &str| {
+            let text = format!(
+                "Error: Invariant G is violated.\nError: The behavior up to this point is:\n\
+                 State 1: <Initial predicate>\n/\\ externalQueue = {}\n\n",
+                queue(&[event])
+            );
+            let behaviour = read(&text).expect("a behaviour");
+            let reading = Reading {
+                state: &behaviour.states[0],
+                place: 1,
+            };
+            reading.last_queued(EXTERNAL_QUEUE, &typed_tables())
+        };
+        assert_eq!(
+            last("[Ev_seat |-> <<65, 49>>]"),
+            Ok(("seat".to_string(), Some(serde_json::json!("A1"))))
+        );
+        assert_eq!(
+            last("[Ev_level |-> -3]"),
+            Ok(("level".to_string(), Some(serde_json::json!(-3))))
+        );
+        assert!(last("[Ev_level |-> TRUE]").is_err());
+        assert!(last("[Ev_seat |-> [n |-> 1]]").is_err());
+    }
+
     /// The kinds of the turnstile's data, as the model of a `sce-static`
     /// document holds them: a count of 32 bits, a total of 64, a name, the
     /// amount a coin carries, and the line a call of `log` takes; `beep`
@@ -1631,6 +1672,10 @@ mod tests {
             "coin".to_string(),
             vec![("amount".to_string(), int(false, 8))],
         );
+        tables
+            .one_values
+            .insert("seat".to_string(), Held::Text { bound: 8 });
+        tables.one_values.insert("level".to_string(), int(true, 8));
         tables.call_arguments.insert(
             "log".to_string(),
             Some(vec![("line".to_string(), Held::Text { bound: 8 })]),
