@@ -102,10 +102,10 @@ fn a_text_codec_prints_the_binder_of_its_type_and_the_read_a_host_calls() {
             .to_string(),
         format!("pub type Workspace<const TABLES: usize> = {TEXT}::Workspace<TABLES, "),
         "pub const fn workspace_bytes(len: usize) -> usize {".to_string(),
-        "pub fn read<'w, SceStorage: ::sce_portable_bytes::ListStorage, const TABLES: usize>("
+        "pub fn read<'w, SceStorage: ::sce_forge_runtime::portable::ListStorage, const TABLES: usize>("
             .to_string(),
         format!(
-            "impl<SceStorage: ::sce_portable_bytes::ListStorage> {TEXT}::Bind for \
+            "impl<SceStorage: ::sce_forge_runtime::portable::ListStorage> {TEXT}::Bind for \
              Binder<'_, SceStorage> {{"
         ),
         format!("self.0.major = {TEXT}::decimal(lexeme)?;"),
@@ -114,7 +114,7 @@ fn a_text_codec_prints_the_binder_of_its_type_and_the_read_a_host_calls() {
         "super::union_semver_identifier::UnionSemverIdentifier::Numeric(v) => v".to_string(),
         format!("{TEXT}::text(lexeme, false)?"),
         "super::semver_version::SemverVersionPayload { major: 0, minor: 0, patch: 0, pre: \
-         ::sce_portable_bytes::BoundedList::new(), build: ::sce_portable_bytes::BoundedList::new() }"
+         ::sce_forge_runtime::portable::BoundedList::new(), build: ::sce_forge_runtime::portable::BoundedList::new() }"
             .to_string(),
         format!("{TEXT}::read_in(&PLAN, text, workspace, &mut Binder(&mut value))?;"),
     ] {

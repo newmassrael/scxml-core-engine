@@ -909,7 +909,7 @@ const PROBE: &str = r#"
 use sce_forge_runtime::algorithm::AlgorithmError;
 use sce_forge_runtime::codec::CodecError;
 
-type Bytes<const N: usize> = sce_portable_bytes::SceBytes<N, sce_portable_bytes::Inline>;
+type Bytes<const N: usize> = sce_forge_runtime::portable::SceBytes<N, sce_forge_runtime::portable::Inline>;
 
 fn main() {
     // A whole frame of the first message is answered with the frame again.
@@ -940,7 +940,7 @@ fn main() {
     let mut twice = Bytes::<6>::new();
     assert_eq!(
         twice_hello::twice_hello(&hello, &mut twice),
-        Err(sce_portable_bytes::CapacityExceeded)
+        Err(sce_forge_runtime::portable::CapacityExceeded)
     );
     // It is answered whole as a value of its own, the caller's left as it was.
     assert_eq!(pass_hello::pass_hello(&hello), hello);

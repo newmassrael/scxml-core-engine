@@ -53874,9 +53874,9 @@ impl RustValueDestination {
     fn params_of_into(&self) -> String {
         let storage = crate::forge::composed_lowering::RUST_STORAGE;
         let held = if self.text {
-            format!("::sce_portable_bytes::TextDestination<'_, {RUST_DESTINATION_ROOM}, {storage}>")
+            format!("::sce_forge_runtime::portable::TextDestination<'_, {RUST_DESTINATION_ROOM}, {storage}>")
         } else {
-            format!("::sce_portable_bytes::Destination<'_, u8, {RUST_DESTINATION_ROOM}, {storage}>")
+            format!("::sce_forge_runtime::portable::Destination<'_, u8, {RUST_DESTINATION_ROOM}, {storage}>")
         };
         let parameter = format!("{}: &mut {held}", self.local);
         if self.leading.is_empty() {

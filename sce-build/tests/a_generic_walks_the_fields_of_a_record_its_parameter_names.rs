@@ -2051,7 +2051,7 @@ fn the_rust_instances_write_count_and_read_the_bytes_the_model_does() {
         &main,
         format!(
             "{modules}\n\
-             type Bytes<const M: usize> = ::sce_portable_bytes::SceBytes<M, ::sce_portable_bytes::Inline>;\n\
+             type Bytes<const M: usize> = ::sce_forge_runtime::portable::SceBytes<M, ::sce_forge_runtime::portable::Inline>;\n\
              fn hex(bytes: &[u8]) -> String {{\n\
              \x20   bytes.iter().map(|byte| format!(\"{{byte:02x}}\")).collect()\n\
              }}\n\
@@ -2064,13 +2064,13 @@ fn the_rust_instances_write_count_and_read_the_bytes_the_model_does() {
              \x20   level: u8,\n\
              \x20   name: &str,\n\
              \x20   items: &[walk_item::WalkItemPayload],\n\
-             ) -> walk_record::WalkRecordPayload<::sce_portable_bytes::Inline> {{\n\
+             ) -> walk_record::WalkRecordPayload<::sce_forge_runtime::portable::Inline> {{\n\
              \x20   walk_record::WalkRecordPayload {{\n\
              \x20       id,\n\
              \x20       flag,\n\
              \x20       level,\n\
              \x20       name: name.parse().expect(\"a name of at most sixteen bytes\"),\n\
-             \x20       items: ::sce_portable_bytes::BoundedList::from_slice(items)\n\
+             \x20       items: ::sce_forge_runtime::portable::BoundedList::from_slice(items)\n\
              \x20           .expect(\"at most four items\"),\n\
              \x20   }}\n\
              }}\n\

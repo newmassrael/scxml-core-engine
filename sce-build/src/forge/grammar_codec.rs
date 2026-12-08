@@ -416,10 +416,12 @@ impl<'s> RustBinder<'s> {
                 "<{}>::ZERO",
                 crate::forge::composed_lowering::rust_decimal_type(*decimal)
             ),
-            ValueType::Text { .. } => "::sce_portable_bytes::SceString::new()".to_string(),
-            ValueType::Bytes { .. } => "::sce_portable_bytes::SceBytes::new()".to_string(),
+            ValueType::Text { .. } => "::sce_forge_runtime::portable::SceString::new()".to_string(),
+            ValueType::Bytes { .. } => "::sce_forge_runtime::portable::SceBytes::new()".to_string(),
             ValueType::Optional { .. } => "None".to_string(),
-            ValueType::List { .. } => "::sce_portable_bytes::BoundedList::new()".to_string(),
+            ValueType::List { .. } => {
+                "::sce_forge_runtime::portable::BoundedList::new()".to_string()
+            }
             ValueType::Record { alias } => {
                 let record = scope
                     .records
@@ -633,7 +635,7 @@ mod tests {
             (ValueType::Scalar(SceType::Bytes), empty),
             (
                 ValueType::Decimal(decimal),
-                "<::sce_portable_bytes::decimal::Decimal32<5, 2>>::ZERO",
+                "<::sce_forge_runtime::portable::decimal::Decimal32<5, 2>>::ZERO",
             ),
             (
                 ValueType::Optional {
