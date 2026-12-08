@@ -660,7 +660,9 @@ fn main() {
     // and speaks over. `link_events_gathered` and `link_events_gathered_datagram`
     // receive into the pool `link_events_rx_pool`, a slot for each frame, which
     // is lent to the frame's events (docs/adr/0111, D2 and D4, amendment of
-    // 2026-12-08). The documents are shared with the C11 arm, in
+    // 2026-12-08), and so does `link_events_gathered_notes`, whose notes the
+    // machine of Step 22 views in their slots. The documents are shared with
+    // the C11 arm, in
     // `tests/forge/conformance/link_events/`.
     let link_fixtures = Path::new(&manifest_dir)
         .join("../../../tests/forge/conformance/link_events")
@@ -696,6 +698,7 @@ fn main() {
             "link_events_rx_pool",
             "link_events_gathered",
             "link_events_gathered_datagram",
+            "link_events_gathered_notes",
             "link_events_spoken",
             "link_events_spoken_pooled",
             "link_events_turn",
@@ -922,6 +925,20 @@ fn main() {
     for machine in ["graph_cases_integer", "graph_cases_text", "graph_acl"] {
         generate_statechart_module(machine, &graph_fixtures, &rust_templates, &out_dir);
     }
+
+    // Step 22: a machine whose posted events hold the slot of their frame
+    // (docs/adr/0111, D4, as amended 2026-12-09). `link_events_keeper` imports
+    // `link_events_gathered_notes` of Step 9, which receives into the shared
+    // pool `link_events_rx_pool`; its post is handed the pool and the index of
+    // the frame's slot, and the record it queues views the note's name and tag
+    // where they lie. `forge_link_events.rs` holds the slot to the life of
+    // those views.
+    generate_statechart_module(
+        "link_events_keeper",
+        &link_fixtures,
+        &rust_templates,
+        &out_dir,
+    );
 }
 
 /// Generate the statechart `name` of `dir` to Rust into

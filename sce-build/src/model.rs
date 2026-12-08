@@ -4137,6 +4137,14 @@ pub struct LinkKind {
     /// pool. Read where the imports resolve, so not part of the IR.
     #[serde(skip)]
     pub frames_pool: Option<String>,
+    /// Whether that pool's `<sce:sharing>` is `shared`: a context other than
+    /// the holder of the drive moves its slots too, so a value that names the
+    /// pool may cross to another thread, which the event a Rust coupling posts
+    /// does where it holds its frame's slot (docs/adr/0111, amendment of
+    /// 2026-12-09). False for an `owner`'s pool, and for a link that receives
+    /// into no pool. Read where the imports resolve, so not part of the IR.
+    #[serde(skip)]
+    pub frames_shared: bool,
     /// The name the document of the link's framer gives itself, whose value
     /// the link's pump hands on beside each event a row raises; empty for a
     /// link that declares no rows. Read where the imports resolve, so not part

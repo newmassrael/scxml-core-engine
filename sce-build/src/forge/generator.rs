@@ -6725,8 +6725,7 @@ pub fn build_rust_event_payload(
     // A document whose own engine or children read `_event.data` from the
     // wire keep their own copy of it (a script engine binds it, an
     // autoforwarded child is handed it), so a lent event writes it there too.
-    let wire_read =
-        !no_std && (model.needs_script_engine || model.invokes.iter().any(|i| i.autoforward()));
+    let wire_read = !no_std && reads_event_wire(model);
     // The `lift_event_payload` match arms — one per payload event, read out of
     // `EventMetadata.data` when no typed payload rode with the event. Empty
     // under no_std, which has no such wire.
@@ -7357,7 +7356,10 @@ fn rust_entry_data_field(l: &LangCtx, f: &EntryField) -> (String, String) {
 /// ([`crate::forge::link_coupling::lent_row`]), each text and byte string a
 /// slice of what lends the record and every other value a copy. The drive lends
 /// the form made of the slot the instance decoded the frame in; the payload
-/// `struct_name` a post queues reads itself as it.
+/// `struct_name` a post queues reads itself as it, whether it owns each text
+/// and byte string or holds it as a view of the frame in the slot of a receive
+/// pool ([`crate::forge::link_coupling::rust_frame_held`]): each dereferences
+/// to the slice.
 fn rust_lent_row_read(
     event: &str,
     name: &str,
@@ -7455,10 +7457,15 @@ fn rust_composed_payload(
         &spelling,
         &composed::Held::place("event_data"),
     ));
+    // docs/adr/0111, amendment of 2026-12-09: the record of a link's row whose
+    // posted event holds its frame's slot holds each text and byte string as a
+    // view of the frame, which holds the slot and dereferences to the slice
+    // the borrowed form reads, and no array of the member's bound.
+    let views = crate::forge::link_coupling::rust_frame_views(model, machine_name, event);
     RustPayloadParts {
         field_lines: members
             .iter()
-            .map(|(id, ty)| format!("    pub {id}: {ty},\n"))
+            .map(|(id, ty)| format!("    pub {id}: {},\n", views.get(id).unwrap_or(ty)))
             .collect(),
         lift_fields: readers
             .iter()
@@ -8538,12 +8545,13 @@ return false;\n    }}\n",
     }
 }
 
-/// Whether the own readers of the C11 machine `model` read an event's data
-/// as JSON, a script engine or an autoforwarded child: such a machine keeps its
+/// Whether the own readers of the machine `model` read an event's data as
+/// JSON, a script engine or an autoforwarded child: such a machine keeps its
 /// own copy of the data of every event, so what hands it an event's typed data
 /// writes the JSON beside it, a lend (docs/adr/0124, D2) and the post of a
-/// link's row (docs/adr/0111, D2) alike.
-pub(crate) fn c11_reads_event_wire(model: &crate::model::SCXMLModel) -> bool {
+/// link's row (docs/adr/0111, D2) alike. One rule for the C11 lane and for the
+/// Rust lane's builds that have the wire.
+pub(crate) fn reads_event_wire(model: &crate::model::SCXMLModel) -> bool {
     model.needs_script_engine || model.invokes.iter().any(|i| i.autoforward())
 }
 
@@ -8739,7 +8747,7 @@ pub fn build_c11_event_payload(
     // A machine whose own readers read `_event.data` from the wire, a script
     // engine or an autoforwarded child, keeps its own copy of it: the data a
     // host lends is written there too, as the inject seam writes it.
-    let wire_read = c11_reads_event_wire(model);
+    let wire_read = reads_event_wire(model);
     let mut entry_decls = String::new();
     let mut entry_defs = String::new();
     // The lift: one reader per payload event, the buffers a lifted string
@@ -9608,7 +9616,7 @@ pub fn c11_data_slot(
     // of an event a link's coupling raises into the slot, of a record that
     // holds a byte string lent (`lends`) or of any other. A machine whose own
     // readers read the text of every event has it written in every build.
-    let wire_read = c11_reads_event_wire(model);
+    let wire_read = reads_event_wire(model);
     let coupled = |lends: bool| {
         if wire_read {
             C11DataWritten::Always

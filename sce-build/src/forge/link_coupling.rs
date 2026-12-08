@@ -129,6 +129,24 @@ pub struct RustCouplingRow {
     pub lent: String,
     /// The borrowed form's members, made of what the pump handed on.
     pub lent_fields: Vec<RustCouplingField>,
+    /// The record as a post makes it where the event holds its frame's slot
+    /// ([`rust_frame_held`]): each text and byte string a view of the frame
+    /// that holds the slot, and every other member as the borrowed form makes
+    /// it. Empty for a row whose post holds nothing, which is posted as the
+    /// owned record.
+    pub framed_fields: Vec<RustCouplingField>,
+}
+
+/// The pool the events a link's post makes hold their frame's slot in
+/// (docs/adr/0111, amendment of 2026-12-09): the link's rx-pool, which the
+/// post is handed in its lending type with the index of the slot.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RustCouplingFrames {
+    /// The pool's type, by the sibling path, whatever storage it is over.
+    pub pool: String,
+    /// The bound of that storage, by the sibling path: the pool's own
+    /// `SlotStore`.
+    pub store: String,
 }
 
 /// One value of a link's enum with the machine's value for it: an arm of a
@@ -196,9 +214,12 @@ pub struct RustCouplingKind {
     /// The name the framer's value is bound by, `_header` where no record
     /// holds it.
     pub header: &'static str,
-    /// Whether a value can fail to fit the record its event carries: a text,
-    /// a byte string or a list of it, held to the bound the codec's decode
-    /// holds it to, which the decode therefore refuses first.
+    /// Whether the maker of the owned record answers none for some value: a
+    /// text, a byte string or a list that does not fit the record its event
+    /// carries, held to the bound the codec's decode holds it to, which the
+    /// decode therefore refuses first; and, of a link whose posted events hold
+    /// their frame's slot (`frames`), a row that holds, whose record the owned
+    /// maker does not make.
     pub fallible: bool,
     /// Whether a row of it is lent in its borrowed form under the drive.
     pub lends: bool,
@@ -207,6 +228,10 @@ pub struct RustCouplingKind {
     pub rows: Vec<RustCouplingRow>,
     /// Its refusals, where the link names the event they are posted as.
     pub refusal: Option<RustCouplingRefusal>,
+    /// The pool its posted events hold their frame's slot in, where a row of
+    /// it holds ([`rust_frame_held`]): the post is then handed the pool and
+    /// the index, for every row.
+    pub frames: Option<RustCouplingFrames>,
 }
 
 /// The coupling of a Rust machine to the links it imports, as its template
@@ -335,6 +360,25 @@ pub fn rust_coupling(
                     )
                 }
             };
+            // docs/adr/0111, amendment of 2026-12-09: a post of a row that
+            // holds its frame's slot makes each text and byte string a view
+            // of the frame, and copies none.
+            let mut framed_fields = Vec::new();
+            if rust_frame_held(model, machine, event).is_some() {
+                for (id, ty) in &record.fields {
+                    let place = match id.as_str() {
+                        LINK_FIELD | HEADER_FIELD => id.clone(),
+                        _ => format!("value.{id}"),
+                    };
+                    let made = framed_made(ty, &place, model, &spelling).map_err(|why| {
+                        unmade(format!("the field '{id}' of the record {alias}: {why}"))
+                    })?;
+                    framed_fields.push(RustCouplingField {
+                        id: id.clone(),
+                        made,
+                    });
+                }
+            }
             rows.push(RustCouplingRow {
                 received: crate::filters::to_pascal_case(event.clone()),
                 variant: crate::filters::to_event_variant(event.clone()),
@@ -343,10 +387,22 @@ pub fn rust_coupling(
                 fields,
                 lent,
                 lent_fields,
+                framed_fields,
             });
         }
         let lends = rows.iter().any(|row| !row.lent.is_empty());
         let owns = rows.iter().any(|row| row.lent.is_empty());
+        let frames = kind
+            .frames_pool
+            .as_deref()
+            .filter(|_| rows.iter().any(|row| !row.framed_fields.is_empty()))
+            .map(|pool| RustCouplingFrames {
+                pool: rust_sibling(pool),
+                store: format!(
+                    "super::{}::SlotStore",
+                    crate::filters::to_snake_case(pool.to_string())
+                ),
+            });
         let refusal = match &kind.refused {
             Some(event) => Some(
                 rust_refusal(
@@ -368,11 +424,12 @@ pub fn rust_coupling(
             received: format!("{}Received", rust_sibling(&kind.link)),
             framer: rust_sibling(&kind.framer),
             header: if header_held { HEADER_FIELD } else { "_header" },
-            fallible,
+            fallible: fallible || frames.is_some(),
             lends,
             owns,
             rows,
             refusal,
+            frames,
         });
     }
     Ok((!kinds.is_empty()).then_some(RustCoupling { kinds, wire }))
@@ -922,6 +979,113 @@ fn lent_made(
     Ok(made.text)
 }
 
+/// The link whose row raises `event`, where the event a post of the Rust
+/// machine `machine` makes of it holds its frame's slot (docs/adr/0111,
+/// amendment of 2026-12-09): the link is pumped over its rx-pool
+/// ([`LinkKind::frames_pool`]), that pool is `shared`
+/// ([`LinkKind::frames_shared`]), the event's record holds a text or a byte
+/// string ([`lent_row`]), and the machine's own readers read typed data. The
+/// record then holds each of them as a view of the frame that holds the slot
+/// ([`frame_view`]), and no byte of the frame is copied.
+///
+/// None for a row whose record lends nothing, which is posted as the record
+/// it owns; for a link that receives into no pool, or into an `owner`'s, a
+/// pool that is not `Sync`, so that no value that names it is `Send` and an
+/// inbox takes none; and for a machine whose own readers read the text of
+/// every event, whose post writes that text, which is a copy.
+///
+/// The coupling, which writes the post, and the typed channel, which declares
+/// the record, both read it here.
+pub(crate) fn rust_frame_held<'m>(
+    model: &'m SCXMLModel,
+    machine: &str,
+    event: &str,
+) -> Option<&'m LinkKind> {
+    if crate::forge::generator::reads_event_wire(model) {
+        return None;
+    }
+    let kind = model.link_kinds.iter().find(|kind| {
+        kind.frames_pool.is_some() && kind.frames_shared && kind.rows.iter().any(|row| row == event)
+    })?;
+    matches!(lent_row(model, machine, event), Some(Ok(_))).then_some(kind)
+}
+
+/// The type the record of an event that holds its frame's slot
+/// ([`rust_frame_held`]) holds a member of `ty` in, where the member is a view
+/// of the frame: a text and a byte string, present or optional, each a view
+/// that holds the slot it lies in (`sce_portable_bytes::FrameText`,
+/// `FrameBytes`). None for every other member, which the record holds as the
+/// value it is.
+pub(crate) fn frame_view(ty: &ValueType) -> Option<String> {
+    const PORTABLE: &str = "::sce_rust_runtime::portable";
+    let view = |ty: &ValueType| match ty {
+        ValueType::Text { .. } => Some("FrameText"),
+        ValueType::Bytes { .. } => Some("FrameBytes"),
+        _ => None,
+    };
+    if let Some(held) = view(ty) {
+        return Some(format!("{PORTABLE}::{held}"));
+    }
+    let ValueType::Optional { elem } = ty else {
+        return None;
+    };
+    view(elem).map(|held| format!("::core::option::Option<{PORTABLE}::{held}>"))
+}
+
+/// The members of the record `event` carries that the Rust machine `machine`
+/// holds as views of the event's frame, each with the type it is held in
+/// ([`frame_view`]); empty for an event whose post holds nothing of a slot
+/// ([`rust_frame_held`]).
+pub(crate) fn rust_frame_views(
+    model: &SCXMLModel,
+    machine: &str,
+    event: &str,
+) -> BTreeMap<String, String> {
+    if rust_frame_held(model, machine, event).is_none() {
+        return BTreeMap::new();
+    }
+    let Some(record) = model.imported_type_scope.records.get(&row_alias(event)) else {
+        return BTreeMap::new();
+    };
+    record
+        .fields
+        .iter()
+        .filter_map(|(id, ty)| frame_view(ty).map(|held| (id.clone(), held)))
+        .collect()
+}
+
+/// The member of the record a post makes of a row that holds its frame's slot
+/// ([`rust_frame_held`]), of `ty`, made of the link's value at `place` and of
+/// `frame`, the hold of the slot the post took: a text and a byte string,
+/// present or optional, the view of the slice the codec decoded in place
+/// ([`frame_view`]), which fails by `?` where that slice does not lie in the
+/// slot; and every other value as the borrowed form makes it ([`lent_made`]).
+fn framed_made(
+    ty: &ValueType,
+    place: &str,
+    model: &SCXMLModel,
+    spelling: &RustComposed<'_>,
+) -> Result<String, String> {
+    let view = |ty: &ValueType| match ty {
+        ValueType::Text { .. } => Some("text_of"),
+        ValueType::Bytes { .. } => Some("bytes_of"),
+        _ => None,
+    };
+    if let Some(of) = view(ty) {
+        return Ok(format!("frame.{of}(&{place}[..])?"));
+    }
+    if let ValueType::Optional { elem } = ty {
+        if let Some(of) = view(elem) {
+            return Ok(format!(
+                "match {place}.as_option() {{ ::core::option::Option::Some(sce_present0) => \
+                 ::core::option::Option::Some(frame.{of}(&sce_present0[..])?), \
+                 ::core::option::Option::None => ::core::option::Option::None }}"
+            ));
+        }
+    }
+    lent_made(ty, place, model, spelling)
+}
+
 /// One event of a link's rows, as a C11 machine's coupling makes it.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct C11CouplingRow {
@@ -1103,9 +1267,7 @@ fn c11_lent(out: &str, input: &str, max: u32, pad: &str, viewed: bool) -> C11Mad
 /// holds nothing of such an event ([`crate::forge::generator::c11_data_slot`]),
 /// both read it here.
 pub(crate) fn c11_frame_held<'m>(model: &'m SCXMLModel, event: &str) -> Option<&'m LinkKind> {
-    if crate::forge::generator::c11_reads_event_wire(model)
-        || c11_lent_bytes(model, event).is_empty()
-    {
+    if crate::forge::generator::reads_event_wire(model) || c11_lent_bytes(model, event).is_empty() {
         return None;
     }
     model
@@ -1301,7 +1463,7 @@ pub struct C11Coupling {
     /// into it through two functions of its source.
     pub texts: bool,
     /// The machine's own readers read an event's data as JSON
-    /// ([`crate::forge::generator::c11_reads_event_wire`]), so the coupling
+    /// ([`crate::forge::generator::reads_event_wire`]), so the coupling
     /// writes the record's beside it in every build; any other machine's
     /// writes none, and its trace port writes the text where it reads it.
     pub wire: bool,
@@ -1526,7 +1688,7 @@ pub fn c11_coupling(
             frames,
         });
     }
-    let wire = crate::forge::generator::c11_reads_event_wire(model);
+    let wire = crate::forge::generator::reads_event_wire(model);
     let traced = if wire {
         Vec::new()
     } else {
@@ -2015,10 +2177,11 @@ impl C11Maker<'_> {
 #[cfg(test)]
 mod tests {
     use super::{
-        c11_frame_held, c11_lends, c11_lent, c11_lent_max_len, c11_within, lent_made, lent_member,
-        made, refusal_fields_are_made, row_alias, signal_fields_are_made, C11LentBytes, C11Maker,
-        LentMember, LinkKind, RustCarrier, RustComposed, SCXMLModel, SceType, ValueType,
-        CLOSES_FIELD, HEADER_FIELD, LINK_FIELD, LOST_FIELD, OFFSET_FIELD, UNTOLD_FIELD,
+        c11_frame_held, c11_lends, c11_lent, c11_lent_max_len, c11_within, frame_view, framed_made,
+        lent_made, lent_member, made, refusal_fields_are_made, row_alias, rust_frame_held,
+        rust_frame_views, signal_fields_are_made, C11LentBytes, C11Maker, LentMember, LinkKind,
+        RustCarrier, RustComposed, SCXMLModel, SceType, ValueType, CLOSES_FIELD, HEADER_FIELD,
+        LINK_FIELD, LOST_FIELD, OFFSET_FIELD, UNTOLD_FIELD,
     };
     use crate::forge::value_type::{Bound, ScopedRecord};
 
@@ -2107,6 +2270,128 @@ mod tests {
             c11_within("m", "received->value.ev_g_message->body", "    "),
             "    if (!m_link_lies_in(slot.ptr, slot.len, received->value.ev_g_message->body.data, \
              received->value.ev_g_message->body.len)) {\n        return false;\n    }\n"
+        );
+    }
+
+    /// docs/adr/0111, amendment of 2026-12-09, "Which link holds": the event a
+    /// Rust post makes of a row holds its frame's slot where the link is
+    /// pumped over a pool that is `shared`, the row's record holds a text or a
+    /// byte string, and the machine's own readers read typed data. Red if a
+    /// row of an `owner`'s pool is said to hold (its record would name a pool
+    /// that is not `Sync`, and no inbox would take it), or a row of no pool,
+    /// a row whose record views nothing, an event no row raises, or a row of
+    /// a machine that is posted the text of every event.
+    #[test]
+    fn a_rust_event_holds_its_frame_s_slot_where_the_pool_is_shared_and_its_record_views() {
+        let shared = |pool: Option<&str>| {
+            let mut model = gathering(pool, &[]);
+            model.link_kinds[0].frames_shared = pool.is_some();
+            model
+        };
+        let held = shared(Some("rx_pool"));
+        assert_eq!(
+            rust_frame_held(&held, "M", "g.message").map(|kind| kind.alias.as_str()),
+            Some("g"),
+            "the message's body is a view of the frame in the shared pool's slot"
+        );
+        assert!(
+            rust_frame_held(&held, "M", "g.keepalive").is_none(),
+            "a record of numbers views nothing of the slot"
+        );
+        assert!(
+            rust_frame_held(&held, "M", "g.unraised").is_none(),
+            "an event no row raises holds nothing"
+        );
+        assert!(
+            rust_frame_held(&gathering(Some("rx_pool"), &[]), "M", "g.message").is_none(),
+            "no value that names an owner's pool crosses to the thread that drives"
+        );
+        assert!(
+            rust_frame_held(&shared(None), "M", "g.message").is_none(),
+            "a link that receives into no pool has no slot to hold"
+        );
+        let mut wire = shared(Some("rx_pool"));
+        wire.needs_script_engine = true;
+        assert!(
+            rust_frame_held(&wire, "M", "g.message").is_none(),
+            "a machine that reads the text of every event is posted the text"
+        );
+
+        // The members the record holds as views, each with its type.
+        assert_eq!(
+            rust_frame_views(&held, "M", "g.message")
+                .into_iter()
+                .collect::<Vec<_>>(),
+            [(
+                "body".to_string(),
+                "::sce_rust_runtime::portable::FrameBytes".to_string()
+            )],
+            "the body alone: the address is the number it is"
+        );
+        assert!(rust_frame_views(&held, "M", "g.keepalive").is_empty());
+        assert!(
+            rust_frame_views(&gathering(Some("rx_pool"), &[]), "M", "g.message").is_empty(),
+            "a record that is posted owned holds no view"
+        );
+    }
+
+    /// docs/adr/0111, amendment of 2026-12-09, "A view holds": the type a
+    /// record holds a member in where the member is a view of the frame, and
+    /// the expression a post makes it by. A text and a byte string, present or
+    /// optional, are views made of the hold of the frame's slot, each failing
+    /// by `?` where its slice does not lie in the slot; a number is the value
+    /// the borrowed form makes. Red if a view is made of a copy, if an absent
+    /// optional takes a hold, or if a number is held as a view.
+    #[test]
+    fn a_text_and_a_byte_string_of_a_held_frame_are_views_made_of_its_hold() {
+        let text = ValueType::Text { max: Bound::of(8) };
+        let bytes = ValueType::Bytes { max: Bound::of(8) };
+        let optional = |elem: &ValueType| ValueType::Optional {
+            elem: Box::new(elem.clone()),
+        };
+        let number = ValueType::Scalar(SceType::Uint16);
+        assert_eq!(
+            frame_view(&text).as_deref(),
+            Some("::sce_rust_runtime::portable::FrameText")
+        );
+        assert_eq!(
+            frame_view(&bytes).as_deref(),
+            Some("::sce_rust_runtime::portable::FrameBytes")
+        );
+        assert_eq!(
+            frame_view(&optional(&text)).as_deref(),
+            Some("::core::option::Option<::sce_rust_runtime::portable::FrameText>")
+        );
+        assert_eq!(
+            frame_view(&optional(&bytes)).as_deref(),
+            Some("::core::option::Option<::sce_rust_runtime::portable::FrameBytes>")
+        );
+        assert_eq!(frame_view(&number), None);
+        assert_eq!(frame_view(&optional(&number)), None);
+
+        let made = |ty: &ValueType| {
+            framed_made(ty, "value.f", &SCXMLModel::default(), &spelling())
+                .unwrap_or_else(|why| panic!("{ty} is made: {why}"))
+        };
+        assert_eq!(made(&text), "frame.text_of(&value.f[..])?");
+        assert_eq!(made(&bytes), "frame.bytes_of(&value.f[..])?");
+        assert_eq!(
+            made(&optional(&bytes)),
+            "match value.f.as_option() { ::core::option::Option::Some(sce_present0) => \
+             ::core::option::Option::Some(frame.bytes_of(&sce_present0[..])?), \
+             ::core::option::Option::None => ::core::option::Option::None }"
+        );
+        assert_eq!(
+            made(&optional(&text)),
+            "match value.f.as_option() { ::core::option::Option::Some(sce_present0) => \
+             ::core::option::Option::Some(frame.text_of(&sce_present0[..])?), \
+             ::core::option::Option::None => ::core::option::Option::None }"
+        );
+        assert_eq!(
+            made(&number),
+            lent_made(&number, "value.f", &SCXMLModel::default(), &spelling())
+                .expect("a number is made"),
+            "a value that is no view is made as the borrowed form makes it"
         );
     }
 

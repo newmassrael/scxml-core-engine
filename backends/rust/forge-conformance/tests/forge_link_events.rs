@@ -187,19 +187,24 @@ mod link_modules {
             "/link_events_gathered_datagram.rs"
         ));
     }
+    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    pub mod link_events_gathered_notes {
+        include!(concat!(env!("OUT_DIR"), "/link_events_gathered_notes.rs"));
+    }
 }
 
-// The statecharts of Steps 12 and 14 to 17, each written as the module
-// `<name>_sm` so its inner attributes open a module body.
+// The statecharts of Steps 12, 14 to 17 and 21, each written as the
+// module `<name>_sm` so its inner attributes open a module body.
 #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
 mod machine_modules {
     // The links `link_events_sessions`, `link_events_notes`,
-    // `link_events_relay`, `link_events_teller`, `link_events_auditor` and
-    // `link_events_signalled` import and their framer, which the coupling
+    // `link_events_relay`, `link_events_teller`, `link_events_auditor`,
+    // `link_events_signalled` and `link_events_keeper` import, their framer,
+    // and the receive pool the last is posted the slots of, which the coupling
     // each writes names as its siblings (`super::<document>`).
     use super::link_modules::{
-        link_events_audited, link_events_frame, link_events_noted, link_events_session,
-        link_events_signalling,
+        link_events_audited, link_events_frame, link_events_gathered_notes, link_events_noted,
+        link_events_rx_pool, link_events_session, link_events_signalling,
     };
 
     include!(concat!(
@@ -215,6 +220,7 @@ mod machine_modules {
         env!("OUT_DIR"),
         "/link_events_signalled_machine.rs"
     ));
+    include!(concat!(env!("OUT_DIR"), "/link_events_keeper_machine.rs"));
 }
 
 use std::cell::RefCell;
@@ -248,6 +254,7 @@ use link_modules::link_events_gathered_datagram::{
     LinkEventsGatheredDatagram, LinkEventsGatheredDatagramInbound,
     LinkEventsGatheredDatagramRefusalPath, LinkEventsGatheredDatagramRefusalReason,
 };
+use link_modules::link_events_gathered_notes::LinkEventsGatheredNotes;
 use link_modules::link_events_header::{
     LinkEventsHeader, LinkEventsHeaderReceived, LinkEventsHeaderRefusalPath,
     LinkEventsHeaderRefusalReason,
@@ -272,6 +279,9 @@ use link_modules::link_events_tx_pool::{LinkEventsTxPool, SlotIndex, SLOT_COUNT}
 use machine_modules::link_events_auditor_sm::{
     LinkEventsAuditorLinkAudited, LinkEventsAuditorPolicy, LinkEventsAuditorPost,
     LinkEventsAuditorReceive,
+};
+use machine_modules::link_events_keeper_sm::{
+    LinkEventsKeeperLinkKept, LinkEventsKeeperPolicy, LinkEventsKeeperPost,
 };
 use machine_modules::link_events_notes_sm::{
     LinkEventsNotesLinkNoted, LinkEventsNotesPolicy, LinkEventsNotesPost, LinkEventsNotesReceive,
@@ -312,7 +322,7 @@ use sce_rust_runtime::host_handle::{
 use sce_rust_runtime::link_table::{LinkInstance, Opened as InstanceOpened};
 use sce_rust_runtime::saved_state::PersistentPolicy;
 use sce_rust_runtime::trace_port::{RunTrace, Tracing};
-use sce_rust_runtime::{Engine, EngineInbox, SceClock};
+use sce_rust_runtime::{Engine, EngineInbox, FramePostRefusal, SceClock};
 
 /// The wire a [`Loopback`] world stands on: the frames waiting to be read,
 /// every frame sent, and the deadline of the last tick; and, when no peer
@@ -2654,6 +2664,227 @@ fn a_host_is_lent_a_posted_row_s_text_and_byte_string_alike() {
         engine.policy().actions().calls(),
         &told_of_two_notes(handle)
     );
+}
+
+/// An instance of `link_events_gathered_notes` as its host opens it: a
+/// datagram link.
+const KEPT: InstanceOpened = InstanceOpened {
+    slot_length: 4128,
+    frame_limit: 60,
+    streamed: false,
+    reliable: false,
+};
+
+/// The machine `link_events_keeper`, started, with the handle of an instance
+/// of the link it imports, which its host opened.
+fn keeper_with_an_instance() -> (Engine<LinkEventsKeeperPolicy>, SlotIndex) {
+    let mut engine = Engine::new(LinkEventsKeeperPolicy::new());
+    engine.set_clock(SceClock::Manual(0));
+    let Ok(()) = engine.initialize();
+    let Ok(handle) = engine.open_link::<LinkEventsKeeperLinkKept>(LinkInstance::new(KEPT)) else {
+        panic!("the table holds a first instance");
+    };
+    (engine, handle)
+}
+
+/// A receive pool that lives for the program, over storage of its own: the
+/// four slots of `link_events_rx_pool`, none out. A deployment declares one in
+/// a `static`; a test makes one of its own so that no two tests move one
+/// pool's slots.
+fn receive_pool() -> &'static LinkEventsRxPool {
+    Box::leak(Box::new(LinkEventsRxPool::new()))
+}
+
+/// docs/adr/0111, D4, as amended 2026-12-09: a note posted from a pump over a
+/// shared receive pool is queued as views of its frame, its name a text and
+/// its tag a byte string where the world wrote them, and each view holds the
+/// slot. The slot stays lent past the pump's call, whose delivery let go of
+/// it, and is the pool's again once the engine is done with the event: the
+/// machine read the name in its guard and kept a copy of the name and the tag,
+/// which stand after it.
+///
+/// Red if a posted note takes no hold (the slot returns under the event, and
+/// the next frame is read into the bytes it views), if a hold outlives the
+/// event (the pool runs out), or if the machine reads another note's bytes.
+#[test]
+fn a_posted_note_views_its_frame_and_holds_the_slot_until_the_engine_is_done_with_it() {
+    // The pool as a deployment declares it: all zero, in `.bss`.
+    static POOL: LinkEventsRxPool = LinkEventsRxPool::new();
+    let (mut engine, handle) = keeper_with_an_instance();
+    let inbox = engine.inbox();
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    two_notes(&wire);
+    let mut link = LinkEventsGatheredNotes::new(filling(&wire, true));
+
+    let count = link.pump_over(
+        &POOL,
+        0,
+        |index, received, header: &LinkEventsFrame| {
+            inbox
+                .post_kept(handle, &POOL, index, received, header)
+                .expect("the engine is there, and the note lies in the slot the index names");
+        },
+        |refusal| panic!("every frame holds a note: {refusal:?}"),
+    );
+
+    assert_eq!(count, 2, "one note of each datagram");
+    assert_eq!(
+        POOL.free_count(),
+        2,
+        "each posted note holds the slot of its frame past the pump's call"
+    );
+    engine.step();
+    let policy = engine.policy();
+    assert_eq!((policy.named(), policy.others()), (1, 1));
+    assert_eq!(policy.who(), "ada");
+    assert_eq!(policy.tag(), &[0xAB, 0xCD][..]);
+    assert_eq!(engine.discarded_external_events(), 0);
+    assert_eq!(
+        POOL.free_count(),
+        4,
+        "the slots are the pool's again once the engine is done with the events"
+    );
+    assert_eq!(
+        POOL.ownership_violations(),
+        0,
+        "and no hold was released twice"
+    );
+}
+
+/// docs/adr/0111, D4, as amended 2026-12-09: a post that cannot hold answers
+/// `Unfit` and holds nothing. The index a host hands on names no lent slot of
+/// the pool it hands on beside it, or names a lent slot the note does not lie
+/// in; the record is not made, the inbox is offered nothing, and the pool is
+/// as it was. Red if such a post queues a record whose views read a slot they
+/// hold nothing of, or keeps a hold of the slot it was refused over.
+#[test]
+fn a_post_that_cannot_hold_its_frame_answers_unfit_and_holds_nothing() {
+    use link_modules::link_events_rx_pool::SLOT_SIZE;
+
+    let pool = receive_pool();
+    // A pool the link is not pumped over, and one beside it with a slot lent
+    // under the index the first frame's slot has in `pool`: each a fresh pool,
+    // so each lends its first slot under the same index.
+    let empty = receive_pool();
+    let other = receive_pool();
+    let armed = other
+        .link_arm_rx(SLOT_SIZE)
+        .expect("a fresh pool arms a slot");
+    let position = armed.index().slot as usize;
+    // SAFETY: standing in for the peripheral: nothing was written, and
+    // nothing else reads or writes the slot until the completion below.
+    unsafe { armed.dma_start_rx(other) };
+    // SAFETY: standing in for the RX-complete IRQ.
+    let whole = unsafe { other.rx_complete(position) }.expect("the completion yields the slot");
+    let Ok(elsewhere) = whole.lend(other, 1) else {
+        panic!("the slot is lent");
+    };
+
+    let (mut engine, handle) = keeper_with_an_instance();
+    let inbox = engine.inbox();
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    wire.borrow_mut()
+        .pending
+        .push_back(note(b"ada", &[0xAB, 0xCD]));
+    let mut link = LinkEventsGatheredNotes::new(filling(&wire, true));
+
+    let count = link.pump_over(
+        pool,
+        0,
+        |index, received, header: &LinkEventsFrame| {
+            assert_eq!(
+                index, elsewhere,
+                "each pool lends its first slot under one index"
+            );
+            assert_eq!(
+                inbox.post_kept(handle, empty, index, received, header),
+                Err(FramePostRefusal::Unfit),
+                "the index names no slot this pool holds lent"
+            );
+            assert_eq!(
+                inbox.post_kept(handle, other, index, received, header),
+                Err(FramePostRefusal::Unfit),
+                "the note does not lie in the slot the index names in this pool"
+            );
+        },
+        |refusal| panic!("the frame holds a note: {refusal:?}"),
+    );
+
+    assert_eq!(count, 1);
+    assert_eq!(pool.free_count(), 4, "the delivery's hold was the only one");
+    assert_eq!(
+        (empty.free_count(), other.free_count()),
+        (4, 3),
+        "a refused post leaves each pool as it was"
+    );
+    assert!(
+        other.release(elsewhere),
+        "the hold the test took is the one left"
+    );
+    assert_eq!(other.free_count(), 4);
+    engine.step();
+    assert_eq!(
+        (engine.policy().named(), engine.policy().others()),
+        (0, 0),
+        "nothing was posted"
+    );
+    assert_eq!(engine.discarded_external_events(), 0);
+}
+
+/// docs/adr/0111, D4, as amended 2026-12-09, "the hold ends where the record
+/// is dropped": an event the engine never takes returns its slot where its
+/// entry is dropped, with the inbox that held it; and an event the engine
+/// discards where it takes it, its instance closed meanwhile, returns its slot
+/// there. Red if either keeps its hold, which no release by hand could give
+/// back.
+#[test]
+fn a_posted_note_the_engine_never_reads_returns_its_slot_where_its_entry_ends() {
+    let pool = receive_pool();
+    let post_two = |engine: &Engine<LinkEventsKeeperPolicy>, handle: SlotIndex| {
+        let inbox = engine.inbox();
+        let wire = Rc::new(RefCell::new(Wire::default()));
+        two_notes(&wire);
+        let mut link = LinkEventsGatheredNotes::new(filling(&wire, true));
+        link.pump_over(
+            pool,
+            0,
+            |index, received, header: &LinkEventsFrame| {
+                inbox
+                    .post_kept(handle, pool, index, received, header)
+                    .expect("the engine is there to take the post");
+            },
+            |refusal| panic!("every frame holds a note: {refusal:?}"),
+        );
+        assert_eq!(pool.free_count(), 2, "each posted note holds its slot");
+    };
+
+    // The instance is closed before the engine takes its events.
+    let (mut engine, handle) = keeper_with_an_instance();
+    post_two(&engine, handle);
+    assert!(engine.close_link::<LinkEventsKeeperLinkKept>(handle, HostCause::Peer));
+    engine.step();
+    assert_eq!(engine.discarded_external_events(), 2);
+    assert_eq!(
+        (engine.policy().named(), engine.policy().others()),
+        (0, 0),
+        "no transition took a note of an instance the table no longer holds"
+    );
+    assert_eq!(
+        pool.free_count(),
+        4,
+        "a discarded event returns its slot where it is dropped"
+    );
+
+    // The engine ends with two events in its inbox.
+    let (engine, handle) = keeper_with_an_instance();
+    post_two(&engine, handle);
+    drop(engine);
+    assert_eq!(
+        pool.free_count(),
+        4,
+        "the inbox dropped with its engine drops its entries, and their holds"
+    );
+    assert_eq!(pool.ownership_violations(), 0);
 }
 
 /// An instance of `link_events_audited` as its host opens it: a datagram link.

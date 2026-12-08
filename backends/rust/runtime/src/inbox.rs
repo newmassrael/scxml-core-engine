@@ -303,6 +303,21 @@ impl<I> InboxRefusal<I> {
     }
 }
 
+/// Why the post of an event that holds the slot of its frame was not taken
+/// (docs/adr/0111, D4, as amended 2026-12-09): the event of a row of a link
+/// that receives into its receive pool, whose record views the frame where
+/// the pool's slot holds it. Whichever it says, nothing is held once the post
+/// returns: the record the post made is dropped, and its views with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FramePostRefusal {
+    /// The inbox did not take the post, for the reason it says.
+    Inbox(InboxRefusal<()>),
+    /// The event's record could not be made over the frame: the index names
+    /// no slot the pool holds lent, or a text or a byte string of the value
+    /// does not lie in that slot, as one decoded from other bytes does not.
+    Unfit,
+}
+
 /// What an engine drains at each macrostep boundary: an inbox seen from its
 /// owner. Only with the crate's `bounded-inbox` feature, whose
 /// `BoundedInbox` is the one inbox an engine is handed this way.

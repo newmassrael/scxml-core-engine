@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine that imports a link that receives into its receive pool and whose
+  row carries a text and a byte string (docs/adr/0111, D2 and D4, amendment of
+  2026-12-09): link_events_gathered_notes.scxml, as `kept`. The name and the
+  tag of a note reach the machine as views of the frame in the slot of
+  link_events_rx_pool.scxml the link read it into. An event posted to the
+  machine holds that slot until the machine is done with it, and no byte of
+  the note is copied on the way. A guard reads the name where it lies, and the
+  content of the transition it enables keeps the name and the tag in
+  variables of their own, each a copy under the variable's bound, which stand
+  when the slot is the pool's again; every other note is counted.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_keeper" initial="keeping">
+  <sce:import kind="link" src="link_events_gathered_notes.scxml" as="kept"/>
+  <datamodel>
+    <data id="named" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="others" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="who" sce:type="string[8]" expr="''" sce:direction="out"/>
+    <data id="tag" sce:type="bytes[4]" expr="''" sce:direction="out"/>
+  </datamodel>
+  <state id="keeping">
+    <transition event="kept.note" cond="_event.data.name === 'ada'">
+      <assign location="named" expr="named + 1"/>
+      <assign location="who" expr="_event.data.name"/>
+      <assign location="tag" expr="_event.data.tag"/>
+    </transition>
+    <transition event="kept.note">
+      <assign location="others" expr="others + 1"/>
+    </transition>
+    <transition event="stop" target="stopped"/>
+  </state>
+  <final id="stopped"/>
+</scxml>

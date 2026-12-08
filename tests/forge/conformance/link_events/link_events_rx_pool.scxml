@@ -3,8 +3,8 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
 <!--
   The receive pool the links link_events_gathered.scxml,
-  link_events_gathered_blocking.scxml and link_events_gathered_datagram.scxml
-  gather their frames in (docs/adr/0111, D2 and D4, amendment of 2026-12-08):
+  link_events_gathered_blocking.scxml, link_events_gathered_datagram.scxml and
+  link_events_gathered_notes.scxml gather their frames in (docs/adr/0111, D2 and D4, amendment of 2026-12-08):
   each frame is read into a slot of it and the slot is lent to the events the
   frame raises. A slot holds the longest frame of stream_header_frame.scxml,
   eight bytes of header and 4100 of payload, on the pool's boundary of 32.
