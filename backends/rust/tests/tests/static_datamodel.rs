@@ -2138,10 +2138,10 @@ fn a_variable_named_session_id_is_held_beside_the_sessions_own_id() {
 
     engine.raise_external_by_name("open", "");
     engine.step();
-    assert_eq!(engine.get_current_state(), StaticSessionNamedState::Open);
+    assert_eq!(engine.get_current_state(), StaticSessionNamedState::Active);
     assert_eq!(engine.policy().session_id(), "a1b2");
     assert_eq!(engine.policy().opened(), 1);
-    assert_eq!(&engine.snapshot().data.session_id[..], "a1b2");
+    assert_eq!(engine.snapshot().data.session_id.as_str(), "a1b2");
 
     // The session runs and is saved under its own id, and the saved variable
     // is the document's.

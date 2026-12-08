@@ -18,12 +18,12 @@
     <data id="opened" sce:type="uint32" expr="0" sce:direction="out"/>
   </datamodel>
   <state id="idle">
-    <transition event="open" target="open">
+    <transition event="open" target="active">
       <assign location="session_id" expr="'a1b2'"/>
       <assign location="opened" expr="opened + 1"/>
     </transition>
   </state>
-  <state id="open">
+  <state id="active">
     <transition event="close" target="idle"/>
   </state>
 </scxml>
