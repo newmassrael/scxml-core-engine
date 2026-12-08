@@ -23718,3 +23718,154 @@ mod quic_varint_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod known_sce_attr_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    /// The local names `source` reads in the SCE namespace by a literal, each
+    /// with the first line that reads it: the second argument of a call of this
+    /// file's reader or of `crate::sce_attr`'s, and the name of a namespace
+    /// pair. A line that is a comment reads nothing.
+    fn names_read(source: &str) -> BTreeMap<String, usize> {
+        let code = source
+            .lines()
+            .map(|line| {
+                if line.trim_start().starts_with("//") {
+                    ""
+                } else {
+                    line
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        // Assembled, so the text of this module holds none of them and reads
+        // no name of its own.
+        let needles = [
+            concat!("sce", "_attr("),
+            concat!("sce_attr::", "read("),
+            concat!("sce_attr::", "attribute("),
+            concat!("(SCE", "_NAMESPACE,"),
+        ];
+        let bytes = code.as_bytes();
+        let mut read = BTreeMap::new();
+        for needle in needles {
+            let open = needle
+                .find('(')
+                .expect("every needle opens a call or a pair");
+            for (at, _) in code.match_indices(needle) {
+                // The tail of a longer name (`unknown_...`) is another call.
+                if at > 0 && (bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_') {
+                    continue;
+                }
+                let args = arguments(&code[at + open + 1..]);
+                let name = args
+                    .get(1)
+                    .and_then(|arg| arg.strip_prefix('"'))
+                    .and_then(|arg| arg.strip_suffix('"'))
+                    .filter(|name| !name.contains('"'));
+                if let Some(name) = name {
+                    let line = code[..at].matches('\n').count() + 1;
+                    read.entry(name.to_string()).or_insert(line);
+                }
+            }
+        }
+        read
+    }
+
+    /// The arguments of a call whose opening parenthesis `rest` follows, each
+    /// trimmed, split at the commas outside a bracket and a string literal.
+    fn arguments(rest: &str) -> Vec<&str> {
+        let mut args = Vec::new();
+        let (mut depth, mut start, mut in_string, mut escaped) = (0usize, 0usize, false, false);
+        for (i, b) in rest.bytes().enumerate() {
+            if in_string {
+                match b {
+                    _ if escaped => escaped = false,
+                    b'\\' => escaped = true,
+                    b'"' => in_string = false,
+                    _ => {}
+                }
+                continue;
+            }
+            match b {
+                b'"' => in_string = true,
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' if depth == 0 => {
+                    args.push(rest[start..i].trim());
+                    break;
+                }
+                b')' | b']' | b'}' => depth -= 1,
+                b',' if depth == 0 => {
+                    args.push(rest[start..i].trim());
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        args
+    }
+
+    /// Turns red where a read of this file names an `sce:` attribute that
+    /// `KNOWN_SCE_ATTRS` and `KNOWN_SCE_ATTR_PREFIXES` leave out: every forge
+    /// document is held to that roster before any read, so a name read and not
+    /// listed is refused in every document that writes it, as `sce:fixed` was.
+    #[test]
+    fn every_name_the_forge_parser_reads_is_one_the_roster_knows() {
+        let read = names_read(include_str!("parser.rs"));
+        // A floor, so a scan that stopped finding reads cannot pass.
+        assert!(
+            read.len() >= 50,
+            "the scan found only {} name(s) read: {read:?}",
+            read.len()
+        );
+        let unknown: Vec<String> = read
+            .iter()
+            .filter(|(name, _)| {
+                !KNOWN_SCE_ATTRS.contains(&name.as_str())
+                    && !KNOWN_SCE_ATTR_PREFIXES.iter().any(|p| name.starts_with(p))
+            })
+            .map(|(name, line)| format!("  sce:{name}, read at parser.rs:{line}"))
+            .collect();
+        assert!(
+            unknown.is_empty(),
+            "the parser reads names its roster refuses first:\n{}",
+            unknown.join("\n")
+        );
+    }
+
+    /// Turns red where the scan misses a form of a read, or reads a comment or
+    /// a call of another name.
+    #[test]
+    fn the_scan_reads_each_form_of_a_read_and_no_comment() {
+        let reader = concat!("sce", "_attr");
+        let pair = concat!("SCE", "_NAMESPACE");
+        let source = [
+            format!("let a = {reader}(node, \"alpha\");"),
+            format!("let b = crate::{reader}::read(&node, \"beta\");"),
+            format!("let c = node.attribute(({pair}, \"gamma\"));"),
+            format!("let d = {reader}("),
+            "    &child,".to_string(),
+            "    \"delta\",".to_string(),
+            ");".to_string(),
+            format!("// {reader}(node, \"epsilon\")"),
+            format!("let e = unknown_{reader}(node, \"zeta\");"),
+            format!("let f = {reader}(node, local_name);"),
+            format!("let g = crate::{reader}::attribute(node, \"eta\");"),
+        ]
+        .join("\n");
+        let read = names_read(&source);
+        let expected: BTreeMap<String, usize> = [
+            ("alpha", 1),
+            ("beta", 2),
+            ("gamma", 3),
+            ("delta", 4),
+            ("eta", 11),
+        ]
+        .into_iter()
+        .map(|(name, line)| (name.to_string(), line))
+        .collect();
+        assert_eq!(read, expected);
+    }
+}
