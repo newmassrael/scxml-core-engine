@@ -2115,7 +2115,10 @@ mod tests {
     /// named for something else. `lostArrived` and `postedBlank` are variables
     /// of documents every lane reads back, and each lost its reader in every
     /// backend while the helpers were spelled `_lost_<link>` and
-    /// `_posted_<link>_t`.
+    /// `_posted_<link>_t`. The helpers that keep the bytes a posted row lends
+    /// (`_link_row_keep_<event>`, `_link_event_kept`, `_link_aim_kept`) are
+    /// spelled the same way, so `rowKeep<X>`, `eventKept` and `aimKept` keep
+    /// their readers.
     #[test]
     fn a_c11_coupling_s_helpers_take_no_reader_of_a_plain_name() {
         let m = "machine";
@@ -2135,6 +2138,9 @@ mod tests {
             "signal_write_count",
             "latched_refused_count",
             "latched_write_refused_count",
+            "row_keep_noted",
+            "event_kept",
+            "aim_kept",
         ] {
             assert!(!c11.covers(free, m), "`{free}` is no helper's name");
         }
@@ -2147,6 +2153,9 @@ mod tests {
             "link_latched_write_refused_audited",
             "link_signalled_audited_t",
             "link_signal_write_audited",
+            "link_row_keep_noted",
+            "link_event_kept",
+            "link_aim_kept",
         ] {
             assert!(c11.covers(helper, m), "`{helper}` is a helper's name");
         }

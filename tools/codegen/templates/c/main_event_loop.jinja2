@@ -267,7 +267,7 @@ SCE_SM_FN static bool {{ walk.fn }}process_next_external_event({{ csym_prefix }}
            holds the bytes its record's views name, and the machine holds them
            now, in the slot of its current external event: each view of the
            record the machine holds is aimed there. */
-        {{ csym_prefix }}{{ model.name }}_aim_kept(sm);
+        {{ csym_prefix }}{{ model.name }}_link_aim_kept(sm);
         {% endif %}
         {% if event_lends %}
         /* docs/adr/0124, D2: the event a call queued to lend its data to
