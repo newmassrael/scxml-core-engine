@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c21c9ccdb8fbccbf9c7d136074028287c5abecbce3ed83ca550b83e5c9af8736
+// source-hash: 2ee4d022e28444064b7469ea3244b46ea41eac566e1b12b80475de06fc8b0c1c
 // source: refusal_reason.scxml
 // SCE-MAP: refusal_reason.scxml:17 :: _forge_body
 
@@ -13,7 +13,7 @@
 
 /* The digest of the document this unit is generated from (docs/adr/0174): a unit
  * that names this header by its path is held to it where the two are compiled. */
-#define SCE_DOCUMENT_DIGEST_REFUSAL_REASON 0xc21c9ccdb8fbccbfULL
+#define SCE_DOCUMENT_DIGEST_REFUSAL_REASON 0x2ee4d022e2844406ULL
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -32,22 +32,23 @@ typedef enum {
     REFUSAL_REASON_UNDECLARED_ENUM_VALUE = 7,
     REFUSAL_REASON_CAPACITY_EXCEEDED = 8,
     REFUSAL_REASON_VARIANT_ARM_NOT_BUILT = 9,
-    REFUSAL_REASON_CBOR_MALFORMED = 10,
-    REFUSAL_REASON_CBOR_WRONG_TYPE = 11,
-    REFUSAL_REASON_CBOR_DUPLICATE_KEY = 12,
-    REFUSAL_REASON_CBOR_UNKNOWN_VARIANT = 13,
-    REFUSAL_REASON_CBOR_UNION_ENTRIES = 14,
-    REFUSAL_REASON_CBOR_REQUIRED_KEY_MISSING = 15,
-    REFUSAL_REASON_CBOR_WRONG_LENGTH = 16,
-    REFUSAL_REASON_CBOR_TOO_DEEP = 17,
-    REFUSAL_REASON_CBOR_OUT_OF_RANGE = 18,
-    REFUSAL_REASON_LINE_MALFORMED = 19,
-    REFUSAL_REASON_LINE_REQUIRED_MISSING = 20,
-    REFUSAL_REASON_LINE_TOO_MANY = 21,
-    REFUSAL_REASON_LINE_TOO_LONG = 22,
-    REFUSAL_REASON_LINE_BAD_ESCAPE = 23,
-    REFUSAL_REASON_LINE_BAD_VALUE = 24,
-    REFUSAL_REASON_OTHER = 25,
+    REFUSAL_REASON_FIXED_VALUE_MISMATCH = 10,
+    REFUSAL_REASON_CBOR_MALFORMED = 11,
+    REFUSAL_REASON_CBOR_WRONG_TYPE = 12,
+    REFUSAL_REASON_CBOR_DUPLICATE_KEY = 13,
+    REFUSAL_REASON_CBOR_UNKNOWN_VARIANT = 14,
+    REFUSAL_REASON_CBOR_UNION_ENTRIES = 15,
+    REFUSAL_REASON_CBOR_REQUIRED_KEY_MISSING = 16,
+    REFUSAL_REASON_CBOR_WRONG_LENGTH = 17,
+    REFUSAL_REASON_CBOR_TOO_DEEP = 18,
+    REFUSAL_REASON_CBOR_OUT_OF_RANGE = 19,
+    REFUSAL_REASON_LINE_MALFORMED = 20,
+    REFUSAL_REASON_LINE_REQUIRED_MISSING = 21,
+    REFUSAL_REASON_LINE_TOO_MANY = 22,
+    REFUSAL_REASON_LINE_TOO_LONG = 23,
+    REFUSAL_REASON_LINE_BAD_ESCAPE = 24,
+    REFUSAL_REASON_LINE_BAD_VALUE = 25,
+    REFUSAL_REASON_OTHER = 26,
 } RefusalReason_t;
 
 /* The name the document declares for this value, or NULL for a value no
@@ -74,6 +75,8 @@ static inline const char *refusal_reason_declared_name(RefusalReason_t value) {
         return "capacityExceeded";
     case REFUSAL_REASON_VARIANT_ARM_NOT_BUILT:
         return "variantArmNotBuilt";
+    case REFUSAL_REASON_FIXED_VALUE_MISMATCH:
+        return "fixedValueMismatch";
     case REFUSAL_REASON_CBOR_MALFORMED:
         return "cborMalformed";
     case REFUSAL_REASON_CBOR_WRONG_TYPE:
@@ -152,51 +155,54 @@ static inline bool refusal_reason_from_underlying(uint8_t raw, RefusalReason_t *
         *out = REFUSAL_REASON_VARIANT_ARM_NOT_BUILT;
         return true;
     case 10:
-        *out = REFUSAL_REASON_CBOR_MALFORMED;
+        *out = REFUSAL_REASON_FIXED_VALUE_MISMATCH;
         return true;
     case 11:
-        *out = REFUSAL_REASON_CBOR_WRONG_TYPE;
+        *out = REFUSAL_REASON_CBOR_MALFORMED;
         return true;
     case 12:
-        *out = REFUSAL_REASON_CBOR_DUPLICATE_KEY;
+        *out = REFUSAL_REASON_CBOR_WRONG_TYPE;
         return true;
     case 13:
-        *out = REFUSAL_REASON_CBOR_UNKNOWN_VARIANT;
+        *out = REFUSAL_REASON_CBOR_DUPLICATE_KEY;
         return true;
     case 14:
-        *out = REFUSAL_REASON_CBOR_UNION_ENTRIES;
+        *out = REFUSAL_REASON_CBOR_UNKNOWN_VARIANT;
         return true;
     case 15:
-        *out = REFUSAL_REASON_CBOR_REQUIRED_KEY_MISSING;
+        *out = REFUSAL_REASON_CBOR_UNION_ENTRIES;
         return true;
     case 16:
-        *out = REFUSAL_REASON_CBOR_WRONG_LENGTH;
+        *out = REFUSAL_REASON_CBOR_REQUIRED_KEY_MISSING;
         return true;
     case 17:
-        *out = REFUSAL_REASON_CBOR_TOO_DEEP;
+        *out = REFUSAL_REASON_CBOR_WRONG_LENGTH;
         return true;
     case 18:
-        *out = REFUSAL_REASON_CBOR_OUT_OF_RANGE;
+        *out = REFUSAL_REASON_CBOR_TOO_DEEP;
         return true;
     case 19:
-        *out = REFUSAL_REASON_LINE_MALFORMED;
+        *out = REFUSAL_REASON_CBOR_OUT_OF_RANGE;
         return true;
     case 20:
-        *out = REFUSAL_REASON_LINE_REQUIRED_MISSING;
+        *out = REFUSAL_REASON_LINE_MALFORMED;
         return true;
     case 21:
-        *out = REFUSAL_REASON_LINE_TOO_MANY;
+        *out = REFUSAL_REASON_LINE_REQUIRED_MISSING;
         return true;
     case 22:
-        *out = REFUSAL_REASON_LINE_TOO_LONG;
+        *out = REFUSAL_REASON_LINE_TOO_MANY;
         return true;
     case 23:
-        *out = REFUSAL_REASON_LINE_BAD_ESCAPE;
+        *out = REFUSAL_REASON_LINE_TOO_LONG;
         return true;
     case 24:
-        *out = REFUSAL_REASON_LINE_BAD_VALUE;
+        *out = REFUSAL_REASON_LINE_BAD_ESCAPE;
         return true;
     case 25:
+        *out = REFUSAL_REASON_LINE_BAD_VALUE;
+        return true;
+    case 26:
         *out = REFUSAL_REASON_OTHER;
         return true;
     default:

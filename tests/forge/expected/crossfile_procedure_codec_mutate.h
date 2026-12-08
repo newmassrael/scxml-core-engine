@@ -64,7 +64,7 @@ public:
 
     /// Set input parameters before calling runToCompletion().
     void setMsgId(uint8_t value) {
-        msgId_ = value;
+        v_msg_id = value;
     }
 
     /// Run the procedure to completion (blocking). Delegates to the
@@ -115,7 +115,7 @@ public:
                 if (serviceHandler_) {
                     SCE::Forge::ProcedureServiceRequest req;
                     req.service = "transport";
-                    req.payload = frame_.encode_to_vec();
+                    req.payload = this->v_frame.encode_to_vec();
                     auto resp = serviceHandler_(req);
                     return { resp.success ? Event::Ok : Event::Fail, resp.data };
                 }
@@ -179,7 +179,7 @@ public:
     [[nodiscard]] std::optional<Event> executeTransitionActions([[maybe_unused]] State source, [[maybe_unused]] std::size_t trIndex) {
         if (source == State::Start) {
             if (trIndex == 0) {
-                frame_ = ::SCE::Generated::CodecSimpleFrame::CodecSimpleFrame(msgId_, frame_.length(), frame_.payload());
+                this->v_frame = ::SCE::Generated::CodecSimpleFrame::CodecSimpleFrame(v_msg_id, this->v_frame.length(), this->v_frame.payload());
             }
         }
         return std::nullopt;
@@ -197,10 +197,10 @@ public:
 
 private:
     // ── Datamodel members ────────────────────────────────────────
-    uint8_t msgId_{};
+    uint8_t v_msg_id{};
 
     // ── Imported kind members (cross-file composition) ──────────
-    ::SCE::Generated::CodecSimpleFrame::CodecSimpleFrame frame_{};
+    ::SCE::Generated::CodecSimpleFrame::CodecSimpleFrame v_frame{};
 
     // ── Service handler (for <send sce:service>) ─────────────────
     SCE::Forge::ProcedureServiceHandler serviceHandler_;
@@ -216,10 +216,10 @@ private:
 
 inline SCE::Forge::ProcedureRunResult execute(
     SCE::Forge::ProcedureServiceHandler handler,
-    uint8_t msgId) {
+    uint8_t v_msg_id) {
     CrossfileProcedureCodecMutate sm;
     sm.setServiceHandler(std::move(handler));
-    sm.setMsgId(msgId);
+    sm.setMsgId(v_msg_id);
     return sm.runToCompletion();
 }
 

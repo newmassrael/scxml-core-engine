@@ -54,13 +54,13 @@ static inline sce_forge_bytes_t crossfile_procedure_codec__frame_encode(const co
 /* ── State struct (one instance per execute() call) ─────────────── */
 
 typedef struct {
-    uint32_t ecu_addr;
-    sce_forge_bytes_t response;
+    uint32_t v_ecu_addr;
+    sce_forge_bytes_t v_response;
     /* Imported kind members (cross-file composition).
        Each stateful import (codec/filter/observer/validator/procedure) is
        embedded by-value; the procedure dispatches method calls through
        `&_st->{member_name}` (see expr::lower_stateful_import_calls). */
-    codec_simple_frame_t frame_;
+    codec_simple_frame_t v_frame;
     /* Service handler (set by execute()) */
     sce_forge_procedure_service_handler_t service_handler;
     void *service_handler_user_data;
@@ -96,9 +96,9 @@ static inline crossfile_procedure_codec_event_t crossfile_procedure_codec_execut
                 _req.service = "Diag";
                 _req.has_addr = true;
                 char _addr[SCE_FORGE_DECIMAL_MAX];
-                _req.addr = sce_forge_decimal_u64(_addr, (uint64_t)(_st->ecu_addr));
+                _req.addr = sce_forge_decimal_u64(_addr, (uint64_t)(_st->v_ecu_addr));
                 _req.has_payload = true;
-                _req.payload = crossfile_procedure_codec__frame_encode(&_st->frame_);
+                _req.payload = crossfile_procedure_codec__frame_encode(&_st->v_frame);
                 sce_forge_procedure_service_response_t _resp =
                     _st->service_handler(&_req, _st->service_handler_user_data);
                 _st->pending_event_data = _resp.data;
@@ -156,7 +156,7 @@ static inline sce_forge_procedure_raise_t crossfile_procedure_codec_execute_tran
                     _r.event = CROSSFILE_PROCEDURE_CODEC_EVENT_ERROR_EXECUTION;
                     return _r;
                 }
-                _st->response = _scope_tmp;
+                _st->v_response = _scope_tmp;
             }
         }
     }
@@ -168,11 +168,11 @@ static inline sce_forge_procedure_raise_t crossfile_procedure_codec_execute_tran
 static inline sce_forge_procedure_run_result_t crossfile_procedure_codec_execute(
     sce_forge_procedure_service_handler_t _handler,
     void *_handler_user_data,
-    uint32_t ecu_addr) {
+    uint32_t v_ecu_addr) {
     crossfile_procedure_codec_t _st = {0};
     _st.service_handler = _handler;
     _st.service_handler_user_data = _handler_user_data;
-    _st.ecu_addr = ecu_addr;
+    _st.v_ecu_addr = v_ecu_addr;
 
     crossfile_procedure_codec_state_t _current = CROSSFILE_PROCEDURE_CODEC_STATE_SEND_REQUEST;
     crossfile_procedure_codec_event_t _event = crossfile_procedure_codec_execute_entry_actions(&_st, _current);

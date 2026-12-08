@@ -35,14 +35,14 @@ enum class Event {
 // ── Generated procedure state machine ───────────────────────────
 
 class CrossfileProcedureCodec : ProcedureStateMachine<State, Event>() {
-    private var ecuAddr: UInt = 0u
-    private var response: ByteArray = byteArrayOf()
+    private var vEcuAddr: UInt = 0u
+    private var vResponse: ByteArray = byteArrayOf()
 
     // Imported kinds (cross-file composition)
-    private val frame: CodecSimpleFrame = CodecSimpleFrame()
+    private val vFrame: CodecSimpleFrame = CodecSimpleFrame()
 
     fun setEcuAddr(value: UInt) {
-        this.ecuAddr = value
+        this.vEcuAddr = value
     }
 
     override val noneEvent = Event.NONE
@@ -63,8 +63,8 @@ class CrossfileProcedureCodec : ProcedureStateMachine<State, Event>() {
                 serviceHandler?.let { handler ->
                     val req = ProcedureServiceRequest(
                         service = "Diag",
-                        addr = (ecuAddr).toString(),
-                        payload = frame.encodeToByteArray(),
+                        addr = (vEcuAddr).toString(),
+                        payload = this.vFrame.encodeToByteArray(),
                     )
                     val resp = handler(req)
                     return Pair(if (resp.success) Event.Ok else Event.Fail, resp.data)
@@ -112,7 +112,7 @@ class CrossfileProcedureCodec : ProcedureStateMachine<State, Event>() {
                     if (scopeTmp.size > 256) {
                         return Event.ErrorExecution
                     }
-                    response = scopeTmp
+                    vResponse = scopeTmp
                 }
             }
         }

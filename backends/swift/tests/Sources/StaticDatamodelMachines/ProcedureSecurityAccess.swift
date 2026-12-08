@@ -44,22 +44,22 @@ public final class ProcedureSecurityAccess: ProcedureStateMachine {
     public var doneData: [String: String] = [:]
     public var pendingEventData = ""
 
-    private var ecuAddr: UInt32 = 0
-    private var seed: [UInt8] = []
-    private var maxRetries: Int32 = 3
-    private var retryCount: Int32 = 0
+    private var vEcuAddr: UInt32 = 0
+    private var vSeed: [UInt8] = []
+    private var vMaxRetries: Int32 = 3
+    private var vRetryCount: Int32 = 0
 
     // <sce:helper> DI closures: each fails fast until the host sets it.
-    private var computeKey: ([UInt8]) -> [UInt8] = { _ in fatalError("helper 'computeKey' not set: call setComputeKey() before runToCompletion()") }
+    private var vComputeKey: ([UInt8]) -> [UInt8] = { _ in fatalError("helper 'computeKey' not set: call setComputeKey() before runToCompletion()") }
 
     public init() {}
 
     public func setComputeKey(_ fn: @escaping ([UInt8]) -> [UInt8]) {
-        self.computeKey = fn
+        self.vComputeKey = fn
     }
 
     public func setEcuAddr(_ value: UInt32) {
-        self.ecuAddr = value
+        self.vEcuAddr = value
     }
 
     public func initialState() -> State { .sendTesterPresent }
@@ -79,7 +79,7 @@ public final class ProcedureSecurityAccess: ProcedureStateMachine {
     public func executeEntryActions(_ state: State) -> (event: Event, data: String) {
         if state == .sendTesterPresent {
             if let sceHandler = serviceHandler {
-                let sceRequest = ProcedureServiceRequest(service: "TesterPresent", addr: String(ecuAddr))
+                let sceRequest = ProcedureServiceRequest(service: "TesterPresent", addr: String(vEcuAddr))
                 let sceResponse = sceHandler(sceRequest)
                 return (sceResponse.success ? .ok : .fail, sceResponse.data)
             }
@@ -93,7 +93,7 @@ public final class ProcedureSecurityAccess: ProcedureStateMachine {
         }
         if state == .sendKey {
             if let sceHandler = serviceHandler {
-                let sceRequest = ProcedureServiceRequest(service: "SecurityAccess", subfunc: "0x02", payload: computeKey(seed))
+                let sceRequest = ProcedureServiceRequest(service: "SecurityAccess", subfunc: "0x02", payload: vComputeKey(vSeed))
                 let sceResponse = sceHandler(sceRequest)
                 return (sceResponse.success ? .ok : .fail, sceResponse.data)
             }
@@ -134,12 +134,12 @@ public final class ProcedureSecurityAccess: ProcedureStateMachine {
         }
         if state == .retry {
             if event == .noEvent {
-                if retryCount < maxRetries {
+                if vRetryCount < vMaxRetries {
                     return ProcedureTransition(target: .requestSeed, index: 0, hasAssigns: true)
                 }
             }
             if event == .noEvent {
-                if retryCount >= maxRetries {
+                if vRetryCount >= vMaxRetries {
                     return ProcedureTransition(target: .error, index: 1, hasAssigns: false)
                 }
             }
@@ -157,13 +157,13 @@ public final class ProcedureSecurityAccess: ProcedureStateMachine {
                     if sceValue.count > 64 {
                         return .errorExecution
                     }
-                    seed = sceValue
+                    vSeed = sceValue
                 }
             }
         }
         if source == .retry {
             if index == 0 {
-                retryCount = retryCount + 1
+                vRetryCount = vRetryCount + 1
             }
         }
         return nil
@@ -172,13 +172,13 @@ public final class ProcedureSecurityAccess: ProcedureStateMachine {
     /// Runs a procedure over `serviceHandler` with the helpers and the inputs it names.
     public static func execute(
         _ serviceHandler: @escaping ProcedureServiceHandler,
-        _ computeKey: @escaping ([UInt8]) -> [UInt8],
-        _ ecuAddr: UInt32
+        _ vComputeKey: @escaping ([UInt8]) -> [UInt8],
+        _ vEcuAddr: UInt32
     ) -> ProcedureRunResult {
         let sceMachine = ProcedureSecurityAccess()
         sceMachine.serviceHandler = serviceHandler
-        sceMachine.setComputeKey(computeKey)
-        sceMachine.setEcuAddr(ecuAddr)
+        sceMachine.setComputeKey(vComputeKey)
+        sceMachine.setEcuAddr(vEcuAddr)
         return sceMachine.runToCompletion()
     }
 }

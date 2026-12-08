@@ -233,10 +233,9 @@ impl CodecZenohPushBody {
         self.header = (self.header & !0xE0) | ((v & 0x07) << 5);
     }
 
-    /// Worst-case encoded byte count for this codec — the upper bound
-    /// against which `VecSink::new` reserves capacity in the
-    /// `encode_to_vec` facade, and the natural reserve hint for
-    /// caller-owned `SliceSink` allocations.
+    /// The largest frame of this codec: no value encodes to more bytes.
+    /// What `encode_to_vec` reserves, and the size of a caller-owned
+    /// `SliceSink` that holds every frame.
     pub const MAX_ENCODED_BYTES: usize = 2;
 
     /// Encode `self` into the caller-owned sink. Every value has a frame

@@ -48,13 +48,13 @@ class CrossfileProcedureCodec(ProcedureStateMachine):
 
     def __init__(self) -> None:
         super().__init__()
-        self._ecu_addr: int = 0
-        self._response: bytes = b""
+        self.v_ecu_addr: int = 0
+        self.v_response: bytes = b""
         # Imported kinds (cross-file composition)
-        self.frame: CodecSimpleFrame = CodecSimpleFrame()
+        self.v_frame: CodecSimpleFrame = CodecSimpleFrame()
 
     def set_ecu_addr(self, value: int) -> None:
-        self._ecu_addr = value
+        self.v_ecu_addr = value
 
     def _none_event(self) -> int:
         return Event.NONE
@@ -79,8 +79,8 @@ class CrossfileProcedureCodec(ProcedureStateMachine):
             if self._service_handler is not None:
                 req = ProcedureServiceRequest(
                     service="Diag",
-                    addr=str(self._ecu_addr),
-                    payload=self.frame.encode_to_bytes(),
+                    addr=str(self.v_ecu_addr),
+                    payload=self.v_frame.encode_to_bytes(),
                 )
                 resp = self._service_handler(req)
                 event = Event.Ok if resp.success else Event.Fail
@@ -116,8 +116,13 @@ class CrossfileProcedureCodec(ProcedureStateMachine):
                 _scope_tmp = self._pending_event_data.encode()
                 if len(_scope_tmp) > 256:
                     return Event.ErrorExecution
-                self._response = _scope_tmp
+                self.v_response = _scope_tmp
         return None
+
+    @property
+    def frame(self) -> "CodecSimpleFrame":
+        """The ``frame`` the document imports, which the procedure holds."""
+        return self.v_frame
 
 
 # ── Convenience wrapper function ─────────────────────────────────

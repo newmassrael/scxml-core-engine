@@ -32,13 +32,13 @@ typedef enum {
 /* ── State struct (one instance per execute() call) ─────────────── */
 
 typedef struct {
-    double raw_sample;
-    double smoothed;
+    double v_raw_sample;
+    double v_smoothed;
     /* Imported kind members (cross-file composition).
        Each stateful import (codec/filter/observer/validator/procedure) is
        embedded by-value; the procedure dispatches method calls through
        `&_st->{member_name}` (see expr::lower_stateful_import_calls). */
-    filter_low_pass_t smoother_;
+    filter_low_pass_t v_smoother;
     /* Service handler (set by execute()) */
     sce_forge_procedure_service_handler_t service_handler;
     void *service_handler_user_data;
@@ -90,7 +90,7 @@ static inline sce_forge_procedure_raise_t crossfile_procedure_filter_execute_tra
     sce_forge_procedure_raise_t _r = { false, 0 };
     if (_source == CROSSFILE_PROCEDURE_FILTER_STATE_SAMPLE) {
         if (_tr_index == 0) {
-            _st->smoothed = filter_low_pass_update(&_st->smoother_, _st->raw_sample);
+            _st->v_smoothed = filter_low_pass_update(&_st->v_smoother, _st->v_raw_sample);
         }
     }
     return _r;
@@ -101,11 +101,11 @@ static inline sce_forge_procedure_raise_t crossfile_procedure_filter_execute_tra
 static inline sce_forge_procedure_run_result_t crossfile_procedure_filter_execute(
     sce_forge_procedure_service_handler_t _handler,
     void *_handler_user_data,
-    double raw_sample) {
+    double v_raw_sample) {
     crossfile_procedure_filter_t _st = {0};
     _st.service_handler = _handler;
     _st.service_handler_user_data = _handler_user_data;
-    _st.raw_sample = raw_sample;
+    _st.v_raw_sample = v_raw_sample;
 
     crossfile_procedure_filter_state_t _current = CROSSFILE_PROCEDURE_FILTER_STATE_SAMPLE;
     crossfile_procedure_filter_event_t _event = crossfile_procedure_filter_execute_entry_actions(&_st, _current);

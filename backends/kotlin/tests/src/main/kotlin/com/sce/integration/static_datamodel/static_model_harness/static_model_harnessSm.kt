@@ -366,7 +366,7 @@ data class StaticModelHarnessGenResult(
 interface StaticModelHarnessSceHostModelGenerateInvoker {
     /**
      * §scxml-6.4: begin `<invoke id="gen">`. [token] names this start;
-     * a host that finishes later hands it back to `completeGen` (or
+     * a host that finishes later hands it back to `completeInvokeGen` (or
      * `completeHostInvoke`). Non-null completes the invocation now.
      */
     fun startGen(request: StaticModelHarnessGenRequest, token: Long): StaticModelHarnessGenResult?
@@ -833,18 +833,18 @@ class StaticModelHarnessStateMachine(
      * Complete `<invoke id="gen">`'s start [token] with its record —
      * `completeHostInvoke` with the record's JSON, so a stale or unknown token is
      * refused the same way (`false`). An owner-thread operation; from another
-     * thread, [postCompleteGen].
+     * thread, [postCompleteInvokeGen].
      */
-    fun completeGen(token: Long, result: StaticModelHarnessGenResult): Boolean =
+    fun completeInvokeGen(token: Long, result: StaticModelHarnessGenResult): Boolean =
         completeHostInvoke("sce-host-model-generate", "gen", token, result.wire())
 
     /**
-     * [completeGen] from any thread: the completion is posted to this
+     * [completeInvokeGen] from any thread: the completion is posted to this
      * machine's `inbox`, and its owner applies it with `completeHostInvoke` at
      * its next macrostep boundary, where the token is checked. `true` when the
      * inbox took it.
      */
-    fun postCompleteGen(token: Long, result: StaticModelHarnessGenResult): Boolean =
+    fun postCompleteInvokeGen(token: Long, result: StaticModelHarnessGenResult): Boolean =
         inbox.post(
             com.sce.runtime.InboxInput.HostInvokeEnding(
                 sessionId = null,

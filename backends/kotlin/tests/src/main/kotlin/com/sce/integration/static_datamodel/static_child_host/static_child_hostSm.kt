@@ -64,19 +64,19 @@ class RecordingStaticChildHostActions(
         data object ActionsForWorker : Call
     }
 
-    private val recorded = mutableListOf<Call>()
+    private val sceRecorded = mutableListOf<Call>()
 
     /** Every call so far, oldest first. */
     val calls: List<Call>
-        get() = recorded.toList()
+        get() = sceRecorded.toList()
 
     /** Forget the calls recorded so far. */
     fun clear() {
-        recorded.clear()
+        sceRecorded.clear()
     }
 
     override fun actionsForWorker(): StaticChildHostSceSynthInvokeWorkerActions {
-        recorded += Call.ActionsForWorker
+        sceRecorded += Call.ActionsForWorker
         return actionsForWorkerSource()
     }
 }

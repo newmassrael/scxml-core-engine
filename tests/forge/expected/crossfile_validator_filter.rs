@@ -19,7 +19,8 @@ pub struct ValidationResult {
 
 pub struct CrossfileValidatorFilter {
     // Imported kinds (cross-file composition)
-    pub smoother: FilterLowPass,
+    #[allow(dead_code)]
+    v_smoother: FilterLowPass,
 }
 
 impl Default for CrossfileValidatorFilter {
@@ -31,8 +32,14 @@ impl Default for CrossfileValidatorFilter {
 impl CrossfileValidatorFilter {
     pub fn new() -> Self {
         Self {
-            smoother: FilterLowPass::new(),
+            v_smoother: FilterLowPass::new(),
         }
+    }
+
+    /// The `smoother` the document imports, which the validator holds.
+    #[allow(dead_code, non_snake_case)]
+    pub fn smoother(&mut self) -> &mut FilterLowPass {
+        &mut self.v_smoother
     }
 
     #[allow(
@@ -43,7 +50,7 @@ impl CrossfileValidatorFilter {
         clippy::comparison_to_empty
     )]
     pub fn validate(&mut self, raw_sample: f64, threshold: f64) -> ValidationResult {
-        if !(self.smoother.update(raw_sample) < threshold) {
+        if !(self.v_smoother.update(raw_sample) < threshold) {
             return ValidationResult { valid: false, reason: "plausibility_failed".to_string() };
         }
         ValidationResult { valid: true, reason: String::new() }

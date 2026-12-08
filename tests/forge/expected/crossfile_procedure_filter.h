@@ -59,7 +59,7 @@ public:
 
     /// Set input parameters before calling runToCompletion().
     void setRawSample(double value) {
-        rawSample_ = value;
+        v_raw_sample = value;
     }
 
     /// Run the procedure to completion (blocking). Delegates to the
@@ -146,7 +146,7 @@ public:
     [[nodiscard]] std::optional<Event> executeTransitionActions([[maybe_unused]] State source, [[maybe_unused]] std::size_t trIndex) {
         if (source == State::Sample) {
             if (trIndex == 0) {
-                smoothed_ = smoother_.update(rawSample_);
+                v_smoothed = this->v_smoother.update(v_raw_sample);
             }
         }
         return std::nullopt;
@@ -164,11 +164,11 @@ public:
 
 private:
     // ── Datamodel members ────────────────────────────────────────
-    double rawSample_{};
-    double smoothed_{};
+    double v_raw_sample{};
+    double v_smoothed{};
 
     // ── Imported kind members (cross-file composition) ──────────
-    ::SCE::Generated::FilterLowPass::FilterLowPass smoother_{};
+    ::SCE::Generated::FilterLowPass::FilterLowPass v_smoother{};
 
     // ── Service handler (for <send sce:service>) ─────────────────
     SCE::Forge::ProcedureServiceHandler serviceHandler_;
@@ -184,10 +184,10 @@ private:
 
 inline SCE::Forge::ProcedureRunResult execute(
     SCE::Forge::ProcedureServiceHandler handler,
-    double rawSample) {
+    double v_raw_sample) {
     CrossfileProcedureFilter sm;
     sm.setServiceHandler(std::move(handler));
-    sm.setRawSample(rawSample);
+    sm.setRawSample(v_raw_sample);
     return sm.runToCompletion();
 }
 

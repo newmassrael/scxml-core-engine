@@ -290,11 +290,10 @@ struct CodecZenohDeclQueryable {
         return _decoded;
     }
 
-    /// Worst-case encoded byte count for this codec — the upper bound
-    /// against which `VectorSink::new` reserves capacity in the
-    /// `encode_to_vec` facade, and the natural reserve hint for
-    /// caller-owned `SpanSink` allocations.
-    static constexpr std::size_t MAX_ENCODED_BYTES = 65570;
+    /// The largest frame of this codec: no value encodes to more bytes.
+    /// What `encode_to_vec` reserves, and the size of a caller-owned
+    /// `SpanSink` that holds every frame.
+    static constexpr std::size_t MAX_ENCODED_BYTES = 65568;
 
     /// Encode `self` into the caller-owned sink. Returns
     /// `CodecError::BufferOverflow` from a bounded sink when the

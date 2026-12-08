@@ -309,7 +309,7 @@ func (s *CodecZenohJoin) Encode(w codec.SceSink) error {
 // Callers targeting zero-alloc hot paths should call Encode directly
 // against a caller-owned sink (e.g. BoundedSink over a stack buffer).
 func (s *CodecZenohJoin) EncodeToBytes() []byte {
-	_dst := make([]byte, 0, 49)
+	_dst := make([]byte, 0, 48)
 	_ = s.Encode(codec.NewBytesSink(&_dst))
 	return _dst
 }

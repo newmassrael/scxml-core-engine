@@ -35,17 +35,17 @@ const (
 // ── Generated procedure policy ──────────────────────────────────
 
 type policy struct {
-	sensorValue	uint16
-	mode	string
+	vSensorValue	uint16
+	vMode	string
 	serviceHandler   forge.ServiceHandler
 	doneData         map[string]string
 	pendingEventData string
 }
 
-func newPolicy(handler forge.ServiceHandler, sensorValue uint16, mode string) *policy {
+func newPolicy(handler forge.ServiceHandler, vSensorValue uint16, vMode string) *policy {
 	return &policy{
-		sensorValue: sensorValue,
-		mode: mode,
+		vSensorValue: vSensorValue,
+		vMode: vMode,
 		serviceHandler: handler,
 		doneData:       make(map[string]string),
 	}
@@ -86,12 +86,12 @@ func (p *policy) ProcessTransition(s int, ev int) (int, int, bool, bool) {
 	switch s {
 	case stateClassify:
 		if ev == eventNone {
-			if p.sensorValue > 1000 {
+			if p.vSensorValue > 1000 {
 				return stateHighPath, 0, false, true
 			}
 		}
 		if ev == eventNone {
-			if p.sensorValue > 500 {
+			if p.vSensorValue > 500 {
 				return stateMidPath, 1, false, true
 			}
 		}
@@ -100,7 +100,7 @@ func (p *policy) ProcessTransition(s int, ev int) (int, int, bool, bool) {
 		}
 	case stateHighPath:
 		if ev == eventNone {
-			if p.mode == "strict" {
+			if p.vMode == "strict" {
 				return stateReject, 0, false, true
 			}
 		}
@@ -131,7 +131,7 @@ func (p *policy) ExecuteTransitionActions(source int, trIndex int) (int, bool) {
 // ── Convenience wrapper function ────────────────────────────────
 
 // Execute runs the procedure to completion.
-func Execute(handler forge.ServiceHandler, sensorValue uint16, mode string) forge.ProcedureRunResult {
-	p := newPolicy(handler, sensorValue, mode)
+func Execute(handler forge.ServiceHandler, vSensorValue uint16, vMode string) forge.ProcedureRunResult {
+	p := newPolicy(handler, vSensorValue, vMode)
 	return forge.RunProcedure(p)
 }

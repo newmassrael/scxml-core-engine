@@ -101,7 +101,7 @@ data class StaticInvokeTreeSceSynthInvokeWorkerClockResult(
 interface StaticInvokeTreeSceSynthInvokeWorkerSceHostClockNowInvoker {
     /**
      * §scxml-6.4: begin `<invoke id="clock">`. [token] names this start;
-     * a host that finishes later hands it back to `completeClock` (or
+     * a host that finishes later hands it back to `completeInvokeClock` (or
      * `completeHostInvoke`). Non-null completes the invocation now.
      */
     fun startClock(token: Long): StaticInvokeTreeSceSynthInvokeWorkerClockResult?
@@ -375,18 +375,18 @@ class StaticInvokeTreeSceSynthInvokeWorkerStateMachine(
      * Complete `<invoke id="clock">`'s start [token] with its record —
      * `completeHostInvoke` with the record's JSON, so a stale or unknown token is
      * refused the same way (`false`). An owner-thread operation; from another
-     * thread, [postCompleteClock].
+     * thread, [postCompleteInvokeClock].
      */
-    fun completeClock(token: Long, result: StaticInvokeTreeSceSynthInvokeWorkerClockResult): Boolean =
+    fun completeInvokeClock(token: Long, result: StaticInvokeTreeSceSynthInvokeWorkerClockResult): Boolean =
         completeHostInvoke("sce-host-clock-now", "clock", token, result.wire())
 
     /**
-     * [completeClock] from any thread: the completion is posted to this
+     * [completeInvokeClock] from any thread: the completion is posted to this
      * machine's `inbox`, and its owner applies it with `completeHostInvoke` at
      * its next macrostep boundary, where the token is checked. `true` when the
      * inbox took it.
      */
-    fun postCompleteClock(token: Long, result: StaticInvokeTreeSceSynthInvokeWorkerClockResult): Boolean =
+    fun postCompleteInvokeClock(token: Long, result: StaticInvokeTreeSceSynthInvokeWorkerClockResult): Boolean =
         inbox.post(
             com.sce.runtime.InboxInput.HostInvokeEnding(
                 sessionId = null,

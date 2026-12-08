@@ -235,7 +235,7 @@ func (s *CodecQuicVarintPositions) WireKind() uint32 {
 // off src and written where the codec's encode plan lays it out
 // (docs/adr/0081). It derives count, inner_len, payload_len from
 // what each measures, and never reads it off the source. It derives kind from
-// the arm of the variant the source presents. It returns codec.ErrLengthOutOfRange, codec.ErrVLEWidthOverflow for
+// the arm of the variant the source presents. It returns codec.ErrVLEWidthOverflow for
 // a value no frame carries, before it writes a byte to w, and otherwise only the
 // error of w, codec.ErrBufferOverflow from a bounded sink
 // that has no room left.
@@ -256,9 +256,6 @@ func EncodeSource(src CodecQuicVarintPositionsSource, w codec.SceSink) error {
 	var _kInner codec.CountingSink
 	if err := codec_repeat_elem.EncodeSource(src.Inner(), &_kInner); err != nil {
 		return err
-	}
-	if _kInner.Position() > 0xFFFFFFFF {
-		return codec.ErrLengthOutOfRange
 	}
 	_dInnerLen := uint32(_kInner.Position())
 	if src.Offset() > 0x3FFFFFFFFFFFFFFF {
@@ -445,7 +442,7 @@ func (s *CodecQuicVarintPositions) Encode(w codec.SceSink) error {
 // Callers targeting zero-alloc hot paths should call Encode directly against a caller-owned sink (e.g.
 // BoundedSink over a stack buffer).
 func (s *CodecQuicVarintPositions) EncodeToBytes() ([]byte, error) {
-	_dst := make([]byte, 0, 132)
+	_dst := make([]byte, 0, 142)
 	if err := s.Encode(codec.NewBytesSink(&_dst)); err != nil {
 		return nil, err
 	}

@@ -37,17 +37,17 @@ const (
 // ── Generated procedure policy ──────────────────────────────────
 
 type policy struct {
-	msgId	uint8
+	vMsgId	uint8
 	// Imported kinds (cross-file composition)
-	Frame codec_simple_frame.CodecSimpleFrame
+	vFrame codec_simple_frame.CodecSimpleFrame
 	serviceHandler   forge.ServiceHandler
 	doneData         map[string]string
 	pendingEventData string
 }
 
-func newPolicy(handler forge.ServiceHandler, msgId uint8) *policy {
+func newPolicy(handler forge.ServiceHandler, vMsgId uint8) *policy {
 	return &policy{
-		msgId: msgId,
+		vMsgId: vMsgId,
 		serviceHandler: handler,
 		doneData:       make(map[string]string),
 	}
@@ -84,7 +84,7 @@ func (p *policy) ExecuteEntryActions(s int) (int, string) {
 		if p.serviceHandler != nil {
 			req := forge.ProcedureServiceRequest{
 				Service: "transport",
-				Payload: p.Frame.EncodeToBytes(),
+				Payload: p.vFrame.EncodeToBytes(),
 			}
 			resp := p.serviceHandler(req)
 			if resp.Success {
@@ -125,7 +125,7 @@ func (p *policy) ExecuteTransitionActions(source int, trIndex int) (int, bool) {
 	_ = trIndex
 	if source == stateStart {
 		if trIndex == 0 {
-			p.Frame = codec_simple_frame.MakeCodecSimpleFrame(p.msgId, p.Frame.Length(), p.Frame.Payload())
+			p.vFrame = codec_simple_frame.MakeCodecSimpleFrame(p.vMsgId, p.vFrame.Length(), p.vFrame.Payload())
 		}
 	}
 	return 0, false
@@ -134,7 +134,7 @@ func (p *policy) ExecuteTransitionActions(source int, trIndex int) (int, bool) {
 // ── Convenience wrapper function ────────────────────────────────
 
 // Execute runs the procedure to completion.
-func Execute(handler forge.ServiceHandler, msgId uint8) forge.ProcedureRunResult {
-	p := newPolicy(handler, msgId)
+func Execute(handler forge.ServiceHandler, vMsgId uint8) forge.ProcedureRunResult {
+	p := newPolicy(handler, vMsgId)
 	return forge.RunProcedure(p)
 }

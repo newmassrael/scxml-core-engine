@@ -24,11 +24,11 @@ typedef struct {
        map's `_st->{member}.{field}` expansion lands on a real slot and
        the C11 ImportLowering can prepend `&_st->{member}` for method
        dispatch (filter.update, future codec methods, ...). */
-    filter_low_pass_t smoother_;
+    filter_low_pass_t v_smoother;
 } crossfile_validator_filter_t;
 
 static inline crossfile_validator_filter_result_t crossfile_validator_filter_validate(crossfile_validator_filter_t *_st, double raw_sample, double threshold) {
-    if (!(filter_low_pass_update(&_st->smoother_, raw_sample) < threshold))
+    if (!(filter_low_pass_update(&_st->v_smoother, raw_sample) < threshold))
         return (crossfile_validator_filter_result_t){false, "plausibility_failed"};
     return (crossfile_validator_filter_result_t){true, ""};
 }

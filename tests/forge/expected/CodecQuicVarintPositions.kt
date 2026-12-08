@@ -163,7 +163,7 @@ data class CodecQuicVarintPositions(
         /// `src` and written where the codec's encode plan lays it out
         /// (docs/adr/0081). It derives `count`, `inner_len`, `payload_len` from what each measures, and never reads it off the
         /// source. It answers
-        /// [CodecError.LengthOutOfRange], [CodecError.VleWidthOverflow] for a value no frame carries,
+        /// [CodecError.VleWidthOverflow] for a value no frame carries,
         /// before it writes a byte to `w`; otherwise `null`, or [CodecError.BufferOverflow]
         /// from a bounded sink with no room left.
         fun encodeSource(src: CodecQuicVarintPositionsSource, w: SceSink): CodecError? {
@@ -183,9 +183,6 @@ data class CodecQuicVarintPositions(
             val _l_inner = mutableListOf<Byte>()
             CodecRepeatElem.encodeSource(_e_inner, MutableListSink(_l_inner))?.let { return it }
             val _b_inner = _l_inner.toByteArray()
-            if (_b_inner.size > 0xFFFFFFFF) {
-                return CodecError.LengthOutOfRange
-            }
             val _d_inner_len = _b_inner.size.toUInt()
             if (_e_offset > 0x3FFFFFFFFFFFFFFFuL) {
                 return CodecError.VleWidthOverflow

@@ -25,11 +25,11 @@ typedef struct {
     const char  *final_state;
 } procedure_linear_result_t;
 
-static inline procedure_linear_result_t procedure_linear_execute(int32_t value) {
+static inline procedure_linear_result_t procedure_linear_execute(int32_t v_value) {
     /* Some L1 procedures (e.g. unconditional pipelines) ignore an input;
        silence -Wunused-parameter without losing the named slot in the
        public ABI. Emitting unconditionally keeps the template branch-free. */
-    (void)value;
+    (void)v_value;
     procedure_linear_state_t current = PROCEDURE_LINEAR_STATE_STAGE_A;
 
     /* L1 safety cap mirrors the cpp run_procedure() bound. */

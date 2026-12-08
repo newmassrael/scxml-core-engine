@@ -213,7 +213,6 @@ struct Wire {
         const uint32_t _d_kind = static_cast<uint32_t>(_t_body);
         ::SCE::Forge::CountingSink _k_inner;
         (void)::SCE::Generated::CodecRepeatElem::Wire::encode_source(_r_inner, _k_inner);
-        if (static_cast<std::uint64_t>(_k_inner.position()) > 0xFFFFFFFFull) return ::SCE::Forge::CodecError::LengthOutOfRange;
         const uint32_t _d_inner_len = static_cast<uint32_t>(_k_inner.position());
         if (static_cast<std::uint64_t>(source::offset(src)) > 0x3FFFFFFFFFFFFFFFull) return ::SCE::Forge::CodecError::VleWidthOverflow;
         if (auto _e = w.write_quic_varint_u64(static_cast<std::uint64_t>(source::offset(src))); _e) return _e;
@@ -413,11 +412,10 @@ struct CodecQuicVarintPositions {
         return _decoded;
     }
 
-    /// Worst-case encoded byte count for this codec — the upper bound
-    /// against which `VectorSink::new` reserves capacity in the
-    /// `encode_to_vec` facade, and the natural reserve hint for
-    /// caller-owned `SpanSink` allocations.
-    static constexpr std::size_t MAX_ENCODED_BYTES = 132;
+    /// The largest frame of this codec: no value encodes to more bytes.
+    /// What `encode_to_vec` reserves, and the size of a caller-owned
+    /// `SpanSink` that holds every frame.
+    static constexpr std::size_t MAX_ENCODED_BYTES = 142;
 
     /// Encode `self` into the caller-owned sink. Returns
     /// `CodecError::BufferOverflow` from a bounded sink when the

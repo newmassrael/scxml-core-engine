@@ -184,7 +184,7 @@ data class StaticHostNotifyCancelResult(
 interface StaticHostNotifySceHostNotifyCancelInvoker {
     /**
      * §scxml-6.4: begin `<invoke id="cancel">`. [token] names this start;
-     * a host that finishes later hands it back to `completeCancel` (or
+     * a host that finishes later hands it back to `completeInvokeCancel` (or
      * `completeHostInvoke`). Non-null completes the invocation now.
      */
     fun startCancel(request: StaticHostNotifyCancelRequest, token: Long): StaticHostNotifyCancelResult?
@@ -200,7 +200,7 @@ interface StaticHostNotifySceHostNotifyCancelInvoker {
 interface StaticHostNotifySceHostNotifyPermissionInvoker {
     /**
      * §scxml-6.4: begin `<invoke id="ask">`. [token] names this start;
-     * a host that finishes later hands it back to `completeAsk` (or
+     * a host that finishes later hands it back to `completeInvokeAsk` (or
      * `completeHostInvoke`). Non-null completes the invocation now.
      */
     fun startAsk(token: Long): StaticHostNotifyAskResult?
@@ -216,7 +216,7 @@ interface StaticHostNotifySceHostNotifyPermissionInvoker {
 interface StaticHostNotifySceHostNotifyPostInvoker {
     /**
      * §scxml-6.4: begin `<invoke id="far">`. [token] names this start;
-     * a host that finishes later hands it back to `completeFar` (or
+     * a host that finishes later hands it back to `completeInvokeFar` (or
      * `completeHostInvoke`). Non-null completes the invocation now.
      */
     fun startFar(request: StaticHostNotifyFarRequest, token: Long): StaticHostNotifyFarResult?
@@ -225,7 +225,7 @@ interface StaticHostNotifySceHostNotifyPostInvoker {
     fun cancelFar(token: Long)
     /**
      * §scxml-6.4: begin `<invoke id="post">`. [token] names this start;
-     * a host that finishes later hands it back to `completePost` (or
+     * a host that finishes later hands it back to `completeInvokePost` (or
      * `completeHostInvoke`). Non-null completes the invocation now.
      */
     fun startPost(request: StaticHostNotifyPostRequest, token: Long): StaticHostNotifyPostResult?
@@ -241,7 +241,7 @@ interface StaticHostNotifySceHostNotifyPostInvoker {
 interface StaticHostNotifySceHostNotifyRequestPermissionInvoker {
     /**
      * §scxml-6.4: begin `<invoke id="prompt">`. [token] names this start;
-     * a host that finishes later hands it back to `completePrompt` (or
+     * a host that finishes later hands it back to `completeInvokePrompt` (or
      * `completeHostInvoke`). Non-null completes the invocation now.
      */
     fun startPrompt(token: Long): StaticHostNotifyPromptResult?
@@ -642,18 +642,18 @@ class StaticHostNotifyStateMachine(
      * Complete `<invoke id="cancel">`'s start [token] with its record —
      * `completeHostInvoke` with the record's JSON, so a stale or unknown token is
      * refused the same way (`false`). An owner-thread operation; from another
-     * thread, [postCompleteCancel].
+     * thread, [postCompleteInvokeCancel].
      */
-    fun completeCancel(token: Long, result: StaticHostNotifyCancelResult): Boolean =
+    fun completeInvokeCancel(token: Long, result: StaticHostNotifyCancelResult): Boolean =
         completeHostInvoke("sce-host-notify-cancel", "cancel", token, result.wire())
 
     /**
-     * [completeCancel] from any thread: the completion is posted to this
+     * [completeInvokeCancel] from any thread: the completion is posted to this
      * machine's `inbox`, and its owner applies it with `completeHostInvoke` at
      * its next macrostep boundary, where the token is checked. `true` when the
      * inbox took it.
      */
-    fun postCompleteCancel(token: Long, result: StaticHostNotifyCancelResult): Boolean =
+    fun postCompleteInvokeCancel(token: Long, result: StaticHostNotifyCancelResult): Boolean =
         inbox.post(
             com.sce.runtime.InboxInput.HostInvokeEnding(
                 sessionId = null,
@@ -700,18 +700,18 @@ class StaticHostNotifyStateMachine(
      * Complete `<invoke id="ask">`'s start [token] with its record —
      * `completeHostInvoke` with the record's JSON, so a stale or unknown token is
      * refused the same way (`false`). An owner-thread operation; from another
-     * thread, [postCompleteAsk].
+     * thread, [postCompleteInvokeAsk].
      */
-    fun completeAsk(token: Long, result: StaticHostNotifyAskResult): Boolean =
+    fun completeInvokeAsk(token: Long, result: StaticHostNotifyAskResult): Boolean =
         completeHostInvoke("sce-host-notify-permission", "ask", token, result.wire())
 
     /**
-     * [completeAsk] from any thread: the completion is posted to this
+     * [completeInvokeAsk] from any thread: the completion is posted to this
      * machine's `inbox`, and its owner applies it with `completeHostInvoke` at
      * its next macrostep boundary, where the token is checked. `true` when the
      * inbox took it.
      */
-    fun postCompleteAsk(token: Long, result: StaticHostNotifyAskResult): Boolean =
+    fun postCompleteInvokeAsk(token: Long, result: StaticHostNotifyAskResult): Boolean =
         inbox.post(
             com.sce.runtime.InboxInput.HostInvokeEnding(
                 sessionId = null,
@@ -755,18 +755,18 @@ class StaticHostNotifyStateMachine(
      * Complete `<invoke id="far">`'s start [token] with its record —
      * `completeHostInvoke` with the record's JSON, so a stale or unknown token is
      * refused the same way (`false`). An owner-thread operation; from another
-     * thread, [postCompleteFar].
+     * thread, [postCompleteInvokeFar].
      */
-    fun completeFar(token: Long, result: StaticHostNotifyFarResult): Boolean =
+    fun completeInvokeFar(token: Long, result: StaticHostNotifyFarResult): Boolean =
         completeHostInvoke("sce-host-notify-post", "far", token, result.wire())
 
     /**
-     * [completeFar] from any thread: the completion is posted to this
+     * [completeInvokeFar] from any thread: the completion is posted to this
      * machine's `inbox`, and its owner applies it with `completeHostInvoke` at
      * its next macrostep boundary, where the token is checked. `true` when the
      * inbox took it.
      */
-    fun postCompleteFar(token: Long, result: StaticHostNotifyFarResult): Boolean =
+    fun postCompleteInvokeFar(token: Long, result: StaticHostNotifyFarResult): Boolean =
         inbox.post(
             com.sce.runtime.InboxInput.HostInvokeEnding(
                 sessionId = null,
@@ -782,18 +782,18 @@ class StaticHostNotifyStateMachine(
      * Complete `<invoke id="post">`'s start [token] with its record —
      * `completeHostInvoke` with the record's JSON, so a stale or unknown token is
      * refused the same way (`false`). An owner-thread operation; from another
-     * thread, [postCompletePost].
+     * thread, [postCompleteInvokePost].
      */
-    fun completePost(token: Long, result: StaticHostNotifyPostResult): Boolean =
+    fun completeInvokePost(token: Long, result: StaticHostNotifyPostResult): Boolean =
         completeHostInvoke("sce-host-notify-post", "post", token, result.wire())
 
     /**
-     * [completePost] from any thread: the completion is posted to this
+     * [completeInvokePost] from any thread: the completion is posted to this
      * machine's `inbox`, and its owner applies it with `completeHostInvoke` at
      * its next macrostep boundary, where the token is checked. `true` when the
      * inbox took it.
      */
-    fun postCompletePost(token: Long, result: StaticHostNotifyPostResult): Boolean =
+    fun postCompleteInvokePost(token: Long, result: StaticHostNotifyPostResult): Boolean =
         inbox.post(
             com.sce.runtime.InboxInput.HostInvokeEnding(
                 sessionId = null,
@@ -856,18 +856,18 @@ class StaticHostNotifyStateMachine(
      * Complete `<invoke id="prompt">`'s start [token] with its record —
      * `completeHostInvoke` with the record's JSON, so a stale or unknown token is
      * refused the same way (`false`). An owner-thread operation; from another
-     * thread, [postCompletePrompt].
+     * thread, [postCompleteInvokePrompt].
      */
-    fun completePrompt(token: Long, result: StaticHostNotifyPromptResult): Boolean =
+    fun completeInvokePrompt(token: Long, result: StaticHostNotifyPromptResult): Boolean =
         completeHostInvoke("sce-host-notify-request-permission", "prompt", token, result.wire())
 
     /**
-     * [completePrompt] from any thread: the completion is posted to this
+     * [completeInvokePrompt] from any thread: the completion is posted to this
      * machine's `inbox`, and its owner applies it with `completeHostInvoke` at
      * its next macrostep boundary, where the token is checked. `true` when the
      * inbox took it.
      */
-    fun postCompletePrompt(token: Long, result: StaticHostNotifyPromptResult): Boolean =
+    fun postCompleteInvokePrompt(token: Long, result: StaticHostNotifyPromptResult): Boolean =
         inbox.post(
             com.sce.runtime.InboxInput.HostInvokeEnding(
                 sessionId = null,

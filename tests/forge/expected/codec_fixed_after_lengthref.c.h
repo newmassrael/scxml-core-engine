@@ -16,7 +16,7 @@
 #include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 
 #define CODEC_FIXED_AFTER_LENGTHREF_MIN_BYTES 8
-#define CODEC_FIXED_AFTER_LENGTHREF_MAX_BYTES 1508
+#define CODEC_FIXED_AFTER_LENGTHREF_MAX_BYTES 1507
 
 typedef struct {
     uint8_t header;

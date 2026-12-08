@@ -18,7 +18,7 @@
 #include "codec_zenoh_push_body.h"
 
 #define CODEC_ZENOH_REPLY_MIN_BYTES 2
-#define CODEC_ZENOH_REPLY_MAX_BYTES 17179869224
+#define CODEC_ZENOH_REPLY_MAX_BYTES 1068
 
 typedef struct {
     uint8_t header;

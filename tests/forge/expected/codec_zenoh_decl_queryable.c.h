@@ -16,7 +16,7 @@
 #include "codec_zenoh_wireexpr.h"
 
 #define CODEC_ZENOH_DECL_QUERYABLE_MIN_BYTES 3
-#define CODEC_ZENOH_DECL_QUERYABLE_MAX_BYTES 163
+#define CODEC_ZENOH_DECL_QUERYABLE_MAX_BYTES 161
 
 /* The `z` group of codec_zenoh_decl_queryable_t where `Z` holds: the members present then
  * (docs/adr/0065 §6 R4). */

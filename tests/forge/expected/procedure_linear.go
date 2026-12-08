@@ -33,15 +33,15 @@ const (
 // ── Generated procedure policy ──────────────────────────────────
 
 type policy struct {
-	value	int32
+	vValue	int32
 	serviceHandler   forge.ServiceHandler
 	doneData         map[string]string
 	pendingEventData string
 }
 
-func newPolicy(handler forge.ServiceHandler, value int32) *policy {
+func newPolicy(handler forge.ServiceHandler, vValue int32) *policy {
 	return &policy{
-		value: value,
+		vValue: vValue,
 		serviceHandler: handler,
 		doneData:       make(map[string]string),
 	}
@@ -104,7 +104,7 @@ func (p *policy) ExecuteTransitionActions(source int, trIndex int) (int, bool) {
 // ── Convenience wrapper function ────────────────────────────────
 
 // Execute runs the procedure to completion.
-func Execute(handler forge.ServiceHandler, value int32) forge.ProcedureRunResult {
-	p := newPolicy(handler, value)
+func Execute(handler forge.ServiceHandler, vValue int32) forge.ProcedureRunResult {
+	p := newPolicy(handler, vValue)
 	return forge.RunProcedure(p)
 }

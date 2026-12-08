@@ -57,10 +57,10 @@ type BoxedServiceHandler = Box<dyn Fn(&ProcedureServiceRequest) -> ProcedureServ
 // other items dead from the test binary's perspective.
 #[allow(dead_code)]
 pub struct CrossfileProcedureFilter {
-    raw_sample: f64,
-    smoothed: f64,
+    v_raw_sample: f64,
+    v_smoothed: f64,
     // Imported kinds (cross-file composition)
-    pub smoother: FilterLowPass,
+    v_smoother: FilterLowPass,
     service_handler: Option<BoxedServiceHandler>,
     done_data: BTreeMap<String, String>,
     pending_event_data: String,
@@ -75,9 +75,9 @@ pub struct CrossfileProcedureFilter {
 impl CrossfileProcedureFilter {
     pub fn new() -> Self {
         Self {
-            raw_sample: 0.0,
-            smoothed: 0.0,
-            smoother: FilterLowPass::new(),
+            v_raw_sample: 0.0,
+            v_smoothed: 0.0,
+            v_smoother: FilterLowPass::new(),
             service_handler: None,
             done_data: BTreeMap::new(),
             pending_event_data: String::new(),
@@ -92,7 +92,13 @@ impl CrossfileProcedureFilter {
     }
 
     pub fn set_raw_sample(&mut self, value: f64) {
-        self.raw_sample = value;
+        self.v_raw_sample = value;
+    }
+
+    /// The `smoother` the document imports, which the procedure holds.
+    #[allow(non_snake_case)]
+    pub fn smoother(&mut self) -> &mut FilterLowPass {
+        &mut self.v_smoother
     }
 
     pub fn run_to_completion(&mut self) -> ProcedureRunResult {
@@ -156,7 +162,7 @@ impl ProcedurePolicy for CrossfileProcedureFilter {
         // run_procedure() loop re-pumps through process_transition.
         let _ = (source, tr_index);  // pacify unused-warning for empty bodies
         if source == State::Sample && tr_index == 0 {
-            self.smoothed = self.smoother.update(self.raw_sample);
+            self.v_smoothed = self.v_smoother.update(self.v_raw_sample);
         }
         None
     }
@@ -172,10 +178,10 @@ impl ProcedurePolicy for CrossfileProcedureFilter {
 #[allow(dead_code)]
 pub fn execute(
     handler: impl Fn(&ProcedureServiceRequest) -> ProcedureServiceResponse + 'static,
-    raw_sample: f64,
+    v_raw_sample: f64,
 ) -> ProcedureRunResult {
     let mut sm = CrossfileProcedureFilter::new();
     sm.set_service_handler(handler);
-    sm.set_raw_sample(raw_sample);
+    sm.set_raw_sample(v_raw_sample);
     sm.run_to_completion()
 }

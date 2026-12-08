@@ -54,12 +54,12 @@ static inline sce_forge_bytes_t crossfile_procedure_codec_mutate__frame_encode(c
 /* ── State struct (one instance per execute() call) ─────────────── */
 
 typedef struct {
-    uint8_t msg_id;
+    uint8_t v_msg_id;
     /* Imported kind members (cross-file composition).
        Each stateful import (codec/filter/observer/validator/procedure) is
        embedded by-value; the procedure dispatches method calls through
        `&_st->{member_name}` (see expr::lower_stateful_import_calls). */
-    codec_simple_frame_t frame_;
+    codec_simple_frame_t v_frame;
     /* Service handler (set by execute()) */
     sce_forge_procedure_service_handler_t service_handler;
     void *service_handler_user_data;
@@ -94,7 +94,7 @@ static inline crossfile_procedure_codec_mutate_event_t crossfile_procedure_codec
                 sce_forge_procedure_service_request_t _req = {0};
                 _req.service = "transport";
                 _req.has_payload = true;
-                _req.payload = crossfile_procedure_codec_mutate__frame_encode(&_st->frame_);
+                _req.payload = crossfile_procedure_codec_mutate__frame_encode(&_st->v_frame);
                 sce_forge_procedure_service_response_t _resp =
                     _st->service_handler(&_req, _st->service_handler_user_data);
                 _st->pending_event_data = _resp.data;
@@ -145,7 +145,7 @@ static inline sce_forge_procedure_raise_t crossfile_procedure_codec_mutate_execu
     sce_forge_procedure_raise_t _r = { false, 0 };
     if (_source == CROSSFILE_PROCEDURE_CODEC_MUTATE_STATE_START) {
         if (_tr_index == 0) {
-            _st->frame_.msg_id = _st->msg_id;
+            _st->v_frame.msg_id = _st->v_msg_id;
         }
     }
     return _r;
@@ -156,11 +156,11 @@ static inline sce_forge_procedure_raise_t crossfile_procedure_codec_mutate_execu
 static inline sce_forge_procedure_run_result_t crossfile_procedure_codec_mutate_execute(
     sce_forge_procedure_service_handler_t _handler,
     void *_handler_user_data,
-    uint8_t msg_id) {
+    uint8_t v_msg_id) {
     crossfile_procedure_codec_mutate_t _st = {0};
     _st.service_handler = _handler;
     _st.service_handler_user_data = _handler_user_data;
-    _st.msg_id = msg_id;
+    _st.v_msg_id = v_msg_id;
 
     crossfile_procedure_codec_mutate_state_t _current = CROSSFILE_PROCEDURE_CODEC_MUTATE_STATE_START;
     crossfile_procedure_codec_mutate_event_t _event = crossfile_procedure_codec_mutate_execute_entry_actions(&_st, _current);

@@ -18,7 +18,7 @@
 #include "codec_zenoh_interest_body.h"
 
 #define CODEC_ZENOH_INTEREST_MIN_BYTES 1
-#define CODEC_ZENOH_INTEREST_MAX_BYTES 17179934784
+#define CODEC_ZENOH_INTEREST_MAX_BYTES 1221
 
 /* The arms of the `header_current_or_future` group of codec_zenoh_interest_t (docs/adr/0065 §6 R4). */
 typedef enum {

@@ -30,14 +30,14 @@ enum class Event {
 // ── Generated procedure state machine ───────────────────────────
 
 class CrossfileProcedureFilter : ProcedureStateMachine<State, Event>() {
-    private var rawSample: Double = 0.0
-    private var smoothed: Double = 0.0
+    private var vRawSample: Double = 0.0
+    private var vSmoothed: Double = 0.0
 
     // Imported kinds (cross-file composition)
-    private val smoother: FilterLowPass = FilterLowPass()
+    private val vSmoother: FilterLowPass = FilterLowPass()
 
     fun setRawSample(value: Double) {
-        this.rawSample = value
+        this.vRawSample = value
     }
 
     override val noneEvent = Event.NONE
@@ -79,7 +79,7 @@ class CrossfileProcedureFilter : ProcedureStateMachine<State, Event>() {
     override fun executeTransitionActions(source: State, trIndex: Int): Event? {
         if (source == State.Sample) {
             if (trIndex == 0) {
-                smoothed = smoother.update(rawSample)
+                vSmoothed = this.vSmoother.update(vRawSample)
             }
         }
         return null

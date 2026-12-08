@@ -31,10 +31,10 @@ enum class Event {
 // ── Generated procedure state machine ───────────────────────────
 
 class ProcedureLinear : ProcedureStateMachine<State, Event>() {
-    private var value: Int = 0
+    private var vValue: Int = 0
 
     fun setValue(value: Int) {
-        this.value = value
+        this.vValue = value
     }
 
     override val noneEvent = Event.NONE

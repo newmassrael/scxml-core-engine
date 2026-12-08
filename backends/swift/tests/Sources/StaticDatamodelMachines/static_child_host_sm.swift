@@ -135,7 +135,7 @@ public final class RecordingStaticChildHostActions: StaticChildHostActions {
     }
 
     public func actionsForWorker() -> any StaticChildHostSceSynthInvokeWorkerActions {
-        calls.append(.actionsForWorker)
+        self.calls.append(.actionsForWorker)
         return actionsForWorkerSource()
     }
 }

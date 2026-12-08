@@ -126,11 +126,11 @@ public final class RecordingStaticChildHostSceSynthInvokeWorkerActions: StaticCh
     }
 
     public func finished(_ steps: UInt32) {
-        calls.append(.finished(steps))
+        self.calls.append(.finished(steps))
     }
 
     public func started() {
-        calls.append(.started)
+        self.calls.append(.started)
     }
 }
 

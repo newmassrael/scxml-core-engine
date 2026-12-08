@@ -121,7 +121,7 @@ public final class RecordingStaticInvokeEndingOrderActions: StaticInvokeEndingOr
     }
 
     public func beforeQuestion() {
-        calls.append(.beforeQuestion)
+        self.calls.append(.beforeQuestion)
     }
 }
 

@@ -51,22 +51,22 @@ class RecordingStaticHostCallActions : StaticHostCallActions {
         data class ShowDue(val day: Int?, val urgent: Boolean?) : Call
     }
 
-    private val recorded = mutableListOf<Call>()
+    private val sceRecorded = mutableListOf<Call>()
 
     /** Every call so far, oldest first. */
     val calls: List<Call>
-        get() = recorded.toList()
+        get() = sceRecorded.toList()
 
     /** Forget the calls recorded so far. */
     fun clear() {
-        recorded.clear()
+        sceRecorded.clear()
     }
 
     override fun showAttempts(count: UInt, exhausted: Boolean) {
-        recorded += Call.ShowAttempts(count, exhausted)
+        sceRecorded += Call.ShowAttempts(count, exhausted)
     }
     override fun showDue(day: Int?, urgent: Boolean?) {
-        recorded += Call.ShowDue(day, urgent)
+        sceRecorded += Call.ShowDue(day, urgent)
     }
 }
 
@@ -83,18 +83,18 @@ private class TracedStaticHostCallActions(
 ) : StaticHostCallActions {
 
     override fun showAttempts(count: UInt, exhausted: Boolean) {
-        val arguments = LinkedHashMap<String, Any?>()
-        arguments["count"] = SavedValues.of(count)
-        arguments["exhausted"] = SavedValues.of(exhausted)
-        sceTell("showAttempts", Json.write(arguments))
+        val sceArguments = LinkedHashMap<String, Any?>()
+        sceArguments["count"] = SavedValues.of(count)
+        sceArguments["exhausted"] = SavedValues.of(exhausted)
+        sceTell("showAttempts", Json.write(sceArguments))
         sceHost.showAttempts(count, exhausted)
     }
 
     override fun showDue(day: Int?, urgent: Boolean?) {
-        val arguments = LinkedHashMap<String, Any?>()
-        arguments["day"] = SavedValues.optional(day) { SavedValues.of(it) }
-        arguments["urgent"] = SavedValues.optional(urgent) { SavedValues.of(it) }
-        sceTell("showDue", Json.write(arguments))
+        val sceArguments = LinkedHashMap<String, Any?>()
+        sceArguments["day"] = SavedValues.optional(day) { SavedValues.of(it) }
+        sceArguments["urgent"] = SavedValues.optional(urgent) { SavedValues.of(it) }
+        sceTell("showDue", Json.write(sceArguments))
         sceHost.showDue(day, urgent)
     }
 

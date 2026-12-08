@@ -17,7 +17,7 @@
 #include "codec_chain_has_tagged_entry.h"
 
 #define CODEC_CHAIN_HAS_TAGGED_MIN_BYTES 5
-#define CODEC_CHAIN_HAS_TAGGED_MAX_BYTES 14
+#define CODEC_CHAIN_HAS_TAGGED_MAX_BYTES 13
 
 typedef struct {
     uint8_t header;

@@ -17,7 +17,7 @@
 #include "codec_zenoh_ext_entry.h"
 
 #define CODEC_ZENOH_EXT_ENVELOPE_MIN_BYTES 1
-#define CODEC_ZENOH_EXT_ENVELOPE_MAX_BYTES 34359738441
+#define CODEC_ZENOH_EXT_ENVELOPE_MAX_BYTES 2129
 
 typedef struct {
     uint8_t header_flags;

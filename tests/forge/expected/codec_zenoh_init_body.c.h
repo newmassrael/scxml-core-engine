@@ -16,7 +16,7 @@
 #include "sce/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
 
 #define CODEC_ZENOH_INIT_BODY_MIN_BYTES 6
-#define CODEC_ZENOH_INIT_BODY_MAX_BYTES 159
+#define CODEC_ZENOH_INIT_BODY_MAX_BYTES 158
 
 #ifndef SCE_OPTIONAL_BYTES_128
 #define SCE_OPTIONAL_BYTES_128

@@ -125,7 +125,7 @@ public final class RecordingStaticLeaseActions: StaticLeaseActions {
     }
 
     public func hear() {
-        calls.append(.hear)
+        self.calls.append(.hear)
     }
 
     /// The value the machine reads as the input `heard_ms` from the next turn on.

@@ -425,20 +425,20 @@ type tracedStaticHostCallActions struct {
 	tell func(name, arguments string)
 }
 
-func (a *tracedStaticHostCallActions) ShowAttempts(count uint32, exhausted bool) {
-	arguments := sce.NewJSONObject()
-	arguments.Set("count", sce.SavedWriteUint32(count))
-	arguments.Set("exhausted", sce.SavedWriteBool(exhausted))
-	a.tell("showAttempts", sce.WriteJSON(arguments))
-	a.host.ShowAttempts(count, exhausted)
+func (sceTraced *tracedStaticHostCallActions) ShowAttempts(count uint32, exhausted bool) {
+	sceArguments := sce.NewJSONObject()
+	sceArguments.Set("count", sce.SavedWriteUint32(count))
+	sceArguments.Set("exhausted", sce.SavedWriteBool(exhausted))
+	sceTraced.tell("showAttempts", sce.WriteJSON(sceArguments))
+	sceTraced.host.ShowAttempts(count, exhausted)
 }
 
-func (a *tracedStaticHostCallActions) ShowDue(day optional.Of[int32], urgent optional.Of[bool]) {
-	arguments := sce.NewJSONObject()
-	arguments.Set("day", optional.Wire(day, sce.SavedWriteInt32))
-	arguments.Set("urgent", optional.Wire(urgent, sce.SavedWriteBool))
-	a.tell("showDue", sce.WriteJSON(arguments))
-	a.host.ShowDue(day, urgent)
+func (sceTraced *tracedStaticHostCallActions) ShowDue(day optional.Of[int32], urgent optional.Of[bool]) {
+	sceArguments := sce.NewJSONObject()
+	sceArguments.Set("day", optional.Wire(day, sce.SavedWriteInt32))
+	sceArguments.Set("urgent", optional.Wire(urgent, sce.SavedWriteBool))
+	sceTraced.tell("showDue", sce.WriteJSON(sceArguments))
+	sceTraced.host.ShowDue(day, urgent)
 }
 
 // TellTraceCalls has the machine tell tell each act it hands its host from now

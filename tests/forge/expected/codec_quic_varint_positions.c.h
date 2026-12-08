@@ -19,7 +19,7 @@
 #include "codec_variant_session_close.h"
 
 #define CODEC_QUIC_VARINT_POSITIONS_MIN_BYTES 0
-#define CODEC_QUIC_VARINT_POSITIONS_MAX_BYTES 132
+#define CODEC_QUIC_VARINT_POSITIONS_MAX_BYTES 142
 
 /* RFC §synth-5-B variant primitive: tagged-union body for the codec's
  * tag-field suffix. `kind` discriminates the active arm; `default_tag`
@@ -378,9 +378,6 @@ static inline sce_forge_codec_status_t codec_quic_varint_positions_encode_source
     const uint32_t _d_kind = (uint32_t)_t_body;
     sce_forge_writer_t _k_inner = sce_forge_writer_init_counting();
     SCE_FORGE_TRY_WRITE(codec_repeat_elem_encode_source(_e_inner.table, _e_inner.ctx, &_k_inner));
-    if (!sce_forge_length_within_bound((size_t)(sce_forge_writer_position(&_k_inner)), 4294967295)) {
-        return SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE;
-    }
     const uint32_t _d_inner_len = (uint32_t)(sce_forge_writer_position(&_k_inner));
     if (_e_offset > 0x3FFFFFFFFFFFFFFFull) {
         return SCE_FORGE_CODEC_VLE_WIDTH_OVERFLOW;

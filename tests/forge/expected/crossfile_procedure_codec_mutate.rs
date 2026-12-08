@@ -62,9 +62,9 @@ type BoxedServiceHandler = Box<dyn Fn(&ProcedureServiceRequest) -> ProcedureServ
 // other items dead from the test binary's perspective.
 #[allow(dead_code)]
 pub struct CrossfileProcedureCodecMutate {
-    msg_id: u8,
+    v_msg_id: u8,
     // Imported kinds (cross-file composition)
-    pub frame: CodecSimpleFrame,
+    v_frame: CodecSimpleFrame,
     service_handler: Option<BoxedServiceHandler>,
     done_data: BTreeMap<String, String>,
     pending_event_data: String,
@@ -79,8 +79,8 @@ pub struct CrossfileProcedureCodecMutate {
 impl CrossfileProcedureCodecMutate {
     pub fn new() -> Self {
         Self {
-            msg_id: 0,
-            frame: CodecSimpleFrame::new(),
+            v_msg_id: 0,
+            v_frame: CodecSimpleFrame::new(),
             service_handler: None,
             done_data: BTreeMap::new(),
             pending_event_data: String::new(),
@@ -95,7 +95,13 @@ impl CrossfileProcedureCodecMutate {
     }
 
     pub fn set_msg_id(&mut self, value: u8) {
-        self.msg_id = value;
+        self.v_msg_id = value;
+    }
+
+    /// The `frame` the document imports, which the procedure holds.
+    #[allow(non_snake_case)]
+    pub fn frame(&mut self) -> &mut CodecSimpleFrame {
+        &mut self.v_frame
     }
 
     pub fn run_to_completion(&mut self) -> ProcedureRunResult {
@@ -147,7 +153,7 @@ impl ProcedurePolicy for CrossfileProcedureCodecMutate {
                     service: "transport".to_string(),
                     subfunc: None,
                     addr: None,
-                    payload: Some(self.frame.encode_to_vec()),
+                    payload: Some(self.v_frame.encode_to_vec()),
                 };
                 let resp = handler(&req);
                 let event = if resp.success { Event::Ok } else { Event::Fail };
@@ -182,7 +188,7 @@ impl ProcedurePolicy for CrossfileProcedureCodecMutate {
         // run_procedure() loop re-pumps through process_transition.
         let _ = (source, tr_index);  // pacify unused-warning for empty bodies
         if source == State::Start && tr_index == 0 {
-            self.frame.msg_id = self.msg_id;
+            self.v_frame.msg_id = self.v_msg_id;
         }
         None
     }
@@ -198,10 +204,10 @@ impl ProcedurePolicy for CrossfileProcedureCodecMutate {
 #[allow(dead_code)]
 pub fn execute(
     handler: impl Fn(&ProcedureServiceRequest) -> ProcedureServiceResponse + 'static,
-    msg_id: u8,
+    v_msg_id: u8,
 ) -> ProcedureRunResult {
     let mut sm = CrossfileProcedureCodecMutate::new();
     sm.set_service_handler(handler);
-    sm.set_msg_id(msg_id);
+    sm.set_msg_id(v_msg_id);
     sm.run_to_completion()
 }

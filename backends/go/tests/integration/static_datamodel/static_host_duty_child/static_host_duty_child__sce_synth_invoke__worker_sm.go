@@ -375,18 +375,18 @@ type tracedStaticHostDutyChildSceSynthInvokeWorkerActions struct {
 	tell func(name, arguments string)
 }
 
-func (a *tracedStaticHostDutyChildSceSynthInvokeWorkerActions) Realization() sce.ActionRealization {
-	return a.host.Realization()
+func (sceTraced *tracedStaticHostDutyChildSceSynthInvokeWorkerActions) Realization() sce.ActionRealization {
+	return sceTraced.host.Realization()
 }
 
-func (a *tracedStaticHostDutyChildSceSynthInvokeWorkerActions) BeginWork() {
-	a.tell("begin_work", "")
-	a.host.BeginWork()
+func (sceTraced *tracedStaticHostDutyChildSceSynthInvokeWorkerActions) BeginWork() {
+	sceTraced.tell("begin_work", "")
+	sceTraced.host.BeginWork()
 }
 
-func (a *tracedStaticHostDutyChildSceSynthInvokeWorkerActions) EndWork() {
-	a.tell("end_work", "")
-	a.host.EndWork()
+func (sceTraced *tracedStaticHostDutyChildSceSynthInvokeWorkerActions) EndWork() {
+	sceTraced.tell("end_work", "")
+	sceTraced.host.EndWork()
 }
 
 // TellTraceCalls has the machine tell tell each act it hands its host from now

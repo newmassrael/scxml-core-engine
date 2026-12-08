@@ -22,10 +22,10 @@ struct ValidationResult {
 struct CrossfileValidatorFilter {
 
     // Imported kinds (cross-file composition)
-    ::SCE::Generated::FilterLowPass::FilterLowPass smoother_{};
+    ::SCE::Generated::FilterLowPass::FilterLowPass v_smoother{};
 
     ValidationResult validate(double rawSample, double threshold) {
-        if (!(smoother_.update(rawSample) < threshold))
+        if (!(this->v_smoother.update(rawSample) < threshold))
             return {false, "plausibility_failed"};
         return {true, ""};
     }

@@ -288,7 +288,7 @@ func (s *CodecOriginEnvelope) Encode(w codec.SceSink) error {
 // Callers targeting zero-alloc hot paths should call Encode directly
 // against a caller-owned sink (e.g. BoundedSink over a stack buffer).
 func (s *CodecOriginEnvelope) EncodeToBytes() []byte {
-	_dst := make([]byte, 0, 105)
+	_dst := make([]byte, 0, 104)
 	_ = s.Encode(codec.NewBytesSink(&_dst))
 	return _dst
 }

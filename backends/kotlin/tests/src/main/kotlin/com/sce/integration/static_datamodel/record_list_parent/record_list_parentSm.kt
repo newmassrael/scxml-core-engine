@@ -295,11 +295,13 @@ class RecordListParentStateMachine(
         RecordListParentEvent.RecordList.Edit,
         RecordListParentEvent.RecordList.Join,
         RecordListParentEvent.RecordList.Pending,
+        RecordListParentEvent.RecordList.Refused,
         RecordListParentEvent.RecordList.Register,
         RecordListParentEvent.RecordList.Retire,
         RecordListParentEvent.RecordList.Role,
         RecordListParentEvent.RecordList.Room,
         RecordListParentEvent.RecordList.Value,
+        RecordListParentEvent.RecordList.Verdict,
         RecordListParentEvent.RecordList.Withdraw,
     )
 

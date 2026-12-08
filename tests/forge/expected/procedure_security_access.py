@@ -64,21 +64,21 @@ class ProcedureSecurityAccess(ProcedureStateMachine):
 
     def __init__(self) -> None:
         super().__init__()
-        self._ecu_addr: int = 0
-        self._seed: bytes = b""
-        self._max_retries: int = 3
-        self._retry_count: int = 0
+        self.v_ecu_addr: int = 0
+        self.v_seed: bytes = b""
+        self.v_max_retries: int = 3
+        self.v_retry_count: int = 0
         # <sce:helper> DI closures — initialise to fail-fast sentinels
         # produced by _unset_helper_raiser (module-level factory above) that
         # raise RuntimeError with the helper name + setter name baked in.
         # Matches the Rust / C++ / Go / Kotlin fail-fast rationale.
-        self._compute_key: Callable[[bytes], bytes] = _unset_helper_raiser("computeKey", "set_compute_key")
+        self.v_compute_key: Callable[[bytes], bytes] = _unset_helper_raiser("computeKey", "set_compute_key")
 
     def set_compute_key(self, fn: Callable[[bytes], bytes]) -> None:
-        self._compute_key = fn
+        self.v_compute_key = fn
 
     def set_ecu_addr(self, value: int) -> None:
-        self._ecu_addr = value
+        self.v_ecu_addr = value
 
     def _none_event(self) -> int:
         return Event.NONE
@@ -103,7 +103,7 @@ class ProcedureSecurityAccess(ProcedureStateMachine):
             if self._service_handler is not None:
                 req = ProcedureServiceRequest(
                     service="TesterPresent",
-                    addr=str(self._ecu_addr),
+                    addr=str(self.v_ecu_addr),
                 )
                 resp = self._service_handler(req)
                 event = Event.Ok if resp.success else Event.Fail
@@ -122,7 +122,7 @@ class ProcedureSecurityAccess(ProcedureStateMachine):
                 req = ProcedureServiceRequest(
                     service="SecurityAccess",
                     subfunc="0x02",
-                    payload=self._compute_key(self._seed),
+                    payload=self.v_compute_key(self.v_seed),
                 )
                 resp = self._service_handler(req)
                 event = Event.Ok if resp.success else Event.Fail
@@ -153,10 +153,10 @@ class ProcedureSecurityAccess(ProcedureStateMachine):
                 return (State.Retry, 1, False)
         if state == State.Retry:
             if event == Event.NONE:
-                if self._retry_count < self._max_retries:
+                if self.v_retry_count < self.v_max_retries:
                     return (State.RequestSeed, 0, True)
             if event == Event.NONE:
-                if self._retry_count >= self._max_retries:
+                if self.v_retry_count >= self.v_max_retries:
                     return (State.Error, 1, False)
         return None
 
@@ -172,10 +172,10 @@ class ProcedureSecurityAccess(ProcedureStateMachine):
                 _scope_tmp = self._pending_event_data.encode()
                 if len(_scope_tmp) > 64:
                     return Event.ErrorExecution
-                self._seed = _scope_tmp
+                self.v_seed = _scope_tmp
         if source == State.Retry:
             if tr_index == 0:
-                self._retry_count = self._retry_count + 1
+                self.v_retry_count = self.v_retry_count + 1
         return None
 
 

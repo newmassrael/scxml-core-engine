@@ -530,9 +530,9 @@ type tracedStaticInvokeEndingOrderActions struct {
 	tell func(name, arguments string)
 }
 
-func (a *tracedStaticInvokeEndingOrderActions) BeforeQuestion() {
-	a.tell("beforeQuestion", "")
-	a.host.BeforeQuestion()
+func (sceTraced *tracedStaticInvokeEndingOrderActions) BeforeQuestion() {
+	sceTraced.tell("beforeQuestion", "")
+	sceTraced.host.BeforeQuestion()
 }
 
 // TellTraceCalls has the machine tell tell each act it hands its host from now

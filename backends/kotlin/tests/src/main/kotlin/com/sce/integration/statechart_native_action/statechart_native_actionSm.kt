@@ -74,28 +74,28 @@ class RecordingStatechartNativeActionActions : StatechartNativeActionActions {
         data object ResetSlot : Call
     }
 
-    private val recorded = mutableListOf<Call>()
+    private val sceRecorded = mutableListOf<Call>()
 
     /** Every call so far, oldest first. */
     val calls: List<Call>
-        get() = recorded.toList()
+        get() = sceRecorded.toList()
 
     /** Forget the calls recorded so far. */
     fun clear() {
-        recorded.clear()
+        sceRecorded.clear()
     }
 
     override fun appendFragmentPayload(payload: ByteArray, offset: UInt) {
-        recorded += Call.AppendFragmentPayload(payload.toList(), offset)
+        sceRecorded += Call.AppendFragmentPayload(payload.toList(), offset)
     }
     override fun onAssemblingExit() {
-        recorded += Call.OnAssemblingExit
+        sceRecorded += Call.OnAssemblingExit
     }
     override fun onIdleEntry() {
-        recorded += Call.OnIdleEntry
+        sceRecorded += Call.OnIdleEntry
     }
     override fun resetSlot() {
-        recorded += Call.ResetSlot
+        sceRecorded += Call.ResetSlot
     }
 }
 
@@ -112,10 +112,10 @@ private class TracedStatechartNativeActionActions(
 ) : StatechartNativeActionActions {
 
     override fun appendFragmentPayload(payload: ByteArray, offset: UInt) {
-        val arguments = LinkedHashMap<String, Any?>()
-        arguments["payload"] = SavedValues.of(payload)
-        arguments["offset"] = SavedValues.of(offset)
-        sceTell("append_fragment_payload", Json.write(arguments))
+        val sceArguments = LinkedHashMap<String, Any?>()
+        sceArguments["payload"] = SavedValues.of(payload)
+        sceArguments["offset"] = SavedValues.of(offset)
+        sceTell("append_fragment_payload", Json.write(sceArguments))
         sceHost.appendFragmentPayload(payload, offset)
     }
 

@@ -39,12 +39,12 @@ public final class ProcedureLinear: ProcedureStateMachine {
     public var doneData: [String: String] = [:]
     public var pendingEventData = ""
 
-    private var value: Int32 = 0
+    private var vValue: Int32 = 0
 
     public init() {}
 
     public func setValue(_ value: Int32) {
-        self.value = value
+        self.vValue = value
     }
 
     public func initialState() -> State { .stageA }
@@ -91,11 +91,11 @@ public final class ProcedureLinear: ProcedureStateMachine {
     /// Runs a procedure over `serviceHandler` with the helpers and the inputs it names.
     public static func execute(
         _ serviceHandler: @escaping ProcedureServiceHandler,
-        _ value: Int32
+        _ vValue: Int32
     ) -> ProcedureRunResult {
         let sceMachine = ProcedureLinear()
         sceMachine.serviceHandler = serviceHandler
-        sceMachine.setValue(value)
+        sceMachine.setValue(vValue)
         return sceMachine.runToCompletion()
     }
 }

@@ -132,6 +132,14 @@ class StaticPayloadEnumUnimportedStateMachine(
         bindRootSessionId(sessionId)
     }
 
+    // docs/adr/0156, D17: the events whose data the document's model gives a
+    // type, whose delivery's data a run trace says.
+    private val sceTracedDataEvents: Set<StaticPayloadEnumUnimportedEvent> = setOf(
+        StaticPayloadEnumUnimportedEvent.RecordList.Refused,
+    )
+
+    override fun tracesEventData(event: StaticPayloadEnumUnimportedEvent): Boolean = event in sceTracedDataEvents
+
     // ── SCE Accepted Subset §2.15: the datamodel="sce-static" variables ─────
     /** W3C SCXML 5.2: the `last` datamodel variable, published (`sce:direction="out"`). */
     private var vLast: StaticPayloadEnumUnimportedWhyEnum? = null

@@ -44,10 +44,10 @@ class ProcedureLinear(ProcedureStateMachine):
 
     def __init__(self) -> None:
         super().__init__()
-        self._value: int = 0
+        self.v_value: int = 0
 
     def set_value(self, value: int) -> None:
-        self._value = value
+        self.v_value = value
 
     def _none_event(self) -> int:
         return Event.NONE

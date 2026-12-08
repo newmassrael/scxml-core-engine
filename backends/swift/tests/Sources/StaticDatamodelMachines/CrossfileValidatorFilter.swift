@@ -16,12 +16,12 @@
 import SceForgeRuntime
 
 public final class CrossfileValidatorFilter {
-    private let smoother = FilterLowPass()
+    private let vSmoother = FilterLowPass()
 
     public init() {}
 
     public func validate(_ rawSample: Double, _ threshold: Double) -> SceForgeRuntime.ValidationResult {
-        if !(smoother.update(rawSample) < threshold) {
+        if !(self.vSmoother.update(rawSample) < threshold) {
             return SceForgeRuntime.ValidationResult(valid: false, reason: "plausibility_failed")
         }
         return SceForgeRuntime.ValidationResult(valid: true, reason: "")

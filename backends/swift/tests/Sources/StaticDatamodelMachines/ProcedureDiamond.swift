@@ -41,17 +41,17 @@ public final class ProcedureDiamond: ProcedureStateMachine {
     public var doneData: [String: String] = [:]
     public var pendingEventData = ""
 
-    private var sensorValue: UInt16 = 0
-    private var mode: String = ""
+    private var vSensorValue: UInt16 = 0
+    private var vMode: String = ""
 
     public init() {}
 
     public func setSensorValue(_ value: UInt16) {
-        self.sensorValue = value
+        self.vSensorValue = value
     }
 
     public func setMode(_ value: String) {
-        self.mode = value
+        self.vMode = value
     }
 
     public func initialState() -> State { .classify }
@@ -75,12 +75,12 @@ public final class ProcedureDiamond: ProcedureStateMachine {
     public func processTransition(_ state: State, _ event: Event) -> ProcedureTransition<State>? {
         if state == .classify {
             if event == .noEvent {
-                if sensorValue > 1000 {
+                if vSensorValue > 1000 {
                     return ProcedureTransition(target: .highPath, index: 0, hasAssigns: false)
                 }
             }
             if event == .noEvent {
-                if sensorValue > 500 {
+                if vSensorValue > 500 {
                     return ProcedureTransition(target: .midPath, index: 1, hasAssigns: false)
                 }
             }
@@ -90,7 +90,7 @@ public final class ProcedureDiamond: ProcedureStateMachine {
         }
         if state == .highPath {
             if event == .noEvent {
-                if mode.utf8.elementsEqual("strict".utf8) {
+                if vMode.utf8.elementsEqual("strict".utf8) {
                     return ProcedureTransition(target: .reject, index: 0, hasAssigns: false)
                 }
             }
@@ -120,13 +120,13 @@ public final class ProcedureDiamond: ProcedureStateMachine {
     /// Runs a procedure over `serviceHandler` with the helpers and the inputs it names.
     public static func execute(
         _ serviceHandler: @escaping ProcedureServiceHandler,
-        _ sensorValue: UInt16,
-        _ mode: String
+        _ vSensorValue: UInt16,
+        _ vMode: String
     ) -> ProcedureRunResult {
         let sceMachine = ProcedureDiamond()
         sceMachine.serviceHandler = serviceHandler
-        sceMachine.setSensorValue(sensorValue)
-        sceMachine.setMode(mode)
+        sceMachine.setSensorValue(vSensorValue)
+        sceMachine.setMode(vMode)
         return sceMachine.runToCompletion()
     }
 }

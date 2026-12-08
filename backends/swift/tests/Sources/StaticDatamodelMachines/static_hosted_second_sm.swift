@@ -117,7 +117,7 @@ public final class RecordingStaticHostedSecondActions: StaticHostedSecondActions
     }
 
     public func secondRan() {
-        calls.append(.secondRan)
+        self.calls.append(.secondRan)
     }
 }
 

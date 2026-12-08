@@ -18,7 +18,7 @@
 #include "codec_zenoh_declaration.h"
 
 #define CODEC_ZENOH_DECLARE_MIN_BYTES 1
-#define CODEC_ZENOH_DECLARE_MAX_BYTES 17179934797
+#define CODEC_ZENOH_DECLARE_MAX_BYTES 1232
 
 typedef struct {
     uint8_t header;

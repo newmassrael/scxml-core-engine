@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 28cf5c1d955a78f612847d5ed3952da98fb9a91251124e70e491cb2ea67fd320
+// source-hash: 3234476c09714082edf443c92dca13ff27712ba664455eb13641cbf030bfd68b
 // source: codec_encoded_length_checked.scxml
-// SCE-MAP: codec_encoded_length_checked.scxml:15 :: _forge_body
+// SCE-MAP: codec_encoded_length_checked.scxml:17 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="codec")
 // Runtime: none
@@ -24,7 +24,7 @@ public protocol CodecEncodedLengthCheckedSource {
 public struct CodecEncodedLengthChecked: Equatable, Sendable, CodecEncodedLengthCheckedSource {
     /// The fewest bytes a frame can have: its frame is read field by field, and a variable-length
     /// integer or a field of bytes may take more.
-    public static let frameLength = 2 + CodecLengthShared.frameLength
+    public static let frameLength = 1 + CodecLengthShared.frameLength
 
     /// The value presents `inner` as a value of its own codec.
     public typealias Inner_Source = CodecLengthShared
@@ -49,7 +49,7 @@ public struct CodecEncodedLengthChecked: Equatable, Sendable, CodecEncodedLength
     /// and is refused like any other count past the end, and is no trap.
     public static func decode(_ cursor: inout SceCursor) throws(CodecError) -> CodecEncodedLengthChecked {
         var reader = cursor
-        let inner_size = try reader.readInteger(UInt16.self, .big)
+        let inner_size = try reader.readInteger(UInt8.self, .big)
         let inner_inner_length = Int(clamping: inner_size)
         var inner_inner = SceCursor(Array(try reader.peekSlice(inner_inner_length)))
         let inner = try CodecLengthShared.decode(&inner_inner)
@@ -68,8 +68,8 @@ public struct CodecEncodedLengthChecked: Equatable, Sendable, CodecEncodedLength
         var inner_piece = BytesSink()
         try CodecLengthShared.encodeSource(source.inner, into: &inner_piece)
         let inner_bytes = inner_piece.bytes
-        if inner_bytes.count > 0xFFFF { throw CodecError.lengthOutOfRange }
-        let inner_size_derived: UInt16 = UInt16(inner_bytes.count)
+        if inner_bytes.count > 0xFF { throw CodecError.lengthOutOfRange }
+        let inner_size_derived: UInt8 = UInt8(inner_bytes.count)
         var frame: [UInt8] = []
         appendInteger(inner_size_derived, to: &frame, .big)
         frame += inner_bytes

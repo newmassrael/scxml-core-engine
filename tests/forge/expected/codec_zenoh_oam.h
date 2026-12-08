@@ -398,8 +398,8 @@ struct CodecZenohOam {
     }
 
     /// Heap-backed convenience facade. It reserves nothing, since the
-    /// largest frame passes `u32` (docs/adr/0077 §7), and delegates to
-    /// `encode` over a `VectorSink`. Returns the
+    /// codec has no largest frame or one past `u32` (docs/adr/0077 §7), and
+    /// delegates to `encode` over a `VectorSink`. Returns the
     /// freshly-encoded byte vector. Callers targeting zero-alloc hot
     /// paths should call `encode` directly against a caller-owned sink.
     [[nodiscard]] std::vector<std::uint8_t> encode_to_vec() const {

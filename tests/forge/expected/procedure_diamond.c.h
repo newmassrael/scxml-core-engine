@@ -27,26 +27,26 @@ typedef struct {
     const char  *final_state;
 } procedure_diamond_result_t;
 
-static inline procedure_diamond_result_t procedure_diamond_execute(uint16_t sensor_value, const char *mode) {
+static inline procedure_diamond_result_t procedure_diamond_execute(uint16_t v_sensor_value, const char *v_mode) {
     /* Some L1 procedures (e.g. unconditional pipelines) ignore an input;
        silence -Wunused-parameter without losing the named slot in the
        public ABI. Emitting unconditionally keeps the template branch-free. */
-    (void)sensor_value;
+    (void)v_sensor_value;
     /* Some L1 procedures (e.g. unconditional pipelines) ignore an input;
        silence -Wunused-parameter without losing the named slot in the
        public ABI. Emitting unconditionally keeps the template branch-free. */
-    (void)mode;
+    (void)v_mode;
     procedure_diamond_state_t current = PROCEDURE_DIAMOND_STATE_CLASSIFY;
 
     /* L1 safety cap mirrors the cpp run_procedure() bound. */
     for (int _iter = 0; _iter < 1000; ++_iter) {
         switch (current) {
             case PROCEDURE_DIAMOND_STATE_CLASSIFY:
-                if (sensor_value > 1000) { current = PROCEDURE_DIAMOND_STATE_HIGH_PATH; break; }
-                if (sensor_value > 500) { current = PROCEDURE_DIAMOND_STATE_MID_PATH; break; }
+                if (v_sensor_value > 1000) { current = PROCEDURE_DIAMOND_STATE_HIGH_PATH; break; }
+                if (v_sensor_value > 500) { current = PROCEDURE_DIAMOND_STATE_MID_PATH; break; }
                 current = PROCEDURE_DIAMOND_STATE_LOW_PATH; break;
             case PROCEDURE_DIAMOND_STATE_HIGH_PATH:
-                if (sce_text_compare(mode, "strict") == 0) { current = PROCEDURE_DIAMOND_STATE_REJECT; break; }
+                if (sce_text_compare(v_mode, "strict") == 0) { current = PROCEDURE_DIAMOND_STATE_REJECT; break; }
                 current = PROCEDURE_DIAMOND_STATE_ACCEPT; break;
             case PROCEDURE_DIAMOND_STATE_MID_PATH:
                 current = PROCEDURE_DIAMOND_STATE_ACCEPT; break;

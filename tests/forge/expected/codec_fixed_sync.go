@@ -1,0 +1,91 @@
+// SCE-MAP: codec_fixed_sync:15 :: _forge_body
+
+// SCE Forge: Auto-generated from Extended SCXML (sce:kind="codec")
+// Runtime: none
+// Do not edit — regenerate from the source SCXML file.
+
+package codec_fixed_sync
+
+import (
+	"github.com/newmassrael/sce-forge-runtime/codec"
+)
+
+// CodecFixedSyncSource is what the encode of CodecFixedSync reads: one method
+// for each element a value presents (docs/adr/0081 §2). CodecFixedSync is one,
+// and so is any value with these methods. The encode derives every other
+// element of the frame.
+type CodecFixedSyncSource interface {
+}
+
+// CodecFixedSync represents the codec frame layout.
+type CodecFixedSync struct {
+}
+
+// MakeCodecFixedSync returns the CodecFixedSync that presents each element it
+// is handed, in declaration order (docs/adr/0081 §2). Its fields are
+// unexported: outside this package a value is made here, by
+// DecodeCodecFixedSync, or as its zero value, and is read through its methods.
+func MakeCodecFixedSync() CodecFixedSync {
+	return CodecFixedSync{}
+}
+
+// EncodeSource writes any source of CodecFixedSync into w, each element read
+// off src and written where the codec's encode plan lays it out
+// (docs/adr/0081). It refuses no value: it returns only the
+// error of w, codec.ErrBufferOverflow from a bounded sink
+// that has no room left.
+func EncodeSource(src CodecFixedSyncSource, w codec.SceSink) error {
+	_dSync := uint16(0xA55A)
+	_dMode := uint8(0x2)
+	if err := w.WriteBytes([]byte{byte(_dSync >> 8 & 0xFF), byte(_dSync & 0xFF)}); err != nil {
+		return err
+	}
+	if err := w.WriteBytes([]byte{byte(_dMode)}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// DecodeCodecFixedSync decodes the next frame from cursor.
+// On success the cursor advances past the consumed bytes; returns
+// `codec.ErrNeedMoreBytes` (without advancing) when the cursor's tail
+// is shorter than the declared minimum frame (RFC §synth-5-B).
+// VLE codecs may also return `codec.ErrVLEWidthOverflow`.
+func DecodeCodecFixedSync(cursor *codec.SceCursor) (*CodecFixedSync, error) {
+	raw, err := cursor.PeekSlice(3)
+	if err != nil {
+		return nil, err
+	}
+	Sync := uint16(raw[0])<<8 | uint16(raw[1])
+	if Sync != 0xA55A {
+		return nil, codec.ErrFixedValueMismatch
+	}
+	Mode := raw[2]
+	if Mode != 0x2 {
+		return nil, codec.ErrFixedValueMismatch
+	}
+	value := &CodecFixedSync{
+	}
+	if err := cursor.Advance(3); err != nil {
+		return nil, err
+	}
+	return value, nil
+}
+
+// Encode writes the CodecFixedSync into the caller-owned sink.
+// Returns nil on success; codec.ErrBufferOverflow from a bounded sink
+// when the destination has insufficient remaining capacity; growable
+// sinks (e.g. BytesSink) are effectively infallible.
+func (s *CodecFixedSync) Encode(w codec.SceSink) error {
+	return EncodeSource(s, w)
+}
+
+// EncodeToBytes is the heap-backed convenience facade. Runs Encode
+// over a BytesSink and returns the freshly-encoded byte slice.
+// Callers targeting zero-alloc hot paths should call Encode directly
+// against a caller-owned sink (e.g. BoundedSink over a stack buffer).
+func (s *CodecFixedSync) EncodeToBytes() []byte {
+	_dst := make([]byte, 0, 3)
+	_ = s.Encode(codec.NewBytesSink(&_dst))
+	return _dst
+}

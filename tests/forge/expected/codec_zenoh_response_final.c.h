@@ -17,7 +17,7 @@
 #include "codec_zenoh_ext_entry.h"
 
 #define CODEC_ZENOH_RESPONSE_FINAL_MIN_BYTES 1
-#define CODEC_ZENOH_RESPONSE_FINAL_MAX_BYTES 17179869230
+#define CODEC_ZENOH_RESPONSE_FINAL_MAX_BYTES 1074
 
 typedef struct {
     uint8_t header;

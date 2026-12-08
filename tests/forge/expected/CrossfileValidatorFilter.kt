@@ -12,10 +12,10 @@ data class ValidationResult(val valid: Boolean, val reason: String)
 class CrossfileValidatorFilter {
 
     // Imported kinds (cross-file composition)
-    private val smoother: FilterLowPass = FilterLowPass()
+    private val vSmoother: FilterLowPass = FilterLowPass()
 
     fun validate(rawSample: Double, threshold: Double): ValidationResult {
-        if (!(smoother.update(rawSample) < threshold))
+        if (!(this.vSmoother.update(rawSample) < threshold))
             return ValidationResult(false, "plausibility_failed")
         return ValidationResult(true, "")
     }

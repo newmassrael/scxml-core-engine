@@ -46,14 +46,14 @@ class ProcedureDiamond(ProcedureStateMachine):
 
     def __init__(self) -> None:
         super().__init__()
-        self._sensor_value: int = 0
-        self._mode: str = ""
+        self.v_sensor_value: int = 0
+        self.v_mode: str = ""
 
     def set_sensor_value(self, value: int) -> None:
-        self._sensor_value = value
+        self.v_sensor_value = value
 
     def set_mode(self, value: str) -> None:
-        self._mode = value
+        self.v_mode = value
 
     def _none_event(self) -> int:
         return Event.NONE
@@ -81,16 +81,16 @@ class ProcedureDiamond(ProcedureStateMachine):
     ) -> Optional[Tuple[int, int, bool]]:
         if state == State.Classify:
             if event == Event.NONE:
-                if self._sensor_value > 1000:
+                if self.v_sensor_value > 1000:
                     return (State.HighPath, 0, False)
             if event == Event.NONE:
-                if self._sensor_value > 500:
+                if self.v_sensor_value > 500:
                     return (State.MidPath, 1, False)
             if event == Event.NONE:
                 return (State.LowPath, 2, False)
         if state == State.HighPath:
             if event == Event.NONE:
-                if self._mode == "strict":
+                if self.v_mode == "strict":
                     return (State.Reject, 0, False)
             if event == Event.NONE:
                 return (State.Accept, 1, False)

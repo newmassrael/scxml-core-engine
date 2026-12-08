@@ -459,13 +459,13 @@ type tracedStaticLeaseActions struct {
 	tell func(name, arguments string)
 }
 
-func (a *tracedStaticLeaseActions) Hear() {
-	a.tell("hear", "")
-	a.host.Hear()
+func (sceTraced *tracedStaticLeaseActions) Hear() {
+	sceTraced.tell("hear", "")
+	sceTraced.host.Hear()
 }
 
-func (a *tracedStaticLeaseActions) HeardMs() uint64 {
-	return a.host.HeardMs()
+func (sceTraced *tracedStaticLeaseActions) HeardMs() uint64 {
+	return sceTraced.host.HeardMs()
 }
 
 // TellTraceCalls has the machine tell tell each act it hands its host from now

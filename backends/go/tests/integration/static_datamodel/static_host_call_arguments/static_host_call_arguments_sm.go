@@ -417,11 +417,11 @@ type tracedStaticHostCallArgumentsActions struct {
 	tell func(name, arguments string)
 }
 
-func (a *tracedStaticHostCallArgumentsActions) Report(next uint8) {
-	arguments := sce.NewJSONObject()
-	arguments.Set("next", sce.SavedWriteUint8(next))
-	a.tell("report", sce.WriteJSON(arguments))
-	a.host.Report(next)
+func (sceTraced *tracedStaticHostCallArgumentsActions) Report(next uint8) {
+	sceArguments := sce.NewJSONObject()
+	sceArguments.Set("next", sce.SavedWriteUint8(next))
+	sceTraced.tell("report", sce.WriteJSON(sceArguments))
+	sceTraced.host.Report(next)
 }
 
 // TellTraceCalls has the machine tell tell each act it hands its host from now
