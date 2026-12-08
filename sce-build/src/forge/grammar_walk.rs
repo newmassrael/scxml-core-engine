@@ -1378,7 +1378,7 @@ mod tests {
                 bound: None,
             },
         };
-        assert_eq!(walker.witnesses(&[]), [empty.clone()]);
+        assert_eq!(walker.witnesses(&[]), std::slice::from_ref(&empty));
         let whole = version(
             [1, 4, 0],
             vec![alphanumeric("beta"), numeric(2)],

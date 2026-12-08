@@ -1049,7 +1049,9 @@ mod tests {
         fn is_a_computed_send(kind: &ScriptEngineCauseKind) -> bool {
             matches!(kind, ScriptEngineCauseKind::SendDynamicAttr { .. })
         }
-        let written: [(&str, fn(&ScriptEngineCauseKind) -> bool); 2] = [
+        // A content, and whether a cause is the one it is written to be.
+        type CauseAt<'a> = (&'a str, fn(&ScriptEngineCauseKind) -> bool);
+        let written: [CauseAt; 2] = [
             (r#"<assign location="x" expr="1"/>"#, is_an_assign),
             (r#"<send event="e" idlocation="x"/>"#, is_a_computed_send),
         ];
