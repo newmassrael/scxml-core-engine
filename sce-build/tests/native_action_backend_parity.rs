@@ -169,7 +169,11 @@ fn expectations() -> Vec<Expectation> {
             lang: "kotlin",
             files: &["statechart_native_actionSm.kt"],
             interface: "interface StatechartNativeActionActions {",
-            host_seam: "private val actions: StatechartNativeActionActions,",
+            // A parameter of the constructor, on a line of its own, and no
+            // property: the machine keeps the host in a member it can wrap
+            // while a trace port is set (docs/adr/0156, D17), which it
+            // starts from this parameter.
+            host_seam: "\n    actions: StatechartNativeActionActions,\n",
             receiver: "actions.",
             payload_guard: "pendingFragmentReceivedPayload?.let {",
             error_arm: "?: run { raisePlatformError(StatechartNativeActionEvent.Error.Execution,",
