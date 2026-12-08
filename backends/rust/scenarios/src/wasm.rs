@@ -6,8 +6,13 @@
 //! own (`wasm/run.mjs`): a panic on `wasm32-unknown-unknown` stops the module and
 //! cannot be caught inside it, so one failing scenario must not take the others
 //! down with it.
+//!
+//! A machine of the Rust lane alone is replayed by no scenario, which every
+//! backend would have to replay: what it is held to is a check of this crate
+//! ([`crate::graph`]), which a host learns and runs the same way, each in an
+//! instance of its own.
 
-use crate::machines;
+use crate::{graph, machines};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -46,4 +51,19 @@ pub fn scenarios_not_yet_lowered() -> String {
 pub fn run_scenario(name: &str) {
     report_panics();
     machines::run(name);
+}
+
+/// The checks of the machines no scenario replays ([`graph::names`]),
+/// separated by commas.
+#[wasm_bindgen]
+pub fn machine_check_names() -> String {
+    graph::names().join(",")
+}
+
+/// Run the check `name`. Panics, with what differed, where the machine does
+/// not answer what the check holds it to.
+#[wasm_bindgen]
+pub fn run_machine_check(name: &str) {
+    report_panics();
+    graph::run(name);
 }

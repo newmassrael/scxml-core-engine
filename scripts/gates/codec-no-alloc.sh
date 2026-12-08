@@ -16,8 +16,12 @@
 # not workspace members, so no other gate compiles them at all. The round that
 # motivated the check was a downstream codec crate failing
 # `--no-default-features` — a consumer finding the defect first.
+#
+# The same script compiles a machine that declares graphs over its tables
+# (docs/adr/0165), generated with `--no-std`, against the engine built with no
+# feature: a statement over a graph reaches no allocator either.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 ./scripts/check_noalloc_codec.sh \
-    || sce_gate_fail "generated codecs no longer compile without alloc — an alloc-only item escaped with_alloc!"
+    || sce_gate_fail "generated codecs, or the machine that declares graphs, no longer compile without alloc — an alloc-only item escaped with_alloc!"

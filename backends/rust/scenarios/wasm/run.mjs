@@ -13,6 +13,11 @@
 // scenarios/*.json`) that every backend replays; the module holds their text, and
 // the directory is read here only to check that the module holds all of them.
 //
+// A machine of the Rust lane alone is replayed by no scenario; what it is held to
+// is a check the module names (`machine_check_names`), run here as a scenario is,
+// in an instance of its own (docs/adr/0165: the machine that keeps a router's
+// table).
+//
 // The same module runs in Chrome through `run_chrome.mjs`, which is the host the
 // web target actually has.
 
@@ -28,6 +33,7 @@ const require = createRequire(import.meta.url);
 const table = require(glue);
 const names = table.scenario_names().split(",").filter(Boolean);
 const notYetLowered = table.scenarios_not_yet_lowered().split(",").filter(Boolean);
+const checks = table.machine_check_names().split(",").filter(Boolean);
 
 const mismatch = heldMismatch(names, notYetLowered);
 if (mismatch) {
@@ -38,15 +44,22 @@ if (mismatch) {
 let pass = 0;
 const failures = [];
 const started = Date.now();
-const selected = names.filter((name) => !only || only.test(name));
-for (const name of selected) {
+const selected = [
+  ...names.map((name) => ({ name, check: false })),
+  ...checks.map((name) => ({ name, check: true })),
+].filter(({ name }) => !only || only.test(name));
+for (const { name, check } of selected) {
   delete require.cache[require.resolve(glue)];
   const instance = require(glue);
   const original = console.error;
   const panics = [];
   console.error = (...args) => panics.push(args.join(" "));
   try {
-    instance.run_scenario(name);
+    if (check) {
+      instance.run_machine_check(name);
+    } else {
+      instance.run_scenario(name);
+    }
     pass += 1;
   } catch (trap) {
     failures.push({

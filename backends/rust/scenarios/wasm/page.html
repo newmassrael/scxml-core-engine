@@ -25,8 +25,9 @@
   const pattern = new URLSearchParams(location.search).get("only");
   const only = pattern ? new RegExp(pattern) : null;
 
-  // One scenario in a worker of its own, which is ended whatever it answered.
-  const replay = (module, name) => {
+  // One scenario, or one check of a machine no scenario replays (`check`), in a
+  // worker of its own, which is ended whatever it answered.
+  const replay = (module, name, check) => {
     const worker = new Worker("./scenario_worker.mjs", { type: "module" });
     return new Promise((resolve, reject) => {
       worker.onmessage = ({ data }) =>
@@ -35,7 +36,7 @@
         event.preventDefault();
         reject(new Error(`${name}: the scenario worker failed: ${event.message || "its script did not load"}`));
       };
-      worker.postMessage({ module, name });
+      worker.postMessage({ module, name, check });
     }).finally(() => worker.terminate());
   };
 
@@ -47,12 +48,16 @@
     await table.default({ module_or_path: module });
     const names = table.scenario_names().split(",").filter(Boolean);
     const notYetLowered = table.scenarios_not_yet_lowered().split(",").filter(Boolean);
-    const selected = names.filter((name) => !only || only.test(name));
+    const checks = table.machine_check_names().split(",").filter(Boolean);
+    const selected = [
+      ...names.map((name) => ({ name, check: false })),
+      ...checks.map((name) => ({ name, check: true })),
+    ].filter(({ name }) => !only || only.test(name));
     const failures = [];
     let pass = 0;
     const started = performance.now();
-    for (const name of selected) {
-      const outcome = await replay(module, name);
+    for (const { name, check } of selected) {
+      const outcome = await replay(module, name, check);
       if (outcome.pass) {
         pass += 1;
       } else {

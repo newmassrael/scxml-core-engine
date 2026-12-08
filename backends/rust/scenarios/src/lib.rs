@@ -26,6 +26,9 @@
 //! wrote ([`deployment_of`]).
 
 pub mod child_mesh;
+// docs/adr/0165: the checks of the machine that keeps a router's table, a
+// machine of the Rust lane alone that no scenario replays.
+pub mod graph;
 pub mod hosts;
 pub mod integration;
 pub mod machines;
