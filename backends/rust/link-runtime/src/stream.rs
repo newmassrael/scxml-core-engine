@@ -24,6 +24,14 @@
 //!   from, so the stream is lost and every later piece is read past, until the
 //!   instance is closed.
 //!
+//! The reader is one, whichever way its bytes come (docs/adr/0111, amendment of
+//! 2026-12-08). It says what it asks its stream for next ([`Deframe::ask`]): the
+//! bytes that end the header it is reading, then those that end the frame the
+//! header states, so nothing it is given passes a frame's end; and it says what
+//! the bytes it was given ended ([`Deframe::stored`]). [`Deframe::feed`] is that
+//! over the pieces a stream hands it, each copied into the slot; a world that
+//! writes where it is told is asked for the same bytes and copies none.
+//!
 //! What can lose the boundary is a fact of the document, so the reader comes
 //! in one form for each set of losses a link's framing has, and a form hands
 //! on only the ends its framing can reach: [`Deframe::feed`] for a header its
@@ -166,6 +174,21 @@ enum Ended<'f, J> {
     Lost {
         header: &'f [u8],
     },
+}
+
+/// What a stream's reader asks its stream for next ([`Deframe::ask`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// The slot's bytes `at..at + len`, at least one: the rest of the header
+    /// being read, or the rest of the frame its header states.
+    Store {
+        /// Where in the slot the bytes go.
+        at: usize,
+        /// How many end the header, or the frame.
+        len: usize,
+    },
+    /// This many bytes of an oversize frame, at least one, stored nowhere.
+    Skip(usize),
 }
 
 /// The reader of one stream's frames: how much of the frame being read the
@@ -325,61 +348,128 @@ impl Deframe {
         }
         let mut rest = piece;
         while !rest.is_empty() && !self.lost {
-            if self.skip > 0 {
-                let n = self.skip.min(rest.len());
-                self.skip -= n;
-                rest = &rest[n..];
-                continue;
-            }
-            let goal = if self.held < header {
-                header
-            } else {
-                self.want
-            };
-            let n = (goal - self.held).min(rest.len());
-            slot[self.held..self.held + n].copy_from_slice(&rest[..n]);
-            self.held += n;
-            rest = &rest[n..];
-            if self.held < goal {
-                break;
-            }
-            if goal == header && self.want == 0 {
-                let head = &slot[..header];
-                let Some(total) = length.frame_length(head) else {
-                    self.lose();
-                    each(Ended::Lost { header: head });
-                    return;
-                };
-                if let Err(refused) = judge(head) {
-                    self.lose();
-                    each(Ended::Refused {
-                        header: head,
-                        refused,
-                    });
-                    return;
+            match self.ask(length) {
+                Ask::Skip(len) => {
+                    let n = len.min(rest.len());
+                    self.skipped(n);
+                    rest = &rest[n..];
                 }
-                if total > slot.len() {
-                    self.held = 0;
-                    self.skip = total - header;
-                    each(Ended::Oversize {
-                        header: head,
-                        length: total,
-                    });
-                    continue;
-                }
-                self.want = total;
-                if total > header {
-                    continue;
+                Ask::Store { at, len } => {
+                    let n = len.min(rest.len());
+                    slot[at..at + n].copy_from_slice(&rest[..n]);
+                    rest = &rest[n..];
+                    if let Some(ended) = self.stored_judged(length, slot, n, &mut judge) {
+                        each(ended);
+                    }
                 }
             }
-            let whole = self.want;
-            self.held = 0;
-            self.want = 0;
-            each(Ended::Frame(&slot[..whole]));
         }
     }
 
-    fn lose(&mut self) {
+    /// What the reader asks its stream for next: no more than these bytes are
+    /// its to take, so nothing it is given passes a frame's end. A lost stream
+    /// is asked for nothing, which its caller sees first ([`Self::is_lost`]).
+    pub fn ask(&self, length: &HeaderLength) -> Ask {
+        if self.skip > 0 {
+            return Ask::Skip(self.skip);
+        }
+        let goal = if self.held < length.header {
+            length.header
+        } else {
+            self.want
+        };
+        Ask::Store {
+            at: self.held,
+            len: goal.saturating_sub(self.held),
+        }
+    }
+
+    /// The reader was given `n` bytes of the oversize frame it reads past
+    /// ([`Ask::Skip`]).
+    pub fn skipped(&mut self, n: usize) {
+        self.skip = self.skip.saturating_sub(n);
+    }
+
+    /// The reader was given the next `n` of the bytes it asked for, which are
+    /// in `slot` where it asked for them ([`Ask::Store`]): what they ended, or
+    /// `None` while the header or the frame is not whole. `slot` is the room
+    /// the instance receives into, at least a header long, whose length is
+    /// the most a frame holds, and `header_ok` judges a header once it is
+    /// whole: `false` is the framer's refusal of it, a [`Read::Lost`] as in
+    /// [`Self::feed`].
+    pub fn stored<'s, H>(
+        &mut self,
+        length: &HeaderLength,
+        slot: &'s [u8],
+        n: usize,
+        mut header_ok: H,
+    ) -> Option<Read<'s>>
+    where
+        H: FnMut(&[u8]) -> bool,
+    {
+        let judge = |header: &[u8]| if header_ok(header) { Ok(()) } else { Err(()) };
+        self.stored_judged(length, slot, n, judge)
+            .map(|ended| match ended {
+                Ended::Frame(frame) => Read::Frame(frame),
+                Ended::Oversize { header, length } => Read::Oversize { header, length },
+                Ended::Refused { header, .. } | Ended::Lost { header } => Read::Lost { header },
+            })
+    }
+
+    /// [`Self::stored`] as every form of the reader takes it: `judge` judges
+    /// a header once it is whole and states a frame, and how the bytes ended a
+    /// frame is handed back before a form names it in its own terms.
+    fn stored_judged<'s, H, J>(
+        &mut self,
+        length: &HeaderLength,
+        slot: &'s [u8],
+        n: usize,
+        mut judge: H,
+    ) -> Option<Ended<'s, J>>
+    where
+        H: FnMut(&[u8]) -> Result<(), J>,
+    {
+        let header = length.header;
+        self.held += n;
+        if self.want == 0 {
+            if self.held < header {
+                return None;
+            }
+            let head = &slot[..header];
+            let Some(total) = length.frame_length(head) else {
+                self.lose();
+                return Some(Ended::Lost { header: head });
+            };
+            if let Err(refused) = judge(head) {
+                self.lose();
+                return Some(Ended::Refused {
+                    header: head,
+                    refused,
+                });
+            }
+            if total > slot.len() {
+                self.held = 0;
+                self.skip = total - header;
+                return Some(Ended::Oversize {
+                    header: head,
+                    length: total,
+                });
+            }
+            self.want = total;
+            if total > header {
+                return None;
+            }
+        } else if self.held < self.want {
+            return None;
+        }
+        let whole = self.want;
+        self.held = 0;
+        self.want = 0;
+        Some(Ended::Frame(&slot[..whole]))
+    }
+
+    /// The stream has no boundary to read on from: nothing more of it is read.
+    pub(crate) fn lose(&mut self) {
         self.lost = true;
         self.held = 0;
         self.want = 0;
@@ -513,6 +603,85 @@ mod tests {
         let mut more = 0;
         again.feed(&HEADER, &mut slot, &good, |_| true, |_| more += 1);
         assert_eq!(more, 0, "a lost stream reads nothing more");
+    }
+
+    /// The reader asks for the rest of a header, then for the rest of the
+    /// frame the header states, and for no byte past it: what it is given
+    /// ends nothing until the frame is whole.
+    #[test]
+    fn a_reader_asks_for_a_header_then_for_the_frame_it_states() {
+        let one = frame(2, &[0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f]);
+        let mut stream = Deframe::new();
+        let mut slot = [0u8; 64];
+        assert_eq!(stream.ask(&HEADER), Ask::Store { at: 0, len: 8 });
+        slot[..3].copy_from_slice(&one[..3]);
+        assert_eq!(stream.stored(&HEADER, &slot, 3, |_| true), None);
+        assert_eq!(stream.ask(&HEADER), Ask::Store { at: 3, len: 5 });
+        slot[3..8].copy_from_slice(&one[3..8]);
+        assert_eq!(
+            stream.stored(&HEADER, &slot, 5, |_| true),
+            None,
+            "a whole header of a frame with a payload ends nothing"
+        );
+        assert_eq!(stream.ask(&HEADER), Ask::Store { at: 8, len: 6 });
+        slot[8..12].copy_from_slice(&one[8..12]);
+        assert_eq!(stream.stored(&HEADER, &slot, 4, |_| true), None);
+        assert_eq!(stream.ask(&HEADER), Ask::Store { at: 12, len: 2 });
+        slot[12..14].copy_from_slice(&one[12..]);
+        assert_eq!(
+            stream.stored(&HEADER, &slot, 2, |_| true),
+            Some(Read::Frame(&one[..]))
+        );
+        assert_eq!(
+            stream.ask(&HEADER),
+            Ask::Store { at: 0, len: 8 },
+            "the next frame's header"
+        );
+        let empty = frame(1, &[]);
+        slot[..8].copy_from_slice(&empty);
+        assert_eq!(
+            stream.stored(&HEADER, &slot, 8, |_| true),
+            Some(Read::Frame(&empty[..])),
+            "a frame of no payload is whole with its header"
+        );
+    }
+
+    /// The reader asks for the bytes of an oversize frame to read past them,
+    /// as many as are left of it, and then for the next header.
+    #[test]
+    fn a_reader_asks_for_what_is_left_of_an_oversize_frame() {
+        let big = frame(2, &[0x77; 40]);
+        let mut stream = Deframe::new();
+        let mut slot = [0u8; 16];
+        slot[..8].copy_from_slice(&big[..8]);
+        assert_eq!(
+            stream.stored(&HEADER, &slot, 8, |_| true),
+            Some(Read::Oversize {
+                header: &big[..8],
+                length: 48
+            })
+        );
+        assert_eq!(stream.ask(&HEADER), Ask::Skip(40));
+        stream.skipped(15);
+        assert_eq!(stream.ask(&HEADER), Ask::Skip(25));
+        stream.skipped(25);
+        assert_eq!(stream.ask(&HEADER), Ask::Store { at: 0, len: 8 });
+        assert!(!stream.is_lost());
+    }
+
+    /// A header the framer refuses ends the reading of the stream.
+    #[test]
+    fn a_reader_given_a_refused_header_is_lost() {
+        let bad = frame(9, &[1]);
+        let mut stream = Deframe::new();
+        let mut slot = [0u8; 16];
+        slot[..8].copy_from_slice(&bad[..8]);
+        assert_eq!(
+            stream.stored(&HEADER, &slot, 8, |head| head[3] != 9),
+            Some(Read::Lost { header: &bad[..8] })
+        );
+        assert!(stream.is_lost());
+        assert_eq!(stream.held(), 0);
     }
 
     /// A length that counts the frame is the frame's length, and one shorter

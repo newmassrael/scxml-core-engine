@@ -1083,6 +1083,14 @@ target_compile_options(link_latch_test_c PRIVATE -Wall -Wextra -Wpedantic -Werro
 target_link_libraries(link_latch_test_c PRIVATE sce_queue_host_intrinsics)
 add_test(NAME link_latch_c COMMAND link_latch_test_c)
 
+# The reader of a stream's frames (docs/adr/0111, amendments of 2026-12-07 and
+# 2026-12-08): sce/forge/link_stream.h of the C11 runtime, asked what it asks
+# its stream for and told what it was given, as the Rust runtime's module is.
+add_executable(link_stream_test_c "${CMAKE_CURRENT_SOURCE_DIR}/link_stream_test.c")
+target_include_directories(link_stream_test_c PRIVATE "${RUNTIME_INCLUDE_DIR}" "${CORE_RUNTIME_INCLUDE_DIR}")
+target_compile_options(link_stream_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME link_stream_c COMMAND link_stream_test_c)
+
 # The buffer-pool kind's lending contract (docs/adr/0111 D4): a run-time count
 # and length, storage the caller holds, the generational index and its reclaim,
 # the headroom and the prefixed take, and a received slot lent to the events of

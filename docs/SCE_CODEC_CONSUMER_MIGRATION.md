@@ -7041,3 +7041,16 @@ sce:result="PermResult">` in a machine `statechart_host_invoker` (`StatechartHos
   start was handed in `<machine>_host_request_t`.
 - **The rename is mechanical**: no name a host wrote before is another's now, and an invoke of any id is
   completed through a name of its own.
+## A stream's reader says what it asks its stream for (ADR 0111, amendment of 2026-12-08)
+
+Landing: the commit that adds this section. No generated code changes, and a link reads the pieces of a stream as it
+did: `Deframe::feed`, `sce_link_deframe_step` and `sce_link_deframe_feed` hand on the same frames, oversize frames
+and lost headers for the same pieces. What is added is the reader's own two questions, which those three are now
+written over.
+
+- **`sce_link_runtime::stream` gains `Ask`, `Deframe::ask`, `Deframe::skipped` and `Deframe::stored`**, and
+  `sce/forge/link_stream.h` gains `sce_link_ask_t`, `sce_link_deframe_ask`, `sce_link_deframe_skipped` and
+  `sce_link_deframe_stored`. A caller that brings a stream's bytes some other way than in pieces asks the reader what
+  it wants next, writes no more than that into the slot where the reader says, and tells it how many bytes it wrote:
+  the rest of a header, then the rest of the frame the header states, so nothing it reads passes a frame's end.
+- **A program that calls `feed` or `step` changes nothing.**
