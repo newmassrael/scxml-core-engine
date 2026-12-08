@@ -50,11 +50,11 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{
-    altered_in, beside, constants_section, model_problems, refused_as_declared,
-    refused_where_altered, tla_string, Alteration, Checkers, Judged, Tally, UNFINISHED,
+    altered_in, beside, constants_section, cursor, model_problems, refused_as_declared,
+    refused_where_altered, tla_string, Alteration, Checkers, Judged, Tally,
 };
 use crate::formal::models::{constants_of, invariants_of, listed, unknown_keys, Report};
-use crate::formal::{tlc, FormalError};
+use crate::formal::FormalError;
 use crate::run_trace::{handle_fields_of, DoorStep, HandleOp, RunTrace, HANDLE_OPS};
 
 const DOOR_KEYS: &[&str] = &[
@@ -512,22 +512,31 @@ pub fn door_rows(
 /// each of `rows` the action of the model its op names, constrained to what
 /// the step says, and a cursor that moves on with each.
 pub fn door_module(module: &str, rows: &[DoorRow]) -> String {
-    let steps: Vec<String> = rows.iter().map(DoorRow::tla).collect();
+    let rows: Vec<String> = rows.iter().map(DoorRow::tla).collect();
+    cursor::module(&cursor::TraceModule {
+        name: &format!("{module}{DOOR_SUFFIX}"),
+        about: &format!(
+            "A run of a door's tables as a behaviour {module} must have (docs/adr/0111,\n\
+             D3), written by sce-codegen formal traces and not kept: each step is the\n\
+             action of the model its op names, and what it says beside is what that\n\
+             action makes of the scope taken in and of the end the machine takes."
+        ),
+        extends: module,
+        given: &[],
+        rows: &rows,
+        step: &door_step(),
+        init: "Init",
+        hidden: None,
+        within: None,
+    })
+}
+
+/// The definition of `TraceStep` of a door's trace module: the action of the
+/// model each op names, constrained to what the step says, and a step of a
+/// link table, where the door stays as it was.
+fn door_step() -> String {
     format!(
-        r#"---- MODULE {module}{DOOR_SUFFIX} ----
-\* A run of a door's tables as a behaviour {module} must have (docs/adr/0111,
-\* D3), written by sce-codegen formal traces and not kept: each step is the
-\* action of the model its op names, and what it says beside is what that
-\* action makes of the scope taken in and of the end the machine takes.
-EXTENDS {module}
-
-VARIABLE traceCursor
-
-TraceSteps == <<
-    {steps}
->>
-
-TraceStep(d) ==
+        r#"TraceStep(d) ==
     \/ /\ d.op = "take"
        /\ Take(d.e)
        /\ scope'[d.e] = d.scope
@@ -559,20 +568,7 @@ TraceStep(d) ==
     \/ /\ d.op = "run-end"
        /\ RunEnd
     \/ /\ d.op = "{OTHER}"
-       /\ UNCHANGED vars
-
-TraceInit == Init /\ traceCursor = 1
-
-TraceNext ==
-    /\ traceCursor <= Len(TraceSteps)
-    /\ TraceStep(TraceSteps[traceCursor])
-    /\ traceCursor' = traceCursor + 1
-
-\* Violated by a behaviour that is the whole run: the run accepted.
-{UNFINISHED} == traceCursor <= Len(TraceSteps)
-====
-"#,
-        steps = steps.join(",\n    "),
+       /\ UNCHANGED vars"#
     )
 }
 
@@ -582,17 +578,7 @@ TraceNext ==
 /// and after them the invariant whose violation is the run accepted, so a
 /// state that breaks one of them is found as that.
 pub fn door_config(config_text: &str, invariants: &[String]) -> String {
-    let held: Vec<String> = invariants
-        .iter()
-        .map(String::as_str)
-        .chain([UNFINISHED])
-        .map(|name| format!("    {name}"))
-        .collect();
-    format!(
-        "{}\nINIT TraceInit\nNEXT TraceNext\nINVARIANTS\n{}\nCHECK_DEADLOCK FALSE\n",
-        constants_section(config_text),
-        held.join("\n")
-    )
+    cursor::config(&constants_section(config_text), invariants)
 }
 
 /// The step at `at` of `trace`'s `handles` as a line of the report names it.
@@ -642,38 +628,13 @@ fn judge_door(
         Ok(rows) => rows,
         Err((at, why)) => return Ok((Judged::RefusedAt(at), why, false)),
     };
-    judge_rows(
+    cursor::judge(
         checkers,
         &format!("{}{DOOR_SUFFIX}", decl.module),
         &door_module(&decl.module, &rows),
         &door_config(config_text, &decl.invariants),
+        &[],
     )
-}
-
-/// The verdict of TLC on the trace module `carried`, whose text is
-/// `module_text`, under the configuration whose text is `config`, and what
-/// it printed: the last part of the judgement of a run's `handles`, a
-/// door's or a link table's.
-pub(super) fn judge_rows(
-    checkers: Checkers<'_>,
-    carried: &str,
-    module_text: &str,
-    config: &str,
-) -> Result<(Judged, String, bool), FormalError> {
-    let extra = vec![(format!("{carried}.tla"), module_text.to_string())];
-    let config_name = format!("{carried}.cfg");
-    let run = tlc::Run {
-        tools: checkers.tools,
-        sources: checkers.dir,
-        module: carried,
-        config_name: &config_name,
-        config_text: config,
-        extra: &extra,
-        resources: checkers.resources,
-        write_graph: true,
-    };
-    let (verdict, output) = checkers.answers.tlc(&run)?;
-    Ok((verdict, output, true))
 }
 
 /// The invariants a run is held to, as the line of the report that accepts it

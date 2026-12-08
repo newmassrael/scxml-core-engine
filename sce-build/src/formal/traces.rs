@@ -150,6 +150,7 @@ use super::FormalError;
 use crate::observed_run::{Observed, ObservedRun};
 use crate::run_trace::{fields_of, Fired, Microstep, RunTrace, Said, Step};
 
+pub mod cursor;
 pub mod door;
 pub mod link;
 

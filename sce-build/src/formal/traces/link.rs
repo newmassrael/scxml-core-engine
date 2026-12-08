@@ -38,10 +38,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::door::{
-    check_handles, door_config, handles_problems, judge_rows, AlteredDoor, Handles, HandlesModel,
-    OTHER,
+    check_handles, door_config, handles_problems, AlteredDoor, Handles, HandlesModel, OTHER,
 };
-use super::{beside, tla_string, with_constant, Checkers, Judged, Tally, UNFINISHED};
+use super::{beside, cursor, tla_string, with_constant, Checkers, Judged, Tally};
 use crate::formal::models::{constants_of, Report};
 use crate::formal::FormalError;
 use crate::run_trace::{DoorStep, LinkOp, RunTrace, LINK_OPS};
@@ -292,22 +291,31 @@ pub fn link_rows(trace: &RunTrace, decl: &LinkDecl) -> Result<LinkRows, (usize, 
 /// link: each of `rows` the action of the model its op names at its dial and
 /// its instance, and a cursor that moves on with each.
 pub fn link_module(module: &str, rows: &[LinkRow]) -> String {
-    let steps: Vec<String> = rows.iter().map(LinkRow::tla).collect();
+    let rows: Vec<String> = rows.iter().map(LinkRow::tla).collect();
+    cursor::module(&cursor::TraceModule {
+        name: &format!("{module}{LINK_SUFFIX}"),
+        about: &format!(
+            "A run of a machine's link tables as a behaviour {module} must have\n\
+             (docs/adr/0111, D1), written by sce-codegen formal traces and not kept:\n\
+             each step is the action of the model its op names, at the dial and the\n\
+             instance the judge numbered in the order the run made them."
+        ),
+        extends: module,
+        given: &[],
+        rows: &rows,
+        step: &link_step(),
+        init: "Init",
+        hidden: None,
+        within: None,
+    })
+}
+
+/// The definition of `TraceStep` of a link table's trace module: the action
+/// of the model each op names at its dial and its instance, and a step of
+/// the door's tables, where the link stays as it was.
+fn link_step() -> String {
     format!(
-        r#"---- MODULE {module}{LINK_SUFFIX} ----
-\* A run of a machine's link tables as a behaviour {module} must have
-\* (docs/adr/0111, D1), written by sce-codegen formal traces and not kept:
-\* each step is the action of the model its op names, at the dial and the
-\* instance the judge numbered in the order the run made them.
-EXTENDS {module}
-
-VARIABLE traceCursor
-
-TraceSteps == <<
-    {steps}
->>
-
-TraceStep(r) ==
+        r#"TraceStep(r) ==
     \/ /\ r.op = "start-dial"
        /\ StartDial(r.d)
     \/ /\ r.op = "complete-dial"
@@ -323,20 +331,7 @@ TraceStep(r) ==
     \/ /\ r.op = "host-close"
        /\ HostClose(r.i, r.how)
     \/ /\ r.op = "{OTHER}"
-       /\ UNCHANGED vars
-
-TraceInit == Init /\ traceCursor = 1
-
-TraceNext ==
-    /\ traceCursor <= Len(TraceSteps)
-    /\ TraceStep(TraceSteps[traceCursor])
-    /\ traceCursor' = traceCursor + 1
-
-\* Violated by a behaviour that is the whole run: the run accepted.
-{UNFINISHED} == traceCursor <= Len(TraceSteps)
-====
-"#,
-        steps = steps.join(",\n    "),
+       /\ UNCHANGED vars"#
     )
 }
 
@@ -363,11 +358,12 @@ fn judge_link(
         Ok(rows) => rows,
         Err((at, why)) => return Ok((Judged::RefusedAt(at), why, false)),
     };
-    judge_rows(
+    cursor::judge(
         checkers,
         &format!("{}{LINK_SUFFIX}", decl.module),
         &link_module(&decl.module, &rows.rows),
         &link_config(config_text, &decl.invariants, &rows),
+        &[],
     )
 }
 
