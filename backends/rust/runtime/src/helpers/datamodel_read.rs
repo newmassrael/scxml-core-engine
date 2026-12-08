@@ -32,7 +32,7 @@
 //! initializer, and such a document needs a script engine, which the no_std
 //! codegen rejects up front (`codegen/no-std-script-not-supported`).
 
-use crate::scripting::{IScriptEngine, ScriptValue};
+use crate::scripting::{language_object, IScriptEngine, ScriptValue};
 
 /// Fetch a variable's current value, or `None` if it cannot be read.
 fn current(se: &dyn IScriptEngine, sid: Option<&str>, var_id: &str) -> Option<ScriptValue> {
@@ -126,6 +126,11 @@ pub fn read_bool(se: &dyn IScriptEngine, sid: Option<&str>, var_id: &str) -> Opt
 /// expression to all three engines SCE can be given (Rhino, QuickJS, Lua),
 /// which is more engines than any single runtime can reach.
 ///
+/// `JSON` is read where the engine holds it
+/// ([`IScriptEngine::held_language_objects`]): a document's variable is a
+/// global of the session and may be named `JSON`. The Lua engine answers
+/// `_sce_engine`, so what it is asked is `_sce_engine.JSON.stringify(x)`.
+///
 /// ## Why the answer is strict
 ///
 /// The scalar readers refuse a value of another type, and this one refuses
@@ -141,8 +146,9 @@ pub fn read_json(se: &dyn IScriptEngine, sid: Option<&str>, var_id: &str) -> Opt
     // handed over in the encoding §scxml-B-2 already requires the engine to
     // produce. `var_id` reaches here only for a name the classifier confirmed
     // is a bare identifier — see `analyzer::reachable_as_an_expression`.
+    let json_object = language_object(se, "JSON");
     let json = match se
-        .evaluate_expression(sid?, &format!("JSON.stringify({var_id})"))
+        .evaluate_expression(sid?, &format!("{json_object}.stringify({var_id})"))
         .ok()?
     {
         ScriptValue::String(s) => s,

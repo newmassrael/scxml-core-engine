@@ -30,7 +30,7 @@ answer that right now.
 
 from typing import Any, Optional
 
-from .scripting.i_script_engine import ScriptValue, ScriptValueKind
+from .scripting.i_script_engine import ScriptValue, ScriptValueKind, language_object
 
 __all__ = ["read_int", "read_string", "read_bool", "read_json"]
 
@@ -114,7 +114,10 @@ def read_json(engine: Any, session_id: Optional[str], name: str) -> Optional[str
     takes the ENGINE's language, not the document's -- a Lua-backed session is
     handed Lua. ``JSON.stringify(x)`` is spelled the same in both, member
     access and a call, in a language the datamodel clause requires that exact
-    name to exist in.
+    name to exist in. ``JSON`` is read where the engine holds it
+    (``language_object``): a document's variable may be named ``JSON``, and
+    the Lua engine answers ``_sce_engine``, so what it is asked is
+    ``_sce_engine.JSON.stringify(x)``.
 
     Why the answer is strict: the scalar readers refuse a value of another type
     and so does this one. A variable declared ``[...]`` and later assigned
@@ -129,7 +132,8 @@ def read_json(engine: Any, session_id: Optional[str], name: str) -> Optional[str
     if engine is None or not session_id:
         return None
     try:
-        value = engine.evaluate_expression(session_id, f"JSON.stringify({name})")
+        json_object = language_object(engine, "JSON")
+        value = engine.evaluate_expression(session_id, f"{json_object}.stringify({name})")
     except Exception:
         return None
     if value is None or value.kind is not ScriptValueKind.STRING:

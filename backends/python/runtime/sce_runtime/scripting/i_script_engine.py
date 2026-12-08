@@ -359,6 +359,22 @@ class IScriptEngine(ABC):
         """Parse-only check used by the datamodel loader to surface
         syntax errors during `<data>` registration."""
 
+    def held_language_objects(self) -> str:
+        """The name under which this engine holds the objects of its
+        language that text composed around an expression reads (the
+        `JSON` of `JSON.stringify(x)`), as its own language spells it;
+        the empty string for an engine whose composed text reads them by
+        their own names.
+
+        A document's variable is a global of the session under its id,
+        and an id may be `JSON`, so `JSON.stringify(x)` would ask the
+        variable. The shared Lua runtime (`ecma_semantics.lua`) holds the
+        objects as members of `_sce_engine` when a session is made, and
+        no variable's id begins with `_`; an engine that loads it answers
+        that name. `language_object` reads an object through it. Mirrors
+        C++ `IScriptEngine::heldLanguageObjects`."""
+        return ""
+
     # ── Variable management ────────────────────────────────────────
 
     @abstractmethod
@@ -493,3 +509,12 @@ class IScriptEngine(ABC):
 
     @abstractmethod
     def get_engine_info(self) -> str: ...
+
+
+def language_object(engine: Any, name: str) -> str:
+    """The object of the engine's language called `name`, read where
+    `engine` holds it (`IScriptEngine.held_language_objects`): a member
+    of the name it answers, or the object's own name where it answers
+    none. An engine that is no `IScriptEngine` answers none."""
+    held = engine.held_language_objects() if isinstance(engine, IScriptEngine) else ""
+    return f"{held}.{name}" if held else name

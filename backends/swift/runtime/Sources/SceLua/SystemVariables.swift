@@ -19,10 +19,16 @@ extension LuaState {
     /// The opening of every chunk that binds a system variable: it gives the chunk the local `bind`,
     /// which is `_scxml_bind_system`. A state the library was never loaded into has none, and the
     /// chunk fails saying so rather than as a call of nil part way through a binding.
+    ///
+    /// `type` and `error` are read where the library holds them (`_sce_engine`): a binding runs
+    /// while a document's variables are globals of the same state, and an id may be `type`. A state
+    /// with no library holds nothing, and Lua's own `error` is the only one it can have.
     static let systemVariableBinder = """
         local bind = _scxml_bind_system
-        if type(bind) ~= 'function' then
-            error('a system variable is bound through _scxml_bind_system, which loadEcmaScriptLibrary() defines and this state has not loaded', 0)
+        local held = _sce_engine
+        if held == nil or held.type(bind) ~= 'function' then
+            local raise = held and held.error or error
+            raise('a system variable is bound through _scxml_bind_system, which loadEcmaScriptLibrary() defines and this state has not loaded', 0)
         end
         """
 }
