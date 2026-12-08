@@ -259,6 +259,38 @@ pub fn check(
     Ok(())
 }
 
+/// Whether `parsed` is an event schema whose record holds a map or a set at
+/// any depth (docs/adr/0108, D13 item 2), its own field's or one a record or
+/// a union its fields name holds, each read relative to `base_dir`: a record
+/// with no wire form, which a statechart that imports the schema holds in a
+/// type of its own, so the statechart's generated code names no unit of the
+/// schema ([`crate::import_closure::walk`]). `false` for every other
+/// document, and for a schema whose imports cannot be read, which the import
+/// pass reports in its own words.
+pub fn holds_map(parsed: &ParsedForge, base_dir: &Path) -> bool {
+    let ForgeDocument::EventSchema(schema) = &parsed.document else {
+        return false;
+    };
+    if schema
+        .fields
+        .iter()
+        .any(|field| field.sce_type.keyed().is_some())
+    {
+        return true;
+    }
+    // A schema none of whose fields names a record or a union holds no map
+    // through one, and reads no import.
+    let names = |ty: &ValueType| !ty.record_aliases().is_empty() || !ty.union_aliases().is_empty();
+    if !schema.fields.iter().any(|field| names(&field.sce_type)) {
+        return false;
+    }
+    let scope = crate::forge::import_source::type_scope(&parsed.imports, base_dir);
+    schema
+        .fields
+        .iter()
+        .any(|field| wire_held_map(&field.sce_type, &scope).is_some())
+}
+
 /// Where the attribute `attr` of `action` is written, or the action itself
 /// where the attribute's place was not kept.
 fn written_at(action: &Action, attr: &str) -> (Option<u32>, Option<u32>) {

@@ -19,7 +19,13 @@
 //!   `sce:std/...` name in the library, any other `src` beside the importing
 //!   document ([`stdlib::resolve`]). A statechart's imports are read wherever
 //!   they are written, an in-line child's among them, since the statechart's
-//!   own run generates its in-line children and so has to find theirs;
+//!   own run generates its in-line children and so has to find theirs. An
+//!   event schema whose record holds a map or a set has no wire form, and a
+//!   statechart that imports it holds the record in a type of its own
+//!   (docs/adr/0108, D13 item 2), so its import by a statechart, or by
+//!   another such schema, names no unit: the schema is read for what it names
+//!   in turn, and is a unit only where the caller, any other document's
+//!   import or an element names it;
 //! * the element a bounded collection, a queue or a broadcast log names by its
 //!   `<sce:element-type>`, the document of that name beside it, as the import
 //!   enrichment reads it ([`ImportSource::read_element`]): the holder's
@@ -256,6 +262,13 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
     // to (docs/adr/0166, D6): one name is one unit, so a second instance
     // under it is refused.
     let mut instance_units: BTreeMap<String, String> = BTreeMap::new();
+    // docs/adr/0108, D13 item 2: every event schema read here whose record
+    // holds a map or a set, by identity, and every document a reference names
+    // the unit of, by identity: an element, and an import written anywhere
+    // but in a statechart or in such a schema, each of which holds the record
+    // of such a schema in a type of its own and names no unit of it.
+    let mut map_holders: BTreeSet<String> = BTreeSet::new();
+    let mut unit_named: BTreeSet<String> = BTreeSet::new();
     while let Some(next) = pending.pop_front() {
         let identity = match &next.instance {
             Some(instance) => instance.identity.clone(),
@@ -300,6 +313,10 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
                                 None,
                             ))
                         })?;
+                    if crate::forge::record_map::holds_map(&parsed, &containing_dir(&next.document))
+                    {
+                        map_holders.insert(identity.clone());
+                    }
                     (
                         UnitKind::Forge,
                         parsed.document.name().to_string(),
@@ -324,6 +341,9 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
         // or, for a child, the one it was generated into itself.
         let children_package = package.unwrap_or_else(|| name.clone());
         let base = containing_dir(&next.document);
+        // Whether an import written in this document names the unit of the
+        // document it reads, whatever that document is.
+        let names_units = kind == UnitKind::Forge && !map_holders.contains(&identity);
         for reference in references {
             let site = loaded.positions.authored_location(&SourceLocation {
                 file: label.diagnostic_label.to_string(),
@@ -415,7 +435,11 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
                         }
                     }
                     let document = as_generated(&source.path);
-                    imported.insert(stdlib::identity(Path::new(&document)));
+                    let named = stdlib::identity(Path::new(&document));
+                    if names_units {
+                        unit_named.insert(named.clone());
+                    }
+                    imported.insert(named);
                     (document, PendingRole::Imported)
                 }
                 // The element a collection, a queue or a log holds is a unit of
@@ -423,7 +447,11 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
                 // One that is not beside the holder is no unit of the run: a
                 // document set that holds it elsewhere names it itself.
                 By::Element => match ImportSource::read_element(&base, &reference.src) {
-                    Ok(Some(source)) => (as_generated(&source.path), PendingRole::Imported),
+                    Ok(Some(source)) => {
+                        let document = as_generated(&source.path);
+                        unit_named.insert(stdlib::identity(Path::new(&document)));
+                        (document, PendingRole::Imported)
+                    }
                     Ok(None) => continue,
                     Err(error) => return Err(at_site(error.into())),
                 },
@@ -531,6 +559,13 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
         !(unit.role == Role::Named
             && unit.kind == UnitKind::Statechart
             && started.contains(&unit.identity))
+    });
+    // docs/adr/0108, D13 item 2: a schema whose record holds a map or a set,
+    // reached only by imports that name no unit of it, is no unit of the run.
+    units.retain(|unit| {
+        unit.role != Role::Imported
+            || !map_holders.contains(&unit.identity)
+            || unit_named.contains(&unit.identity)
     });
     Ok(units)
 }
@@ -1676,6 +1711,142 @@ mod tests {
 
         let read = reads(&[PathBuf::from(&table)], WalkOptions::default());
         assert_eq!(read, [PathBuf::from(&table)]);
+    }
+
+    /// An event schema named `name` that imports each of `imports` as an event
+    /// schema, `(src, alias)`, and whose fields are `fields`, each an id and
+    /// a type.
+    fn schema(name: &str, imports: &[(&str, &str)], fields: &[(&str, &str)]) -> String {
+        let imports: String = imports
+            .iter()
+            .map(|(src, alias)| {
+                format!("  <sce:import kind=\"event-schema\" src=\"{src}\" as=\"{alias}\"/>\n")
+            })
+            .collect();
+        let fields: String = fields
+            .iter()
+            .map(|(id, ty)| {
+                format!(
+                    "    <data id=\"{id}\" sce:type=\"{}\" sce:direction=\"in\"/>\n",
+                    ty.replace('<', "&lt;").replace('>', "&gt;")
+                )
+            })
+            .collect();
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{SCXML_HEAD} version=\"1.0\" \
+             sce:kind=\"event-schema\" name=\"{name}\" sce:event-name=\"{name}.sent\">\n\
+             {imports}  <datamodel>\n{fields}  </datamodel>\n</scxml>\n"
+        )
+    }
+
+    /// The import of the event schema `src` as `alias`, as a statechart
+    /// writes it.
+    fn schema_import(src: &str, alias: &str) -> String {
+        format!("  <sce:import kind=\"event-schema\" src=\"{src}\" as=\"{alias}\"/>\n")
+    }
+
+    /// docs/adr/0108, D13 item 2: a statechart holds a record that holds a map
+    /// in a type of its own, so the schema it imports is no unit of its run,
+    /// directly or through a schema that holds the record whole, and is still
+    /// a file its generation reads. Named by the caller it is a unit, as any
+    /// document is.
+    #[test]
+    fn a_schema_whose_record_holds_a_map_is_no_unit_where_statecharts_alone_import_it() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let hat = write(
+            dir.path(),
+            "hat.scxml",
+            &schema(
+                "hat",
+                &[],
+                &[("id", "uint32"), ("subs", "map<uint8, uint16>[2]")],
+            ),
+        );
+        let rack = write(
+            dir.path(),
+            "rack.scxml",
+            &schema("rack", &[("hat.scxml", "Hat")], &[("best", "record:Hat")]),
+        );
+        let label = write(
+            dir.path(),
+            "label.scxml",
+            &schema("label", &[], &[("id", "uint32")]),
+        );
+        let wearer = write(
+            dir.path(),
+            "wearer.scxml",
+            &statechart(
+                "wearer",
+                &format!(
+                    "{}{}",
+                    schema_import("rack.scxml", "Rack"),
+                    schema_import("label.scxml", "Label")
+                ),
+            ),
+        );
+
+        assert_eq!(
+            unit_names(&wearer),
+            ["wearer", "label"],
+            "a schema with a wire form is a unit, and one that holds a map is none"
+        );
+        let read = reads(&[PathBuf::from(&wearer)], WalkOptions::default());
+        assert_eq!(
+            read,
+            [
+                PathBuf::from(&wearer),
+                PathBuf::from(&rack),
+                PathBuf::from(&label),
+                PathBuf::from(&hat),
+            ],
+            "what is no unit is still read"
+        );
+        assert_eq!(unit_names(&hat), ["hat"]);
+        let named: Vec<String> = walked(&[wearer, hat])
+            .into_iter()
+            .map(|unit| unit.name)
+            .collect();
+        assert_eq!(named, ["wearer", "hat", "label"]);
+    }
+
+    /// ... and the import of a document that is no statechart names the unit,
+    /// which that document's generated code names by package: the schema is a
+    /// unit of the run, and refused by name where it is generated.
+    #[test]
+    fn a_schema_whose_record_holds_a_map_is_a_unit_where_another_kind_imports_it() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        write(
+            dir.path(),
+            "hat.scxml",
+            &schema("hat", &[], &[("subs", "set<uint8>[2]")]),
+        );
+        let wearer = write(
+            dir.path(),
+            "wearer.scxml",
+            &statechart("wearer", &schema_import("hat.scxml", "Hat")),
+        );
+        let reader = write(
+            dir.path(),
+            "reader.scxml",
+            &algorithm("reader", &[("hat.scxml", "Hat")]).replace(
+                "<sce:import kind=\"algorithm\"",
+                "<sce:import kind=\"event-schema\"",
+            ),
+        );
+
+        let units = walked(&[wearer, reader]);
+        let names: Vec<(&str, &Role)> = units
+            .iter()
+            .map(|unit| (unit.name.as_str(), &unit.role))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("wearer", &Role::Named),
+                ("reader", &Role::Named),
+                ("hat", &Role::Imported),
+            ]
+        );
     }
 
     /// The names of the units `named` reaches, in the order the walk reached
