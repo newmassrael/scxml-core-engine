@@ -2926,6 +2926,34 @@ fn forge_codec_fixed_tagged_rust() {
     assert_standalone_forge_rust("codec_fixed_tagged", "codec_fixed_tagged.rs");
 }
 
+// ADR 0100 §3 on C++: the fixed elements are no element of the value, the
+// decode holds a frame to each where it reads it, and the encode writes each
+// from the document.
+#[test]
+fn forge_codec_fixed_cpp() {
+    assert_standalone_forge("codec_fixed", "codec_fixed.h");
+}
+
+#[test]
+fn forge_codec_fixed_other_cpp() {
+    assert_standalone_forge("codec_fixed_other", "codec_fixed_other.h");
+}
+
+#[test]
+fn forge_codec_fixed_parent_cpp() {
+    assert_standalone_forge("codec_fixed_parent", "codec_fixed_parent.h");
+}
+
+#[test]
+fn forge_codec_fixed_sync_cpp() {
+    assert_standalone_forge("codec_fixed_sync", "codec_fixed_sync.h");
+}
+
+#[test]
+fn forge_codec_fixed_tagged_cpp() {
+    assert_standalone_forge("codec_fixed_tagged", "codec_fixed_tagged.h");
+}
+
 // ADR 0100 §1.1 and §1.2 on Python: a variant whose tag leaves flags out, an
 // import's dispatch at an arm and at the default arm, and the bodies they hold.
 

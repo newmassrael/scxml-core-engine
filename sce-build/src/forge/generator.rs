@@ -17073,6 +17073,14 @@ fn render_codec(
                         };
                         fixed_check_stmt(lang, f, &bound)
                     }
+                    // A C++ decode binds every field to a local of its type,
+                    // a field fixed whole to one of the type it is read as.
+                    crate::generator::Language::Cpp => {
+                        if f.fixed.is_some() {
+                            obj.insert(type_key.into(), l.type_name(&read_as.sce_type).into());
+                        }
+                        fixed_check_stmt(lang, f, &l.codec_field_decode_local(&f.id))
+                    }
                     _ => None,
                 };
                 if let Some(check) = fixed_check {
@@ -27167,8 +27175,9 @@ fn fixed_field_as_read<'f>(l: &LangCtx, field: &'f CodecField) -> std::borrow::C
 /// ([`crate::forge::codec_constraints::fixed_flag_bits`]), in one comparison.
 /// Neither is gated: a carrier takes no gate, and a gated field no fixed
 /// value. The Rust reader records the refusal and reads on (docs/adr/0128), so
-/// a frame that ended before the element keeps that verdict; a C11 decode
-/// answers the status where it reads the element, as it answers every other.
+/// a frame that ended before the element keeps that verdict; a C11 and a C++
+/// decode answer the refusal where they read the element, as they answer
+/// every other.
 fn fixed_check_stmt(
     lang: crate::generator::Language,
     field: &CodecField,
@@ -27196,10 +27205,8 @@ fn fixed_check_stmt(
     let raise = CodecFailure::FixedValueMismatch.raise_stmt(lang);
     match lang {
         Language::Rust => Some(format!("if {differs} {{\n            {raise}\n        }}")),
-        Language::C11 => Some(format!("if ({differs}) {raise}")),
-        Language::Cpp | Language::Go | Language::Kotlin | Language::Python | Language::Swift => {
-            None
-        }
+        Language::C11 | Language::Cpp => Some(format!("if ({differs}) {raise}")),
+        Language::Go | Language::Kotlin | Language::Python | Language::Swift => None,
     }
 }
 
@@ -32475,15 +32482,16 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
 /// Whether the backend of `lang` prints a fixed value (docs/adr/0100 §3): an
 /// element the document fixes, which the encode writes from the declaration,
 /// the decode holds a frame to, and no member of the backend's value holds.
-/// The Rust printer prints one, and the C11 printer in the encode it prints
-/// from a codec's plan, refusing by name a codec whose plan it does not lower
-/// ([`fixed_value_unprinted`]); every other backend refuses a codec that
-/// fixes a value by name until its step of the record's landing order.
+/// The Rust and the C++ printer print one, and the C11 printer in the encode
+/// it prints from a codec's plan, refusing by name a codec whose plan it does
+/// not lower ([`fixed_value_unprinted`]); every other backend refuses a codec
+/// that fixes a value by name until its step of the record's landing order.
 pub(crate) fn prints_fixed_value(lang: crate::generator::Language) -> bool {
     match lang {
-        crate::generator::Language::Rust | crate::generator::Language::C11 => true,
-        crate::generator::Language::Cpp
-        | crate::generator::Language::Go
+        crate::generator::Language::Rust
+        | crate::generator::Language::C11
+        | crate::generator::Language::Cpp => true,
+        crate::generator::Language::Go
         | crate::generator::Language::Kotlin
         | crate::generator::Language::Python
         | crate::generator::Language::Swift => false,
@@ -32523,8 +32531,8 @@ fn fixed_value_unprinted(
     use crate::generator::Language;
     let unlowered: fn(&CodecModel, &[ImportContext]) -> Option<String> = match lang {
         Language::C11 => |m, imports| c11_source::unlowered(&CodecPlan::of(m, imports), imports),
-        // Rust lowers a codec's plan whole; every other backend prints no
-        // fixed value, which `own_fixed_value_refusal` refuses.
+        // Rust and C++ lower a codec's plan whole; every other backend prints
+        // no fixed value, which `own_fixed_value_refusal` refuses.
         Language::Rust
         | Language::Cpp
         | Language::Go

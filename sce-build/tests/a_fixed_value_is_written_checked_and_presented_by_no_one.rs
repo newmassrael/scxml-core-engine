@@ -10,11 +10,11 @@
 //! declaration alone, the encode plan writes it and holds no element of it,
 //! and no refusal of the encode names it; an element another declaration
 //! derives takes no fixed value, a field a gate decides takes none, and a chain
-//! tells its entries apart by nothing its entry fixes. The Rust printer writes
-//! the value, holds a frame to it and gives no form a member of it, and so does
-//! the C11 printer for a codec it prints from its plan, refusing by name one
-//! whose plan it does not lower; every other backend refuses a codec that fixes
-//! a value by name until it prints one.
+//! tells its entries apart by nothing its entry fixes. The Rust and the C++
+//! printer write the value, hold a frame to it and give no form a member of
+//! it, and so does the C11 printer for a codec it prints from its plan,
+//! refusing by name one whose plan it does not lower; every other backend
+//! refuses a codec that fixes a value by name until it prints one.
 
 use sce_build::forge::codec_roles::{self, Derivation, ElementId};
 use sce_build::forge::codec_totality;
@@ -530,10 +530,12 @@ fn a_backend_that_prints_no_fixed_value_refuses_it_by_name() {
     let only_field = r#"<sce:field id="start" sce:type="uint8" sce:byte="0" sce:bit-size="8" sce:fixed="0x7E"/>
     <sce:field id="payload" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>"#;
     for &lang in Language::ALL {
-        // Rust prints a fixed value (`a_rust_decode_holds_a_frame_to_each_fixed_value`),
-        // and C11 one of a codec it prints from its plan, which both of these
-        // are (`a_c11_decode_holds_a_frame_to_each_fixed_value`).
-        if matches!(lang, Language::Rust | Language::C11) {
+        // Rust and C++ print a fixed value
+        // (`a_rust_decode_holds_a_frame_to_each_fixed_value`,
+        // `a_cpp_decode_holds_a_frame_to_each_fixed_value`), and C11 one of a
+        // codec it prints from its plan, which both of these are
+        // (`a_c11_decode_holds_a_frame_to_each_fixed_value`).
+        if matches!(lang, Language::Rust | Language::C11 | Language::Cpp) {
             continue;
         }
         // The first fixed element in wire order names the refusal: here the
@@ -1831,6 +1833,361 @@ fn a_c11_program_reads_and_writes_frames_of_fixed_values() {
     assert!(
         run.status.success(),
         "the driver's checks hold:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+/// The C++ header the codec fixture `name` generates.
+fn cpp_header(name: &str) -> String {
+    let path = resources().join(format!("{name}.scxml"));
+    sce_build::compile_forge_file(&path, Language::Cpp, &[], &options(Language::Cpp))
+        .unwrap_or_else(|e| panic!("{name} generates for C++: {:?}", e.error))
+        .files
+        .into_iter()
+        .find(|(file, _)| *file == format!("{name}.h"))
+        .map(|(_, text)| text)
+        .unwrap_or_else(|| panic!("{name} generates `{name}.h`"))
+}
+
+/// The statement a C++ decode refuses a frame that holds another value with.
+const CPP_REFUSES: &str = "return ::SCE::Forge::CodecError::FixedValueMismatch;";
+
+/// Turns red where `derived_number` of the C++ printer leaves a fixed field an
+/// element the value presents, or `build_flag_ctx` gives a fixed flag an
+/// accessor.
+#[test]
+fn no_element_of_a_cpp_value_holds_a_fixed_element() {
+    let text = cpp_header("codec_fixed");
+    for absent in [
+        "detail_version",
+        " version() const",
+        " kind() const noexcept",
+        " magic() const noexcept",
+        "set_kind(",
+        "set_magic(",
+        "wire_version(",
+    ] {
+        assert!(!text.contains(absent), "{absent:?} is in:\n{text}");
+    }
+    // What the value states keeps its elements: the carrier, the flag that is
+    // its own, and the field after the fixed one.
+    for present in [
+        "CodecFixed(uint8_t header, uint8_t payload)",
+        "detail_header",
+        "detail_payload",
+        " ack() const noexcept",
+        "set_ack(",
+    ] {
+        assert!(text.contains(present), "{present:?} is not in:\n{text}");
+    }
+
+    let other = cpp_header("codec_fixed_other");
+    for absent in [
+        "detail_marker",
+        " marker() const",
+        " kind() const noexcept",
+        "set_kind(",
+    ] {
+        assert!(!other.contains(absent), "{absent:?} is in:\n{other}");
+    }
+    assert!(
+        other.contains("CodecFixedOther(uint8_t header, uint8_t code)"),
+        "{other}"
+    );
+}
+
+/// Turns red where the C++ template drops `fixed_check` after a read, the
+/// generator binds the check to another local than the read binds, or
+/// `fixed_check_stmt` compares another mask or value. The three shapes of a
+/// decode each hold one: a streamed layout, a layout at declared bytes and the
+/// fields ahead of a variant.
+#[test]
+fn a_cpp_decode_holds_a_frame_to_each_fixed_value() {
+    // A streamed layout: the carrier's fixed flags in one comparison, kind 0
+    // at bit 0 and magic 0xA at bits 1 to 4, and the VLE by its value.
+    let text = cpp_header("codec_fixed");
+    for held in [
+        format!("if ((header & 0x1F) != 0x14) {CPP_REFUSES}"),
+        format!("if (version != 0x12C) {CPP_REFUSES}"),
+    ] {
+        assert!(text.contains(&held), "{held:?} is not in:\n{text}");
+    }
+    // A layout whose fields lie at their declared bytes.
+    let other = cpp_header("codec_fixed_other");
+    for held in [
+        format!("if ((header & 0x1) != 0x1) {CPP_REFUSES}"),
+        format!("if (marker != 0xCAFE) {CPP_REFUSES}"),
+    ] {
+        assert!(other.contains(&held), "{held:?} is not in:\n{other}");
+    }
+    // The fields ahead of a variant, read before its tag.
+    let tagged = cpp_header("codec_fixed_tagged");
+    let held = format!("if (epoch != 0x12C) {CPP_REFUSES}");
+    assert!(tagged.contains(&held), "{held:?} is not in:\n{tagged}");
+    assert!(!tagged.contains("detail_epoch"), "{tagged}");
+}
+
+/// Turns red where the C++ encode stops deriving a fixed field from its
+/// declaration (the `Derive::Fixed` arm of a field in the printer's encode), or
+/// stops folding a fixed flag into its carrier over the bits the source
+/// presents (the arm of a flag).
+#[test]
+fn a_cpp_encode_writes_each_fixed_value_whatever_its_source_presents() {
+    let text = cpp_header("codec_fixed");
+    for written in [
+        "const uint16_t _d_version = 0x12C;",
+        // kind 0 at bit 0, then magic 0xA at bits 1 to 4.
+        "_f_header = (_f_header & ~0x1ull) | 0x0ull;",
+        "_f_header = (_f_header & ~0x1Eull) | (0xAull << 1);",
+    ] {
+        assert!(text.contains(written), "{written:?} is not in:\n{text}");
+    }
+    let other = cpp_header("codec_fixed_other");
+    for written in [
+        "const uint16_t _d_marker = 0xCAFE;",
+        "_f_header = (_f_header & ~0x1ull) | 0x1ull;",
+    ] {
+        assert!(other.contains(written), "{written:?} is not in:\n{other}");
+    }
+    let tagged = cpp_header("codec_fixed_tagged");
+    assert!(
+        tagged.contains("const uint16_t _d_epoch = 0x12C;"),
+        "{tagged}"
+    );
+}
+
+/// Turns red where a C++ value made by default leaves a carrier's fixed bits
+/// clear (the member's initializer in the printer, which asks a flag's
+/// constant): it would not be the value a decode of its own frame reads.
+#[test]
+fn a_cpp_default_holds_the_bits_the_document_fixes() {
+    let text = cpp_header("codec_fixed");
+    assert!(text.contains("uint8_t header_{0x14u};"), "{text}");
+    let other = cpp_header("codec_fixed_other");
+    assert!(other.contains("uint8_t header_{0x01u};"), "{other}");
+}
+
+/// Turns red where a fixed field of an enum is read through the enum's
+/// conversion and not as its carrier (`fixed_field_as_read`), or where a C++
+/// value of fixed elements alone presents one.
+#[test]
+fn a_cpp_codec_of_fixed_elements_alone_presents_no_element_and_names_no_enum_value() {
+    let text = cpp_header("codec_fixed_sync");
+    for present in [
+        "struct is_source<S, void> : std::true_type {};",
+        "const uint16_t _d_sync = 0xA55A;",
+        "const uint8_t _d_mode = 0x2;",
+        "uint8_t mode = ",
+    ] {
+        assert!(text.contains(present), "{present:?} is not in:\n{text}");
+    }
+    for held in [
+        format!("if (sync != 0xA55A) {CPP_REFUSES}"),
+        format!("if (mode != 0x2) {CPP_REFUSES}"),
+    ] {
+        assert!(text.contains(&held), "{held:?} is not in:\n{text}");
+    }
+    for absent in [
+        "from_underlying(",
+        "to_underlying(",
+        "detail_sync",
+        "detail_mode",
+    ] {
+        assert!(!text.contains(absent), "{absent:?} is in:\n{text}");
+    }
+}
+
+/// A C++ program over the printed headers of the fixed-value fixtures: what
+/// each value's encode writes and what each decode answers.
+const CPP_DRIVER: &str = r#"
+#include "codec_fixed.h"
+#include "codec_fixed_other.h"
+#include "codec_fixed_parent.h"
+#include "codec_fixed_sync.h"
+#include "codec_fixed_tagged.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <vector>
+
+namespace {
+
+using Fixed = ::SCE::Generated::CodecFixed::CodecFixed;
+using Other = ::SCE::Generated::CodecFixedOther::CodecFixedOther;
+using Parent = ::SCE::Generated::CodecFixedParent::CodecFixedParent;
+using Sync = ::SCE::Generated::CodecFixedSync::CodecFixedSync;
+using Tagged = ::SCE::Generated::CodecFixedTagged::CodecFixedTagged;
+using Frame = std::vector<std::uint8_t>;
+
+int failures = 0;
+
+void check(bool held, const char* what) {
+    if (!held) {
+        std::printf("FAIL: %s\n", what);
+        ++failures;
+    }
+}
+
+// The bytes the encode of `value` writes.
+template <class V>
+Frame written(const V& value) {
+    Frame out;
+    ::SCE::Forge::VectorSink sink(out);
+    check(!value.encode(sink).has_value(), "a value of the codec encodes");
+    return out;
+}
+
+// Whether the decode of `V` refuses `frame` for a fixed value it does not hold.
+template <class V>
+bool mismatches(const Frame& frame) {
+    ::SCE::Forge::SceCursor cursor(frame.data(), frame.size());
+    const ::SCE::Forge::Decoded<V> decoded = V::decode(cursor);
+    return !decoded.has_value() && decoded.error() == ::SCE::Forge::CodecError::FixedValueMismatch;
+}
+
+// Whether the decode of `V` reads `frame` whole and its value encodes to it.
+template <class V>
+bool round_trips(const Frame& frame) {
+    ::SCE::Forge::SceCursor cursor(frame.data(), frame.size());
+    const ::SCE::Forge::Decoded<V> decoded = V::decode(cursor);
+    return decoded.has_value() && cursor.remaining() == 0 && written(*decoded) == frame;
+}
+
+}  // namespace
+
+int main() {
+    // A streamed layout. Whatever the carrier holds in the bits the document
+    // fixes, the encode writes kind 0 and magic 0xA there, and keeps the
+    // value's own flag; the fixed VLE follows, of which the value presents no
+    // element.
+    const std::uint8_t held[] = {0x00, 0x3F, 0x20, 0x1F};
+    for (const std::uint8_t header : held) {
+        const Fixed value(header, 0x05);
+        const Frame frame = {static_cast<std::uint8_t>((header & 0x20) | 0x14), 0xAC, 0x02, 0x05};
+        check(written(value) == frame,
+              "codec_fixed writes its fixed flags and its fixed field whatever the value holds");
+        ::SCE::Forge::SceCursor cursor(frame.data(), frame.size());
+        const ::SCE::Forge::Decoded<Fixed> back = Fixed::decode(cursor);
+        check(back.has_value() && back->header() == frame[0] && back->payload() == 0x05,
+              "codec_fixed reads the frame it wrote");
+    }
+    check(written(Fixed{}) == Frame({0x14, 0xAC, 0x02, 0x00}),
+          "a codec_fixed made by default holds the fixed bits");
+    check(mismatches<Fixed>({0x16, 0xAC, 0x02, 0x05}), "magic 0xB is refused");
+    check(mismatches<Fixed>({0x04, 0xAC, 0x02, 0x05}), "magic 0x2 is refused");
+    check(mismatches<Fixed>({0x15, 0xAC, 0x02, 0x05}), "kind 1 is refused");
+    check(mismatches<Fixed>({0x14, 0xAD, 0x02, 0x05}), "version 301 is refused");
+
+    // A layout whose fields lie at their declared bytes.
+    const std::uint8_t other_held[] = {0x00, 0x03, 0x02};
+    for (const std::uint8_t header : other_held) {
+        const Other value(header, 0x09);
+        const Frame frame = {static_cast<std::uint8_t>((header & 0x02) | 0x01), 0xCA, 0xFE, 0x09};
+        check(written(value) == frame,
+              "codec_fixed_other writes its fixed flag and its marker whatever the value holds");
+        check(round_trips<Other>(frame), "codec_fixed_other reads the frame it wrote");
+    }
+    check(mismatches<Other>({0x01, 0xCA, 0xFF, 0x09}), "marker 0xCAFF is refused");
+    check(mismatches<Other>({0x01, 0x4A, 0xFE, 0x09}), "marker 0x4AFE is refused");
+    check(mismatches<Other>({0x00, 0xCA, 0xFE, 0x09}), "kind 0 is refused");
+
+    // Every element fixed, one a field of an enum: the value presents no
+    // element, and its frame is the document's.
+    check(written(Sync{}) == Frame({0xA5, 0x5A, 0x02}),
+          "codec_fixed_sync writes the frame its document states");
+    check(round_trips<Sync>({0xA5, 0x5A, 0x02}), "codec_fixed_sync reads its one frame");
+    check(mismatches<Sync>({0xA5, 0x5B, 0x02}), "sync 0xA55B is refused");
+    check(mismatches<Sync>({0xA5, 0x5A, 0x03}), "another variant is refused");
+    check(mismatches<Sync>({0xA5, 0x5A, 0x10}),
+          "a number no variant declares is held to the fixed value");
+
+    // A fixed field ahead of a variant: the frame is held to it before the
+    // tag is read, and it is written before the arm's tag.
+    check(round_trips<Tagged>({0xAC, 0x02, 0x01, 0x01, 0x02}),
+          "codec_fixed_tagged reads and writes its epoch before a named arm");
+    check(round_trips<Tagged>({0xAC, 0x02, 0x7F, 0x09}),
+          "codec_fixed_tagged reads and writes its epoch before the catch-all");
+    check(mismatches<Tagged>({0xAD, 0x02, 0x01, 0x01, 0x02}), "epoch 301 is refused");
+    check(mismatches<Tagged>({0x2C, 0x02, 0x03}), "epoch 44 is refused");
+
+    // A peek-byte parent: the arm its first byte names is held to that arm's
+    // fixed elements, and the arm's own encode writes the tag.
+    check(round_trips<Parent>({0x14, 0xAC, 0x02, 0x05}),
+          "codec_fixed_parent reads and writes the arm kind 0 names");
+    check(round_trips<Parent>({0x01, 0xCA, 0xFE, 0x09}),
+          "codec_fixed_parent reads and writes the arm kind 1 names");
+    check(mismatches<Parent>({0x16, 0xAC, 0x02, 0x05}),
+          "the arm kind 0 names refuses another magic");
+    check(mismatches<Parent>({0x01, 0xCA, 0xFF, 0x09}),
+          "the arm kind 1 names refuses another marker");
+
+    return failures == 0 ? 0 : 1;
+}
+"#;
+
+/// A program over the printed headers compiles as C++17 with the strictest
+/// warnings, each value's encode writes the fixed values whatever the value
+/// holds, and each decode refuses a frame that holds another.
+///
+/// Turns red where a header of a fixed-value fixture stops compiling (a fixed
+/// field read off an element the value lacks, a fixed field of an enum bound
+/// to a local of the enum's type), where the C++ template drops a decode's
+/// check, or where the C++ encode writes what its source presents in place of
+/// a fixed value.
+#[test]
+fn a_cpp_program_reads_and_writes_frames_of_fixed_values() {
+    let Some(gxx) = sce_build::toolchain::require_or_skip(
+        "g++",
+        "compile and run a C++ program over the codecs of fixed values",
+    ) else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    for name in [
+        "enum_session_state",
+        "codec_variant_session_open",
+        "codec_variant_session_close",
+        "codec_fixed",
+        "codec_fixed_other",
+        "codec_fixed_parent",
+        "codec_fixed_sync",
+        "codec_fixed_tagged",
+    ] {
+        let path = resources().join(format!("{name}.scxml"));
+        let output =
+            sce_build::compile_forge_file(&path, Language::Cpp, &[], &options(Language::Cpp))
+                .unwrap_or_else(|e| panic!("{name} generates for C++: {:?}", e.error));
+        for (file, text) in output.files {
+            std::fs::write(dir.path().join(file), text).expect("write a generated file");
+        }
+    }
+    let driver = dir.path().join("driver.cpp");
+    std::fs::write(&driver, CPP_DRIVER).expect("write the driver");
+    let binary = dir.path().join("driver");
+    let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../backends/cpp/forge-runtime/include");
+    let compiled = std::process::Command::new(gxx)
+        .args(["-std=c++17", "-Wall", "-Wextra", "-Werror", "-I"])
+        .arg(dir.path())
+        .arg("-I")
+        .arg(runtime)
+        .arg(&driver)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .expect("the C++ compiler runs");
+    assert!(
+        compiled.status.success(),
+        "the driver compiles against the printed headers:\n{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let run = std::process::Command::new(&binary)
+        .output()
+        .expect("the driver runs");
+    assert!(
+        run.status.success(),
+        "the driver's checks hold:\n{}{}",
+        String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr)
     );
 }

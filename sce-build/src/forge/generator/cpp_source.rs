@@ -160,13 +160,15 @@ pub(super) fn unlowered_forms(plan: &CodecPlan<'_>, imports: &[ImportContext]) -
     // exactly when the fields it gates are there, which cannot disagree
     // ([`PRESENCE_TOGETHER`]); the tag of the arm the value holds; the flag a
     // chain's entry is closed by; a flag of a disjunction that decides a group
-    // (docs/adr/0065 §6 R4c); and the tag of the arm each embedded body's
-    // variant holds. The roles derive nothing else ([`DERIVED_AS_ROLES_SAY`]).
+    // (docs/adr/0065 §6 R4c); the tag of the arm each embedded body's variant
+    // holds; and the one value the document fixes a field or a flag to
+    // (docs/adr/0100 §3). The roles derive nothing else
+    // ([`DERIVED_AS_ROLES_SAY`]).
     // Each field is an element the value presents, a member of a group it
     // presents, or a number the encode derives whole (docs/adr/0081 §3): the
-    // roles derive a field only by a length, a count, an encoded length or a
-    // variant's tag, each a number or a tag the plan derives whole
-    // ([`NO_FIELD_UNPRESENTED`]).
+    // roles derive a field only by a length, a count, an encoded length, a
+    // variant's tag or a fixed value, each a number or a tag the plan derives
+    // whole ([`NO_FIELD_UNPRESENTED`]).
     // An input the caller hands the encode is a parameter of it. One the value
     // says (docs/adr/0065 §6 R4a) is read off it: off the field gated on it
     // alone, off the group gated on it, off the body always there that says it
@@ -240,10 +242,12 @@ const UNBOUND_ARM_OR_BODY: &str = "every input a held codec takes is bound on it
 /// the roles derive a field only as the length, the count or the encoded
 /// length of something (`ElementId::of_reference` of a `length-field`, a
 /// `count` or a `length-from`, whose targets the parser holds to integer
-/// fields), or as a variant's tag; every other derivation names a flag
+/// fields), as a variant's tag, or as the value its document fixes
+/// (docs/adr/0100 §3); every other derivation names a flag
 /// (`codec_roles::classify`). A field no derivation names is presented.
 const NO_FIELD_UNPRESENTED: &str = "a field the roles do not derive is presented, and they derive \
-     a field only as a number or a variant's tag the plan derives whole (codec_roles::classify)";
+     a field only as a number, a variant's tag or a fixed value the plan derives whole \
+     (codec_roles::classify)";
 
 /// Why an input a body forwards is read off a body the value always holds: the
 /// roles forward an input only from an embed whose field has no gate
@@ -661,11 +665,12 @@ const PRESENCE_TOGETHER: &str = "two or more fields gated on one flag alone are 
 /// Why the roles derive only what the printer derives: a presence, a parent's
 /// tag, a disjunction's flag, a chain's end flag and an input a held codec
 /// says are derived into a flag of a carrier, a length, a count and an encoded
-/// length into the field or the flag their declaration names, and a variant's
-/// tag into its field or flag; nothing is derived into the variant
-/// (`codec_roles::classify`).
-const DERIVED_AS_ROLES_SAY: &str = "the roles derive flags, numbers and tags into a field or a \
-     flag, and nothing into the variant (codec_roles::classify)";
+/// length into the field or the flag their declaration names, a variant's
+/// tag into its field or flag, and the value a document fixes into the field
+/// or the flag that states it (docs/adr/0100 §3); nothing is derived into the
+/// variant (`codec_roles::classify`).
+const DERIVED_AS_ROLES_SAY: &str = "the roles derive flags, numbers, tags and fixed values into a \
+     field or a flag, and nothing into the variant (codec_roles::classify)";
 
 /// Why an encoded length is held in a field: `length-from` names a sibling
 /// field by its id, and the parser refuses one that names no field declared
@@ -679,13 +684,18 @@ const ENCODED_INTO_FIELD: &str = "length-from names a field declared before the 
 const NUMBER_INTO_ITS_KIND: &str =
     "a number derived into a field goes into the field, and into a flag into the flag";
 
-/// Whether the plan derives the field `id` whole, as a number or as the tag of
-/// the arm the value holds, which the value does not present: the encode
-/// computes it as the local `_d_<id>`, and the decode reads it and drops it.
+/// Whether the plan derives the field `id` whole, as a number, as the tag of
+/// the arm the value holds or as the one value the document fixes it to
+/// (docs/adr/0100 §3), which the value does not present: the encode computes
+/// it as the local `_d_<id>`, and the decode reads it, holds a fixed one to
+/// its value, and drops it.
 fn derived_number(plan: &EncodePlan<'_>, id: &str) -> bool {
     plan.derivations.iter().any(|derived| {
         matches!(&derived.element, ElementId::Field(element) if element == id)
-            && matches!(derived.by, Derive::Number(_) | Derive::VariantTag)
+            && matches!(
+                derived.by,
+                Derive::Number(_) | Derive::VariantTag | Derive::Fixed { .. }
+            )
     })
 }
 
@@ -4438,6 +4448,32 @@ pub(super) fn render(
                     present: None,
                 });
             }
+            // docs/adr/0100 §3: the one value the document fixes, whatever the
+            // source presents. A field fixed whole is the number its frame
+            // holds, an enum's as its carrier ([`fixed_field_as_read`]), which
+            // the writes below read as they read a derived number.
+            (ElementId::Field(id), Derive::Fixed { value }) => {
+                let field = plan
+                    .model
+                    .fields
+                    .iter()
+                    .find(|f| f.id == *id)
+                    .expect("a fixed value is derived into a field of the codec");
+                let ty = l.type_name(&fixed_field_as_read(l, field).sce_type);
+                before.push_str(&format!(
+                    "        const {ty} _d_{} = 0x{value:X};\n",
+                    l.codec_field_id(&field.id)
+                ));
+            }
+            // A fixed flag is folded into its carrier over the bits the source
+            // presents there, as any derived flag is.
+            (ElementId::Flag { field, flag }, Derive::Fixed { value }) => {
+                folds.entry(field.as_str()).or_default().push(Fold {
+                    flag: flag.clone(),
+                    bits: format!("0x{value:X}ull"),
+                    present: None,
+                });
+            }
             _ => unreachable!("`{}`: {}", derived.element, DERIVED_AS_ROLES_SAY),
         }
     }
@@ -4523,7 +4559,9 @@ pub(super) fn render(
     // The value a field is written as: the number the encode derived, the
     // carrier with its derived flags, the present value of an optional element
     // (read only where it is tested present), or what the source presents; a
-    // value of an enum, as the enum's carrier.
+    // value of an enum, as the enum's carrier. A field the document fixes is
+    // the number its local holds, an enum's the carrier already
+    // ([`fixed_field_as_read`], docs/adr/0100 §3).
     let read = |f: &CodecField| {
         let name = l.codec_field_id(&f.id);
         let value = if derived_number(plan, &f.id) {
@@ -4537,7 +4575,7 @@ pub(super) fn render(
         } else {
             unreachable!("`{}`: {}", f.id, NO_FIELD_UNPRESENTED)
         };
-        l.codec_carrier_expr(&f.sce_type, &value)
+        l.codec_carrier_expr(&fixed_field_as_read(l, f).sce_type, &value)
     };
     // A text's UTF-8 bytes are `char`s, written as the bytes they are.
     let bytes_write = |f: &CodecField| {
@@ -5455,7 +5493,9 @@ pub(super) fn render(
                 // declares it, so a value of an enum starts at the first value
                 // its document declares, which every enum has.
                 SceType::Enum(r) if !e.optional => format!("{{{}}}", l.enum_default_expr(&r.alias)),
-                _ if !e.optional && e.field.flags.iter().any(|fl| fl.value.is_some()) => {
+                // The constant of a flag: the value the document fixes it to
+                // (docs/adr/0100 §3) or the one its `value=` seeds.
+                _ if !e.optional && e.field.flags.iter().any(|fl| fl.constant().is_some()) => {
                     cpp_flag_default_init(e.field)
                 }
                 _ => "{}".to_string(),

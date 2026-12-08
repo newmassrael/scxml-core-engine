@@ -656,12 +656,12 @@ the plan's covered and dispatched bits, the fixtures `codec_variant_tag_except.s
 steps below then land the rest as written, each of them extending what the series built and not building it again.
 
 Amended 2026-12-08: §3 lands as a series of its own, as §1.1 and §1.2 did, since a consumer's frames hold constants
-its decode must hold them to. That series is steps 2 to 5 and 7 below restricted to `fixed`: its grammar and
-validators with the xsd and the AST, the model, the roles and the plan's derivation of a fixed element, the fixtures
-`codec_fixed.scxml`, `codec_fixed_other.scxml`, `codec_fixed_parent.scxml`, `codec_fixed_sync.scxml` and
-`codec_fixed_tagged.scxml` with their byte cases and reject vectors, `FixedValueMismatch` on the Rust and the C
-runtime, and the Rust and C11 printers. C++, Go, Kotlin, Python and Swift refuse a codec that fixes a value by name
-until their steps, and their runtimes declare the error then.
+its decode must hold them to. That series is steps 2 to 7 below restricted to `fixed`, Rust and C11 first: its grammar
+and validators with the xsd and the AST, the model, the roles and the plan's derivation of a fixed element, the
+fixtures `codec_fixed.scxml`, `codec_fixed_other.scxml`, `codec_fixed_parent.scxml`, `codec_fixed_sync.scxml` and
+`codec_fixed_tagged.scxml` with their byte cases and reject vectors, `FixedValueMismatch` on the Rust, the C and the
+C++ runtime, and the Rust, C11 and C++ printers. Go, Kotlin, Python and Swift refuse a codec that fixes a value by
+name until their steps, and their runtimes declare the error then.
 
 1. **The predicate formula and wide flag inputs.** The model's predicate becomes a tree; the parser, the co-gating
    rule, `codec/predicate-operand-width`, the flag-input width and binding; the xsd, the AST (the predicate tree),
