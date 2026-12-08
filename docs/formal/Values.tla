@@ -3,8 +3,10 @@
 (* The values a model of a document holds (docs/adr/0156, D17), one form  *)
 (* per kind, each with its predicate and its type in Apalache's type       *)
 (* system, read by TLC and by Apalache alike: an integer of a width, a     *)
-(* text, a byte string, a bounded sequence, and an optional value; and     *)
-(* which texts are a time, as every lane reads a delay.                    *)
+(* text, a byte string, a bounded sequence, and an optional value; which   *)
+(* texts are a time, as every lane reads a delay; and what an expression   *)
+(* computes of texts: the text of an integer, the order of two texts, and  *)
+(* whether a text is in the language of a regular expression.              *)
 (*                                                                         *)
 (* An integer of any width is the mathematical integer, never a wrapped    *)
 (* one: a lane computes the exact result and refuses what leaves the width *)
@@ -150,6 +152,54 @@ TextSize(t) == IF BoundInBytes THEN Utf8Length(t) ELSE Len(t)
 \* @type: (Seq(Int), Int) => Bool;
 IsText(t, n) == (\A i \in DOMAIN t : IsScalar(t[i])) /\ TextSize(t) <= n
 
+\* The order of the texts a and b (docs/adr/0151, D2): -1 where a is before
+\* b, 0 where they are one text, and 1 where a is after b. The first code
+\* point that differs decides, and a text is before every text it begins.
+\* The order of code points is the order of their UTF-8 (RFC 3629, section
+\* 1), so it is the order of a text's bytes every lane compares by
+\* (Compare.tla's CmpText).
+\* @type: (Seq(Int), Seq(Int)) => Int;
+TextOrder(a, b) ==
+    LET \* @type: ({at: Int, order: Int}, Int) => {at: Int, order: Int};
+        TextOrderRead(read, c) ==
+            IF read.order # 0 THEN read
+            ELSE IF read.at > Len(b) THEN [at |-> read.at, order |-> 1]
+            ELSE [at |-> read.at + 1,
+                  order |-> IF c < b[read.at] THEN -1 ELSE IF c > b[read.at] THEN 1 ELSE 0]
+        textOrderRead == ApaFoldSeqLeft(TextOrderRead, [at |-> 1, order |-> 0], a)
+    IN IF textOrderRead.order # 0 THEN textOrderRead.order
+       ELSE IF Len(a) < Len(b) THEN -1
+       ELSE 0
+
+\* Whether the text t is in the language of the regular expression a
+\* document writes (docs/adr/0149, D1), by the simulation of the Thompson
+\* automaton over code points the build compiles it into (docs/adr/0149, D2
+\* and D3; Thompson 1968), the automaton every lane's walk accepts as. Its
+\* states are numbered from 1: reads[s] holds the ranges of the code points
+\* state s reads, none for a state that reads nothing; next[s] is the state
+\* it goes on to; closure[s] holds the states s reaches reading nothing, s
+\* among them; start is the state it starts in and accept its accepting
+\* state. With search FALSE the whole text is in the language (matches);
+\* with search TRUE some part of it is, any text before and after it
+\* (search).
+\* @type: (Seq(Set(<<Int, Int>>)), Seq(Int), Seq(Set(Int)), Int, Int, Bool, Seq(Int)) => Bool;
+RegexpTest(reads, next, closure, start, accept, search, t) ==
+    LET \* @type: (Set(Int), Int) => Set(Int);
+        RegexpStepped(states, c) ==
+            UNION {IF \E range \in reads[s] : range[1] <= c /\ c <= range[2]
+                   THEN closure[next[s]]
+                   ELSE {} : s \in states}
+        \* @type: ({states: Set(Int), found: Bool}, Int) => {states: Set(Int), found: Bool};
+        RegexpFed(walk, c) ==
+            LET after == RegexpStepped(walk.states, c)
+                         \cup (IF search THEN closure[start] ELSE {})
+            IN [states |-> after, found |-> walk.found \/ accept \in after]
+        regexpWalked ==
+            ApaFoldSeqLeft(RegexpFed,
+                           [states |-> closure[start], found |-> accept \in closure[start]],
+                           t)
+    IN IF search THEN regexpWalked.found ELSE accept \in regexpWalked.states
+
 \* A time, as every lane reads a <send>'s delay (ARCHITECTURE.md, "Durations
 \* (Single Source of Truth)"; tests/durations/css2_time.json holds the cases
 \* every reader is held to, and DurationLaws holds this one to them): ASCII
@@ -285,6 +335,22 @@ DecimalText(n) ==
             IF acc.rest = 0 /\ i > 1 THEN acc
             ELSE [rest |-> acc.rest \div 10, text |-> <<48 + (acc.rest % 10)>> \o acc.text]
     IN Repeat(Digit, 20, [rest |-> n, text |-> <<>>]).text
+
+\* The text of the integer n as every lane joins an integer to a text: its
+\* decimal digits (DecimalText), after a minus sign where it is below zero.
+\* One below zero is read through its quotient and its remainder by 10, so
+\* no integer past TLC's range is formed of the least one TLC holds.
+\* @type: Int => Seq(Int);
+IntegerText(n) ==
+    IF n >= 0 THEN DecimalText(n)
+    ELSE LET \* n is 10 * integerTens + integerLast, integerLast in 0..9.
+             integerTens == n \div 10
+             integerLast == n % 10
+             \* -n is 10 * integerHigh + integerLow, integerLow in 0..9.
+             integerHigh == IF integerLast = 0 THEN -integerTens ELSE -integerTens - 1
+             integerLow == IF integerLast = 0 THEN 0 ELSE 10 - integerLast
+         IN <<45>> \o (IF integerHigh = 0 THEN <<>> ELSE DecimalText(integerHigh))
+                   \o <<48 + integerLow>>
 
 \* Whether the integer n joined to the unit text unit, a delayexpr written
 \* `n + 'ms'` (docs/adr/0134, decision 1), is a time: the text the join
