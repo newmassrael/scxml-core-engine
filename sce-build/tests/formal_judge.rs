@@ -6,7 +6,8 @@
 // statuses of SCE_ERROR_CONTRACT.md §6 with a `formal/*` record. These need
 // no Java and no TLC: the declaration is judged before any tool is admitted,
 // and a judge whose pinned tool is not there says so, with no verdict. The
-// fixture's runs are judged with TLC by the formal-models gate.
+// consumer fixture's runs are judged with TLC by the formal-models gate, and
+// the event runs' fixture's by the formal-traces gate.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -419,6 +420,245 @@ fn the_traces_judge_whose_tool_is_not_there_says_so_with_exit_15() {
     );
     let record = record.expect("a diagnostic record");
     assert_eq!(record["code"], "formal/tool-unavailable", "{record}");
+}
+
+/// The fixture of event runs (docs/adr/0211, D9): a model a person wrote,
+/// Desk, composed of two services, in one directory, and in a directory
+/// below it the traces manifest, the map modules and the runs.
+fn events_fixture() -> PathBuf {
+    repo_root().join("sce-build/tests/fixtures/formal_events/formal")
+}
+
+/// Where the fixture's traces manifest is below the fixture's root.
+const EVENTS_MANIFEST: &str = "trace/traces.json";
+
+/// A copy of the fixture tree `fixture`, its directories with it, in a
+/// directory of its own named by `name` outside this repository, each edit
+/// `(file, from, to)` made once in the file its path below the fixture names;
+/// the copy's root.
+fn tree_copy(fixture: &Path, name: &str, edits: &[(&str, &str, &str)]) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("sce-formal-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut made = 0;
+    let mut pending = vec![PathBuf::new()];
+    while let Some(below) = pending.pop() {
+        std::fs::create_dir_all(root.join(&below)).expect("a directory");
+        for entry in std::fs::read_dir(fixture.join(&below)).expect("the fixture") {
+            let entry = entry.expect("an entry");
+            let file = below.join(entry.file_name());
+            if entry.path().is_dir() {
+                pending.push(file);
+                continue;
+            }
+            let shown = file
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            let mut text = std::fs::read_to_string(entry.path()).expect("the fixture's file");
+            for (in_file, from, to) in edits {
+                if *in_file == shown {
+                    assert!(text.contains(from), "{shown} holds {from:?}");
+                    text = text.replacen(from, to, 1);
+                    made += 1;
+                }
+            }
+            std::fs::write(root.join(&file), text).expect("written");
+        }
+    }
+    assert_eq!(made, edits.len(), "every edit names a file of the fixture");
+    root
+}
+
+/// The run of `formal traces` on `manifest`: its status and what it printed
+/// on both streams.
+fn traces_run(manifest: &Path) -> (Option<i32>, String) {
+    let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .args(["--error-format=json", "formal", "traces", "--manifest"])
+        .arg(manifest)
+        .output()
+        .expect("sce-codegen runs");
+    (
+        ran.status.code(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        ),
+    )
+}
+
+/// The fixture of event runs is declared whole (docs/adr/0211, D9 and D12):
+/// every operator its maps name defined by a module the map extends, every
+/// constant a run gives declared and given once, the model read from the
+/// directory above the manifest's, every kind of event an accepted run holds
+/// with an altered run or a reason for none, and every run of its
+/// directories declared. Turns red if the judge of the declaration refuses
+/// an entry it can run.
+#[test]
+fn the_events_fixture_is_declared_whole() {
+    let manifest = events_fixture().join(EVENTS_MANIFEST);
+    let text = std::fs::read_to_string(&manifest).expect("the fixture's manifest");
+    let parsed = sce_build::formal::traces::parse(&text).expect("a manifest");
+    assert_eq!(parsed.events.len(), 5);
+    let problems =
+        sce_build::formal::traces::declared(&parsed, manifest.parent().expect("its directory"));
+    assert_eq!(problems, Vec::<String>::new());
+}
+
+/// A consumer's traces manifest of event runs, in a directory outside this
+/// repository, is refused as a declaration before any tool is admitted
+/// (docs/adr/0211, D8, D9 and D12): a run whose recorder lost an event, a map
+/// that names an operator no module defines, a model that is not in the
+/// library the entry names, and a kind of event left with no altered run.
+/// Turns red if one of them reaches a checker, or is refused without its
+/// name.
+#[test]
+fn an_event_run_not_as_its_manifest_declares_is_refused_by_name_with_exit_1() {
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let run = "trace/runs/accept_two_parties.jsonl";
+    for (name, edit, said) in [
+        (
+            "events-lost",
+            (run, "\"lost\":0", "\"lost\":3"),
+            "runs/accept_two_parties.jsonl: its recorder lost 3 event(s)",
+        ),
+        (
+            "events-no-step",
+            (
+                EVENTS_MANIFEST,
+                "\"step\": \"Recorded\"",
+                "\"step\": \"Recrded\"",
+            ),
+            "map.step names Recrded, which neither DeskTrace nor a module it extends defines",
+        ),
+        (
+            "events-no-library",
+            (EVENTS_MANIFEST, "\"..\"", "\"models\""),
+            "library \"models\" is no directory",
+        ),
+        (
+            "events-no-altered",
+            (
+                EVENTS_MANIFEST,
+                "\"note\": \"a note is no step of the desk, and the map reads nothing of it\"",
+                "\"stock\": \"x\"",
+            ),
+            "no altered run of a note event and no line of `unaltered` for it",
+        ),
+    ] {
+        let root = tree_copy(&events_fixture(), name, &[edit]);
+        let manifest = root.join(EVENTS_MANIFEST);
+        let (status, stdout, record) =
+            formal(&["traces", "--manifest", shown(&manifest)], &missing);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(status, Some(1), "{name}");
+        assert_eq!(stdout, "", "a failure writes nothing on stdout");
+        let record = record.expect("a diagnostic record");
+        assert_eq!(record["code"], "formal/declaration", "{record}");
+        let message = record["message"].as_str().expect("a message");
+        assert!(message.contains(said), "{name}: {record}");
+    }
+}
+
+/// The fixture of event runs judged by TLC from a directory outside this
+/// repository (docs/adr/0211, D9 to D12): each run a behaviour of the model
+/// through its map or refused where it is declared to be, each altered run
+/// refused at its event or at the later one it names, and the run of several
+/// parties read once for each. A map that takes a token past the model's
+/// guard changes no verdict: every step is held to the model's next-state
+/// relation (D10). The model without its quota accepts the run declared
+/// refused for it, and a refusal declared one event early is not the
+/// judge's, each a `formal/verdict`. Turns red if a run is not judged as
+/// declared, a map's step that is none of the model's is taken, or a control
+/// would pass with the model's guard gone.
+#[test]
+#[ignore = "needs the pinned Java, TLC and Apalache: sce-codegen formal install"]
+fn the_events_fixture_is_judged_as_declared_and_within_its_model() {
+    let fixture = events_fixture();
+    let root = tree_copy(&fixture, "events-whole", &[]);
+    let (status, printed) = traces_run(&root.join(EVENTS_MANIFEST));
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(status, Some(0), "{printed}");
+    for said in [
+        "ok   runs/accept_two_parties.jsonl under DeskTrace.cfg: a behaviour of DeskTrace (13 \
+         events), to TLC",
+        "ok   runs/accept_two_parties.jsonl under DeskTrace.cfg with events[1] `token` altered: \
+         refused at events[8] (take), where `token` is read",
+        "ok   runs/accept_two_parties.jsonl under DeskTrace.cfg with events[10] `who` altered: \
+         refused there",
+        "ok   runs/refuse_leave_while_holding.jsonl under DeskTrace.cfg: refused at events[4] \
+         (leave), as declared",
+        "ok   runs/refuse_take_past_quota.jsonl under DeskTrace.cfg: refused at events[6] \
+         (take), as declared",
+        "ok   sessions/accept_two_parties.jsonl under SessionTrace.cfg: a behaviour of \
+         SessionTrace (7 events, read once for each of the 2 value(s) of `who`), to TLC",
+        "ok   sessions/accept_two_parties.jsonl under SessionTrace.cfg with events[6] `who` \
+         altered: refused there",
+        "ok   sessions/refuse_leave_unopened.jsonl under SessionTrace.cfg: refused at events[1] \
+         (leave), as declared",
+        "every event run is one or refused where it is declared to be",
+    ] {
+        assert!(printed.contains(said), "{said:?} in\n{printed}");
+    }
+
+    // A map whose take is no step of the model's: it gives the party the
+    // token whatever the model's guards say. Every verdict stays.
+    let cheating = tree_copy(
+        &fixture,
+        "events-cheating-map",
+        &[(
+            "trace/DeskTrace.tla",
+            "       /\\ TakeToken(e.who, wanted[e.who])\n",
+            "       /\\ held' = [held EXCEPT ![e.who] = @ \\cup {wanted[e.who]}]\n       \
+             /\\ UNCHANGED session\n",
+        )],
+    );
+    let (status, printed) = traces_run(&cheating.join(EVENTS_MANIFEST));
+    let _ = std::fs::remove_dir_all(&cheating);
+    assert_eq!(status, Some(0), "{printed}");
+    assert!(
+        printed.contains(
+            "ok   runs/refuse_take_past_quota.jsonl under DeskTrace.cfg: refused at events[6] \
+             (take), as declared"
+        ),
+        "{printed}"
+    );
+
+    // The model without its quota has the run declared refused for it.
+    let unbounded = tree_copy(
+        &fixture,
+        "events-no-quota",
+        &[("Holder.tla", "    /\\ Cardinality(held[p]) < Quota\n", "")],
+    );
+    let (status, printed) = traces_run(&unbounded.join(EVENTS_MANIFEST));
+    let _ = std::fs::remove_dir_all(&unbounded);
+    assert_eq!(status, Some(1), "{printed}");
+    assert!(printed.contains("formal/verdict"), "{printed}");
+    assert!(
+        printed.contains(
+            "runs/refuse_take_past_quota.jsonl under DeskTrace.cfg: accepted, and it is declared \
+             to be refused at events[6] (take)"
+        ),
+        "{printed}"
+    );
+
+    // A refusal declared one event before the one the judge refuses at.
+    let early = tree_copy(
+        &fixture,
+        "events-early",
+        &[(EVENTS_MANIFEST, "\"refused_at\": 4", "\"refused_at\": 3")],
+    );
+    let (status, printed) = traces_run(&early.join(EVENTS_MANIFEST));
+    let _ = std::fs::remove_dir_all(&early);
+    assert_eq!(status, Some(1), "{printed}");
+    assert!(
+        printed.contains(
+            "runs/refuse_leave_while_holding.jsonl under DeskTrace.cfg: refused at events[4] \
+             (leave) and not at events[3] (take), where it is declared to be"
+        ),
+        "{printed}"
+    );
 }
 
 fn properties_fixture(name: &str) -> PathBuf {

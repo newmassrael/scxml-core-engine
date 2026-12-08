@@ -3,8 +3,8 @@
 //
 // The formal judges' wire surfaces (docs/adr/0146, D5) held to their
 // instances: this repository's models, proofs, traces and seams manifests, the
-// consumer fixture's, and the pinned toolchain, each against its schema, and
-// each schema shown refusing what the judge refuses.
+// consumer fixture's, the event runs' fixture's, and the pinned toolchain, each
+// against its schema, and each schema shown refusing what the judge refuses.
 
 use std::path::{Path, PathBuf};
 
@@ -756,4 +756,124 @@ fn the_quantities_schema_rejects_what_the_judge_refuses() {
     refused("a feature that is no feature name", &|v| {
         v["models"][0]["features"] = serde_json::json!(["Alarm"])
     });
+}
+
+const EVENTS_MANIFEST: &str = "sce-build/tests/fixtures/formal_events/formal/trace/traces.json";
+const EVENT_RUN_SCHEMA: &str = "schemas/sce-event-run.v1.schema.json";
+
+/// A traces manifest that declares event runs (docs/adr/0211, D9 to D12): the
+/// fixture's, whose runs are read by two map modules, one of them once for
+/// each party. Turns red if the schema refuses the declaration the judge
+/// reads, or takes one the judge refuses: no run of any kind, a run that is
+/// no `.jsonl`, a map that names no step or names what is no identifier, a
+/// run with neither an altered run nor a reason for none, a refused run with
+/// altered runs, an altered run refused later with no reason said, or a key
+/// the judge does not know.
+#[test]
+fn the_traces_schema_holds_an_event_run_as_the_judge_does() {
+    let schema = compile(TRACES_SCHEMA);
+    let whole = instance(EVENTS_MANIFEST);
+    let found = errors(&schema, &whole);
+    assert!(found.is_empty(), "the control: {}", found.join("\n"));
+    sce_build::formal::traces::parse(&whole.to_string()).expect("the judge reads it");
+    let refused = |what: &str, edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut value = whole.clone();
+        edit(&mut value);
+        assert!(
+            !errors(&schema, &value).is_empty(),
+            "the schema accepts a manifest with {what}"
+        );
+    };
+    refused("no run of any kind", &|v| {
+        v.as_object_mut().expect("an object").remove("events");
+    });
+    refused("an event run that is no .jsonl", &|v| {
+        v["events"][0]["trace"] = serde_json::json!("runs/accept_two_parties.json")
+    });
+    refused("an event run with no map", &|v| {
+        v["events"][0]
+            .as_object_mut()
+            .expect("an object")
+            .remove("map");
+    });
+    refused("a map that names no step", &|v| {
+        v["events"][0]["map"]
+            .as_object_mut()
+            .expect("an object")
+            .remove("step");
+    });
+    refused("a map that names what is no identifier", &|v| {
+        v["events"][0]["map"]["next"] = serde_json::json!("L!Next")
+    });
+    refused("an unknown key of an event run", &|v| {
+        v["events"][0]["invariants"] = serde_json::json!(["Safe"])
+    });
+    refused("an unknown key of a map", &|v| {
+        v["events"][0]["map"]["skip"] = serde_json::json!("Skip")
+    });
+    refused("a projection that names no constant", &|v| {
+        v["events"][3]["project"] = serde_json::json!({"field": "who"})
+    });
+    refused("a run with neither an altered run nor a reason", &|v| {
+        let run = v["events"][0].as_object_mut().expect("an object");
+        run.remove("altered");
+        run.remove("unaltered");
+    });
+    refused("a run declared refused with an altered run", &|v| {
+        v["events"][1]["altered"] =
+            serde_json::json!([{"at": 1, "event": "open", "field": "who", "value": "p2"}])
+    });
+    refused(
+        "a run declared refused with a reason for no altered run",
+        &|v| v["events"][1]["unaltered"] = serde_json::json!({"stock": "no step of the desk"}),
+    );
+    refused("an altered run refused later with no reason said", &|v| {
+        v["events"][0]["altered"][0]
+            .as_object_mut()
+            .expect("an object")
+            .remove("why");
+    });
+    refused("a reason for a later refusal that names none", &|v| {
+        v["events"][0]["altered"][1]["why"] = serde_json::json!("read at the take")
+    });
+    refused("a reason that says nothing", &|v| {
+        v["events"][0]["unaltered"]["note"] = serde_json::json!(" ")
+    });
+    refused("an alteration at no place", &|v| {
+        v["events"][0]["altered"][1]["at"] = serde_json::json!(-1)
+    });
+    refused("an unknown key of an alteration", &|v| {
+        v["events"][0]["altered"][1]["step"] = serde_json::json!(3)
+    });
+}
+
+/// The event runs of the fixture are instances of the event run's schema, a
+/// line at a time, and the reader reads each. Turns red if the schema
+/// refuses a run the judge is given, or the fixture holds a run that is none.
+#[test]
+fn the_event_runs_of_the_fixture_validate_a_line_at_a_time() {
+    let schema = compile(EVENT_RUN_SCHEMA);
+    let manifest = instance(EVENTS_MANIFEST);
+    let dir = repo_root().join(EVENTS_MANIFEST);
+    let dir = dir.parent().expect("the manifest's directory");
+    let runs = manifest["events"].as_array().expect("the event runs");
+    assert!(!runs.is_empty());
+    for run in runs {
+        let name = run["trace"].as_str().expect("a run's file");
+        let text =
+            std::fs::read_to_string(dir.join(name)).unwrap_or_else(|e| panic!("read {name}: {e}"));
+        sce_build::formal::event_run::EventRun::from_jsonl(&text)
+            .unwrap_or_else(|e| panic!("{name} is no event run: {e}"));
+        for (at, line) in text.lines().enumerate() {
+            let value: serde_json::Value = serde_json::from_str(line)
+                .unwrap_or_else(|e| panic!("{name}, line {}: {e}", at + 1));
+            let found = errors(&schema, &value);
+            assert!(
+                found.is_empty(),
+                "{name}, line {}:\n{}",
+                at + 1,
+                found.join("\n")
+            );
+        }
+    }
 }

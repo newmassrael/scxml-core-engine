@@ -1,0 +1,156 @@
+{
+  "v": 1,
+  "events": [
+    {
+      "trace": "runs/accept_two_parties.jsonl",
+      "module": "DeskTrace",
+      "config": "DeskTrace.cfg",
+      "library": [
+        ".."
+      ],
+      "map": {
+        "init": "MapInit",
+        "step": "Recorded",
+        "hidden": "Unrecorded",
+        "next": "Next",
+        "vars": "vars",
+        "events": "Events"
+      },
+      "altered": [
+        {
+          "at": 1,
+          "event": "stock",
+          "field": "token",
+          "value": "t9",
+          "refused_at": 8,
+          "why": "a stock is no step of the desk: its token is read where a take is held to the tokens the run stocked"
+        },
+        {
+          "at": 3,
+          "event": "open",
+          "field": "who",
+          "value": "p1"
+        },
+        {
+          "at": 5,
+          "event": "take",
+          "field": "who",
+          "value": "p2"
+        },
+        {
+          "at": 7,
+          "event": "want",
+          "field": "token",
+          "value": "t1",
+          "refused_at": 8,
+          "why": "a want is the asking of a take: the desk takes its token at the take"
+        },
+        {
+          "at": 9,
+          "event": "give",
+          "field": "token",
+          "value": "t2"
+        },
+        {
+          "at": 10,
+          "event": "leave",
+          "field": "who",
+          "value": "p2"
+        }
+      ],
+      "unaltered": {
+        "note": "a note is no step of the desk, and the map reads nothing of it"
+      }
+    },
+    {
+      "trace": "runs/refuse_leave_while_holding.jsonl",
+      "module": "DeskTrace",
+      "config": "DeskTrace.cfg",
+      "library": [
+        ".."
+      ],
+      "map": {
+        "init": "MapInit",
+        "step": "Recorded",
+        "hidden": "Unrecorded",
+        "next": "Next",
+        "vars": "vars",
+        "events": "Events"
+      },
+      "refused_at": 4
+    },
+    {
+      "trace": "runs/refuse_take_past_quota.jsonl",
+      "module": "DeskTrace",
+      "config": "DeskTrace.cfg",
+      "library": [
+        ".."
+      ],
+      "map": {
+        "init": "MapInit",
+        "step": "Recorded",
+        "hidden": "Unrecorded",
+        "next": "Next",
+        "vars": "vars",
+        "events": "Events"
+      },
+      "refused_at": 6
+    },
+    {
+      "trace": "sessions/accept_two_parties.jsonl",
+      "module": "SessionTrace",
+      "config": "SessionTrace.cfg",
+      "library": [
+        ".."
+      ],
+      "map": {
+        "init": "LatchInit",
+        "step": "SessionStep",
+        "hidden": "SessionHidden",
+        "next": "LatchNext",
+        "vars": "latchVars"
+      },
+      "project": {
+        "field": "who",
+        "constant": "Self"
+      },
+      "altered": [
+        {
+          "at": 4,
+          "event": "open",
+          "field": "who",
+          "value": "p2"
+        },
+        {
+          "at": 6,
+          "event": "leave",
+          "field": "who",
+          "value": "p2"
+        }
+      ],
+      "unaltered": {
+        "note": "a note names no party, so it is no step of any party's session"
+      }
+    },
+    {
+      "trace": "sessions/refuse_leave_unopened.jsonl",
+      "module": "SessionTrace",
+      "config": "SessionTrace.cfg",
+      "library": [
+        ".."
+      ],
+      "map": {
+        "init": "LatchInit",
+        "step": "SessionStep",
+        "hidden": "SessionHidden",
+        "next": "LatchNext",
+        "vars": "latchVars"
+      },
+      "project": {
+        "field": "who",
+        "constant": "Self"
+      },
+      "refused_at": 1
+    }
+  ]
+}

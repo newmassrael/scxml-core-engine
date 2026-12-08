@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-traces.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE formal traces manifest (wire schema v1)",
-  "description": "What a repository declares of the recorded runs of its code, judged by `sce-codegen formal traces --manifest <file>` (docs/adr/0146, D1; docs/adr/0115, D4 and D8). Written by the repository beside the models the runs are of, which are read relative to this file's directory, as the runs are; never emitted by SCE. Each run is a file of the run trace format (`tests/forge/conformance/run_trace.schema.json`) a lane's trace port wrote, and must be a behaviour of the module it names under the constants of the configuration it names. Each altered run gives one field of one step another value and must be refused at that step; every kind of step a run holds has one, and every file of the directory of a declared run is declared. A run declared with `without` and `refused_at` is the same run under a configuration that takes one part of the model out, and must be refused at the step it names (docs/adr/0156, D17). Beside them, `observed` declares runs seen from outside (docs/adr/0190): files of the observed run format (`schemas/sce-observed-run.v1.schema.json`), each of which some behaviour of the module it names must make, or, declared with `refused_at`, no behaviour may make past the observation it names. Beside both, `doors` declares runs of a door's tables of host handles (docs/adr/0111, D3): run trace files whose `handles` must be a behaviour of the model of the door they name, each state of it held to the invariants named, or, declared with `refused_at`, no behaviour may make past the step of the door it names. Beside them, `links` declares runs of a machine's link tables (docs/adr/0111, D1): run trace files whose `handles` say the steps of the tables it names, which must be a behaviour of the model of the link it names, each state of it held to the invariants named, or, declared with `refused_at`, no behaviour may make past the step it names. A manifest declares at least one run of some kind. No tool is named here: the judge pins its tools (docs/adr/0146, D3). Authoritative reader is sce-build/src/formal/traces.rs, which refuses a key it does not know as `formal/declaration`. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "What a repository declares of the recorded runs of its code, judged by `sce-codegen formal traces --manifest <file>` (docs/adr/0146, D1; docs/adr/0115, D4 and D8). Written by the repository beside the models the runs are of, which are read relative to this file's directory, as the runs are; never emitted by SCE. Each run is a file of the run trace format (`tests/forge/conformance/run_trace.schema.json`) a lane's trace port wrote, and must be a behaviour of the module it names under the constants of the configuration it names. Each altered run gives one field of one step another value and must be refused at that step; every kind of step a run holds has one, and every file of the directory of a declared run is declared. A run declared with `without` and `refused_at` is the same run under a configuration that takes one part of the model out, and must be refused at the step it names (docs/adr/0156, D17). Beside them, `observed` declares runs seen from outside (docs/adr/0190): files of the observed run format (`schemas/sce-observed-run.v1.schema.json`), each of which some behaviour of the module it names must make, or, declared with `refused_at`, no behaviour may make past the observation it names. Beside both, `doors` declares runs of a door's tables of host handles (docs/adr/0111, D3): run trace files whose `handles` must be a behaviour of the model of the door they name, each state of it held to the invariants named, or, declared with `refused_at`, no behaviour may make past the step of the door it names. Beside them, `links` declares runs of a machine's link tables (docs/adr/0111, D1): run trace files whose `handles` say the steps of the tables it names, which must be a behaviour of the model of the link it names, each state of it held to the invariants named, or, declared with `refused_at`, no behaviour may make past the step it names. Beside them, `events` declares runs of code that is no SCXML document's (docs/adr/0211, D9): files of the event run format (`schemas/sce-event-run.v1.schema.json`), each read as a behaviour of a model a person wrote through the map module it names, which extends the model and says what step of it each event is; every step the checker takes is held to the model's next-state relation, and a run is accepted, with an altered run of each kind of event it holds or a reason it has none, or, declared with `refused_at`, refused at the event it names. A manifest declares at least one run of some kind. No tool is named here: the judge pins its tools (docs/adr/0146, D3). Authoritative reader is sce-build/src/formal/traces.rs, which refuses a key it does not know as `formal/declaration`. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "v"
@@ -27,6 +27,11 @@
     {
       "required": [
         "links"
+      ]
+    },
+    {
+      "required": [
+        "events"
       ]
     }
   ],
@@ -62,6 +67,13 @@
       "minItems": 1,
       "items": {
         "$ref": "#/definitions/link"
+      }
+    },
+    "events": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/eventRun"
       }
     }
   },
@@ -560,6 +572,210 @@
         },
         "value": {
           "description": "The value it is given, as the observed run format writes that field."
+        }
+      }
+    },
+    "tlaName": {
+      "type": "string",
+      "pattern": "^[0-9_]*[A-Za-z][A-Za-z0-9_]*$",
+      "description": "An identifier of TLA+: letters, digits and underscores of ASCII, at least one letter. The judge refuses a word TLA+ keeps too."
+    },
+    "eventRun": {
+      "type": "object",
+      "required": [
+        "trace",
+        "module",
+        "config",
+        "map"
+      ],
+      "if": {
+        "required": [
+          "refused_at"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "altered"
+              ]
+            },
+            {
+              "required": [
+                "unaltered"
+              ]
+            }
+          ]
+        }
+      },
+      "else": {
+        "anyOf": [
+          {
+            "required": [
+              "altered"
+            ]
+          },
+          {
+            "required": [
+              "unaltered"
+            ]
+          }
+        ]
+      },
+      "additionalProperties": false,
+      "description": "An event run and the map module that reads it as a behaviour of a model a person wrote (docs/adr/0211, D9), judged by TLC alone. The judge writes the trace module `<module>Run` over the map module: the run's events as they are, its own cursor, the map's step applied to the event at the cursor, and every step held to the model's next-state relation or to leaving the model's variables as they were (D10), so a run accepted is a behaviour of the model whatever the map says. What the run gives the model is substituted for a constant in the configuration: each constant of the run's header, the events for `map.events`, and the value a projected run is read for; a constant given twice, given by the configuration too, or declared by no module the map module extends is refused. A run with no `refused_at` must be accepted, and every kind of event it holds has an altered run or a line of `unaltered`. Declared with `refused_at`, the run is no behaviour of the model and must be refused at that event; it takes no altered run. Every `.jsonl` of the directory of a declared event run is declared, and a run whose recorder lost an event is refused.",
+      "properties": {
+        "trace": {
+          "type": "string",
+          "pattern": "\\.jsonl$",
+          "description": "The run, a file of the event run format."
+        },
+        "module": {
+          "$ref": "#/definitions/tlaName",
+          "description": "The map module, `<module>.tla` beside the manifest. It extends the model."
+        },
+        "config": {
+          "type": "string",
+          "pattern": "\\.cfg$",
+          "description": "A configuration of the map module. Its CONSTANTS are read, and may substitute a definition of the map module for a constant of the model; the judge writes the rest."
+        },
+        "library": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Directories, relative to the manifest's, whose modules the map module reads beside those of the manifest's directory: where the repository keeps the model. A module is in one of these places only."
+        },
+        "map": {
+          "$ref": "#/definitions/eventMap"
+        },
+        "project": {
+          "$ref": "#/definitions/projection"
+        },
+        "altered": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/alteredEvent"
+          }
+        },
+        "unaltered": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "description": "The kinds of event the run holds of which no altered run is declared, each with why no change of it is refused: a kind that is no step of the model. A kind has an altered run or a line here, never both."
+        },
+        "refused_at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The place, from 0, of the event no behaviour of the model explains: the run must be refused there."
+        }
+      }
+    },
+    "eventMap": {
+      "type": "object",
+      "required": [
+        "init",
+        "step",
+        "next",
+        "vars"
+      ],
+      "additionalProperties": false,
+      "description": "The operators of the map, by their names, each defined by the map module or by a module it extends.",
+      "properties": {
+        "init": {
+          "$ref": "#/definitions/tlaName",
+          "description": "The predicate the run starts in: the model's, or the map's over it where the map holds variables of its own."
+        },
+        "step": {
+          "$ref": "#/definitions/tlaName",
+          "description": "The action an event is, an operator of one argument, the event as a record."
+        },
+        "hidden": {
+          "$ref": "#/definitions/tlaName",
+          "description": "The steps the run does not record that may be taken before an event, an operator of one argument, that event. The cursor stays where it is."
+        },
+        "next": {
+          "$ref": "#/definitions/tlaName",
+          "description": "The model's next-state relation, which every step is held to (docs/adr/0211, D10)."
+        },
+        "vars": {
+          "$ref": "#/definitions/tlaName",
+          "description": "The tuple of the model's variables, or its one variable: a step that is none of the model's leaves it as it was."
+        },
+        "events": {
+          "$ref": "#/definitions/tlaName",
+          "description": "A constant the judge gives the run's events, as a sequence of records, for what the map computes of the whole run."
+        }
+      }
+    },
+    "projection": {
+      "type": "object",
+      "required": [
+        "field",
+        "constant"
+      ],
+      "additionalProperties": false,
+      "description": "A run of several sessions read against a model of one (docs/adr/0211, D11): the run is judged once for each value its events give `field`, in the order they first appear, with `constant` given that value. Every event is in every reading. The run is accepted when every reading accepts it, and refused at the earliest event any reading refuses.",
+      "properties": {
+        "field": {
+          "$ref": "#/definitions/tlaName",
+          "description": "The field whose values name the sessions; some event of the run says it."
+        },
+        "constant": {
+          "$ref": "#/definitions/tlaName",
+          "description": "The constant of the map module given each value in turn."
+        }
+      }
+    },
+    "alteredEvent": {
+      "type": "object",
+      "required": [
+        "at",
+        "event",
+        "field",
+        "value"
+      ],
+      "dependencies": {
+        "refused_at": [
+          "why"
+        ],
+        "why": [
+          "refused_at"
+        ]
+      },
+      "additionalProperties": false,
+      "description": "One altered run of an event run: one field of one event given another value. It must be refused at that event, or, where the field is first read at a later one, at the event `refused_at` names, with `why` saying where it is read.",
+      "properties": {
+        "at": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The event's place in the run, from 0."
+        },
+        "event": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The event's kind, which the event at that place must be."
+        },
+        "field": {
+          "$ref": "#/definitions/tlaName",
+          "description": "The field given another value, one the event says; `event` alters its kind."
+        },
+        "value": {
+          "description": "The value it is given, as the event run format writes one; it differs from what the run says."
+        },
+        "refused_at": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The place of the later event the altered run must be refused at, after `at`."
+        },
+        "why": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Where the field is read, for an altered run refused at a later event."
         }
       }
     }

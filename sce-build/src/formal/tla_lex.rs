@@ -510,6 +510,46 @@ pub fn closure(start: &str, modules: &BTreeMap<String, Module>) -> Vec<String> {
     seen
 }
 
+/// The modules whose names `start` reads with no prefix, itself first, among
+/// `modules`: those it extends and those it instantiates under no name
+/// (`INSTANCE M`), and theirs. A module instantiated under a name alone
+/// (`P == INSTANCE M`) is read as `P!..` and is left out; so is a standard
+/// module of the tool, as [`closure`] leaves it out. A module instantiated in
+/// a `LET` is taken to be read with no prefix: the words do not say under
+/// what name it is.
+pub fn in_scope(start: &str, modules: &BTreeMap<String, Module>) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut waiting = vec![start.to_string()];
+    while let Some(name) = waiting.pop() {
+        if seen.contains(&name) {
+            continue;
+        }
+        let Some(module) = modules.get(&name) else {
+            continue;
+        };
+        seen.push(name);
+        let unnamed = module.instances.iter().filter(|instantiated| {
+            let written = module
+                .instances
+                .iter()
+                .filter(|m| m == instantiated)
+                .count();
+            let named = module
+                .instantiated
+                .values()
+                .filter(|m| m == instantiated)
+                .count();
+            written > named
+        });
+        for named in module.extends.iter().chain(unnamed).rev() {
+            if !seen.contains(named) {
+                waiting.push(named.clone());
+            }
+        }
+    }
+    seen
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -651,5 +691,43 @@ mod tests {
         .collect();
         assert_eq!(closure("Top", &modules), ["Top", "Step", "Base", "M", "P"]);
         assert_eq!(closure("Absent", &modules), Vec::<String>::new());
+    }
+
+    /// Turns red if a module instantiated under a name is read as in scope,
+    /// one instantiated under no name or extended is not, or one instantiated
+    /// both ways is left out.
+    #[test]
+    fn a_module_reads_with_no_prefix_what_it_extends_and_instantiates_under_no_name() {
+        let modules: BTreeMap<String, Module> = [
+            (
+                "Top",
+                "---- MODULE Top ----\nEXTENDS Step, Naturals\nL == INSTANCE Named\n\
+                 INSTANCE Bare\nB == INSTANCE Both\nINSTANCE Both\n====",
+            ),
+            ("Step", "---- MODULE Step ----\nEXTENDS Base\n===="),
+            ("Base", "---- MODULE Base ----\n===="),
+            ("Named", "---- MODULE Named ----\nEXTENDS Hidden\n===="),
+            ("Hidden", "---- MODULE Hidden ----\n===="),
+            ("Bare", "---- MODULE Bare ----\nEXTENDS Deep\n===="),
+            ("Deep", "---- MODULE Deep ----\n===="),
+            ("Both", "---- MODULE Both ----\n===="),
+        ]
+        .into_iter()
+        .map(|(name, text)| (name.to_string(), read(text)))
+        .collect();
+        assert_eq!(
+            in_scope("Top", &modules),
+            ["Top", "Step", "Base", "Bare", "Deep", "Both"]
+        );
+        let read_at_all = closure("Top", &modules);
+        assert!(
+            read_at_all.contains(&"Named".to_string()),
+            "{read_at_all:?}"
+        );
+        assert!(
+            read_at_all.contains(&"Hidden".to_string()),
+            "{read_at_all:?}"
+        );
+        assert_eq!(in_scope("Absent", &modules), Vec::<String>::new());
     }
 }

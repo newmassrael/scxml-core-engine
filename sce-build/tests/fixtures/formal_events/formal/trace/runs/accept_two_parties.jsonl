@@ -1,0 +1,14 @@
+{"v":1,"lost":0,"constants":{"Quota":2}}
+{"event":"stock","token":"t1"}
+{"event":"stock","token":"t2"}
+{"event":"open","who":"p1"}
+{"event":"open","who":"p2"}
+{"event":"want","who":"p1","token":"t1"}
+{"event":"take","who":"p1"}
+{"event":"note","text":"p2 waits for its turn"}
+{"event":"want","who":"p2","token":"t2"}
+{"event":"take","who":"p2"}
+{"event":"give","who":"p1","token":"t1"}
+{"event":"leave","who":"p1"}
+{"event":"give","who":"p2","token":"t2"}
+{"event":"leave","who":"p2"}

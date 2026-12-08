@@ -54,7 +54,8 @@
 //!   form, so that states of the two encodings are compared by value.
 //! - [`tla_lex`]: the words of a TLA+ module the judge of theorems reads: the
 //!   names it defines and declares, the modules it reads, and what it takes on
-//!   trust (ADR 0179, D3 and D4).
+//!   trust (ADR 0179, D3 and D4); and, of them, what the judge of an event run
+//!   holds a map's names to (ADR 0211, D9).
 //! - [`tla_print`]: the one printed form of each construct the judge writes
 //!   into a module for TLAPS (ADR 0179, D2).
 //! - [`storm`]: the one runner of Storm, and the state space it exports.
@@ -76,8 +77,13 @@
 //!   scenarios every lane replays, and a suite that runs none refused
 //!   (ADR 0156, D16).
 //! - [`traces`]: the judge of a traces manifest, every recorded run of the code
-//!   a behaviour of its model (ADR 0115, D4 and D8), and every run seen from
-//!   outside the observations of one (ADR 0190).
+//!   a behaviour of its model (ADR 0115, D4 and D8), every run seen from
+//!   outside the observations of one (ADR 0190), and every event run of code
+//!   that is no document's a behaviour of a model a person wrote, through the
+//!   map its repository writes (ADR 0211, D9).
+//! - [`event_run`]: the event run, what a recorder kept of a run of code that
+//!   is no document's, as JSON Lines the judge writes into a trace module by
+//!   their structure (ADR 0211, D8).
 //! - [`observed`]: the trace module of a run seen from outside, and the values
 //!   its observations are as the model holds them (ADR 0190, D2 to D6).
 //! - [`snowcat`]: the types of Apalache's type system as a module's

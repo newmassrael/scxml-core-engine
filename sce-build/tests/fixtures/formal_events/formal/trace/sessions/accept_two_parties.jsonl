@@ -1,0 +1,8 @@
+{"v":1,"lost":0}
+{"event":"open","who":"p1"}
+{"event":"open","who":"p2"}
+{"event":"note","text":"both are in"}
+{"event":"leave","who":"p1"}
+{"event":"open","who":"p1"}
+{"event":"leave","who":"p2"}
+{"event":"leave","who":"p1"}

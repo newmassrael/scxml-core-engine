@@ -1,0 +1,8 @@
+{"v":1,"lost":0,"constants":{"Quota":1}}
+{"event":"stock","token":"t1"}
+{"event":"stock","token":"t2"}
+{"event":"open","who":"p1"}
+{"event":"want","who":"p1","token":"t1"}
+{"event":"take","who":"p1"}
+{"event":"want","who":"p1","token":"t2"}
+{"event":"take","who":"p1"}
