@@ -1511,9 +1511,15 @@ fn render_stmt(stmt: &AlgorithmStmt, out: &mut Out<'_>) {
             // conditions, none of them), and the rule is not a bet on
             // that staying true.
             let mut parts = vec![Part::Word(Word::While)];
-            if let Some(n) = max_iter {
+            if let Some(bound) = max_iter {
                 parts.push(Part::Word(Word::Max));
-                parts.push(Part::Text(n.to_string()));
+                // A number as it is; a bound of bound parameters in its
+                // brackets (docs/adr/0192, D1), so the reader takes the
+                // spaces of its expression as one bound.
+                parts.push(Part::Text(match bound.expr {
+                    Some(_) => bound.to_string(),
+                    None => bound.max.to_string(),
+                }));
             }
             parts.push(Part::Text(text(cond).into_owned()));
             parts.push(Part::Glued(":".into()));

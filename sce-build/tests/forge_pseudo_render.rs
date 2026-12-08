@@ -180,7 +180,7 @@ fn an_algorithm_renders_every_form_it_can_carry() {
                         .collect(),
                     args_spelling: None,
                 }],
-                max_iter: Some(16),
+                max_iter: Some(Bound::of(16)),
             },
             AlgorithmStmt::Foreach {
                 item: "b".to_string(),

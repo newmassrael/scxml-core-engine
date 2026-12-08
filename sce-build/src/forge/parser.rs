@@ -16641,13 +16641,7 @@ pub(crate) fn parse_algorithm_stmt(
             // attribute is not in. The declared bound was accepted by
             // the XSD and dropped here — the silent-drop class this
             // file's `SCE_ATTRIBUTES` comment names, one namespace over.
-            let max_iter = read_unsigned_attr(
-                node,
-                doc_name,
-                "<sce:while>",
-                ("max-iter", false),
-                UnsignedInt::NonNegative,
-            )?;
+            let max_iter = read_iteration_bound(node, doc_name)?;
             let body = parse_algorithm_body(node, doc_name)?;
             Ok(AlgorithmStmt::While {
                 cond,
@@ -23276,6 +23270,50 @@ fn under_the_deployments_limit(node: &roxmltree::Node, attr: &str, written: u32)
     match crate::sce_attr::read(node, "limit") {
         Some(name) => crate::limits::resolve(name.trim(), written),
         None => written,
+    }
+}
+
+/// `<sce:while max-iter>`, read unqualified as `cond` is: the most passes the
+/// loop takes (docs/adr/0169, D2), a non-negative number held to 32 bits, or
+/// in a generic an expression of its bound parameters, `$N` or
+/// `($N + 4) / 5` (docs/adr/0192, D1), which each instance writes as its
+/// number (D4). Every parameter such a bound names is held to the document's
+/// own before this reads it (`type_param::hold_uses`). `None` where the loop
+/// states no bound.
+fn read_iteration_bound(
+    node: &roxmltree::Node,
+    doc_name: &str,
+) -> Result<Option<Bound>, Located<ForgeError>> {
+    let Some(raw) = node.attribute("max-iter") else {
+        return Ok(None);
+    };
+    if !raw.contains('$') {
+        return Ok(read_unsigned_attr(
+            node,
+            doc_name,
+            "<sce:while>",
+            ("max-iter", false),
+            UnsignedInt::NonNegative,
+        )?
+        .map(Bound::of));
+    }
+    match Bound::read(raw.trim()) {
+        Ok(bound) if bound.expr.is_some() && bound.limit.is_none() && bound.min == 0 => {
+            Ok(Some(bound))
+        }
+        _ => Err(located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: "<sce:while>".to_string(),
+                attr: "max-iter".to_string(),
+                value: raw.into(),
+                rule: "a non-negative integer that fits in 32 bits, or an expression of the \
+                       document's bound parameters as a type's bracket writes one (`$N`, \
+                       `($N + 4) / 5`)"
+                    .into(),
+            },
+        )),
     }
 }
 
