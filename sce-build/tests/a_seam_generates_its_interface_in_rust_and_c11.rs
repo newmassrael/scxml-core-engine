@@ -28,6 +28,10 @@
 //!   clauses and name each alike in a breach; the C11 caller reads a clause
 //!   through the functions of `sce/seam_call.h`, which give every operation C
 //!   leaves undefined a value or a breach.
+//! - The C11 unit declares an entry over each checked call a statechart can
+//!   make (docs/adr/0170, the amendment for a C++ machine that calls a seam):
+//!   a function of external linkage whose parameters are types C and C++ spell
+//!   alike, defined under the seam's own macro.
 //! - A seam above another (the fixture `transport`, over `link_tx`) holds
 //!   the checked caller of the seam below in its world, by the import's alias,
 //!   and C11, whose world does not answer that caller, refuses it by name.
@@ -747,6 +751,176 @@ fn a_name_the_c11_call_takes_is_refused_where_the_document_s_meets_it() {
             && why.contains(
                 "the place a breach is answered in and the parameter `sce_seam_fault` of the \
                  operation `aim` are both `sce_seam_fault` in C11"
+            ),
+        "{why}"
+    );
+    probe(operation, Language::Rust).unwrap_or_else(|why| panic!("Rust refuses it: {why}"));
+}
+
+/// The lines of `expected` stand in `source` in that order, each after the
+/// one before it.
+fn holds_in_order(source: &str, expected: &[&str]) {
+    let mut from = 0;
+    for line in expected {
+        let Some(at) = source[from..].find(line) else {
+            panic!("the header lacks `{line}` after what precedes it:\n{source}");
+        };
+        from += at + line.len();
+    }
+}
+
+/// The C11 header declares, over each checked call, an entry a C++ machine
+/// calls the seam through (docs/adr/0170, the amendment for a C++ machine that
+/// calls a seam): a function of external linkage whose every parameter is a
+/// type C and C++ spell alike, declared with the checked caller and defined
+/// under the seam's own macro. A text is taken as its characters and a byte
+/// string as its bytes and their count, each held in the seam's own type and
+/// lent to the checked call; the answer is cleared before the call and handed
+/// back through the buffer the caller gave; a breach is answered as its kind,
+/// with its clause and its times. Red if the entry is defined wherever the
+/// header is included (two sources of one program would define it twice), if
+/// it names a type of the header in its prototype, if it passes the caller's
+/// pointers on unheld, or if it answers before it has judged the call.
+#[test]
+fn a_c11_header_declares_an_entry_over_each_checked_call() {
+    let operation = r#"  <sce:operation name="title" result="string[16]">
+    <sce:param name="name" type="string[8]"/>
+    <sce:param name="code" type="bytes[4]"/>
+    <sce:require cond="len(name) &gt; 0"/>
+  </sce:operation>"#;
+    let source = probe(operation, Language::C11).unwrap_or_else(|why| panic!("{why}"));
+    let prototype =
+        "int probe_enter_title(struct probe_caller *sce_seam_caller, const char *name, \
+                     const uint8_t *code, size_t sce_seam_len_code, char *sce_seam_out, size_t \
+                     sce_seam_outcap, const char **sce_seam_clause, uint64_t *sce_seam_within_us, \
+                     uint64_t *sce_seam_took_us)";
+    let declared = format!("{prototype};");
+    let defined = format!("{prototype} {{");
+    holds_in_order(
+        &source,
+        &[
+            "} probe_caller_t;",
+            "static inline bool probe_call_title(",
+            declared.as_str(),
+            "#ifdef PROBE_SEAM_ENTRIES",
+            defined.as_str(),
+            "    sce_seam_fault_t sce_seam_fault = { SCE_SEAM_FAULT_NONE, NULL, NULL, NULL, 0u, 0u };",
+            "    const sce_static_string_8_t sce_seam_held_name = sce_static_string_8_of(name);",
+            "    const sce_forge_bytes_view_t sce_seam_view_code = { code, sce_seam_len_code };",
+            "    const sce_static_bytes_4_t sce_seam_held_code = \
+             sce_static_bytes_4_of(sce_seam_view_code);",
+            "    sce_static_string_16_t sce_seam_answer;",
+            "    sce_seam_clear(&sce_seam_answer, sizeof(sce_seam_answer));",
+            "    if (!probe_call_title(sce_seam_caller, &sce_seam_held_name, &sce_seam_held_code, \
+             &sce_seam_answer, &sce_seam_fault)) {",
+            "        *sce_seam_clause = sce_seam_fault.clause;",
+            "        *sce_seam_within_us = sce_seam_fault.within_us;",
+            "        *sce_seam_took_us = sce_seam_fault.took_us;",
+            "        return (int)sce_seam_fault.kind;",
+            "    }",
+            "    sce_seam_copy_text(sce_seam_out, sce_seam_outcap, sce_seam_answer.data, \
+             sizeof(sce_seam_answer.data) - 1u);",
+            "    return (int)SCE_SEAM_FAULT_NONE;",
+            "#endif  /* PROBE_SEAM_ENTRIES */",
+            "#endif  /* SCE_SEAM_CHECKED_CALLS */",
+        ],
+    );
+    assert_eq!(
+        source.matches(prototype).count(),
+        2,
+        "the entry is declared once and defined once:\n{source}"
+    );
+}
+
+/// An entry carries a value of an enumeration as the number its document
+/// declares for it, a byte string it answers with the length the body gave,
+/// and a record field by field, in the order its schema declares them; an
+/// operation of no result answers through no place, and one over a fixed
+/// array, which no statechart holds a value of, has no entry. Red if a record
+/// crosses as the struct of its schema's C header, which a C++ machine cannot
+/// read; if an enumeration crosses in its C type; if a byte string's length is
+/// cut to what was copied, so a caller cannot tell an answer its type does not
+/// hold; or if an entry is written over a type it cannot carry.
+#[test]
+fn an_entry_carries_each_value_in_a_type_c_and_cpp_spell_alike() {
+    let body = r#"  <sce:import kind="event-schema" src="answer.scxml" as="answer"/>
+  <sce:operation name="tally" result="record:answer"/>
+  <sce:operation name="note">
+    <sce:param name="last" type="enum:tx_result"/>
+    <sce:param name="sure" type="bool"/>
+  </sce:operation>
+  <sce:operation name="scan" result="bytes[4]">
+    <sce:param name="count" type="uint16"/>
+  </sce:operation>
+  <sce:operation name="level" result="uint8">
+    <sce:param name="levels" type="list&lt;uint8&gt;[4..4]"/>
+  </sce:operation>"#;
+    let source = probe(body, Language::C11).unwrap_or_else(|why| panic!("{why}"));
+    let tail = "const char **sce_seam_clause, uint64_t *sce_seam_within_us, uint64_t \
+                *sce_seam_took_us)";
+    for expected in [
+        format!(
+            "int probe_enter_tally(struct probe_caller *sce_seam_caller, uint64_t \
+             *sce_seam_out_outcome, uint32_t *sce_seam_out_count, {tail};"
+        ),
+        "    AnswerPayload_t sce_seam_answer;".to_string(),
+        "    *sce_seam_out_outcome = (uint64_t)sce_seam_answer.outcome;".to_string(),
+        "    *sce_seam_out_count = sce_seam_answer.count;".to_string(),
+        format!(
+            "int probe_enter_note(struct probe_caller *sce_seam_caller, uint64_t last, bool sure, \
+             {tail};"
+        ),
+        "    if (!probe_call_note(sce_seam_caller, (TxResult_t)last, sure, &sce_seam_fault)) {"
+            .to_string(),
+        format!(
+            "int probe_enter_scan(struct probe_caller *sce_seam_caller, uint16_t count, uint8_t \
+             *sce_seam_out, size_t sce_seam_outcap, size_t *sce_seam_outlen, {tail};"
+        ),
+        "    *sce_seam_outlen = sce_seam_copy_bytes(sce_seam_out, sce_seam_outcap, \
+         sce_seam_answer.data, sce_seam_answer.len, sizeof(sce_seam_answer.data));"
+            .to_string(),
+    ] {
+        assert!(
+            source.contains(&expected),
+            "the entries lack `{expected}`:\n{source}"
+        );
+    }
+    assert!(
+        source.contains("static inline bool probe_call_level(")
+            && !source.contains("probe_enter_level"),
+        "an operation over a fixed array is a checked call and has no entry:\n{source}"
+    );
+}
+
+/// A name an entry takes is refused where the document's meets it, as the
+/// checked call's is: an operation whose own function is spelled as the entry
+/// of another, and a parameter spelled as a place the entry answers through.
+/// Rust, whose unit declares no entry, takes both. Red if the header defines
+/// one name twice or an entry reads the document's parameter where it means
+/// its own.
+#[test]
+fn a_name_an_entry_takes_is_refused_where_the_document_s_meets_it() {
+    let twins = r#"  <sce:operation name="enter_tx"/>
+  <sce:operation name="tx"/>"#;
+    let why = refusal(twins, Language::C11);
+    assert!(
+        why.contains(
+            "the operation `enter_tx` and the entry of the operation `tx` are both \
+             `probe_enter_tx` in C11"
+        ),
+        "{why}"
+    );
+    probe(twins, Language::Rust).unwrap_or_else(|why| panic!("Rust refuses them: {why}"));
+
+    let operation = r#"  <sce:operation name="aim">
+    <sce:param name="sce_seam_clause" type="uint8"/>
+  </sce:operation>"#;
+    let why = refusal(operation, Language::C11);
+    assert!(
+        why.contains("seam 'probe'")
+            && why.contains(
+                "the place a broken clause is answered in and the parameter `sce_seam_clause` \
+                 of the operation `aim` are both `sce_seam_clause` in C11"
             ),
         "{why}"
     );

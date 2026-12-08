@@ -5,7 +5,8 @@
 // docs/adr/0170, the amendment for a C11 machine that calls a seam): the fault
 // a call answers, the time between two readings of the deployment's clock, and
 // the operations of a clause, each of which has a value or clears the flag the
-// clause is judged by. C gives no result to an overflow, a division by zero or
+// clause is judged by; and what an entry hands an answer out with (the
+// amendment for a C++ machine that calls a seam). C gives no result to an overflow, a division by zero or
 // a reading outside an array, so each edge where one would occur is pinned
 // here as "no value", and the value beside the edge as the value.
 //
@@ -64,6 +65,75 @@ static void the_time_a_call_took_is_never_below_zero(void) {
     CHECK(sce_seam_elapsed(UINT64_C(7), UINT64_C(7)) == 0u, "no time is not zero");
     CHECK(sce_seam_elapsed(UINT64_C(350), UINT64_C(100)) == 0u, "a clock that went back gave a time");
     CHECK(sce_seam_elapsed(0u, UINT64_MAX) == UINT64_MAX, "the whole range is not its width");
+}
+
+// The kinds an entry answers as an int are the numbers a C++ machine reads them
+// by (core/HostProcessor.h, `SeamBreach::answered`), which includes no header of
+// this runtime: a number moved here moves there.
+_Static_assert(SCE_SEAM_FAULT_NONE == 0, "a C++ machine reads a call that kept its contract as 0");
+_Static_assert(SCE_SEAM_FAULT_CONTRACT == 1, "a C++ machine reads a broken clause as 1");
+_Static_assert(SCE_SEAM_FAULT_TIMEOUT == 2, "a C++ machine reads a late return as 2");
+
+// The place of an answer is cleared byte by byte, and nothing beside it.
+static void the_place_of_an_answer_is_cleared_and_nothing_beside_it(void) {
+    unsigned char place[6];
+    memset(place, 0xA5, sizeof(place));
+    sce_seam_clear(place + 1, 4u);
+    CHECK(place[0] == 0xA5u && place[5] == 0xA5u, "a byte beside the place was written");
+    for (size_t i = 1u; i <= 4u; ++i) {
+        CHECK(place[i] == 0u, "byte %zu of the place is %u", i, (unsigned)place[i]);
+    }
+    sce_seam_clear(place, 0u);
+    CHECK(place[0] == 0xA5u, "a place of no byte was written");
+}
+
+// A byte string is handed out as far as both buffers reach, and its length is
+// the body's own, never cut to what was copied: a caller that reads a length
+// past its buffer was answered a byte string its type does not hold.
+static void a_byte_string_is_handed_out_with_the_length_the_body_gave(void) {
+    const uint8_t held[4] = {1u, 2u, 3u, 4u};
+    uint8_t out[6];
+    memset(out, 0xA5, sizeof(out));
+    CHECK(sce_seam_copy_bytes(out, 4u, held, 3u, sizeof(held)) == 3u, "three bytes are not three");
+    CHECK(out[0] == 1u && out[1] == 2u && out[2] == 3u, "the bytes are not the body's");
+    CHECK(out[3] == 0xA5u, "a byte past the length was written");
+
+    memset(out, 0xA5, sizeof(out));
+    CHECK(sce_seam_copy_bytes(out, 2u, held, 4u, sizeof(held)) == 4u, "the length was cut to the buffer");
+    CHECK(out[0] == 1u && out[1] == 2u && out[2] == 0xA5u, "a byte past the caller's buffer was written");
+
+    // A length past the body's own buffer is answered as it is, and no byte
+    // past that buffer is read.
+    memset(out, 0xA5, sizeof(out));
+    CHECK(sce_seam_copy_bytes(out, sizeof(out), held, 9u, sizeof(held)) == 9u, "the length was cut to the bound");
+    CHECK(out[3] == 4u && out[4] == 0xA5u, "a byte past the body's buffer was read");
+
+    CHECK(sce_seam_copy_bytes(NULL, 0u, held, 0u, sizeof(held)) == 0u, "no byte is not zero");
+}
+
+// A text is handed out with its terminator, as far as the caller's buffer
+// holds it, and no byte past the body's buffer is read.
+static void a_text_is_handed_out_ended_inside_the_caller_s_buffer(void) {
+    char out[8];
+    memset(out, 0x5A, sizeof(out));
+    sce_seam_copy_text(out, sizeof(out), "tea", 4u);
+    CHECK(strcmp(out, "tea") == 0, "the text is %s", out);
+    CHECK(out[4] == 0x5A, "a byte past the terminator was written");
+
+    // A body written in C may have filled its buffer to the last byte: the
+    // text ends at the bound.
+    const char full[4] = {'m', 'i', 'l', 'k'};
+    memset(out, 0x5A, sizeof(out));
+    sce_seam_copy_text(out, sizeof(out), full, sizeof(full));
+    CHECK(strcmp(out, "milk") == 0, "a text that fills its buffer is %s", out);
+
+    memset(out, 0x5A, sizeof(out));
+    sce_seam_copy_text(out, 3u, "sugar", 8u);
+    CHECK(strcmp(out, "su") == 0 && out[3] == 0x5A, "a text cut to the caller's buffer is %s", out);
+
+    memset(out, 0x5A, sizeof(out));
+    sce_seam_copy_text(out, 0u, "tea", 4u);
+    CHECK(out[0] == 0x5A, "a buffer of no byte was written");
 }
 
 #ifdef SCE_SEAM_CHECKED_CALLS
@@ -273,6 +343,9 @@ int main(void) {
     a_contract_fault_names_its_clause_and_answers_false();
     a_timeout_fault_holds_both_times_and_no_clause();
     the_time_a_call_took_is_never_below_zero();
+    the_place_of_an_answer_is_cleared_and_nothing_beside_it();
+    a_byte_string_is_handed_out_with_the_length_the_body_gave();
+    a_text_is_handed_out_ended_inside_the_caller_s_buffer();
 #ifdef SCE_SEAM_CHECKED_CALLS
     a_sum_and_a_difference_have_a_value_inside_the_128_bits();
     a_negation_has_a_value_but_of_the_least_integer();

@@ -731,6 +731,169 @@ pub(crate) fn seam_c_sequence(m: &SeamModel, ty: &ValueType) -> Option<(String, 
     }
 }
 
+/// How a value crosses an entry of a seam's C11 header (docs/adr/0170, the
+/// amendment for a C++ machine that calls a seam), in a type C and C++ spell
+/// alike: what the header that defines an entry and the machine that declares
+/// and calls it both read a parameter's and an answer's form from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EntryCrossing {
+    /// A `bool` or an integer, in the type named, as it is.
+    Plain(&'static str),
+    /// A value of an enumeration, as the number its document declares for it,
+    /// widened to 64 bits: a number of a signed carrier with its sign.
+    Number,
+    /// A byte string: its bytes and their count where it is taken, and a
+    /// buffer, the bytes it holds and the place of the count where it is
+    /// answered.
+    Bytes,
+    /// A text: its characters ended by a NUL where it is taken, and a buffer
+    /// and the bytes it holds, its terminator's among them, where it is
+    /// answered.
+    Text,
+}
+
+impl EntryCrossing {
+    /// How a value of `ty` crosses; `None` for a type no entry carries, a
+    /// fixed array, which no statechart holds a value of.
+    pub(crate) fn of(ty: &ValueType) -> Option<Self> {
+        Some(match ty {
+            TypeOf::Scalar(SceType::Enum(_)) => Self::Number,
+            TypeOf::Scalar(scalar)
+                if matches!(scalar, SceType::Bool) || scalar.int_value_range().is_some() =>
+            {
+                Self::Plain(c_type(scalar))
+            }
+            TypeOf::Bytes { .. } => Self::Bytes,
+            TypeOf::Text { .. } => Self::Text,
+            _ => return None,
+        })
+    }
+
+    /// The parameters an entry takes a value named `ident` by.
+    fn taken(self, ident: &str) -> String {
+        match self {
+            Self::Plain(ty) => format!("{ty} {ident}"),
+            Self::Number => format!("uint64_t {ident}"),
+            Self::Bytes => format!("const uint8_t *{ident}, size_t {}", entry_len(ident)),
+            Self::Text => format!("const char *{ident}"),
+        }
+    }
+
+    /// The parameters an entry answers a value through, the places `places`
+    /// names ([`entry_places`]).
+    fn answered(self, places: &EntryPlaces) -> String {
+        let EntryPlaces { out, cap, len } = places;
+        match self {
+            Self::Plain(ty) => format!("{ty} *{out}"),
+            Self::Number => format!("uint64_t *{out}"),
+            Self::Bytes => format!("uint8_t *{out}, size_t {cap}, size_t *{len}"),
+            Self::Text => format!("char *{out}, size_t {cap}"),
+        }
+    }
+}
+
+/// The parameter of an entry that carries the count of the bytes of the byte
+/// string `ident`.
+fn entry_len(ident: &str) -> String {
+    format!("sce_seam_len_{ident}")
+}
+
+/// The parameters of an entry a value is answered through: the place, or the
+/// buffer, of the value; the bytes a buffer holds; and the place of the count
+/// of a byte string's bytes.
+struct EntryPlaces {
+    out: String,
+    cap: String,
+    len: String,
+}
+
+/// The places an entry answers the field `field` of a record through, or, for
+/// `None`, a result that is no record. Each stem is a name of the header's
+/// own, and no stem begins another, so no two places of one entry are one
+/// name, whatever a field is called.
+fn entry_places(field: Option<&str>) -> EntryPlaces {
+    let place = |stem: &str| match field {
+        Some(field) => format!("sce_seam_{stem}_{field}"),
+        None => format!("sce_seam_{stem}"),
+    };
+    EntryPlaces {
+        out: place("out"),
+        cap: place("outcap"),
+        len: place("outlen"),
+    }
+}
+
+/// What crosses the entry of one operation: each parameter, by the identifier
+/// the header names it by, and each value the operation answers, by the field
+/// of the record it is, or `None` for a result that is no record, in the
+/// order the seam and the record declare them.
+struct EntryShape<'m> {
+    params: Vec<(String, EntryCrossing)>,
+    answers: Vec<(Option<&'m str>, EntryCrossing)>,
+}
+
+impl<'m> EntryShape<'m> {
+    /// The shape of the entry of `op`, a record it answers read from
+    /// `records`; `None` for an operation that takes or answers a value no
+    /// entry carries ([`EntryCrossing::of`]), which has none.
+    fn of(op: &'m SeamOperation, records: &'m BTreeMap<String, ResultRecord>) -> Option<Self> {
+        let params = op
+            .params
+            .iter()
+            .map(|param| {
+                let crossing = EntryCrossing::of(param.sce_type.value()?)?;
+                Some((snake(&param.name), crossing))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let answers = match &op.result {
+            None => Vec::new(),
+            Some(result) => match result.record_alias() {
+                Some(alias) => records
+                    .get(alias)?
+                    .fields
+                    .iter()
+                    .map(|(field, ty)| Some((Some(field.as_str()), EntryCrossing::of(ty)?)))
+                    .collect::<Option<Vec<_>>>()?,
+                None => vec![(None, EntryCrossing::of(result.value()?)?)],
+            },
+        };
+        Some(Self { params, answers })
+    }
+
+    /// The declaration of the entry `function` of a seam whose checked
+    /// caller is the struct `caller`, with no `;` after it: one text, which
+    /// the seam's C11 header declares and defines the entry by and a C++
+    /// machine that imports the seam declares it by.
+    fn prototype(&self, function: &str, caller: &str) -> String {
+        let mut params = format!("{caller} *{ENTRY_CALLER}");
+        for (ident, crossing) in &self.params {
+            params.push_str(", ");
+            params.push_str(&crossing.taken(ident));
+        }
+        for (field, crossing) in &self.answers {
+            params.push_str(", ");
+            params.push_str(&crossing.answered(&entry_places(*field)));
+        }
+        format!(
+            "int {function}({params}, const char **{ENTRY_CLAUSE}, uint64_t *{ENTRY_WITHIN_US}, \
+             uint64_t *{ENTRY_TOOK_US})"
+        )
+    }
+}
+
+/// The parameter of an entry that is handed the seam's checked caller.
+const ENTRY_CALLER: &str = "sce_seam_caller";
+
+/// The parameter of an entry the clause a call broke is answered through.
+const ENTRY_CLAUSE: &str = "sce_seam_clause";
+
+/// The parameter of an entry the time a late call was allowed is answered
+/// through.
+const ENTRY_WITHIN_US: &str = "sce_seam_within_us";
+
+/// The parameter of an entry the time a late call took is answered through.
+const ENTRY_TOOK_US: &str = "sce_seam_took_us";
+
 /// The most bytes of the data a breach of the contract of the seam `m` is
 /// delivered with, the JSON a machine's `error.seam.contract` and
 /// `error.seam.timeout` carry (`{"seam":..,"operation":..,"clause":..}` and
@@ -1489,6 +1652,23 @@ impl CNames {
         format!("{}_call_{}", self.prefix, snake(operation))
     }
 
+    /// The struct the checked caller is, `struct <seam>_caller`, which
+    /// [`Self::caller_type`] is the `typedef` of.
+    fn caller_struct(&self) -> String {
+        format!("struct {}_caller", self.prefix)
+    }
+
+    /// The entry of `operation`, `<seam>_enter_<operation>`.
+    fn entry(&self, operation: &str) -> String {
+        format!("{}_enter_{}", self.prefix, snake(operation))
+    }
+
+    /// The macro the one C source of a program that defines the entries
+    /// defines before it includes the header, `<SEAM>_SEAM_ENTRIES`.
+    fn entries_macro(&self) -> String {
+        format!("{}_SEAM_ENTRIES", self.prefix.to_uppercase())
+    }
+
     /// The type a handle named `handle` is held in: a pointer to the
     /// `struct` only the world completes, `NULL` where an optional handle is
     /// none.
@@ -1793,7 +1973,7 @@ pub(super) fn render_seam_c11(
 
     let caller_type = names.caller_type();
     global.take(&caller_type, "the checked caller's type".to_string())?;
-    let call_items = c_caller_items(m, &l, &names, &mut global)?;
+    let (call_items, entry_items) = c_caller_items(m, &l, &names, &mut global)?;
 
     // One buffer per number, which a named bound and a written one of the
     // same number share.
@@ -1853,6 +2033,8 @@ pub(super) fn render_seam_c11(
         super::seam_contract::C_CALL_DEFINED.into(),
     );
     ctx.insert("call_items".into(), serde_json::json!(call_items));
+    ctx.insert("entries_macro".into(), names.entries_macro().into());
+    ctx.insert("entry_items".into(), serde_json::json!(entry_items));
     l.render(env, "seam", ctx)
 }
 
@@ -1884,13 +2066,14 @@ const C_CALL_LOCALS: &[(&str, &str)] = &[
 /// type, the clauses checked before and after the body runs, each in C11 as it
 /// runs ([`super::seam_contract::Dialect::C11Call`]), and the time it returns
 /// within. A breach names the seam, the operation and the clause as the Rust
-/// caller's does ([`breach_clause`]).
+/// caller's does ([`breach_clause`]). Beside them, the entry over each call
+/// that has one ([`c_entry_item`]), in the same order.
 fn c_caller_items(
     m: &SeamModel,
     l: &LangCtx,
     names: &CNames,
     global: &mut Scope<'_>,
-) -> Result<Vec<serde_json::Value>, ForgeError> {
+) -> Result<(Vec<serde_json::Value>, Vec<serde_json::Value>), ForgeError> {
     use super::seam_contract::{Named, Reading, Shape, Translator};
     let enum_aliases: std::collections::BTreeSet<String> =
         m.enum_aliases().into_iter().map(str::to_string).collect();
@@ -1898,6 +2081,7 @@ fn c_caller_items(
     let no_fields = BTreeMap::new();
     let p = &names.prefix;
     let mut items = Vec::new();
+    let mut entries = Vec::new();
     for call in checked_calls(m, &translator)? {
         let op = call.operation;
         let what = format!("the operation `{}`", op.name);
@@ -1986,6 +2170,11 @@ fn c_caller_items(
                     .to_string(),
             );
         }
+        // The entry over the call, after the call's own names are judged, so
+        // a name both would refuse is refused as the call's.
+        if let Some(shape) = EntryShape::of(op, &names.records) {
+            entries.push(c_entry_item(m, l, names, global, op, &shape)?);
+        }
         items.push(serde_json::json!({
             "doc": c_doc(&[doc]),
             "function": function,
@@ -2010,5 +2199,165 @@ fn c_caller_items(
             "faults": faults,
         }));
     }
-    Ok(items)
+    Ok((items, entries))
+}
+
+/// The value the function of an entry, and the site of a C11 machine that
+/// calls a seam, start the fault of a call at (`sce/seam_call.h`): no breach,
+/// every member spelled.
+pub(crate) const SEAM_C_NO_FAULT: &str = "{ SCE_SEAM_FAULT_NONE, NULL, NULL, NULL, 0u, 0u }";
+
+/// The local the function of an entry holds the breach of its call in.
+const ENTRY_FAULT: &str = "sce_seam_fault";
+
+/// The local the function of an entry holds what its call answered in.
+const ENTRY_ANSWER: &str = "sce_seam_answer";
+
+/// The names the function of an entry holds for itself, beside the places it
+/// answers through ([`entry_places`]) and the locals it holds an argument in,
+/// each with what it is: a parameter of the document that meets one is refused
+/// by name.
+const C_ENTRY_LOCALS: &[(&str, &str)] = &[
+    (ENTRY_CALLER, "the caller"),
+    (ENTRY_CLAUSE, "the place a broken clause is answered in"),
+    (ENTRY_WITHIN_US, "the place the time allowed is answered in"),
+    (ENTRY_TOOK_US, "the place the time taken is answered in"),
+    (ENTRY_FAULT, "the breach of the call"),
+    (ENTRY_ANSWER, "what the call answered"),
+];
+
+/// The entry of the operation `op` of `m`, whose shape is `shape`, as the
+/// seam's C11 header declares and defines it (docs/adr/0170, the amendment for
+/// a C++ machine that calls a seam): the function `<seam>_enter_<operation>`,
+/// taken in `global`; `prototype`, its declaration
+/// ([`EntryShape::prototype`]); and `body`, the lines of its definition. The
+/// body holds a byte string and a text in the seam's own type of each, filled
+/// as a C11 machine fills it, makes the operation's checked call, answers the
+/// breach of a call that broke its contract with every place of the answer as
+/// it was, and hands the answer of a call that kept it back value by value
+/// (`sce/seam_call.h`).
+fn c_entry_item(
+    m: &SeamModel,
+    l: &LangCtx,
+    names: &CNames,
+    global: &mut Scope<'_>,
+    op: &SeamOperation,
+    shape: &EntryShape<'_>,
+) -> Result<serde_json::Value, ForgeError> {
+    let what = format!("the operation `{}`", op.name);
+    let function = names.entry(&op.name);
+    global.take(&function, format!("the entry of {what}"))?;
+    let held = |ident: &str| format!("sce_seam_held_{ident}");
+    let view = |ident: &str| format!("sce_seam_view_{ident}");
+    // Every name of the function's own is held before a parameter of the
+    // document is taken, so one that meets any of them is refused.
+    let mut scope = Scope::new(m, Language::C11);
+    for (local, role) in C_ENTRY_LOCALS {
+        scope.hold(local, role.to_string());
+    }
+    for (field, _) in &shape.answers {
+        let EntryPlaces { out, cap, len } = entry_places(*field);
+        for place in [out, cap, len] {
+            scope.hold(
+                &place,
+                "a place the call's answer is handed back through".to_string(),
+            );
+        }
+    }
+    for (ident, _) in &shape.params {
+        scope.hold(&held(ident), "the local an argument is held in".to_string());
+        scope.hold(&view(ident), "the view of an argument's bytes".to_string());
+        scope.hold(
+            &entry_len(ident),
+            "the count of an argument's bytes".to_string(),
+        );
+    }
+    for param in &op.params {
+        scope.take(
+            &snake(&param.name),
+            format!("the parameter `{}` of {what}", param.name),
+        )?;
+    }
+
+    let mut body = vec![format!(
+        "sce_seam_fault_t {ENTRY_FAULT} = {SEAM_C_NO_FAULT};"
+    )];
+    let mut arguments = String::new();
+    for (param, (ident, crossing)) in op.params.iter().zip(&shape.params) {
+        let sequence = param.sce_type.value().and_then(|ty| seam_c_sequence(m, ty));
+        match (crossing, sequence) {
+            (EntryCrossing::Plain(_), _) => arguments.push_str(&format!(", {ident}")),
+            (EntryCrossing::Number, _) => {
+                arguments.push_str(&format!(", ({}){ident}", names.slot(l, &param.sce_type)));
+            }
+            (EntryCrossing::Bytes, Some((ty, of))) => {
+                body.push(format!(
+                    "const sce_forge_bytes_view_t {} = {{ {ident}, {} }};",
+                    view(ident),
+                    entry_len(ident)
+                ));
+                body.push(format!(
+                    "const {ty} {} = {of}({});",
+                    held(ident),
+                    view(ident)
+                ));
+                arguments.push_str(&format!(", &{}", held(ident)));
+            }
+            (EntryCrossing::Text, Some((ty, of))) => {
+                body.push(format!("const {ty} {} = {of}({ident});", held(ident)));
+                arguments.push_str(&format!(", &{}", held(ident)));
+            }
+            (EntryCrossing::Bytes | EntryCrossing::Text, None) => unreachable!(
+                "a byte string and a text have a type of the seam's header (seam_c_sequence)"
+            ),
+        }
+    }
+    if let Some(result) = &op.result {
+        body.push(format!("{} {ENTRY_ANSWER};", names.slot(l, result)));
+        body.push(format!(
+            "sce_seam_clear(&{ENTRY_ANSWER}, sizeof({ENTRY_ANSWER}));"
+        ));
+        arguments.push_str(&format!(", &{ENTRY_ANSWER}"));
+    }
+    body.push(format!(
+        "if (!{}({ENTRY_CALLER}{arguments}, &{ENTRY_FAULT})) {{",
+        names.call(&op.name)
+    ));
+    body.push(format!("    *{ENTRY_CLAUSE} = {ENTRY_FAULT}.clause;"));
+    body.push(format!("    *{ENTRY_WITHIN_US} = {ENTRY_FAULT}.within_us;"));
+    body.push(format!("    *{ENTRY_TOOK_US} = {ENTRY_FAULT}.took_us;"));
+    body.push(format!("    return (int){ENTRY_FAULT}.kind;"));
+    body.push("}".to_string());
+    for (field, crossing) in &shape.answers {
+        let EntryPlaces { out, cap, len } = entry_places(*field);
+        let answered = match field {
+            Some(field) => format!(
+                "{ENTRY_ANSWER}.{}",
+                event_schema_field_ident(field, Language::C11)
+            ),
+            None => ENTRY_ANSWER.to_string(),
+        };
+        body.push(match crossing {
+            EntryCrossing::Plain(_) => format!("*{out} = {answered};"),
+            EntryCrossing::Number => format!("*{out} = (uint64_t){answered};"),
+            EntryCrossing::Bytes => format!(
+                "*{len} = sce_seam_copy_bytes({out}, {cap}, {answered}.data, {answered}.len, \
+                 sizeof({answered}.data));"
+            ),
+            EntryCrossing::Text => format!(
+                "sce_seam_copy_text({out}, {cap}, {answered}.data, sizeof({answered}.data) - 1u);"
+            ),
+        });
+    }
+    body.push("return (int)SCE_SEAM_FAULT_NONE;".to_string());
+    Ok(serde_json::json!({
+        "doc": c_doc(&[vec![format!(
+            "The entry of the operation `{}`: its checked call, `{}`, behind types C and \
+             C++ spell alike.",
+            op.name,
+            names.call(&op.name)
+        )]]),
+        "prototype": shape.prototype(&function, &names.caller_struct()),
+        "body": body,
+    }))
 }

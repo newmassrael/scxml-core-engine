@@ -1387,8 +1387,9 @@ pub(crate) fn act_sites(
 }
 
 /// The value a C11 call site starts the fault of a call at (`sce/seam_call.h`):
-/// no breach, every member spelled, so the text reads alike as C and as C++.
-const C11_NO_FAULT: &str = "{ SCE_SEAM_FAULT_NONE, NULL, NULL, NULL, 0u, 0u }";
+/// no breach, every member spelled, as the entries of the seam's header start
+/// theirs.
+const C11_NO_FAULT: &str = crate::forge::generator::SEAM_C_NO_FAULT;
 
 /// The function of a C11 machine that raises the breach of an action's call
 /// (`c/state_machine.c.jinja2`), handed the machine and the fault.

@@ -205,6 +205,51 @@ static inline bool {{ item.function }}({{ caller_type }} *sce_seam_caller{{ item
     return true;
 }
 {% endfor %}
+{# docs/adr/0170, the amendment for a C++ machine that calls a seam
+   (forge::generator::seam_interface::c_entry_item). The prototypes are the
+   text a C++ machine that imports the seam declares, so they name the caller
+   by its struct, which C++ declares and never completes, and no type of this
+   header. #}{% if entry_items %}
+
+/* The entries of the seam `{{ seam_name }}` (docs/adr/0170, the amendment for a C++
+ * machine that calls a seam): each checked call above behind a function of
+ * external linkage whose every parameter is a type C and C++ spell alike. A
+ * machine compiled as C++ reads no header of the C runtimes: it declares these
+ * prototypes itself and calls the seam through them. A value of an enumeration
+ * crosses as the number its document declares for it, a byte string as its
+ * bytes and their count, a text as its characters and a NUL, and a record
+ * field by field.
+ *
+ * An entry answers how its call broke the operation's contract, a value of
+ * sce_seam_fault_kind_t as an int: SCE_SEAM_FAULT_NONE with the operation's
+ * answer in the places given for it; or the breach, with the clause that did
+ * not hold in `*sce_seam_clause`, or the time allowed and the time taken in
+ * `*sce_seam_within_us` and `*sce_seam_took_us`, and every place of the answer
+ * as it was. A byte string is answered with the length the body gave, which a
+ * caller holds to its buffer.
+ *
+ * Declared wherever the checked caller is, and defined by the one C source of
+ * a program that defines {{ entries_macro }} before it includes this header: the
+ * source that holds the seam's body, or one beside it. */
+{% for entry in entry_items %}
+{{ entry.prototype }};
+{% endfor %}
+
+#ifdef {{ entries_macro }}
+{% for entry in entry_items %}
+
+{% for line in entry.doc %}
+{{ line }}
+{% endfor %}
+{{ entry.prototype }} {
+{% for line in entry.body %}
+    {{ line }}
+{% endfor %}
+}
+{% endfor %}
+
+#endif  /* {{ entries_macro }} */
+{% endif %}
 
 #endif  /* SCE_SEAM_CHECKED_CALLS */
 

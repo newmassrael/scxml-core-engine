@@ -9,7 +9,11 @@
 // The header of a seam (`sce-codegen`, `sce:kind="seam"`) includes this one and
 // defines, for each operation, a function that checks the clauses reading only
 // the operation's parameters and its result, calls the body, and measures the
-// time it took. A generated machine calls a seam through those functions alone.
+// time it took. A generated machine calls a seam through those functions alone:
+// a C11 machine as they are, and a C++ machine through the entry the header
+// declares over each (the amendment for a C++ machine that calls a seam), a
+// function of external linkage that takes and answers each value in a type C
+// and C++ spell alike.
 //
 // A clause is read as the contract module reads it: an integer in 128 bits, wide
 // enough for every bounded integer a seam declares, a byte string and a text as
@@ -114,6 +118,43 @@ static inline bool sce_seam_timeout_fault(sce_seam_fault_t *fault, const char *s
 // where the clock went back, as the Rust caller's saturating difference is.
 static inline uint64_t sce_seam_elapsed(uint64_t started, uint64_t now) {
     return now > started ? now - started : 0u;
+}
+
+// Clear the `size` bytes at `at`: what an entry starts the place of an
+// operation's answer at, so that no byte of it is read before it is written.
+static inline void sce_seam_clear(void *at, size_t size) {
+    unsigned char *bytes = (unsigned char *)at;
+    for (size_t i = 0u; i < size; ++i) {
+        bytes[i] = 0u;
+    }
+}
+
+// Hand a byte string out of an entry: copy into `out`, a buffer of `cap` bytes,
+// the bytes a buffer of `bound` bytes at `data` holds `len` of, as far as both
+// buffers reach, and answer `len`. The length is the body's own, never cut to
+// what was copied: a caller that reads one past `cap` was answered a byte
+// string its type does not hold, and refuses it whole.
+static inline size_t sce_seam_copy_bytes(uint8_t *out, size_t cap, const uint8_t *data, size_t len, size_t bound) {
+    for (size_t i = 0u; i < len && i < bound && i < cap; ++i) {
+        out[i] = data[i];
+    }
+    return len;
+}
+
+// Hand a text out of an entry: copy into `out`, a buffer of `cap` bytes, the
+// characters a buffer of `bound` bytes and a terminator's at `data` holds
+// before its first NUL, as far as `cap` holds them with a NUL after them, which
+// is written wherever `cap` holds a byte. No byte past `bound` is read.
+static inline void sce_seam_copy_text(char *out, size_t cap, const char *data, size_t bound) {
+    size_t len = 0u;
+    if (cap == 0u) {
+        return;
+    }
+    while (len < bound && len + 1u < cap && data[len] != '\0') {
+        out[len] = data[len];
+        ++len;
+    }
+    out[len] = '\0';
 }
 
 #if defined(__SIZEOF_INT128__)
