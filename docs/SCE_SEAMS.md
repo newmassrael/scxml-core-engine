@@ -624,20 +624,20 @@ machine hands over ends at its first zero byte, as every text a C function takes
 ### 3.6 Host invocations and what no seam covers
 
 A host-run `<invoke>` of any type other than `sce:seam`, and an `<sce:action>` of a statechart that imports no seam,
-keep the forms they had before seams (SCE Accepted Subset §2.11 and §2.12), and each is a premise no seam covers:
-the judge of seams lists it for every statechart its manifest names (section 6.4). Five host features have a standard
-seam a statechart calls in their place, whose contract the judge reads (ADR 0170, "Amended 2026-12-07: the host
-features are standard seams"): `sce-host-random-bytes` (`sce:std/crypto/random_source.scxml`, `draw`),
-`sce-host-mac` (`sce:std/crypto/mac.scxml`, `tag`), `sce-host-cose-verify1`
-(`sce:std/crypto/cose_verify.scxml`, `verify1`), `sce-host-password-verify` (`sce:std/auth/password.scxml`,
-`verify`), and `sce-host-credential-issue` and `sce-host-credential-revoke` (`sce:std/auth/credential.scxml`,
-`issue` and `revoke`). The host gives each body over its own key store, random source and issuer, and the move from
-the host feature is in docs/SCE_CODEC_CONSUMER_MIGRATION.md. A statechart that invokes one of these six features
-itself is modelled as the call of the seam's operation, its contract the host's promise (section 7; ADR 0170,
-"Amended 2026-12-09: a host feature's invocation is the call of the standard seam that states it"). A statechart that
-imports a seam is
-generated for Rust, for C11 and for C++ over a C11 body; Kotlin, Swift, Go, Python and the Interpreter refuse it by
-name at the import (item 11; "Amended for a C++ machine that calls a seam", item 9).
+keep the forms they had before seams (SCE Accepted Subset §2.11 and §2.12), and each is a premise no seam covers: the
+judge of seams lists it for every statechart its manifest names (section 6.4). Seven host features have a standard seam
+a statechart calls in their place, whose contract the judge reads (ADR 0170, "Amended 2026-12-07: the host features are
+standard seams", and the amendment of 2026-12-09, item 8): `sce-host-random-bytes`
+(`sce:std/crypto/random_source.scxml`, `draw`), `sce-host-mac` (`sce:std/crypto/mac.scxml`, `tag`),
+`sce-host-cose-verify1` (`sce:std/crypto/cose_verify.scxml`, `verify1`), `sce-host-password-hash` and
+`sce-host-password-verify` (`sce:std/auth/password.scxml`, `hash` and `verify`), and `sce-host-credential-issue` and
+`sce-host-credential-revoke` (`sce:std/auth/credential.scxml`, `issue` and `revoke`). The host gives each body over its
+own key store, random source, password checker and issuer, and the move from the host feature is in
+docs/SCE_CODEC_CONSUMER_MIGRATION.md. A statechart that invokes one of these seven features itself is modelled as the
+call of the seam's operation, its contract the host's promise (section 7; ADR 0170, "Amended 2026-12-09: a host
+feature's invocation is the call of the standard seam that states it"). A statechart that imports a seam is generated
+for Rust, for C11 and for C++ over a C11 body; Kotlin, Swift, Go, Python and the Interpreter refuse it by name at the
+import (item 11; "Amended for a C++ machine that calls a seam", item 9).
 
 One standard seam has no host feature before it: `sce:std/auth/identity.scxml`, a sign-in through an identity
 provider (ADR 0212). Its operation `begin` answers the address to send the person to and the id of a flow the host
@@ -1412,7 +1412,7 @@ within; a record an operation answers, as a completion that carries its fields; 
 graph of its answers so far, fixed at its first application to each argument.
 
 **A host feature's invocation** (ADR 0170, "Amended 2026-12-09: a host feature's invocation is the call of the
-standard seam that states it"): a host-run `<invoke>` of one of the six features section 3.6 lists is the call of the
+standard seam that states it"): a host-run `<invoke>` of one of the seven features section 3.6 lists is the call of the
 seam's operation, read under the name `host_<seam>` (`host_mac`), every precondition the chart's obligation and no
 clause checked at the call. The completion carries the host's result, `error` the empty text where the outcome is the
 feature's success and the outcome's name where it is a failure, and the outcome `invalid_argument` is the refusal,
