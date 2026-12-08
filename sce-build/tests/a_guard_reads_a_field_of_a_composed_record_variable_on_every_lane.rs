@@ -58,9 +58,9 @@ fn rust_reads_the_fields_of_the_present_record_in_place() {
         "Rust",
         &machine(Language::Rust),
         &[
-            "sce_forge_runtime::optional::proven_ref(&self.answer).title",
-            "sce_forge_runtime::optional::proven_ref(&self.answer).priority",
-            "sce_forge_runtime::optional::proven_ref(&self.answer).items",
+            "sce_forge_runtime::optional::proven_ref(&self.v_answer).title",
+            "sce_forge_runtime::optional::proven_ref(&self.v_answer).priority",
+            "sce_forge_runtime::optional::proven_ref(&self.v_answer).items",
         ],
     );
 }

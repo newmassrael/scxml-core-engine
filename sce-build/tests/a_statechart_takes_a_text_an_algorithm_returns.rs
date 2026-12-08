@@ -367,7 +367,7 @@ const RUST_SPELLINGS: [&[&str]; 3] = [
         ",&mutsce_out);sce_out}",
         "SceBytes::<16,SceStorage>::from_slice(",
     ],
-    &["&(self.frame)"],
+    &["&(self.v_frame)"],
 ];
 
 /// Rust lowers each call: the destination of a text or a byte string returned,

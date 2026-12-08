@@ -345,7 +345,7 @@ fn the_statements_the_send_and_the_ptc_go_through_the_runtime() {
         "processor_type: \"http://sce.dev/ext/test-port\".to_string(),",
         "event_name: \"job.request\".to_string(),",
         "target: \"sut\".to_string(),",
-        "value: Some(::sce_rust_runtime::test::message_value(request_of::value(self.job), \
+        "value: Some(::sce_rust_runtime::test::message_value(request_of::value(self.v_job), \
          request_of::TYPE, request_of::canonical)),",
     ] {
         assert!(asker.contains(needle), "asker holds `{needle}`");
@@ -353,7 +353,7 @@ fn the_statements_the_send_and_the_ptc_go_through_the_runtime() {
     let coordinator = text("coordinator");
     for needle in [
         "value: Some(::sce_rust_runtime::test::message_value(\
-         reply_of::value(self.requested, self.ok), reply_of::TYPE, reply_of::canonical)),",
+         reply_of::value(self.v_requested, self.v_ok), reply_of::TYPE, reply_of::canonical)),",
         "processor_type: \"http://sce.dev/ext/test-component\".to_string(),",
         "invoke_id: \"answerer\".to_string(),",
     ] {
@@ -420,7 +420,7 @@ fn a_template_argument_is_handed_over_as_the_template_takes_it() {
     std::fs::write(&path, component).expect("the component is written");
     assert!(text_at(&path).contains(
         "value: Some(::sce_rust_runtime::test::message_value(\
-         job_report_of::value(self.elapsed, &self.note, self.code), job_report_of::TYPE, \
+         job_report_of::value(self.v_elapsed, &self.v_note, self.v_code), job_report_of::TYPE, \
          job_report_of::canonical)),"
     ));
 }
@@ -501,7 +501,7 @@ fn a_message_with_a_text_field_its_content_reads_is_refused_on_rust() {
     let watching = card_watcher(other.path(), false);
     assert!(text_at(&watching).contains(
         "::sce_rust_runtime::test::receives::<card_within::Value>(self.test_context(), \"sut\", \
-         \"payment.card\", |sce_message| card_within::matches(sce_message, self.most))"
+         \"payment.card\", |sce_message| card_within::matches(sce_message, self.v_most))"
     ));
 }
 
@@ -638,7 +638,7 @@ fn a_module_parameter_is_read_from_the_run_before_the_machine_starts() {
         &format!("{}Default::default());", put_of("job")),
         "fn accept_module_parameters(",
         "given: &::sce_rust_runtime::test::ModuleParameters,",
-        "self.job = ::sce_rust_runtime::saved_state::SavedValue::from_saved(given.of(\"job\")?, \
+        "self.v_job = ::sce_rust_runtime::saved_state::SavedValue::from_saved(given.of(\"job\")?, \
          \"job\")?;",
     ] {
         assert!(code.contains(needle), "param_asker holds `{needle}`");
@@ -699,8 +699,8 @@ fn a_bounded_module_parameter_is_read_back_held_to_its_bound() {
     std::fs::write(&path, component).expect("the component is written");
     let code = text_at(&path);
     for needle in [
-        "self.key = ::sce_rust_runtime::saved_state::bounded_bytes(given.of(\"key\")?, \"key\")?;",
-        "self.label = ::sce_rust_runtime::saved_state::SavedValue::from_saved(given.of(\"label\")?, \
+        "self.v_key = ::sce_rust_runtime::saved_state::bounded_bytes(given.of(\"key\")?, \"key\")?;",
+        "self.v_label = ::sce_rust_runtime::saved_state::SavedValue::from_saved(given.of(\"label\")?, \
          \"label\")?;",
     ] {
         assert!(code.contains(needle), "keyed holds `{needle}`:\n{code}");
@@ -752,7 +752,7 @@ fn an_enum_module_parameter_is_read_through_the_enums_saved_form() {
     for needle in [
         "impl ::sce_rust_runtime::saved_state::SavedValue for ColorPickerColorEnum {",
         &format!("{}ColorPickerColorEnum::Red);", put_of("tint")),
-        "self.tint = ::sce_rust_runtime::saved_state::SavedValue::from_saved(given.of(\"tint\")?, \
+        "self.v_tint = ::sce_rust_runtime::saved_state::SavedValue::from_saved(given.of(\"tint\")?, \
          \"tint\")?;",
     ] {
         assert!(
@@ -898,7 +898,7 @@ fn an_enum_argument_crosses_into_the_templates_enum() {
     let path = dir.path().join("color_watcher.scxml");
     let code = text_at(&path);
     assert!(
-        code.contains("line_of_color::matches(sce_message, match self.wanted {"),
+        code.contains("line_of_color::matches(sce_message, match self.v_wanted {"),
         "the argument crosses where the template is called: {code}"
     );
     assert!(code.contains("=> paint_color::PaintColor::"), "{code}");

@@ -109,12 +109,12 @@ fn rust_writes_every_field_of_a_record_whose_schema_holds_a_list_through_self() 
         "Rust",
         &code,
         &[
-            "self.last.code = ",
-            "self.last.label = ",
-            "self.last.tags = ",
-            "self.last.weight = ",
-            "self.last.due = ",
-            "self.weighed = self.last.weight",
+            "self.v_last.code = ",
+            "self.v_last.label = ",
+            "self.v_last.tags = ",
+            "self.v_last.weight = ",
+            "self.v_last.due = ",
+            "self.v_weighed = self.v_last.weight",
         ],
     );
     assert_eq!(bare_writes(&code), Vec::<String>::new(), "Rust");

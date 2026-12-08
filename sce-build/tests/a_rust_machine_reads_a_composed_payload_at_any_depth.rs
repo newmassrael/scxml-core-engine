@@ -386,8 +386,8 @@ fn a_list_is_taken_whole_into_a_variable_whose_type_it_fits() {
     holds(
         &code,
         &[
-            "late: ::sce_rust_runtime::portable::BoundedList<u8, 4, SceStorage>,",
-            "self.late = ::sce_rust_runtime::portable::BoundedList::widened_map(&ev.late, |v| *v);",
+            "v_late: ::sce_rust_runtime::portable::BoundedList<u8, 4, SceStorage>,",
+            "self.v_late = ::sce_rust_runtime::portable::BoundedList::widened_map(&ev.late, |v| *v);",
         ],
     );
     // Each backend whose row reads no composed payload refuses the fixture by

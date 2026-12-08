@@ -6567,3 +6567,23 @@ added. Regenerate every codec.
   `CodecModel::max_frame_bytes`, `max_frame_bytes_as`, `frame_bytes_with` and `frame_bytes_with_as` are removed:
   `codec_size::largest_frame_bytes` answers the size for a reading (`codec_size::Measure::LANGUAGE`, `WRITTEN`,
   `RECEIVED`), and `largest_frame_bytes_with` for a model whose imports are already measured.
+
+## A Rust statechart holds a variable under `v_`, and a host reads it by the name it had (ADR 0213)
+
+Landing: the commit that adds this section. Every generated Rust machine that declares a `datamodel="sce-static"`
+variable changes text, and no committed generated tree changes: a Rust machine is a build output (ADR 0097). No
+diagnostic code is added.
+
+- **A host changes nothing for a document that compiled.** `policy.<name>()`, `snapshot().data.<name>`,
+  `<Machine>InvokeParams.<name>`, `<Machine>Deployment.<name>` and the keys of a saved state keep the author's name
+  in snake_case, and the shape of a saved state does not change. What moved is the policy's private field,
+  `v_<name>`, which no host could reach.
+- **A variable may be named as the policy names a field or a parameter of its constructor** (`session_id`,
+  `script_engine`, `pending_invokes`, `sce_inputs`). Before, the generated machine did not compile (E0124, a field
+  declared twice) though `sce-codegen check` passed the document. A consumer that renamed a variable to get past
+  that may name it back.
+- **A published variable named as a function of the policy, or beginning `sce_`, has no `policy.<name>()`**
+  (`new`, `build`, `actions`, `default`, `initial_state`, `event_id`;
+  `sce_build::reader_names::rust_policy_methods()` is the whole set, read from the templates). Before, the machine
+  did not compile, or the reader stood in front of the runtime's function of that name. Read the variable from
+  `snapshot().data.<name>`.

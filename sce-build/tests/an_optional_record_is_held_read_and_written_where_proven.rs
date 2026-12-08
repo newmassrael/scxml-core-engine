@@ -949,23 +949,23 @@ fn rust_spells_the_optional_record_scenario_machine() {
     assert!(ok, "Rust generates the machine:\n{out}");
     for needle in [
         // Held as an `Option` of the record's own type.
-        "pick: Option<StaticOptionalRecordItemRecord>,",
-        "found: Option<StaticOptionalRecordItemRecord>,",
+        "v_pick: Option<StaticOptionalRecordItemRecord>,",
+        "v_found: Option<StaticOptionalRecordItemRecord>,",
         // A record taken whole: from a record variable, from a list's element, and
         // `null`.
-        "self.pick = Some(self.draft.clone());",
-        "self.pick = Some(sce_forge_runtime::algorithm::at_ref(&self.items, 1)?.clone());",
-        "self.pick = None;",
+        "self.v_pick = Some(self.v_draft.clone());",
+        "self.v_pick = Some(sce_forge_runtime::algorithm::at_ref(&self.v_items, 1)?.clone());",
+        "self.v_pick = None;",
         // The test, and the read of a field where it proves the record present.
-        "self.pick.is_some()",
-        "self.pick.is_none()",
-        "sce_forge_runtime::optional::proven_ref(&self.pick).count",
+        "self.v_pick.is_some()",
+        "self.v_pick.is_none()",
+        "sce_forge_runtime::optional::proven_ref(&self.v_pick).count",
         // The write of a field in place, a text held to its bound.
-        "sce_forge_runtime::optional::proven_mut(&mut self.pick).count = ",
-        "sce_forge_runtime::optional::proven_mut(&mut self.pick).title = \
+        "sce_forge_runtime::optional::proven_mut(&mut self.v_pick).count = ",
+        "sce_forge_runtime::optional::proven_mut(&mut self.v_pick).title = \
          ::sce_rust_runtime::portable::SceString::<16, SceStorage>::within::<6>(&\"bumped\");",
         // The call of the algorithm that answers an optional record.
-        "self.found = call_FirstAtLeast__v(&self.items, 5);",
+        "self.v_found = call_FirstAtLeast__v(&self.v_items, 5);",
         "fn call_FirstAtLeast__v(p0: &[StaticOptionalRecordItemRecord], p1: i32) -> \
          Option<StaticOptionalRecordItemRecord>",
         "r.map(|sce_present| StaticOptionalRecordItemRecord { id: sce_present.id, title: \
@@ -1053,13 +1053,13 @@ fn rust_hands_an_algorithm_an_optional_record_by_its_variable_by_null_and_by_a_r
         // An optional record variable, lent as the optional it is, its record copied
         // into the algorithm's where it is present.
         "fn call_PickCount__ov(p0: &Option<",
-        "call_PickCount__ov(&self.pick, &self.items)",
+        "call_PickCount__ov(&self.v_pick, &self.v_items)",
         "p0.as_ref().map(|r| schema_item_pick::SchemaItemPickPayload {",
         // The literal `null`, lent as the absent value of the record's own type.
         "fn call_PickCount__nv(p0: &Option<",
         "call_PickCount__nv(&None::<",
         // A record variable, lifted into the present value of the optional.
-        "call_PickCount__vv(&self.draft, &self.items)",
+        "call_PickCount__vv(&self.v_draft, &self.v_items)",
         "Some(schema_item_pick::SchemaItemPickPayload {",
     ] {
         assert!(

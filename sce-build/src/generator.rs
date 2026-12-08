@@ -9561,13 +9561,13 @@ mod tests {
             "statements after a terminating statement: {unreachable:?}\n{rust}"
         );
         assert_eq!(
-            rust.matches("if let Some(sce_position_of_i) = (0..self.picked.len()).next() {")
+            rust.matches("if let Some(sce_position_of_i) = (0..self.v_picked.len()).next() {")
                 .count(),
             1,
             "the indexed body that ends runs for the first element\n{rust}"
         );
         assert_eq!(
-            rust.matches("if let Some(sce_position_of_v) = (0..self.picked.len()).next() {")
+            rust.matches("if let Some(sce_position_of_v) = (0..self.v_picked.len()).next() {")
                 .count(),
             1,
             "the body without an index that ends runs for the first element\n{rust}"
@@ -9575,13 +9575,13 @@ mod tests {
         assert_eq!(
             rust.lines()
                 .map(str::trim)
-                .filter(|line| line.starts_with("for ") && line.contains("self.picked"))
+                .filter(|line| line.starts_with("for ") && line.contains("self.v_picked"))
                 .collect::<Vec<_>>(),
-            ["for sce_position_of_v in 0..self.picked.len() {"],
+            ["for sce_position_of_v in 0..self.v_picked.len() {"],
             "the body that can reach a second element keeps its loop, and the others none\n{rust}"
         );
         assert_eq!(
-            rust.matches("self.picked.clone()").count(),
+            rust.matches("self.v_picked.clone()").count(),
             0,
             "a list no body writes is never copied\n{rust}"
         );

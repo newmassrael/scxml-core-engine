@@ -343,7 +343,7 @@ fn rust_holds_a_maps_record_entries_in_their_units_types() {
     let (ok, printed, files) = generate_rust_files(&faces());
     assert!(ok, "Rust generates a map:\n{printed}");
     let (declared, called, machine) = declared_machine(&files);
-    let faces = bounded_map_arguments(&declared.field("faces", &machine))
+    let faces = bounded_map_arguments(&declared.field("v_faces", &machine))
         .unwrap_or_else(|| panic!("`faces` is no BoundedMap:\n{machine}"));
     assert_eq!(
         faces[..2],
@@ -353,7 +353,7 @@ fn rust_holds_a_maps_record_entries_in_their_units_types() {
         ],
         "`faces` holds its key and its value in their units' types:\n{machine}"
     );
-    let by_id = bounded_map_arguments(&declared.field("by_id", &machine))
+    let by_id = bounded_map_arguments(&declared.field("v_by_id", &machine))
         .unwrap_or_else(|| panic!("`byId` is no BoundedMap:\n{machine}"));
     assert_eq!(
         by_id[..2],
@@ -366,7 +366,7 @@ fn rust_holds_a_maps_record_entries_in_their_units_types() {
     // The record variable `last` is of the machine's own type, which a put of
     // `face` crosses into the unit's, and a value taken whole back out of.
     let record = declared
-        .field("last", &machine)
+        .field("v_last", &machine)
         .to_token_stream()
         .to_string();
     for (from, to) in [
@@ -444,7 +444,7 @@ fn rust_holds_a_maps_enum_entries_in_their_units_type() {
     let (ok, printed, files) = generate_rust_files(&document);
     assert!(ok, "Rust generates a map of enum values:\n{printed}");
     let (declared, called, machine) = declared_machine(&files);
-    let outcomes = bounded_map_arguments(&declared.field("outcomes", &machine))
+    let outcomes = bounded_map_arguments(&declared.field("v_outcomes", &machine))
         .unwrap_or_else(|| panic!("`outcomes` is no BoundedMap:\n{machine}"));
     assert_eq!(
         outcomes[..2],
@@ -454,7 +454,7 @@ fn rust_holds_a_maps_enum_entries_in_their_units_type() {
     // `putResult` is of the machine's own enum, and crosses each way: into the
     // unit's type where it is put, and back where the map is saved.
     let own = declared
-        .field("put_result", &machine)
+        .field("v_put_result", &machine)
         .to_token_stream()
         .to_string();
     for (from, to) in [
@@ -529,7 +529,7 @@ fn rust_holds_a_map_and_copies_one_only_for_a_loop_that_writes_it() {
     // each face where the map holds it.
     assert!(!code.contains("sce_walk_"), "a loop copies a map:\n{code}");
     assert!(
-        code.contains("let f = self.faces.value_at(sce_at_0);"),
+        code.contains("let f = self.v_faces.value_at(sce_at_0);"),
         "the walk of `faces` lends no face:\n{code}"
     );
 
@@ -544,7 +544,7 @@ fn rust_holds_a_map_and_copies_one_only_for_a_loop_that_writes_it() {
     let (ok, printed, code) = generate_rust(&sends);
     assert!(ok, "Rust generates a walk whose body sends:\n{printed}");
     assert!(
-        code.contains("let f = self.faces.value_at(sce_at_0).clone();"),
+        code.contains("let f = self.v_faces.value_at(sce_at_0).clone();"),
         "the walk of `faces` whose body sends lends its face:\n{code}"
     );
 
@@ -557,7 +557,7 @@ fn rust_holds_a_map_and_copies_one_only_for_a_loop_that_writes_it() {
     let (ok, printed, code) = generate_rust(&writes_its_map);
     assert!(ok, "Rust generates a loop that writes its map:\n{printed}");
     assert!(
-        code.contains("let sce_walk_0 = self.seen.clone();"),
+        code.contains("let sce_walk_0 = self.v_seen.clone();"),
         "the loop that writes `seen` walks no copy of it:\n{code}"
     );
 }
@@ -590,26 +590,26 @@ fn rust_saves_a_byte_string_of_a_map_as_its_latin1_text() {
         // The policy writes its own variables, for a saved state and for a run
         // trace alike (docs/adr/0156, D17), so each is written from `self`.
         format!(
-            "::sce_rust_runtime::saved_state::map_to_saved(&self.blobs, {bytes_writer}, \
+            "::sce_rust_runtime::saved_state::map_to_saved(&self.v_blobs, {bytes_writer}, \
              {bytes_writer})"
         ),
         format!(
-            "::sce_rust_runtime::saved_state::map_read_into(&mut policy.blobs, \
+            "::sce_rust_runtime::saved_state::map_read_into(&mut policy.v_blobs, \
              saved.variable(\"blobs\")?, \"blobs\", {bytes_reader}, {bytes_reader})?"
         ),
         format!(">, saved.variable(\"blobs\")?, \"blobs\", {bytes_reader}, {bytes_reader})?"),
         format!(
-            "::sce_rust_runtime::saved_state::map_to_saved(&self.tags, {bytes_writer}, \
+            "::sce_rust_runtime::saved_state::map_to_saved(&self.v_tags, {bytes_writer}, \
              {own_writer})"
         ),
         format!(
-            "::sce_rust_runtime::saved_state::map_read_into(&mut policy.tags, \
+            "::sce_rust_runtime::saved_state::map_read_into(&mut policy.v_tags, \
              saved.variable(\"tags\")?, \"tags\", {bytes_reader}, {own_reader})?"
         ),
         format!(">, saved.variable(\"tags\")?, \"tags\", {bytes_reader}, {own_reader})?"),
-        format!("::sce_rust_runtime::saved_state::set_to_saved(&self.ids, {bytes_writer})"),
+        format!("::sce_rust_runtime::saved_state::set_to_saved(&self.v_ids, {bytes_writer})"),
         format!(
-            "::sce_rust_runtime::saved_state::set_read_into(&mut policy.ids, \
+            "::sce_rust_runtime::saved_state::set_read_into(&mut policy.v_ids, \
              saved.variable(\"ids\")?, \"ids\", {bytes_reader})?"
         ),
         format!(">, saved.variable(\"ids\")?, \"ids\", {bytes_reader})?"),
@@ -619,7 +619,7 @@ fn rust_saves_a_byte_string_of_a_map_as_its_latin1_text() {
         "::sce_rust_runtime::saved_state::set_judge(::core::marker::PhantomData::<".to_string(),
         // A map of no byte string writes each part by its own form.
         format!(
-            "::sce_rust_runtime::saved_state::map_to_saved(&self.counts, {own_writer}, \
+            "::sce_rust_runtime::saved_state::map_to_saved(&self.v_counts, {own_writer}, \
              {own_writer})"
         ),
     ] {
@@ -1097,7 +1097,7 @@ fn rust_holds_a_maps_record_with_a_bounded_byte_string_in_its_units_type() {
         "Rust generates a map of records with a bounded byte string:\n{printed}"
     );
     let (declared, called, machine) = declared_machine(&files);
-    let frames = bounded_map_arguments(&declared.field("frames", &machine))
+    let frames = bounded_map_arguments(&declared.field("v_frames", &machine))
         .unwrap_or_else(|| panic!("`frames` is no BoundedMap:\n{machine}"));
     assert_eq!(
         frames[..2],
@@ -1108,7 +1108,7 @@ fn rust_holds_a_maps_record_with_a_bounded_byte_string_in_its_units_type() {
         "`frames` holds its value in its unit's type:\n{machine}"
     );
     let record = declared
-        .field("last", &machine)
+        .field("v_last", &machine)
         .to_token_stream()
         .to_string();
     assert_eq!(
@@ -1253,7 +1253,7 @@ fn a_map_is_keyed_by_a_record_with_a_bounded_byte_string() {
         "Rust keys a map by a record with a byte string:\n{printed}"
     );
     let (declared, _, machine) = declared_machine(&files);
-    let by_frame = bounded_map_arguments(&declared.field("by_frame", &machine))
+    let by_frame = bounded_map_arguments(&declared.field("v_by_frame", &machine))
         .unwrap_or_else(|| panic!("`byFrame` is no BoundedMap:\n{machine}"));
     assert_eq!(
         by_frame[..2],
@@ -2121,7 +2121,7 @@ fn rust_holds_a_map_in_a_record_and_writes_it_where_its_map_holds_the_record() {
     let inner = bounded_map_arguments(&declared.field("subs", &text))
         .unwrap_or_else(|| panic!("the record's `subs` is no BoundedMap:\n{text}"));
     assert_eq!(inner, ["u8", "u16", "2", "SceStorage"], "{text}");
-    let outer = bounded_map_arguments(&declared.field("hats", &text))
+    let outer = bounded_map_arguments(&declared.field("v_hats", &text))
         .unwrap_or_else(|| panic!("`hats` is no BoundedMap:\n{text}"));
     assert_eq!(outer.first().map(String::as_str), Some("u32"), "{outer:?}");
     assert!(
@@ -2130,13 +2130,13 @@ fn rust_holds_a_map_in_a_record_and_writes_it_where_its_map_holds_the_record() {
     );
     for part in [
         // The record variable's map starts empty under a seed of its own.
-        "::sce_rust_runtime::FromSeed::write_from_seed(::core::ptr::addr_of_mut!((*sce_policy).hat.subs), sce_map_seeds.draw());",
+        "::sce_rust_runtime::FromSeed::write_from_seed(::core::ptr::addr_of_mut!((*sce_policy).v_hat.subs), sce_map_seeds.draw());",
         // A put and a remove write the map the record holds where it stands.
         "let sce_map = &mut ",
-        "::value_mut(&mut self.hats, &sce_key_0))?.subs;",
+        "::value_mut(&mut self.v_hats, &sce_key_0))?.subs;",
         "sce_map.put(sce_key, sce_value)",
         "sce_map.remove(&sce_key)",
-        "::value_mut(&mut self.hats, &sce_key_0))?.subs.clear();",
+        "::value_mut(&mut self.v_hats, &sce_key_0))?.subs.clear();",
         // The saved form of the field: the array of its entries.
         "(\"subs\".to_string(), ::sce_rust_runtime::saved_state::map_to_saved(&self.subs, ",
         "subs: ::sce_rust_runtime::saved_state::map_from_saved(::sce_rust_runtime::saved_state::record_member(value, what, \"subs\")?, &format!(\"{what}.subs\"), ",
@@ -2150,7 +2150,7 @@ fn rust_holds_a_map_in_a_record_and_writes_it_where_its_map_holds_the_record() {
     let mut methods = MethodCalls::default();
     syn::visit::Visit::visit_file(&mut methods, &tree);
     assert!(
-        !methods.cloned().contains(&"self . hats"),
+        !methods.cloned().contains(&"self . v_hats"),
         "a statement copies the outer map `hats`:\n{text}"
     );
     // `len`, `has` and the read at a key each borrow the record's map where
@@ -2430,7 +2430,7 @@ fn rust_writes_a_nested_map_in_place() {
         );
         let files = rust_files_in(out_dir.path());
         let (declared, _, text) = declared_machine(&files);
-        let held = bounded_map_arguments(&declared.field(variable, &text))
+        let held = bounded_map_arguments(&declared.field(&format!("v_{variable}"), &text))
             .unwrap_or_else(|| panic!("{machine}: `{variable}` is no BoundedMap:\n{text}"));
         assert_eq!(held.first().map(String::as_str), Some("u32"), "{held:?}");
         if !inner.is_empty() {
@@ -2438,7 +2438,7 @@ fn rust_writes_a_nested_map_in_place() {
         }
 
         let tree = syn::parse_file(&text).expect("the generated machine parses as Rust");
-        let outer = format!("self . {variable}");
+        let outer = format!("self . v_{variable}");
         let mut methods = MethodCalls::default();
         syn::visit::Visit::visit_file(&mut methods, &tree);
         assert!(
@@ -2566,7 +2566,7 @@ fn the_linkstate_interest_table_is_judged_lowered_and_generated() {
     let (declared, _, text) = declared_machine(&files);
     assert_eq!(
         declared
-            .field("emptied", &text)
+            .field("v_emptied", &text)
             .to_token_stream()
             .to_string(),
         ":: sce_rust_runtime :: portable :: BoundedList < :: sce_rust_runtime :: portable :: \
@@ -3561,7 +3561,7 @@ fn a_rust_machine_lends_its_table_to_be_written_in_place() {
     assert_eq!(calls.0.len(), 1, "{:?}", calls.0);
     assert_eq!(
         calls.0[0].first().map(String::as_str),
-        Some("& mut self . resets")
+        Some("& mut self . v_resets")
     );
 }
 
@@ -3675,11 +3675,11 @@ fn rust_copies_no_map_it_reads_and_only_the_map_a_walk_writes() {
     let (tree, machine) = machine_tree(&files);
     let mut calls = AdapterCalls::default();
     syn::visit::Visit::visit_file(&mut calls, &tree);
-    assert_eq!(calls.0, [["& mut self . b", "& self . a"]]);
+    assert_eq!(calls.0, [["& mut self . v_b", "& self . v_a"]]);
     let mut methods = MethodCalls::default();
     syn::visit::Visit::visit_file(&mut methods, &tree);
     assert!(
-        !methods.cloned().contains(&"self . a"),
+        !methods.cloned().contains(&"self . v_a"),
         "the machine copies the map it lends to be read:\n{machine}"
     );
     assert!(
@@ -3920,7 +3920,7 @@ fn a_map_keyed_by_a_text_is_lent_to_a_rust_algorithm() {
     let (tree, _) = machine_tree(&files);
     let mut calls = AdapterCalls::default();
     syn::visit::Visit::visit_file(&mut calls, &tree);
-    assert_eq!(calls.0, [["& mut self . names", "& self . seen"]]);
+    assert_eq!(calls.0, [["& mut self . v_names", "& self . v_seen"]]);
 }
 
 /// An algorithm that counts the distinct numbers of a list in a set of its

@@ -141,11 +141,11 @@ edit("tools/codegen/templates/rust/state_machine.rs.jinja2",
      """{{ static_field_redeclarations(static_fields, static_enums) }}""",
      """{% for field in static_fields %}
 {% if field.seeded and field.saved_kind == 'optional' %}
-        if handed.{{ field.name }}.is_some() {
-            self.{{ field.name }} = handed.{{ field.name }};
+        if handed.{{ field.id | to_snake_case }}.is_some() {
+            self.{{ field.name }} = handed.{{ field.id | to_snake_case }};
         }
 {% elif field.seeded %}
-        if let Some(value) = handed.{{ field.name }} {
+        if let Some(value) = handed.{{ field.id | to_snake_case }} {
             self.{{ field.name }} = value;
         }
 {% endif %}

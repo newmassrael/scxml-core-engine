@@ -116,7 +116,7 @@ fn a_rust_statechart_writes_its_tag_as_header_text() {
     rust_files(out_dir.path(), &mut code);
     let code = compact(&code);
     for held in [
-        "&(self.tag)",
+        "&(self.v_tag)",
         "SceString::<43,SceStorage>::within::<43>(",
         "SceString::<64,SceStorage>::within::<64>(",
     ] {

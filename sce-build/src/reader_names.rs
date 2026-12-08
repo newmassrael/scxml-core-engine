@@ -1252,6 +1252,12 @@ pub fn emitted_members(language: Language, model: &crate::model::SCXMLModel) -> 
 /// a reader function of that name would have. Read from the same two sources
 /// [`reserved`] reads, so a property the engine gains is held here by itself.
 pub(crate) fn kotlin_machine_holds_property(name: &str) -> bool {
+    kotlin_machine_properties().contains(name)
+}
+
+/// The properties [`kotlin_machine_holds_property`] answers from, whole: a test
+/// of every name the generator gives a machine asks for each of them.
+pub(crate) fn kotlin_machine_properties() -> &'static BTreeSet<String> {
     static HELD: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
         // A member of the class body: indented one level, `val` or `var`, after
         // modifiers. The engine's `private` ones are not a subclass's to meet and
@@ -1286,7 +1292,160 @@ pub(crate) fn kotlin_machine_holds_property(name: &str) -> bool {
         }
         held
     });
-    HELD.contains(name)
+    &HELD
+}
+
+/// A block of a Rust template that declares a type's functions: an `impl` or
+/// a `trait`, from its header to the brace that closes it at the left margin,
+/// which a template may write after the tag that ends a loop. Group 1 is the
+/// keyword, group 2 the rest of the header and group 3 the body.
+static RUST_TYPE_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?ms)^(?:pub(?:\([a-z]+\))? )?(?:unsafe )?(impl|trait)\b(.*?)\{\n(.*?)^(?:\{%[^%\n]*%\})?\}",
+    )
+});
+
+/// The header of a [`RUST_TYPE_BLOCK`] whose type is the policy,
+/// `{{ machine_name }}Policy` with the generics it is used with or none. An
+/// `impl` for the engine of a policy names the policy inside the engine's own
+/// brackets, and is not one.
+static RUST_POLICY_HEADER: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?:\{\{\s*machine_name\s*\}\}|\b[A-Za-z0-9_]*)Policy(?:\{\{\s*policy_generics_use\s*\}\}|<[^<>\n]*>)?\s*$",
+    )
+});
+
+/// A function written at an indent, which in a template with no block of its
+/// own is a function of the block the template is included into.
+static RUST_INDENTED_FN: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"(?m)^[ \t]+[^\n]*?\bfn\s+((?:r#)?[A-Za-z_][A-Za-z0-9_]*)"));
+
+/// The body of the Rust policy struct in a template, and a field line inside
+/// one.
+static RUST_POLICY_STRUCT: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?ms)^pub struct (?:\{\{[^}]*\}\}|[A-Za-z0-9_])*Policy(?:\{\{[^}]*\}\}|<[^<>\n]*>)?\s*\{\n(.*?)^\}",
+    )
+});
+static RUST_POLICY_FIELD: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?m)^[ \t]+(?:pub(?:\([a-z]+\))?\s+)?([a-z_][a-z0-9_]*)(?:\{\{[^}]*\}\})?\s*:")
+});
+
+/// `code`, a Rust template with its comments and literals blanked, split into
+/// the bodies of the blocks that declare the policy's functions and the text
+/// outside every block.
+fn rust_policy_blocks(code: &str) -> (Vec<&str>, String) {
+    let mut bodies = Vec::new();
+    let mut outside = String::new();
+    let mut last = 0;
+    for block in RUST_TYPE_BLOCK.captures_iter(code) {
+        let (Some(whole), Some(header), Some(body)) = (block.get(0), block.get(2), block.get(3))
+        else {
+            continue;
+        };
+        outside.push_str(&code[last..whole.start()]);
+        last = whole.end();
+        if &block[1] == "impl" && RUST_POLICY_HEADER.is_match(header.as_str()) {
+            bodies.push(body.as_str());
+        }
+    }
+    outside.push_str(&code[last..]);
+    (bodies, outside)
+}
+
+/// The functions a generated Rust policy has: the ones its templates write in
+/// an `impl` of the policy, the ones a template with no block of its own
+/// writes into the block it is included into, and the ones of the runtime
+/// trait the policy implements.
+///
+/// Rust keeps a type's functions apart from its fields and from the functions
+/// of every other type, so [`reserved`], which reads every function of every
+/// template, holds more than a reader of a `datamodel="sce-static"` variable
+/// can meet: `taken` is a function of the host handles' door, and a policy
+/// reads a variable of that name through `taken()`. Read from the two sources
+/// [`reserved`] reads, so a function the policy gains is held here by itself.
+pub fn rust_policy_methods() -> &'static Reserved {
+    static METHODS: LazyLock<Reserved> = LazyLock::new(|| {
+        let syntax = crate::template_lexing::Syntax::of_language(Language::Rust);
+        let patterns = member_patterns(Language::Rust);
+        let mut methods = Reserved::default();
+        for template in backend_templates(Language::Rust) {
+            let code = code_only(
+                template,
+                &crate::template_lexing::classify_template(template, syntax),
+            );
+            let (bodies, outside) = rust_policy_blocks(&code);
+            for body in bodies {
+                for pattern in &patterns {
+                    methods.scrape(body, pattern);
+                }
+            }
+            methods.scrape(&outside, &RUST_INDENTED_FN);
+        }
+        scan_runtime(Language::Rust, &mut methods);
+        methods
+    });
+    &METHODS
+}
+
+/// Whether a generated Rust policy already has a function named `name`
+/// ([`rust_policy_methods`]), or builds one of that shape: every name the
+/// generator spells beside the templates begins `sce_`
+/// (`sce_rebuild_view_<variable>`), so a reader of that shape is the
+/// generator's to name.
+pub(crate) fn rust_policy_holds_method(name: &str) -> bool {
+    name.starts_with("sce_") || rust_policy_methods().covers(name, "")
+}
+
+/// The fields the Rust policy struct declares beside the document's variables,
+/// read off the template that writes the struct: a field added there is held
+/// here by the same edit. A field built from a document id
+/// (`child_<invoke>`) is kept as its fixed half, a prefix.
+pub fn rust_policy_fields() -> &'static Reserved {
+    static FIELDS: LazyLock<Reserved> = LazyLock::new(|| {
+        let syntax = crate::template_lexing::Syntax::of_language(Language::Rust);
+        let mut fields = Reserved::default();
+        for template in backend_templates(Language::Rust) {
+            let code = code_only(
+                template,
+                &crate::template_lexing::classify_template(template, syntax),
+            );
+            for body in RUST_POLICY_STRUCT.captures_iter(&code) {
+                fields.scrape(&body[1], &RUST_POLICY_FIELD);
+            }
+        }
+        fields
+    });
+    &FIELDS
+}
+
+/// Every member the generator gives the type that holds a machine's variables
+/// on `language`, whichever of the type's namespaces it stands in: the
+/// functions [`reserved`] reads, the fields of the Rust policy
+/// ([`rust_policy_fields`]) and the properties of the Kotlin machine
+/// (`kotlin_machine_holds_property`), which those two languages keep apart
+/// from the functions. Read off the templates and the runtimes, so a member
+/// the generator gains is here by the edit that adds it; the tests of
+/// docs/adr/0213 ask each of them as a variable's name.
+pub fn machine_members(language: Language) -> Reserved {
+    let functions = reserved(language);
+    let mut members = Reserved {
+        names: functions.names.clone(),
+        prefixes: functions.prefixes.clone(),
+        machine_suffixes: functions.machine_suffixes.clone(),
+    };
+    match language {
+        Language::Rust => {
+            let fields = rust_policy_fields();
+            members.names.extend(fields.names.iter().cloned());
+            members.prefixes.extend(fields.prefixes.iter().cloned());
+        }
+        Language::Kotlin => members
+            .names
+            .extend(kotlin_machine_properties().iter().cloned()),
+        Language::Cpp | Language::Go | Language::Python | Language::C11 | Language::Swift => {}
+    }
+    members
 }
 
 /// A spelling, or why there is none.
@@ -1518,6 +1677,105 @@ mod tests {
         assert!(reserved(Language::Cpp).covers("machinePolicy", m));
         assert!(!reserved(Language::Rust).covers("slot", m));
         assert!(!reserved(Language::Go).covers("AiLoopStateRun", m));
+    }
+
+    /// Rust keeps a type's functions to the type, so the reader of a
+    /// `datamodel="sce-static"` variable meets the policy's own functions and
+    /// no other type's (docs/adr/0213): its constructors and accessors, the
+    /// functions of the traits it implements, the ones a template with no
+    /// block of its own writes into it, the runtime trait's, and each one
+    /// built from the document.
+    #[test]
+    fn a_rust_policy_holds_its_own_functions_and_no_other_types() {
+        for held in [
+            "new",
+            "build",
+            "accept_params",
+            "actions",
+            "test_context",
+            "event_id",
+            "save_at",
+            "default",
+            "do_tick_children",
+            "publish_in_predicate_states",
+            "initial_state",
+            "settle_child_worker",
+            "sce_rebuild_view_board",
+        ] {
+            assert!(
+                rust_policy_holds_method(held),
+                "`{held}` is a function of the Rust policy"
+            );
+        }
+        // A function of the engine, of the host handles' door or of a codec's
+        // reader is another type's, and a field shares no namespace with a
+        // function: each of these is reserved for a reader the looser way
+        // (`reserved`) or names a field, and none is a function of the policy.
+        for other in ["taken", "start", "tick", "index", "read"] {
+            assert!(
+                reserved(Language::Rust).covers(other, "machine"),
+                "`{other}` is a function some generated Rust type has"
+            );
+            assert!(
+                !rust_policy_holds_method(other),
+                "`{other}` is no function of the Rust policy"
+            );
+        }
+        for free in ["count", "session_id", "pending_invokes"] {
+            assert!(
+                !rust_policy_holds_method(free),
+                "`{free}` is no function of the Rust policy"
+            );
+        }
+        // What the policy holds is part of what `reserved` holds, read from
+        // the same templates by the same pattern.
+        let policy = rust_policy_methods();
+        for name in &policy.names {
+            assert!(
+                reserved(Language::Rust).names.contains(name),
+                "`{name}` is read off a template `reserved` does not read"
+            );
+        }
+        for prefix in &policy.prefixes {
+            assert!(
+                reserved(Language::Rust).prefixes.contains(prefix),
+                "`{prefix}` is read off a template `reserved` does not read"
+            );
+        }
+    }
+
+    /// The fields the Rust policy struct declares beside the document's
+    /// variables are read off the template that writes the struct: a fixed
+    /// field as its name, and one built from a document id as its fixed half.
+    #[test]
+    fn the_fields_of_the_rust_policy_are_read_off_its_template() {
+        let fields = rust_policy_fields();
+        for held in [
+            "session_id",
+            "actions",
+            "script_engine",
+            "pending_invokes",
+            "sce_inputs",
+            "sce_now_ms",
+            "test_context",
+        ] {
+            assert!(
+                fields.names.contains(held),
+                "`{held}` is a field of the Rust policy: {:?}",
+                fields.names
+            );
+        }
+        for built in ["child_", "pending_done_invoke_", "invoke_starts_"] {
+            assert!(
+                fields.prefixes.contains(built),
+                "`{built}<id>` is a field of the Rust policy: {:?}",
+                fields.prefixes
+            );
+        }
+        // A variable's own field is written through a template tag alone, and
+        // a function of the policy is no field.
+        assert!(!fields.covers("v_count", ""), "{:?}", fields.prefixes);
+        assert!(!fields.names.contains("new"), "{:?}", fields.names);
     }
 
     /// A Kotlin dispatch or table split into parts (`kotlin/dispatch.kt.jinja2`)

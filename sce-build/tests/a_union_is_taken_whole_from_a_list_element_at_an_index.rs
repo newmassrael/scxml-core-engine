@@ -63,8 +63,8 @@ fn rust_reads_the_element_by_reference_and_clones_it_out() {
     holds(
         &machine(Language::Rust),
         &[
-            "self.picked = sce_forge_runtime::algorithm::at_ref(&ev.many, ev.at)?.clone();",
-            "self.picked_maybe = Some(sce_forge_runtime::algorithm::at_ref(&ev.many, ev.at)?.clone());",
+            "self.v_picked = sce_forge_runtime::algorithm::at_ref(&ev.many, ev.at)?.clone();",
+            "self.v_picked_maybe = Some(sce_forge_runtime::algorithm::at_ref(&ev.many, ev.at)?.clone());",
         ],
     );
 }
@@ -179,9 +179,9 @@ fn rust_reads_each_index_in_turn_through_the_outer_reference() {
     holds(
         &machine(Language::Rust),
         &[
-            "self.picked = sce_forge_runtime::algorithm::at_ref(&sce_forge_runtime::algorithm::at_ref(\
+            "self.v_picked = sce_forge_runtime::algorithm::at_ref(&sce_forge_runtime::algorithm::at_ref(\
              &ev.groups, ev.at)?.shapes, ev.inner)?.clone();",
-            "self.picked = sce_forge_runtime::algorithm::at_ref(sce_forge_runtime::algorithm::at_ref(\
+            "self.v_picked = sce_forge_runtime::algorithm::at_ref(sce_forge_runtime::algorithm::at_ref(\
              &ev.rows, ev.at)?, ev.inner)?.clone();",
         ],
     );

@@ -42,7 +42,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Observe for {{ machine_name }}C
 {% if static_published %}
             data: {{ machine_name }}Data {
 {% for field in static_published %}
-                {{ field.name }}: policy.{{ field.name }}{% if field.view or (field.saved_kind == "optional" and field.saved_type in ["string", "bytes"]) %}.clone(){% endif %},
+                {{ field.id | to_snake_case }}: policy.{{ field.name }}{% if field.view or (field.saved_kind == "optional" and field.saved_type in ["string", "bytes"]) %}.clone(){% endif %},
 {% endfor %}
             },
 {% endif %}

@@ -155,17 +155,17 @@ fn rust_lends_a_byte_string_and_a_text_as_the_slice_the_method_takes() {
         );
     }
     for lent in [
-        "self.actions.tx_frame(self.can_id, &self.outgoing[..])",
-        "self.actions.tx_frame(self.can_id, &self.last.frame[..])",
-        "self.actions.tx_frame(self.can_id, if self.use_last { &self.last.frame[..] } else { &self.outgoing[..] })",
-        "self.actions.show_label(&self.label[..])",
-        "self.actions.show_label(if self.use_last { &self.label[..] } else { \"none\" })",
+        "self.actions.tx_frame(self.v_can_id, &self.v_outgoing[..])",
+        "self.actions.tx_frame(self.v_can_id, &self.v_last.frame[..])",
+        "self.actions.tx_frame(self.v_can_id, if self.v_use_last { &self.v_last.frame[..] } else { &self.v_outgoing[..] })",
+        "self.actions.show_label(&self.v_label[..])",
+        "self.actions.show_label(if self.v_use_last { &self.v_label[..] } else { \"none\" })",
     ] {
         assert!(rust.contains(lent), "the machine calls `{lent}`:\n{rust}");
     }
     // The payload's field too, however the payload is spelled: each of the four
     // calls is handed a borrow or a conditional of borrows.
-    let frames = arguments_after(&rust, "self.actions.tx_frame(self.can_id, ");
+    let frames = arguments_after(&rust, "self.actions.tx_frame(self.v_can_id, ");
     assert!(frames.len() >= 4, "four calls of tx_frame:\n{rust}");
     for frame in frames {
         assert!(

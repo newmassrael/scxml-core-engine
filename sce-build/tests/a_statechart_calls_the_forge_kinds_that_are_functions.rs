@@ -485,10 +485,10 @@ fn each_backend_crosses_a_value_of_an_enum_into_the_callee_and_back() {
                 "fn StaticForgeCallsLevelEnumFromDocument(",
                 "forge_call_status::ForgeCallStatus",
                 "forge_call_next::compute_after(",
-                "StaticForgeCallsStatusEnumToDocument(self.phase)",
+                "StaticForgeCallsStatusEnumToDocument(self.v_phase)",
                 "forge_call_weight::lookup_weight(",
                 "forge_call_named::ForgeCallNamed::new().validate(",
-                "&(self.customer)",
+                "&(self.v_customer)",
             ][..],
         ),
         (

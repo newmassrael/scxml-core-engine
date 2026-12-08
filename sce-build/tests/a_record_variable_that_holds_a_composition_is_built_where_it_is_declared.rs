@@ -340,10 +340,10 @@ fn each_backend_spells_the_start_of_the_built_record() {
         &static_union(Language::Rust),
         &[
             "::sce_rust_runtime::portable::BoundedList::write_empty(\
-             ::core::ptr::addr_of_mut!((*sce_policy).board.shapes));",
-            "::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).board.pinned), \
+             ::core::ptr::addr_of_mut!((*sce_policy).v_board.shapes));",
+            "::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).v_board.pinned), \
              || None);",
-            "self.board.shapes.clear();",
+            "self.v_board.shapes.clear();",
             "let _every_member_is_listed",
         ],
     );

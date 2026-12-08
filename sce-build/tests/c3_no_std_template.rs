@@ -1732,11 +1732,11 @@ fn a_policy_is_written_into_its_slot_one_field_at_a_time() {
     for expected in [
         "fn build_in_place<'s>(sce_slot: &'s mut ::core::mem::MaybeUninit<Self>".to_string(),
         "let _every_field_is_listed".to_string(),
-        "let base: ".to_string(),
-        format!("{} base);", write_of("base")),
-        write_of("copied"),
+        "let v_base: ".to_string(),
+        format!("{} v_base);", write_of("v_base")),
+        write_of("v_copied"),
         "::sce_rust_runtime::portable::BoundedList::write_empty(\
-         ::core::ptr::addr_of_mut!((*sce_policy).items));"
+         ::core::ptr::addr_of_mut!((*sce_policy).v_items));"
             .to_string(),
         write_of("session_id"),
     ] {
@@ -1745,7 +1745,7 @@ fn a_policy_is_written_into_its_slot_one_field_at_a_time() {
             "the policy's build carries `{expected}`:\n{code}"
         );
     }
-    for absent in ["let copied: ", "let items: ", "    fn build("] {
+    for absent in ["let v_copied: ", "let v_items: ", "    fn build("] {
         assert!(
             !code.contains(absent),
             "a variable no later initial value reads is written where it lives, and a std \

@@ -55,7 +55,7 @@ fn rust_reads_the_proven_case_through_the_present_record() {
     holds(
         "Rust",
         &machine(Language::Rust),
-        "sce_forge_runtime::optional::proven_ref(&self.held).shape.proven_rect().width",
+        "sce_forge_runtime::optional::proven_ref(&self.v_held).shape.proven_rect().width",
     );
 }
 

@@ -928,7 +928,7 @@ impl<
 pub struct {{ machine_name }}Deployment {
 {% for value in deployment["values"] %}
     /// The configuration's `{{ value.id }}`.
-    pub {{ value.name }}: {{ value.ty }},
+    pub {{ value.id | to_snake_case }}: {{ value.ty }},
 {% endfor %}
 }
 
@@ -954,7 +954,7 @@ impl {{ machine_name }}Deployment {
             |r| {
                 Ok(Self {
 {% for value in deployment["values"] %}
-                    {{ value.name }}: r.field("{{ value.id | escape_rust }}").and_then(|v| {{ value.reader }})?,
+                    {{ value.id | to_snake_case }}: r.field("{{ value.id | escape_rust }}").and_then(|v| {{ value.reader }})?,
 {% endfor %}
                 })
             },
@@ -973,7 +973,7 @@ impl {{ machine_name }}Deployment {
 #[allow(non_snake_case)]
 pub struct {{ machine_name }}Data {
 {% for field in static_published %}
-    pub {{ field.name }}: {{ field.ty }},
+    pub {{ field.id | to_snake_case }}: {{ field.ty }},
 {% endfor %}
 }
 {% endif %}
@@ -1012,7 +1012,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Observe for Engine<{{ machine_n
 {% if static_published %}
             data: {{ machine_name }}Data {
 {% for field in static_published %}
-                {{ field.name }}: policy.{{ field.name }}{% if field.view or (field.saved_kind == "optional" and field.saved_type in ["string", "bytes"]) %}.clone(){% endif %},
+                {{ field.id | to_snake_case }}: policy.{{ field.name }}{% if field.view or (field.saved_kind == "optional" and field.saved_type in ["string", "bytes"]) %}.clone(){% endif %},
 {% endfor %}
             },
 {% endif %}
@@ -1714,9 +1714,9 @@ impl{{ policy_generics_decl }} ::sce_rust_runtime::saved_state::PersistentPolicy
 pub struct {{ machine_name }}InvokeParams {
 {% for field in static_fields %}
 {% if field.seeded and field.saved_kind == 'optional' %}
-    pub {{ field.name }}: {{ field.ty }},
+    pub {{ field.id | to_snake_case }}: {{ field.ty }},
 {% elif field.seeded %}
-    pub {{ field.name }}: Option<{{ field.ty }}>,
+    pub {{ field.id | to_snake_case }}: Option<{{ field.ty }}>,
 {% endif %}
 {% endfor %}
 }
@@ -2157,7 +2157,7 @@ Default::default()
 #}
 {% macro deployment_declarations(values, source) %}
 {% for value in values %}
-        let {{ value.name }}: {{ value.ty }} = {{ source }}.{{ value.name }}{% if source == "self" %}.clone(){% endif %};
+        let {{ value.name }}: {{ value.ty }} = {% if source == "self" %}self.{{ value.name }}.clone(){% else %}{{ source }}.{{ value.id | to_snake_case }}{% endif %};
 {% endfor %}
 {% endmacro %}
 {% macro static_field_declarations(fields, enums, seed) %}
@@ -2167,9 +2167,9 @@ Default::default()
 {% elif field.module_parameter %}
         let {{ field.name }}: {{ field.ty }} = {{ module_parameter_start(field, enums) }};
 {% elif seed and field.seeded and field.saved_kind == 'optional' %}
-        let {{ field.name }}: {{ field.ty }} = if {{ seed }}.{{ field.name }}.is_some() { {{ seed }}.{{ field.name }} } else { {{ field.init }} };
+        let {{ field.name }}: {{ field.ty }} = if {{ seed }}.{{ field.id | to_snake_case }}.is_some() { {{ seed }}.{{ field.id | to_snake_case }} } else { {{ field.init }} };
 {% elif seed and field.seeded %}
-        let {{ field.name }}: {{ field.ty }} = match {{ seed }}.{{ field.name }} { Some(value) => value, None => {{ field.init }} };
+        let {{ field.name }}: {{ field.ty }} = match {{ seed }}.{{ field.id | to_snake_case }} { Some(value) => value, None => {{ field.init }} };
 {% elif seed and field.saved_kind in ["map", "set"] %}
         let {{ field.name }}: {{ field.ty }} = self.{{ field.name }}.empty_like();
 {% elif seed and field.parts | selectattr("empty_map") | list %}
@@ -2252,9 +2252,9 @@ Default::default()
 {{ static_field_declarations([field], enums, 'handed') }}
 {% elif field.module_parameter %}
 {% elif field.seeded and field.saved_kind == 'optional' %}
-        self.{{ field.name }} = if handed.{{ field.name }}.is_some() { handed.{{ field.name }} } else { {{ field.init }} };
+        self.{{ field.name }} = if handed.{{ field.id | to_snake_case }}.is_some() { handed.{{ field.id | to_snake_case }} } else { {{ field.init }} };
 {% elif field.seeded %}
-        self.{{ field.name }} = match handed.{{ field.name }} { Some(value) => value, None => {{ field.init }} };
+        self.{{ field.name }} = match handed.{{ field.id | to_snake_case }} { Some(value) => value, None => {{ field.init }} };
 {% elif field.starts_empty %}
         self.{{ field.name }}.clear();
 {% elif field.parts %}
@@ -2814,19 +2814,25 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% endfor %}
     }
 {% endif %}
+{# docs/adr/0213: the reader is spelled as the author spelled the variable, and
+   the field it reads carries the variables' prefix. A variable whose spelling
+   the policy already has a function of has no reader (`field.reader` is none):
+   the snapshot's data holds it. #}
 {% for field in static_published %}
+{% if field.reader %}
 
     /// W3C SCXML 5.2: what the published `{{ field.id }}` datamodel variable
     /// holds now. Only the machine writes it.
 {% if field.saved_kind == "optional" and field.saved_type in ["string", "bytes"] %}
 {# docs/adr/0055: an optional text or byte string is lent as a present one is, or absent. #}
-    pub fn {{ field.name }}(&self) -> Option<&{{ "str" if field.saved_type == "string" else "[u8]" }}> {
+    pub fn {{ field.reader }}(&self) -> Option<&{{ "str" if field.saved_type == "string" else "[u8]" }}> {
         self.{{ field.name }}.as_deref()
     }
 {% else %}
-    pub fn {{ field.name }}(&self) -> {% if field.view %}&{{ field.view }}{% else %}{{ field.ty }}{% endif %} {
+    pub fn {{ field.reader }}(&self) -> {% if field.view %}&{{ field.view }}{% else %}{{ field.ty }}{% endif %} {
         {% if field.view %}&{% endif %}self.{{ field.name }}
     }
+{% endif %}
 {% endif %}
 {% endfor %}
 {% for view in static_views %}

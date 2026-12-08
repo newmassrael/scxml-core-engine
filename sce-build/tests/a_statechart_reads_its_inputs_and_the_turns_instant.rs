@@ -489,8 +489,8 @@ fn a_rust_machine_samples_its_inputs_and_the_instant_as_a_turn_opens() {
         "fn heard_ms(&self) -> u64;",
         "fn open_turn(&mut self, now_ms: u64)",
         "self.sce_now_ms = now_ms;",
-        "heard_ms: self.actions.heard_ms(),",
-        "self.sce_inputs.heard_ms",
+        "v_heard_ms: self.actions.heard_ms(),",
+        "self.sce_inputs.v_heard_ms",
     ] {
         assert!(rust.contains(held), "no `{held}` in:\n{rust}");
     }
@@ -509,15 +509,15 @@ fn a_rust_host_answers_a_ranged_input_in_its_ranged_integer() {
     for held in [
         format!("fn heard_ms(&self) -> {ty};"),
         format!("pub fn set_heard_ms(&self, value: {ty})"),
-        "heard_ms: self.actions.heard_ms().get(),".to_string(),
-        "heard_ms: u64,".to_string(),
+        "v_heard_ms: self.actions.heard_ms().get(),".to_string(),
+        "v_heard_ms: u64,".to_string(),
     ] {
         assert!(rust.contains(&held), "no `{held}` in:\n{rust}");
     }
     let (ok, out, rust) = generate("rust", &well_formed());
     assert!(ok, "Rust generates the machine:\n{out}");
     assert!(
-        rust.contains("heard_ms: self.actions.heard_ms(),") && !rust.contains("Ranged"),
+        rust.contains("v_heard_ms: self.actions.heard_ms(),") && !rust.contains("Ranged"),
         "an input that declares no range is answered in its own type:\n{rust}"
     );
 }

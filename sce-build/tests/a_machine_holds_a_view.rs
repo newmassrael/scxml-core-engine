@@ -219,8 +219,8 @@ fn the_rust_machine_keeps_the_view_by_its_circuit() {
     assert!(ok, "the Rust machine holds the view:\n{out}");
     for said in [
         "sce_view_board: super::first_due::FirstDue,",
-        "let sce_was = self.tasks.get(&sce_key).cloned();",
-        "let _ = self.sce_view_board.tasks(&sce_key, sce_was.as_ref(), self.tasks.get(&sce_key));",
+        "let sce_was = self.v_tasks.get(&sce_key).cloned();",
+        "let _ = self.sce_view_board.tasks(&sce_key, sce_was.as_ref(), self.v_tasks.get(&sce_key));",
         "self.sce_publish_view_board();",
         "fn sce_rebuild_view_board(&mut self)",
         "let _ = self.sce_view_board.tasks(key, None, Some(value));",
@@ -241,7 +241,7 @@ fn the_rust_machine_keeps_the_view_by_its_circuit() {
         .collect();
     assert!(
         lines.windows(2).any(|pair| {
-            pair[0] == "self.tasks.clear();" && pair[1] == "self.sce_rebuild_view_board();"
+            pair[0] == "self.v_tasks.clear();" && pair[1] == "self.sce_rebuild_view_board();"
         }),
         "the view is built again right after the clear:\n{written}"
     );

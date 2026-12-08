@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A variable named as the generator names a member of the machine it writes
+  (docs/adr/0213), under datamodel="sce-static": `session_id` is the field a
+  Rust policy holds the session's own id in, and the document's variable of
+  that name is held beside it, in a member of the variables' own prefix on
+  every backend. A host reads the variable by the author's spelling and the
+  session's id where it always did.
+
+  `open` writes the variable and counts itself in `opened`; `close` returns.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="static_session_named">
+  <datamodel>
+    <data id="session_id" sce:type="string[36]" expr="''" sce:direction="out"/>
+    <data id="opened" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="open" target="open">
+      <assign location="session_id" expr="'a1b2'"/>
+      <assign location="opened" expr="opened + 1"/>
+    </transition>
+  </state>
+  <state id="open">
+    <transition event="close" target="idle"/>
+  </state>
+</scxml>

@@ -865,6 +865,27 @@ fn variant_member(
         })
 }
 
+/// How each backend spells the name a statechart's `<data id>` declares where
+/// a keyword could equal it, in [`crate::generator::Language::ALL`] order
+/// (docs/adr/0213). Rust writes a `datamodel="sce-static"` variable's name in
+/// snake_case where a host reads it (its reader, and a field of the snapshot's
+/// data, of the values a parent hands and of the deployment's), and Kotlin in
+/// camelCase (its reader, and a property of the snapshot's data and of the
+/// values a parent hands). Every other
+/// spelling of the name carries a prefix no keyword has: the member that holds
+/// the variable on every backend, and Go's field of the values a parent hands.
+/// A backend whose reader is the author's spelling gives a reserved word no
+/// reader (`crate::reader_names::reader_is_taken`) and refuses nothing here.
+pub const STATIC_DATA: crate::reader_names::Spellings = [
+    &[crate::reader_names::Case::Snake],
+    &[],
+    &[crate::reader_names::Case::Camel],
+    &[],
+    &[],
+    &[],
+    &[],
+];
+
 /// How each backend spells the name `node`'s attribute `attr` declares, for
 /// the reserved-word check — the folds a keyword could equal, in
 /// [`crate::generator::Language::ALL`] order (Rust, C++, Kotlin, Go,
@@ -898,9 +919,6 @@ fn spellings_of(
         &[Verbatim, Snake, Pascal],
         &[Verbatim, Camel, Pascal],
     ];
-    // Rust and Kotlin lower an `sce-static` statechart (a Rust field and its
-    // accessor snake_case, a Kotlin property camelCase); the rest refuse it.
-    const STATIC_DATA: Spellings = [&[Snake], &[], &[Camel], &[], &[], &[], &[]];
     const IMPORT_AS: Spellings = [
         &[Verbatim],
         &[],

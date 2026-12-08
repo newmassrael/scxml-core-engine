@@ -70,6 +70,10 @@ use sce_rust_tests::integration::static_datamodel::static_schema_pending_sm::{
 use sce_rust_tests::integration::static_datamodel::static_schema_revision_sm::{
     StaticSchemaRevisionPersist, StaticSchemaRevisionPolicy,
 };
+use sce_rust_tests::integration::static_datamodel::static_session_named_sm::{
+    StaticSessionNamedObserve, StaticSessionNamedPersist, StaticSessionNamedPolicy,
+    StaticSessionNamedState,
+};
 use sce_rust_tests::integration::static_datamodel::static_string_capacity_sm::{
     StaticStringCapacityPersist, StaticStringCapacityPolicy,
 };
@@ -2109,4 +2113,43 @@ fn a_record_an_optional_holds_is_held_to_the_bounds_of_its_fields() {
     ));
     assert!(refusal.reason().contains("'pick.title'"), "{refusal}");
     assert!(refusal.reason().contains("past the 16"), "{refusal}");
+}
+
+// ── static_session_named: a variable named as a member of the policy ──────
+
+#[test]
+fn a_variable_named_session_id_is_held_beside_the_sessions_own_id() {
+    // docs/adr/0213: the policy holds the session's own id in its field
+    // `session_id`, and the document declares a variable of that name. The
+    // variable is a field of the variables' own prefix, so the two are two
+    // fields; a host reads the variable by the author's spelling, through the
+    // policy and through the snapshot's data, and the session's id where it
+    // always did. Generated with the variable as the field `session_id`, the
+    // machine does not compile (two fields of one name).
+    let mut engine =
+        Engine::new(StaticSessionNamedPolicy::new_with_session_id(ROOT).expect("an Nmtoken"));
+    let Ok(()) = engine.initialize();
+    assert_eq!(engine.get_current_state(), StaticSessionNamedState::Idle);
+    assert_eq!(
+        engine.policy().session_id(),
+        "",
+        "the variable starts at the text it declares, not at the session's id"
+    );
+
+    engine.raise_external_by_name("open", "");
+    engine.step();
+    assert_eq!(engine.get_current_state(), StaticSessionNamedState::Open);
+    assert_eq!(engine.policy().session_id(), "a1b2");
+    assert_eq!(engine.policy().opened(), 1);
+    assert_eq!(&engine.snapshot().data.session_id[..], "a1b2");
+
+    // The session runs and is saved under its own id, and the saved variable
+    // is the document's.
+    let saved = engine.save().expect("saves");
+    assert_eq!(saved.session_id, ROOT);
+    assert!(
+        saved.to_json().contains(r#""session_id":"a1b2""#),
+        "the variable is saved under its id: {}",
+        saved.to_json()
+    );
 }

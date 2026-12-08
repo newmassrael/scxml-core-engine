@@ -1216,7 +1216,7 @@ fn a_rust_machine_calls_an_algorithm_that_calls_a_codec() {
         .flat_map(|(_, text)| text.chars())
         .filter(|c| !c.is_whitespace())
         .collect();
-    for held in ["&(self.frame)", ",&mutsce_out)?;"] {
+    for held in ["&(self.v_frame)", ",&mutsce_out)?;"] {
         assert!(
             code.contains(held),
             "no `{held}` in the Rust of the machine:\n{code}"

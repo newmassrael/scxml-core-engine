@@ -150,8 +150,8 @@ fn rust_maps_the_machines_union_into_the_units_and_back() {
                  StatechartShapeCrossingRadiusRecord {{ radius: sce_case.radius }})"
             ),
             // Each call made through its adapter, the variable lent.
-            "call_Grown__v(&self.shape, ",
-            "call_Extent__v(&self.shape)",
+            "call_Grown__v(&self.v_shape, ",
+            "call_Extent__v(&self.v_shape)",
         ],
     );
 }

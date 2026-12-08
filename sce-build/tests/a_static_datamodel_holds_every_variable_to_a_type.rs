@@ -3958,7 +3958,7 @@ fn a_send_idlocation_is_lowered_to_a_write_of_the_machines_own_count_and_needs_n
         (
             "rust",
             "engine.next_auto_send_id()",
-            "let send_id_text: String = self.id.to_string();",
+            "let send_id_text: String = self.v_id.to_string();",
             "store_id_in_location",
         ),
         (
@@ -5110,7 +5110,7 @@ fn a_host_run_invoke_content_expr_is_lowered_to_the_string_it_computes_and_needs
     for (language, read, engine_call) in [
         (
             "rust",
-            "host_invoke_content = self.place",
+            "host_invoke_content = self.v_place",
             "host_invoke_content = ::sce_rust_runtime",
         ),
         (
@@ -5393,7 +5393,7 @@ fn a_host_run_invoke_srcexpr_is_lowered_to_the_string_it_computes_and_needs_no_e
     for (language, read, engine_call) in [
         (
             "rust",
-            "host_invoke_src = self.place",
+            "host_invoke_src = self.v_place",
             "host_invoke_src = ::sce_rust_runtime",
         ),
         (
@@ -6968,5 +6968,318 @@ fn a_variable_does_not_meet_a_member_of_the_type_that_reads_it() {
     assert!(
         cpp.contains("uint32_t count() const"),
         "a free name is read:\n{cpp}"
+    );
+}
+
+// ── docs/adr/0213: a variable's names are not the generator's ───────────
+
+/// How many variables one document of these tests declares.
+const VARIABLES_A_DOCUMENT: usize = 64;
+
+/// A machine that publishes one `uint32` variable for each of `ids` and
+/// writes every one of them in its one transition.
+fn machine_of_variables(ids: &[String]) -> String {
+    let data: String = ids
+        .iter()
+        .map(|id| {
+            format!(
+                "    <data id=\"{id}\" sce:type=\"uint32\" expr=\"0\" sce:direction=\"out\"/>\n"
+            )
+        })
+        .collect();
+    let writes: String = ids
+        .iter()
+        .map(|id| format!("      <assign location=\"{id}\" expr=\"1\"/>\n"))
+        .collect();
+    format!(
+        r##"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="s" datamodel="sce-static">
+  <datamodel>
+{data}  </datamodel>
+  <state id="s">
+    <transition event="go" type="internal">
+{writes}    </transition>
+  </state>
+</scxml>
+"##
+    )
+}
+
+/// The names the generator of `language` gives the type that holds a machine's
+/// variables (`sce_build::reader_names::machine_members`, read off its
+/// templates and runtime), and one name built on each fixed half, as the ids a
+/// document may declare. Left out are a spelling the grammar of a `<data id>`
+/// refuses, a reserved word of a language that spells the name bare (refused
+/// for every backend where the document is read), an id of underscores alone,
+/// and the second of two ids that differ in case and underscores alone, which
+/// a backend that folds them holds as one variable (docs/adr/0213, the rows
+/// left open).
+fn generator_names_a_document_may_declare(language: Language) -> Vec<String> {
+    let given = sce_build::reader_names::machine_members(language);
+    let mut folded = std::collections::BTreeSet::new();
+    given
+        .names
+        .iter()
+        .cloned()
+        .chain(given.prefixes.iter().map(|prefix| format!("{prefix}x")))
+        .filter(|id| sce_build::scxml_identifier::is_code_identifier(id))
+        .filter(|id| {
+            sce_build::reader_names::reserved_in(id, &sce_build::scxml_identifier::STATIC_DATA)
+                .is_none()
+        })
+        .filter(|id| {
+            let fold = id.replace('_', "").to_lowercase();
+            !fold.is_empty() && folded.insert(fold)
+        })
+        .collect()
+}
+
+/// Every file with `extension` that `generate -l <language>` writes for
+/// `document`.
+fn generated_sources(language: &str, extension: &str, document: &str) -> Vec<String> {
+    let out_dir = tempdir().expect("tempdir");
+    let (ok, out) = run(
+        &[
+            "generate",
+            "-l",
+            language,
+            "-o",
+            out_dir.path().to_str().expect("a path"),
+        ],
+        document,
+    );
+    assert!(
+        ok,
+        "the machine generates in {language}:\n{out}\n{document}"
+    );
+    std::fs::read_dir(out_dir.path())
+        .expect("the output directory")
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == extension))
+        .map(|path| std::fs::read_to_string(path).expect("a generated file"))
+        .collect()
+}
+
+/// What a document may name does not depend on the backend that generates it.
+/// Every name any backend's generator gives the type that holds a machine's
+/// variables is declared as a variable, and each backend passes the document:
+/// none refuses a name for being its own, or another backend's. The names are
+/// read off the generators, so a member one of them gains is asked by this
+/// test without an edit to it. Turns red where a backend refuses a variable
+/// for its name, or stops on one.
+#[test]
+fn every_backend_takes_a_variable_named_as_a_member_any_generator_gives() {
+    let mut folded = std::collections::BTreeSet::new();
+    let ids: Vec<String> = Language::ALL
+        .iter()
+        .flat_map(|&language| generator_names_a_document_may_declare(language))
+        .filter(|id| folded.insert(id.replace('_', "").to_lowercase()))
+        .collect();
+    for wanted in ["session_id", "actions", "initial_state"] {
+        assert!(
+            ids.iter().any(|id| id == wanted),
+            "`{wanted}` is a member a generator gives: {ids:?}"
+        );
+    }
+    for chunk in ids.chunks(VARIABLES_A_DOCUMENT) {
+        let document = machine_of_variables(chunk);
+        for lang in emitting(ForgeKind::Statechart).map(|language| language.canonical_name()) {
+            let (ok, out) = run(&["check", "-l", lang], &document);
+            assert!(
+                ok,
+                "--lang {lang} takes variables named as the generators' members:\n{out}\n{document}"
+            );
+        }
+    }
+}
+
+/// The structs and the `impl` blocks of generated Rust, read off its syntax
+/// tree: for each type by name, how many times each field and each function
+/// is declared. A struct that names a field twice parses, and so does a type
+/// that declares a function in two blocks, which is what is counted.
+#[derive(Default)]
+struct RustMembers {
+    fields: std::collections::BTreeMap<String, std::collections::BTreeMap<String, usize>>,
+    functions: std::collections::BTreeMap<String, std::collections::BTreeMap<String, usize>>,
+}
+
+impl<'ast> syn::visit::Visit<'ast> for RustMembers {
+    fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        let held = self.fields.entry(item.ident.to_string()).or_default();
+        for field in &item.fields {
+            if let Some(name) = &field.ident {
+                *held.entry(name.to_string()).or_default() += 1;
+            }
+        }
+        syn::visit::visit_item_struct(self, item);
+    }
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        let of = match item.self_ty.as_ref() {
+            syn::Type::Path(path) => path.path.segments.last().map(|last| last.ident.to_string()),
+            _ => None,
+        };
+        if let Some(of) = of {
+            let held = self.functions.entry(of).or_default();
+            for member in &item.items {
+                if let syn::ImplItem::Fn(function) = member {
+                    *held.entry(function.sig.ident.to_string()).or_default() += 1;
+                }
+            }
+        }
+        syn::visit::visit_item_impl(self, item);
+    }
+}
+
+impl RustMembers {
+    /// What the Rust machine generated for `document` declares.
+    fn of(document: &str) -> RustMembers {
+        let mut members = RustMembers::default();
+        for source in generated_sources("rust", "rs", document) {
+            let tree = syn::parse_file(&source).expect("the generated machine parses as Rust");
+            syn::visit::Visit::visit_file(&mut members, &tree);
+        }
+        members
+    }
+
+    /// The policy: the one struct named `…Policy` that holds the session's
+    /// own id.
+    fn policy(&self) -> &str {
+        let mut policies = self
+            .fields
+            .iter()
+            .filter(|(name, fields)| name.ends_with("Policy") && fields.contains_key("session_id"))
+            .map(|(name, _)| name.as_str());
+        let policy = policies.next().expect("the machine declares its policy");
+        assert_eq!(policies.next(), None, "one policy holds the session's id");
+        policy
+    }
+}
+
+/// The variables of a Rust machine share no name with the members the
+/// generator gives its policy. Each document declares a run of the names the
+/// generator gives (read off its templates and runtime, so a member it gains
+/// is asked here), and is generated beside a twin that declares as many
+/// variables under names nothing else has. The policy of the one is the policy
+/// of the other with the twin's names replaced: every field and function the
+/// generator gives is declared as many times, every variable adds one field,
+/// and a published variable adds one function, its reader, unless the policy
+/// has a function of that name already. A name declared twice in one type is
+/// what the claim reported (`session_id`, two fields).
+///
+/// Turns red where a variable's field is spelled as the variable is named, and
+/// where a reader is given a name the policy's templates or the runtime trait
+/// declare.
+#[test]
+fn a_rust_policy_declares_each_member_once_whatever_the_variables_are_named() {
+    use sce_build::reader_names::Case;
+    use std::collections::BTreeMap;
+
+    let ids = generator_names_a_document_may_declare(Language::Rust);
+    for wanted in ["session_id", "actions", "new", "initial_state"] {
+        assert!(
+            ids.iter().any(|id| id == wanted),
+            "`{wanted}` is a member the generator gives a Rust policy: {ids:?}"
+        );
+    }
+    // A function the policy has, or one of the shape the generator builds
+    // beside its templates, is no reader's name.
+    let policy_has = |name: &str| {
+        name.starts_with("sce_") || sce_build::reader_names::rust_policy_methods().covers(name, "")
+    };
+    let mut readers = 0usize;
+    for chunk in ids.chunks(VARIABLES_A_DOCUMENT) {
+        // Fixed-width names of letters alone: none is the start of another,
+        // and each folds to itself.
+        let twins: Vec<String> = (0..chunk.len())
+            .map(|at| {
+                let letter = |n: usize| char::from(b'a' + (n % 26) as u8);
+                format!("zq{}{}", letter(at / 26), letter(at))
+            })
+            .collect();
+        let named = RustMembers::of(&machine_of_variables(chunk));
+        let twin = RustMembers::of(&machine_of_variables(&twins));
+        let policy = twin.policy().to_string();
+        assert_eq!(named.policy(), policy, "both documents are one machine");
+        // A name of the twin's policy, as the other document spells it.
+        let renamed = |name: &str| {
+            twins
+                .iter()
+                .zip(chunk)
+                .fold(name.to_string(), |name, (from, id)| {
+                    name.replace(from.as_str(), &Case::Snake.spell(id))
+                })
+        };
+
+        let mut fields = BTreeMap::new();
+        for (name, times) in &twin.fields[&policy] {
+            assert_eq!(*times, 1, "the twin's policy declares `{name}` once");
+            assert!(
+                fields.insert(renamed(name), 1usize).is_none(),
+                "a variable's field is a field the generator gives the policy: `{}`",
+                renamed(name)
+            );
+        }
+        assert_eq!(
+            named.fields[&policy], fields,
+            "the policy's fields, for the variables {chunk:?}"
+        );
+        for id in chunk {
+            let field = format!("v_{}", Case::Snake.spell(id));
+            assert_eq!(
+                named.fields[&policy].get(&field),
+                Some(&1),
+                "the variable `{id}` is held in `{field}`"
+            );
+        }
+
+        let mut functions = BTreeMap::new();
+        for (name, times) in &twin.functions[&policy] {
+            let spelled = renamed(name);
+            if twins.contains(name) {
+                if policy_has(&spelled) {
+                    continue;
+                }
+                readers += 1;
+            }
+            assert!(
+                functions.insert(spelled.clone(), *times).is_none(),
+                "a variable's reader is a function the generator gives the policy: `{spelled}`"
+            );
+        }
+        assert_eq!(
+            named.functions[&policy], functions,
+            "the policy's functions, for the variables {chunk:?}"
+        );
+    }
+    assert!(
+        readers > 0,
+        "a variable named as a field of the policy is read by its name"
+    );
+
+    // The claim's document: the policy holds the session's id and the
+    // variable of that name, and reads the variable where a host asked.
+    let claimed = RustMembers::of(
+        &std::fs::read_to_string(
+            repo_root()
+                .join("sce-build/tests/fixtures/static_datamodel/static_session_named.scxml"),
+        )
+        .expect("the fixture"),
+    );
+    let policy = claimed.policy().to_string();
+    for (field, of) in [
+        ("session_id", "the session"),
+        ("v_session_id", "the variable"),
+    ] {
+        assert_eq!(
+            claimed.fields[&policy].get(field),
+            Some(&1),
+            "the policy holds the id of {of} in `{field}`"
+        );
+    }
+    assert_eq!(
+        claimed.functions[&policy].get("session_id"),
+        Some(&1),
+        "a host reads the variable through `session_id()`"
     );
 }

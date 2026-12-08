@@ -7382,8 +7382,20 @@ impl StaticTarget for RustTarget {
     fn expr_target(&self) -> ExprTarget {
         ExprTarget::Rust
     }
+    // A prefix keeps a variable's field from meeting a field the policy holds
+    // of its own (`session_id`, `actions`), and the local the constructor
+    // declares it by from meeting a parameter of the constructor, as every
+    // other target's member is kept (docs/adr/0213).
     fn field_name(&self, id: &str) -> String {
-        filters::to_snake_case(id.to_string())
+        format!("v_{}", filters::to_snake_case(id.to_string()))
+    }
+    // A host reads a published variable through a method of the author's
+    // spelling, which is withheld where the policy already has a method of
+    // that name (`new`, `actions`, `accept_params`): the snapshot's data
+    // still holds the variable.
+    fn reader_name(&self, id: &str, _machine: &str) -> Option<String> {
+        let spelled = filters::to_snake_case(id.to_string());
+        (!crate::reader_names::rust_policy_holds_method(&spelled)).then_some(spelled)
     }
     fn field_ref(&self, name: &str) -> String {
         format!("self.{name}")
@@ -8784,6 +8796,9 @@ impl StaticTarget for RustTarget {
             &crate::ForgeCompileOptions::default(),
         );
         let field = self.field_name(id);
+        // The circuit and its two methods are the generator's own names, built
+        // from the author's spelling of the variable.
+        let stem = filters::to_snake_case(id.to_string());
         let row = rust_record_from_unit(self, crossing, &view.row, "v", RustHeld::Owned)?;
         let tables = view
             .tables
@@ -8803,10 +8818,10 @@ impl StaticTarget for RustTarget {
             .collect();
         Some(StaticView {
             id: id.to_string(),
-            circuit_field: format!("sce_view_{field}"),
+            circuit_field: format!("sce_view_{stem}"),
             circuit_type: format!("{}::{}", identity.module, identity.type_name),
-            rebuild: format!("sce_rebuild_view_{field}"),
-            publish: format!("sce_publish_view_{field}"),
+            rebuild: format!("sce_rebuild_view_{stem}"),
+            publish: format!("sce_publish_view_{stem}"),
             rows: self.record_field(crate::forge::view::held::ROWS),
             total: self.record_field(crate::forge::view::held::TOTAL),
             row,
@@ -37214,7 +37229,7 @@ mod tests {
         );
         let state = model.states.get("s").expect("the state");
         let read = &state.transitions[0].actions[0];
-        assert_eq!(read.native_cond, "self.due.is_some()");
+        assert_eq!(read.native_cond, "self.v_due.is_some()");
         // Read through the model's one definition of what lies inside an action.
         let blocks = read.nested_blocks();
         let then = blocks
@@ -37223,22 +37238,22 @@ mod tests {
             .expect("the <if> has a then block");
         assert_eq!(
             then.actions[0].native_code,
-            "self.days = sce_forge_runtime::optional::proven(self.due);"
+            "self.v_days = sce_forge_runtime::optional::proven(self.v_due);"
         );
         let write = &state.transitions[1].actions;
-        assert_eq!(write[0].native_code, "self.due = None;");
+        assert_eq!(write[0].native_code, "self.v_due = None;");
         assert!(
             write[1].native_code.contains(
-                "self.title = Some(::sce_rust_runtime::portable::SceString::<4, SceStorage>::from_text(&\"abc\")?);"
+                "self.v_title = Some(::sce_rust_runtime::portable::SceString::<4, SceStorage>::from_text(&\"abc\")?);"
             ),
             "{}",
             write[1].native_code
         );
-        assert_eq!(write[2].native_code, "self.other = self.due;");
+        assert_eq!(write[2].native_code, "self.v_other = self.v_due;");
         assert_eq!(
             write[3].native_code,
             "::sce_rust_runtime::sce_log_info!(\"{:?}\", \
-             sce_forge_runtime::optional::logged(&self.title.as_deref()));"
+             sce_forge_runtime::optional::logged(&self.v_title.as_deref()));"
         );
     }
 
@@ -37444,7 +37459,7 @@ mod tests {
             );
             assert!(!walk.contains(".clone()"), "no copy of the list: {walk}");
             assert!(
-                prologue.starts_with(&format!("let v = self.picked[{position}].clone();")),
+                prologue.starts_with(&format!("let v = self.v_picked[{position}].clone();")),
                 "each turn binds the element at its position: {prologue}"
             );
             assert_eq!(
@@ -38369,7 +38384,7 @@ mod tests {
         );
         assert!(
             statements[1].contains(
-                "::sce_rust_runtime::portable::SceString::<16, SceStorage>::within::<16>(&&self.label[..])"
+                "::sce_rust_runtime::portable::SceString::<16, SceStorage>::within::<16>(&&self.v_label[..])"
             ),
             "{statements:?}"
         );
@@ -38555,12 +38570,12 @@ mod tests {
         let text = "::sce_rust_runtime::event_payload::bytes_as_payload_text";
         assert_eq!(
             params["held"],
-            format!("::sce_rust_runtime::ScriptValue::String({text}(&self.held[..]))"),
+            format!("::sce_rust_runtime::ScriptValue::String({text}(&self.v_held[..]))"),
             "{params:?}"
         );
         let present = crate::forge::rust_optional::PRESENT;
         assert!(
-            params["maybe"].starts_with("match self.maybe.as_deref() {")
+            params["maybe"].starts_with("match self.v_maybe.as_deref() {")
                 && params["maybe"].contains(&format!("{text}({present})")),
             "the present value of the view, lent: {params:?}"
         );
@@ -39371,12 +39386,12 @@ mod tests {
             )
             .collect();
         for (code, place) in written.iter().zip([
-            "self.scope",
-            "self.nested",
-            "self.kept",
-            "self.kept.names",
-            "self.names",
-            "self.last",
+            "self.v_scope",
+            "self.v_nested",
+            "self.v_kept",
+            "self.v_kept.names",
+            "self.v_names",
+            "self.v_last",
         ]) {
             assert!(
                 code.starts_with(&format!("{place}.clone_from(")),
@@ -39387,10 +39402,194 @@ mod tests {
                 "{place} is never written as a value: {written:?}"
             );
         }
-        assert_eq!(written[2], "self.kept.clone_from(&self.scope);");
+        assert_eq!(written[2], "self.v_kept.clone_from(&self.v_scope);");
         assert_eq!(
-            state.transitions[1].actions[0].native_code, "self.kept = self.kept.clone();",
+            state.transitions[1].actions[0].native_code, "self.v_kept = self.v_kept.clone();",
             "a copy out of the place it writes is the value it is"
+        );
+    }
+
+    // ── docs/adr/0213: a variable's names are not the generator's ──────────
+
+    /// On every backend the member a variable is held in begins with a prefix
+    /// of the variables' own, and no name the generator gives the same type is
+    /// one a variable's member could be: neither a whole name, nor a name
+    /// built on a fixed half. The generator's names are read from its
+    /// templates, so a member it gains is asked about by the same test. Turns
+    /// red where a target spells a variable's member as the variable is named,
+    /// as Rust did, or where a template gains a member of the variables' shape.
+    #[test]
+    fn a_variables_member_is_no_member_the_generator_gives_a_machine() {
+        for &language in Language::ALL {
+            let target = target_for(language).expect("every backend lowers sce-static");
+            let given = crate::reader_names::machine_members(language);
+            let (names, prefixes) = (&given.names, &given.prefixes);
+            assert!(
+                !names.is_empty(),
+                "{language:?}: the generator's members are read"
+            );
+            // What every variable's member begins with: the member of `x`, less
+            // `x` in the case the target writes it.
+            let probe = target.field_name("x");
+            let own = probe
+                .strip_suffix('x')
+                .or_else(|| probe.strip_suffix('X'))
+                .expect("the member of a variable ends with the variable's name")
+                .to_string();
+            assert!(
+                !own.is_empty(),
+                "{language:?}: a variable's member carries a prefix of the variables' own"
+            );
+            let member_of = |id: &str| {
+                crate::scxml_identifier::is_code_identifier(id).then(|| target.field_name(id))
+            };
+            for name in names {
+                let variable = name
+                    .strip_prefix(own.as_str())
+                    .filter(|&id| member_of(id).as_deref() == Some(name.as_str()));
+                assert_eq!(
+                    variable, None,
+                    "{language:?}: the generator's `{name}` is the member of a variable"
+                );
+            }
+            for prefix in prefixes {
+                // C++ spells a child's variable through a tag where a parent
+                // hands it a value (`seed.v_<name>`), which the scan reads as a
+                // name built on `v_`: the variables' own prefix, and no member
+                // of the generator's.
+                if language == Language::Cpp && *prefix == own {
+                    continue;
+                }
+                assert!(
+                    !own.starts_with(prefix.as_str()),
+                    "{language:?}: every variable's member begins with the generator's `{prefix}`"
+                );
+                let Some(stem) = prefix.strip_prefix(own.as_str()) else {
+                    continue;
+                };
+                for rest in ["x", "X", "_x", "1"] {
+                    let Some(member) = member_of(&format!("{stem}{rest}")) else {
+                        continue;
+                    };
+                    assert!(
+                        !member.starts_with(prefix.as_str()),
+                        "{language:?}: the member `{member}` of a variable is a name built on \
+                         the generator's `{prefix}`"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The function a host reads a published variable through is no member of
+    /// the namespace it is read in: for every name the generator gives the
+    /// type, a variable of that name and one of its snake_case fold either has
+    /// no reader or has one the type does not hold. Turns red where a target
+    /// names a reader without asking what the type holds, as Rust did.
+    #[test]
+    fn a_variables_reader_is_no_member_the_generator_gives_a_machine() {
+        for &language in Language::ALL {
+            let target = target_for(language).expect("every backend lowers sce-static");
+            let given = crate::reader_names::machine_members(language);
+            let ids = given
+                .names
+                .iter()
+                .cloned()
+                .chain(given.prefixes.iter().map(|prefix| format!("{prefix}x")))
+                .flat_map(|name| [filters::to_snake_case(name.clone()), name])
+                .filter(|id| crate::scxml_identifier::is_code_identifier(id));
+            let mut asked = 0usize;
+            for id in ids {
+                asked += 1;
+                let Some(reader) = target.reader_name(&id, "M") else {
+                    continue;
+                };
+                let held = match language {
+                    // A reader is a function of the policy, which Rust keeps
+                    // apart from the policy's fields and from the functions of
+                    // the other types its templates write.
+                    Language::Rust => {
+                        crate::reader_names::rust_policy_methods().covers(&reader, "M")
+                    }
+                    // A reader is a property, which Kotlin keeps apart from
+                    // the machine's functions.
+                    Language::Kotlin => {
+                        crate::reader_names::kotlin_machine_properties().contains(&reader)
+                    }
+                    Language::Cpp
+                    | Language::Go
+                    | Language::Python
+                    | Language::C11
+                    | Language::Swift => {
+                        crate::reader_names::reserved(language).covers(&reader, "M")
+                    }
+                };
+                assert!(
+                    !held,
+                    "{language:?}: the reader `{reader}` of a variable `{id}` is a member the \
+                     generator gives the type"
+                );
+            }
+            assert!(asked > 0, "{language:?}: the generator's members are read");
+        }
+    }
+
+    /// The claim docs/adr/0213 answers: a Rust policy holds a `session_id`,
+    /// an `actions` and a `new` of its own, and a document's variable of each
+    /// name is held beside them in a field of the variables' prefix. A host
+    /// reads a published variable by the author's spelling where the policy
+    /// has no function of that name (a field of the policy is none), and each
+    /// read and write the document makes is of the variable's field.
+    #[test]
+    fn rust_holds_a_variable_named_as_a_member_of_its_policy() {
+        const NAMED: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="s" datamodel="sce-static" name="m">
+  <datamodel>
+    <data id="session_id" sce:type="string" sce:capacity="36" expr="''" sce:direction="out"/>
+    <data id="actions" sce:type="uint32" expr="1" sce:direction="out"/>
+    <data id="new" sce:type="uint32" expr="actions" sce:direction="out"/>
+    <data id="count" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="s">
+    <transition event="go" type="internal">
+      <assign location="count" expr="actions"/>
+    </transition>
+  </state>
+</scxml>"#;
+        let mut model = SCXMLParser::new().parse_string(NAMED, "m").expect("parses");
+        crate::analyzer::analyze(&mut model, "m.scxml");
+        let lowered = lower_rust(&mut model, "M").expect("Rust lowers the variables");
+        let spelled: Vec<(&str, &str, Option<&str>)> = lowered
+            .fields
+            .iter()
+            .map(|field| {
+                (
+                    field.id.as_str(),
+                    field.name.as_str(),
+                    field.reader.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            spelled,
+            [
+                ("session_id", "v_session_id", Some("session_id")),
+                ("actions", "v_actions", None),
+                ("new", "v_new", None),
+                ("count", "v_count", Some("count")),
+            ]
+        );
+        // An initial value reads an earlier variable where the constructor
+        // declares it, by the same name.
+        let init = &lowered.fields[2].init;
+        assert!(
+            init.contains("v_actions") && !init.contains("self."),
+            "the initial value of `new` reads the local of `actions`: {init}"
+        );
+        let written = &model.states["s"].transitions[0].actions[0].native_code;
+        assert!(
+            written.contains("self.v_count = ") && written.contains("self.v_actions"),
+            "the assignment writes and reads the variables' fields: {written}"
         );
     }
 }

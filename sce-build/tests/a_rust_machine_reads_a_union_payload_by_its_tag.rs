@@ -158,14 +158,14 @@ fn a_union_variable_is_written_where_its_case_is_proven_and_taken_whole() {
                 put_of("built")
             ),
             &format!("{}None);", put_of("kept")),
-            "self.built.proven_rect_mut().width = ",
-            "self.built.proven_rect().width",
-            "self.kept = Some(ev.one.clone());",
+            "self.v_built.proven_rect_mut().width = ",
+            "self.v_built.proven_rect().width",
+            "self.v_kept = Some(ev.one.clone());",
             "    pub fn proven_rect_mut(&mut self) -> &mut StaticUnionRectRecord {",
         ],
     );
     // The tag is never written as a field of the sum.
-    assert!(!code.contains("self.built.kind ="), "{code}");
+    assert!(!code.contains("self.v_built.kind ="), "{code}");
 }
 
 /// Pinned by `Lifted::Union` and `RustTarget::lift`
@@ -180,7 +180,7 @@ fn a_text_is_lifted_into_the_optional_union_whole() {
         &[
             "::sce_rust_runtime::event_payload::lift_value(&",
             ", \"Shape\", 2, ",
-            "Ok(sce_lifted) => { self.lifted = Some(sce_lifted); self.lift_why = None; }",
+            "Ok(sce_lifted) => { self.v_lifted = Some(sce_lifted); self.v_lift_why = None; }",
         ],
     );
 }

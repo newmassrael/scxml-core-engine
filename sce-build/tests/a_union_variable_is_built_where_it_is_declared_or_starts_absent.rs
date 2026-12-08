@@ -411,7 +411,7 @@ fn a_field_of_a_union_variable_is_written_where_its_case_is_proven() {
       </if>"#;
     let code = rust_machine(&statechart_with(CIRCLE, proven));
     assert!(
-        code.contains("self.shape.proven_circle_mut().radius = "),
+        code.contains("self.v_shape.proven_circle_mut().radius = "),
         "expected the write through the proven case in:\n{code}"
     );
     let (ok, text) = checked(
@@ -443,9 +443,9 @@ fn a_union_variable_is_put_whole_from_a_value_of_its_union() {
       <assign location="last" expr="null"/>"#,
     ));
     for line in [
-        "self.mark.clone_from(&self.shape);",
-        "self.last = Some(self.shape.clone());",
-        "self.last = None;",
+        "self.v_mark.clone_from(&self.v_shape);",
+        "self.v_last = Some(self.v_shape.clone());",
+        "self.v_last = None;",
     ] {
         assert!(code.contains(line), "expected `{line}` in:\n{code}");
     }
@@ -489,8 +489,8 @@ fn a_lift_into_a_union_variable_reads_the_text_whole_by_its_tag() {
         "::sce_rust_runtime::event_payload::lift_value(&",
         ", \"Shape\", 1, ",
         "|v| v.union(\"kind\", |v| ",
-        "Ok(sce_lifted) => { self.last = Some(sce_lifted);",
-        "Ok(sce_lifted) => { self.shape = sce_lifted;",
+        "Ok(sce_lifted) => { self.v_last = Some(sce_lifted);",
+        "Ok(sce_lifted) => { self.v_shape = sce_lifted;",
     ] {
         assert!(code.contains(line), "expected `{line}` in:\n{code}");
     }

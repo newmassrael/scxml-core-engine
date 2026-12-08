@@ -8630,10 +8630,18 @@ machine's own unit, one constant per variant, with its saved form on the type
 
 Rust lowers it through the same walk (`StaticTarget`, one per backend: what
 differs is a spelling, never a meaning). Each variable is a field of the
-generated `<Machine>Policy`, `snake_case`, initialised in `new()` in
-declaration order; a published one has an accessor of its name, by value, or
-as `&str` / `&[u8]` / `&[T]` for a string, bytes or list, so a host cannot
-grow a list past the bound the machine keeps. Each expression lands in the
+generated `<Machine>Policy`, `v_<snake_case id>`, initialised in `new()` in
+declaration order. The prefix is there because the policy holds fields,
+constructor parameters and functions of its own: a field under the author's
+bare name met them, and a variable named `session_id` did not compile
+(docs/adr/0213). A published one has an accessor of its name in snake_case, by
+value, or as `&str` / `&[u8]` / `&[T]` for a string, bytes or list, so a host
+cannot grow a list past the bound the machine keeps. A published variable
+whose name the policy already has a function by
+(`reader_names::rust_policy_methods` reads the templates and the runtime's
+trait for them), or whose name begins `sce_`, has no such accessor and is read
+from the snapshot's `data` and from a saved state, which carry every published
+variable under the author's name. Each expression lands in the
 slots every backend's templates read before their own spellings — a
 transition's guard in `native_guard`, an `<if>`'s condition in
 `native_cond`, a whole statement in `native_code`. A condition that reads the
