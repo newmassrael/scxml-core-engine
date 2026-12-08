@@ -746,11 +746,13 @@ def _sce_codegen_plan_impl(ctx):
     # list of what a plan read (`--reads`) holds the declaration to it. Every
     # file the list names is watched, a path the run looked for and did not
     # find among them (`?<path>`), so the plan is asked again when one changes
-    # or appears; a path of this repository itself is not, which Bazel refuses
-    # to watch.
+    # or appears. A path under the directory Bazel keeps repositories in is
+    # not: Bazel refuses to watch one there (this repository's own working
+    # directory, and since Bazel 9 any repository's), and a file of another
+    # repository that is named by its label is watched as the label is read.
     declared = {str(path.realpath): True for path in documents + imports + [codegen]}
     workspace = str(ctx.workspace_root.realpath) + "/"
-    here = str(ctx.path(".")) + "/"
+    repositories = str(ctx.path(".").dirname) + "/"
     generations = []
     undeclared = {}
     for index, run in enumerate(runs):
@@ -776,7 +778,7 @@ def _sce_codegen_plan_impl(ctx):
                 continue
             sought = line.startswith("?")
             path = ctx.path(line[1:] if sought else line)
-            if hasattr(ctx, "watch") and not str(path).startswith(here):
+            if hasattr(ctx, "watch") and not str(path).startswith(repositories):
                 ctx.watch(path)
             if sought or not path.exists:
                 continue
