@@ -16,6 +16,12 @@
 //! the engine's inbox (docs/adr/0084). The engine holds the handle to the
 //! link's table where it takes the event, through the policy's `link_row`.
 //!
+//! A link that names the event its refusals are posted as (`<sce:refused
+//! event>`) hands the machine each frame, or value of one, its pump refused
+//! the same two ways: the coupling makes the event's record of the link's own
+//! refusal, its path and its reason each a value of the machine's enum for it
+//! and its header the framer's value where the framer read it.
+//!
 //! A C11 machine is coupled under the drive and off it ([`c11_coupling`], as
 //! amended 2026-12-08): `<machine>_receive_<link>` makes the record in the
 //! machine's own storage and lends it to the call that processes the event
@@ -25,12 +31,20 @@
 //! buffers, since a C machine reads a text as a buffer that ends in a NUL. The
 //! machine holds the handle to the link's table where it takes the event.
 
+use std::collections::BTreeMap;
+
+use crate::forge::codec_failure::CodecFailure;
 use crate::forge::composed_lowering::{ComposedSpelling, RustCarrier, RustComposed};
 use crate::forge::error::GenerateError;
-use crate::forge::link_rows::{row_alias, HEADER_FIELD, LINK_FIELD};
+use crate::forge::link_rows::{
+    row_alias, CLOSES_FIELD, HEADER_FIELD, LINK_FIELD, NO_ROW_PATH, NO_ROW_VARIANT, OFFSET_FIELD,
+    PATH_FIELD, REASON_FIELD, REASON_OTHER, REASON_OVERSIZE, REASON_UNMATCHED,
+};
 use crate::forge::model::SceType;
+use crate::forge::static_lowering::StaticEnumType;
 use crate::forge::value_type::ValueType;
-use crate::model::SCXMLModel;
+use crate::generator::Language;
+use crate::model::{LinkKind, SCXMLModel};
 
 /// One field of the record a row's event carries, with the expression that
 /// makes it of what the pump handed on.
@@ -62,6 +76,48 @@ pub struct RustCouplingRow {
     pub lent_fields: Vec<RustCouplingField>,
 }
 
+/// One value of a link's enum with the machine's value for it: an arm of a
+/// match a coupling writes.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CouplingArm {
+    /// The link's value, as a pattern.
+    pub from: String,
+    /// The machine's value.
+    pub to: String,
+}
+
+/// The refusals of a link, as the coupling makes the event they are posted as
+/// (docs/adr/0111, D2).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RustCouplingRefusal {
+    /// The type the link's pump hands a refusal in, by the sibling path.
+    pub refusal: String,
+    /// The variant of the machine's event, payload and event data.
+    pub variant: String,
+    /// The struct the machine holds the event's data in.
+    pub payload: String,
+    /// The record's `link`, made of the handle of the instance.
+    pub link: String,
+    /// Each path of the link with the machine's value for it, a frame no row
+    /// holds for last.
+    pub paths: Vec<CouplingArm>,
+    /// Each reason of the link's own with the machine's value for it.
+    pub reasons: Vec<CouplingArm>,
+    /// The link's reason that holds a codec's refusal, as the pattern that
+    /// binds it is opened.
+    pub codec: String,
+    /// Each failure a codec's decode answers with the machine's value for it.
+    pub failures: Vec<CouplingArm>,
+    /// The machine's value for a codec's refusal outside that vocabulary.
+    pub other: String,
+    /// The record's `header`, made of the refusal's; empty for a record that
+    /// holds none, its framer saying no field.
+    pub header: String,
+    /// Whether a text or a byte string of the framer's value can fail to fit
+    /// the record's.
+    pub fallible: bool,
+}
+
 /// One link the machine imports whose rows raise events, as the coupling
 /// receives them.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -89,6 +145,8 @@ pub struct RustCouplingKind {
     /// Whether a row of it is lent as the owned record the coupling makes.
     pub owns: bool,
     pub rows: Vec<RustCouplingRow>,
+    /// Its refusals, where the link names the event they are posted as.
+    pub refusal: Option<RustCouplingRefusal>,
 }
 
 /// The coupling of a Rust machine to the links it imports, as its template
@@ -112,7 +170,9 @@ struct Made {
 
 /// The Rust coupling of `model`, the machine `machine`, to the links it
 /// imports; none for a machine that imports no link whose rows raise events.
-/// `wire` says the machine's own readers read the `_event.data` wire too.
+/// `wire` says the machine's own readers read the `_event.data` wire too, and
+/// `static_enums` are the enums its static lowering declared, which a
+/// refusal's path and reason are values of.
 ///
 /// Every row's event rides the typed channel
 /// ([`crate::forge::static_lowering`]), so its payload struct and its variant
@@ -122,6 +182,7 @@ pub fn rust_coupling(
     model: &SCXMLModel,
     machine: &str,
     wire: bool,
+    static_enums: &[StaticEnumType],
 ) -> Result<Option<RustCoupling>, GenerateError> {
     let spelling = RustComposed {
         machine,
@@ -220,6 +281,20 @@ pub fn rust_coupling(
         }
         let lends = rows.iter().any(|row| !row.lent.is_empty());
         let owns = rows.iter().any(|row| row.lent.is_empty());
+        let refusal = match &kind.refused {
+            Some(event) => Some(
+                rust_refusal(
+                    model,
+                    machine,
+                    kind,
+                    event,
+                    &sibling(&kind.link),
+                    static_enums,
+                )
+                .map_err(unmade)?,
+            ),
+            None => None,
+        };
         kinds.push(RustCouplingKind {
             index,
             alias: kind.alias.clone(),
@@ -231,9 +306,217 @@ pub fn rust_coupling(
             lends,
             owns,
             rows,
+            refusal,
         });
     }
     Ok((!kinds.is_empty()).then_some(RustCoupling { kinds, wire }))
+}
+
+/// The enums a refusal's `path` and `reason` are values of, as a machine's
+/// static lowering declared them.
+struct RefusalEnums<'e> {
+    path: &'e StaticEnumType,
+    reason: &'e StaticEnumType,
+}
+
+/// The enums of the refusal record the statechart holds as `record`, among
+/// `static_enums`: read from the walk over the record that declared its
+/// members' types, so a coupling names the very types its typed channel
+/// holds.
+fn refusal_enums<'e>(
+    model: &SCXMLModel,
+    record: &str,
+    static_enums: &'e [StaticEnumType],
+    spelling: &dyn ComposedSpelling,
+) -> Result<RefusalEnums<'e>, String> {
+    use crate::forge::composed_lowering as composed;
+    let records = composed::StatechartRecords::of(model);
+    let enums: BTreeMap<String, composed::MachineEnum> = static_enums
+        .iter()
+        .map(|held| (held.alias.clone(), held.machine_enum()))
+        .collect();
+    let members: BTreeMap<String, String> =
+        composed::record_members(record, &records, &enums, spelling)?
+            .into_iter()
+            .collect();
+    let held = |field: &str| {
+        let ty = members
+            .get(field)
+            .ok_or_else(|| format!("the record {record} holds no `{field}`"))?;
+        static_enums
+            .iter()
+            .find(|held| held.ty == *ty)
+            .ok_or_else(|| format!("the machine declares no enum {ty} for its `{field}`"))
+    };
+    Ok(RefusalEnums {
+        path: held(PATH_FIELD)?,
+        reason: held(REASON_FIELD)?,
+    })
+}
+
+/// The identifier the machine's enum `held` gives the variant its document
+/// declares as `declared`.
+fn variant_of<'e>(held: &'e StaticEnumType, declared: &str) -> Result<&'e str, String> {
+    held.variants
+        .iter()
+        .find(|variant| variant.declared == declared)
+        .map(|variant| variant.ident.as_str())
+        .ok_or_else(|| format!("the enum {} has no `{declared}`", held.ty))
+}
+
+/// Hold the fields of the refusal record `record`, the statechart's `alias`,
+/// that a coupling writes of the link's refusal as they stand to the types
+/// it writes them in: how many bytes were read is a `uint32` and whether the
+/// instance closes a `bool`, and the record holds no field a coupling does
+/// not make.
+fn refusal_fields_are_made(
+    alias: &str,
+    record: &crate::forge::value_type::ScopedRecord,
+) -> Result<(), String> {
+    for (id, ty) in &record.fields {
+        let held = match id.as_str() {
+            LINK_FIELD | PATH_FIELD | REASON_FIELD | HEADER_FIELD => continue,
+            OFFSET_FIELD => matches!(ty, ValueType::Scalar(SceType::Uint32)),
+            CLOSES_FIELD => matches!(ty, ValueType::Scalar(SceType::Bool)),
+            _ => {
+                return Err(format!(
+                    "the field '{id}' of the record {alias} is none a coupling makes of a refusal"
+                ))
+            }
+        };
+        if !held {
+            return Err(format!(
+                "the field '{id}' of the record {alias} is of the type {ty}, which a coupling \
+                 does not make of a refusal"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The refusals of `kind`, posted as `event`, as the Rust coupling of
+/// `machine` makes them; `sibling` names the link's module and its types'
+/// prefix.
+fn rust_refusal(
+    model: &SCXMLModel,
+    machine: &str,
+    kind: &LinkKind,
+    event: &str,
+    sibling: &str,
+    static_enums: &[StaticEnumType],
+) -> Result<RustCouplingRefusal, String> {
+    let spelling = RustComposed {
+        machine,
+        carrier: RustCarrier::Json,
+    };
+    // A refusal is posted through `post_refused_<link>`, which the rows of a
+    // link imported under that very name would be posted through too.
+    let method = crate::filters::to_snake_case(kind.alias.clone());
+    if let Some(other) = model.link_kinds.iter().find(|other| {
+        crate::filters::to_snake_case(other.alias.clone()) == format!("refused_{method}")
+    }) {
+        return Err(format!(
+            "its refusals are posted through `post_refused_{method}`, the name the rows of the \
+             link imported as '{}' are posted through",
+            other.alias
+        ));
+    }
+    let alias = row_alias(event);
+    let record = model
+        .imported_type_scope
+        .records
+        .get(&alias)
+        .ok_or_else(|| format!("the event {event} carries no record {alias}"))?;
+    refusal_fields_are_made(&alias, record)?;
+    let RefusalEnums { path, reason } = refusal_enums(model, &alias, static_enums, &spelling)?;
+    let value = |held: &StaticEnumType, declared: &str| {
+        variant_of(held, declared).map(|ident| format!("{}::{ident}", held.ty))
+    };
+    let field = |id: &str| {
+        record
+            .fields
+            .iter()
+            .find(|(held, _)| held == id)
+            .map(|(_, ty)| ty)
+    };
+    let link = field(LINK_FIELD)
+        .ok_or_else(|| format!("the record {alias} holds no `{LINK_FIELD}`"))
+        .and_then(|ty| made(ty, LINK_FIELD, false, 0, model, &spelling))?
+        .text;
+    let (header, fallible) = match field(HEADER_FIELD) {
+        None => (String::new(), false),
+        Some(ValueType::Optional { elem }) => {
+            let made = made(elem, HEADER_FIELD, false, 0, model, &spelling)?;
+            let text = if made.fallible {
+                format!(
+                    "match refusal.{HEADER_FIELD} {{ ::core::option::Option::Some({HEADER_FIELD}) \
+                     => ::core::option::Option::Some({}), ::core::option::Option::None => \
+                     ::core::option::Option::None }}",
+                    made.text
+                )
+            } else {
+                format!("refusal.{HEADER_FIELD}.map(|{HEADER_FIELD}| {})", made.text)
+            };
+            (text, made.fallible)
+        }
+        Some(other) => {
+            return Err(format!(
+                "the field '{HEADER_FIELD}' of the record {alias} is of the type {other}, and a \
+                 refusal holds its framer's value where the framer read it, an optional"
+            ))
+        }
+    };
+    let path_type = format!("{sibling}RefusalPath");
+    let mut paths = Vec::with_capacity(kind.refusal_codecs.len() + 1);
+    for codec in &kind.refusal_codecs {
+        paths.push(CouplingArm {
+            from: format!(
+                "{path_type}::{}",
+                crate::filters::to_pascal_case(codec.clone())
+            ),
+            to: value(path, codec)?,
+        });
+    }
+    paths.push(CouplingArm {
+        from: format!("{path_type}::{NO_ROW_PATH}"),
+        to: value(path, NO_ROW_VARIANT)?,
+    });
+    let reason_type = format!("{sibling}RefusalReason");
+    let reasons = vec![
+        CouplingArm {
+            from: format!("{reason_type}::Oversize"),
+            to: value(reason, REASON_OVERSIZE)?,
+        },
+        CouplingArm {
+            from: format!("{reason_type}::Unmatched"),
+            to: value(reason, REASON_UNMATCHED)?,
+        },
+    ];
+    let failures = CodecFailure::ALL
+        .iter()
+        .map(|failure| {
+            Ok(CouplingArm {
+                from: format!(
+                    "::sce_forge_runtime::codec::{}",
+                    failure.symbol(Language::Rust)
+                ),
+                to: value(reason, &failure.refusal_reason())?,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(RustCouplingRefusal {
+        refusal: format!("{sibling}Refusal"),
+        variant: crate::filters::to_event_variant(event.to_string()),
+        payload: crate::forge::generator::rust_payload_struct(machine, event),
+        link,
+        paths,
+        reasons,
+        codec: format!("{reason_type}::Codec"),
+        failures,
+        other: value(reason, REASON_OTHER)?,
+        header,
+        fallible,
+    })
 }
 
 /// The machine's value of `ty` made of the link's value at `place`: a place of
@@ -678,6 +961,12 @@ pub fn c11_coupling(
                 model.name, kind.alias
             ))
         };
+        if let Some(event) = &kind.refused {
+            return Err(unmade(format!(
+                "its refusals are posted as {event}, and a C11 coupling makes the record of no \
+                 refusal"
+            )));
+        }
         let link = crate::filters::to_snake_case(kind.link.clone());
         let link_upper = link.to_uppercase();
         let mut rows = Vec::with_capacity(kind.rows.len());

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/link/refusal_reason.scxml - why a link refused a frame it received, or
+  a value of one (docs/adr/0111, D2), the `reason` of its refusal record
+  (sce:std/link/refusal.scxml):
+
+  - `oversize`: the frame's header states a length past the slot the instance
+    reads into, or the slot cannot hold a header;
+  - `unmatched`: no row's `when` holds for the frame;
+  - `needMoreBytes` to `lineBadValue`: the refusal of the codec the record's
+    `path` names, the failure a decode answers under the same name on every
+    backend (docs/adr/0099), in the order the conformance oracle declares them;
+  - `other`: a refusal of that codec outside the failures a decode answers.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="refusal_reason" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="oversize" value="0"/>
+      <sce:variant name="unmatched" value="1"/>
+      <sce:variant name="needMoreBytes" value="2"/>
+      <sce:variant name="lengthOutOfRange" value="3"/>
+      <sce:variant name="tooManyElements" value="4"/>
+      <sce:variant name="vleWidthOverflow" value="5"/>
+      <sce:variant name="invalidUtf8" value="6"/>
+      <sce:variant name="undeclaredEnumValue" value="7"/>
+      <sce:variant name="capacityExceeded" value="8"/>
+      <sce:variant name="variantArmNotBuilt" value="9"/>
+      <sce:variant name="cborMalformed" value="10"/>
+      <sce:variant name="cborWrongType" value="11"/>
+      <sce:variant name="cborDuplicateKey" value="12"/>
+      <sce:variant name="cborUnknownVariant" value="13"/>
+      <sce:variant name="cborUnionEntries" value="14"/>
+      <sce:variant name="cborRequiredKeyMissing" value="15"/>
+      <sce:variant name="cborWrongLength" value="16"/>
+      <sce:variant name="cborTooDeep" value="17"/>
+      <sce:variant name="cborOutOfRange" value="18"/>
+      <sce:variant name="lineMalformed" value="19"/>
+      <sce:variant name="lineRequiredMissing" value="20"/>
+      <sce:variant name="lineTooMany" value="21"/>
+      <sce:variant name="lineTooLong" value="22"/>
+      <sce:variant name="lineBadEscape" value="23"/>
+      <sce:variant name="lineBadValue" value="24"/>
+      <sce:variant name="other" value="25"/>
+    </data>
+  </datamodel>
+</scxml>

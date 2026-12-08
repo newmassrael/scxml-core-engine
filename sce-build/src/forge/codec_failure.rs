@@ -248,21 +248,33 @@ impl CodecFailure {
     /// here by hand, so a kind has one spelling per language and every lane
     /// reads it from this one place.
     pub fn runtime_name(self, lang: Language) -> String {
-        let mut words = self.wire_name().split('-');
+        let words = self.wire_name().split('-');
         match lang {
             Language::Rust | Language::Cpp | Language::Kotlin | Language::Python => {
                 words.map(capitalized).collect()
             }
-            Language::Swift => {
-                let first = words.next().expect("a wire name has a first word");
-                format!("{first}{}", words.map(capitalized).collect::<String>())
-            }
+            Language::Swift => self.lower_camel(),
             Language::C11 => format!(
                 "SCE_FORGE_CODEC_{}",
                 self.wire_name().replace('-', "_").to_ascii_uppercase()
             ),
             Language::Go => format!("Err{}", words.map(go_word).collect::<String>()),
         }
+    }
+
+    /// The wire name in lowerCamelCase.
+    fn lower_camel(self) -> String {
+        let mut words = self.wire_name().split('-');
+        let first = words.next().expect("a wire name has a first word");
+        format!("{first}{}", words.map(capitalized).collect::<String>())
+    }
+
+    /// The variant of the standard enum `sce:std/link/refusal_reason.scxml`
+    /// that names this failure where a link's codec refused a frame with it
+    /// (docs/adr/0111, D2): the wire name as the standard library spells a
+    /// variant, in lowerCamelCase.
+    pub fn refusal_reason(self) -> String {
+        self.lower_camel()
     }
 
     /// The expression a generated decode and a caller name this failure by in

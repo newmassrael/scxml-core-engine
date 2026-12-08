@@ -6949,12 +6949,7 @@ self.raise_external_typed_with_data(\n            {machine_name}Event::{variant}
                 "            {data_enum}::{variant}(event_data) => Some({lend_data}),\n"
             ));
         }
-        if wire_read
-            && model
-                .link_kinds
-                .iter()
-                .any(|kind| kind.rows.iter().any(|row| row == event))
-        {
+        if wire_read && model.link_raised_by(event).is_some() {
             row_wire_arms.push_str(&format!(
                 "            {data_enum}::{variant}(event_data) => {lend_data},\n"
             ));
@@ -8873,11 +8868,16 @@ sm->pending_payload.as.{member} = _payload;\n        return {sm_upper}_DOOR_ADMI
             continue;
         }
         let wire_fn = c11_payload_wire_fn(&sm, event);
-        // The writer of a row's event is called where the machine's own
-        // readers or its run trace read the data, and by a post into the
-        // inbox: a build with none of the three leaves it uncalled.
-        let row_of_a_link = model.is_link_row(event);
-        let uncalled = if row_of_a_link { " SCE_C_UNUSED" } else { "" };
+        // The writer of an event a link's coupling raises, for a row or for a
+        // refusal, is called where the machine's own readers or its run trace
+        // read the data, and by a post into the inbox: a build with none of
+        // the three leaves it uncalled.
+        let raised_by_a_link = model.link_raised_by(event).is_some();
+        let uncalled = if raised_by_a_link {
+            " SCE_C_UNUSED"
+        } else {
+            ""
+        };
         entry_defs.push_str(&format!(
             "/* The JSON `{event}` carries `payload` as, into `out` of `cap` bytes; false when\n   \
 it does not fit. */\n\
@@ -8909,13 +8909,25 @@ SCE_SM_FN static{uncalled} bool {wire_fn}(const {struct_name} *payload, char *ou
         // A row of a link the machine imports has no inject seam either: the
         // link's pump raises it, and the machine's coupling makes its record of
         // what the pump hands on and lends it to the call that processes it
-        // (docs/adr/0111, D2).
-        if row_of_a_link {
+        // (docs/adr/0111, D2). Nor has the event a link's refusals are posted
+        // as, which the coupling makes of what the pump refused.
+        if raised_by_a_link {
             lends = true;
+            let (raised, made_by) = if model.is_link_row(event) {
+                (
+                    "a row of a link this machine imports\n   raises",
+                    "_receive_",
+                )
+            } else {
+                (
+                    "the refusals of a link this machine\n   imports are posted as",
+                    "_refused_",
+                )
+            };
             entry_defs.push_str(&format!(
-                "/* docs/adr/0111, D2: `{event}`, which a row of a link this machine imports\n   \
-raises, processed now with `payload`, its record, lent for this call alone\n   \
-(docs/adr/0124, D2), as the link's `_receive_` makes it. */\n{}",
+                "/* docs/adr/0111, D2: `{event}`, which {raised}, processed now with `payload`, its \
+record, lent for this call alone\n   \
+(docs/adr/0124, D2), as the link's `{made_by}` makes it. */\n{}",
                 lend.def(&format!(
                     "SCE_SM_FN static bool {}",
                     c11_row_lend(&sm, event)
@@ -9348,7 +9360,7 @@ pub fn c11_data_slot(
             C11DataArrival::Transition
         } else if host_results.contains(alias.as_str()) {
             C11DataArrival::HostResult
-        } else if model.is_link_row(&schema.event_name) {
+        } else if model.link_raised_by(&schema.event_name).is_some() {
             C11DataArrival::LinkRow
         } else {
             continue;

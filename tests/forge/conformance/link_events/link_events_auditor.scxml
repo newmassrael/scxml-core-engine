@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine that is told what the link it imports refused (docs/adr/0111, D2):
+  link_events_audited.scxml, as `audited`, posts each refusal as
+  audited.refused, with the record sce:std/link/refusal.scxml as the machine
+  holds it:
+
+    * `link`, the handle of the instance the frame came in on, kept in `peer`;
+    * `path`, which codec of the link refused, or that every row did, a value
+      of the link's own enum, which the text names `AuditedRefusalPath` after
+      the alias it imports the link under, each codec by the alias the link
+      imports it under;
+    * `reason`, why, a value of sce:std/link/refusal_reason.scxml, which the
+      text imports to compare it;
+    * `offset`, how many bytes of the frame were read, and `closes`, whether
+      the instance reads no more;
+    * `header`, the framer's value where the framer read it, absent where the
+      framer itself refused.
+
+  The machine counts each kind of refusal apart and keeps what the last of
+  them said.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_auditor" initial="listening">
+  <sce:import kind="link" src="link_events_audited.scxml" as="audited"/>
+  <sce:import kind="enum" src="sce:std/link/refusal_reason.scxml" as="refusal_reason"/>
+  <datamodel>
+    <data id="peer" sce:type="link:audited"/>
+    <data id="greetings" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="items" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="refusals" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="closing" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="unmatched" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="unframed" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="short_lists" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="short_greetings" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="others" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="last_msg" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="last_offset" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="listening">
+    <transition event="audited.greeting">
+      <assign location="greetings" expr="greetings + 1"/>
+    </transition>
+    <transition event="audited.item">
+      <assign location="items" expr="items + 1"/>
+    </transition>
+    <!-- A transition's _event.data is the record of the one event it is on:
+         the first transition whose condition holds takes a refusal, and the
+         framer's value is read where the condition proved it present. -->
+    <transition event="audited.refused" cond="_event.data.closes">
+      <assign location="refusals" expr="refusals + 1"/>
+      <assign location="closing" expr="closing + 1"/>
+    </transition>
+    <transition event="audited.refused"
+                cond="_event.data.path === AuditedRefusalPath.noRow &amp;&amp; _event.data.reason === refusal_reason.unmatched &amp;&amp; _event.data.header !== null">
+      <assign location="peer" expr="_event.data.link"/>
+      <assign location="refusals" expr="refusals + 1"/>
+      <assign location="unmatched" expr="unmatched + 1"/>
+      <assign location="last_msg" expr="_event.data.header.value.msg_id"/>
+      <assign location="last_offset" expr="_event.data.offset"/>
+    </transition>
+    <transition event="audited.refused"
+                cond="_event.data.path === AuditedRefusalPath.link_events_frame &amp;&amp; _event.data.header === null">
+      <assign location="refusals" expr="refusals + 1"/>
+      <assign location="unframed" expr="unframed + 1"/>
+    </transition>
+    <transition event="audited.refused"
+                cond="_event.data.path === AuditedRefusalPath.link_events_batch &amp;&amp; _event.data.reason === refusal_reason.needMoreBytes">
+      <assign location="refusals" expr="refusals + 1"/>
+      <assign location="short_lists" expr="short_lists + 1"/>
+    </transition>
+    <transition event="audited.refused"
+                cond="_event.data.path === AuditedRefusalPath.link_events_greeting &amp;&amp; _event.data.header !== null">
+      <assign location="refusals" expr="refusals + 1"/>
+      <assign location="short_greetings" expr="short_greetings + 1"/>
+      <assign location="last_msg" expr="_event.data.header.value.msg_id"/>
+    </transition>
+    <transition event="audited.refused">
+      <assign location="refusals" expr="refusals + 1"/>
+      <assign location="others" expr="others + 1"/>
+    </transition>
+    <transition event="stop" target="stopped"/>
+  </state>
+  <final id="stopped"/>
+</scxml>

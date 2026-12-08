@@ -648,8 +648,10 @@ fn main() {
     // `link_events_stream`, `link_events_counted`, `link_events_header` and
     // `link_events_judged` read a stream by the length their framer's header
     // states (docs/adr/0111, amendment of 2026-12-07), one for each way a header
-    // can or cannot lose where frames start. The documents are shared with the
-    // C11 arm, in `tests/forge/conformance/link_events/`.
+    // can or cannot lose where frames start. `link_events_audited` names the
+    // event its refusals are posted as, which the machine of Step 16 takes. The
+    // documents are shared with the C11 arm, in
+    // `tests/forge/conformance/link_events/`.
     let link_fixtures = Path::new(&manifest_dir)
         .join("../../../tests/forge/conformance/link_events")
         .canonicalize()
@@ -667,6 +669,7 @@ fn main() {
             "link_events_batch",
             "link_events_greeting",
             "link_events_session",
+            "link_events_audited",
             "link_events_note",
             "link_events_noted",
             "stream_header_frame",
@@ -775,6 +778,20 @@ fn main() {
     // in; `forge_link_events.rs` holds what it keeps of them past the slot.
     generate_statechart_module(
         "link_events_notes",
+        &link_fixtures,
+        &rust_templates,
+        &out_dir,
+    );
+
+    // Step 16: a machine that is told what its link refused (docs/adr/0111,
+    // D2, as amended 2026-12-08). `link_events_auditor` imports the link
+    // `link_events_audited` of Step 9, which names the event its refusals are
+    // posted as, and `forge_link_events.rs` hands it each refusal of the
+    // link's pump through its coupling: where the frame was refused and why,
+    // each a value of the machine's own enum, and the framer's value where
+    // the framer read it.
+    generate_statechart_module(
+        "link_events_auditor",
         &link_fixtures,
         &rust_templates,
         &out_dir,

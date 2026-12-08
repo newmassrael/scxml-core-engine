@@ -497,6 +497,57 @@ impl {{ machine_name }}Payload {
 {% endfor %}
         }{{ ")" if kind.fallible else "" }}
     }
+{% if kind.refusal %}
+{% set refusal = kind.refusal %}
+
+    /// The event the refusals of the link `{{ kind.alias }}` are posted as, with its
+    /// data, made of what a pump of an instance of the link hands its refusal
+    /// callback: where the frame, or a value of it, was refused and why, each
+    /// a value of this machine's enum for it, how many of its bytes were read,
+    /// whether the instance closes, and `link`, the handle of the instance the
+    /// frame came in on (docs/adr/0111, D2).
+{% if refusal.fallible %}
+    /// None where a text or a byte string of the framer's value does not fit
+    /// the record the event carries.
+{% endif %}
+    fn refusal_of_{{ kind.method }}(
+        link: ::sce_rust_runtime::portable::SlotIndex,
+        refusal: &{{ refusal.refusal }}<'_>,
+    ) -> {% if refusal.fallible %}::core::option::Option<({{ machine_name }}Event, Self)>{% else %}({{ machine_name }}Event, Self){% endif %} {
+        let path = match &refusal.path {
+{% for arm in refusal.paths %}
+            {{ arm.from }} => {{ arm.to }},
+{% endfor %}
+        };
+        let reason = match &refusal.reason {
+{% for arm in refusal.reasons %}
+            {{ arm.from }} => {{ arm.to }},
+{% endfor %}
+            {# The runtime's refusals are an open set: one outside the
+               vocabulary a decode answers is the enum's `other`. #}
+            {{ refusal.codec }}(error) => match error {
+{% for arm in refusal.failures %}
+                {{ arm.from }} => {{ arm.to }},
+{% endfor %}
+                _ => {{ refusal.other }},
+            },
+        };
+        {{ "::core::option::Option::Some(" if refusal.fallible else "" }}(
+            {{ machine_name }}Event::{{ refusal.variant }},
+            Self::{{ refusal.variant }}({{ refusal.payload }} {
+                link: {{ refusal.link }},
+                path,
+                reason,
+                offset: <u32 as ::core::convert::TryFrom<usize>>::try_from(refusal.offset)
+                    .unwrap_or(u32::MAX),
+                closes: refusal.closes,
+{% if refusal.header %}
+                header: {{ refusal.header }},
+{% endif %}
+            }),
+        ){{ ")" if refusal.fallible else "" }}
+    }
+{% endif %}
 }
 {% endfor %}
 
@@ -516,6 +567,18 @@ pub trait {{ machine_name }}Receive {
         received: &{{ kind.received }},
         header: &{{ kind.framer }},
     );
+{% if kind.refusal %}
+    /// A frame, or a value of one, an instance of the link `{{ kind.alias }}`
+    /// refused, handed on by the instance's pump, processed now as the event
+    /// the link posts its refusals as. `link` is the handle of the instance;
+    /// a refusal of an instance the link's table no longer holds is
+    /// discarded. Call it from the pump's `refused`.
+    fn refused_{{ kind.method }}(
+        &mut self,
+        link: ::sce_rust_runtime::portable::SlotIndex,
+        refusal: &{{ kind.refusal.refusal }}<'_>,
+    );
+{% endif %}
 {% endfor %}
 }
 
@@ -585,6 +648,30 @@ impl{{ policy_generics_decl }} {{ machine_name }}Receive for ::sce_rust_runtime:
 {% endif %}
 {% endif %}
     }
+{% if kind.refusal %}
+
+    fn refused_{{ kind.method }}(
+        &mut self,
+        link: ::sce_rust_runtime::portable::SlotIndex,
+        refusal: &{{ kind.refusal.refusal }}<'_>,
+    ) {
+{% if kind.refusal.fallible %}
+        let ::core::option::Option::Some((event, payload)) =
+            {{ machine_name }}Payload::refusal_of_{{ kind.method }}(link, refusal)
+        else {
+            return;
+        };
+{% else %}
+        let (event, payload) = {{ machine_name }}Payload::refusal_of_{{ kind.method }}(link, refusal);
+{% endif %}
+{% if link_coupling.wire %}
+        let event_data = payload.data();
+        self.process_event_with_wire(event, event_data, &event_data.row_wire());
+{% else %}
+        self.process_event_with(event, payload.data());
+{% endif %}
+    }
+{% endif %}
 {% endfor %}
 }
 
@@ -609,6 +696,23 @@ pub trait {{ machine_name }}Post {
         received: &{{ kind.received }},
         header: &{{ kind.framer }},
     ) -> ::core::result::Result<(), ::sce_rust_runtime::InboxRefusal<()>>;
+{% if kind.refusal %}
+    /// A frame, or a value of one, an instance of the link `{{ kind.alias }}`
+    /// refused, handed on by the instance's pump, posted as the event the link
+    /// posts its refusals as. `link` is the handle of the instance; the engine
+    /// discards the event if the link's table no longer holds the instance
+    /// when it takes it.
+    ///
+    /// # Errors
+    ///
+    /// The inbox's refusal, when it did not take the post; the record it was
+    /// handed is dropped.
+    fn post_refused_{{ kind.method }}(
+        &self,
+        link: ::sce_rust_runtime::portable::SlotIndex,
+        refusal: &{{ kind.refusal.refusal }}<'_>,
+    ) -> ::core::result::Result<(), ::sce_rust_runtime::InboxRefusal<()>>;
+{% endif %}
 {% endfor %}
 }
 
@@ -637,6 +741,31 @@ impl{{ policy_generics_decl }} {{ machine_name }}Post for ::sce_rust_runtime::En
 {% endif %}
         self.post(input).map_err(|refused| refused.map(|_| ()))
     }
+{% if kind.refusal %}
+
+    fn post_refused_{{ kind.method }}(
+        &self,
+        link: ::sce_rust_runtime::portable::SlotIndex,
+        refusal: &{{ kind.refusal.refusal }}<'_>,
+    ) -> ::core::result::Result<(), ::sce_rust_runtime::InboxRefusal<()>> {
+{% if kind.refusal.fallible %}
+        let ::core::option::Option::Some((event, payload)) =
+            {{ machine_name }}Payload::refusal_of_{{ kind.method }}(link, refusal)
+        else {
+            return ::core::result::Result::Ok(());
+        };
+{% else %}
+        let (event, payload) = {{ machine_name }}Payload::refusal_of_{{ kind.method }}(link, refusal);
+{% endif %}
+{% if link_coupling.wire %}
+        let wire = payload.data().row_wire();
+        let input = ::sce_rust_runtime::InboxInput::external_typed_with_data(event, payload, &wire);
+{% else %}
+        let input = ::sce_rust_runtime::InboxInput::external_typed(event, payload);
+{% endif %}
+        self.post(input).map_err(|refused| refused.map(|_| ()))
+    }
+{% endif %}
 {% endfor %}
 }
 {% endif %}
@@ -3130,7 +3259,8 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     ) -> ::core::option::Option<(usize, ::sce_rust_runtime::portable::SlotIndex)> {
         let (kind, slot, generation) = match event_data {
 {% for kind in link_coupling.kinds %}{% for row in kind.rows %}            {{ machine_name }}EventData::{{ row.variant }}(row) => ({{ kind.index }}, row.link.slot, row.link.generation),
-{% endfor %}{% endfor %}            _ => return ::core::option::Option::None,
+{% endfor %}{% if kind.refusal %}            {{ machine_name }}EventData::{{ kind.refusal.variant }}(row) => ({{ kind.index }}, row.link.slot, row.link.generation),
+{% endif %}{% endfor %}            _ => return ::core::option::Option::None,
         };
         ::core::option::Option::Some((
             kind,

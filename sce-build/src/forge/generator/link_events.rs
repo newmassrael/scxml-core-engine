@@ -24,6 +24,7 @@ use crate::filters;
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::expr::{self, ExprTarget};
 use crate::forge::expression_site::ExpressionSite;
+use crate::forge::link_rows::{RefusalCodecs, NO_ROW_PATH};
 use crate::forge::model::{LinkModel, SceType};
 use crate::forge::types::InferredType;
 use crate::generator::Language;
@@ -110,10 +111,6 @@ pub(super) struct LinkRefusalPath {
     /// The C11 enumerator's suffix (`LINK_EVENTS_GREETING`).
     constant: String,
 }
-
-/// The spelling the template gives a frame no row's `when` holds for, which no
-/// codec's path may take.
-const NO_ROW_PATH: &str = "NoRow";
 
 impl LinkRefusalPath {
     fn of(alias: &str) -> Self {
@@ -349,6 +346,7 @@ pub(super) fn resolve(
     // docs/adr/0111, D2: each codec that can refuse a frame or a value is a
     // place a refusal names, the framer first.
     let framer_path = LinkRefusalPath::of(&framer.alias);
+    let mut refusal_codecs = RefusalCodecs::of_framer(&framer.alias);
     let mut row_paths: Vec<LinkRefusalPath> = Vec::new();
     for row in &m.inbound {
         let name = names.name(&row.event, Side::Inbound)?;
@@ -409,7 +407,7 @@ pub(super) fn resolve(
                 );
             }
             let path = LinkRefusalPath::of(&codec.alias);
-            if path != framer_path && !row_paths.contains(&path) {
+            if refusal_codecs.name(&codec.alias) {
                 if let Some(other) = std::iter::once(&framer_path)
                     .chain(&row_paths)
                     .find(|given| given.variant == path.variant || given.constant == path.constant)

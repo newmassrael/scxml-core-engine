@@ -1430,3 +1430,50 @@ can give its slot back. It is written without one, and the decisions are recorde
   record always fits it.
 - **What remains**, before the rest of step 5's order: the refusal record crossing into the machine as
   `sce:std/link/refusal.scxml`, with the link's own path enum and its framer's view as `header`.
+
+## Amendment, 2026-12-08: a refusal crosses into the machine
+
+A link that names the event its refusals are posted as (`<sce:refused event="E"/>`, D2) now posts them into the
+machine that imports it, in Rust. Writing it decided what D2 and the amendment of the pump's refusal left open. Each
+decision is recorded here.
+
+- **`E` is an event of the machine, raised by its link's coupling.** It is typed as a row's event is: no host injects
+  it, no other producer posts it, and its record carries the handle of the instance as `link`, which the engine holds
+  to the link's table where it takes the event. D2's `_event.origin` is that field, as it is for a row.
+- **The standard record holds what every link's refusal says alike.** `sce:std/link/refusal.scxml` declares `reason`,
+  `offset` (a `uint32`, the bytes of the frame read) and `closes`. The machine holds it with what the link itself
+  adds: `link` and `path` before its fields, and `header` after them. `dropped` is not carried, as the pump's
+  refusal carries none.
+- **`path` is an enum of the link's own, and no document.** Its variants are the codecs the link's refusals name, each
+  by the alias the link imports it under (the framer first, then each codec a row decodes by, in the order the rows
+  first name them), and `noRow` last, numbered from 0: the values the C11 link gives its own path. One list
+  (`RefusalCodecs`) orders both. The machine holds the enum under `<Link>RefusalPath`, `<Link>` the alias it imports
+  the link under, so its text writes `SessionRefusalPath.noRow` as it writes a variant of an enum it imports. A path
+  has the values the pump's has: one for each codec, and none yet for an entry within a codec.
+- **`reason` is one standard enum for every link.** `sce:std/link/refusal_reason.scxml` holds the link's own two
+  reasons (`oversize`, `unmatched`), then each failure a decode answers, under the name the vocabulary of ADR 0099
+  gives it and in its order, then `other`. One field says why, whichever of the link or a codec refused, so a guard
+  compares one value. The Rust runtime's refusals are an open set (an encode's, a chain hook's), and one outside the
+  decode vocabulary is `other`. A test holds the enum to the vocabulary, so a failure added to one is added to both.
+- **`header` is optional, and absent where the framer says no field.** It holds the framer's record view where the
+  framer read the frame and nothing where the framer itself refused. A link whose framer says no field has no
+  `header`, as a row of such a link has none.
+- **The record is imported only where a link posts its refusals.** A document that imports a link whose
+  `<sce:refused>` is declared imports `sce:std/link/refusal.scxml` whether its text does or not; one whose links
+  declare none imports nothing more, and its machine is the one it was. The link's own document is what names the
+  record in a run's closure, so a run that generates the machine reaches the record through its link.
+- **The Rust coupling has two more methods for such a link.** `refused_<link>(link, refusal)` on the engine, which
+  processes the event within the call, and `post_refused_<link>(link, refusal)` on the inbox, beside
+  `receive_<link>` and `post_<link>`. Both make the record of the link's `<Link>Refusal`: each path and reason
+  matched to the machine's value for it, `offset` held to a `uint32`, and `header` made of the framer's value as a
+  row's is. The record holds no text of the slot, so it is lent by reference under the drive as an owned record is.
+- **A host that drives the engine from both of the pump's callbacks shares it between them.** The pump takes `inject`
+  and `refused` apart, and each needs the engine under the drive. The generated link is not changed for this: the
+  host holds the engine where both reach it (a `RefCell` on one thread), as the conformance test does.
+- **What is refused.** At the import: a refused event another link's table or a host handle's end posts, a
+  `<Link>RefusalPath` the document already imports something under, a codec the link imports as `noRow`, and more
+  than 255 codecs, since a path is a `uint8`. Where the coupling is written: a link imported as `refused_<link>`
+  beside the link whose refusals `post_refused_<link>` posts.
+- **What remains**: the C11 coupling of a refusal, which a C11 machine of such a link is refused by name until it is
+  written. Then the rest of step 5's order: the refusal latch, the inbox's backpressure policies, the send, the
+  listeners, and the machine talking to itself over a loopback link.
