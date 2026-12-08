@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The header of a frame of a byte-stream protocol, alone (docs/adr/0111,
+  amendment of 2026-12-09): stream_header_frame.scxml's eight bytes without
+  the payload behind them. A link that frames by it reads the payload by the
+  length the header states, and each of its rows reads that payload by a
+  codec of its own or carries the header's four numbers.
+
+    byte 0     version
+    byte 1     inverse_version   (bitwise inverse of version)
+    byte 2..3  payload_type
+    byte 4..7  payload_length    (bytes after the header)
+
+  The decode refuses no value: the receiving machine judges the version and
+  the type. Every field is a number, so the view a row's record holds of the
+  header is plain data.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="link_events_carried_head">
+  <datamodel>
+    <sce:field id="version" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="inverse_version" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+    <sce:field id="payload_type" sce:type="uint16" sce:byte="2" sce:bit-size="16"/>
+    <sce:field id="payload_length" sce:type="uint32" sce:byte="4" sce:bit-size="32"/>
+  </datamodel>
+</scxml>

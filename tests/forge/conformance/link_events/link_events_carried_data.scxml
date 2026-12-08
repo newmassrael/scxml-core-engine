@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The payload of a type-4 frame behind link_events_carried_head.scxml: a
+  source and a target address and the user data after them, at most 262140
+  bytes. The user data is the last field and takes the bytes that are left. A
+  record that owned it would hold that bound in every queue entry; a row that
+  decodes it hands on a view of the frame.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="link_events_carried_data">
+  <datamodel>
+    <sce:field id="source" sce:type="uint16" sce:byte="0" sce:bit-size="16"/>
+    <sce:field id="target" sce:type="uint16" sce:byte="2" sce:bit-size="16"/>
+    <sce:field id="user_data" sce:type="bytes" sce:byte="4" sce:bit-size="tail" sce:max-size="262140"/>
+  </datamodel>
+</scxml>

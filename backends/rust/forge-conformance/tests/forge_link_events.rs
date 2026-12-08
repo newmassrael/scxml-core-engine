@@ -191,20 +191,39 @@ mod link_modules {
     pub mod link_events_gathered_notes {
         include!(concat!(env!("OUT_DIR"), "/link_events_gathered_notes.rs"));
     }
+    #[allow(clippy::all, unused_imports, dead_code)]
+    pub mod link_events_carried_head {
+        include!(concat!(env!("OUT_DIR"), "/link_events_carried_head.rs"));
+    }
+    #[allow(clippy::all, unused_imports, dead_code)]
+    pub mod link_events_carried_can {
+        include!(concat!(env!("OUT_DIR"), "/link_events_carried_can.rs"));
+    }
+    #[allow(clippy::all, unused_imports, dead_code)]
+    pub mod link_events_carried_data {
+        include!(concat!(env!("OUT_DIR"), "/link_events_carried_data.rs"));
+    }
+    #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+    pub mod link_events_carried {
+        include!(concat!(env!("OUT_DIR"), "/link_events_carried.rs"));
+    }
 }
 
-// The statecharts of Steps 12, 14 to 17 and 21, each written as the
+// The statecharts of Steps 12, 14 to 17, 22 and 23, each written as the
 // module `<name>_sm` so its inner attributes open a module body.
 #[allow(clippy::all, unused_imports, unused_variables, dead_code)]
 mod machine_modules {
     // The links `link_events_sessions`, `link_events_notes`,
     // `link_events_relay`, `link_events_teller`, `link_events_auditor`,
-    // `link_events_signalled` and `link_events_keeper` import, their framer,
-    // and the receive pool the last is posted the slots of, which the coupling
-    // each writes names as its siblings (`super::<document>`).
+    // `link_events_signalled`, `link_events_keeper` and `link_events_carrier`
+    // import, their framers and codecs, and the receive pool the last two are
+    // posted the slots of, which the coupling each writes names as its
+    // siblings (`super::<document>`).
     use super::link_modules::{
-        link_events_audited, link_events_frame, link_events_gathered_notes, link_events_noted,
-        link_events_rx_pool, link_events_session, link_events_signalling,
+        link_events_audited, link_events_carried, link_events_carried_can,
+        link_events_carried_data, link_events_carried_head, link_events_frame,
+        link_events_gathered_notes, link_events_noted, link_events_rx_pool, link_events_session,
+        link_events_signalling,
     };
 
     include!(concat!(
@@ -221,6 +240,7 @@ mod machine_modules {
         "/link_events_signalled_machine.rs"
     ));
     include!(concat!(env!("OUT_DIR"), "/link_events_keeper_machine.rs"));
+    include!(concat!(env!("OUT_DIR"), "/link_events_carrier_machine.rs"));
 }
 
 use std::cell::RefCell;
@@ -238,6 +258,10 @@ use link_modules::link_events_batching::{
     event_name, LinkEventsBatchingLend, LinkEventsBatchingOutbound,
 };
 use link_modules::link_events_blocking::{LinkEventsBlocking, LinkEventsBlockingReceived};
+use link_modules::link_events_carried::{
+    LinkEventsCarried, LinkEventsCarriedRefusalPath, LinkEventsCarriedRefusalReason,
+};
+use link_modules::link_events_carried_head::LinkEventsCarriedHead;
 use link_modules::link_events_counted::{
     LinkEventsCounted, LinkEventsCountedReceived, LinkEventsCountedRefusalPath,
     LinkEventsCountedRefusalReason,
@@ -279,6 +303,10 @@ use link_modules::link_events_tx_pool::{LinkEventsTxPool, SlotIndex, SLOT_COUNT}
 use machine_modules::link_events_auditor_sm::{
     LinkEventsAuditorLinkAudited, LinkEventsAuditorPolicy, LinkEventsAuditorPost,
     LinkEventsAuditorReceive,
+};
+use machine_modules::link_events_carrier_sm::{
+    LinkEventsCarrierActions, LinkEventsCarrierLinkCarried, LinkEventsCarrierPolicy,
+    LinkEventsCarrierPost, LinkEventsCarrierReceive,
 };
 use machine_modules::link_events_keeper_sm::{
     LinkEventsKeeperLinkKept, LinkEventsKeeperPolicy, LinkEventsKeeperPost,
@@ -322,7 +350,7 @@ use sce_rust_runtime::host_handle::{
 use sce_rust_runtime::link_table::{LinkInstance, Opened as InstanceOpened};
 use sce_rust_runtime::saved_state::PersistentPolicy;
 use sce_rust_runtime::trace_port::{RunTrace, Tracing};
-use sce_rust_runtime::{Engine, EngineInbox, FramePostRefusal, SceClock};
+use sce_rust_runtime::{ActionRealization, Engine, EngineInbox, FramePostRefusal, SceClock};
 
 /// The wire a [`Loopback`] world stands on: the frames waiting to be read,
 /// every frame sent, and the deadline of the last tick; and, when no peer
@@ -2885,6 +2913,269 @@ fn a_posted_note_the_engine_never_reads_returns_its_slot_where_its_entry_ends() 
         "the inbox dropped with its engine drops its entries, and their holds"
     );
     assert_eq!(pool.ownership_violations(), 0);
+}
+
+/// An instance of `link_events_carried` as its host opens it: a stream whose
+/// slots are the receive pool's.
+const CARRIED: InstanceOpened = InstanceOpened {
+    slot_length: 4128,
+    frame_limit: 4128,
+    streamed: true,
+    reliable: true,
+};
+
+/// What the host of `link_events_carrier` was handed with one payload: the
+/// numbers before it, the bytes, where they lay, and how many slots of the
+/// receive pool were free meanwhile.
+#[derive(Debug, PartialEq)]
+struct Handed {
+    first: u16,
+    second: u16,
+    bytes: Vec<u8>,
+    at: usize,
+    free: usize,
+}
+
+/// The host of `link_events_carrier`: it performs the machine's two duties,
+/// and keeps what each call handed it.
+struct Carrying {
+    pool: &'static LinkEventsRxPool,
+    can: Vec<Handed>,
+    data: Vec<Handed>,
+}
+
+impl Carrying {
+    fn handed(&self, first: u16, second: u16, bytes: &[u8]) -> Handed {
+        Handed {
+            first,
+            second,
+            bytes: bytes.to_vec(),
+            at: bytes.as_ptr() as usize,
+            free: self.pool.free_count(),
+        }
+    }
+}
+
+impl LinkEventsCarrierActions for Carrying {
+    const REALIZATION: ActionRealization = ActionRealization::Performs;
+
+    fn forward(&mut self, source: u16, target: u16, payload: &[u8]) {
+        let handed = self.handed(source, target, payload);
+        self.data.push(handed);
+    }
+
+    fn put_can(&mut self, can_id: u16, frame: &[u8]) {
+        let handed = self.handed(can_id, 0, frame);
+        self.can.push(handed);
+    }
+}
+
+/// The machine `link_events_carrier` over a host that performs its duties and
+/// reads `pool`, started, with the handle of an instance of the link it
+/// imports, which its host opened.
+fn carrier_with_an_instance(
+    pool: &'static LinkEventsRxPool,
+) -> (Engine<LinkEventsCarrierPolicy<Carrying>>, SlotIndex) {
+    let mut engine = Engine::new(LinkEventsCarrierPolicy::new(Carrying {
+        pool,
+        can: Vec::new(),
+        data: Vec::new(),
+    }));
+    engine.set_clock(SceClock::Manual(0));
+    let Ok(()) = engine.initialize();
+    let Ok(handle) =
+        engine.open_link::<LinkEventsCarrierLinkCarried<Carrying>>(LinkInstance::new(CARRIED))
+    else {
+        panic!("the table holds a first instance");
+    };
+    (engine, handle)
+}
+
+/// The stream a peer sends: a frame that is alive, one that asks with three
+/// bytes no row reads, a short frame of another bus, user data, a frame whose
+/// header states more than a slot of the pool holds, and user data again.
+fn carried_stream() -> Vec<u8> {
+    [
+        header_frame(1, &[]),
+        header_frame(2, &[9, 9, 9]),
+        header_frame(3, &[0x07, 0xE0, 0x02, 0x10, 0x01]),
+        header_frame(4, &[0x0E, 0x80, 0x07, 0xE0, 0x3E, 0x00]),
+        header_frame(4, &[0x55; 5000]),
+        header_frame(4, &[0x0E, 0x81, 0x07, 0xE1, 0x10, 0x03, 0xAA]),
+    ]
+    .concat()
+}
+
+/// Where the payload of the frame in the slot `index` names lies: past the
+/// eight bytes of the header, which the frame starts with.
+fn payload_at(pool: &LinkEventsRxPool, index: SlotIndex) -> usize {
+    pool.lent(index).expect("the slot is lent").ptr as usize + 8
+}
+
+/// docs/adr/0111, D2 and D4, as amended 2026-12-09, with docs/adr/0124,
+/// amendment of 2026-12-08: a stream link that frames by a header of four
+/// numbers alone, whose rows are told apart by its payload type, two of which
+/// carry the header alone and two of which read the payload by a codec that
+/// ends in a byte string, one bounded at 262140 bytes. Posted from a pump over
+/// the shared receive pool, each payload reaches the host's duty as the bytes
+/// the world wrote in the slot, with no byte copied: the record queued for the
+/// machine views them, and holds the slot until the machine is done with the
+/// event, which is when it takes the next. A row that carries the header alone
+/// is posted as the numbers it owns and holds nothing. A frame whose header
+/// states a length past a slot is refused as oversize with the framer's value
+/// of its header and read past, and the frames behind it are read as any
+/// other.
+///
+/// Red if a duty is handed a copy of a payload, if an event's slot returns
+/// before the duty read it or stays held after the machine took the next
+/// event, if a row with no byte string takes a hold, or if the oversize frame
+/// loses the stream.
+#[test]
+fn a_posted_payload_reaches_the_host_s_duty_in_the_slot_the_wire_wrote_it_in() {
+    let pool = receive_pool();
+    let (mut engine, handle) = carrier_with_an_instance(pool);
+    let inbox = engine.inbox();
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    wire.borrow_mut().pending.push_back(carried_stream());
+    let mut link = LinkEventsCarried::new(filling(&wire, false));
+
+    // Where each posted frame's payload lies, and what the pump refused.
+    let slots = RefCell::new(Vec::new());
+    let refused = RefCell::new(Vec::new());
+    let count = link.pump_over(
+        pool,
+        0,
+        |index, received, header: &LinkEventsCarriedHead| {
+            slots
+                .borrow_mut()
+                .push((header.payload_type, payload_at(pool, index)));
+            inbox
+                .post_carried(handle, pool, index, received, header)
+                .expect("the engine is there, and the payload lies in the slot the index names");
+        },
+        |refusal| {
+            refused.borrow_mut().push((
+                refusal.path,
+                refusal.reason,
+                refusal.header.map(|header| header.payload_length),
+            ))
+        },
+    );
+
+    assert_eq!(count, 5, "five frames a row holds for");
+    assert_eq!(
+        refused.into_inner(),
+        [(
+            LinkEventsCarriedRefusalPath::LinkEventsCarriedHead,
+            LinkEventsCarriedRefusalReason::Oversize,
+            Some(5000),
+        )],
+        "the frame past a slot is refused with the header that stated it, and the stream \
+         goes on"
+    );
+    assert!(!link.is_starved());
+    assert!(
+        wire.borrow().pending.is_empty(),
+        "the stream is read to its end"
+    );
+    let slots = slots.into_inner();
+    assert_eq!(
+        slots.iter().map(|(ty, _)| *ty).collect::<Vec<_>>(),
+        [1, 2, 3, 4, 4]
+    );
+    assert_eq!(
+        pool.free_count(),
+        1,
+        "the three events with a payload hold their slots; the two with none hold nothing"
+    );
+
+    engine.step();
+    let policy = engine.policy();
+    assert_eq!((policy.alive(), policy.asked(), policy.stated()), (1, 1, 3));
+    let host = policy.actions();
+    assert_eq!(
+        host.can,
+        [Handed {
+            first: 0x07E0,
+            second: 0,
+            bytes: vec![0x02, 0x10, 0x01],
+            at: slots[2].1 + 2,
+            free: 1,
+        }],
+        "the short frame, read where it lies behind its identifier, while every payload \
+         still queued holds its slot"
+    );
+    assert_eq!(
+        host.data,
+        [
+            Handed {
+                first: 0x0E80,
+                second: 0x07E0,
+                bytes: vec![0x3E, 0x00],
+                at: slots[3].1 + 4,
+                free: 2,
+            },
+            Handed {
+                first: 0x0E81,
+                second: 0x07E1,
+                bytes: vec![0x10, 0x03, 0xAA],
+                at: slots[4].1 + 4,
+                free: 3,
+            },
+        ],
+        "each user data read in its slot, the slot of the event before it the pool's \
+         again by then"
+    );
+    assert_eq!(engine.discarded_external_events(), 0);
+    assert_eq!(pool.free_count(), 4, "every slot is back with the pool");
+    assert_eq!(pool.ownership_violations(), 0);
+}
+
+/// docs/adr/0124, as amended 2026-12-07, with docs/adr/0111, D4: under the
+/// drive the same machine is lent each payload for the pump's call, in the
+/// slot the delivery holds, and takes no hold of its own. Red if the drive
+/// copies a payload, or holds a slot past the call.
+#[test]
+fn a_driven_payload_reaches_the_host_s_duty_in_the_slot_the_delivery_holds() {
+    let pool = receive_pool();
+    let (mut engine, handle) = carrier_with_an_instance(pool);
+    let wire = Rc::new(RefCell::new(Wire::default()));
+    wire.borrow_mut().pending.push_back(carried_stream());
+    let mut link = LinkEventsCarried::new(filling(&wire, false));
+
+    let slots = RefCell::new(Vec::new());
+    let count = link.pump_over(
+        pool,
+        0,
+        |index, received, header: &LinkEventsCarriedHead| {
+            slots.borrow_mut().push(payload_at(pool, index));
+            engine.receive_carried(handle, received, header);
+        },
+        |_| {},
+    );
+
+    assert_eq!(count, 5);
+    let slots = slots.into_inner();
+    let policy = engine.policy();
+    assert_eq!((policy.alive(), policy.asked(), policy.stated()), (1, 1, 3));
+    let host = policy.actions();
+    assert_eq!(
+        host.can
+            .iter()
+            .map(|handed| (handed.at, handed.free, handed.bytes.as_slice()))
+            .collect::<Vec<_>>(),
+        [(slots[2] + 2, 3, &[0x02, 0x10, 0x01][..])],
+        "the short frame in the one slot the delivery holds"
+    );
+    assert_eq!(
+        host.data
+            .iter()
+            .map(|handed| (handed.at, handed.free, handed.bytes.len()))
+            .collect::<Vec<_>>(),
+        [(slots[3] + 4, 3, 2), (slots[4] + 4, 3, 3)],
+        "each user data in the one slot the delivery holds"
+    );
+    assert_eq!(pool.free_count(), 4, "no slot is held past the pump's call");
 }
 
 /// An instance of `link_events_audited` as its host opens it: a datagram link.

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The payload of a type-3 frame behind link_events_carried_head.scxml: the
+  identifier of a short frame of another bus and the frame after it, at most
+  64 bytes. The frame is the last field and takes the bytes that are left.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="link_events_carried_can">
+  <datamodel>
+    <sce:field id="can_id" sce:type="uint16" sce:byte="0" sce:bit-size="16"/>
+    <sce:field id="frame" sce:type="bytes" sce:byte="2" sce:bit-size="tail" sce:max-size="64"/>
+  </datamodel>
+</scxml>

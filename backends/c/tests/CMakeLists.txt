@@ -4973,6 +4973,65 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0111, D2 and D4, amendments of 2026-12-08, with docs/adr/0124,
+    # amendment of 2026-12-08: a machine whose duties are lent the byte strings
+    # its posted events view in the slot of the receive pool their frame is in.
+    # The link link_events_carried frames by a header of four numbers alone and
+    # receives into link_events_rx_pool; two of its rows decode a payload that
+    # ends in a byte string, one bounded at 262140 bytes, which no entry of the
+    # inbox copies. The documents are shared with the Rust arm
+    # (backends/rust/forge-conformance/tests/forge_link_events.rs). The link, its
+    # codecs and its pool are generated as one set into a directory of their
+    # own, as the links whose rows a machine receives are.
+    sce_generate_static_integration_c_test(link_events_carrier "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${_ROW_LINKS_FIXTURES}/link_events_carrier.scxml"
+        STAGE_ALSO link_events_carried.scxml link_events_carried_head.scxml link_events_carried_can.scxml
+                   link_events_carried_data.scxml link_events_rx_pool.scxml
+    )
+    set(_CARRIED_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_carried_links")
+    file(MAKE_DIRECTORY "${_CARRIED_LINKS_DIR}")
+    set(_CARRIED_LINKS_DOCUMENTS "")
+    foreach(_document link_events_carried_head link_events_carried_can link_events_carried_data link_events_rx_pool
+                      link_events_carried)
+        list(APPEND _CARRIED_LINKS_DOCUMENTS "${_ROW_LINKS_FIXTURES}/${_document}.scxml")
+    endforeach()
+    sce_codegen_generation(_CARRIED_LINKS
+        DOCUMENTS ${_CARRIED_LINKS_DOCUMENTS}
+        OUTPUT_DIR "${_CARRIED_LINKS_DIR}"
+        LANGUAGE c11
+        COMMENT "Generating the C11 link whose byte strings a machine's duties are lent, with its codecs")
+    add_executable(sce_c_integration_a_posted_payload_reaches_the_host_s_duty_in_its_slot
+        integration/test_a_posted_payload_reaches_the_host_s_duty_in_its_slot.c
+        ${INTEGRATION_C_TEST_link_events_carrier_SOURCES}
+        ${_CARRIED_LINKS_SOURCES}
+        ${_CARRIED_LINKS_HEADERS}
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/tests/conformance/sce_atomic_host.c"
+    )
+    # No script engine: the link excludes `lua` and `dom`, so the configure
+    # refuses the target the day the generator states either.
+    sce_c_link_runtime(sce_c_integration_a_posted_payload_reaches_the_host_s_duty_in_its_slot EXCLUDES lua dom)
+    target_include_directories(sce_c_integration_a_posted_payload_reaches_the_host_s_duty_in_its_slot PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${_CARRIED_LINKS_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    target_compile_definitions(sce_c_integration_a_posted_payload_reaches_the_host_s_duty_in_its_slot PRIVATE
+        SCE_MAX_INBOX=8
+        SCE_INBOX_ATOMIC_RMW_WIDTH=64
+    )
+    set_target_properties(sce_c_integration_a_posted_payload_reaches_the_host_s_duty_in_its_slot PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_posted_payload_reaches_the_host_s_duty_in_its_slot
+        COMMAND sce_c_integration_a_posted_payload_reaches_the_host_s_duty_in_its_slot
+    )
+    set_tests_properties(c11_integration_a_posted_payload_reaches_the_host_s_duty_in_its_slot PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # docs/adr/0111, D2, as amended 2026-12-08: a machine that is told what the
     # link it imports refused, under the drive (`_refused_<link>`) and off it
     # (`_post_refused_<link>`), so the deployment declares an inbox
