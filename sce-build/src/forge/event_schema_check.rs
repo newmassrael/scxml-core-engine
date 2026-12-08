@@ -333,9 +333,11 @@ impl ComposedLowering {
     /// that hold a list as the array of their plain objects (D13 item 1), and
     /// a record that holds a map as the plain object whose field is the array
     /// of the map's entries, written through its place as a nested map is
-    /// (D13 item 2). It walks no map in the order of a comparison its type
-    /// names yet (docs/adr/0207, D8).
-    /// Pinned beside that spelling (`composed_lowering/ecmascript.rs`).
+    /// (D13 item 2). A map whose type names the comparison its keys are walked
+    /// in is the same array kept in that order, a put of an absent key placed
+    /// by the library's binary search under the comparison's function
+    /// (docs/adr/0207, D5 and "Order of work", step 3). Pinned beside that
+    /// spelling (`composed_lowering/ecmascript.rs`).
     pub const ECMASCRIPT: Self = Self {
         name: "ecmascript",
         reads: true,
@@ -345,7 +347,7 @@ impl ComposedLowering {
         sends: true,
         maps: true,
         map_values: true,
-        map_orders: false,
+        map_orders: true,
         text_lists: true,
         record_lists: true,
         record_maps: true,
@@ -3460,9 +3462,10 @@ mod tests {
 
     /// docs/adr/0207, D8: a map or a set walked in the order of the
     /// comparison its type names, itself or held at a key of a map, passes
-    /// the gate every route asks, the checker's before any lowering's, and is
-    /// refused by name, naming that record, by every lowering that holds a map
-    /// and walks none in such an order: no lowering's row holds one yet.
+    /// the gate every route asks, the checker's before any lowering's, is
+    /// held by each lowering whose row walks one, the Interpreter's the first
+    /// ("Order of work", step 3), and is refused by name, naming that record,
+    /// by every lowering that holds a map and walks none in such an order.
     #[test]
     fn an_ordered_map_passes_the_gate_and_is_refused_by_each_lowering_that_walks_none() {
         use crate::generator::Language;
@@ -3486,13 +3489,16 @@ mod tests {
             let lowerings = std::iter::once(ComposedLowering::ECMASCRIPT)
                 .chain(Language::ALL.iter().map(|l| ComposedLowering::of(*l)));
             for lowering in lowerings.filter(|lowering| lowering.maps) {
-                assert!(
-                    !lowering.map_orders,
-                    "{} walks a map in an order before its step",
-                    lowering.name
-                );
+                if lowering.map_orders {
+                    assert!(
+                        first_unlowered_composed_use(&model, lowering).is_none(),
+                        "{} walks {written} in its order",
+                        lowering.name
+                    );
+                    continue;
+                }
                 let (refusal, _) = first_unlowered_composed_use(&model, lowering)
-                    .unwrap_or_else(|| panic!("{} walks {written} in its order", lowering.name));
+                    .unwrap_or_else(|| panic!("{} walks no {written} in its order", lowering.name));
                 assert!(
                     refusal.contains("<data id=\"offered\">")
                         && refusal.contains("order:ProtocolBefore")
@@ -3504,6 +3510,16 @@ mod tests {
                 );
             }
         }
+        // The Interpreter walks one, and a lowering that holds no map refuses
+        // the map before its order.
+        assert!(ComposedLowering::ECMASCRIPT.map_orders);
+        assert!(
+            Language::ALL
+                .iter()
+                .map(|language| ComposedLowering::of(*language))
+                .all(|lowering| lowering.maps || !lowering.map_orders),
+            "a lowering that holds no map walks none in an order"
+        );
         // The same map in put order is held by each lowering that holds a map.
         model.variables[0].value_type =
             crate::forge::model::AlgorithmValueType::read("set<uint16>[16]").ok();

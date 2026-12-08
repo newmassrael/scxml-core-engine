@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The comparison a set's type names as its order (docs/adr/0207, D2): whether
+  the protocol `a` is walked before the protocol `b`, which is so exactly
+  when its number is the lower one, the order a session writes the protocols
+  it offers on the wire in. It is a strict total order whose ties are equality
+  (D3). `static_map_key_order.scxml` orders the protocols it offers by it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="protocol_before"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="a" type="uint16"/>
+    <sce:param name="b" type="uint16"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="a &lt; b"/>
+  </sce:body>
+</scxml>

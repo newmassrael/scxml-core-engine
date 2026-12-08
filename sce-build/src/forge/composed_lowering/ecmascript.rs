@@ -543,7 +543,9 @@ mod tests {
     /// (docs/adr/0092, section 7), named as its refusals are, a variable of a
     /// record that holds a composition, lifted whole (docs/adr/0087, Landing
     /// order item 8), a map or a set variable (docs/adr/0108, "Order of
-    /// work", step 4), and a record that holds a map (D13 item 2).
+    /// work", step 4), one walked in the order of the comparison its type
+    /// names (docs/adr/0207, "Order of work", step 3), and a record that
+    /// holds a map (docs/adr/0108, D13 item 2).
     #[test]
     fn the_interpreter_row_lowers_every_composed_position() {
         use crate::forge::event_schema_check::ComposedLowering;
@@ -558,7 +560,7 @@ mod tests {
                 sends: true,
                 maps: true,
                 map_values: true,
-                map_orders: false,
+                map_orders: true,
                 text_lists: true,
                 record_lists: true,
                 record_maps: true,

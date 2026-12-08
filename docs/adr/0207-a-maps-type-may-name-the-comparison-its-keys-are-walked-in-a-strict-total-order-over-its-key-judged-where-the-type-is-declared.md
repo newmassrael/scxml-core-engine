@@ -236,7 +236,10 @@ ordered map before any lane lowers one, as it judged a map before (ADR 0108, Ord
 3. The Interpreter: the library's put of an absent key inserts at the place the binary search finds, the descriptor
    of an ordered map names the comparison, and a restore puts each entry. The scenario `static_map_key_order.json`:
    puts out of order walked in order, a replace that keeps its place, a remove and a put again that takes its place by
-   key, a full map, and a set.
+   key, a full map, and a set. (Landed 2026-12-08. The descriptor names the comparison where it is called, in a put:
+   a read, a replace and a remove are handed the descriptor of ADR 0108 D10 and call none, D4. The Interpreter keeps
+   no saved state of a `sce-static` machine, so it restores none; the scenario holds no restore step, and the restore
+   of D4 is each generated lane's.)
 4. Rust: the runtime's map takes its order as a type parameter, the put order its default, with the sorted array of
    D5 in every storage; the machine names a unit type whose comparison calls the generated algorithm.
 5. C11: the map macros take a comparison and declare the array of positions.

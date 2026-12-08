@@ -7297,11 +7297,22 @@ declared and naming the type, the alias and what does not fit. The comparison is
 a strict total order whose ties are the key's equality (D3), and the order is
 part of the type: a map is taken whole only into a place of its own order. Every
 read and statement of a map is the same; a `<foreach>` over it walks its
-entries in its order, and `index` is the position in that order (D4). **No
-lane runs an ordered map yet** (D8): `check` judges one, and the Interpreter's
-lowering and every backend's `generate` refuse it as
-`generate/unsupported-feature`, naming the type and that record, as do an
-algorithm's slot and a generic's type argument that hold one. The order is
+entries in its order, and `index` is the position in that order (D4). A put of
+an absent key puts it at its place in the order, a key put again keeps its
+place, a remove leaves the rest in their order, and the comparison is called
+only by a put of an absent key into a map with room for it. **The Interpreter
+runs an ordered map** (D8, "Order of work", step 3): its library puts an absent
+key at the place a binary search under the comparison finds, the lowered put
+handing it the function the comparison is installed as
+(`SceStatic.mapPut(m, {key: K, order: SceStatic.algorithms.<name>}, ...)`), and
+`scenarios/static_map_key_order.json` holds it to a map walked highest key
+first and a set walked lowest first: puts out of order, a replace, a remove and
+a put again, a full map and the walk of each. `check` judges an ordered map on
+every route, and every backend's `generate` refuses it as
+`generate/unsupported-feature`, naming the type and that record, until its own
+step, as do an algorithm's slot and a generic's type argument that hold one:
+the C++ suite and the Rust scenario table list the scenario as not yet lowered,
+and the other drivers name no scenario they do not replay. The order is
 written `order:` and an alias and nothing else; any other text after a map's
 value or a set's key is refused where the type is read, as text of no type.
 `sce-build/tests/a_map_order_names_a_comparison_judged_where_the_type_is_declared.rs`

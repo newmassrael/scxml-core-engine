@@ -116,8 +116,10 @@
 //!
 //! # Maps and sets
 //!
-//! A map or a set (docs/adr/0108) is the array of its entries in the order
-//! their keys were first put, each `[key, value]` of a map and the key itself of
+//! A map or a set (docs/adr/0108) is the array of its entries in its order,
+//! the order their keys were first put or, where its type names the comparison
+//! its keys are walked in (docs/adr/0207, D1), the order of that comparison,
+//! each `[key, value]` of a map and the key itself of
 //! a set: the form its saved state writes (D8), which the Interpreter's data
 //! model carries whole as it carries a list. An object of any other kind, a
 //! JavaScript `Map` among them, crosses into the data model as plain data, its
@@ -132,6 +134,11 @@
 //! itself. A `<foreach>` over one is the Interpreter's own over the array, its
 //! item each entry, read in the body as the entry's value and key
 //! ([`JsTarget::map_entry`]), and its `sce:key` taken off ([`map_loop_edits`]).
+//! A put into a map whose type names its order hands the library the function
+//! its comparison is installed as ([`put_descriptor`]), and the library puts
+//! an absent key at the place a binary search under it finds (docs/adr/0207,
+//! D5); the array is then in the order whatever reads it, so the walk, a
+//! remove and a map taken whole are what they are for every map.
 //!
 //! An imported algorithm is lent a map whole (docs/adr/0108, D6): the array
 //! itself where it only reads it, and, where it writes it in place, a holder
@@ -480,6 +487,10 @@ pub struct JsTarget {
     /// Each imported algorithm's document name, and the symbol it is installed
     /// under.
     algorithms: BTreeMap<String, String>,
+    /// Each imported algorithm's alias, and the symbol it is installed under:
+    /// what the order of a map's type names its comparison by (docs/adr/0207,
+    /// D1), which a put into the map hands the library ([`Self::comparison`]).
+    comparisons: BTreeMap<String, String>,
     /// Each event whose schema holds a composed value, and the descriptor of
     /// its schema's record, `{record: {...}}` with its defaults, which its door
     /// reads the whole data by ([`Self::reading_composed_payloads`]).
@@ -527,9 +538,26 @@ impl JsTarget {
     fn new(algorithms: BTreeMap<String, String>) -> Self {
         Self {
             algorithms,
+            comparisons: BTreeMap::new(),
             payloads: BTreeMap::new(),
             elements: ScxmlElements::default(),
         }
+    }
+
+    /// This target, naming the comparison of a map's order by the symbol
+    /// `comparisons` gives its alias (docs/adr/0207, D1).
+    fn ordering_by(mut self, comparisons: BTreeMap<String, String>) -> Self {
+        self.comparisons = comparisons;
+        self
+    }
+
+    /// The function the algorithm imported as `alias` is installed as, which
+    /// a put into a map whose order names it hands the library; `None` for an
+    /// alias no installed algorithm goes by.
+    fn comparison(&self, alias: &str) -> Option<String> {
+        self.comparisons
+            .get(alias)
+            .map(|symbol| format!("{RUNTIME_GLOBAL}.algorithms.{symbol}"))
     }
 
     /// This target, writing each element it writes by the name `elements`
@@ -680,9 +708,47 @@ pub(crate) fn variant_list(variants: &[&str]) -> String {
 /// statechart names its types in, in which a record key's fields are read.
 /// `None` for a place that holds no map or set, and for a key the scope does
 /// not resolve.
+///
+/// It names no order: a read, a replace and a remove find their key by its
+/// text and call no comparison (docs/adr/0207, D4). A put is handed
+/// [`put_descriptor`].
 pub(crate) fn map_descriptor(
     map: &crate::forge::value_path::Place,
     base: Option<&crate::forge::value_type::TypeScope>,
+) -> Option<String> {
+    keyed_descriptor(map, base, None)
+}
+
+/// [`map_descriptor`] as a `<sce:put>` hands it to the library
+/// (docs/adr/0207, D5): for a map or a set whose type names the comparison
+/// its keys are walked in, the descriptor names the function of that
+/// comparison after the key, `order: <function>`, under which the library
+/// finds the place of an absent key by a binary search; for every other map
+/// it is [`map_descriptor`]'s. `comparison` answers the function the alias an
+/// order names is installed as. `None` where [`map_descriptor`] answers none,
+/// and for an order whose alias `comparison` does not resolve.
+pub(crate) fn put_descriptor(
+    map: &crate::forge::value_path::Place,
+    base: Option<&crate::forge::value_type::TypeScope>,
+    comparison: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let order = map
+        .ty
+        .map_order()
+        .and_then(crate::forge::value_type::MapOrder::comparison);
+    let function = match order {
+        Some(alias) => Some(comparison(alias)?),
+        None => None,
+    };
+    keyed_descriptor(map, base, function.as_deref())
+}
+
+/// The descriptor of the map or the set at `map`: its key, `set: true` for a
+/// set, and `order`, the function of its comparison, where one is handed.
+fn keyed_descriptor(
+    map: &crate::forge::value_path::Place,
+    base: Option<&crate::forge::value_type::TypeScope>,
+    order: Option<&str>,
 ) -> Option<String> {
     let key = map.map_key()?;
     let scope = match base {
@@ -690,11 +756,11 @@ pub(crate) fn map_descriptor(
         None => None,
     };
     let key = key_descriptor(&key.ty, scope)?;
-    Some(if map.is_set() {
-        format!("{{key: {key}, set: true}}")
-    } else {
-        format!("{{key: {key}}}")
-    })
+    let set = if map.is_set() { ", set: true" } else { "" };
+    let order = order
+        .map(|function| format!(", order: {function}"))
+        .unwrap_or_default();
+    Some(format!("{{key: {key}{set}{order}}}"))
 }
 
 /// The type of a key as the library's `keyText` reads it (docs/adr/0108, D1):
@@ -1450,8 +1516,16 @@ impl StaticTarget for JsTarget {
     // fails before anything is written, and so does a full inner map's put that
     // names no outcome. One that names an outcome writes what the inner map did
     // beside the variable, once every level is written.
+    //
+    // A put into a map whose type names the comparison its keys are walked in
+    // hands the library that comparison in the descriptor ([`put_descriptor`],
+    // docs/adr/0207, D5), which a remove, calling none, does not.
     fn map_write(&self, write: &MapWrite<'_>) -> Option<String> {
-        let descriptor = map_descriptor(write.place, write.types)?;
+        let descriptor = if matches!(write.op, MapOp::Put { .. }) {
+            put_descriptor(write.place, write.types, &|alias| self.comparison(alias))?
+        } else {
+            map_descriptor(write.place, write.types)?
+        };
         let (map, key) = (write.map, write.key);
         let call_on = |map: &str| match write.op {
             MapOp::Put { value } => {
@@ -2632,7 +2706,11 @@ fn lower_parsed(
         )
         .map_err(refuse)?;
     }
-    let LoweredCallees { called, installed } = lowered_algorithms(model, base_dir, label)?;
+    let LoweredCallees {
+        called,
+        aliases,
+        installed,
+    } = lowered_algorithms(model, base_dir, label)?;
     let elements = roxmltree::Document::parse(text)
         .map(|document| ScxmlElements::of(&document))
         .map_err(|e| {
@@ -2641,6 +2719,7 @@ fn lower_parsed(
             )))
         })?;
     let target = JsTarget::new(called)
+        .ordering_by(aliases)
         .writing_elements(elements)
         .reading_composed_payloads(model);
     let mut lowered = model.clone();
@@ -2829,6 +2908,10 @@ struct LoweredCallees {
     /// Each imported algorithm's document name, and the symbol it is installed
     /// under.
     called: BTreeMap<String, String>,
+    /// Each imported algorithm's alias, and the symbol it is installed under:
+    /// the comparison a map's order names is named by its alias
+    /// (docs/adr/0207, D1).
+    aliases: BTreeMap<String, String>,
     /// Every function installed: the algorithms the statechart calls and, once
     /// each, every algorithm those call. A function looks its callee up by name
     /// when it runs, so the order they are installed in does not matter.
@@ -2853,6 +2936,7 @@ fn lowered_algorithms(
     let refuse = |error: GenerateError| Located::in_file(ForgeError::from(error), label);
     let mut lowered = LoweredCallees {
         called: BTreeMap::new(),
+        aliases: BTreeMap::new(),
         installed: Vec::new(),
     };
     let Some(scope) = StaticScope::of(model) else {
@@ -2890,6 +2974,9 @@ fn lowered_algorithms(
         lowered
             .called
             .insert(callee.document_name.clone(), functions[0].symbol.clone());
+        lowered
+            .aliases
+            .insert(callee.alias.clone(), functions[0].symbol.clone());
         install(&mut lowered.installed, functions);
     }
     Ok(lowered)
@@ -4159,6 +4246,118 @@ mod tests {
                 feeds: &[],
             })
             .is_none());
+    }
+
+    /// docs/adr/0207, D4 and D5: a put into a map or a set whose type names
+    /// the comparison its keys are walked in hands the library the function
+    /// that comparison is installed as, after the key and the set's mark; a
+    /// remove and a read name none, calling none; and an order whose alias no
+    /// installed algorithm goes by is no put the target spells.
+    #[test]
+    fn a_put_into_an_ordered_map_names_its_comparison_and_a_remove_names_none() {
+        let target = JsTarget::new(BTreeMap::new()).ordering_by(BTreeMap::from([(
+            "ProtocolBefore".to_string(),
+            "protocol_before".to_string(),
+        )]));
+        let offered = place_of("set<uint16, order:ProtocolBefore>[16]");
+        let replies = place_of("map<uint16, bool, order:ProtocolBefore>[4]");
+        let write = |place: &crate::forge::value_path::Place, op: MapOp<'_>| {
+            target.map_write(&MapWrite {
+                map: "held",
+                path: &[],
+                ty: "",
+                place,
+                types: None,
+                capacity: 4,
+                key: "k",
+                op,
+                empty: false,
+                outcome: None,
+                outcome_enum: None,
+                full: "",
+                failed: "",
+                absent: "",
+                in_place: false,
+                value_ty: "",
+                feeds: &[],
+            })
+        };
+        assert_eq!(
+            write(&offered, MapOp::Put { value: None }).as_deref(),
+            Some(
+                "<assign location=\"held\" expr=\"SceStatic.mapPutOrFail(held, \
+                 {key: &apos;integer&apos;, set: true, order: \
+                 SceStatic.algorithms.protocol_before}, 4, k)\"/>"
+            )
+        );
+        assert_eq!(
+            write(&replies, MapOp::Put { value: Some("v") }).as_deref(),
+            Some(
+                "<assign location=\"held\" expr=\"SceStatic.mapPutOrFail(held, \
+                 {key: &apos;integer&apos;, order: SceStatic.algorithms.protocol_before}, 4, k, \
+                 v)\"/>"
+            )
+        );
+        assert_eq!(
+            write(&offered, MapOp::Remove).as_deref(),
+            Some(
+                "<assign location=\"held\" expr=\"SceStatic.mapRemove(held, \
+                 {key: &apos;integer&apos;, set: true}, k).map\"/>"
+            )
+        );
+        assert_eq!(
+            map_descriptor(&replies, None).as_deref(),
+            Some("{key: 'integer'}"),
+            "a read names no comparison"
+        );
+        // The put order names none in a put either.
+        assert_eq!(
+            put_descriptor(&place_of("set<uint16>[16]"), None, &|_| None).as_deref(),
+            Some("{key: 'integer', set: true}")
+        );
+        // An order no installed algorithm goes by is no put the target spells.
+        let unnamed = JsTarget::new(BTreeMap::new());
+        assert!(unnamed
+            .map_write(&MapWrite {
+                map: "held",
+                path: &[],
+                ty: "",
+                place: &offered,
+                types: None,
+                capacity: 4,
+                key: "k",
+                op: MapOp::Put { value: None },
+                empty: false,
+                outcome: None,
+                outcome_enum: None,
+                full: "",
+                failed: "",
+                absent: "",
+                in_place: false,
+                value_ty: "",
+                feeds: &[],
+            })
+            .is_none());
+    }
+
+    /// docs/adr/0207, D5: the library puts an absent key of a map whose type
+    /// names its order at the place a binary search under the comparison
+    /// finds, the entries before it left where they stand and those after it
+    /// moved up by one in the index kept beside the array; a map of the put
+    /// order is put last as before.
+    #[test]
+    fn the_library_puts_an_absent_key_at_the_place_its_comparison_finds() {
+        let code = without_block_comments(RUNTIME_SOURCE);
+        for part in [
+            "function placeIn(map, type, key) {",
+            "if (type.order(key, entryKey(type, map[middle])) === true) {",
+            "if (type.order === undefined) {",
+            "var place = placeIn(map, type, key);",
+            "var placed = map.slice(0, place).concat([entry], map.slice(place));",
+            "moved.set(held, position < place ? position : position + 1);",
+        ] {
+            assert!(code.contains(part), "no `{part}` in sce_static.js");
+        }
     }
 
     /// docs/adr/0108, D12 rules 1 to 5: a put, a remove, an append and a clear

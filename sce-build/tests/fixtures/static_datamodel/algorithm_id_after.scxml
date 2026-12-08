@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The comparison a map's type names as its order (docs/adr/0207, D2): whether
+  the id `a` is walked before the id `b`, which is so exactly when it is the
+  higher one. A map ordered by it is walked highest id first, the reverse of
+  the order of the numbers, so a walk in it is told from a walk in the order
+  the keys were put and from one in ascending order alike. It is a strict
+  total order whose ties are equality (D3): no id is higher than itself, a
+  higher of a higher is higher, and of two ids that differ one is the higher.
+  `static_map_key_order.scxml` orders its ledger by it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="id_after"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="a" type="uint32"/>
+    <sce:param name="b" type="uint32"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="a &gt; b"/>
+  </sce:body>
+</scxml>

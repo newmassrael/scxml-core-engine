@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15, "A map walked in
+  the order of its keys"; docs/adr/0207, D1, D4 and D5): a map and a set whose
+  types name the comparison their keys are walked in.
+
+  `ranked` holds an amount at each id and is walked highest id first
+  (`IdAfter`), and `offered` holds the protocols a session offers and is
+  walked lowest number first (`ProtocolBefore`), so neither order is the one
+  the keys were put in. `ledger.entry` puts its amount at its id and says what
+  the put did in `putResult`: an id the map does not hold takes its place by
+  the comparison, wherever that is, one it holds keeps its place and takes
+  the amount, and one past the fourth is `full`, which leaves the map as it
+  was. `remove.five` takes 5 out, and a later put of 5 puts it back where the
+  comparison places it, not last. `offer.seven`, `offer.two`, `offer.five` and
+  `offer.nine` put a protocol in the set of three, and `withdraw.two` takes 2
+  out. `walk` walks both: each id of `ranked` into `order` and its amount into
+  `values`, keeping the position of the last entry in `lastAt`, and each
+  protocol of `offered` into `wire`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="ordering" datamodel="sce-static" name="static_map_key_order">
+  <sce:import kind="event-schema" src="schema_entry.scxml" as="Entry"/>
+  <sce:import kind="algorithm" src="algorithm_id_after.scxml" as="IdAfter"/>
+  <sce:import kind="algorithm" src="algorithm_protocol_before.scxml" as="ProtocolBefore"/>
+  <sce:import kind="enum" src="sce:std/collection/put_outcome.scxml" as="PutOutcome"/>
+  <datamodel>
+    <data id="ranked" sce:type="map&lt;uint32, int32, order:IdAfter&gt;[4]" sce:direction="out"/>
+    <data id="offered" sce:type="set&lt;uint16, order:ProtocolBefore&gt;[3]" sce:direction="out"/>
+    <data id="putResult" sce:type="enum:PutOutcome" expr="PutOutcome.inserted" sce:direction="out"/>
+    <data id="order" sce:type="list&lt;uint32&gt;[4]" sce:direction="out"/>
+    <data id="values" sce:type="list&lt;int32&gt;[4]" sce:direction="out"/>
+    <data id="wire" sce:type="list&lt;uint16&gt;[3]" sce:direction="out"/>
+    <data id="lastAt" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="ordering">
+    <transition event="ledger.entry" type="internal">
+      <sce:put target="ranked" key="_event.data.id" expr="_event.data.amount" outcome="putResult"/>
+    </transition>
+    <transition event="remove.five" type="internal">
+      <sce:remove target="ranked" key="5"/>
+    </transition>
+    <transition event="offer.seven" type="internal">
+      <sce:put target="offered" key="7" outcome="putResult"/>
+    </transition>
+    <transition event="offer.two" type="internal">
+      <sce:put target="offered" key="2" outcome="putResult"/>
+    </transition>
+    <transition event="offer.five" type="internal">
+      <sce:put target="offered" key="5" outcome="putResult"/>
+    </transition>
+    <transition event="offer.nine" type="internal">
+      <sce:put target="offered" key="9" outcome="putResult"/>
+    </transition>
+    <transition event="withdraw.two" type="internal">
+      <sce:remove target="offered" key="2"/>
+    </transition>
+    <transition event="walk" type="internal">
+      <sce:clear target="order"/>
+      <sce:clear target="values"/>
+      <sce:clear target="wire"/>
+      <foreach array="ranked" item="score" sce:key="rank" index="at">
+        <sce:append target="order" expr="rank"/>
+        <sce:append target="values" expr="score"/>
+        <assign location="lastAt" expr="at"/>
+      </foreach>
+      <foreach array="offered" item="offer">
+        <sce:append target="wire" expr="offer"/>
+      </foreach>
+    </transition>
+  </state>
+</scxml>

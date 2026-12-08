@@ -1043,6 +1043,12 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheInterpreterDoesWha
     // map put, removed, read, walked and cleared through the place held at a key.
     EXPECT_NE(std::find(replayed.begin(), replayed.end(), "static_map_record_map"), replayed.end())
         << "static_map_record_map was not replayed: a record that holds a map has no lowering for the Interpreter";
+    // ... and a map and a set walked in the order of the comparison their types name (docs/adr/0207,
+    // "Order of work", step 3), the Interpreter the first engine to walk one: a put of an absent key
+    // placed by the library's binary search under the comparison's function, wherever that is.
+    EXPECT_NE(std::find(replayed.begin(), replayed.end(), "static_map_key_order"), replayed.end())
+        << "static_map_key_order was not replayed: a map walked in the order of a comparison has no lowering "
+        << "for the Interpreter";
     // ... and a list of texts (docs/adr/0086, section 7.3), an array of strings each held to its
     // element's bound, alone and beside the table a router keeps by key expression and by peer
     // (docs/adr/0108, D12), whose purge keeps the key expressions it empties in one.

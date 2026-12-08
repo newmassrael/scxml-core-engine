@@ -1068,8 +1068,10 @@
 
 
   /* A map or a set a statechart holds (docs/adr/0108), as this engine holds
-     it: the array of its entries in the order their keys were first put (D2),
-     each the pair [key, value] of a map and the key itself of a set. That is
+     it: the array of its entries in its order, the order their keys were
+     first put (D2) or, where its type names a comparison, the order of that
+     comparison (docs/adr/0207, D1 and D5), each the pair [key, value] of a
+     map and the key itself of a set. That is
      the form a saved state writes a map in (D8), and a value the
      Interpreter's data model carries whole, as it carries a list: an object
      of any other kind crosses into the data model as plain data, its own
@@ -1089,7 +1091,12 @@
      holds the same keys; 'bool'; 'enum', a value of which is the name its
      variant declares; 'string'; 'bytes'; and {record: [[field, type], ...]},
      the fields in the order the schema declares them. A map's type is
-     {key: K}, a set's {key: K, set: true}. */
+     {key: K}, a set's {key: K, set: true}. A put into one whose type names
+     the comparison its keys are walked in is handed that comparison beside
+     them, order: the function of two keys that answers whether the first is
+     walked before the second. Nothing but a put of an absent key calls it
+     (docs/adr/0207, D4): a read, a replace and a remove find their key by
+     its text. */
   var INDEXES = new WeakMap();
   var DIGITS = /^-?(0|[1-9][0-9]*)$/;
 
@@ -1203,12 +1210,35 @@
     return fail('expected a full policy, read ' + String(policy));
   }
 
+  /* The place an absent key takes in map, the array of the entries of a
+     type that names its order (docs/adr/0207, D5): the first position whose
+     key the new key is walked before, and the end where it is before none.
+     The entries stand in the order, so the place is found by halving, one
+     call of the comparison for each probe. A comparison that is no strict
+     total order can misplace the entry in the walk and nothing else: the
+     place is always one of the array's. */
+  function placeIn(map, type, key) {
+    var low = 0;
+    var high = map.length;
+    while (low < high) {
+      var middle = low + Math.floor((high - low) / 2);
+      if (type.order(key, entryKey(type, map[middle])) === true) {
+        high = middle;
+      } else {
+        low = middle + 1;
+      }
+    }
+    return low;
+  }
+
   /* <sce:put> (docs/adr/0108, D2 and D4): {map, outcome}, the map with value
      at key and what the put did, a name of sce:std/collection/put_outcome.
      A key that is present keeps its place and takes the value, replaced (a
-     set's key is left as it was); one that is absent goes last, inserted,
-     while the map holds fewer entries than capacity, and past that the map
-     handed in is answered as it was, full, and nothing is thrown. */
+     set's key is left as it was); one that is absent goes last, or, in a map
+     whose type names its order, at its place in that order (placeIn(),
+     docs/adr/0207, D4), inserted, while the map holds fewer entries than
+     capacity, and past that the map handed in is answered as it was, full,
+     and nothing is thrown: a full map calls no comparison. */
   function mapPut(map, type, capacity, key, value) {
     var index = indexOf(map, type);
     var text = keyText(type.key, key);
@@ -1225,11 +1255,21 @@
     if (map.length >= capacity) {
       return { map: map, outcome: 'full' };
     }
-    var grown = map.concat([type.set === true ? key : [key, value]]);
-    var reindexed = new Map(index);
-    reindexed.set(text, map.length);
-    INDEXES.set(grown, reindexed);
-    return { map: grown, outcome: 'inserted' };
+    var entry = type.set === true ? key : [key, value];
+    if (type.order === undefined) {
+      var grown = map.concat([entry]);
+      var reindexed = new Map(index);
+      reindexed.set(text, map.length);
+      INDEXES.set(grown, reindexed);
+      return { map: grown, outcome: 'inserted' };
+    }
+    var place = placeIn(map, type, key);
+    var placed = map.slice(0, place).concat([entry], map.slice(place));
+    var moved = new Map();
+    index.forEach(function (position, held) { moved.set(held, position < place ? position : position + 1); });
+    moved.set(text, place);
+    INDEXES.set(placed, moved);
+    return { map: placed, outcome: 'inserted' };
   }
 
   /* <sce:remove> (docs/adr/0108, D4): {map, outcome}, the map without the

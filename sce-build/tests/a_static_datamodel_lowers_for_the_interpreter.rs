@@ -218,6 +218,11 @@ fn every_fixture_is_lowered_or_refused_by_name() {
         // ... and a map whose value is a record that holds a map, the inner
         // map written through its place (D13 item 2).
         "static_map_record_map",
+        // ... and a map and a set walked in the order of the comparison their
+        // types name, a put of an absent key placed by the library's binary
+        // search under the comparison's function (docs/adr/0207, "Order of
+        // work", step 3).
+        "static_map_key_order",
         // ... and a list of texts, an array of strings each held to its
         // element's bound (docs/adr/0086, section 7.3), alone and beside the
         // table a router keeps by key expression and by peer.

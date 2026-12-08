@@ -274,6 +274,9 @@ key, and `index`, which may be left out, the position from 0 (§scxml-4.6). On a
 `sce:key` is refused. Each name follows the rules a list's loop has, and the walk is of the map as it was when the
 loop began, as a list's is.
 
+(Amended by ADR 0207, D4.) The order of a map whose type names a comparison is that comparison's: the walk meets
+its entries in it, and `index` is the position in it. No statement is added for a walk in key order.
+
 An algorithm takes a `map<K, V>` or `set<K>` slot, filled by the name of a variable that holds one, under the
 section "State an algorithm takes and gives back". It walks the slot with `<sce:foreach in="slot" item="v" key="k">`,
 reads it with `len`, `has` and `m[k]`, and may declare a map local and a map return. It writes them with the same
