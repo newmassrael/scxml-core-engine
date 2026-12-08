@@ -174,8 +174,9 @@ pub(super) const TAKEN_MODULE_NAMES: [&str; 15] = [
 ];
 
 /// The words TLA+ keeps, which no name of a module or a field may be.
-const TLA_WORDS: [&str; 52] = [
+const TLA_WORDS: [&str; 59] = [
     "ACTION",
+    "ACTIONS",
     "ASSUME",
     "ASSUMPTION",
     "AXIOM",
@@ -217,6 +218,7 @@ const TLA_WORDS: [&str; 52] = [
     "QED",
     "RECURSIVE",
     "STATE",
+    "STATES",
     "STRING",
     "SUBSET",
     "SUFFICES",
@@ -227,6 +229,11 @@ const TLA_WORDS: [&str; 52] = [
     "TRUE",
     "UNCHANGED",
     "UNION",
+    "USE",
+    "VARIABLE",
+    "VARIABLES",
+    "WITH",
+    "WITNESS",
 ];
 
 /// The `<history>` children of each state, by the state's number in the tables:
@@ -8568,6 +8575,19 @@ mod tests {
         assert!(is_tla_identifier("test_388"));
         for name in ["test-388", "388", "IF", "WF_x", "", "Var\u{e9}"] {
             assert!(!is_tla_identifier(name), "{name:?}");
+        }
+        // Every word TLA+ keeps, the ones of its proofs and the last of the
+        // alphabet among them: SANY reads none as a name.
+        for word in [
+            "ACTIONS",
+            "STATES",
+            "USE",
+            "VARIABLE",
+            "VARIABLES",
+            "WITH",
+            "WITNESS",
+        ] {
+            assert!(!is_tla_identifier(word), "{word:?}");
         }
         let named = Options {
             module: Some("Naturals"),
