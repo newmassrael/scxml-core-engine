@@ -6,6 +6,9 @@
 - Extends: docs/adr/0115 (D4 and D8, a run of the code read against the model; D15, the environment and time),
   docs/adr/0146 (D1, the traces manifest; D5, its status), docs/adr/0156 (D17, a call of the host is an output with
   no answer).
+- Amended by: ADR 0214 (2026-12-08, the main session under the owner's standing rule): D4 is built on the model's
+  side. A send out of the session is an output a step tells among its calls, and a `send` observation is held to
+  it by its event and data.
 - Scope:
   - `sce-build/src/observed_run.rs`: the reader of an observed run (D1, D7);
   - `schemas/sce-observed-run.v1.schema.json`: its wire schema, registered in `SCE_WIRE_CONTRACTS.md` (D7);

@@ -1,0 +1,353 @@
+# ADR 0214 — A send out of the session is an output of the machine's model, a peer is its environment until a deployment composes them, and a property of a deployment is judged over the product a cutoff names
+
+- Status: Accepted (2026-12-08, by the main session under the owner's standing rule: the most long-term correct
+  structure, by the textbook, cost ignored, decided without asking, the reasons and the alternatives recorded here).
+- Date: 2026-12-08
+- Amends ADR 0156 (it gains the line "Amended by: ADR 0214"): D8 (what a machine is checked alone against, and what
+  the product a deployment is judged over is made of) and D17 (the parts of a `<send>` a `sce-static` document's
+  model translates). Amends ADR 0190 (the same line): D4, whose "a send out of the session joins a step's calls" is
+  now what the model does. Amends ADR 0115 (the same line): D15, the observation a property reads gains what the
+  macrostep sent, and a properties and an exploration document may be of a deployment. Amends ADR 0169 (the same
+  line): D3's row for a binding's promises names where the promise is read.
+- Also amends `docs/formal/README.md` (the constructs a document's model translates, and the judgement of a
+  deployment) and `schemas/sce-forge-ext.xsd` (three elements).
+- Scope: `sce-build` (the module `formal`: `document_model`, `properties`, `behaviour`, `traces`, `observed`, and
+  the new `composition`; the forge parser's readers of the two kinds),
+  `sce-build/tests/fixtures/formal_properties`. No diagnostic code is added: every refusal here is
+  `formal/no-translation`, `formal/declaration`, `formal/property-refused` or `formal/verdict`, whose meaning
+  already covers it. The semantics modules (`AppendixD.tla`, `Effects.tla`) do not change, so no committed
+  generated model changes.
+- Related: ADR 0156 (D6, a refinement of a promise; D8; D17), ADR 0115 (D15), ADR 0190 (D4), ADR 0114 (D1 and D5, a
+  fact said into a journal), ADR 0169 (D3, D10), ADR 0170 (a seam is the chart's environment), ADR 0178 (a
+  simulation host runs a deployment, each projection read alone "until a deployment's model is composed").
+- Requested by: a downstream consumer, 2026-12-08. None of its 34 machines has a model. Of the 2581 constructs the
+  generator names as untranslated, 1207 are a `<send>` with a target, about 240 a `<send>` with a `<content>`
+  that hands on what an event carried, and 160 a `<send type="sce:journal">`; and what it must show of the
+  application is mostly said of several machines at once (a key has at most one holder).
+
+## Context
+
+A document's model (ADR 0156, D17) translated a `<send>` that stays in its session: to the session's own external
+queue or to `#_internal`, at once or after a delay. A send to anything else was refused by name
+(`a <send> with a target`), because the model was written as a closed system with one opening, `Arrive(e)`,
+through which an event comes from outside. A call of the host was the first second opening (D17: "an output with
+no answer"), told as `told.called`. ADR 0190 then decided, for a run seen from outside, that a send out of the
+session is the same kind of thing as a call of the host and joins a step's calls as one sequence of outputs; but no
+model made one, so the judge of an observed run read a `send` observation as a value the model never has.
+
+What the consumer writes is a set of machines that ask and answer each other. A request arrives, the machine asks a
+peer to reserve something, the peer answers, the machine says a fact into its journal and hands the answer on to
+whoever asked. Three things are missing, and they are one structure.
+
+1. The send to the peer has no translation.
+2. What the peer answers is, to the machine judged alone, an event from outside like any other; nothing says what
+   may be assumed of it, or that nothing may.
+3. A property of several machines has no document and no judge.
+
+## The textbook structure
+
+**An open system.** A component that talks to others is an input/output automaton (Lynch and Tuttle 1989): its
+actions are inputs, which the environment controls and the component can never refuse; outputs, which the
+component controls; and internal actions. Composition identifies an output of one component with the input of the
+same name of another, and the composite's behaviours are those whose projection on each component is a behaviour
+of it. A model of one machine is therefore complete without its peers, provided its outputs are kept: they are
+what composition reads.
+
+**The environment judged alone.** A component proved alone is proved against an assumption about its inputs. The
+assumption that is always sound is the weakest: any input, at any moment. Every stronger assumption is a claim about
+someone else, and has to be written, named, and either discharged against the component that is claimed to keep it
+or reported as not discharged.
+
+**Composition of proofs.** There are two ways to show a property of a composite, and they are complementary.
+
+- Assume-guarantee (Misra and Chandy 1981; Abadi and Lamport, "Conjoining Specifications", 1995). Each component
+  `i` is shown to keep its guarantee `G_i` while its assumption `A_i` holds. The composite keeps every `G_i` if
+  the conjunction of the guarantees implies every assumption. The discharge may be circular, each component's
+  assumption resting on the other's guarantee, under Abadi and Lamport's conditions: every `A_i` and `G_i` is a
+  safety property, and each component keeps `G_i` for one step longer than `A_i` has held (their "while-plus"
+  operator), which a component that cannot be blocked by its environment and whose guarantee constrains only its
+  own outputs does. For progress the discharge must be well-founded.
+- A model check of the product at a finite size. It needs no decomposition and proves nothing beyond the size.
+
+The first scales with the number of components and needs a contract for each wire. The second finds what a wrong
+contract hides. A system of 34 machines is not checked as a product; a pair or a triple that shares one contract is.
+
+**A refinement of a promise** (ADR 0156, D6) is the form a guarantee about outputs takes when it has state: the
+component's behaviours, mapped, are behaviours of a small specification a person wrote. It is already built, and
+needs only that the mapping can read what was sent.
+
+## Decision
+
+### D1. A machine's model is an open system, and a send out of the session is an output
+
+The model of one document has three kinds of action. `Arrive(e)` is an input: the environment gives an event,
+and the model never refuses one (the count of arrivals an exploration names is a bound of the search, not a
+refusal by the machine). A step of the interpreter is internal, and what it tells, `told.called`, is its outputs,
+in the order the statements made them. An output is a call of the host or a send out of the session.
+
+A send out of the session is the value
+
+```
+Variant("Send", [to |-> "<target>", via |-> "<type>", event |-> <the event, a value of $event>])
+```
+
+of the document's type `$call`, which gains the alternative `Send({to: Str, via: Str, event: $event})` exactly
+when the document makes one. `to` is the `target` as written, `via` the `type` as written or the empty string
+for the SCXML Event I/O Processor, and `event` the event with its data, built as the event of a send that stays in
+the session is. The statement is `Effects.tla`'s `Called`: it changes nothing of the machine, as a send that leaves
+the session changes nothing of it. `DocCallOK` holds a `Send` to the destinations the document writes and its
+event to `DocEventOK`, so the type invariant covers it. The semantics modules are not changed: an output was
+already a member of a step's told, and a second field beside `call` for the same kind of thing would have been a
+second mechanism (ADR 0190, D4).
+
+The model keeps the output in `told`, the state variable a step writes, and nowhere else. A record of every send a
+run ever made would be an unbounded history in every model, paid by every proof. What a property needs of it is kept
+by the module that judges properties (D4), as its other history variables are.
+
+### D2. The parts of a `<send>`
+
+Of a `sce-static` document. A document of another data model keeps the translation it had: a send that stays in
+the session, and every other refused by name.
+
+| Part | Translation |
+|---|---|
+| no `target` | the session's own external queue, as before |
+| `target="#_internal"` | the internal queue, as before |
+| `target` `#_parent`, `#_<invokeid>`, `#<peer>`, the origin of an instance | an output, `to` the target as written (D1) |
+| `target` `#_scxml_<sessionid>`, `sce://scxml/<id>` | refused: `a target that names a session by its id`; whether it is the session itself is not known where the document is read |
+| `targetexpr` | refused: `a targetexpr`. Its translation is an output whose `to` is one of the finitely many texts the expression can compute, each a destination of the document; it is not built, since no document asked for it |
+| `event` | the event's variant, as before |
+| `eventexpr` | refused: `an eventexpr` |
+| `<param>`, `namelist` | the fields of the record the event's schema declares, each the value of the pair of its name, as before |
+| `<content expr="P">`, `P` a place that holds a record (`_event.data`, a record `<data>`) | each field of the event's schema read from the field of `P` of its name: the value that came is the value that goes, field by field, so what is handed on is in the model as a flow of values and not as an opaque payload |
+| `<content>` of another form (a body, an expression that is no record place) | refused: `a <content> that is no record a place holds` |
+| `delay`, `delayexpr` on a send that stays in the session | pending, and due, as before; `<cancel>` removes it |
+| `delay`, `delayexpr` on an output | refused: `a delay on a send out of the session` (order step 6) |
+| `id` on an output | nothing: an id names a pending send to `<cancel>`, and an output made at once is never pending |
+| `idlocation` | the id the machine generates is stored, as before, whatever the send is |
+| `type` the SCXML Event I/O Processor, or none | `via` empty |
+| `type="sce:journal"` | D5 |
+| another `type`, `typeexpr` | refused by name, as before: whether a host serves the type is said by the build that declares its processors, which the model's reader is not given |
+
+A target the SCXML Event I/O Processor cannot address is refused as before: every lane raises `error.execution`
+for it, which is another statement.
+
+### D3. The environment of a machine judged alone is the weakest, and what is assumed beyond it is named
+
+A machine judged alone has every peer in its environment. What a peer answers comes as `Arrive(e)`: at any moment,
+any event of the exploration, with any data the exploration names for it. Nothing in the model ties an answer to a
+question. A machine that waits for `claim.reserved` after asking for it is given `claim.reserved` before it asked,
+twice, and never. That is the weakest assumption, and a guarantee that holds under it holds whatever the peers do.
+
+Two things keep this from being silently stronger than it reads.
+
+- **An event the machine takes and the exploration does not give is a bound, and is named.** For a machine that makes
+  an output, every event a transition takes that no event of the exploration matches is listed in the verdict of
+  every property that holds, as one more bound: `the events the machine takes that the exploration gives none of`,
+  with their names. An environment that never answers is then a stated limit of the search, in the words of ADR
+  0115 D15, and never a quiet assumption. Events the platform alone makes (those under `error` and `done`) are
+  not listed: no sender is addressed to make them, and the model raises each where the document's own statements
+  do.
+- **A stronger assumption is written.** `<sce:assume>` of the machine's properties document already restricts what
+  may come by a condition over the last observation; with D4 the condition can read what the machine sent. Each is
+  named by its `req` and reported as `assumed and not discharged` until a composition discharges it (D9). A
+  binding's promise (`ordering:`, `receipt:`, ADR 0169 D3) is read where the channel is modelled, in the product
+  (D6); a machine judged alone is not given it, because alone there is no channel.
+
+What the platform does with an output it cannot deliver (`error.communication`) is the environment's: the event,
+where the machine takes it, is one the exploration names. It is under `error`, so the bound does not list it; an
+exploration of a machine that handles it names it.
+
+### D4. An observation says what the macrostep sent
+
+The properties module (ADR 0115, D15) observes the machine at the end of each macrostep. For a machine that makes an
+output, the observation gains `sent`: the outputs that are sends, of every step of the macrostep, in order, each the
+record `[to, via, event]` of D1. A history variable of the module gathers them, as `taking` gathers the event.
+
+A condition reads it by one more call:
+
+```
+sent('<destination>', '<event>')
+sent('<destination>', '<event>', {<field>: <expression>, ...})
+```
+
+true when the macrostep observed made a send of that event to that destination; with the third argument, one whose
+data holds each field named equal to the expression, for a field that is an integer or a boolean (the kinds a
+condition reads of the machine's own data). The destination is the `target` as written, or the `type` as written
+for a send with none (`sce:journal`). It is refused by name where the machine makes no such send, as a state the
+machine has not is. `previous(sent(...))` reads the observation before, so `<sce:step>` relates what was sent to
+what was sent last; a `<sce:refines>` mapping reads it as any condition does, which is how a guarantee about
+outputs that has state is written (ADR 0156, D6).
+
+A property that reads only `sent(...)` reads the machine, so it is not refused as vacuous; taking the send out of
+the document makes the name refused, and making it conditional makes the property violated.
+
+### D5. A fact said into the journal is an output, and the event it raises
+
+`<send type="sce:journal" event="E">` does two things in the macrostep that runs it (ADR 0114, D1): it makes an
+entry of the session's journal, and it puts `E` with the entry's data on the internal queue. The model's statement
+is both: `Effects.tla`'s `Raised` of the event, whose calls are the one output with `to` empty, `via`
+`"sce:journal"` and the event. The entry's valid time and revision are no part of the event and are not modelled.
+
+The output is an `Extend` of `docs/formal/JournalService.tla` by the session that says it: in a product the two
+are one action (order step 5). To a machine that follows a journal (`follows:` of its deployment), an entry is an
+event from outside like any other: alone, the environment gives it, under the exploration's names; composed, the
+journal's model gives it in the order the journal promises.
+
+### D6. A deployment is the product of its machines, wired as it says
+
+The product of a set of machines of one deployment (ADR 0156, D8) is the parallel composition of their models.
+
+- **Members.** Each is the model of its document, instantiated with variables of its own, exactly as it is judged
+  alone: the same module, the same semantics.
+- **Wires.** An output to `#R` by the SCXML Event I/O Processor of a member `S`, where `R` is a member, is put on
+  the wire from `S` to `R`. A delivery takes an event off the wire and is `R`'s `Arrive` of it. An input of `R`
+  that no member sends it stays an input of the product, given by the environment under the names of `R`'s
+  exploration; an output to no member, or by another processor, stays an output of the product.
+- **The meaning of a wire is its binding's.** The sender's binding for the target says what the channel promises,
+  and the model gives it no more: in the order sent where it declares `ordering: required`, in any order where it
+  does not; never lost where it declares `receipt: durable`, and where it does not the channel may drop any
+  event it holds. No wire duplicates: every binding's duplicate suppression is the Mesh core's own. A binding that
+  declares `delivery: causal` is refused by name until the product instantiates the causal group's model. A sender
+  with no binding for a member it sends to is a problem of the declaration.
+- **Sessions.** A member is one session. A machine deployed as a keyed pool (`sessions:`) is in the product as one
+  session of the pool, and the verdict names it as a bound: what is shown is shown of one key.
+
+Each wire is given the weakest channel its binding allows, so a safety property of the product holds of every
+deployment with those bindings. A progress property over a wire that may drop needs the fairness the binding
+promises, which is order step 5.
+
+### D7. The cutoff of a product is named by an exploration of the deployment
+
+An exploration document may be of a deployment: `<sce:deployment src>` in place of `<sce:machine src>`, one
+`<sce:member machine exploration>` for each machine of the product, naming the machine as the deployment does and
+the exploration it is judged alone with, and one `<sce:wire most>`, the most events a wire holds at once.
+
+A member's exploration gives the product two things: the events and data the environment gives the member for the
+inputs no member sends it, and `most`, the most events that arrive at it, from the environment and from the wires
+alike. Nothing else of the search is chosen. A verdict that holds where a count was reached holds within the
+counts, each named: the most events to each member, the most a wire holds.
+
+### D8. A property of a deployment is a properties document of it
+
+A properties document may be of a deployment: `<sce:deployment src>` in place of `<sce:machine src>`, and a
+`<sce:guarantee>` whose conditions read the members by name, as a condition reads an observer:
+
+```
+first.In('holding')                      the member's last observation holds the state
+first.count                              an integer or boolean <data> of the member, at its last observation
+first.sent('#claim', 'claim.reserve')    the member's last observation sent it
+```
+
+Each member is observed as it is alone, at the end of each of its macrosteps, and a condition reads the last
+observation of each: a state inside a macrostep is no state a user of the machine sees (ADR 0115, D15).
+`<sce:always>` is judged as an invariant of the product. The other forms, `<sce:assume>`, observers and
+`<sce:refines>` are refused by name on a deployment's properties until order steps 4 and 5.
+
+The judge is the one command, `sce-codegen formal properties`, given the two documents; it reads which it is given
+from the documents.
+
+### D9. Two routes to a property of a deployment
+
+**(a) Assume-guarantee, the main route.** For each machine: its properties document, judged alone under D3. Its
+`<sce:assume>` entries are what it needs of its peers; its `<sce:guarantee>` entries and its `<sce:refines>`, read
+over `sent` (D4), are what it gives them. A deployment's property then follows from the guarantees, by a proof
+whose size does not grow with the product, provided every assumption is discharged: for each assumption `A` of a
+machine `R` about what arrives from `S`, the guarantee of `S` about what it sends `R`, composed with the wire's
+promise (ADR 0169, D3: `OrderingBuffer.tla`, `DurableReceipt.tla`, or the weakest channel of D6), implies `A`.
+Assumptions and guarantees are safety properties over observations, a machine's guarantee reads only its own state
+and outputs, and the model never refuses an input (D1): these are Abadi and Lamport's conditions, under which the
+discharge may be circular. A `<sce:leads-to>` or `<sce:recurs>` is never discharged in a circle.
+
+What is built of this route is each machine's side: the open model, the weakest environment and its named bound,
+assumptions that read what was sent, guarantees and refinements over what was sent, and the line that names every
+assumption not discharged. The discharge itself, a judge that reads two machines' properties documents and a
+binding and checks the implication, is order step 4; until then an assumption about a peer stays on that line, and
+route (b) is what checks it.
+
+**(b) The product at a named cutoff, the cross-check.** D6 to D8. It needs no contract, so it is the first thing to
+run on a pair of machines and the thing that shows a contract wrong. It proves nothing past its cutoff and does not
+scale: the product of the consumer's 34 machines is not a search anyone runs. It is for the small sets that share one
+conversation: the two requesters and the one holder of a key.
+
+### D10. Why the verdicts are sound
+
+A verdict of a machine judged alone is a statement about every behaviour of the open model within the exploration's
+bounds. A behaviour of the machine in any deployment, projected on the machine, is a sequence of inputs, internal
+steps and outputs. It is a behaviour of the open model if every input it is given is one `Arrive` can give, which
+holds when the events its peers and its host send it are among the exploration's, with data among the values named:
+the bound D3 names, together with the bounds on data ADR 0115 D15 already names. Outputs never restrict the
+model (`Called` changes no variable a guard reads), so adding them removed no behaviour: a verdict of a machine
+judged before it made outputs is the same verdict.
+
+The product's verdict is sound for safety because each wire is the weakest channel its binding allows (D6) and
+each member is the module it is alone: every behaviour of a deployment with those bindings, restricted to the
+members, within the counts, is a behaviour of the product.
+
+### D11. A run of the code against a model that sends
+
+A lane's trace port writes the calls of the host a step made and not the sends that left the session, so the judge
+of a run trace compares a step's `called` with the host calls among `told.called`. A scenario a verdict writes
+says host calls, for the same reason.
+
+A run seen from outside does see sends (ADR 0190, D1), and D4 of that record is now built: a `send` observation is
+held to the next output of the step as a `call` is, matched by its event and data, the observed run format
+carrying no destination. A model that makes no send still has no value for one, and refuses the run there.
+
+## Consequences
+
+- The largest group of the consumer's refusals has a translation, and each of its machines can be judged alone as
+  soon as its other constructs are translated; what is shown alone is shown against peers that do anything.
+- `$call` of a document that sends out of its session has one more alternative, so its generated modules change
+  when it is regenerated. No document under `docs/formal` makes such a send, so no committed module changes.
+- A verdict of a machine that makes an output may name one more bound. The fixtures that make none read as before.
+- The observed-run judge accepts a run that shows a send where the model makes it. No committed observed run shows
+  one that its model makes.
+- A properties and an exploration document have two subjects. A reader that knows only `<sce:machine>` is given an
+  empty `machine` for a document of a deployment, and the judge of one machine refuses such a document by name.
+
+## Alternatives rejected
+
+- **A `sent` field of the effect record, beside `call`.** It is the same kind of thing as a call (ADR 0190, D4),
+  it would change `Effects.tla` and `AppendixD.tla` and with them every committed model and every proof over
+  them, and the order between a call and a send of one step would be lost.
+- **A history of every send in the machine's model.** Unbounded, in every model, for a property few read. A
+  history variable belongs to the module that needs it (D4), where its bound is the macrostep.
+- **The peer's answer as a function of the request, inside the machine's model.** That is a model of the peer,
+  written twice and trusted. Alone the peer is the environment; composed, it is its own model (D6).
+- **Assuming that an event the exploration does not name never comes, and saying nothing.** It is how a model of a
+  requester proves that it never times out. The bound is named (D3).
+- **A new forge kind for a composition.** A deployment already says which machines there are and how they are bound;
+  a second document saying it again would be a second source. What a judgement adds is properties and a cutoff,
+  which are the two kinds ADR 0115 D15 made, with one more subject.
+- **Only the product.** It does not scale to the application asked for. **Only assume-guarantee.** A contract no
+  search ever contradicted is an untested model.
+- **A lossless ordered wire by default.** It would prove properties no deployment that declares neither promise
+  keeps.
+
+## Order of work
+
+1. This record. *(landed with it)*
+2. D1 to D4 and D11: the open model of one `sce-static` machine, the weakest environment and its bound, the
+   observation's `sent`, and the judges of runs. *(landed with it)*
+3. D5: the journal send. *(landed with it)*
+4. D6 to D8, route (b): the product of a deployment's machines, its two documents and their judge, for
+   `<sce:always>`. *(landed with it)* Then route (a)'s discharge: a judge that reads two machines' properties and
+   the binding between them and checks that the sender's guarantee and the wire's promise imply the receiver's
+   assumption; the obligation is a kind of ADR 0169 D3 (`composition`), keyed by the two documents and the binding.
+5. Progress over a product: the fairness a binding's promise gives a wire, and `<sce:leads-to>` of a deployment.
+   The journal's model (`JournalService.tla`) and the causal group's as members of a product (D5, D6).
+6. A delayed output: one pending list for every delayed send, whose due step tells the output where the send was
+   made out of the session. It changes `$pending` and `Due` of the semantics modules, and with them every
+   committed model, so it is taken when a document needs it.
+7. `targetexpr` over a finite set of destinations; an output through a processor a build declares, with the
+   declaration given to the model's reader; a keyed pool as a family of sessions in a product.
+
+## Sources
+
+- N. Lynch and M. Tuttle, "An Introduction to Input/Output Automata", CWI Quarterly 2(3), 1989.
+- J. Misra and K. M. Chandy, "Proofs of Networks of Processes", IEEE TSE 7(4), 1981.
+- M. Abadi and L. Lamport, "Conjoining Specifications", ACM TOPLAS 17(3), 1995; "The Existence of Refinement
+  Mappings", TCS 82(2), 1991.
+- L. Lamport, "Specifying Systems", 2002, chapter 10 (composing specifications).
+- ADR 0115 D15, ADR 0156 D6, D8 and D17, ADR 0190 D4, ADR 0114 D1, ADR 0169 D3.

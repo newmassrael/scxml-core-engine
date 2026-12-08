@@ -61,6 +61,10 @@
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) at the owner's question whether TLA+ can be designed and applied so, and whether SCE can meet what a survey
   of the field asks of it (reasonable.io, "The internet discovers TLA+. Now what?", 2026-09-25).
+- Amended by: ADR 0214 (2026-12-08, the main session under the owner's standing rule): D15, the observation a
+  property reads says what the macrostep sent out of the session, read by `sent(...)`; an event a machine that
+  sends takes and the exploration does not give is a named bound; and a properties and an exploration document
+  may be of a deployment, whose product is judged at the cutoff the exploration names.
 - Amends (each amended document gains an "Amended by: ADR 0115" line in the landing that moves it): `docs/formal` (a
   README that states the levels), `scripts/formal`, the gate registry, ADR 0113 and ADR 0114 (their "Order of work" gain
   the levels below), `docs/SCE_TRANSITION_TABLE.md` (a run read against a model), `SCE_FORGE.md` section 4.12 (an

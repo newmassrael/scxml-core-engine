@@ -71,6 +71,11 @@
   star). The request listed the needs it saw, their state as it read this repository, the limits and a priority; this
   record decides each from the tree at `3fbffb5110d`, and corrects the request where the tree says otherwise
   (Context, "What the request read otherwise").
+- Amended by: ADR 0214 (2026-12-08, the main session under the owner's standing rule): D8, a machine judged alone
+  has its peers in its environment, the weakest, and what is assumed beyond it is named; a deployment's product is
+  its machines' models wired as its bindings promise, judged at a cutoff an exploration of the deployment names.
+  D17, a `sce-static` document's `<send>` out of its session is an output of its model, a `<content>` that names a
+  record place is read field by field, and a fact said into the journal is an output and the event it raises.
 - Amends, as each step lands (each amended document gains an "Amended by: ADR 0156" line in the landing that moves
   it):
   - ADR 0115: D3 (TLAPS approved, and candidates pruned to an inductive invariant, D9), D7 (the semantics a public

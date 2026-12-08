@@ -11,6 +11,9 @@
 - Date: 2026-11-29
 - Requested by: the owner, after the incident the Context states, who asked for the long-term, textbook structure,
   whatever it costs.
+- Amended by: ADR 0214 (2026-12-08, the main session under the owner's standing rule): D3's row for a binding that
+  declares `ordering:`, `delivery:` or `receipt:` is read where the channel is modelled, the wire of a deployment's
+  product, which is given the weakest channel the binding allows; a machine judged alone is given none.
 - Amends, each in the landing that moves it (each amended document gains an "Amended by: ADR 0169" line there):
   - ADR 0115: "The levels" gain a level 0, the generic obligations every document holds whatever it declares (D2); D5
     (a formal manifest is complete in both directions against the derived obligations, not only against the files of
