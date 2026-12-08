@@ -673,6 +673,22 @@ pub struct LinkKindContext {
     /// The name the lane gives what the host names the link by: a Rust type,
     /// or the suffix of a C11 function.
     pub name: String,
+    /// What the lane's machine writes to send over the link, where a
+    /// statement of the document does (`<send type="sce:link">`,
+    /// docs/adr/0111, D3); none for a link the document sends nothing over.
+    pub sends: Option<LinkSendContext>,
+}
+
+/// The transmit side of a link a document sends over, as a lane's template
+/// writes the sender its host registers and what a failed send raises
+/// (docs/adr/0111, D3, as amended 2026-12-08).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LinkSendContext {
+    /// What the lane names the link's own types by, the prefix each of them
+    /// carries: the sibling path of its Rust module with the link's name.
+    pub link: String,
+    /// The link names a transmit pool, so a send of it can find no free slot.
+    pub pooled: bool,
 }
 
 /// The listeners of a link, as a lane's template writes the open of an
@@ -709,6 +725,16 @@ pub struct LinkTableContext {
     pub dials: Vec<LinkDialContext>,
 }
 
+/// The type a Rust machine names the link it imports as `alias` by, under
+/// which its host registers the link's dialer and its sender and hands the
+/// table its instances.
+pub fn rust_kind_type(machine: &str, alias: &str) -> String {
+    format!(
+        "{machine}Link{}",
+        crate::filters::to_pascal_case(alias.to_string())
+    )
+}
+
 /// The table of `model`'s links as `lane` writes it, each link named by
 /// `name` from its alias; none for a document that imports no link. Two links
 /// whose aliases the lane names alike are refused by those names, since the
@@ -720,17 +746,21 @@ pub struct LinkTableContext {
 /// listener by the type a transition reads it in; a link whose enum the lane
 /// declared none for is refused by its name. `listener_name` is the lane's
 /// expression for the name the enum document it is handed the name of
-/// declares for the value `listener`.
+/// declares for the value `listener`. `link_types` is what the lane names the
+/// own types of the link document it is handed the name of by
+/// ([`LinkSendContext::link`]), asked of each link the document sends over.
 pub fn table_context(
     model: &SCXMLModel,
     lane: &str,
     static_enums: &[crate::forge::static_lowering::StaticEnumType],
     name: impl Fn(&str) -> String,
     listener_name: impl Fn(&str) -> String,
+    link_types: impl Fn(&str) -> String,
 ) -> Result<Option<LinkTableContext>, crate::forge::error::GenerateError> {
     if model.link_kinds.is_empty() {
         return Ok(None);
     }
+    let sent_over = crate::forge::link_send::kinds_sent_over(model);
     let mut kinds: Vec<LinkKindContext> = Vec::with_capacity(model.link_kinds.len());
     for (index, kind) in model.link_kinds.iter().enumerate() {
         let listener = if kind.listeners.is_empty() {
@@ -764,6 +794,10 @@ pub fn table_context(
             closed: kind.closed.clone(),
             listener,
             name: name(&kind.alias),
+            sends: sent_over.contains(&index).then(|| LinkSendContext {
+                link: link_types(&kind.link),
+                pooled: kind.transmit.pooled,
+            }),
         });
     }
     for (at, kind) in kinds.iter().enumerate() {

@@ -1,0 +1,14 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# docs/adr/0111, D3: hand the instance of a link a handle names one value of
+   a row of the link, lowered ahead of the template by
+   `forge::static_lowering` (`RustTarget::link_send`) and stored on
+   `action.native_code`: a call of the `send` the machine's type of the link
+   declares (`state_machine.rs.jinja2`), which asks the engine's table, hands
+   the value to the sender the host registered and raises what a failure
+   raises. It is `true` when the send failed, and a failed send ends its
+   block as any failed statement does (`actions/_native_statement.rs.jinja2`). #}
+{% import 'actions/_native_statement.rs.jinja2' as native %}
+// docs/adr/0111, D3: <send type="sce:link" event="{{ action.event }}">
+{{ native.emit(action, in_action_block is defined and in_action_block) }}

@@ -654,7 +654,9 @@ fn main() {
     // `block`, a policy of the C11 lane's bounded inbox, which a Rust link is
     // written past (docs/adr/0111, D2, as amended 2026-12-08), and
     // `link_events_signalling` declares `signal-event`, whose event the
-    // machine of Step 17 holds. The documents are shared with the C11 arm, in
+    // machine of Step 17 holds. `link_events_spoken` and
+    // `link_events_spoken_pooled` are the links the machine of Step 19 sends
+    // over. The documents are shared with the C11 arm, in
     // `tests/forge/conformance/link_events/`.
     let link_fixtures = Path::new(&manifest_dir)
         .join("../../../tests/forge/conformance/link_events")
@@ -687,6 +689,8 @@ fn main() {
             "link_events_kinded_frame",
             "link_events_judged",
             "link_events_stream_blocking",
+            "link_events_spoken",
+            "link_events_spoken_pooled",
         ],
         &link_fixtures,
         &out_dir,
@@ -828,6 +832,20 @@ fn main() {
     // backends/c/tests/integration/test_a_machine_reads_the_listener_an_instance_came_in_on.c.
     generate_statechart_module(
         "link_events_server",
+        &link_fixtures,
+        &rust_templates,
+        &out_dir,
+    );
+
+    // Step 19: a machine that sends over the links it imports (docs/adr/0111,
+    // D3, as amended 2026-12-08). `link_events_speaker` imports
+    // `link_events_spoken` and `link_events_spoken_pooled` of Step 9 and
+    // hands an instance of each one value of a row with
+    // `<send type="sce:link">`; `forge_link_sends.rs` registers a sender of
+    // each as its host, which hands the value to the instance's own `send`,
+    // and reads what a send that fails raises.
+    generate_statechart_module(
+        "link_events_speaker",
         &link_fixtures,
         &rust_templates,
         &out_dir,

@@ -27,7 +27,7 @@
 //! Each refusal is `scxml/static-datamodel-rule`, where the statement, or the
 //! part of it refused, is written.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::forge::error::{ForgeError, Located};
 use crate::forge::link_dial::OPENED_HANDLE;
@@ -329,6 +329,23 @@ fn bind(actions: &mut [Action], handles: &Handles, carried: &[Carried], kinds: &
             bind(nested, handles, carried, kinds);
         }
     }
+}
+
+/// The links `model` sends over, each by its position in
+/// [`SCXMLModel::link_kinds`], as [`resolve`] wrote it on the statement: the
+/// links whose host registers a sender.
+pub fn kinds_sent_over(model: &SCXMLModel) -> BTreeSet<usize> {
+    let mut kinds = BTreeSet::new();
+    for block in model.content_blocks() {
+        for action in block.actions() {
+            action.walk(&mut |action| {
+                if action.action_type == ACTION_TYPE {
+                    kinds.extend(action.link_send);
+                }
+            });
+        }
+    }
+    kinds
 }
 
 /// Judge each send over a link `model` writes against the links it imports,

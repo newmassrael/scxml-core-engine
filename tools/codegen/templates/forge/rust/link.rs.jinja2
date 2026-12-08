@@ -562,6 +562,11 @@ impl{{ lifetime }} {{ pascal_name }}Outbound{{ lifetime }} {
     }
 }
 
+/// One value of a row as a machine that imports this link hands it to the
+/// sender its host registers (`<send type="sce:link">`, docs/adr/0111, D3):
+/// a value a statechart says borrows nothing.
+pub type {{ pascal_name }}Sent = {{ pascal_name }}Outbound{% if events.outbound_borrowed %}<'static>{% endif %};
+
 /// Why `send` did not hand an event's frame to the driver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum {{ pascal_name }}SendError {

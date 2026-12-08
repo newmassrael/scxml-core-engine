@@ -775,20 +775,154 @@ fn a_value_the_field_does_not_hold_whole_is_refused() {
     );
 }
 
-/// No lane lowers the statement yet: the Rust and C11 lanes, which write the
-/// machines of links, refuse the committed document by the statement's name.
-/// Red if a lane writes a machine that drops the send.
+/// The Rust lane lowers each send to a call of the `send` the machine's type
+/// of the link declares: the engine, the id the statement writes or none, the
+/// handle read field by field from the variable or from the event, and the
+/// row's variant of the link's own `Outbound` over the value its codec
+/// declares, each field named. Red if the lowering names another link's type,
+/// drops the id, or hands the sender another row.
+#[test]
+fn the_rust_lane_hands_each_send_to_the_machine_s_type_of_its_link() {
+    let rust = rust_of(speaker()).unwrap_or_else(|e| panic!("the machine generates: {e:?}"));
+    for written in [
+        // `ask`, over the variable `peer`, under the id it writes.
+        "LinkEventsSpeakerLinkSpoken::send(engine, ::core::option::Option::Some(\"ask\"), \
+         ::sce_rust_runtime::portable::SlotIndex::new(",
+        "&super::link_events_spoken::LinkEventsSpokenOutbound::SpokenQuerySend(\
+         super::link_events_query::LinkEventsQuery { query_id: ",
+        // The answer to a frame, over the handle the event carries, with no id.
+        "LinkEventsSpeakerLinkSpoken::send(engine, ::core::option::Option::None, \
+         ::sce_rust_runtime::portable::SlotIndex::new(",
+        "&super::link_events_spoken::LinkEventsSpokenOutbound::SpokenFrameSend(\
+         super::link_events_frame::LinkEventsFrame { msg_id: ",
+        // `tell`, over the variable `lane`, of the other link.
+        "LinkEventsSpeakerLinkPooled::send(engine, ::core::option::Option::Some(\"tell\"), \
+         ::sce_rust_runtime::portable::SlotIndex::new(",
+        "// docs/adr/0111, D3: <send type=\"sce:link\" event=\"spoken.query.send\">",
+    ] {
+        assert!(rust.contains(written), "the machine writes {written}");
+    }
+}
+
+/// A field's value that can fail as it is evaluated, the window `tell` gives
+/// as one more than a `uint8`, is evaluated before the sender is asked: the
+/// value is made where its failure is received, and the send is made of the
+/// value only where it was. Red if the lowering hands the sender a value whose
+/// evaluation it has not received, or sends where the value failed.
+#[test]
+fn a_value_that_can_fail_is_made_before_the_send_is_handed_it() {
+    let rust = rust_of(speaker()).unwrap_or_else(|e| panic!("the machine generates: {e:?}"));
+    let made = rust
+        .find("Ok(super::link_events_query::LinkEventsQuery { query_id: ")
+        .expect("the value of the fallible send is made in a closure that is a Result");
+    let handed = rust
+        .find(
+            "Ok(sce_value) => LinkEventsSpeakerLinkPooled::send(engine, \
+             ::core::option::Option::Some(\"tell\"), ",
+        )
+        .expect("the send is made of the value where the value was made");
+    assert!(made < handed, "the value is made first");
+    assert!(
+        rust[handed..].contains(
+            "&super::link_events_spoken_pooled::LinkEventsSpokenPooledOutbound::PooledQuerySend(\
+             sce_value)),"
+        ),
+        "the row's variant holds the value that was made"
+    );
+    let failed = &rust[handed..];
+    let arm = failed
+        .find("Err(_) => {")
+        .expect("a value that failed is received");
+    assert!(
+        failed[arm..].contains("::sce_rust_runtime::ErrorReason::ExpressionFailed")
+            && failed[arm..].contains(
+                "event=\\\"pooled.query.send\\\">: an integer operation overflowed or failed"
+            ),
+        "the failure of the value raises error.execution, naming the statement"
+    );
+    // A send whose values cannot fail is made where it stands.
+    assert!(
+        !rust.contains("Ok(sce_value) => LinkEventsSpeakerLinkSpoken::send("),
+        "no closure is written for a value that cannot fail"
+    );
+}
+
+/// The machine's type of each link it sends over says, in the link's own
+/// types, what a sender is handed and what it answers, and names what each
+/// failure of a send raises: `error.communication` with the reason the
+/// outcome is, the pool's only for a link that names one, and
+/// `error.execution` for a send no host serves, each under the id the
+/// statement writes. Red if a reason is dropped or given to another outcome,
+/// or a link with no pool names the pool's refusal.
+#[test]
+fn the_rust_machine_names_what_each_failure_of_a_send_raises() {
+    let rust = rust_of(speaker()).unwrap_or_else(|e| panic!("the machine generates: {e:?}"));
+    for written in [
+        "impl ::sce_rust_runtime::link_table::LinkSends for LinkEventsSpeakerLinkSpoken {",
+        "type Sent = super::link_events_spoken::LinkEventsSpokenSent;",
+        "type Refused = super::link_events_spoken::LinkEventsSpokenSendError;",
+        "impl ::sce_rust_runtime::link_table::LinkSends for LinkEventsSpeakerLinkPooled {",
+        "type Sent = super::link_events_spoken_pooled::LinkEventsSpokenPooledSent;",
+        "type Refused = super::link_events_spoken_pooled::LinkEventsSpokenPooledSendError;",
+        "engine.send_link::<Self>(link, value)",
+        "::sce_rust_runtime::link_table::LinkSendFailure::Unserved => ::core::option::Option::None,",
+        "::sce_rust_runtime::ErrorReason::StaleLink,",
+        "super::link_events_spoken_pooled::LinkEventsSpokenPooledSendError::PoolExhausted => (",
+        "::sce_rust_runtime::ErrorReason::PoolExhausted,",
+        "::sce_rust_runtime::ErrorReason::EncodeRefused,",
+        "SendError::Link(::sce_link_runtime::LinkError::Backpressure) => (",
+        "::sce_rust_runtime::ErrorReason::BackpressureDrop,",
+        "SendError::Link(::sce_link_runtime::LinkError::Oversize) => (",
+        "::sce_rust_runtime::ErrorReason::PastLimit,",
+        "::sce_rust_runtime::ErrorReason::SendFailed,",
+        "::core::option::Option::Some(id) => engine.raise_platform_error_for_send(id, \
+         LinkEventsSpeakerEvent::ErrorCommunication, reason, &detail),",
+        "LinkEventsSpeakerEvent::ErrorExecution, \
+         ::sce_rust_runtime::ErrorReason::ProcessorUnregistered, &detail),",
+        "no host serves a sender for the link spoken",
+    ] {
+        assert!(rust.contains(written), "the machine writes {written}");
+    }
+    assert!(
+        !rust.contains("super::link_events_spoken::LinkEventsSpokenSendError::PoolExhausted"),
+        "a link that names no transmit pool has no refusal of one"
+    );
+    assert_eq!(
+        rust.matches("::sce_rust_runtime::ErrorReason::PoolExhausted,")
+            .count(),
+        1,
+        "the pool's refusal is named by the one link that names a pool"
+    );
+}
+
+/// A machine that sends over none of the links it imports declares no sender
+/// of one. Red if the machine's type of a link is given the send of a link
+/// some other document sends over.
+#[test]
+fn a_machine_that_sends_over_no_link_declares_no_sender() {
+    let path = fixtures().join("link_events_sessions.scxml");
+    let sessions = SCXMLParser::new()
+        .parse_file(path.to_str().expect("a utf-8 path"))
+        .unwrap_or_else(|e| panic!("the document parses: {:?}", e.error));
+    let rust = rust_of(sessions).unwrap_or_else(|e| panic!("the machine generates: {e:?}"));
+    assert!(rust.contains("pub struct LinkEventsSessionsLinkSession"));
+    assert!(
+        !rust.contains("link_table::LinkSends") && !rust.contains("send_link::<"),
+        "a link nothing is sent over has no sender to register"
+    );
+}
+
+/// The C11 lane, which writes the machines of links too, does not lower the
+/// statement yet and refuses the committed document by the statement's name.
+/// Red if the lane writes a machine that drops the send.
 #[test]
 fn a_lane_that_does_not_lower_the_send_refuses_it_by_name() {
-    for (lane, written) in [("Rust", rust_of(speaker())), ("C11", c11_of(speaker()))] {
-        match written {
-            Err(GenerateError::UnsupportedFeature { detail, .. }) => assert!(
-                detail.contains("<send type=\"sce:link\" event=\"")
-                    && detail.contains("lowering yet"),
-                "{lane}: {detail}"
-            ),
-            Err(other) => panic!("{lane}: refused, but not for the send: {other:?}"),
-            Ok(_) => panic!("{lane}: a machine that drops its sends is refused"),
-        }
+    match c11_of(speaker()) {
+        Err(GenerateError::UnsupportedFeature { detail, .. }) => assert!(
+            detail.contains("<send type=\"sce:link\" event=\"") && detail.contains("lowering yet"),
+            "{detail}"
+        ),
+        Err(other) => panic!("refused, but not for the send: {other:?}"),
+        Ok(_) => panic!("a machine that drops its sends is refused"),
     }
 }

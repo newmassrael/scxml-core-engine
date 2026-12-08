@@ -1759,6 +1759,102 @@ impl{{ policy_generics_decl }} ::sce_rust_runtime::link_table::Listened for {{ k
 impl{{ policy_generics_decl }} ::sce_rust_runtime::link_table::Unlistened for {{ kind.name }}{{ policy_generics_use }} {}
 {% endif %}
 
+{% if kind.sends %}
+/// The machine sends over the link (`<send type="sce:link">`, docs/adr/0111,
+/// D3), so its host registers under this type the sender each send of it is
+/// handed to (`Engine::register_link_sender`): the handle of the instance and
+/// one value of a row, which the sender hands the instance's own `send`.
+impl{{ policy_generics_decl }} ::sce_rust_runtime::link_table::LinkSends for {{ kind.name }}{{ policy_generics_use }} {
+    type Sent = {{ kind.sends.link }}Sent;
+    type Refused = {{ kind.sends.link }}SendError;
+}
+
+impl{{ policy_generics_decl }} {{ kind.name }}{{ policy_generics_use }} {
+    /// Hand `value`, one value of a row of the link, to the instance `link`
+    /// names: what a `<send type="sce:link">` of this document over the link
+    /// runs (docs/adr/0111, D3). Whether the send failed, in which case the
+    /// error it raises is raised, where the document names its event: a send
+    /// the link or its instance refuses is `error.communication`, with the
+    /// reason the outcome is, and a send no host serves a sender for is
+    /// `error.execution`. Each carries `send_id`, the id the statement
+    /// writes, as its `_event.sendid`.
+    fn send(
+        engine: &mut ::sce_rust_runtime::EngineState<{{ machine_name }}Policy{{ policy_generics_use }}>,
+        send_id: ::core::option::Option<&str>,
+        link: ::sce_rust_runtime::portable::SlotIndex,
+        value: &{{ kind.sends.link }}Sent,
+    ) -> bool {
+        let failure = match engine.send_link::<Self>(link, value) {
+            ::core::result::Result::Ok(()) => return false,
+            ::core::result::Result::Err(failure) => failure,
+        };
+        // The reason a refused send is raised for, with what is said of it;
+        // none for a send no host serves.
+        let refused = match &failure {
+            ::sce_rust_runtime::link_table::LinkSendFailure::Unserved => ::core::option::Option::None,
+            ::sce_rust_runtime::link_table::LinkSendFailure::Stale => ::core::option::Option::Some((
+                ::sce_rust_runtime::ErrorReason::StaleLink,
+                "the machine's table no longer holds the instance the handle names",
+            )),
+            ::sce_rust_runtime::link_table::LinkSendFailure::Refused(refused) => {
+                ::core::option::Option::Some(match refused {
+{% if kind.sends.pooled %}
+                    {{ kind.sends.link }}SendError::PoolExhausted => (
+                        ::sce_rust_runtime::ErrorReason::PoolExhausted,
+                        "every slot of the link's transmit pool is in use",
+                    ),
+{% endif %}
+                    {{ kind.sends.link }}SendError::Encode(_) => (
+                        ::sce_rust_runtime::ErrorReason::EncodeRefused,
+                        "the row's codec refused the value",
+                    ),
+                    {{ kind.sends.link }}SendError::Link(::sce_link_runtime::LinkError::Backpressure) => (
+                        ::sce_rust_runtime::ErrorReason::BackpressureDrop,
+                        "the link's driver dropped the frame under its backpressure policy",
+                    ),
+                    {{ kind.sends.link }}SendError::Link(::sce_link_runtime::LinkError::Oversize) => (
+                        ::sce_rust_runtime::ErrorReason::PastLimit,
+                        "the frame is longer than the link's driver takes",
+                    ),
+                    {{ kind.sends.link }}SendError::Link(_) => (
+                        ::sce_rust_runtime::ErrorReason::SendFailed,
+                        "the link's driver did not send the frame",
+                    ),
+                })
+            }
+        };
+        match refused {
+            ::core::option::Option::Some((reason, why)) => {
+{% if 'error.communication' in model.events %}
+                let detail = ::std::format!(
+                    "<send type=\"sce:link\" event=\"{}\">: {}",
+                    value.name(),
+                    why
+                );
+                match send_id {
+                    ::core::option::Option::Some(id) => engine.raise_platform_error_for_send(id, {{ machine_name }}Event::{{ 'error.communication' | to_event_variant }}, reason, &detail),
+                    ::core::option::Option::None => engine.raise_platform_error({{ machine_name }}Event::{{ 'error.communication' | to_event_variant }}, reason, &detail),
+                }
+{% endif %}
+            }
+            ::core::option::Option::None => {
+{% if 'error.execution' in model.events %}
+                let detail = ::std::format!(
+                    "<send type=\"sce:link\" event=\"{}\">: no host serves a sender for the link {{ kind.alias | escape_rust }}",
+                    value.name()
+                );
+                match send_id {
+                    ::core::option::Option::Some(id) => engine.raise_platform_error_for_send(id, {{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ProcessorUnregistered, &detail),
+                    ::core::option::Option::None => engine.raise_platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ProcessorUnregistered, &detail),
+                }
+{% endif %}
+            }
+        }
+        true
+    }
+}
+
+{% endif %}
 {% endfor %}
 {% endif %}
 // ======================================================================

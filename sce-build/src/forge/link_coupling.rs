@@ -182,6 +182,19 @@ pub struct RustCoupling {
     pub wire: bool,
 }
 
+/// The type a Rust machine names a document it does not import itself by,
+/// which a link it imports does: the sibling convention every import uses, the
+/// document's module beside the machine's with the type of its name
+/// (`super::<document>::<Document>`). The prefix, too, of each type the
+/// module of a link names after it.
+pub(crate) fn rust_sibling(document: &str) -> String {
+    format!(
+        "super::{}::{}",
+        crate::filters::to_snake_case(document.to_string()),
+        crate::filters::to_pascal_case(document.to_string())
+    )
+}
+
 /// An expression of the machine's value made of the link's, and whether it
 /// fails by `?` where a text, a byte string or a list does not fit the bound of
 /// the machine's type.
@@ -221,13 +234,6 @@ pub fn rust_coupling(
                  written: {why} (docs/adr/0111, D2)",
                 model.name, kind.alias
             ))
-        };
-        let sibling = |document: &str| {
-            format!(
-                "super::{}::{}",
-                crate::filters::to_snake_case(document.to_string()),
-                crate::filters::to_pascal_case(document.to_string())
-            )
         };
         let mut rows = Vec::with_capacity(kind.rows.len());
         let mut header_held = false;
@@ -310,7 +316,7 @@ pub fn rust_coupling(
                     machine,
                     kind,
                     event,
-                    &sibling(&kind.link),
+                    &rust_sibling(&kind.link),
                     static_enums,
                 )
                 .map_err(unmade)?,
@@ -321,8 +327,8 @@ pub fn rust_coupling(
             index,
             alias: kind.alias.clone(),
             method: crate::filters::to_snake_case(kind.alias.clone()),
-            received: format!("{}Received", sibling(&kind.link)),
-            framer: sibling(&kind.framer),
+            received: format!("{}Received", rust_sibling(&kind.link)),
+            framer: rust_sibling(&kind.framer),
             header: if header_held { HEADER_FIELD } else { "_header" },
             fallible,
             lends,

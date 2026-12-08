@@ -6436,3 +6436,32 @@ deployment's endpoints.
   deployment's names to its link documents, as `validate_link_driver_class_consistency` holds its drivers.
   `DeployError` gains `LinkEndpointNotExactlyOne`, `LinkListenerNotBound` and `LinkListenerNotDeclared`, so a
   match of it that names every variant gains three arms.
+
+## The Rust machine sends over a link, through a sender its host registers (ADR 0111, D3)
+
+Landing: the commit that adds this section. No committed tree changes: this repository commits no generated Rust link
+that declares an `<sce:outbound>` row, and no machine sends over a link but
+`tests/forge/conformance/link_events/link_events_speaker.scxml`, which the conformance crate generates as it builds.
+A consumer's Rust link that declares such a row gains a type alias when it is generated again.
+
+- **A generated Rust link with an outbound row gains `pub type <Link>Sent`**: its `<Link>Outbound`, at `'static`
+  where the enum borrows. Nothing else of the link changes; `send` still takes `&<Link>Outbound`.
+- **A Rust machine that writes `<send type="sce:link">` is generated**, where it was refused as
+  `generate/unsupported-feature`. Its type of each link it sends over, `<Machine>Link<Alias>`, implements
+  `sce_rust_runtime::link_table::LinkSends`, with `Sent = <Link>Sent` and `Refused = <Link>SendError`, and the
+  machine names the link's module, and the module of each codec a sent row encodes by, as siblings
+  (`super::<document>`), as its receive coupling does.
+- **The host registers a sender for each such link**: `engine.register_link_sender::<<Machine>Link<Alias>>(sender)`,
+  `sender` an `FnMut(SlotIndex, &<Link>Sent) -> Result<(), <Link>SendError> + Send + 'static` that hands the value
+  to the `send` of the instance the handle names. A machine whose host registers none raises `error.execution`
+  (`processorUnregistered`) at each send, where its document names the event.
+- **The sender is called inside the macrostep**, so it does not wait. Under the drive the macrostep runs inside the
+  pump's call of the instance the event came from; a host that holds that instance for the call cannot hand it a
+  frame there, and answers `<Link>SendError::Link(LinkError::Backpressure)` or posts the row's event
+  (`<Machine>Post`) so the send runs at the engine's next step.
+- **`sce_rust_runtime::link_table` gains** `LinkSends`, `LinkSender`, `LinkSendFailure`,
+  `EngineState::register_link_sender` and `EngineState::send_link`. A send is no step of the link's table, so the
+  run trace and `sce_contract_observer::LinkOp` are as they were.
+- **A Rust crate that calls `sce_build::forge::link_dial::table_context`** passes one more argument, the name of
+  the types of a link's module, and `LinkKindContext` gains `sends`.
+- **The C11 lane still refuses the statement by name.**
