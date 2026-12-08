@@ -66,7 +66,7 @@ use super::algorithm_terms::{self, Callees};
 use super::document_flat;
 use super::lift_text;
 use super::static_terms::{
-    self, At, Computation, Local, Locals, Operation, Payload, Printed, Printer, Reading, Unheld,
+    self, At, Computation, Local, Locals, Operation, Payload, Printed, Printer, Unheld,
     Untranslated, INSTANT_DATA,
 };
 use super::FormalError;
@@ -6026,7 +6026,7 @@ impl<'m> Writer<'m> {
             typed
                 .map_err(|refusal| Untranslated::Why(refusal.to_string()))
                 .and_then(|tree| {
-                    let reading = Reading {
+                    let reading = static_terms::Reading {
                         variables: &statics.held,
                         unheld: &statics.unheld,
                         inputs: &self.inputs,
