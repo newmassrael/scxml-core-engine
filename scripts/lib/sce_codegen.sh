@@ -44,6 +44,18 @@ sce_codegen_path() {
     return 1
 }
 
+# Print the path of an sce-codegen binary built from these sources, building
+# nothing; fail when no profile holds one. `sce_codegen_require` asks this
+# first and builds only when it fails; a caller that must not build, as a
+# commit hook must not, asks it alone and says what it left unread.
+sce_codegen_current() {
+    local root="${1:-$(git rev-parse --show-toplevel)}"
+    local path
+    path="$(sce_codegen_path "$root")" || return 1
+    "$path" verify-generator --root "$root" >/dev/null 2>&1 || return 1
+    printf '%s\n' "$path"
+}
+
 # Print the path of the sce-codegen binary, building it when no profile
 # holds one *or when the one it holds was built from other sources*.
 # Build output goes to stderr so the path stays the only thing on stdout
@@ -67,8 +79,7 @@ sce_codegen_path() {
 sce_codegen_require() {
     local root="${1:-$(git rev-parse --show-toplevel)}"
     local path
-    if path="$(sce_codegen_path "$root")" \
-        && "$path" verify-generator --root "$root" >/dev/null 2>&1; then
+    if path="$(sce_codegen_current "$root")"; then
         printf '%s\n' "$path"
         return 0
     fi
