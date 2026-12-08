@@ -11,8 +11,11 @@
 //! within its bound in UTF-8 bytes; a record is a record of its schema's
 //! fields, a union the variant of its case, and an optional value `Absent` or
 //! `Present` of its value; a byte string is the sequence of its bytes, held
-//! within its bound. Each kind has one predicate and one type in Apalache's
-//! type system (Snowcat).
+//! within its bound; a list is the sequence of its elements, a map the
+//! sequence of its entries in the order their keys were first put, and a set
+//! the sequence of its keys in that order (`docs/formal/Map.tla`), each held
+//! within the number its bound states. Each kind has one predicate and one
+//! type in Apalache's type system (Snowcat).
 //!
 //! An expression is the tree the data model's judge reads
 //! ([`crate::forge::expr::judged`]), typed against the scope every lane reads
@@ -40,7 +43,7 @@ use crate::forge::value_type::{Bound, BoundSlot, TypeOf, TypeScope};
 
 use super::algorithm_terms::Callees;
 use super::document_model::{
-    case_tag, is_tla_identifier, state_field, tla_string, Held, HeldCase, Width,
+    case_tag, fitted_value, is_tla_identifier, state_field, tla_string, Held, HeldCase, Width,
 };
 
 /// Why a type has no form the model holds.
@@ -76,15 +79,28 @@ pub fn held<B: BoundSlot>(ty: &TypeOf<B>, scope: &TypeScope) -> Result<Held, Unh
             fields: record_fields(alias, scope)?,
         }),
         TypeOf::Union { alias } => held_union(alias, scope),
-        TypeOf::List { .. } => Err(Unheld::Kind(
-            "a list, whose form (docs/adr/0156, D17) no translation writes yet",
-        )),
-        TypeOf::Map { .. } => Err(Unheld::Kind(
-            "a map, whose form (docs/adr/0156, D17) no translation writes yet",
-        )),
-        TypeOf::Set { .. } => Err(Unheld::Kind(
-            "a set, whose form (docs/adr/0156, D17) no translation writes yet",
-        )),
+        // docs/adr/0108, D1 and D2: a list is the sequence of its elements,
+        // a map the sequence of its entries in the order their keys were
+        // first put, and a set the sequence of its keys in that order.
+        TypeOf::List { elem, max } => {
+            let bound = counted(max.stated(), &LIST_COUNT)?;
+            if bound.min > 0 {
+                return Err(Unheld::Kind(LIST_OF_A_LOWER_COUNT));
+            }
+            Ok(Held::List {
+                elem: Box::new(held(elem, scope)?),
+                bound: bound.max,
+            })
+        }
+        TypeOf::Map { key, value, max } => Ok(Held::Map {
+            key: Box::new(held(key, scope)?),
+            value: Box::new(held(value, scope)?),
+            bound: counted(max.stated(), &MAP_COUNT)?.max,
+        }),
+        TypeOf::Set { key, max } => Ok(Held::Set {
+            key: Box::new(held(key, scope)?),
+            bound: counted(max.stated(), &SET_COUNT)?.max,
+        }),
         TypeOf::Param { .. } => Err(Unheld::Kind(
             "a type parameter, which a generic document's instance fixes",
         )),
@@ -121,6 +137,45 @@ fn held_bytes(max: Option<&Bound>) -> Result<Held, Unheld> {
 }
 
 const UNBOUNDED_BYTES: &str = "a byte string of no stated bound, which no place of the model holds";
+
+/// Why a list, a map or a set has no number the model holds it within: one
+/// of no stated bound, and one of a generic document's bound parameter.
+struct Uncounted {
+    unstated: &'static str,
+    parameter: &'static str,
+}
+
+const LIST_COUNT: Uncounted = Uncounted {
+    unstated: "a list of no stated bound, which no place of the model holds",
+    parameter: "a list of a bound parameter, which a generic document's instance fixes",
+};
+
+const MAP_COUNT: Uncounted = Uncounted {
+    unstated: "a map of no stated bound, which no place of the model holds",
+    parameter: "a map of a bound parameter, which a generic document's instance fixes",
+};
+
+const SET_COUNT: Uncounted = Uncounted {
+    unstated: "a set of no stated bound, which no place of the model holds",
+    parameter: "a set of a bound parameter, which a generic document's instance fixes",
+};
+
+/// A list that starts at a lower count holds that many elements no statement
+/// appended (docs/adr/0086, section 15.2).
+const LIST_OF_A_LOWER_COUNT: &str =
+    "a list of a lower count, whose form (docs/adr/0156, D17) no translation writes yet";
+
+/// The bound `max` states for a list, a map or a set (docs/adr/0156, D17):
+/// the most elements, entries or keys it holds, the number a build's limit
+/// gives its name where it carries one (`crate::limits`). One of no stated
+/// bound, or of a generic document's bound parameter, is refused by `why`.
+fn counted<'b>(max: Option<&'b Bound>, why: &Uncounted) -> Result<&'b Bound, Unheld> {
+    match max {
+        Some(bound) if bound.expr.is_none() => Ok(bound),
+        Some(_) => Err(Unheld::Kind(why.parameter)),
+        None => Err(Unheld::Kind(why.unstated)),
+    }
+}
 
 /// The fields of the record `alias` names in `scope`, in the schema's order,
 /// each with its kind read in the record's own scope.
@@ -356,7 +411,8 @@ pub enum Computation {
     StoreText(u32, Box<Computation>),
     /// A byte string literal, as the bytes it denotes.
     Bytes(Vec<u8>),
-    /// `len(v)`: the bytes of a byte string, or the UTF-8 bytes of a text
+    /// `len(v)`: the bytes of a byte string, the elements of a list, the
+    /// entries of a map or the keys of a set, or the UTF-8 bytes of a text
     /// (docs/adr/0187, D1), `text` saying which.
     Length {
         of: Box<Computation>,
@@ -368,6 +424,30 @@ pub enum Computation {
     /// A byte string stored where `bytes[n]` is declared: it must fit the
     /// bound (Checked.tla's `StoreBytes`).
     StoreBytes(u32, Box<Computation>),
+    /// A variable a `<foreach>` binds in its body, read there: its item, its
+    /// index or the key of a map's entry, as the term the model's fold names
+    /// it by, with its kind.
+    Local {
+        term: String,
+        held: Held,
+    },
+    /// The list, the map or the set of the kind that holds nothing: what one
+    /// starts as where a record is built and where a map of them is put a
+    /// key with no value (docs/adr/0108, D12 rule 4).
+    Empty(Held),
+    /// The element of a list at an index from 0 (`l[i]`), which fails
+    /// out-of-range at an index outside it (Checked.tla's `ElementAt`).
+    ElementAt(Box<Computation>, Box<Computation>),
+    /// The value a map holds at a key (`m[k]`), which fails out-of-range
+    /// where it holds none (docs/adr/0108, D3; Map.tla's `MapGet`).
+    ValueAt(Box<Computation>, Box<Computation>),
+    /// `has(c, k)`: whether a map or a set holds a key (Map.tla's `MapHas`
+    /// and `SetHas`), `set` saying which.
+    Has {
+        of: Box<Computation>,
+        key: Box<Computation>,
+        set: bool,
+    },
     /// A record built where a `<data>` is declared, each field by its name.
     Record(Vec<(String, Computation)>),
     /// A union built where a `<data>` is declared: the case of the variant,
@@ -399,6 +479,8 @@ impl Computation {
             | Computation::In(_)
             | Computation::Text(_)
             | Computation::Bytes(_)
+            | Computation::Local { .. }
+            | Computation::Empty(_)
             | Computation::Absent => Vec::new(),
             Computation::Not(inner)
             | Computation::Present(inner)
@@ -409,7 +491,10 @@ impl Computation {
             | Computation::StoreText(_, inner)
             | Computation::StoreBytes(_, inner)
             | Computation::Length { of: inner, .. } => vec![inner],
-            Computation::ByteAt(bytes, index) => vec![bytes, index],
+            Computation::ByteAt(of, at)
+            | Computation::ElementAt(of, at)
+            | Computation::ValueAt(of, at)
+            | Computation::Has { of, key: at, .. } => vec![of, at],
             Computation::CaseField { union, .. } => vec![union],
             Computation::Compare(_, left, right)
             | Computation::And(left, right)
@@ -483,6 +568,15 @@ impl Computation {
                 .map(|held| Held::Optional(Box::new(held))),
             // What an algorithm returns is of the kind its signature declares.
             Computation::Call { returns, .. } => Some(returns.clone()),
+            Computation::Local { held, .. } | Computation::Empty(held) => Some(held.clone()),
+            Computation::ElementAt(list, _) => match list.held(reading)? {
+                Held::List { elem, .. } => Some(*elem),
+                _ => None,
+            },
+            Computation::ValueAt(map, _) => match map.held(reading)? {
+                Held::Map { value, .. } => Some(*value),
+                _ => None,
+            },
             // A text stored is held within the bound of the place it lands in.
             Computation::StoreText(bound, _) => Some(Held::Text { bound: *bound }),
             Computation::StoreBytes(bound, _) => Some(Held::Bytes { bound: *bound }),
@@ -509,6 +603,7 @@ impl Computation {
             | Computation::Compare(..)
             | Computation::And(..)
             | Computation::Or(..)
+            | Computation::Has { .. }
             | Computation::IsPresent(_) => "Bool".to_string(),
             Computation::Variant { .. } => "Str".to_string(),
             Computation::Text(_) => TEXT_TYPE.to_string(),
@@ -609,6 +704,22 @@ impl<'p> Payload<'p> {
     }
 }
 
+/// A variable a `<foreach>` binds in its body, as an expression of the body
+/// reads it: the term the model's fold names it by, and its kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Local {
+    pub term: String,
+    pub held: Held,
+}
+
+/// The variables the loops around an expression bind, by the name the
+/// document gives each.
+pub type Locals = BTreeMap<String, Local>;
+
+/// The variables of no loop: what an expression outside every `<foreach>`
+/// reads.
+pub static NO_LOCALS: Locals = BTreeMap::new();
+
 /// What an expression of a document reads, beside its literals.
 #[derive(Debug, Clone, Copy)]
 pub struct Reading<'r> {
@@ -629,6 +740,9 @@ pub struct Reading<'r> {
     /// The algorithms the document imports, by the alias it calls each by:
     /// the operator each is written as, or why it has none.
     pub algorithms: &'r Callees,
+    /// The variables the loops around the expression bind
+    /// ([`NO_LOCALS`] outside every loop).
+    pub locals: &'r Locals,
 }
 
 /// Why an expression has no computation here.
@@ -663,7 +777,14 @@ pub fn computation(expr: &TypedExpr, reading: &Reading<'_>) -> Result<Computatio
             .ok_or_else(|| why(format!("`{written}` is no integer"))),
         ExprKind::BoolLit(value) => Ok(Computation::Boolean(*value)),
         ExprKind::Ident(name) => {
-            if reading.variables.contains_key(name) {
+            // A loop's variable is a name nothing else in scope means: the
+            // data model's judge refuses one that hides another.
+            if let Some(local) = reading.locals.get(name) {
+                Ok(Computation::Local {
+                    term: local.term.clone(),
+                    held: local.held.clone(),
+                })
+            } else if reading.variables.contains_key(name) {
                 Ok(Computation::Data(name.clone()))
             } else if reading.inputs.iter().any(|id| id == name) {
                 Err(Untranslated::Input(name.clone()))
@@ -747,7 +868,7 @@ pub fn computation(expr: &TypedExpr, reading: &Reading<'_>) -> Result<Computatio
                 CheckedOp::UShr => Operation::Ushr,
                 CheckedOp::Index => {
                     return match right {
-                        Some(index) => byte_at(left, index, reading),
+                        Some(index) => indexed(left, index, reading),
                         None => Err(why("an index of no position")),
                     };
                 }
@@ -764,7 +885,7 @@ pub fn computation(expr: &TypedExpr, reading: &Reading<'_>) -> Result<Computatio
             "a text read as its UTF-8 bytes, whose form (docs/adr/0156, D17) no translation \
              writes yet",
         )),
-        ExprKind::Index { object, index } => byte_at(object, index, reading),
+        ExprKind::Index { object, index } => indexed(object, index, reading),
         // docs/adr/0055: the absent value of the optional value the place it
         // lands in, or the value it is compared with, holds.
         ExprKind::NullLit => Ok(Computation::Absent),
@@ -772,23 +893,82 @@ pub fn computation(expr: &TypedExpr, reading: &Reading<'_>) -> Result<Computatio
     }
 }
 
-/// `object[index]`: the byte of a byte string at the index, which fails
-/// out-of-range outside it; an element of any other collection is named.
-fn byte_at(
+/// `object[index]`: the byte of a byte string or the element of a list at
+/// the index, each failing out-of-range outside it, or the value a map holds
+/// at the key, failing out-of-range where it holds none (docs/adr/0108, D3).
+/// A set holds its keys alone, and what is no such value is named.
+fn indexed(
     object: &TypedExpr,
     index: &TypedExpr,
     reading: &Reading<'_>,
 ) -> Result<Computation, Untranslated> {
-    if !is_byte_string(object.ty) {
-        return Err(why(
-            "an element of a list or the value at a key of a map, whose forms \
-             (docs/adr/0156, D17) no translation writes yet",
-        ));
+    let of = computation(object, reading)?;
+    match of.held(reading) {
+        Some(Held::List { .. }) => Ok(Computation::ElementAt(Box::new(of), boxed(index, reading)?)),
+        Some(Held::Map { key, .. }) => {
+            let at = key_of(&key, index, reading)?;
+            Ok(Computation::ValueAt(Box::new(of), Box::new(at)))
+        }
+        Some(Held::Set { .. }) => Err(why(
+            "a key of a set read as a value: a set holds its keys alone, and `has` asks for one",
+        )),
+        Some(Held::Bytes { .. }) => Ok(Computation::ByteAt(Box::new(of), boxed(index, reading)?)),
+        _ if is_byte_string(object.ty) => {
+            Ok(Computation::ByteAt(Box::new(of), boxed(index, reading)?))
+        }
+        _ => Err(why(
+            "an index into a value that is no byte string, list or map the model holds",
+        )),
     }
-    Ok(Computation::ByteAt(
-        boxed(object, reading)?,
-        boxed(index, reading)?,
-    ))
+}
+
+/// `key` read as a key of the kind `kind` a map or a set holds its keys as
+/// ([`key_fitted`]).
+fn key_of(
+    kind: &Held,
+    key: &TypedExpr,
+    reading: &Reading<'_>,
+) -> Result<Computation, Untranslated> {
+    let value = computation(key, reading)?;
+    key_fitted(
+        kind,
+        &value,
+        value.held(reading).as_ref(),
+        &value.snowcat(reading),
+    )
+    .map_err(why)
+}
+
+/// `value`, of the kind `held` where it has one and of the type `ty`, as a
+/// key of the kind `kind` a map or a set holds its keys as: the value itself
+/// where it is one as it stands ([`fitted_value`]), a literal of the kind
+/// among them. A key that would have to be held to the kind where it is read
+/// (an integer of another width, a text or a byte string of a longer bound)
+/// is named: a key is compared with the keys held, and no rule of the lanes
+/// this model writes says what a key outside the kind is compared as.
+pub fn key_fitted(
+    kind: &Held,
+    value: &Computation,
+    held: Option<&Held>,
+    ty: &str,
+) -> Result<Computation, String> {
+    let stored = |fitted: &Computation| {
+        matches!(
+            fitted,
+            Computation::StoreText(..)
+                | Computation::StoreBytes(..)
+                | Computation::Checked(Operation::Store, ..)
+        )
+    };
+    match fitted_value(kind, value, held, ty) {
+        Some(fitted) if fitted == *value || !stored(&fitted) => Ok(fitted),
+        Some(_) => Err(format!(
+            "a key held to a {} where it is read, whose form (docs/adr/0156, D17) no \
+             translation writes yet",
+            kind.word()
+        )),
+        None => Err(format!("a key that is no {}", kind.word())),
+    }
 }
 
 /// Whether a value of the type is a byte string the model holds as the
@@ -950,9 +1130,10 @@ fn union_member(
     })
 }
 
-/// A call: `In(id)`, whose id is written as a literal, `len(v)`, and a call
-/// of an imported algorithm the model writes as an operator; every other call
-/// is named.
+/// A call: `In(id)`, whose id is written as a literal, `len(v)`, a call of an
+/// imported algorithm the model writes as an operator, and `has(c, k)` of a
+/// map or a set where the document imports no algorithm of that name; every
+/// other call is named.
 fn call(
     callee: &TypedExpr,
     args: &[TypedExpr],
@@ -979,8 +1160,8 @@ fn call(
             )),
         };
     }
-    // `len(v)`: the bytes of a byte string, or the UTF-8 bytes of a text
-    // (docs/adr/0187, D1).
+    // `len(v)`: the bytes of a byte string, the UTF-8 bytes of a text
+    // (docs/adr/0187, D1), or how many a list, a map or a set holds.
     if name == "len" {
         return match args {
             [arg] if is_byte_string(arg.ty) => Ok(Computation::Length {
@@ -993,10 +1174,22 @@ fn call(
                     text: true,
                 })
             }
-            _ => Err(why(
-                "`len()` of a value that is no byte string or text, whose form (docs/adr/0156, \
-                 D17) no translation writes yet",
-            )),
+            [arg] => {
+                let of = computation(arg, reading)?;
+                match of.held(reading) {
+                    Some(Held::List { .. } | Held::Map { .. } | Held::Set { .. }) => {
+                        Ok(Computation::Length {
+                            of: Box::new(of),
+                            text: false,
+                        })
+                    }
+                    _ => Err(why(
+                        "`len()` of a value that is no byte string, text, list, map or set the \
+                         model holds",
+                    )),
+                }
+            }
+            _ => Err(why("`len()` of other than one value")),
         };
     }
     // An imported algorithm: the operator its body is written as, of its
@@ -1014,6 +1207,25 @@ fn call(
         }
         Some(Err(reason)) => return Err(why(format!("a call of `{name}`: {reason}"))),
         None => {}
+    }
+    // `has(c, k)`: whether a map or a set holds the key (docs/adr/0108, D3).
+    if let ("has", [of, key]) = (name, args) {
+        let of = computation(of, reading)?;
+        return match of.held(reading) {
+            Some(Held::Map { key: kind, .. }) => Ok(Computation::Has {
+                of: Box::new(of),
+                key: Box::new(key_of(&kind, key, reading)?),
+                set: false,
+            }),
+            Some(Held::Set { key: kind, .. }) => Ok(Computation::Has {
+                of: Box::new(of),
+                key: Box::new(key_of(&kind, key, reading)?),
+                set: true,
+            }),
+            _ => Err(why(
+                "`has()` of a value that is no map or set the model holds",
+            )),
+        };
     }
     if args.iter().any(|arg| arg.ty == InferredType::Str) {
         return Err(why(format!(
@@ -1140,6 +1352,18 @@ fn compare(
     r: Computation,
     reading: &Reading<'_>,
 ) -> Result<Computation, Untranslated> {
+    // docs/adr/0108, D2: two maps are never compared, and a list, a map or a
+    // set is no value an expression reads; a value that holds one is not
+    // compared either.
+    if let Some(kind) = [&l, &r]
+        .into_iter()
+        .find_map(|side| side.held(reading).and_then(|held| held.collection()))
+    {
+        return Err(why(format!(
+            "compares a value that holds {kind}, which no expression reads as a value \
+             (docs/adr/0108, D2)"
+        )));
+    }
     if is_optional(&l, reading) || is_optional(&r, reading) {
         if relation.orders() {
             return Err(why(
@@ -1397,6 +1621,27 @@ impl<'n> Printer<'n> {
                     Printed::answered(format!("ByteAt({}, {})", values[0], values[1]))
                 })
             }
+            Computation::Local { term, .. } => Printed::value(term.clone()),
+            Computation::Empty(_) => Printed::value("<<>>".to_string()),
+            Computation::ElementAt(list, index) => {
+                let printed = vec![self.print(list, at), self.print(index, at)];
+                self.sequence(printed, |values| {
+                    Printed::answered(format!("ElementAt({}, {})", values[0], values[1]))
+                })
+            }
+            Computation::ValueAt(map, key) => {
+                let printed = vec![self.print(map, at), self.print(key, at)];
+                self.sequence(printed, |values| {
+                    Printed::answered(format!("MapGet({}, {})", values[0], values[1]))
+                })
+            }
+            Computation::Has { of, key, set } => {
+                let printed = vec![self.print(of, at), self.print(key, at)];
+                let operator = if *set { "SetHas" } else { "MapHas" };
+                self.sequence(printed, |values| {
+                    Printed::value(format!("{operator}({}, {})", values[0], values[1]))
+                })
+            }
             Computation::StoreBytes(bound, inner) => {
                 let printed = self.print(inner, at);
                 self.sequence(vec![printed], |values| {
@@ -1549,4 +1794,101 @@ fn record_text(fields: &[(String, Computation)], values: &[String]) -> String {
         .map(|((field, _), value)| format!("{field} |-> {value}"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// docs/adr/0108, D2: a list, a map or a set is no value an expression
+    /// compares, and a value that holds one is none either, so a comparison
+    /// with one on either side is named; a comparison of two values that
+    /// hold none is written. Turns red if such a comparison is written as
+    /// the equality of two sequences.
+    #[test]
+    fn a_value_that_holds_a_list_a_map_or_a_set_is_not_compared() {
+        let (variables, unheld, states) = (BTreeMap::new(), BTreeSet::new(), BTreeSet::new());
+        let (enums, algorithms) = (BTreeMap::new(), Callees::new());
+        let reading = Reading {
+            variables: &variables,
+            unheld: &unheld,
+            inputs: &[],
+            payload: None,
+            states: &states,
+            enums: &enums,
+            algorithms: &algorithms,
+            locals: &NO_LOCALS,
+        };
+        let set = Held::Set {
+            key: Box::new(Held::Boolean),
+            bound: 2,
+        };
+        let holding = Computation::Local {
+            term: "item".to_string(),
+            held: Held::Record {
+                alias: "Seat".to_string(),
+                fields: vec![("codes".to_string(), set.clone())],
+            },
+        };
+        let one = || Computation::Integer(1);
+        assert_eq!(
+            compare(Relation::Equal, Computation::Empty(set), one(), &reading),
+            Err(why(
+                "compares a value that holds a set, which no expression reads as a value \
+                 (docs/adr/0108, D2)"
+            ))
+        );
+        assert_eq!(
+            compare(Relation::NotEqual, one(), holding, &reading),
+            Err(why(
+                "compares a value that holds a set, which no expression reads as a value \
+                 (docs/adr/0108, D2)"
+            ))
+        );
+        assert_eq!(
+            compare(Relation::Equal, one(), one(), &reading),
+            Ok(Computation::Compare(
+                Relation::Equal,
+                Box::new(one()),
+                Box::new(one())
+            ))
+        );
+    }
+
+    /// docs/adr/0156, D17: a key is read as a key of the kind the map or the
+    /// set holds its keys as where it is one as it stands, a literal of the
+    /// kind among them; one that would have to be held to the kind where it
+    /// is read, and one of another kind, are each named. Turns red if a key
+    /// of a longer bound is stored to the key's bound and compared, or a key
+    /// that fits is refused.
+    #[test]
+    fn a_key_is_one_of_the_kind_as_it_stands_or_is_named() {
+        let (narrow, wide) = (Held::Text { bound: 8 }, Held::Text { bound: 16 });
+        let key = Computation::Data("code".to_string());
+        assert_eq!(
+            key_fitted(&narrow, &key, Some(&narrow), TEXT_TYPE),
+            Ok(key.clone())
+        );
+        assert_eq!(
+            key_fitted(&wide, &key, Some(&narrow), TEXT_TYPE),
+            Ok(key.clone())
+        );
+        assert_eq!(
+            key_fitted(&narrow, &key, Some(&wide), TEXT_TYPE),
+            Err(
+                "a key held to a string[8] where it is read, whose form (docs/adr/0156, D17) \
+                 no translation writes yet"
+                    .to_string()
+            )
+        );
+        let literal = Computation::Text("red".to_string());
+        assert_eq!(
+            key_fitted(&narrow, &literal, None, TEXT_TYPE),
+            Ok(literal.clone())
+        );
+        assert_eq!(
+            key_fitted(&narrow, &Computation::Integer(1), None, "Int"),
+            Err("a key that is no string[8]".to_string())
+        );
+    }
 }

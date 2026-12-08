@@ -740,8 +740,11 @@ fn is_unit(value: &Value) -> bool {
 /// boolean as itself, an enum's value as its variant's name, a text from its
 /// code points, a byte string as the array of its bytes, each a number from 0
 /// to 255, a record as the object of its fields, a union's value as one
-/// object of its tag beside its case's fields, and an optional value as
-/// `null` or the value it holds. None where it is no value of the kind.
+/// object of its tag beside its case's fields, an optional value as `null`
+/// or the value it holds, a list as the array of its elements, a set as the
+/// array of its keys and a map as the array of its entries, each `[key,
+/// value]`, in the order the keys were first put (docs/adr/0108, D8). None
+/// where it is no value of the kind.
 fn saved(held: &Held, value: &Value) -> Option<Json> {
     match (held, value) {
         (Held::Integer(width), Value::Int(number)) => Some(if width.bits > 32 {
@@ -788,6 +791,27 @@ fn saved(held: &Held, value: &Value) -> Option<Json> {
             ("Present", carried) => saved(inner, carried),
             _ => None,
         },
+        (Held::List { elem: of, .. } | Held::Set { key: of, .. }, Value::Seq(items)) => items
+            .iter()
+            .map(|item| saved(of, item))
+            .collect::<Option<Vec<Json>>>()
+            .map(Json::Array),
+        (
+            Held::Map {
+                key, value: held, ..
+            },
+            Value::Seq(entries),
+        ) => entries
+            .iter()
+            .map(|entry| match entry {
+                Value::Seq(pair) => match pair.as_slice() {
+                    [at, of] => Some(Json::Array(vec![saved(key, at)?, saved(held, of)?])),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect::<Option<Vec<Json>>>()
+            .map(Json::Array),
         _ => None,
     }
 }
@@ -1800,6 +1824,38 @@ mod tests {
             Some(serde_json::json!([]))
         );
         assert_eq!(saved(&Held::Bytes { bound: 8 }, &printed("<<256>>")), None);
+        let picked = Held::List {
+            elem: Box::new(int(false, 8)),
+            bound: 3,
+        };
+        assert_eq!(
+            saved(&picked, &printed("<<4, 9>>")),
+            Some(serde_json::json!([4, 9]))
+        );
+        assert_eq!(saved(&picked, &printed("<<TRUE>>")), None);
+        let tags = Held::Set {
+            key: Box::new(Held::Text { bound: 8 }),
+            bound: 3,
+        };
+        assert_eq!(
+            saved(&tags, &printed("<<<<114>>, <<>>>>")),
+            Some(serde_json::json!(["r", ""]))
+        );
+        let amounts = Held::Map {
+            key: Box::new(int(false, 32)),
+            value: Box::new(int(true, 64)),
+            bound: 3,
+        };
+        assert_eq!(
+            saved(&amounts, &printed("<<<<7, -2>>, <<1, 5>>>>")),
+            Some(serde_json::json!([[7, "-2"], [1, "5"]]))
+        );
+        assert_eq!(
+            saved(&amounts, &printed("<<>>")),
+            Some(serde_json::json!([]))
+        );
+        assert_eq!(saved(&amounts, &printed("<<<<7>>>>")), None);
+        assert_eq!(saved(&amounts, &printed("<<7, -2>>")), None);
         let shape = Held::Union {
             alias: "Shape".to_string(),
             tag: "kind".to_string(),

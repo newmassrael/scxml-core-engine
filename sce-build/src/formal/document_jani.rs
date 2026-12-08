@@ -1221,8 +1221,8 @@ fn ascii(text: &str) -> String {
 /// integer of its width's range, a boolean and an enum as the position of its
 /// variant; a `uint64`, whose range passes a signed 64-bit integer, is
 /// refused by the name of its kind until an amendment of ADR 0119 writes it,
-/// and so are a record, a union, an optional value and a text, which no
-/// variable of it holds.
+/// and so are a record, a union, an optional value, a text, a byte string, a
+/// list, a map and a set, which no variable of it holds.
 /// A document whose data it would hold is refused for its computations, each
 /// checked at its width (`docs/formal/Checked.tla`), which the encoding
 /// writes at a step of its own.
@@ -1240,6 +1240,9 @@ fn typed_refusals(typed: &[(String, Held)]) -> Vec<String> {
             Held::Optional(_) => Some(unheld_composite(data, "an optional value")),
             Held::Text { .. } => Some(unheld_composite(data, "a text")),
             Held::Bytes { .. } => Some(unheld_composite(data, "a byte string")),
+            Held::List { .. } => Some(unheld_composite(data, "a list")),
+            Held::Map { .. } => Some(unheld_composite(data, "a map")),
+            Held::Set { .. } => Some(unheld_composite(data, "a set")),
             Held::Integer(_) | Held::Boolean | Held::Enum { .. } => None,
         })
         .collect();
@@ -1992,6 +1995,37 @@ mod tests {
             refused[2],
             "the <data> `said`: a text, which no variable of the second encoding holds \
              (docs/adr/0156, D17)"
+        );
+    }
+
+    /// docs/adr/0156, D17: a list, a map and a set the first encoding holds
+    /// as sequences have no variable of the second encoding, so each is
+    /// refused by its kind. Turns red if one is given a variable, refused as
+    /// another kind, or left unnamed.
+    #[test]
+    fn a_list_a_map_and_a_set_are_refused_by_kind_by_the_second_encoding() {
+        let text = STATIC_COUNTER.replace(
+            "<data id=\"count\" sce:type=\"uint32\" expr=\"0\"/>",
+            "<data id=\"count\" sce:type=\"uint32\" expr=\"0\"/>\n            \
+             <data id=\"picked\" sce:type=\"list&lt;uint8&gt;[2]\"/>\n            \
+             <data id=\"amounts\" sce:type=\"map&lt;uint32, int32&gt;[2]\"/>\n            \
+             <data id=\"seen\" sce:type=\"set&lt;uint8&gt;[2]\"/>",
+        );
+        let refused = jani_refusals(&text);
+        let unheld = |data: &str, kind: &str| {
+            format!(
+                "the <data> `{data}`: {kind}, which no variable of the second encoding holds \
+                 (docs/adr/0156, D17)"
+            )
+        };
+        assert_eq!(refused.len(), 5, "{refused:#?}");
+        assert_eq!(
+            refused[2..],
+            [
+                unheld("picked", "a list"),
+                unheld("amounts", "a map"),
+                unheld("seen", "a set")
+            ]
         );
     }
 }

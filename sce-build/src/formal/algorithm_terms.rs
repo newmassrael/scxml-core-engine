@@ -285,6 +285,7 @@ impl Translator<'_> {
                 states: &states,
                 enums: &enums,
                 algorithms: &callees,
+                locals: &static_terms::NO_LOCALS,
             },
             locals: &locals,
             returns: &returns,
@@ -363,16 +364,37 @@ fn imported_enums(imports: &[ForgeImport], dir: &Path) -> BTreeMap<String, EnumM
         .collect()
 }
 
-/// What a value of `ty` holds, or why it has no form here.
+/// What a value of `ty` holds, or why it has no form here. A list, a map and
+/// a set are held by a document's `<data>` and by no value of a body yet: a
+/// body's statements over one have no translation.
 fn kind_of(ty: &AlgorithmValueType, scope: &TypeScope) -> Result<Held, String> {
-    static_terms::held(ty, scope).map_err(|unheld| match unheld {
+    if let Some(kind) = collection_named(ty) {
+        return Err(unwritten(kind.to_string()));
+    }
+    let held = static_terms::held(ty, scope).map_err(|unheld| match unheld {
         Unheld::Real => "a binary floating number, which the model holds no form of".to_string(),
         Unheld::Decimal => "a decimal, whose form no translation writes yet".to_string(),
         Unheld::Inductive => {
             "a value of a recursive type, whose form no translation writes yet".to_string()
         }
         Unheld::Kind(reason) => reason.to_string(),
-    })
+    })?;
+    match held.collection() {
+        Some(kind) => Err(unwritten(kind.to_string())),
+        None => Ok(held),
+    }
+}
+
+/// The list, the map or the set `ty` is, or is the optional value of, in the
+/// words a refusal names it by; none for any other type.
+fn collection_named(ty: &AlgorithmValueType) -> Option<&'static str> {
+    match ty {
+        TypeOf::List { .. } => Some("a list"),
+        TypeOf::Map { .. } => Some("a map"),
+        TypeOf::Set { .. } => Some("a set"),
+        TypeOf::Optional { elem } => collection_named(elem),
+        _ => None,
+    }
 }
 
 /// What a parameter of `ty` holds: a byte string or a text of no stated bound

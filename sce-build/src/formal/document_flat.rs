@@ -2104,8 +2104,9 @@ impl<'a> Flat<'a> {
     }
 
     /// The length every sequence and set [`ANY_STATE`] generates is bounded
-    /// by: the longest text a value of the data, of an event's data or of a
-    /// call's arguments may hold, and the states that invoke, at least 1.
+    /// by: the longest text, byte string, list, map or set a value of the
+    /// data, of an event's data or of a call's arguments may hold, and the
+    /// states that invoke, at least 1.
     fn longest(&self) -> usize {
         let tables = self.doc.tables;
         let text = tables
@@ -2114,7 +2115,7 @@ impl<'a> Flat<'a> {
             .flatten()
             .chain(tables.payloads.values().flatten())
             .chain(tables.call_arguments.values().flatten().flatten())
-            .map(|(_, held)| held.longest_text())
+            .map(|(_, held)| held.longest_sequence())
             .max()
             .unwrap_or(0);
         usize::try_from(text)
@@ -3913,11 +3914,12 @@ mod tests {
         assert!(verdict.flat.contains("\nNeverFails =="), "{}", verdict.flat);
     }
 
-    /// The longest text a kind holds is what AnyState bounds the sequences it
-    /// generates by. Turns red if a text inside a record, a union's case or an
-    /// optional value is not reached.
+    /// The longest sequence a kind holds is what AnyState bounds the sequences
+    /// it generates by. Turns red if a text inside a record, a union's case or
+    /// an optional value is not reached, or a list's own count or the text of
+    /// a map's key is not.
     #[test]
-    fn the_longest_text_is_found_in_every_kind_that_holds_one() {
+    fn the_longest_sequence_is_found_in_every_kind_that_holds_one() {
         use super::super::document_model::{Held, HeldCase};
         let held = Held::Union {
             alias: "U".to_string(),
@@ -3948,8 +3950,19 @@ mod tests {
                 },
             ],
         };
-        assert_eq!(held.longest_text(), 9);
-        assert_eq!(Held::Boolean.longest_text(), 0);
+        assert_eq!(held.longest_sequence(), 9);
+        assert_eq!(Held::Boolean.longest_sequence(), 0);
+        let list = Held::List {
+            elem: Box::new(Held::Text { bound: 3 }),
+            bound: 12,
+        };
+        assert_eq!(list.longest_sequence(), 12);
+        let map = Held::Map {
+            key: Box::new(Held::Text { bound: 36 }),
+            value: Box::new(Held::Boolean),
+            bound: 4,
+        };
+        assert_eq!(map.longest_sequence(), 36);
     }
 
     /// The type invariant types every variable of the flat module and bounds
